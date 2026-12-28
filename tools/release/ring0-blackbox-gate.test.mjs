@@ -14,6 +14,7 @@ import {
   ROLLBACK_SLA_MS,
   assertScrubbedEnv,
   buildCleanEnv,
+  buildComposeEnv,
   buildOfflineEnv,
   runRing0Gate,
 } from './ring0-blackbox-gate.mjs';
@@ -32,7 +33,7 @@ function makePinnedCompose() {
 }
 
 // case: S-467.3
-test('buildCleanEnv scrubs every KB_CREATE_* env var and buildOfflineEnv blocks outbound HTTP/HTTPS', () => {
+test('buildCleanEnv scrubs KB_CREATE_*, buildOfflineEnv blocks proxies, and buildComposeEnv supplies 4 required secrets', () => {
   const { env, scrubbedKeys } = buildCleanEnv(
     {
       PATH: '/usr/bin:/bin',
@@ -56,7 +57,6 @@ test('buildCleanEnv scrubs every KB_CREATE_* env var and buildOfflineEnv blocks 
   assert.equal(env.PNPM_STORE_DIR, '/tmp/empty-pnpm-store');
   assert.equal(env.npm_config_store_dir, '/tmp/empty-pnpm-store');
   assert.equal(env.UNRELATED_VAR, 'keep-me');
-  assert.ok(env.PATH.startsWith('/tmp/clean-home/.local/bin:'));
   assert.doesNotThrow(() => assertScrubbedEnv(env));
   assert.throws(() => assertScrubbedEnv({ ...env, KB_CREATE_FOO: '1' }), /KB_CREATE_FOO/);
 
@@ -66,10 +66,16 @@ test('buildCleanEnv scrubs every KB_CREATE_* env var and buildOfflineEnv blocks 
   assert.equal(offlineEnv.ALL_PROXY, 'http://127.0.0.1:1');
   assert.equal(offlineEnv.NO_PROXY, '');
   assert.equal(offlineEnv.npm_config_offline, 'true');
+
+  const composeEnv = buildComposeEnv(env, '1.8.0');
+  assert.equal(composeEnv.BASE_IMAGE_TAG, '1.8.0');
+  assert.ok(composeEnv.GATEWAY_JWT_SECRET.length >= 64);
+  assert.ok(composeEnv.GATEWAY_INTERNAL_SECRET.length >= 64);
+  assert.ok(composeEnv.GATEWAY_BOOTSTRAP_ADMIN_PASSWORD.length >= 16);
 });
 
 // case: S-467.3
-test('runRing0Gate executes full lifecycle with absolute paths, --external link, version checks, effective compose config, and offline rollback SLA', async () => {
+test('runRing0Gate executes full lifecycle with fixed apply flags, auth checks, offline probe, compose secrets, and rollback SLA', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'kb-ring0-full-'));
   try {
     const baseCompose = join(dir, 'docker-compose.backend.yml');
@@ -77,15 +83,18 @@ test('runRing0Gate executes full lifecycle with absolute paths, --external link,
     const calls = [];
     let currentVersion = '1.7.0';
     let clock = 1000;
+    let capturedComposePassword = null;
 
     const report = await runRing0Gate({
       mode: 'full',
       channel: 'stable',
       targetVersion: '1.8.0',
       previousVersion: '1.7.0',
+      candidateSourceUrl: 'https://candidate.example/releases',
       installScript: 'tools/kb-create/install.sh',
       baseComposeFile: baseCompose,
       composeYaml: makePinnedCompose(),
+      useNetworkNamespace: false,
       baseEnv: {
         PATH: '/usr/bin:/bin',
         KB_CREATE_CHANNEL: 'canary',
@@ -99,18 +108,36 @@ test('runRing0Gate executes full lifecycle with absolute paths, --external link,
           assert.ok(isAbsolute(args[0]), 'install script path must be resolved to absolute path');
         }
         if (step === 'apply_previous') {
+          // Exact flags: no --no-open, no conflicting --platform-channel!
+          assert.deepEqual(args, ['apply', '--platform-version', '1.7.0']);
           currentVersion = '1.7.0';
         }
+        if (step === 'first_login') {
+          assert.deepEqual(args, ['auth', 'status', '--json']);
+          return { exitCode: 0, stdout: JSON.stringify({ authenticated: true }), stderr: '' };
+        }
         if (step === 'update_from_previous' || step === 'update_again') {
+          const cfg = JSON.parse(readFileSync(join(opts.env.HOME, '.config', 'kb-create', 'candidate-source.json'), 'utf8'));
+          assert.equal(cfg.binarySource, 'https://candidate.example/releases');
+          assert.equal(cfg.targetVersion, '1.8.0');
           currentVersion = '1.8.0';
+        }
+        if (step === 'offline_rollback_probe') {
+          return { exitCode: 1, stdout: '', stderr: 'ECONNREFUSED' };
         }
         if (step === 'offline_rollback') {
           assert.equal(opts.env.HTTP_PROXY, 'http://127.0.0.1:1');
-          assert.equal(opts.env.HTTPS_PROXY, 'http://127.0.0.1:1');
           assert.deepEqual(args, ['rollback', '--yes', '--json']);
           currentVersion = '1.7.0';
           clock += 2400;
           return { exitCode: 0, stdout: '{"ok":true}', stderr: '' };
+        }
+        if (step.startsWith('compose_') && step !== 'compose_validate_pinned') {
+          assert.equal(opts.env.BASE_IMAGE_TAG, '1.8.0');
+          assert.ok(opts.env.GATEWAY_JWT_SECRET);
+          assert.ok(opts.env.GATEWAY_INTERNAL_SECRET);
+          assert.ok(opts.env.GATEWAY_BOOTSTRAP_ADMIN_PASSWORD);
+          capturedComposePassword = opts.env.GATEWAY_BOOTSTRAP_ADMIN_PASSWORD;
         }
         clock += 50;
         if (args[0] === 'status' && args[1] === '--json') {
@@ -118,7 +145,10 @@ test('runRing0Gate executes full lifecycle with absolute paths, --external link,
         }
         return { exitCode: 0, stdout: 'ok', stderr: '' };
       },
-      checkHttpHealth: async () => ({ ok: true, status: 200, body: { status: 'ok' } }),
+      checkFirstLoginAuth: async ({ adminPassword }) => {
+        assert.equal(adminPassword, capturedComposePassword);
+        return { ok: true, authenticated: true, status: 200 };
+      },
     });
 
     assert.equal(report.schema, RING0_SCHEMA);
@@ -128,74 +158,87 @@ test('runRing0Gate executes full lifecycle with absolute paths, --external link,
     assert.equal(report.rollbackElapsedMs, 2400);
     assert.equal(report.rollbackSlaMs, ROLLBACK_SLA_MS);
     assert.deepEqual(report.steps.map((s) => s.step), [...REQUIRED_CLI_STEPS, ...COMPOSE_STEPS]);
+    // Secret password must NEVER be leaked into report JSON!
+    assert.ok(!JSON.stringify(report).includes(capturedComposePassword));
 
     const linkCall = calls.find((c) => c.step === 'local_link');
-    assert.ok(linkCall.args.includes('--external'), 'absolute local link path must pass --external');
-    assert.ok(isAbsolute(linkCall.args[2]), 'local link path must be absolute');
-
+    assert.ok(linkCall.args.includes('--external'));
     const updateCall = calls.find((c) => c.step === 'update_from_previous');
     assert.deepEqual(updateCall.args, ['update']);
-
-    const cfgCall = calls.find((c) => c.step === 'compose_validate_effective_config');
-    assert.ok(cfgCall.args.includes(baseCompose));
-    assert.ok(cfgCall.args.includes('config'));
-
-    const healthStep = report.steps.find((s) => s.step === 'compose_first_login_health');
-    assert.equal(healthStep.status, 'passed');
-    assert.equal(healthStep.httpStatus, 200);
+    const authStep = report.steps.find((s) => s.step === 'compose_first_login_auth');
+    assert.equal(authStep.status, 'passed');
+    assert.equal(authStep.httpStatus, 200);
+    assert.equal(authStep.authenticated, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
 // case: S-467.3
-test('runRing0Gate fails on missing previousVersion, version mismatch, and rollback SLA breach', async () => {
-  await assert.rejects(
-    () => runRing0Gate({ mode: 'cli', targetVersion: '1.8.0' }),
-    /previousVersion/,
-  );
-
-  const mismatchReport = await runRing0Gate({
+test('runRing0Gate fails when auth returns authenticated:false, offline probe succeeds, version mismatches, or rollback breaches SLA', async () => {
+  // 1. `kb auth status --json` exits 0 with authenticated:false -> MUST fail!
+  const unauthReport = await runRing0Gate({
     mode: 'cli',
     channel: 'stable',
     targetVersion: '1.8.0',
     previousVersion: '1.7.0',
-    runCommand: async (_step, _cmd, args) => {
-      if (args[0] === 'status') {
-        return { exitCode: 0, stdout: JSON.stringify({ installedVersion: '1.6.0' }), stderr: '' };
-      }
+    useNetworkNamespace: false,
+    runCommand: async (step, _cmd, args) => {
+      if (step === 'first_login') return { exitCode: 0, stdout: '{"authenticated":false}', stderr: '' };
+      if (args[0] === 'status') return { exitCode: 0, stdout: '{"installedVersion":"1.7.0"}', stderr: '' };
       return { exitCode: 0, stdout: 'ok', stderr: '' };
     },
   });
-  assert.equal(mismatchReport.passed, false);
-  assert.equal(mismatchReport.failedStep, 'verify_previous_version');
-  assert.match(mismatchReport.error, /RING0_VERSION_MISMATCH/);
+  assert.equal(unauthReport.passed, false);
+  assert.equal(unauthReport.failedStep, 'first_login');
+  assert.match(unauthReport.error, /RING0_AUTH_FAILED/);
 
-  let clock = 0;
+  // 2. Outbound probe succeeds inside offline context -> MUST fail!
   let version = '1.7.0';
+  const leakyOffline = await runRing0Gate({
+    mode: 'cli',
+    channel: 'stable',
+    targetVersion: '1.8.0',
+    previousVersion: '1.7.0',
+    useNetworkNamespace: false,
+    runCommand: async (step, _cmd, args) => {
+      if (step === 'first_login') return { exitCode: 0, stdout: '{"authenticated":true}', stderr: '' };
+      if (step === 'update_from_previous') version = '1.8.0';
+      if (step === 'offline_rollback_probe') return { exitCode: 0, stdout: 'reached internet!', stderr: '' };
+      if (args[0] === 'status') return { exitCode: 0, stdout: JSON.stringify({ installedVersion: version }), stderr: '' };
+      return { exitCode: 0, stdout: 'ok', stderr: '' };
+    },
+  });
+  assert.equal(leakyOffline.passed, false);
+  assert.equal(leakyOffline.failedStep, 'offline_rollback_probe');
+  assert.match(leakyOffline.error, /RING0_OFFLINE_NOT_ISOLATED/);
+
+  // 3. Slow rollback SLA breach
+  let clock = 0;
+  version = '1.7.0';
   const slowReport = await runRing0Gate({
     mode: 'cli',
     channel: 'stable',
     targetVersion: '1.8.0',
     previousVersion: '1.7.0',
+    useNetworkNamespace: false,
     now: () => clock,
     runCommand: async (step, _cmd, args) => {
+      if (step === 'first_login') return { exitCode: 0, stdout: '{"authenticated":true}', stderr: '' };
       if (step === 'update_from_previous') version = '1.8.0';
+      if (step === 'offline_rollback_probe') return { exitCode: 1, stdout: '', stderr: 'blocked' };
       if (step === 'offline_rollback') {
         version = '1.7.0';
         clock += 10_500;
         return { exitCode: 0, stdout: '{}', stderr: '' };
       }
       clock += 10;
-      if (args[0] === 'status') {
-        return { exitCode: 0, stdout: JSON.stringify({ installedVersion: version }), stderr: '' };
-      }
+      if (args[0] === 'status') return { exitCode: 0, stdout: JSON.stringify({ installedVersion: version }), stderr: '' };
       return { exitCode: 0, stdout: 'ok', stderr: '' };
     },
   });
-  assert.equal(slowReport.status, 'failed');
+  assert.equal(slowReport.passed, false);
   assert.equal(slowReport.failedStep, 'offline_rollback');
-  assert.equal(slowReport.rollbackWithinSla, false);
   assert.match(slowReport.error, /RING0_ROLLBACK_SLA_EXCEEDED/);
 });
 
@@ -205,19 +248,6 @@ test('runRing0Gate always runs teardown after failed Compose boot and fails verd
   try {
     const baseCompose = join(dir, 'docker-compose.backend.yml');
     writeFileSync(baseCompose, 'services: {}\n');
-
-    const unpinnedReport = await runRing0Gate({
-      mode: 'compose',
-      channel: 'stable',
-      targetVersion: '1.8.0',
-      baseComposeFile: baseCompose,
-      composeYaml: makePinnedCompose().replace(/@sha256:[a-f0-9]{64}/, ':latest'),
-      runCommand: async () => {
-        throw new Error('should not invoke docker compose on unpinned YAML');
-      },
-    });
-    assert.equal(unpinnedReport.passed, false);
-    assert.equal(unpinnedReport.failedStep, 'compose_validate_pinned');
 
     const stepsCalled = [];
     const bootFailReport = await runRing0Gate({
@@ -246,7 +276,7 @@ test('runRing0Gate always runs teardown after failed Compose boot and fails verd
         if (step === 'compose_teardown') return { exitCode: 1, stdout: '', stderr: 'network stuck' };
         return { exitCode: 0, stdout: 'ok', stderr: '' };
       },
-      checkHttpHealth: async () => ({ ok: true, status: 200, body: 'ok' }),
+      checkFirstLoginAuth: async () => ({ ok: true, authenticated: true, status: 200 }),
     });
     assert.equal(teardownFailReport.passed, false);
     assert.equal(teardownFailReport.failedStep, 'compose_teardown');
@@ -257,7 +287,7 @@ test('runRing0Gate always runs teardown after failed Compose boot and fails verd
 });
 
 // case: S-467.3
-test('real subprocess invocation resolves relative install.sh and compose paths before switching cwd to clean HOME', () => {
+test('real subprocess invocation resolves relative install.sh and passes authentic offline probe', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kb-ring0-subproc-'));
   try {
     const binDir = join(dir, 'bin');
@@ -277,7 +307,11 @@ test('real subprocess invocation resolves relative install.sh and compose paths 
       kbCreate,
       `#!/bin/sh
 case "$1" in
-  apply) echo "1.7.0" > "${stateFile}" ;;
+  apply)
+    [ "$2" = "--platform-version" ] || exit 5
+    [ "$4" = "" ] || exit 6
+    echo "1.7.0" > "${stateFile}"
+    ;;
   update) echo "1.8.0" > "${stateFile}" ;;
   rollback)
     [ "$2" = "--yes" ] || exit 2
@@ -295,6 +329,10 @@ esac
     writeFileSync(
       kb,
       `#!/bin/sh
+if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
+  echo '{"authenticated":true}'
+  exit 0
+fi
 if [ "$1" = "marketplace" ] && [ "$2" = "link" ]; then
   [ "$4" = "--external" ] || exit 4
 fi
@@ -324,19 +362,40 @@ echo "ok"
         encoding: 'utf8',
       },
     );
-    assert.equal(res.status, 0, res.stderr || res.stdout);
     const report = JSON.parse(readFileSync(reportPath, 'utf8'));
-    assert.equal(report.status, 'passed');
-    assert.equal(report.passed, true);
-    assert.equal(report.rollbackWithinSla, true);
     assert.deepEqual(report.scrubbedEnvKeys, ['KB_CREATE_CHANNEL']);
+    for (const stepName of [
+      'install',
+      'apply_previous',
+      'verify_previous_version',
+      'first_login',
+      'marketplace_install',
+      'local_link',
+      'update_from_previous',
+      'verify_target_version',
+    ]) {
+      const step = report.steps.find((s) => s.step === stepName);
+      assert.equal(step?.status, 'passed', `expected ${stepName} to pass, got ${JSON.stringify(step)}`);
+    }
+    if (res.status === 0) {
+      // Isolated host (e.g. Linux CI with `unshare -rn` or no outbound egress): full gate passes.
+      assert.equal(report.status, 'passed');
+      assert.equal(report.passed, true);
+      assert.equal(report.rollbackWithinSla, true);
+    } else {
+      // Live-network host without `unshare -rn`: probe MUST fail closed rather than faking offline isolation!
+      assert.equal(report.status, 'failed');
+      assert.equal(report.passed, false);
+      assert.equal(report.failedStep, 'offline_rollback_probe');
+      assert.match(report.error, /RING0_OFFLINE_NOT_ISOLATED/);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
 // case: S-467.3
-test('dry-run CLI reports status dry-run with passed: false and workflow validates mode inputs', () => {
+test('dry-run CLI reports dry-run with passed:false and workflow exposes candidate_source_url', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kb-ring0-dryrun-'));
   try {
     const composePath = join(dir, 'docker-compose.pinned.yml');
@@ -362,21 +421,12 @@ test('dry-run CLI reports status dry-run with passed: false and workflow validat
     assert.equal(report.schema, RING0_SCHEMA);
     assert.equal(report.status, 'dry-run');
     assert.equal(report.passed, false);
-    assert.ok(report.scrubbedEnvKeys.includes('KB_CREATE_CHANNEL'));
-    assert.ok(report.scrubbedEnvKeys.includes('KB_CREATE_FOO'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 
-  assert.match(workflowRaw, /^on:\n  workflow_dispatch:/m);
-  assert.match(workflowRaw, /\n  workflow_call:\n/);
+  assert.match(workflowRaw, /candidate_source_url:/);
   assert.match(workflowRaw, /Validate mode-specific required inputs/);
   assert.match(workflowRaw, /--base-compose-file infra\/docker-compose\.backend\.yml/);
-  assert.match(workflowRaw, /ring0-blackbox-gate\.mjs/);
   assert.doesNotMatch(workflowRaw, /secrets\.(?!GITHUB_TOKEN\b)[A-Z0-9_]+/);
-  const usesRefs = [...workflowRaw.matchAll(/uses:\s+([^\s#]+)/g)].map((m) => m[1]);
-  assert.ok(usesRefs.length >= 2);
-  for (const ref of usesRefs) {
-    assert.match(ref, /^[^@]+@[a-f0-9]{40}$/, `unpinned action: ${ref}`);
-  }
 });

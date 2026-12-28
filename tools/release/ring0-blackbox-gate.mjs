@@ -6,16 +6,21 @@
  * environment overrides (explicitly scrubbing every KB_CREATE_* key).
  *
  * Covers:
- * - CLI lifecycle: install.sh -> noninteractive apply (N-1) -> verify version
- *   -> auth check -> marketplace install -> external local link -> bare
- *   `kb-create update` -> verify version (target) -> offline `rollback --yes`
- *   (network-isolated env, < 10_000 ms SLA) -> verify version (N-1) -> bare
- *   `kb-create update` -> verify version (target)
- * - Clean published Compose boot & first-login health check combining base
- *   Compose file + strictly digest-pinned `image@sha256:...` override, with
- *   guaranteed teardown on partial startup failures.
+ * - CLI lifecycle: install.sh -> noninteractive `kb-create apply --platform-version <prev>`
+ *   (no unsupported `--no-open`, no conflicting `--platform-channel`) -> verify N-1 version
+ *   -> real authenticated check (`authenticated === true`) -> marketplace install -> external
+ *   local link -> bare `kb-create update` (resolving staged candidate via isolated config)
+ *   -> verify target version -> offline `rollback --yes --json` (isolated network namespace
+ *   via `unshare -rn` when available + proxy block + pre-rollback outbound probe failure check,
+ *   < 10_000 ms SLA) -> verify N-1 version -> bare `kb-create update` -> verify target version.
+ * - Clean published Compose boot & first-login authenticated check combining base
+ *   Compose file + strictly digest-pinned `image@sha256:...` override, supplying
+ *   per-run random secrets (`BASE_IMAGE_TAG`, `GATEWAY_JWT_SECRET`,
+ *   `GATEWAY_INTERNAL_SECRET`, `GATEWAY_BOOTSTRAP_ADMIN_PASSWORD`) without logging them,
+ *   with guaranteed teardown on partial startup failures.
  */
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -36,6 +41,7 @@ export const REQUIRED_CLI_STEPS = Object.freeze([
   'local_link',
   'update_from_previous',
   'verify_target_version',
+  'offline_rollback_probe',
   'offline_rollback',
   'verify_rolled_back_version',
   'update_again',
@@ -46,7 +52,7 @@ export const COMPOSE_STEPS = Object.freeze([
   'compose_validate_pinned',
   'compose_validate_effective_config',
   'compose_boot',
-  'compose_first_login_health',
+  'compose_first_login_auth',
   'compose_teardown',
 ]);
 
@@ -54,6 +60,20 @@ const VALID_MODES = new Set(['full', 'cli', 'compose']);
 
 function stripLeadingV(version) {
   return String(version ?? '').trim().replace(/^v/, '').replace(/-binaries$/, '');
+}
+
+/**
+ * Generates isolated per-run random secrets for Compose verification.
+ * Secrets are passed directly to child env and NEVER written to reports or logs.
+ */
+export function buildComposeEnv(cleanEnv, targetVersion) {
+  return {
+    ...cleanEnv,
+    BASE_IMAGE_TAG: targetVersion,
+    GATEWAY_JWT_SECRET: randomBytes(32).toString('hex'),
+    GATEWAY_INTERNAL_SECRET: randomBytes(32).toString('hex'),
+    GATEWAY_BOOTSTRAP_ADMIN_PASSWORD: `kb-${randomBytes(18).toString('base64url')}`,
+  };
 }
 
 /**
@@ -91,8 +111,9 @@ export function buildCleanEnv(baseEnv = process.env, { homeDir, pnpmStoreDir, pa
 }
 
 /**
- * Produces an offline-enforced environment that directs any accidental HTTP/HTTPS
- * egress to a closed loopback port (so offline rollback cannot silently hit the network).
+ * Produces an offline-enforced environment that blocks outbound HTTP/HTTPS.
+ * Paired with `unshare -rn` when available on Linux CI and a mandatory
+ * pre-rollback outbound probe verifying network egress actually fails.
  */
 export function buildOfflineEnv(cleanEnv) {
   const env = { ...cleanEnv };
@@ -141,19 +162,43 @@ function defaultRunCommand(_step, cmd, args, opts = {}) {
   });
 }
 
-async function defaultCheckHttpHealth(url) {
+async function defaultCheckFirstLoginAuth({ gatewayUrl, adminPassword }) {
+  const base = gatewayUrl.replace(/\/+$/, '');
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-    const text = await res.text();
-    let body = text;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      // leave raw text
+    const healthRes = await fetch(`${base}/health`, { signal: AbortSignal.timeout(10_000) });
+    if (!healthRes.ok) {
+      return { ok: false, authenticated: false, status: healthRes.status, error: `health returned ${healthRes.status}` };
     }
-    return { ok: res.ok, status: res.status, body };
+    const loginRes = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ email: 'admin@kblabs.local', password: adminPassword }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!loginRes.ok) {
+      return { ok: false, authenticated: false, status: loginRes.status, error: `login returned ${loginRes.status}` };
+    }
+    const loginBody = await loginRes.json().catch(() => ({}));
+    const token = loginBody?.token ?? loginBody?.accessToken ?? null;
+    const cookie = loginRes.headers.get('set-cookie') ?? '';
+    const meHeaders = { Accept: 'application/json' };
+    if (token) meHeaders.Authorization = `Bearer ${token}`;
+    if (cookie) meHeaders.Cookie = cookie.split(';')[0];
+    const meRes = await fetch(`${base}/api/auth/me`, {
+      headers: meHeaders,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!meRes.ok) {
+      return { ok: false, authenticated: false, status: meRes.status, error: `authenticated /api/auth/me returned ${meRes.status}` };
+    }
+    return { ok: true, authenticated: true, status: meRes.status };
   } catch (error) {
-    return { ok: false, status: 0, body: error instanceof Error ? error.message : String(error) };
+    return {
+      ok: false,
+      authenticated: false,
+      status: 0,
+      error: error instanceof Error ? error.message : String(error),
+    };
   }
 }
 
@@ -167,10 +212,21 @@ function parseInstalledVersion(stdout) {
       return stripLeadingV(candidate);
     }
   } catch {
-    // Plain version string fallback for simple fixtures/CLIs
+    // Plain version string fallback
   }
   const match = /\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/.exec(trimmed);
   return match ? match[1] : null;
+}
+
+function parseAuthenticatedFlag(stdout) {
+  const trimmed = String(stdout ?? '').trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed?.authenticated === true;
+  } catch {
+    return false;
+  }
 }
 
 function composeArgs(projectName, baseComposeFile, pinnedComposeFile, tail) {
@@ -185,14 +241,13 @@ function composeArgs(projectName, baseComposeFile, pinnedComposeFile, tail) {
  * Executes (or dry-run validates) the Ring 0 black-box acceptance gate.
  * Resolves all caller-supplied file paths to absolute paths before switching
  * child process cwd to the isolated temp HOME.
- * Always returns a truthful `kb.ring0-report/1` object; never sets `passed: true`
- * on dry-run or after any failed step, teardown failure, or rollback SLA breach.
  */
 export async function runRing0Gate({
   mode = 'full',
   channel = 'stable',
   targetVersion,
   previousVersion = null,
+  candidateSourceUrl = null,
   installScript = 'tools/kb-create/install.sh',
   marketplacePlugin = '@kb-labs/commit',
   localPluginDir = null,
@@ -200,13 +255,14 @@ export async function runRing0Gate({
   composeFile = null,
   composeYaml = null,
   composeProject = null,
-  healthUrl = 'http://127.0.0.1:4000/health',
+  healthUrl = 'http://127.0.0.1:4000',
   rollbackSlaMs = ROLLBACK_SLA_MS,
+  useNetworkNamespace = null,
   baseEnv = process.env,
   callerCwd = process.cwd(),
   dryRun = false,
   runCommand = defaultRunCommand,
-  checkHttpHealth = defaultCheckHttpHealth,
+  checkFirstLoginAuth = defaultCheckFirstLoginAuth,
   now = () => performance.now(),
   validateCompose = validatePinnedComposeYaml,
 } = {}) {
@@ -254,6 +310,22 @@ export async function runRing0Gate({
   const { env, scrubbedKeys } = buildCleanEnv(baseEnv, { homeDir, pnpmStoreDir });
   assertScrubbedEnv(env);
 
+  // Configure isolated staged-candidate update source (leaving public pointer untouched)
+  // so bare `kb-create update` resolves the candidate release without `--index` flags.
+  if (candidateSourceUrl) {
+    const cfgDir = join(homeDir, '.config', 'kb-create');
+    mkdirSync(cfgDir, { recursive: true });
+    writeFileSync(
+      join(cfgDir, 'candidate-source.json'),
+      JSON.stringify({
+        binarySource: candidateSourceUrl,
+        targetVersion: normalizedTarget,
+        channel,
+      }),
+      { mode: 0o600 },
+    );
+  }
+
   const projectName = composeProject ?? `kb-ring0-${Date.now()}`;
   const steps = [];
   let failedStep = null;
@@ -261,6 +333,7 @@ export async function runRing0Gate({
   let rollbackElapsedMs = null;
   let rollbackWithinSla = null;
   let activeComposeFile = absComposeFileInput;
+  const gatewayBaseUrl = healthUrl.replace(/\/health\/?$/, '');
 
   const recordStep = (step, status, elapsedMs, details = {}) => {
     steps.push({ step, status, elapsedMs: Math.max(0, Math.round(elapsedMs)), ...details });
@@ -296,6 +369,7 @@ export async function runRing0Gate({
         channel,
         targetVersion: normalizedTarget,
         previousVersion: normalizedPrevious,
+        candidateSourceUrl,
         scrubbedEnvKeys: scrubbedKeys.sort(),
         rollbackElapsedMs: null,
         rollbackSlaMs,
@@ -333,17 +407,37 @@ export async function runRing0Gate({
 
     if (runCli) {
       const previousTag = `v${normalizedPrevious}-binaries`;
+      const useUnshare = useNetworkNamespace === null
+        ? process.platform === 'linux' && existsSync('/usr/bin/unshare')
+        : Boolean(useNetworkNamespace);
+      const wrapOffline = (cmd, args) => (useUnshare ? ['unshare', ['-rn', cmd, ...args]] : [cmd, args]);
+
       const cliPlan = [
         { step: 'install', cmd: 'sh', args: [absInstallScript, '--channel', channel, '--version', previousTag] },
-        { step: 'apply_previous', cmd: 'kb-create', args: ['apply', '--platform-version', normalizedPrevious, '--platform-channel', channel, '--no-open'] },
+        // Use exact --platform-version (no unsupported --no-open, no conflicting --platform-channel).
+        { step: 'apply_previous', cmd: 'kb-create', args: ['apply', '--platform-version', normalizedPrevious] },
         { step: 'verify_previous_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedPrevious },
-        { step: 'first_login', cmd: 'kb', args: ['auth', 'status'] },
+        // Genuine auth verification: require JSON `authenticated: true`.
+        { step: 'first_login', cmd: 'kb', args: ['auth', 'status', '--json'], expectAuthenticated: true },
         { step: 'marketplace_install', cmd: 'kb', args: ['marketplace', 'install', marketplacePlugin] },
         { step: 'local_link', cmd: 'kb', args: ['marketplace', 'link', pluginDir, '--external'] },
         // Bare `kb-create update` — zero override flags and zero KB_CREATE_* env vars.
         { step: 'update_from_previous', cmd: 'kb-create', args: ['update'] },
         { step: 'verify_target_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedTarget },
-        { step: 'offline_rollback', cmd: 'kb-create', args: ['rollback', '--yes', '--json'], offline: true },
+        // Verify outbound network access actually fails inside the offline context before rollback.
+        {
+          step: 'offline_rollback_probe',
+          cmd: wrapOffline(process.execPath, ['-e', 'fetch("https://example.com",{signal:AbortSignal.timeout(1500)}).then(()=>process.exit(0)).catch(()=>process.exit(1))'])[0],
+          args: wrapOffline(process.execPath, ['-e', 'fetch("https://example.com",{signal:AbortSignal.timeout(1500)}).then(()=>process.exit(0)).catch(()=>process.exit(1))'])[1],
+          offline: true,
+          expectFailure: true,
+        },
+        {
+          step: 'offline_rollback',
+          cmd: wrapOffline('kb-create', ['rollback', '--yes', '--json'])[0],
+          args: wrapOffline('kb-create', ['rollback', '--yes', '--json'])[1],
+          offline: true,
+        },
         { step: 'verify_rolled_back_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedPrevious },
         { step: 'update_again', cmd: 'kb-create', args: ['update'] },
         { step: 'verify_updated_again_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedTarget },
@@ -351,8 +445,36 @@ export async function runRing0Gate({
 
       for (const entry of cliPlan) {
         const stepEnv = entry.offline ? buildOfflineEnv(env) : env;
+        if (entry.expectFailure) {
+          assertScrubbedEnv(stepEnv);
+          const t0 = now();
+          const probeRes = await runCommand(entry.step, entry.cmd, entry.args, { cwd: homeDir, env: stepEnv });
+          const elapsed = now() - t0;
+          if (probeRes.exitCode === 0) {
+            const msg = 'RING0_OFFLINE_NOT_ISOLATED: outbound network probe unexpectedly succeeded inside offline context';
+            recordStep(entry.step, 'failed', elapsed, { exitCode: 0, error: msg });
+            failedStep = entry.step;
+            failureMessage = msg;
+            break;
+          }
+          recordStep(entry.step, 'passed', elapsed, { exitCode: probeRes.exitCode, offlineVerified: true });
+          continue;
+        }
+
         const outcome = await execChecked(entry.step, entry.cmd, entry.args, stepEnv);
         if (!outcome.ok) break;
+
+        if (entry.expectAuthenticated) {
+          if (!parseAuthenticatedFlag(outcome.res.stdout)) {
+            const msg = 'RING0_AUTH_FAILED: first_login returned authenticated !== true';
+            recordStep(entry.step, 'failed', outcome.elapsed, { exitCode: 0, authenticated: false, error: msg });
+            failedStep = entry.step;
+            failureMessage = msg;
+            break;
+          }
+          recordStep(entry.step, 'passed', outcome.elapsed, { exitCode: 0, authenticated: true });
+          continue;
+        }
 
         if (entry.expectVersion) {
           const observed = parseInstalledVersion(outcome.res.stdout);
@@ -393,6 +515,7 @@ export async function runRing0Gate({
 
     if (runCompose && !failedStep) {
       let composeAttempted = false;
+      const composeEnv = buildComposeEnv(env, normalizedTarget);
       try {
         const tValidate = now();
         let yamlText = composeYaml;
@@ -411,7 +534,6 @@ export async function runRing0Gate({
           services: validated.services,
         });
 
-        // Validate effective merged Compose config (base + digest-pinned override) before booting.
         const effectiveBase = absBaseComposeFile && existsSync(absBaseComposeFile) ? absBaseComposeFile : null;
         if (!effectiveBase) {
           throw new Error(`Ring 0 compose check requires base Compose file at ${absBaseComposeFile ?? '<unset>'}`);
@@ -420,6 +542,7 @@ export async function runRing0Gate({
           'compose_validate_effective_config',
           'docker',
           composeArgs(projectName, effectiveBase, activeComposeFile, ['config', '--quiet']),
+          composeEnv,
         );
         if (!cfgRes.ok) {
           return {
@@ -444,30 +567,35 @@ export async function runRing0Gate({
         }
         recordStep('compose_validate_effective_config', 'passed', cfgRes.elapsed, { exitCode: 0 });
 
-        // Mark attempted BEFORE `up` so partial startups are ALWAYS torn down.
         composeAttempted = true;
         const bootRes = await execChecked(
           'compose_boot',
           'docker',
           composeArgs(projectName, effectiveBase, activeComposeFile, ['up', '-d', '--wait']),
+          composeEnv,
         );
         if (bootRes.ok) {
           recordStep('compose_boot', 'passed', bootRes.elapsed, { exitCode: 0 });
 
-          const tHealth = now();
-          const health = await checkHttpHealth(healthUrl);
-          const healthElapsed = now() - tHealth;
-          if (!health.ok) {
-            const msg = `First-login health check failed at ${healthUrl} (httpStatus=${health.status})`;
-            recordStep('compose_first_login_health', 'failed', healthElapsed, {
-              httpStatus: health.status,
+          const tAuth = now();
+          const authCheck = await checkFirstLoginAuth({
+            gatewayUrl: gatewayBaseUrl,
+            adminPassword: composeEnv.GATEWAY_BOOTSTRAP_ADMIN_PASSWORD,
+          });
+          const authElapsed = now() - tAuth;
+          if (!authCheck.ok || authCheck.authenticated !== true) {
+            const msg = `First-login authenticated check failed at ${gatewayBaseUrl} (httpStatus=${authCheck.status}): ${authCheck.error ?? 'authenticated !== true'}`;
+            recordStep('compose_first_login_auth', 'failed', authElapsed, {
+              httpStatus: authCheck.status,
+              authenticated: Boolean(authCheck.authenticated),
               error: msg,
             });
-            failedStep = 'compose_first_login_health';
+            failedStep = 'compose_first_login_auth';
             failureMessage = msg;
           } else {
-            recordStep('compose_first_login_health', 'passed', healthElapsed, {
-              httpStatus: health.status,
+            recordStep('compose_first_login_auth', 'passed', authElapsed, {
+              httpStatus: authCheck.status,
+              authenticated: true,
             });
           }
         }
@@ -486,7 +614,7 @@ export async function runRing0Gate({
             'compose_teardown',
             'docker',
             composeArgs(projectName, effectiveBase, activeComposeFile, ['down', '-v', '--remove-orphans']),
-            { cwd: homeDir, env },
+            { cwd: homeDir, env: composeEnv },
           );
           if (downRes.exitCode !== 0) {
             const detail = (downRes.stderr || downRes.stdout || `exit code ${downRes.exitCode}`).trim();
@@ -521,6 +649,7 @@ export async function runRing0Gate({
     channel,
     targetVersion: normalizedTarget,
     previousVersion: normalizedPrevious,
+    candidateSourceUrl,
     scrubbedEnvKeys: scrubbedKeys.sort(),
     rollbackElapsedMs,
     rollbackSlaMs,
@@ -540,6 +669,7 @@ function parseArgs(argv) {
     ['--channel', 'channel'],
     ['--version', 'targetVersion'],
     ['--previous-version', 'previousVersion'],
+    ['--candidate-source-url', 'candidateSourceUrl'],
     ['--install-script', 'installScript'],
     ['--marketplace-plugin', 'marketplacePlugin'],
     ['--local-plugin-dir', 'localPluginDir'],

@@ -4,17 +4,20 @@
  *
  * Coordinates all 4 public release pointers:
  *   1. `binaries` (`binaries-<channel>/channel.json` via GitHub Releases)
- *   2. `npm` (`latest` / `canary` dist-tag via npm registry)
- *   3. `api` (`api.kblabs.ru/releases/<channel>` payload via HTTP GET/PUT)
+ *   2. `npm` (`latest` / `canary` dist-tag across ALL configured packages)
+ *   3. `api` (`<KB_MARKETPLACE_REGISTRY_URL|api.kblabs.ru>/releases/<channel>`
+ *      authenticated strictly with `KB_MARKETPLACE_PUBLISH_TOKEN` — NEVER
+ *      `GITHUB_TOKEN` / `GH_TOKEN`)
  *   4. `ghcr` (`:latest` / `:canary` image tags across all 8 canonical services)
  *
- * Phase 1 (Pre-flight, zero mutations):
- *   Deep-validate all 4 previous pointers, verify all 4 immutable candidate
- *   targets exist and match expected version/tag/digests, and durably persist a
- *   `kb.release-pointer-snapshot/1` JSON BEFORE the first live write.
+ * Phase 1 (`prepare-snapshot`, zero mutations):
+ *   Deep-validate all 4 previous pointers, verify dedicated API/npm tokens,
+ *   verify all 4 immutable candidate targets (version, tag, candidateId,
+ *   digests), and durably persist a `kb.release-pointer-snapshot/1` JSON.
  *
- * Phase 2 (Promote & 4-way Parity):
- *   Advance pointers in order `npm -> ghcr -> api -> binaries` (binaries always
+ * Phase 2 (`promote --snapshot`, mutations):
+ *   Require a non-simulated recovery snapshot matching the promotion target,
+ *   advance pointers in order `npm -> ghcr -> api -> binaries` (binaries always
  *   last), then read back live state and verify 4-way parity. On ANY update
  *   failure or parity mismatch, automatically roll back from the snapshot and
  *   derive `restoredPointers` / `failedPointers` strictly from live readback.
@@ -49,6 +52,7 @@ import {
 
 export const SNAPSHOT_SCHEMA = 'kb.release-pointer-snapshot/1';
 export const PROMOTION_RESULT_SCHEMA = 'kb.release-atomic-promotion/1';
+export const DRYRUN_ROLLBACK_SCHEMA = 'kb.release-rollback-dryrun/1';
 export const ROLLBACK_SLA_MS = 120_000;
 export const POINTER_NAMES = Object.freeze(['binaries', 'npm', 'api', 'ghcr']);
 export const PROMOTION_ORDER = Object.freeze(['npm', 'ghcr', 'api', 'binaries']);
@@ -73,7 +77,7 @@ const POINTER_ROLLBACK_ACTION = Object.freeze({
   ghcr: 'restore-ghcr-latest',
 });
 
-function normalizeSha256Digest(raw, label = 'digest') {
+export function normalizeSha256Digest(raw, label = 'digest') {
   if (typeof raw !== 'string') {
     throw new Error(`Invalid ${label}: expected sha256 digest string`);
   }
@@ -86,9 +90,14 @@ function stripSha256Prefix(digest) {
   return normalizeSha256Digest(digest).slice('sha256:'.length);
 }
 
-function versionFromReleaseTag(tag) {
+/**
+ * Strips leading `v` and terminal `-binaries` BEFORE parsing SemVer so
+ * `v1.7.0-binaries` parses as `1.7.0` (matching `scripts/canary-delivery.mjs`).
+ */
+export function versionFromReleaseTag(tag) {
   if (typeof tag !== 'string') return null;
-  const match = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:-binaries)?$/.exec(tag.trim());
+  const trimmed = tag.trim().replace(/-binaries$/, '').replace(/^v/, '');
+  const match = /^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(trimmed);
   return match ? match[1] : null;
 }
 
@@ -134,6 +143,16 @@ export function validatePointersState(pointers, label = 'pointers') {
   if (typeof pointers.npm.version !== 'string' || !pointers.npm.version.trim()) {
     throw new Error(`${label}.npm.version is required`);
   }
+  if (pointers.npm.packages !== undefined) {
+    if (!pointers.npm.packages || typeof pointers.npm.packages !== 'object' || Array.isArray(pointers.npm.packages)) {
+      throw new Error(`${label}.npm.packages must be an object when provided`);
+    }
+    for (const [pkg, ver] of Object.entries(pointers.npm.packages)) {
+      if (typeof ver !== 'string' || !ver.trim()) {
+        throw new Error(`${label}.npm.packages.${pkg} must be a non-empty version string`);
+      }
+    }
+  }
 
   if (typeof pointers.api.version !== 'string' || !pointers.api.version.trim()) {
     throw new Error(`${label}.api.version is required`);
@@ -164,6 +183,7 @@ export function validatePointersState(pointers, label = 'pointers') {
       version: pointers.api.version,
       releaseTag: pointers.api.releaseTag,
       indexDigest: apiDigest,
+      ...(pointers.api.candidateId ? { candidateId: pointers.api.candidateId } : {}),
     },
     ghcr: {
       version: pointers.ghcr.version,
@@ -200,7 +220,11 @@ function sanitizeSafeId(value, fallback) {
   return fallback;
 }
 
-export function validateSnapshot(snapshot, { allowSimulated = false } = {}) {
+export function validateSnapshot(snapshot, {
+  allowSimulated = false,
+  expectedChannel = null,
+  expectedVersion = null,
+} = {}) {
   if (!snapshot || typeof snapshot !== 'object') {
     throw new Error('Rollback snapshot must be an object');
   }
@@ -212,6 +236,16 @@ export function validateSnapshot(snapshot, { allowSimulated = false } = {}) {
   }
   if (snapshot.channel !== 'stable' && snapshot.channel !== 'canary') {
     throw new Error(`Invalid rollback snapshot channel: ${JSON.stringify(snapshot.channel)}`);
+  }
+  if (expectedChannel !== null && snapshot.channel !== expectedChannel) {
+    throw new Error(
+      `Snapshot channel mismatch: requested=${expectedChannel}, snapshot=${snapshot.channel}`,
+    );
+  }
+  if (expectedVersion !== null && snapshot.targetVersion !== expectedVersion) {
+    throw new Error(
+      `Snapshot targetVersion mismatch: requested=${expectedVersion}, snapshot=${snapshot.targetVersion}`,
+    );
   }
   const previous = validatePointersState(snapshot.previous, 'snapshot.previous');
   return { ...snapshot, previous };
@@ -232,6 +266,7 @@ function persistSnapshotDurably(snapshotPath, snapshot) {
 
 /**
  * Checks whether a single pointer's live readback matches its expected state.
+ * For `npm`, checks ALL configured packages when `packages` map is present.
  */
 function pointerMatches(name, livePointer, expected) {
   if (!livePointer || typeof livePointer !== 'object') {
@@ -241,6 +276,7 @@ function pointerMatches(name, livePointer, expected) {
   const expectedTag = expected.releaseTag ?? expected.tag ?? `v${expectedVersion}-binaries`;
   const expectedIndexDigest = expected.indexDigest ? normalizeSha256Digest(expected.indexDigest) : null;
   const expectedImageDigests = expected.imageDigests ?? expected.digests ?? null;
+  const expectedNpmPackages = expected.npmPackages ?? expected.packages ?? null;
 
   if (name === 'binaries') {
     const reasons = [];
@@ -252,8 +288,25 @@ function pointerMatches(name, livePointer, expected) {
     return { ok: reasons.length === 0, reason: reasons.join('; ') };
   }
   if (name === 'npm') {
-    const ok = livePointer.version === expectedVersion;
-    return { ok, reason: ok ? '' : `npm.version=${livePointer.version} != ${expectedVersion}` };
+    const reasons = [];
+    if (livePointer.version !== expectedVersion) {
+      reasons.push(`npm.version=${livePointer.version} != ${expectedVersion}`);
+    }
+    if (expectedNpmPackages && typeof expectedNpmPackages === 'object') {
+      for (const [pkg, wantVer] of Object.entries(expectedNpmPackages)) {
+        const actualVer = livePointer.packages?.[pkg];
+        if (actualVer !== wantVer) {
+          reasons.push(`npm.packages.${pkg}=${actualVer ?? 'missing'} != ${wantVer}`);
+        }
+      }
+    } else if (livePointer.packages && typeof livePointer.packages === 'object') {
+      for (const [pkg, actualVer] of Object.entries(livePointer.packages)) {
+        if (actualVer !== expectedVersion) {
+          reasons.push(`npm.packages.${pkg}=${actualVer ?? 'missing'} != ${expectedVersion}`);
+        }
+      }
+    }
+    return { ok: reasons.length === 0, reason: reasons.join('; ') };
   }
   if (name === 'api') {
     const reasons = [];
@@ -309,7 +362,10 @@ function buildExpectedForSinglePointerRollback(name, previous) {
     };
   }
   if (name === 'npm') {
-    return { version: previous.npm.version };
+    return {
+      version: previous.npm.version,
+      npmPackages: previous.npm.packages ?? null,
+    };
   }
   if (name === 'api') {
     return {
@@ -330,6 +386,7 @@ function buildPointerExpectedFromPrevious(previous) {
     releaseTag: previous.binaries.tag,
     indexDigest: previous.binaries.indexDigest,
     imageDigests: previous.ghcr.digests,
+    npmPackages: previous.npm.packages ?? null,
   };
 }
 
@@ -355,6 +412,7 @@ function buildPointerValueForRollback(name, previous) {
       version: previous.api.version,
       releaseTag: previous.api.releaseTag,
       indexDigest: previous.api.indexDigest,
+      ...(previous.api.candidateId ? { candidateId: previous.api.candidateId } : {}),
     };
   }
   return {
@@ -366,9 +424,9 @@ function buildPointerValueForRollback(name, previous) {
 
 /**
  * Reverts all 4 pointers from a captured `kb.release-pointer-snapshot/1` JSON,
- * reads back live state to determine TRUE restoration status, enforces
- * `< 120_000 ms` SLA separately from restoration completeness, and emits a
- * validated `kb.release-train-rollback/1` receipt.
+ * enforces requested `expectedChannel` / `expectedVersion`, reads back live
+ * state to determine TRUE restoration status, enforces `< 120_000 ms` SLA
+ * separately from completeness, and emits a `kb.release-train-rollback/1` receipt.
  */
 export async function rollbackFromSnapshot({
   snapshot,
@@ -377,11 +435,17 @@ export async function rollbackFromSnapshot({
   trainId = null,
   targetTrainId = null,
   snapshotPath = null,
+  expectedChannel = null,
+  expectedVersion = null,
   allowSimulated = false,
   slaMs = ROLLBACK_SLA_MS,
   now = () => performance.now(),
 } = {}) {
-  const validated = validateSnapshot(snapshot, { allowSimulated });
+  const validated = validateSnapshot(snapshot, {
+    allowSimulated,
+    expectedChannel,
+    expectedVersion,
+  });
   const startMs = now();
   const writeErrors = new Map();
 
@@ -505,19 +569,20 @@ export async function rollbackFromSnapshot({
 }
 
 /**
- * 2-Phase Atomic Promotion across `binaries`, `npm`, `api`, and `ghcr`.
+ * Phase 1 only: pre-flight verify all 4 pointers, credentials, and immutable
+ * candidate targets, then durably write the recovery snapshot with ZERO mutations.
  */
-export async function promoteAtomically({
+export async function prepareSnapshot({
   target,
   adapter,
-  snapshotPath = null,
+  snapshotPath,
   onSnapshotSaved = null,
-  slaMs = ROLLBACK_SLA_MS,
-  now = () => performance.now(),
 } = {}) {
   const validTarget = validateTarget(target);
+  if (!snapshotPath) {
+    throw new Error('prepareSnapshot requires snapshotPath so recovery state is durably persisted before mutation');
+  }
 
-  // Phase 1: Stage & Pre-flight Verify (ZERO mutations!)
   let previousPointers;
   try {
     const rawPrevious = await adapter.readCurrentPointers();
@@ -526,15 +591,12 @@ export async function promoteAtomically({
     return {
       schema: PROMOTION_RESULT_SCHEMA,
       status: 'aborted-preflight',
-      promoted: false,
+      prepared: false,
       mutated: false,
       phase: 1,
       errors: [`Previous pointer state invalid or unreadable: ${error instanceof Error ? error.message : String(error)}`],
       snapshot: null,
       snapshotPath,
-      updatedPointers: [],
-      parity: null,
-      rollback: null,
     };
   }
 
@@ -543,19 +605,15 @@ export async function promoteAtomically({
     return {
       schema: PROMOTION_RESULT_SCHEMA,
       status: 'aborted-preflight',
-      promoted: false,
+      prepared: false,
       mutated: false,
       phase: 1,
       errors: preflight?.errors?.length ? [...preflight.errors] : ['Phase 1 pre-flight verification failed'],
       snapshot: null,
       snapshotPath,
-      updatedPointers: [],
-      parity: null,
-      rollback: null,
     };
   }
 
-  // Durably persist recovery snapshot BEFORE any mutation.
   const snapshot = {
     schema: SNAPSHOT_SCHEMA,
     snapshotId: sanitizeSafeId(`snap-${validTarget.version}-${Date.now()}`, `snap-${Date.now()}`),
@@ -565,21 +623,99 @@ export async function promoteAtomically({
     targetVersion: validTarget.version,
     targetReleaseTag: validTarget.releaseTag,
     targetIndexDigest: validTarget.indexDigest,
+    ...(validTarget.candidateId ? { targetCandidateId: validTarget.candidateId } : {}),
     targetImageDigests: structuredClone(validTarget.imageDigests),
     previous: structuredClone(previousPointers),
   };
 
-  if (snapshotPath) {
-    try {
-      persistSnapshotDurably(snapshotPath, snapshot);
-    } catch (error) {
+  try {
+    persistSnapshotDurably(snapshotPath, snapshot);
+  } catch (error) {
+    return {
+      schema: PROMOTION_RESULT_SCHEMA,
+      status: 'aborted-snapshot-write',
+      prepared: false,
+      mutated: false,
+      phase: 1,
+      errors: [`Failed to persist recovery snapshot at ${snapshotPath}: ${error instanceof Error ? error.message : String(error)}`],
+      snapshot: null,
+      snapshotPath,
+    };
+  }
+  if (onSnapshotSaved) {
+    await onSnapshotSaved(snapshot);
+  }
+
+  return {
+    schema: PROMOTION_RESULT_SCHEMA,
+    status: 'snapshot-prepared',
+    prepared: true,
+    mutated: false,
+    phase: 1,
+    errors: [],
+    snapshot,
+    snapshotPath,
+  };
+}
+
+/**
+ * 2-Phase Atomic Promotion across `binaries`, `npm`, `api`, and `ghcr`.
+ * If `preCapturedSnapshot` is supplied, validates it against the target and skips
+ * re-running Phase 1 snapshot creation (used after workflow artifact upload).
+ */
+export async function promoteAtomically({
+  target,
+  adapter,
+  snapshotPath = null,
+  preCapturedSnapshot = null,
+  onSnapshotSaved = null,
+  slaMs = ROLLBACK_SLA_MS,
+  now = () => performance.now(),
+} = {}) {
+  const validTarget = validateTarget(target);
+  let snapshot = null;
+
+  if (preCapturedSnapshot !== null) {
+    snapshot = validateSnapshot(preCapturedSnapshot, {
+      allowSimulated: false,
+      expectedChannel: validTarget.channel,
+      expectedVersion: validTarget.version,
+    });
+    if (snapshot.targetIndexDigest !== validTarget.indexDigest) {
+      throw new Error(
+        `Snapshot targetIndexDigest mismatch: snapshot=${snapshot.targetIndexDigest}, target=${validTarget.indexDigest}`,
+      );
+    }
+    if (snapshot.targetReleaseTag !== validTarget.releaseTag) {
+      throw new Error(
+        `Snapshot targetReleaseTag mismatch: snapshot=${snapshot.targetReleaseTag}, target=${validTarget.releaseTag}`,
+      );
+    }
+  } else {
+    if (!snapshotPath) {
       return {
         schema: PROMOTION_RESULT_SCHEMA,
         status: 'aborted-snapshot-write',
         promoted: false,
         mutated: false,
         phase: 1,
-        errors: [`Failed to persist recovery snapshot at ${snapshotPath}: ${error instanceof Error ? error.message : String(error)}`],
+        errors: ['Live promotion requires snapshotPath (or preCapturedSnapshot) so recovery state is persisted before mutation'],
+        snapshot: null,
+        snapshotPath: null,
+        updatedPointers: [],
+        parity: null,
+        rollback: null,
+      };
+    }
+    const prepared = await prepareSnapshot({ target: validTarget, adapter, snapshotPath, onSnapshotSaved });
+    if (!prepared.prepared) {
+      return {
+        schema: PROMOTION_RESULT_SCHEMA,
+        status: prepared.status,
+        promoted: false,
+        mutated: false,
+        phase: 1,
+        errors: prepared.errors,
         snapshot: null,
         snapshotPath,
         updatedPointers: [],
@@ -587,9 +723,7 @@ export async function promoteAtomically({
         rollback: null,
       };
     }
-  }
-  if (onSnapshotSaved) {
-    await onSnapshotSaved(snapshot);
+    snapshot = prepared.snapshot;
   }
 
   // Phase 2: Promote pointers (binaries always advances last) & 4-way parity check.
@@ -643,6 +777,8 @@ export async function promoteAtomically({
     trainId: validTarget.trainId ?? null,
     targetTrainId: validTarget.previousTrainId ?? null,
     snapshotPath,
+    expectedChannel: validTarget.channel,
+    expectedVersion: validTarget.version,
     slaMs,
     now,
   });
@@ -689,7 +825,8 @@ function defaultExec(cmd, args, options = {}) {
  * Production pointer adapter reusing existing repository publication mechanisms:
  *   - `binaries`: GitHub Release `binaries-<channel>/channel.json` via `gh`
  *   - `npm`: `npm view` / `npm dist-tag add` using existing `NPM_TOKEN`/`NODE_AUTH_TOKEN`
- *   - `api`: HTTP GET/PUT to `<apiBaseUrl>/releases/<channel>` using Bearer auth
+ *   - `api`: HTTP GET/PUT to `<KB_MARKETPLACE_REGISTRY_URL|api.kblabs.ru>/releases/<channel>`
+ *     using strictly `KB_MARKETPLACE_PUBLISH_TOKEN` (never GitHub credentials)
  *   - `ghcr`: `skopeo` (or `docker buildx imagetools`) digest-preserving tag copies
  */
 export function createProductionPointerAdapter({
@@ -698,17 +835,30 @@ export function createProductionPointerAdapter({
   channel = 'stable',
   npmRegistry = DEFAULT_NPM_REGISTRY,
   npmPackages = DEFAULT_NPM_PACKAGES,
-  apiBaseUrl = DEFAULT_API_URL,
+  apiBaseUrl = null,
   env = process.env,
   exec = defaultExec,
   fetchImpl = globalThis.fetch,
   resolveExistingDigest = defaultResolveExistingDigest,
 } = {}) {
+  if (!Array.isArray(npmPackages) || npmPackages.length === 0) {
+    throw new Error('npmPackages must be a non-empty array');
+  }
   const distTag = channel === 'stable' ? 'latest' : 'canary';
   const ghcrTag = channel === 'stable' ? 'latest' : 'canary';
   const channelRelease = `binaries-${channel}`;
-  const cleanApiBase = apiBaseUrl.replace(/\/+$/, '');
-  const apiEndpoint = `${cleanApiBase}/releases/${channel}`;
+  const resolvedApiBase = (apiBaseUrl ?? env.KB_MARKETPLACE_REGISTRY_URL ?? DEFAULT_API_URL).replace(/\/+$/, '');
+  const apiEndpoint = `${resolvedApiBase}/releases/${channel}`;
+
+  const requireApiPublishToken = () => {
+    const token = env.KB_MARKETPLACE_PUBLISH_TOKEN ?? '';
+    if (!token) {
+      throw new Error(
+        'KB_MARKETPLACE_PUBLISH_TOKEN is required to authenticate API release pointer operations (GitHub tokens are never forwarded to api.kblabs.ru)',
+      );
+    }
+    return token;
+  };
 
   const requireTokenForNpmWrite = () => {
     const token = env.NPM_TOKEN ?? env.NODE_AUTH_TOKEN ?? '';
@@ -777,6 +927,7 @@ export function createProductionPointerAdapter({
       version,
       releaseTag: body.releaseTag ?? body.tag,
       indexDigest: normalizeSha256Digest(body.indexDigest, 'api.indexDigest'),
+      ...(body.candidateId ? { candidateId: body.candidateId } : {}),
     };
   };
 
@@ -791,7 +942,6 @@ export function createProductionPointerAdapter({
       }
       digests[service] = normalizeSha256Digest(digest, `ghcr.${service}`);
     }
-    // Derive ghcr pointer version from OCI version label of the first service when available.
     try {
       const cfgRaw = exec('skopeo', ['inspect', '--config', `docker://${registryPrefix}/${IMAGE_NAMES[0]}:${ghcrTag}`], { env });
       const cfg = JSON.parse(cfgRaw || '{}');
@@ -800,7 +950,6 @@ export function createProductionPointerAdapter({
       resolvedVersion = null;
     }
     if (!resolvedVersion) {
-      // Fallback: match against API / binaries version only if caller provided one; otherwise read docker inspect.
       try {
         const cfgRaw = exec(
           'docker',
@@ -832,17 +981,34 @@ export function createProductionPointerAdapter({
       const errors = [];
       const verified = [];
 
-      // 1. Verify binaries immutable release exists and release-index.json digest matches.
+      // 0. Validate write credentials upfront before any mutation.
+      try {
+        requireApiPublishToken();
+        requireTokenForNpmWrite();
+      } catch (error) {
+        errors.push(`credentials: ${error instanceof Error ? error.message : String(error)}`);
+      }
+
+      // 1. Verify binaries immutable release exists, release-index.json digest matches,
+      //    and index metadata matches target version/candidate identity.
       try {
         const dir = mkdtempSync(join(tmpdir(), 'kb-bin-verify-'));
         try {
           exec('gh', ['release', 'download', target.releaseTag, '--repo', repository, '--pattern', 'release-index.json', '--dir', dir], { env });
-          const actualDigest = `sha256:${createHash('sha256').update(readFileSync(join(dir, 'release-index.json'))).digest('hex')}`;
+          const rawBytes = readFileSync(join(dir, 'release-index.json'));
+          const actualDigest = `sha256:${createHash('sha256').update(rawBytes).digest('hex')}`;
           if (actualDigest !== target.indexDigest) {
-            errors.push(`binaries: ${target.releaseTag}/release-index.json digest=${actualDigest} != expected=${target.indexDigest}`);
-          } else {
-            verified.push('binaries');
+            throw new Error(`${target.releaseTag}/release-index.json digest=${actualDigest} != expected=${target.indexDigest}`);
           }
+          const parsedIndex = JSON.parse(rawBytes.toString('utf8'));
+          const indexVersion = parsedIndex?.version ?? parsedIndex?.platforms?.[0]?.version ?? null;
+          if (indexVersion && indexVersion !== target.version) {
+            throw new Error(`${target.releaseTag}/release-index.json version=${indexVersion} != expected=${target.version}`);
+          }
+          if (target.candidateId && parsedIndex?.candidateId && parsedIndex.candidateId !== target.candidateId) {
+            throw new Error(`${target.releaseTag}/release-index.json candidateId=${parsedIndex.candidateId} != expected=${target.candidateId}`);
+          }
+          verified.push('binaries');
         } finally {
           rmSync(dir, { recursive: true, force: true });
         }
@@ -850,7 +1016,7 @@ export function createProductionPointerAdapter({
         errors.push(`binaries: ${error instanceof Error ? error.message : String(error)}`);
       }
 
-      // 2. Verify every npm package has the immutable target version published.
+      // 2. Verify EVERY configured npm package has the immutable target version published.
       try {
         for (const pkg of npmPackages) {
           const out = exec('npm', ['view', `${pkg}@${target.version}`, 'version', '--registry', npmRegistry], { env });
@@ -863,15 +1029,32 @@ export function createProductionPointerAdapter({
         errors.push(`npm: ${error instanceof Error ? error.message : String(error)}`);
       }
 
-      // 3. Verify API endpoint is reachable and healthy before mutating anything.
+      // 3. Verify API endpoint is reachable AND candidate payload matches identity/version/tag/digest.
       try {
-        const apiRes = await fetchImpl(apiEndpoint, {
+        const candidateEndpoint = `${resolvedApiBase}/releases/candidates/${encodeURIComponent(target.version)}`;
+        const apiRes = await fetchImpl(candidateEndpoint, {
           method: 'GET',
           headers: { Accept: 'application/json' },
           signal: AbortSignal.timeout(15_000),
         });
         if (!apiRes.ok) {
-          throw new Error(`GET ${apiEndpoint} returned HTTP ${apiRes.status}`);
+          throw new Error(`GET ${candidateEndpoint} returned HTTP ${apiRes.status}`);
+        }
+        const body = await apiRes.json();
+        const apiVersion = body.version ?? versionFromReleaseTag(body.releaseTag ?? body.tag);
+        const apiTag = body.releaseTag ?? body.tag;
+        const apiDigest = normalizeSha256Digest(body.indexDigest, 'api.candidate.indexDigest');
+        if (apiVersion !== target.version) {
+          throw new Error(`API candidate version=${apiVersion} != expected=${target.version}`);
+        }
+        if (apiTag !== target.releaseTag) {
+          throw new Error(`API candidate releaseTag=${apiTag} != expected=${target.releaseTag}`);
+        }
+        if (apiDigest !== target.indexDigest) {
+          throw new Error(`API candidate indexDigest=${apiDigest} != expected=${target.indexDigest}`);
+        }
+        if (target.candidateId && body.candidateId && body.candidateId !== target.candidateId) {
+          throw new Error(`API candidateId=${body.candidateId} != expected=${target.candidateId}`);
         }
         verified.push('api');
       } catch (error) {
@@ -929,15 +1112,13 @@ export function createProductionPointerAdapter({
       }
 
       if (name === 'api') {
-        const token = env.API_TOKEN ?? env.GITHUB_TOKEN ?? env.GH_TOKEN ?? '';
-        if (!token) {
-          throw new Error('GITHUB_TOKEN (or API_TOKEN) is required to update the API release pointer');
-        }
+        const token = requireApiPublishToken();
         const payload = {
           channel,
           version: nextValue.version,
           releaseTag: nextValue.releaseTag ?? `v${nextValue.version}-binaries`,
           indexDigest: stripSha256Prefix(nextValue.indexDigest),
+          ...(nextValue.candidateId ? { candidateId: nextValue.candidateId } : {}),
         };
         const res = await fetchImpl(apiEndpoint, {
           method: 'PUT',
@@ -1057,11 +1238,59 @@ function parseNpmPackagesFlag(raw) {
 
 async function main(argv) {
   const [subcommand, ...rest] = argv;
+  if (subcommand === 'prepare-snapshot') {
+    const flags = parseFlags(
+      rest,
+      new Map([
+        ['--manifest', 'manifest'],
+        ['--version', 'version'],
+        ['--channel', 'channel'],
+        ['--release-tag', 'releaseTag'],
+        ['--index-digest', 'indexDigest'],
+        ['--candidate-id', 'candidateId'],
+        ['--snapshot-out', 'snapshotOut'],
+        ['--repo', 'repo'],
+        ['--npm-registry', 'npmRegistry'],
+        ['--npm-packages', 'npmPackages'],
+        ['--api-url', 'apiUrl'],
+      ]),
+    );
+    if (!flags.manifest || !flags.version || !flags.indexDigest || !flags.snapshotOut) {
+      throw new Error('Usage: atomic-promote-pointers.mjs prepare-snapshot --manifest <platform-images.json> --version <ver> --index-digest <sha256:...> --snapshot-out <path> [--channel stable|canary]');
+    }
+    const manifest = JSON.parse(readFileSync(resolve(flags.manifest), 'utf8'));
+    const target = validateTarget({
+      version: flags.version,
+      channel: flags.channel ?? 'stable',
+      releaseTag: flags.releaseTag ?? `v${flags.version}-binaries`,
+      indexDigest: flags.indexDigest,
+      ...(flags.candidateId ? { candidateId: flags.candidateId } : {}),
+      imageDigests: extractDigestMapFromManifest(manifest),
+    });
+    const adapter = createProductionPointerAdapter({
+      repository: flags.repo ?? process.env.GITHUB_REPOSITORY ?? DEFAULT_REPO,
+      channel: target.channel,
+      npmRegistry: flags.npmRegistry ?? DEFAULT_NPM_REGISTRY,
+      npmPackages: parseNpmPackagesFlag(flags.npmPackages),
+      apiBaseUrl: flags.apiUrl ?? null,
+    });
+    const result = await prepareSnapshot({
+      target,
+      adapter,
+      snapshotPath: flags.snapshotOut,
+    });
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    if (!result.prepared) process.exitCode = 1;
+    return;
+  }
+
   if (subcommand === 'rollback') {
     const flags = parseFlags(
       rest,
       new Map([
         ['--snapshot', 'snapshot'],
+        ['--channel', 'channel'],
+        ['--version', 'version'],
         ['--reason', 'reason'],
         ['--receipt-out', 'receiptOut'],
         ['--report-out', 'reportOut'],
@@ -1073,59 +1302,61 @@ async function main(argv) {
       new Set(['--dry-run']),
     );
     if (!flags.snapshot) {
-      throw new Error('Usage: atomic-promote-pointers.mjs rollback --snapshot <snapshot.json> [--reason <text>] [--receipt-out <receipt.json>] [--dry-run]');
+      throw new Error('Usage: atomic-promote-pointers.mjs rollback --snapshot <snapshot.json> --channel <stable|canary> --version <ver> [--reason <text>] [--receipt-out <receipt.json>] [--dry-run]');
     }
     const snapshot = JSON.parse(readFileSync(resolve(flags.snapshot), 'utf8'));
     if (flags.dryRun) {
-      const validated = validateSnapshot(snapshot, { allowSimulated: true });
+      const validated = validateSnapshot(snapshot, {
+        allowSimulated: true,
+        expectedChannel: flags.channel ?? null,
+        expectedVersion: flags.version ?? null,
+      });
+      // Distinct dry-run simulation schema — never emits an operational `completed` rollback receipt!
       const result = {
+        schema: DRYRUN_ROLLBACK_SCHEMA,
         status: 'dry-run-simulated',
         ok: false,
         simulated: true,
+        restored: false,
         restorationComplete: false,
         slaMet: false,
-        restoredPointers: [],
-        failedPointers: [],
+        plannedOrder: [...ROLLBACK_ORDER],
+        channel: validated.channel,
+        targetVersion: validated.targetVersion,
+        previousVersions: Object.fromEntries(
+          POINTER_NAMES.map((name) => [name, validated.previous[name].version]),
+        ),
+        reason: flags.reason ?? 'Dry-run rollback validation (no mutations executed)',
         snapshotPath: flags.snapshot,
-        receipt: {
-          schema: RELEASE_TRAIN_ROLLBACK_SCHEMA,
-          receiptId: sanitizeSafeId(`rb-${validated.snapshotId}`, `rb-${Date.now()}`),
-          trainId: sanitizeSafeId(`platform-${validated.targetVersion}`, `platform-dry-run`),
-          targetTrainId: null,
-          channel: validated.channel,
-          status: 'completed',
-          executedAt: new Date().toISOString(),
-          reason: flags.reason ?? 'Dry-run rollback validation (no mutations executed)',
-          restoredPointers: {},
-          compensatedTracks: ROLLBACK_ORDER.map((name) => ({
-            track: POINTER_TO_TRACK[name],
-            action: POINTER_ROLLBACK_ACTION[name],
-            status: 'skipped',
-          })),
-          retainedImmutableArtifacts: true,
-        },
       };
-      assertValidRollbackReceipt(result.receipt);
-      writeJsonIfRequested(flags.receiptOut, result.receipt);
       writeJsonIfRequested(flags.reportOut, result);
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return;
     }
 
-    // Live rollback strictly rejects simulated snapshots!
-    validateSnapshot(snapshot, { allowSimulated: false });
+    if (!flags.channel || !flags.version) {
+      throw new Error('Live rollback requires explicit --channel and --version matching the snapshot');
+    }
+    // Live rollback strictly rejects simulated snapshots and channel/version mismatches!
+    validateSnapshot(snapshot, {
+      allowSimulated: false,
+      expectedChannel: flags.channel,
+      expectedVersion: flags.version,
+    });
     const adapter = createProductionPointerAdapter({
       repository: flags.repo ?? process.env.GITHUB_REPOSITORY ?? DEFAULT_REPO,
-      channel: snapshot.channel,
+      channel: flags.channel,
       npmRegistry: flags.npmRegistry ?? DEFAULT_NPM_REGISTRY,
       npmPackages: parseNpmPackagesFlag(flags.npmPackages),
-      apiBaseUrl: flags.apiUrl ?? DEFAULT_API_URL,
+      apiBaseUrl: flags.apiUrl ?? null,
     });
     const result = await rollbackFromSnapshot({
       snapshot,
       adapter,
       reason: flags.reason ?? 'Operator-initiated pointer rollback',
       snapshotPath: flags.snapshot,
+      expectedChannel: flags.channel,
+      expectedVersion: flags.version,
       allowSimulated: false,
     });
     writeJsonIfRequested(flags.receiptOut, result.receipt);
@@ -1144,6 +1375,8 @@ async function main(argv) {
         ['--channel', 'channel'],
         ['--release-tag', 'releaseTag'],
         ['--index-digest', 'indexDigest'],
+        ['--candidate-id', 'candidateId'],
+        ['--snapshot', 'snapshot'],
         ['--snapshot-out', 'snapshotOut'],
         ['--report-out', 'reportOut'],
         ['--repo', 'repo'],
@@ -1154,7 +1387,7 @@ async function main(argv) {
       new Set(['--dry-run']),
     );
     if (!flags.manifest || !flags.version || !flags.indexDigest) {
-      throw new Error('Usage: atomic-promote-pointers.mjs promote --manifest <platform-images.json> --version <ver> --index-digest <sha256:...> [--channel stable|canary] [--release-tag <tag>] [--snapshot-out <path>] [--dry-run]');
+      throw new Error('Usage: atomic-promote-pointers.mjs promote --manifest <platform-images.json> --version <ver> --index-digest <sha256:...> (--snapshot <path> | --snapshot-out <path>) [--channel stable|canary] [--release-tag <tag>] [--dry-run]');
     }
     const manifest = JSON.parse(readFileSync(resolve(flags.manifest), 'utf8'));
     const target = validateTarget({
@@ -1162,6 +1395,7 @@ async function main(argv) {
       channel: flags.channel ?? 'stable',
       releaseTag: flags.releaseTag ?? `v${flags.version}-binaries`,
       indexDigest: flags.indexDigest,
+      ...(flags.candidateId ? { candidateId: flags.candidateId } : {}),
       imageDigests: extractDigestMapFromManifest(manifest),
     });
 
@@ -1204,17 +1438,26 @@ async function main(argv) {
       return;
     }
 
+    if (!flags.snapshot && !flags.snapshotOut) {
+      throw new Error('Live promote requires --snapshot (pre-captured durable snapshot) or --snapshot-out');
+    }
+
+    const preCapturedSnapshot = flags.snapshot
+      ? JSON.parse(readFileSync(resolve(flags.snapshot), 'utf8'))
+      : null;
+
     const adapter = createProductionPointerAdapter({
       repository: flags.repo ?? process.env.GITHUB_REPOSITORY ?? DEFAULT_REPO,
       channel: target.channel,
       npmRegistry: flags.npmRegistry ?? DEFAULT_NPM_REGISTRY,
       npmPackages: parseNpmPackagesFlag(flags.npmPackages),
-      apiBaseUrl: flags.apiUrl ?? DEFAULT_API_URL,
+      apiBaseUrl: flags.apiUrl ?? null,
     });
     const result = await promoteAtomically({
       target,
       adapter,
-      snapshotPath: flags.snapshotOut ?? null,
+      snapshotPath: flags.snapshotOut ?? flags.snapshot,
+      preCapturedSnapshot,
     });
     writeJsonIfRequested(flags.reportOut, result);
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -1249,7 +1492,7 @@ async function main(argv) {
           channel: flags.channel ?? 'stable',
           npmRegistry: flags.npmRegistry ?? DEFAULT_NPM_REGISTRY,
           npmPackages: parseNpmPackagesFlag(flags.npmPackages),
-          apiBaseUrl: flags.apiUrl ?? DEFAULT_API_URL,
+          apiBaseUrl: flags.apiUrl ?? null,
         }).readCurrentPointers();
     const result = verifyFourWayParity(pointers, {
       version: flags.version,
@@ -1263,7 +1506,7 @@ async function main(argv) {
   }
 
   throw new Error(
-    `Unknown subcommand: ${subcommand ?? '(missing)'}. Expected promote, rollback, or verify-parity.`,
+    `Unknown subcommand: ${subcommand ?? '(missing)'}. Expected prepare-snapshot, promote, rollback, or verify-parity.`,
   );
 }
 

@@ -48,6 +48,11 @@ on:
         type: string
         required: false
         default: '@kb-labs/commit'
+      candidate_source_url:
+        description: Optional staged candidate binary source URL so bare update resolves candidate before promotion
+        type: string
+        required: false
+        default: ''
       dry_run:
         description: Validate contract and pinned Compose without mutating host or booting containers
         type: boolean
@@ -89,6 +94,11 @@ on:
         type: string
         required: false
         default: '@kb-labs/commit'
+      candidate_source_url:
+        description: Optional staged candidate binary source URL
+        type: string
+        required: false
+        default: ''
       dry_run:
         description: Validate contract and pinned Compose without booting containers
         type: boolean
@@ -164,6 +174,7 @@ jobs:
           CHANNEL: ${{ inputs.channel || 'stable' }}
           MODE: ${{ inputs.mode || 'full' }}
           MARKETPLACE_PLUGIN: ${{ inputs.marketplace_plugin || '@kb-labs/commit' }}
+          CANDIDATE_SOURCE_URL: ${{ inputs.candidate_source_url }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
@@ -180,6 +191,9 @@ jobs:
             --base-compose-file infra/docker-compose.backend.yml
             --report .kb/ring0-out/ring0-report.json
           )
+          if [ -n "$CANDIDATE_SOURCE_URL" ]; then
+            args+=(--candidate-source-url "$CANDIDATE_SOURCE_URL")
+          fi
           if [ -n "$PREVIOUS_VERSION" ]; then
             args+=(--previous-version "$PREVIOUS_VERSION")
           fi

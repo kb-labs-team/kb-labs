@@ -198,6 +198,7 @@ jobs:
           INPUT_CANDIDATE_ID: ${{ inputs.candidate_id }}
           INPUT_CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
           INPUT_BUNDLE_DIGEST: ${{ inputs.bundle_digest }}
+          INPUT_PREVIOUS_VERSION: ${{ inputs.previous_version }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
@@ -245,6 +246,12 @@ jobs:
           const hasCandidateMetadata = presentCount === 3;
           if (dryRun === 'false' && !hasCandidateMetadata) {
             fail('Live release train (dry_run=false) requires candidate_id, candidate_run_id, and bundle_digest');
+          }
+          const previousVersion = (process.env.INPUT_PREVIOUS_VERSION ?? '').trim();
+          if (dryRun === 'false' && channel === 'stable') {
+            if (!previousVersion || !SEMVER_EXACT.test(previousVersion)) {
+              fail(`Live stable release train requires exact SemVer previous_version for Ring 0 gate (got '${previousVersion}')`);
+            }
           }
           if (hasCandidateMetadata) {
             if (!SAFE_ID.test(candidateId)) fail(`Invalid candidate_id: ${candidateId}`);
@@ -1201,7 +1208,7 @@ jobs:
       needs.plan.result == 'success' &&
       needs.aggregate.result == 'success' &&
       needs.plan.outputs.dry_run == 'false' &&
-      inputs.previous_version != ''
+      needs.plan.outputs.channel == 'stable'
     permissions:
       contents: read
       actions: read
@@ -1234,6 +1241,9 @@ jobs:
       channel: ${{ needs.plan.outputs.channel }}
       index_digest: ${{ needs.verify_scorecard.outputs.release_index_sha256 }}
       manifest_artifact: ${{ needs.images.outputs.manifest_artifact }}
+      ring0_report_artifact: ring0-gate-report-${{ needs.plan.outputs.version }}
       dry_run: false
     secrets:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      KB_MARKETPLACE_PUBLISH_TOKEN: ${{ secrets.KB_MARKETPLACE_PUBLISH_TOKEN }}
+      KB_MARKETPLACE_REGISTRY_URL: ${{ secrets.KB_MARKETPLACE_REGISTRY_URL }}
