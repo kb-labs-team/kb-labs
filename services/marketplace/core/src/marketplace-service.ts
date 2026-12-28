@@ -2112,7 +2112,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     };
   }
 
-  private async resolveEntryPath(scopeRoot: string, id: string, entry: MarketplaceLockEntry): Promise<string | undefined> {
+  async resolveEntryPath(scopeRoot: string, id: string, entry: MarketplaceLockEntry): Promise<string | undefined> {
     if ('link' in entry && entry.link) {return path.resolve(scopeRoot, entry.link);}
     if ('resolvedPath' in entry && entry.resolvedPath) {return path.resolve(scopeRoot, entry.resolvedPath);}
     if (entry.source === 'marketplace' && 'package' in entry && typeof entry.package === 'string' && this.extensionStore && entry.version) {
@@ -3389,7 +3389,7 @@ async function extractAdapterMetadata(
   if (packageRoot) {
     manifest = await loadAdapterManifestStatic(packageRoot, packageId).catch(() => null);
     const resolvedRoot = await fs.realpath(packageRoot).catch(() => path.resolve(packageRoot));
-    const pkgPath = await resolveContainedFile(packageRoot, resolvedRoot, 'package.json');
+    const pkgPath = await resolveContainedFile(packageRoot, resolvedRoot, 'package.json').catch(() => undefined);
     if (pkgPath) {
       const parsedPkg = await readJsonFileIfPresent(pkgPath).catch(() => undefined);
       if (isPlainRecord(parsedPkg)) {

@@ -2155,6 +2155,18 @@ describe('MarketplaceService', () => {
           'redis-cache',
         ]);
 
+        // Even when the entire package directory is unreadable (EACCES on package.json), listing and uninstall succeed.
+        await fs.chmod(unreadableAdapterDir, 0o000);
+        try {
+          const listedInaccessible = await protectedService.list({ scope: 'platform' });
+          expect(listedInaccessible.map((item) => item.id).sort()).toEqual([
+            '@kb-labs/unreadable-adapter',
+            'redis-cache',
+          ]);
+        } finally {
+          await fs.chmod(unreadableAdapterDir, 0o755);
+        }
+
         const syncScanDir = path.join(tmpDir, 'scan-packages', 'unreadable-scan-adapter');
         await fs.mkdir(path.join(syncScanDir, 'dist'), { recursive: true });
         await fs.writeFile(path.join(syncScanDir, 'package.json'), JSON.stringify({

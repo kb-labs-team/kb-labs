@@ -1449,4 +1449,173 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       rmSync(projectDir, { recursive: true, force: true });
     }
   });
+
+  // case: S-433.4
+  it('resolves permissions from extension-store entries without cache and checks package.json when legacy manifest.json omits permissions', async () => {
+    const storePkgDir = path.join(root, 'store', 'entries', 'acme-store-plugin');
+    mkdirSync(storePkgDir, { recursive: true });
+    const storePerms = { network: { fetch: ['https://store.example.com/*'] } };
+    writeFileSync(path.join(storePkgDir, 'package.json'), JSON.stringify({
+      name: '@acme/store-plugin',
+      version: '2.0.0',
+    }));
+    writeFileSync(path.join(storePkgDir, 'kb.plugin.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@acme/store-plugin',
+      version: '2.0.0',
+      permissions: storePerms,
+    }));
+
+    const legacyPkgDir = path.join(root, 'plugins', 'legacy-with-pkg-perms');
+    mkdirSync(legacyPkgDir, { recursive: true });
+    const legacyPerms = { env: { read: ['LEGACY_TOKEN'] } };
+    writeFileSync(path.join(legacyPkgDir, 'manifest.json'), JSON.stringify({
+      id: '@acme/legacy-with-pkg-perms',
+      version: '1.0.0',
+    }));
+    writeFileSync(path.join(legacyPkgDir, 'package.json'), JSON.stringify({
+      name: '@acme/legacy-with-pkg-perms',
+      version: '1.0.0',
+      kb: { permissions: legacyPerms },
+    }));
+
+    mkdirSync(path.join(root, '.kb'), { recursive: true });
+    writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+      schema: 'kb.marketplace/3',
+      plugins: {
+        '@acme/store-plugin': {
+          source: 'marketplace',
+          marketplaceSource: 'npm',
+          signatureStatus: 'unsigned',
+          package: '@acme/store-plugin',
+          version: '2.0.0',
+          integrity: 'sha256-c3RvcmU=',
+          artifactSha256: 'b'.repeat(64),
+          enabled: true,
+        },
+        '@acme/legacy-with-pkg-perms': {
+          source: 'local',
+          link: './plugins/legacy-with-pkg-perms',
+          version: '1.0.0',
+          enabled: true,
+        },
+      },
+    }));
+
+    const lookupCalls: Array<{ name: string; version: string; expectedIntegrity?: string }> = [];
+    const extensionStore = {
+      root: path.join(root, 'store'),
+      casDir: path.join(root, 'store', 'cas'),
+      entriesDir: path.join(root, 'store', 'entries'),
+      async lookup(req: { name: string; version: string; expectedIntegrity?: string }) {
+        lookupCalls.push(req);
+        if (req.name === '@acme/store-plugin' && req.version === '2.0.0' && req.expectedIntegrity === 'sha256-c3RvcmU=') {
+          return {
+            entry: {
+              schema: 'kb.store-entry/1' as const,
+              name: req.name,
+              version: req.version,
+              kind: 'plugin' as const,
+              integrity: req.expectedIntegrity,
+              installedAt: '2026-12-28T00:00:00.000Z',
+            },
+            packageRoot: storePkgDir,
+            entryDir: storePkgDir,
+          };
+        }
+        return null;
+      },
+      async resolve(req: { name: string; version: string; expectedIntegrity?: string }) {
+        const hit = await this.lookup(req);
+        if (!hit) { throw new Error('missing store entry'); }
+        return hit;
+      },
+      async listEntries() { return []; },
+    };
+
+    const baseLogger = new NoOpLogger();
+    const logger = createContextLogger(baseLogger, {
+      applicationId: 'marketplace-api-test',
+      serviceId: 'marketplace',
+      instanceId: 'test',
+      layer: 'service',
+    });
+    const service = new MarketplaceService({
+      platformRoot: root,
+      sources: [],
+      extensionStore,
+      logger: baseLogger,
+      allowLocalPaths: true,
+      resolveSelectedAdapterSlot: async () => null,
+    });
+    const app = await createServer({ service, logger });
+    try {
+      const storeGrant = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/store-plugin',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'pinned',
+          version: '2.0.0',
+          artifactSha256: 'b'.repeat(64),
+          source: 'marketplace',
+          permissions: storePerms,
+        },
+      });
+      expect(storeGrant.statusCode).toBe(200);
+      expect(storeGrant.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(storePerms),
+      );
+      expect(lookupCalls).toContainEqual({
+        name: '@acme/store-plugin',
+        version: '2.0.0',
+        expectedIntegrity: 'sha256-c3RvcmU=',
+      });
+
+      const legacyForged = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/legacy-with-pkg-perms',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/legacy-with-pkg-perms',
+          source: 'local',
+          permissions: [],
+          isLinked: true,
+        },
+      });
+      expect(legacyForged.statusCode).toBe(409);
+      expect(legacyForged.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const legacyOk = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/legacy-with-pkg-perms',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/legacy-with-pkg-perms',
+          source: 'local',
+          permissions: legacyPerms,
+          isLinked: true,
+        },
+      });
+      expect(legacyOk.statusCode).toBe(200);
+      expect(legacyOk.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(legacyPerms),
+      );
+    } finally {
+      await app.close();
+    }
+  });
 });

@@ -238,6 +238,7 @@ export async function resolveAuthoritativeInstalledPermissionsResult(
   const svc = marketplace as unknown as {
     getPlatformRoot?: () => string;
     resolveScopeRoot?: (scopeCtx: ScopeContext) => string;
+    resolveEntryPath?: (scopeRoot: string, id: string, entry: Record<string, unknown>) => Promise<string | undefined>;
     getEntry?: (scopeCtx: ScopeContext, id: string) => Promise<Record<string, unknown> | null>;
     list?: (scopeCtx: ScopeContext) => Promise<Array<Record<string, unknown>>>;
   };
@@ -271,9 +272,16 @@ export async function resolveAuthoritativeInstalledPermissionsResult(
     const platformRoot = typeof svc.getPlatformRoot === 'function' ? svc.getPlatformRoot() : process.cwd();
     scopeRoot = path.resolve(platformRoot);
   }
-  const rawPackagePath = typeof entry.link === 'string' && entry.link.length > 0
+  let rawPackagePath = typeof entry.link === 'string' && entry.link.length > 0
     ? entry.link
     : (typeof entry.resolvedPath === 'string' && entry.resolvedPath.length > 0 ? entry.resolvedPath : undefined);
+  if (!rawPackagePath && typeof svc.resolveEntryPath === 'function') {
+    try {
+      rawPackagePath = await svc.resolveEntryPath(scopeRoot, canonicalId, entry);
+    } catch {
+      return { status: 'unresolved', reason: 'Installed package could not be verified in the extension store.' };
+    }
+  }
   if (rawPackagePath) {
     const candidateRoot = path.isAbsolute(rawPackagePath)
       ? rawPackagePath
@@ -304,14 +312,15 @@ export async function resolveAuthoritativeInstalledPermissionsResult(
       if (manifestJson.status === 'invalid') {
         return { status: 'unresolved', reason: 'Installed manifest.json could not be read safely.' };
       }
-      if (manifestJson.status === 'present') {
-        if ('permissions' in manifestJson.data && manifestJson.data.permissions !== undefined) {
-          return { status: 'resolved', permissions: manifestJson.data.permissions };
-        }
-        if ('id' in manifestJson.data || 'schema' in manifestJson.data) {
-          return { status: 'resolved', permissions: [] };
-        }
+      if (
+        manifestJson.status === 'present'
+        && 'permissions' in manifestJson.data
+        && manifestJson.data.permissions !== undefined
+      ) {
+        return { status: 'resolved', permissions: manifestJson.data.permissions };
       }
+      const hasLegacyManifestIdentity = manifestJson.status === 'present'
+        && ('id' in manifestJson.data || 'schema' in manifestJson.data);
       const pkgJson = await readContainedJsonSafe(resolvedRoot, 'package.json');
       if (pkgJson.status === 'invalid') {
         return { status: 'unresolved', reason: 'Installed package.json could not be read safely.' };
@@ -351,6 +360,9 @@ export async function resolveAuthoritativeInstalledPermissionsResult(
         if (typeof adapterField?.manifest === 'string' && adapterField.manifest.length > 0) {
           return { status: 'unresolved', reason: 'Declared adapter manifest could not be loaded.' };
         }
+      }
+      if (hasLegacyManifestIdentity) {
+        return { status: 'resolved', permissions: [] };
       }
     }
   }
