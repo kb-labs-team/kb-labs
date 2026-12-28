@@ -189,3 +189,22 @@ func TestSpecRequiresTrustedRegistry(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltinSuiteAllowsCandidateNpmOnly(t *testing.T) {
+	cases := []struct {
+		suite string
+		want  bool
+	}{
+		{"installer-p0-core", true},
+		{"installer-explore-corepack", false},
+		{"smoke", false},
+		{"activity", false},
+		{"marketplace-rbac-and-registry", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := builtinSuiteAllowsCandidateNpmOnly(tc.suite); got != tc.want {
+			t.Errorf("builtinSuiteAllowsCandidateNpmOnly(%q) = %v, want %v", tc.suite, got, tc.want)
+		}
+	}
+}

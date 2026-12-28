@@ -451,12 +451,14 @@ func newRunCommand() *cobra.Command {
 				if regURL := strings.TrimSpace(os.Getenv("KB_TEST_REGISTRY_URL")); regURL != "" {
 					provisionEnv = map[string]string{"KB_TEST_REGISTRY_URL": regURL}
 				}
+				allowCandidateNpmOnly := (preloadedSpec != nil && !specRequiresTrustedRegistry(preloadedSpec)) ||
+					(preloadedSpec == nil && specPath == "" && shardName == "" && playwrightJSONPath == "" && builtinSuiteAllowsCandidateNpmOnly(suiteName))
 				var err error
 				managed, err = host.ProvisionManagedHost(ctx, host.ManagedHostConfig{
 					SnapshotDir:           provisionFrom,
 					PlatformRoot:          effectiveInstallRoot,
 					DossierDir:            dossierDir,
-					AllowCandidateNpmOnly: preloadedSpec != nil && !specRequiresTrustedRegistry(preloadedSpec),
+					AllowCandidateNpmOnly: allowCandidateNpmOnly,
 					Env:                   provisionEnv,
 				})
 				timing.ProvisionMs = time.Since(provisionStart).Milliseconds()
@@ -1527,6 +1529,18 @@ func newSummarizeFailuresCommand() *cobra.Command {
 	cmd.Flags().StringVar(&reportDir, "report-dir", "", "Shard report directory containing diagnostic bundles or host dossiers")
 	cmd.Flags().StringVar(&markdownOut, "markdown-out", "", "Optional path to append rendered Markdown when failure count > 0")
 	return cmd
+}
+
+// builtinSuiteAllowsCandidateNpmOnly reports whether a built-in Go suite is
+// candidate-compatible and installs candidate plugins from the local npm
+// fixture without testing trusted Marketplace Registry endpoints.
+func builtinSuiteAllowsCandidateNpmOnly(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "installer-p0-core":
+		return true
+	default:
+		return false
+	}
 }
 
 // specRequiresTrustedRegistry reports whether a Journey spec explicitly
