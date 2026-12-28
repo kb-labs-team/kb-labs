@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +58,21 @@ func channelFromPackageTag(tag string) string {
 	return match[1]
 }
 
+// resolveSmokeChannel prefers the explicit channel passed by the delivery
+// workflow (KB_CREATE_CHANNEL) because newer candidate tags
+// ("candidate-<candidate_id>") no longer embed the channel name. When unset
+// or unrecognized, it falls back to channelFromPackageTag and finally "canary".
+func resolveSmokeChannel(explicitChannel, packageTag string) string {
+	switch strings.TrimSpace(explicitChannel) {
+	case "stable", "canary":
+		return strings.TrimSpace(explicitChannel)
+	}
+	if channel := channelFromPackageTag(packageTag); channel != "" {
+		return channel
+	}
+	return "canary"
+}
+
 func releaseJourneyArgs(action, index, platform, project, channel, registry string) []string {
 	args := []string{action, "--index", index, "--platform-root", platform, "--project-root", project, "--platform-channel", channel, "--policy", "strict"}
 	if registry != "" {
@@ -90,6 +106,28 @@ func TestChannelFromPackageTagMatchesDeliveredCandidateFormat(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			if got := channelFromPackageTag(testCase.tag); got != testCase.want {
 				t.Fatalf("channelFromPackageTag(%q) = %q, want %q", testCase.tag, got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestResolveSmokeChannel(t *testing.T) {
+	cases := []struct {
+		name            string
+		explicitChannel string
+		packageTag      string
+		want            string
+	}{
+		{name: "explicit stable with opaque candidate tag", explicitChannel: "stable", packageTag: "candidate-cand-3e42939e8eba", want: "stable"},
+		{name: "explicit canary overrides legacy stable tag", explicitChannel: "canary", packageTag: "candidate-platform-2.119.0-stable-30310c8f10a2", want: "canary"},
+		{name: "empty explicit falls back to legacy stable tag", explicitChannel: "", packageTag: "candidate-platform-2.119.0-stable-30310c8f10a2", want: "stable"},
+		{name: "empty explicit with opaque tag defaults to canary", explicitChannel: "", packageTag: "candidate-cand-3e42939e8eba", want: "canary"},
+		{name: "invalid explicit falls back to legacy stable tag", explicitChannel: "unknown", packageTag: "candidate-platform-2.119.0-stable-30310c8f10a2", want: "stable"},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := resolveSmokeChannel(testCase.explicitChannel, testCase.packageTag); got != testCase.want {
+				t.Fatalf("resolveSmokeChannel(%q, %q) = %q, want %q", testCase.explicitChannel, testCase.packageTag, got, testCase.want)
 			}
 		})
 	}
@@ -170,10 +208,7 @@ func runReleaseJourney(t *testing.T, index, launcher string) {
 	// be "canary" — resolve.Plan fails closed with an empty subject value
 	// whenever the requested channel is absent from the index, so requesting
 	// a channel the index doesn't have is not a resolvable configuration.
-	channel := channelFromPackageTag(os.Getenv("KB_CREATE_PACKAGE_TAG"))
-	if channel == "" {
-		channel = "canary"
-	}
+	channel := resolveSmokeChannel(os.Getenv("KB_CREATE_CHANNEL"), os.Getenv("KB_CREATE_PACKAGE_TAG"))
 
 	registry := os.Getenv("KB_REGISTRY_URL")
 	args := releaseJourneyArgs("apply", index, platform, project, channel, registry)

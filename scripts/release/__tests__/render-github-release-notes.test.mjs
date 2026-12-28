@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -138,6 +138,81 @@ test('CLI --source git generates notes from a real temporary git repo', () => {
     const content = readFileSync(outPath, 'utf8');
     assert.match(content, /## KB Labs v2\.124\.0 \(stable\)/);
     assert.match(content, /\*\*studio:\*\* refresh plugins cache/);
+    assert.match(content, /compare\/v2\.123\.0-binaries\.\.\.v2\.124\.0-binaries/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI --source github uses --jq projection on releases and compare calls', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-release-notes-gh-'));
+  try {
+    const fakeGh = join(dir, 'gh');
+    const callsLog = join(dir, 'calls.log');
+    writeFileSync(
+      fakeGh,
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(callsLog)}, JSON.stringify(args) + '\\n');
+const jqIdx = args.indexOf('--jq');
+if (jqIdx === -1 || !args[jqIdx + 1]) {
+  process.stderr.write('expected --jq projection argument\\n');
+  process.exit(2);
+}
+const endpoint = args[1] || '';
+if (endpoint.includes('/releases?')) {
+  process.stdout.write(JSON.stringify([
+    { tag_name: 'v2.124.0-binaries', draft: false, prerelease: false },
+    { tag_name: 'v2.123.0-binaries', draft: false, prerelease: false },
+  ]));
+} else if (endpoint.includes('/compare/')) {
+  process.stdout.write(JSON.stringify([
+    { sha: '1111111aaaa', subject: 'feat(release): projected compare notes (#1162)' },
+    { sha: '2222222bbbb', subject: 'fix(smoke): pass channel explicitly (#1162)' },
+  ]));
+} else {
+  process.stderr.write('unexpected endpoint: ' + endpoint + '\\n');
+  process.exit(3);
+}
+`,
+      'utf8',
+    );
+    chmodSync(fakeGh, 0o755);
+
+    const outPath = join(dir, 'notes.md');
+    execFileSync(
+      process.execPath,
+      [
+        SCRIPT_PATH,
+        '--repo', 'kb-labs-team/kb-labs',
+        '--version', '2.124.0',
+        '--channel', 'stable',
+        '--tag', 'v2.124.0-binaries',
+        '--commit', '8b45a5976ed809686331b62c0c6bf8a89f6b93f5',
+        '--candidate-id', 'cand-3e42939e8eba',
+        '--source', 'github',
+        '--out', outPath,
+      ],
+      {
+        cwd: dir,
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ''}` },
+      },
+    );
+
+    const calls = readFileSync(callsLog, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.equal(calls.length, 2);
+    assert.ok(calls[0].includes('--jq'), 'releases call must include --jq');
+    assert.ok(calls[1].includes('--jq'), 'compare call must include --jq');
+
+    const content = readFileSync(outPath, 'utf8');
+    assert.match(content, /### Features/);
+    assert.match(content, /\*\*release:\*\* projected compare notes \(#1162\) \(`1111111`\)/);
+    assert.match(content, /### Bug Fixes/);
+    assert.match(content, /\*\*smoke:\*\* pass channel explicitly \(#1162\) \(`2222222`\)/);
     assert.match(content, /compare\/v2\.123\.0-binaries\.\.\.v2\.124\.0-binaries/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

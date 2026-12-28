@@ -396,6 +396,7 @@ jobs:
         working-directory: tools/kb-create
         env:
           KB_CREATE_RELEASE_INDEX: ${{ github.workspace }}/.kb/release/upload-assets/release-index.json
+          KB_CREATE_CHANNEL: ${{ inputs.channel }}
           KB_CREATE_PACKAGE_TAG: candidate-${{ inputs.candidate_id }}
           KB_REGISTRY_URL: ${{ inputs.channel == 'canary' && steps.delivery-target.outputs.registry || '' }}
         run: |

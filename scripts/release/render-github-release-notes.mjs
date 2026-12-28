@@ -12,6 +12,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+const EXEC_MAX_BUFFER = 64 * 1024 * 1024;
 const BINARIES_TAG_RE = /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?-binaries$/;
 const PLATFORM_TAG_RE = /^platform-v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const PRERELEASE_HINT_RE = /-(?:canary|rc|alpha|beta)\./i;
@@ -198,8 +199,8 @@ function loadFromGitHub({ repo, channel, tag, commit, prevTagOverride }) {
   if (!prevTag) {
     const releasesRaw = execFileSync(
       'gh',
-      ['api', `repos/${repo}/releases?per_page=50`],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      ['api', `repos/${repo}/releases?per_page=50`, '--jq', '[.[] | {tag_name, draft, prerelease}]'],
+      { encoding: 'utf8', maxBuffer: EXEC_MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const releases = JSON.parse(releasesRaw);
     prevTag = selectPreviousReleaseTag(Array.isArray(releases) ? releases : [], {
@@ -211,15 +212,24 @@ function loadFromGitHub({ repo, channel, tag, commit, prevTagOverride }) {
 
   const compareRaw = execFileSync(
     'gh',
-    ['api', `repos/${repo}/compare/${encodeURIComponent(prevTag)}...${encodeURIComponent(commit)}`],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    [
+      'api',
+      `repos/${repo}/compare/${encodeURIComponent(prevTag)}...${encodeURIComponent(commit)}`,
+      '--jq',
+      '[(.commits // [])[] | {sha: .sha, subject: ((.commit.message // "") | split("\\n")[0])}]',
+    ],
+    { encoding: 'utf8', maxBuffer: EXEC_MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] },
   );
-  const compare = JSON.parse(compareRaw);
-  const rawCommits = Array.isArray(compare?.commits) ? compare.commits : [];
-  const commits = rawCommits.map((entry) => ({
-    sha: String(entry?.sha ?? ''),
-    subject: String(entry?.commit?.message ?? '').split(/\r?\n/, 1)[0],
-  }));
+  const parsedCompare = JSON.parse(compareRaw);
+  const commits = Array.isArray(parsedCompare)
+    ? parsedCompare.map((entry) => ({
+        sha: String(entry?.sha ?? ''),
+        subject: String(entry?.subject ?? '').split(/\r?\n/, 1)[0],
+      }))
+    : (Array.isArray(parsedCompare?.commits) ? parsedCompare.commits : []).map((entry) => ({
+        sha: String(entry?.sha ?? ''),
+        subject: String(entry?.commit?.message ?? '').split(/\r?\n/, 1)[0],
+      }));
   return { prevTag, commits };
 }
 
@@ -229,7 +239,7 @@ function loadFromGit({ cwd, channel, tag, commit, prevTagOverride }) {
     const tagsRaw = execFileSync(
       'git',
       ['tag', '--merged', commit, '--sort=-creatordate'],
-      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      { cwd, encoding: 'utf8', maxBuffer: EXEC_MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const tags = tagsRaw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     prevTag = selectPreviousReleaseTag(tags, { channel, currentTag: tag });
@@ -239,7 +249,7 @@ function loadFromGit({ cwd, channel, tag, commit, prevTagOverride }) {
   const logRaw = execFileSync(
     'git',
     ['log', '--no-merges', '--format=%H%x1f%s', `${prevTag}..${commit}`],
-    { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    { cwd, encoding: 'utf8', maxBuffer: EXEC_MAX_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   const commits = logRaw
     .split(/\r?\n/)
