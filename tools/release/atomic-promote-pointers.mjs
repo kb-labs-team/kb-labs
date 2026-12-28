@@ -193,22 +193,55 @@ export function verifyRing0Report(report, {
   if (byName.get('offline_rollback_probe')?.offlineVerified !== true) {
     errors.push('Ring 0 offline_rollback_probe must record offlineVerified: true');
   }
-  if (report.previousVersion && report.targetVersion) {
-    const prevCheck = byName.get('verify_previous_version');
-    const targetCheck = byName.get('verify_target_version');
-    const rbCheck = byName.get('verify_rolled_back_version');
-    const againCheck = byName.get('verify_updated_again_version');
-    if (prevCheck?.observedVersion !== report.previousVersion) {
-      errors.push(`Ring 0 verify_previous_version observedVersion=${prevCheck?.observedVersion ?? '<missing>'} != ${report.previousVersion}`);
-    }
-    if (targetCheck?.observedVersion !== report.targetVersion) {
-      errors.push(`Ring 0 verify_target_version observedVersion=${targetCheck?.observedVersion ?? '<missing>'} != ${report.targetVersion}`);
-    }
-    if (rbCheck?.observedVersion !== report.previousVersion) {
-      errors.push(`Ring 0 verify_rolled_back_version observedVersion=${rbCheck?.observedVersion ?? '<missing>'} != ${report.previousVersion}`);
-    }
-    if (againCheck?.observedVersion !== report.targetVersion) {
-      errors.push(`Ring 0 verify_updated_again_version observedVersion=${againCheck?.observedVersion ?? '<missing>'} != ${report.targetVersion}`);
+  const rollbackStep = byName.get('offline_rollback');
+  if (
+    typeof rollbackStep?.elapsedMs !== 'number' ||
+    !Number.isFinite(rollbackStep.elapsedMs) ||
+    rollbackStep.elapsedMs < 0 ||
+    rollbackStep.elapsedMs >= 10_000 ||
+    rollbackStep.elapsedMs !== report.rollbackElapsedMs
+  ) {
+    errors.push(
+      `Ring 0 offline_rollback.elapsedMs (${JSON.stringify(rollbackStep?.elapsedMs)}) must be in [0, 10000) and equal report.rollbackElapsedMs (${JSON.stringify(report.rollbackElapsedMs)})`,
+    );
+  }
+
+  // Unconditionally require valid, distinct previousVersion and targetVersion + all 4 transitions.
+  if (typeof report.previousVersion !== 'string' || !report.previousVersion.trim()) {
+    errors.push('Ring 0 report is missing previousVersion (N-1)');
+  }
+  if (typeof report.targetVersion !== 'string' || !report.targetVersion.trim()) {
+    errors.push('Ring 0 report is missing targetVersion');
+  }
+  if (report.previousVersion && report.targetVersion && report.previousVersion === report.targetVersion) {
+    errors.push(`Ring 0 previousVersion and targetVersion must differ (both are ${report.targetVersion})`);
+  }
+  const prevCheck = byName.get('verify_previous_version');
+  const targetCheck = byName.get('verify_target_version');
+  const rbCheck = byName.get('verify_rolled_back_version');
+  const againCheck = byName.get('verify_updated_again_version');
+  if (prevCheck?.observedVersion !== report.previousVersion) {
+    errors.push(`Ring 0 verify_previous_version observedVersion=${prevCheck?.observedVersion ?? '<missing>'} != ${report.previousVersion}`);
+  }
+  if (targetCheck?.observedVersion !== report.targetVersion) {
+    errors.push(`Ring 0 verify_target_version observedVersion=${targetCheck?.observedVersion ?? '<missing>'} != ${report.targetVersion}`);
+  }
+  if (rbCheck?.observedVersion !== report.previousVersion) {
+    errors.push(`Ring 0 verify_rolled_back_version observedVersion=${rbCheck?.observedVersion ?? '<missing>'} != ${report.previousVersion}`);
+  }
+  if (againCheck?.observedVersion !== report.targetVersion) {
+    errors.push(`Ring 0 verify_updated_again_version observedVersion=${againCheck?.observedVersion ?? '<missing>'} != ${report.targetVersion}`);
+  }
+  if (expectedIndexDigest) {
+    const want = normalizeSha256Digest(expectedIndexDigest, 'expectedIndexDigest');
+    for (const [stepLabel, entry] of [
+      ['verify_target_version', targetCheck],
+      ['verify_updated_again_version', againCheck],
+    ]) {
+      const got = entry?.indexDigest ? normalizeSha256Digest(entry.indexDigest, `${stepLabel}.indexDigest`) : null;
+      if (got !== want) {
+        errors.push(`Ring 0 ${stepLabel}.indexDigest=${got ?? '<missing>'} != expected=${want}`);
+      }
     }
   }
 
@@ -1175,12 +1208,12 @@ export function createProductionPointerAdapter({
             throw new Error(`${target.releaseTag}/release-index.json digest=${actualDigest} != expected=${target.indexDigest}`);
           }
           const parsedIndex = JSON.parse(rawBytes.toString('utf8'));
-          const indexVersion = parsedIndex?.version ?? parsedIndex?.platforms?.[0]?.version ?? null;
+          // Real release-index.json schema (kb.create.release-index/v2) has NO candidateId field;
+          // candidate identity is bound by exact SHA-256 indexDigest + version here and by candidateId
+          // on the API candidate record and platform-images.json manifest.
+          const indexVersion = parsedIndex?.platforms?.[0]?.version ?? parsedIndex?.version ?? parsedIndex?.channels?.stable ?? null;
           if (indexVersion && indexVersion !== target.version) {
             throw new Error(`${target.releaseTag}/release-index.json version=${indexVersion} != expected=${target.version}`);
-          }
-          if (target.candidateId && parsedIndex?.candidateId !== target.candidateId) {
-            throw new Error(`${target.releaseTag}/release-index.json candidateId=${parsedIndex?.candidateId ?? '<missing>'} != expected=${target.candidateId}`);
           }
           verified.push('binaries');
         } finally {
