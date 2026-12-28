@@ -52,6 +52,38 @@ export type {
 } from "./adapter-defaults.js";
 
 // ═══════════════════════════════════════════════════════════════════════════
+// ADAPTER STATUS — read-only global registry shared with core-runtime
+// ═══════════════════════════════════════════════════════════════════════════
+
+export {
+  getAdapterStatusStore,
+  getAdapterStatus,
+  getAdapterStatusFor,
+  resetAdapterStatus,
+} from "./adapter-status.js";
+export type {
+  AdapterMode,
+  AdapterStatusReason,
+  AdapterSlotStatus,
+} from "./adapter-status.js";
+
+// ═══════════════════════════════════════════════════════════════════════════
+// MONITORING — pure snapshot/degraded helpers reading platform singleton
+// ═══════════════════════════════════════════════════════════════════════════
+
+export {
+  getMonitoringSnapshot,
+  getDegradedStatus,
+} from "./monitoring.js";
+export type {
+  MonitoringSnapshot,
+  MonitoringOptions,
+  DegradedLevel,
+  DegradedStatus,
+  DegradedOptions,
+} from "./monitoring.js";
+
+// ═══════════════════════════════════════════════════════════════════════════
 // ADAPTER INTERFACES (replaceable implementations via kb.config.json)
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -453,6 +485,9 @@ export type {
   INotifierChannel,
   INotifier,
   NotifierDeliveryEvent,
+  NotifierChannelConfig,
+  NotifierRoutingRule,
+  NotifierAdapterOptions,
 } from "./adapters/notifier.js";
 
 // Service transport (platform-only — not in ADAPTER_REGISTRY, never reaches plugin context)

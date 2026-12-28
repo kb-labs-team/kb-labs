@@ -22,7 +22,7 @@
   "scripts": {
     "build": "tsup --config tsup.config.ts && pnpm run copy-bootstrap",
     "clean": "rimraf dist",
-    "copy-bootstrap": "mkdir -p dist && cp ../../core/plugin-runtime/dist/sandbox/bootstrap.js dist/bootstrap.js",
+    "copy-bootstrap": "mkdir -p dist && cp ../../core/plugin-runtime/dist/sandbox/bootstrap.js dist/bootstrap.js && cp ../../core/plugin-runtime/dist/sandbox/esm-loader-hooks.js dist/esm-loader-hooks.js",
     "dev": "tsup --config tsup.config.ts --watch",
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",

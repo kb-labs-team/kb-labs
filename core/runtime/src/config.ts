@@ -325,43 +325,13 @@ export interface PlatformDirConfig {
  */
 
 /**
- * Generic channel config shape. Specific fields (botToken, chatId, etc.) are
- * validated by the channel adapter package — core-runtime stays unaware of them.
+ * Notifier configuration types (canonical definitions live in @kb-labs/core-platform).
  */
-export interface NotifierChannelConfig {
-  /** Channel type identifier — matched to a channel adapter package by the loader. */
-  type: string;
-  [key: string]: unknown;
-}
-
-/** A single routing rule: match criteria → target channel IDs. Rules evaluated top-down (first match wins). */
-export interface NotifierRoutingRule {
-  match: {
-    severity?: Array<"info" | "warn" | "critical">;
-    /** Match by source plugin ID. */
-    source?: string;
-    /** Match by notification code (e.g. 'workflow.failed'). */
-    code?: string;
-  };
-  channels: string[];
-}
-
-/**
- * Notifier adapter options — passed via adapterOptions.notifier in kb.config.json.
- * Analogous to LLMAdapterOptions for adapterOptions.llm.
- */
-export interface NotifierAdapterOptions {
-  /**
-   * Named channel instances. Key = channel ID referenced in routing rules.
-   * @example { "telegram-ops": { type: "telegram", botToken: "...", chatId: "..." } }
-   */
-  channels: Record<string, NotifierChannelConfig>;
-  /**
-   * Routing rules (top-down, first match wins).
-   * @example [{ match: { severity: ["critical"] }, channels: ["telegram-ops"] }]
-   */
-  routing: NotifierRoutingRule[];
-}
+export type {
+  NotifierChannelConfig,
+  NotifierRoutingRule,
+  NotifierAdapterOptions,
+} from "@kb-labs/core-platform";
 
 export interface PlatformConfig {
   /** Platform-root hint (only honored when set in project config). */

@@ -25,6 +25,8 @@ const FORBIDDEN_PATTERNS = [
   '@kb-labs/workflow-*',
   '@kb-labs/rest-api-*',
   '@kb-labs/studio-*',
+  '@kb-labs/sdk-testing',
+  '@kb-labs/sdk-studio-build',
   '@kb-labs/adapters-*',
   '@kb-labs/gateway-*',
   '@kb-labs/host-agent-*',
@@ -33,19 +35,20 @@ const FORBIDDEN_PATTERNS = [
   '@kb-labs/perm-*',
 ]
 
+const pluginBoundaryConfig = {
+  rules: {
+    'no-restricted-imports': ['error', {
+      patterns: FORBIDDEN_PATTERNS.map(pattern => ({
+        group: [pattern],
+        message: `Plugins must depend only on @kb-labs/sdk. Direct imports from platform internals are not allowed. Re-export what you need through SDK.`,
+      })),
+    }],
+  },
+}
+
 export default [
   ...nodePreset,
-
-  {
-    rules: {
-      'no-restricted-imports': ['error', {
-        patterns: FORBIDDEN_PATTERNS.map(pattern => ({
-          group: [pattern],
-          message: `Plugins must depend only on @kb-labs/sdk. Direct imports from platform internals are not allowed. Re-export what you need through SDK.`,
-        })),
-      }],
-    },
-  },
+  pluginBoundaryConfig,
 ]
 
-export { ALLOWED_EXTERNAL, FORBIDDEN_PATTERNS }
+export { ALLOWED_EXTERNAL, FORBIDDEN_PATTERNS, pluginBoundaryConfig }

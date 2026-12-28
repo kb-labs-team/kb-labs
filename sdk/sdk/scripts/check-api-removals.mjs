@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const sdkRepoHint = path.resolve(__dirname, '../../..');
-const glossaryPath = 'packages/sdk/EXPORTS-GLOSSARY.md';
-const breakingAckPath = 'packages/sdk/BREAKING_CHANGE.md';
+const glossaryPath = 'sdk/sdk/EXPORTS-GLOSSARY.md';
+const breakingAckPath = 'sdk/sdk/BREAKING_CHANGE.md';
 
 function run(cmd, cwd) {
   return execSync(cmd, {

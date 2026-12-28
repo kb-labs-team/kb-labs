@@ -4,6 +4,13 @@ export { createIsolatedExecutionBackend } from './isolated-backend.js';
 export { containerUnavailableError, requireAttachedEnvironmentProvider, ContainerProviderUnavailableError } from './isolated-backend.js';
 export { StdioExecutionTransport } from './backends/stdio-execution-transport.js';
 export {
+  GatewayDispatchTransport,
+  GatewayHostResolver,
+  type GatewayDispatchTransportOptions,
+  type GatewayHostResolverOptions,
+  type RetryOn503Options,
+} from './transport/dispatch-transport.js';
+export {
   assertContainerNetworkPermissionsSupported,
   createContainerExecutionSpec,
 } from './container-spec.js';

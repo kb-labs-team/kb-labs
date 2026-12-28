@@ -7,7 +7,7 @@
  * Application-level adapters (LLM, storage, analytics, etc) should NOT import
  * from this sub-path — they need only `@kb-labs/sdk/adapters`.
  *
- * Thin re-export layer over `@kb-labs/core-runtime` and
+ * Thin re-export layer over `@kb-labs/core-platform` and
  * `@kb-labs/core-resource-broker`.
  */
 
@@ -22,7 +22,7 @@ export {
 export type {
   NotifierAdapterOptions,
   NotifierRoutingRule,
-} from '@kb-labs/core-runtime';
+} from '@kb-labs/core-platform';
 
 // Resource broker (used by adapters/notifier-router for queued channels)
 export type { IResourceBroker } from '@kb-labs/core-resource-broker';

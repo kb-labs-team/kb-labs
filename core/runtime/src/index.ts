@@ -222,7 +222,7 @@ export type {
   WorkflowStepContext,
 } from "./core/index.js";
 
-// Monitoring helpers
+// Monitoring helpers (canonical definitions live in @kb-labs/core-platform)
 export {
   getMonitoringSnapshot,
   getDegradedStatus,
@@ -231,7 +231,7 @@ export {
   type DegradedLevel,
   type DegradedStatus,
   type DegradedOptions,
-} from "./monitoring.js";
+} from "@kb-labs/core-platform";
 
 // Adapter status registry — what's actually wired into each slot
 export {
