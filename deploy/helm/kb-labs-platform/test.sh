@@ -94,6 +94,87 @@ case "$OUT" in
   *"wait-for-state-daemon"*) pass "marketplace-registry has a wait-for-state-daemon initContainer" ;;
   *) fail "marketplace-registry has a wait-for-state-daemon initContainer" "initContainer not found" ;;
 esac
+# ── marketplace-registry uses authenticated exec probes (case: S-381.8) ─
+REGISTRY_PROBE_CHECK="$(printf '%s\n' "$OUT" | node --input-type=module -e '
+import { readFileSync } from "node:fs";
+import { loadAll } from "js-yaml";
+const docs = loadAll(readFileSync(0, "utf8")).filter(Boolean);
+const reg = docs.find((d) => d.kind === "Deployment" && d.metadata?.labels?.["app.kubernetes.io/name"] === "marketplace-registry");
+if (!reg) { console.error("missing marketplace-registry deployment"); process.exit(1); }
+const container = reg.spec.template.spec.containers.find((c) => c.name === "marketplace-registry");
+for (const probeName of ["livenessProbe", "readinessProbe"]) {
+  const probe = container?.[probeName];
+  if (!probe?.exec?.command || probe.httpGet) {
+    console.error(`${probeName} must use authenticated exec probe, got ${JSON.stringify(probe)}`);
+    process.exit(1);
+  }
+  const cmd = probe.exec.command.join(" ");
+  if (!cmd.includes("x-internal-secret") || !cmd.includes("GATEWAY_INTERNAL_SECRET")) {
+    console.error(`${probeName} exec probe missing x-internal-secret/GATEWAY_INTERNAL_SECRET: ${cmd}`);
+    process.exit(1);
+  }
+}
+console.log("ok");
+' 2>&1)" || true
+if [ "$REGISTRY_PROBE_CHECK" = "ok" ]; then
+  pass "marketplace-registry uses authenticated exec liveness and readiness probes"
+else
+  fail "marketplace-registry uses authenticated exec liveness and readiness probes" "$REGISTRY_PROBE_CHECK"
+fi
+
+# ── ConfigMap checksum annotations trigger rollouts (case: S-381.8) ────
+OUT_A="$(helm template t . --set image.tag=1.0.0 --set internalSecretSecretName=internal-secret --set-json 'config={"platform":{"adapters":{"cache":"@kb-labs/adapters-redis"}}}' --show-only templates/deployment.yaml 2>&1)"
+OUT_B="$(helm template t . --set image.tag=1.0.0 --set internalSecretSecretName=internal-secret --set-json 'config={"platform":{"adapters":{"cache":"@kb-labs/adapters-memory"}}}' --show-only templates/deployment.yaml 2>&1)"
+OUT_LOCK_1="$(helm template t . --set image.tag=1.0.0 --set internalSecretSecretName=internal-secret --set-json 'config={"platform":{"adapters":{"cache":"@kb-labs/adapters-redis"}}}' --set-json 'marketplaceLock={"schemaVersion":3,"packages":{"@acme/a":"1.0.0"}}' --show-only templates/deployment.yaml 2>&1)"
+OUT_LOCK_1_REPEAT="$(helm template t . --set image.tag=1.0.0 --set internalSecretSecretName=internal-secret --set-json 'config={"platform":{"adapters":{"cache":"@kb-labs/adapters-redis"}}}' --set-json 'marketplaceLock={"schemaVersion":3,"packages":{"@acme/a":"1.0.0"}}' --show-only templates/deployment.yaml 2>&1)"
+OUT_LOCK_2="$(helm template t . --set image.tag=1.0.0 --set internalSecretSecretName=internal-secret --set-json 'config={"platform":{"adapters":{"cache":"@kb-labs/adapters-redis"}}}' --set-json 'marketplaceLock={"schemaVersion":3,"packages":{"@acme/a":"2.0.0"}}' --show-only templates/deployment.yaml 2>&1)"
+CHECKSUM_CHECK="$(OUT_A="$OUT_A" OUT_B="$OUT_B" OUT_LOCK_1="$OUT_LOCK_1" OUT_LOCK_1_REPEAT="$OUT_LOCK_1_REPEAT" OUT_LOCK_2="$OUT_LOCK_2" node --input-type=module -e '
+import { loadAll } from "js-yaml";
+const parse = (s) => loadAll(s).filter((d) => d && d.kind === "Deployment");
+const gw = (docs) => docs.find((d) => d.metadata?.labels?.["app.kubernetes.io/name"] === "gateway");
+const a = parse(process.env.OUT_A), b = parse(process.env.OUT_B);
+const lock1 = parse(process.env.OUT_LOCK_1);
+const lock1Repeat = parse(process.env.OUT_LOCK_1_REPEAT);
+const lock2 = parse(process.env.OUT_LOCK_2);
+if (a.length === 0) { console.error("no deployments rendered"); process.exit(1); }
+const sha256Re = /^[a-f0-9]{64}$/;
+for (const d of a) {
+  const sum = d.spec?.template?.metadata?.annotations?.["checksum/config"];
+  if (!sha256Re.test(sum ?? "")) {
+    console.error(`${d.metadata.name} missing valid checksum/config annotation: ${sum}`);
+    process.exit(1);
+  }
+}
+if (gw(a).spec.template.metadata.annotations["checksum/config"] === gw(b).spec.template.metadata.annotations["checksum/config"]) {
+  console.error("checksum/config did not change when config changed");
+  process.exit(1);
+}
+const l1 = gw(lock1).spec.template.metadata.annotations;
+const l1r = gw(lock1Repeat).spec.template.metadata.annotations;
+const l2 = gw(lock2).spec.template.metadata.annotations;
+if (!sha256Re.test(l1["checksum/marketplace-lock"] ?? "") || !sha256Re.test(l2["checksum/marketplace-lock"] ?? "")) {
+  console.error("missing valid checksum/marketplace-lock annotation when marketplaceLock is set");
+  process.exit(1);
+}
+if (l1["checksum/marketplace-lock"] === l2["checksum/marketplace-lock"]) {
+  console.error("checksum/marketplace-lock did not change when marketplaceLock changed with identical config");
+  process.exit(1);
+}
+if (l1["checksum/config"] === l2["checksum/config"]) {
+  console.error("checksum/config did not change when marketplaceLock changed with identical config");
+  process.exit(1);
+}
+if (l1["checksum/marketplace-lock"] !== l1r["checksum/marketplace-lock"] || l1["checksum/config"] !== l1r["checksum/config"]) {
+  console.error("repeated identical Helm renders produced non-deterministic checksum annotations");
+  process.exit(1);
+}
+console.log("ok");
+' 2>&1)" || true
+if [ "$CHECKSUM_CHECK" = "ok" ]; then
+  pass "pod templates carry deterministic checksum/config and checksum/marketplace-lock annotations"
+else
+  fail "pod templates carry deterministic checksum/config and checksum/marketplace-lock annotations" "$CHECKSUM_CHECK"
+fi
 
 # ── internal secret is required and wired to every protected service ────
 OUT="$(helm template t . --set image.tag=1.0.0 2>&1)" || true

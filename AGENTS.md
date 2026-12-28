@@ -14,7 +14,7 @@
 
 ## Work safely
 
-- Use `codex/<short-task-name>` for ordinary development and PR branches. Agents may push `codex/*` branches and open PRs without asking; pushing directly to `main`, `master`, `develop`, `rc/*`, or `release/*` still requires explicit user permission.
+- Use `kb/<short-task-name>` for ordinary development and PR branches. Agents may push `kb/*` branches and open PRs without asking; pushing directly to `main`, `master`, `develop`, `rc/*`, or `release/*` still requires explicit user permission.
 - Reserve `verify/<short-task-name>` for hosted verification that intentionally runs remote verification on push. Follow the generated ref names when using the remote verification tool. `verify-candidate/*` is a separate namespace and needs explicit push permission.
 - Reserve `batch/<tag>` for an intentional full Journey batch. Use `batch/<tag>/cases/<base64url-case-ids>` or `batch/<tag>/areas/<area>` only when deliberately requesting that partial Journey selection. Never use `batch/*` for ordinary PRs: every push triggers the Journey batch workflow.
 - Never push directly to `main`, `master`, `develop`, `rc/*`, or `release/*` without explicit user permission; follow standing permissions for `verify/*` and `batch/*`.

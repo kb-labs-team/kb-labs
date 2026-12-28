@@ -610,3 +610,103 @@ func TestBuildRendersExplicitPackageRegistryFallbackWithRegistrySource(t *testin
 		t.Fatalf("explicit package-registry fallback was not rendered with the Registry source: %#v", config.Marketplace.Sources)
 	}
 }
+
+// case: S-381.8
+func TestBuildSetsCookieSecureFalseOnlyForLoopbackHTTPGatewayURL(t *testing.T) {
+	// Supported installation inputs are restricted to loopback http:// origins
+	// by contracts.ValidateGatewayURL. Non-loopback/https entries below are
+	// renderer-only defensive coverage asserting Build() never downgrades
+	// cookieSecure even if called directly with a non-loopback or HTTPS plan.
+	tests := []struct {
+		name       string
+		gatewayURL string
+		patches    []contracts.ConfigPatch
+		wantSet    bool
+		wantValue  bool
+		supported  bool
+	}{
+		{
+			name:       "supported loopback ipv4 http",
+			gatewayURL: "http://127.0.0.1:4000",
+			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
+			wantSet:    true,
+			wantValue:  false,
+			supported:  true,
+		},
+		{
+			name:       "supported loopback localhost http",
+			gatewayURL: "http://localhost:4000",
+			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
+			wantSet:    true,
+			wantValue:  false,
+			supported:  true,
+		},
+		{
+			name:       "supported loopback ipv6 http",
+			gatewayURL: "http://[::1]:4000",
+			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
+			wantSet:    true,
+			wantValue:  false,
+			supported:  true,
+		},
+		{
+			name:       "defensive renderer-only https keeps strict default",
+			gatewayURL: "https://kb.example.com",
+			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
+			wantSet:    false,
+		},
+		{
+			name:       "defensive renderer-only non-loopback http keeps strict default",
+			gatewayURL: "http://kb.example.com",
+			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
+			wantSet:    false,
+		},
+		{
+			name:       "supported explicit cookieSecure true patch wins on loopback http",
+			gatewayURL: "http://127.0.0.1:4000",
+			patches: []contracts.ConfigPatch{
+				{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"},
+				{Path: "/gateway/auth/cookieSecure", JSON: `true`, Owner: "operator:gateway.auth.cookieSecure"},
+			},
+			wantSet:   true,
+			wantValue: true,
+			supported: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := testPlan(t.TempDir())
+			if tc.supported {
+				normalized, err := (contracts.InstallRequest{
+					PlatformRoot: plan.Request.PlatformRoot,
+					GatewayURL:   tc.gatewayURL,
+				}).Normalize()
+				if err != nil {
+					t.Fatalf("InstallRequest.Normalize() rejected supported gatewayURL %q: %v", tc.gatewayURL, err)
+				}
+				plan.Request = normalized
+			} else {
+				plan.Request.GatewayURL = tc.gatewayURL
+			}
+			plan.ConfigPatches = tc.patches
+			output, err := Build(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var parsed map[string]any
+			if err := json.Unmarshal(output.Config, &parsed); err != nil {
+				t.Fatal(err)
+			}
+			gateway, _ := parsed["gateway"].(map[string]any)
+			auth, _ := gateway["auth"].(map[string]any)
+			got, exists := auth["cookieSecure"]
+			if exists != tc.wantSet {
+				t.Fatalf("gateway.auth.cookieSecure exists=%v (val=%v), want exists=%v\nconfig=%s", exists, got, tc.wantSet, output.Config)
+			}
+			if tc.wantSet && got != tc.wantValue {
+				t.Fatalf("gateway.auth.cookieSecure=%v, want %v\nconfig=%s", got, tc.wantValue, output.Config)
+			}
+		})
+	}
+}
