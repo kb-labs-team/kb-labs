@@ -32,6 +32,7 @@ import {
   type UsersStore,
 } from '@kb-labs/gateway-auth';
 import { sendAuthError } from './error-response.js';
+import { resolveAuthBaseOrigin } from './tokens.js';
 import {
   authContextToPrincipal,
   markOwnerStepUp,
@@ -73,6 +74,7 @@ export interface CliAndRecoveryRouteDeps {
   readonly bootstrapTenantId: string;
   readonly platformRoot?: string;
   readonly cookieOpts: CookieOptions;
+  readonly publicUrl?: string;
   readonly accessTtlSec: number;
   readonly refreshTtlSec: number;
   readonly jwtConfig: JwtConfig;
@@ -151,6 +153,7 @@ export function registerCliAndRecoveryRoutes(
     bootstrapTenantId,
     platformRoot,
     cookieOpts,
+    publicUrl,
     accessTtlSec,
     refreshTtlSec,
     jwtConfig,
@@ -601,9 +604,8 @@ export function registerCliAndRecoveryRoutes(
         await kv.set(`${CLI_LOOPBACK_INTENT_PREFIX}${intentId}`, intent, { ttlMs });
       }
 
-      const host = typeof request.headers.host === 'string' ? request.headers.host : 'localhost';
-      const proto = cookieOpts.cookieSecure ? 'https' : 'http';
-      const authorizeUrl = `${proto}://${host}/api/auth/oauth/${encodeURIComponent(providerId)}/start?cliIntent=${encodeURIComponent(intentId)}`;
+      const baseOrigin = resolveAuthBaseOrigin(request, cookieOpts.cookieSecure, publicUrl);
+      const authorizeUrl = `${baseOrigin}/api/auth/oauth/${encodeURIComponent(providerId)}/start?cliIntent=${encodeURIComponent(intentId)}`;
 
       return reply.send({
         providerId,
@@ -836,9 +838,8 @@ export function registerCliAndRecoveryRoutes(
         providerNamespaceId,
       });
 
-      const host = typeof request.headers.host === 'string' ? request.headers.host : 'localhost';
-      const proto = cookieOpts.cookieSecure ? 'https' : 'http';
-      const verificationUri = `${proto}://${host}/device`;
+      const baseOrigin = resolveAuthBaseOrigin(request, cookieOpts.cookieSecure, publicUrl);
+      const verificationUri = `${baseOrigin}/device`;
       const verificationUriComplete = `${verificationUri}?user_code=${encodeURIComponent(started.userCode)}`;
       const expiresIn = Math.max(1, Math.floor((started.expiresAt - Date.now()) / 1000));
       const interval = Math.max(1, Math.ceil(started.pollIntervalMs / 1000));
@@ -1020,8 +1021,7 @@ export function registerCliAndRecoveryRoutes(
           : outcome.status === 'expired_token'
             ? 'KB_AUTH_TOKEN_EXPIRED'
             : 'KB_AUTH_INVALID_CREDENTIALS';
-      const host = typeof request.headers.host === 'string' ? request.headers.host : 'localhost';
-      const proto = cookieOpts.cookieSecure ? 'https' : 'http';
+      const baseOrigin = resolveAuthBaseOrigin(request, cookieOpts.cookieSecure, publicUrl);
       return reply.code(400).send({
         ok: false,
         status: outcome.status,
@@ -1031,7 +1031,7 @@ export function registerCliAndRecoveryRoutes(
           details: {
             deviceStatus: outcome.status,
             ...(errorCode === 'KB_AUTH_TOKEN_EXPIRED'
-              ? { gatewayUrl: `${proto}://${host}` }
+              ? { gatewayUrl: baseOrigin }
               : {}),
           },
         }),

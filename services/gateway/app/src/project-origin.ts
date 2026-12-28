@@ -48,7 +48,7 @@ function parseOrigin(value: string | undefined): URL | undefined {
   }
 }
 
-function configuredPublicOrigin(value: string | undefined): string | undefined {
+export function configuredPublicOrigin(value: string | undefined): string | undefined {
   if (!value || value.trim() !== value) {
     return undefined;
   }

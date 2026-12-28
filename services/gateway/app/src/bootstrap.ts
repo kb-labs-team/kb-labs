@@ -755,13 +755,32 @@ export async function startGateway(
   }
   const jwtConfig = { secret: jwtSecret ?? DEV_JWT_SECRET };
 
-  // 7. Auto-provision the CLI's first credential for non-local installs (#271).
+  // 7. Read installed platform identity once and align public/bootstrap URLs.
+  // Keep the CLI credential loopback fallback separate from the public origin
+  // passed to createServer: secured HTTPS / TLS-proxied deployments without an
+  // explicit GATEWAY_PUBLIC_URL or installed receipt must keep request-host +
+  // https:// rather than promoting http://127.0.0.1:<port>.
+  const installedIdentity = await readInstalledPlatformIdentity(platformRoot);
+  const resolvedCookieSecure =
+    userAuth?.cookieSecure ?? resolveAuthRuntimeConfig(config.auth, process.env).cookieSecure;
+  const resolvedBootstrapGatewayUrl = resolveBootstrapGatewayUrl({
+    installedGatewayUrl: installedIdentity?.gatewayUrl,
+    bindHost: access.bindHost,
+    listenPort,
+    authEnabled: access.authEnabled,
+    cookieSecure: resolvedCookieSecure,
+  });
+
+  // Auto-provision the CLI's first credential for non-local installs (#271).
   if (config.auth?.bootstrap?.provisionCliCredentials === true) {
     const bootstrapAuthService = new AuthService(cache, jwtConfig);
     await ensureBootstrapCliCredentials({
       enabled: true,
       authService: bootstrapAuthService,
-      gatewayUrl: `http://127.0.0.1:${listenPort}`,
+      gatewayUrl:
+        process.env.GATEWAY_PUBLIC_URL?.trim() ||
+        installedIdentity?.gatewayUrl?.trim() ||
+        `http://127.0.0.1:${listenPort}`,
       logger,
     }).catch((err: unknown) => {
       logger.warn("Bootstrap CLI credentials provisioning failed (non-fatal)", {
@@ -782,7 +801,6 @@ export async function startGateway(
   }
 
   // 9. Create server
-  const installedIdentity = await readInstalledPlatformIdentity(platformRoot);
   const installationId = process.env.KB_INSTALLATION_ID;
   if (installedIdentity && !installationId) {
     throw new ErrorEnvelopeError(createErrorEnvelope("KB_INSTALL_RECEIPT_UNAVAILABLE", {
@@ -1123,7 +1141,10 @@ export async function startGateway(
     options.projectRouting,
     options.hostRoutes,
     undefined,
-    { installationId: installationId ?? installedIdentity?.id },
+    {
+      installationId: installationId ?? installedIdentity?.id,
+      ...(resolvedBootstrapGatewayUrl ? { gatewayUrl: resolvedBootstrapGatewayUrl } : {}),
+    },
     options.projectServices,
     options.projectServiceTransport,
     options.readinessControlAddress,
@@ -1185,7 +1206,9 @@ export function resolveAuthRuntimeConfig(
   const cookieSecure =
     env.AUTH_COOKIE_SECURE === "false"
       ? false
-      : (authConfig?.cookieSecure ?? true);
+      : env.AUTH_COOKIE_SECURE === "true"
+        ? true
+        : (authConfig?.cookieSecure ?? true);
 
   return {
     accessTtlSec,
@@ -1194,6 +1217,23 @@ export function resolveAuthRuntimeConfig(
     bcryptCost,
     cookieSecure,
   };
+}
+
+export function resolveBootstrapGatewayUrl(input: {
+  installedGatewayUrl?: string;
+  bindHost: string;
+  listenPort: number;
+  authEnabled: boolean;
+  cookieSecure: boolean;
+}): string | undefined {
+  const installedUrl = input.installedGatewayUrl?.trim();
+  if (installedUrl) {
+    return installedUrl;
+  }
+  if (isLoopbackHost(input.bindHost) && (!input.authEnabled || !input.cookieSecure)) {
+    return `http://127.0.0.1:${input.listenPort}`;
+  }
+  return undefined;
 }
 
 export function isLoopbackHost(host: string): boolean {

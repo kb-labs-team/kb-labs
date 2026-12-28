@@ -30,10 +30,11 @@ services:
       GATEWAY_BOOTSTRAP_ADMIN_EMAIL: "admin@kb-cloud.test"
       GATEWAY_BOOTSTRAP_ADMIN_PASSWORD: "AdminPass123!"
       GATEWAY_BOOTSTRAP_TENANT_ID: "kb-cloud"
-      # Do NOT set AUTH_COOKIE_SECURE=false here. Cookies default to Secure=true, which is
-      # correct: Chromium treats http://localhost as a secure origin (by spec) and WILL
-      # send Secure-flagged cookies over the loopback interface. This lets AUTH-02 / AUTH-29
-      # verify the Secure attribute while keeping cookies functional in the CI HTTP context.
+      # kb-create defaults loopback plain-HTTP installs to cookieSecure: false (P0-5),
+      # so explicitly set AUTH_COOKIE_SECURE=true here. Chromium treats http://localhost
+      # as a secure origin (by spec) and WILL send Secure-flagged cookies over loopback,
+      # allowing AUTH-02 / AUTH-29 to verify Secure=true in the CI HTTP context.
+      AUTH_COOKIE_SECURE: "true"
       # Short TTLs needed for session-lifecycle tests (AUTH-06 waits for expiry).
       # The reusable CI workflow sets these env vars only for the pnpm-e2e step,
       # not for the docker compose up step, so we default to the test values here.

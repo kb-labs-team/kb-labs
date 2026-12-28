@@ -67,6 +67,15 @@ describe('resolveAuthRuntimeConfig', () => {
     expect(result.graceWindowMs).toBe(5000);
   });
 
+  it('AUTH_COOKIE_SECURE="true" overrides cookieSecure: false in config', () => {
+    const result = resolveAuthRuntimeConfig(
+      { ...ZOD_DEFAULTED_AUTH_CONFIG, cookieSecure: false },
+      { AUTH_COOKIE_SECURE: 'true' } as NodeJS.ProcessEnv,
+    );
+
+    expect(result.cookieSecure).toBe(true);
+  });
+
   it('AUTH_COOKIE_SECURE only disables when exactly "false" — any other value keeps config/default', () => {
     const result = resolveAuthRuntimeConfig(ZOD_DEFAULTED_AUTH_CONFIG, {
       AUTH_COOKIE_SECURE: 'nope',
