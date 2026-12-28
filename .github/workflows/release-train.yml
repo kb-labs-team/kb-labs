@@ -482,6 +482,7 @@ jobs:
       actions: read
     outputs:
       scorecard_sha256: ${{ steps.verify.outputs.scorecard_sha256 }}
+      scorecard_source_sha: ${{ steps.verify.outputs.scorecard_source_sha }}
       release_index_sha256: ${{ steps.verify.outputs.release_index_sha256 }}
     steps:
       - name: Require scorecard artifact for live release train
@@ -544,22 +545,32 @@ jobs:
           path: .kb/release-train-in/candidate
 
       - name: Verify scorecard producing run metadata
+        id: scorecard_run
         if: inputs.scorecard_run_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
           SCORECARD_RUN_ID: ${{ inputs.scorecard_run_id }}
+          CANDIDATE_RUN_ID: ${{ needs.plan.outputs.candidate_run_id }}
           SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
         run: |
           set -euo pipefail
           [[ "$SCORECARD_RUN_ID" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SCORECARD_RUN_ID" |
-            jq -e --arg sha "$SOURCE_SHA" '.conclusion == "success" and .head_sha == $sha' >/dev/null
+          head_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SCORECARD_RUN_ID" |
+            jq -er '. | select(.conclusion == "success") | .head_sha')"
+          [[ "$head_sha" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "$SCORECARD_RUN_ID" != "$CANDIDATE_RUN_ID" && "$head_sha" != "$SOURCE_SHA" ]]; then
+            echo "Scorecard run $SCORECARD_RUN_ID head_sha ($head_sha) matches neither source_sha ($SOURCE_SHA) nor candidate_run_id ($CANDIDATE_RUN_ID)" >&2
+            exit 1
+          fi
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
 
       - name: Verify scorecard passed and candidate release index
         id: verify
         env:
           CANDIDATE_ID: ${{ needs.plan.outputs.candidate_id }}
           CANDIDATE_RUN_ID: ${{ needs.plan.outputs.candidate_run_id }}
+          SCORECARD_RUN_ID: ${{ inputs.scorecard_run_id }}
+          SCORECARD_RUN_HEAD_SHA: ${{ steps.scorecard_run.outputs.head_sha }}
           BUNDLE_DIGEST: ${{ needs.plan.outputs.bundle_digest }}
           SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
           VERSION: ${{ needs.plan.outputs.version }}
@@ -595,8 +606,18 @@ jobs:
           if (!acceptableCandidateIds.has(scorecard.candidateId)) {
             throw new Error(`Release scorecard candidateId (${scorecard.candidateId}) does not match ${expectedCandidateId}`);
           }
-          if (scorecard.sourceSha !== process.env.SOURCE_SHA) {
-            throw new Error(`Release scorecard sourceSha (${scorecard.sourceSha}) does not match ${process.env.SOURCE_SHA}`);
+          const sameCandidateRun = Boolean(
+            process.env.SCORECARD_RUN_ID &&
+            process.env.SCORECARD_RUN_ID === process.env.CANDIDATE_RUN_ID &&
+            process.env.SCORECARD_RUN_HEAD_SHA,
+          );
+          const matchesCandidateSource = scorecard.sourceSha === process.env.SOURCE_SHA;
+          const matchesCandidateWorkflowHead = sameCandidateRun && scorecard.sourceSha === process.env.SCORECARD_RUN_HEAD_SHA;
+          if (!matchesCandidateSource && !matchesCandidateWorkflowHead) {
+            throw new Error(
+              `Release scorecard sourceSha (${scorecard.sourceSha}) matches neither ${process.env.SOURCE_SHA}` +
+              (sameCandidateRun ? ` nor candidate run head_sha (${process.env.SCORECARD_RUN_HEAD_SHA})` : ''),
+            );
           }
           const scorecardSha256 = sha256Hex(scorecardBytes);
 
@@ -636,7 +657,7 @@ jobs:
 
           appendFileSync(
             process.env.GITHUB_OUTPUT,
-            `scorecard_sha256=${scorecardSha256}\nrelease_index_sha256=${releaseIndexSha256}\n`,
+            `scorecard_sha256=${scorecardSha256}\nscorecard_source_sha=${scorecard.sourceSha}\nrelease_index_sha256=${releaseIndexSha256}\n`,
           );
           EOF
 
@@ -834,6 +855,7 @@ jobs:
           MARKETPLACE_COUNT: ${{ needs.plan.outputs.marketplace_count }}
           EXPECTED_PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
           EXPECTED_SCORECARD_SHA256: ${{ needs.verify_scorecard.outputs.scorecard_sha256 }}
+          EXPECTED_SCORECARD_SOURCE_SHA: ${{ needs.verify_scorecard.outputs.scorecard_source_sha }}
           EXPECTED_RELEASE_INDEX_SHA256: ${{ needs.verify_scorecard.outputs.release_index_sha256 }}
           EXPECTED_IMAGES_MANIFEST_SHA256: ${{ needs.images.outputs.manifest_sha256 }}
           EXPECTED_IMAGES_PREVIEW_SHA256: ${{ needs.images.outputs.preview_manifest_sha256 }}
@@ -1034,8 +1056,9 @@ jobs:
               if (!acceptableIds.has(sc.candidateId)) {
                 throw new Error(`Release scorecard candidateId (${sc.candidateId}) does not match ${plan.candidate.candidateId}`);
               }
-              if (sc.sourceSha !== plan.commit) {
-                throw new Error(`Release scorecard sourceSha (${sc.sourceSha}) does not match ${plan.commit}`);
+              const expectedSourceSha = process.env.EXPECTED_SCORECARD_SOURCE_SHA || plan.commit;
+              if (sc.sourceSha !== expectedSourceSha) {
+                throw new Error(`Release scorecard sourceSha (${sc.sourceSha}) does not match ${expectedSourceSha}`);
               }
             }
             const scSha = sha256Hex(scBytes);

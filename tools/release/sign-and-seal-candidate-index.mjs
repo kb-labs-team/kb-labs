@@ -75,6 +75,8 @@ export function verifyKeyPairMatches(encodedPrivateKey, expectedPublicKey, { cha
       throw new Error('RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured');
     }
     return { configured: false, publicKey: '' };
+  } else if (!pub) {
+    throw new Error('KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required when RELEASE_INDEX_SIGNING_KEY is configured');
   }
 
   // Validate public key format strictly before comparing.

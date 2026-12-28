@@ -46,6 +46,10 @@ test('verifyKeyPairMatches fails closed on stable when keys are missing or misma
     () => verifyKeyPairMatches('', kp1.rawPublicKey, { channel: 'canary' }),
     /RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured/,
   );
+  assert.throws(
+    () => verifyKeyPairMatches(kp1.encodedPrivateKey, '', { channel: 'canary' }),
+    /KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required when RELEASE_INDEX_SIGNING_KEY is configured/,
+  );
   assert.deepEqual(
     verifyKeyPairMatches('', '', { channel: 'canary' }),
     { configured: false, publicKey: '' },

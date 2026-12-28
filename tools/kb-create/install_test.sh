@@ -863,6 +863,49 @@ SHIM
   pass "atomic staging: mid-commit failure rolls back .sig and preserves existing install"
 }
 
+test_atomic_rollback_failure_preserves_backups() {
+  FAKE_CHECKSUM_LINE="$FULL_CHECKSUMS"
+  RUN_HOME="$(mktemp -d)"
+  seed_existing_install "$RUN_HOME"
+  local fakebin real_mv
+  fakebin="$(mktemp -d)"
+  write_fake_curl "$fakebin"
+  curated_path "$fakebin"
+  real_mv="$(command -v mv)"
+  rm -f "$fakebin/mv"
+  cat >"$fakebin/mv" <<SHIM
+#!/bin/bash
+if [[ "\$2" == *"/release-index.json" && "\$1" == *".release-index.tmp."* ]]; then
+  echo "simulated disk error moving release-index.json" >&2
+  exit 1
+fi
+if [[ "\$2" == *"/release-index.json.sig" && "\$1" == *".release-index.sig.bak."* ]]; then
+  echo "simulated disk error restoring release-index.json.sig" >&2
+  exit 1
+fi
+exec "$real_mv" "\$@"
+SHIM
+  chmod +x "$fakebin/mv"
+  RUN_OUT="$(HOME="$RUN_HOME" PATH="$fakebin" FAKE_CHECKSUM_LINE="$FAKE_CHECKSUM_LINE" \
+    FAKE_BIN_CONTENT="$FAKE_BIN_CONTENT" "$SYS_BASH" "$INSTALL_SH" --version v2.0.0-binaries 2>&1)"
+  RUN_CODE=$?
+  if [ "$RUN_CODE" -eq 0 ]; then
+    fail "rollback failure preserves backup" "expected non-zero exit when rollback mv fails"
+    return
+  fi
+  case "$RUN_OUT" in
+    *"Rollback failed for"*"release-index.json.sig"*"recovery backup preserved at"*".release-index.sig.bak."*) ;;
+    *) fail "rollback failure preserves backup" "expected recovery backup path in output:\n$RUN_OUT"; return ;;
+  esac
+  local bak_file
+  bak_file="$(printf '%s\n' "$RUN_HOME/.local/share/kb-create"/.release-index.sig.bak.*)"
+  if [ ! -f "$bak_file" ] || [ "$(cat "$bak_file")" != "previous-sig" ]; then
+    fail "rollback failure preserves backup" "recovery backup was deleted or corrupted: $bak_file"
+    return
+  fi
+  pass "atomic staging: failed rollback keeps recovery backup and reports its path"
+}
+
 # ── run everything ───────────────────────────────────────────────────────────
 
 if [ ! -f "$INSTALL_SH" ]; then
@@ -909,6 +952,7 @@ test_signed_index_saved_and_verified
 test_atomic_empty_sig_rejected
 test_atomic_unchecksummed_sig_rejected
 test_atomic_mid_commit_rollback
+test_atomic_rollback_failure_preserves_backups
 
 echo ""
 echo "── install.sh test summary ──"

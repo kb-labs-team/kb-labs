@@ -418,6 +418,30 @@ test('release-train.yml verify_scorecard and aggregate reject missing scorecard,
     assert.notEqual(wrongSha.status, 0);
     assert.match(wrongSha.stderr, /sourceSha/);
 
+    // Valid scorecard from the same candidate run where workflow head_sha != source_sha passes.
+    writeFileSync(join(scorecardDir, 'release-scorecard.json'), JSON.stringify({
+      schema: 'kb.release-scorecard/v2',
+      passed: true,
+      candidateId: 'release-candidate-cand-1',
+      sourceSha: 'c'.repeat(40),
+    }));
+    const sameRunRes = spawnSync('bash', ['-c', verifyScript], {
+      cwd: tempRoot,
+      env: { ...env, SCORECARD_RUN_ID: '100', SCORECARD_RUN_HEAD_SHA: 'c'.repeat(40) },
+      encoding: 'utf8',
+    });
+    assert.equal(sameRunRes.status, 0, sameRunRes.stderr || sameRunRes.stdout);
+    assert.match(readFileSync(outFile, 'utf8'), new RegExp(`scorecard_source_sha=${'c'.repeat(40)}`));
+
+    // Foreign scorecard run with head_sha != source_sha must fail closed.
+    const foreignRunRes = spawnSync('bash', ['-c', verifyScript], {
+      cwd: tempRoot,
+      env: { ...env, SCORECARD_RUN_ID: '999', SCORECARD_RUN_HEAD_SHA: 'c'.repeat(40) },
+      encoding: 'utf8',
+    });
+    assert.notEqual(foreignRunRes.status, 0);
+    assert.match(foreignRunRes.stderr, /sourceSha/);
+
     // Valid scorecard + signed canonical bundle passes.
     writeFileSync(join(scorecardDir, 'release-scorecard.json'), JSON.stringify({
       schema: 'kb.release-scorecard/v2',

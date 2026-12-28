@@ -366,24 +366,59 @@ COMMIT_DONE=0
 
 cleanup() {
   rc=$?
+  restore_failed=0
+  keep_backup_bin=0; keep_backup_index=0; keep_backup_source=0; keep_backup_sig=0
   if [ "$COMMIT_DONE" -ne 1 ]; then
     if [ "$REPLACED_BIN" -eq 1 ]; then
-      if [ "$HAD_BIN" -eq 1 ]; then mv "$BACKUP_BIN" "$DEST" 2>/dev/null || true; else rm -f "$DEST"; fi
+      if [ "$HAD_BIN" -eq 1 ]; then
+        if ! mv "$BACKUP_BIN" "$DEST"; then
+          restore_failed=1; keep_backup_bin=1
+          err "Rollback failed for $DEST; recovery backup preserved at $BACKUP_BIN"
+        fi
+      else
+        rm -f "$DEST"
+      fi
     fi
     if [ "$REPLACED_SOURCE" -eq 1 ]; then
-      if [ "$HAD_SOURCE" -eq 1 ]; then mv "$BACKUP_SOURCE" "$SOURCE_DEST" 2>/dev/null || true; else rm -f "$SOURCE_DEST"; fi
+      if [ "$HAD_SOURCE" -eq 1 ]; then
+        if ! mv "$BACKUP_SOURCE" "$SOURCE_DEST"; then
+          restore_failed=1; keep_backup_source=1
+          err "Rollback failed for $SOURCE_DEST; recovery backup preserved at $BACKUP_SOURCE"
+        fi
+      else
+        rm -f "$SOURCE_DEST"
+      fi
     fi
     if [ "$REPLACED_INDEX" -eq 1 ]; then
-      if [ "$HAD_INDEX" -eq 1 ]; then mv "$BACKUP_INDEX" "$INDEX_DEST" 2>/dev/null || true; else rm -f "$INDEX_DEST"; fi
+      if [ "$HAD_INDEX" -eq 1 ]; then
+        if ! mv "$BACKUP_INDEX" "$INDEX_DEST"; then
+          restore_failed=1; keep_backup_index=1
+          err "Rollback failed for $INDEX_DEST; recovery backup preserved at $BACKUP_INDEX"
+        fi
+      else
+        rm -f "$INDEX_DEST"
+      fi
     fi
     if [ "$REPLACED_SIG" -eq 1 ]; then
-      if [ "$HAD_SIG" -eq 1 ]; then mv "$BACKUP_SIG" "$SIG_DEST" 2>/dev/null || true; else rm -f "$SIG_DEST"; fi
+      if [ "$HAD_SIG" -eq 1 ]; then
+        if ! mv "$BACKUP_SIG" "$SIG_DEST"; then
+          restore_failed=1; keep_backup_sig=1
+          err "Rollback failed for $SIG_DEST; recovery backup preserved at $BACKUP_SIG"
+        fi
+      else
+        rm -f "$SIG_DEST"
+      fi
     fi
   fi
   rm -f "$TMP_BIN" "$TMP_SUM" "$TMP_INDEX" "$TMP_SIG" "$TMP_SOURCE" \
-    "$STAGED_BIN" "$STAGED_INDEX" "$STAGED_SOURCE" ${STAGED_SIG:+"$STAGED_SIG"} \
-    ${BACKUP_BIN:+"$BACKUP_BIN"} ${BACKUP_INDEX:+"$BACKUP_INDEX"} \
-    ${BACKUP_SOURCE:+"$BACKUP_SOURCE"} ${BACKUP_SIG:+"$BACKUP_SIG"}
+    "$STAGED_BIN" "$STAGED_INDEX" "$STAGED_SOURCE" ${STAGED_SIG:+"$STAGED_SIG"}
+  if [ "$keep_backup_bin" -eq 0 ] && [ -n "$BACKUP_BIN" ]; then rm -f "$BACKUP_BIN"; fi
+  if [ "$keep_backup_index" -eq 0 ] && [ -n "$BACKUP_INDEX" ]; then rm -f "$BACKUP_INDEX"; fi
+  if [ "$keep_backup_source" -eq 0 ] && [ -n "$BACKUP_SOURCE" ]; then rm -f "$BACKUP_SOURCE"; fi
+  if [ "$keep_backup_sig" -eq 0 ] && [ -n "$BACKUP_SIG" ]; then rm -f "$BACKUP_SIG"; fi
+  if [ "$restore_failed" -ne 0 ]; then
+    exit 1
+  fi
   exit "$rc"
 }
 trap cleanup EXIT
