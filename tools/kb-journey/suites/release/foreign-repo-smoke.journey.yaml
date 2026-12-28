@@ -25,7 +25,7 @@ vars:
   kbBin: kb
   kbCreateBin: kb-create
   platformRoot: "${{ env.KB_PLATFORM_ROOT }}"
-  baseUrl: "http://127.0.0.1:5050"
+  baseUrl: "http://127.0.0.1:4000"
   llmUrl: "${{ env.KB_JOURNEY_LLM_URL }}"
   repoAPath: foreign-repo-a
   repoBPath: foreign-repo-b

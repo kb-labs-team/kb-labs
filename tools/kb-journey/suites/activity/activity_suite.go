@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,7 +56,8 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 
 	suite.Step("start activity root in project A and read from second CLI process", []string{"S-353.1"}, func(ctx *cases.Context) error {
 		reqKey := randomRequestKey()
-		created, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "publish", map[string]any{
+		created, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+			"source":     "release",
 			"title":      "Prepare release",
 			"requestKey": reqKey,
 		})
@@ -64,7 +66,7 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		}
 		rootID := stringField(created, "id")
 		if rootID == "" {
-			return errors.New("activity publish returned no root id")
+			return errors.New("activity create returned no root id")
 		}
 		read, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "read", map[string]any{"id": rootID})
 		if err != nil {
@@ -73,6 +75,15 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		rec, _ := read["record"].(map[string]any)
 		if stringField(rec, "id") != rootID {
 			return fmt.Errorf("second CLI process could not read activity root %q", rootID)
+		}
+		if stringField(rec, "source") != "release" {
+			return fmt.Errorf("expected persisted root source %q, got %q", "release", stringField(rec, "source"))
+		}
+		if stringField(rec, "status") != "running" {
+			return fmt.Errorf("expected persisted root status %q, got %q", "running", stringField(rec, "status"))
+		}
+		if stringField(rec, "startedAt") == "" {
+			return fmt.Errorf("expected persisted root %q to include non-empty startedAt", rootID)
 		}
 		ctx.Provide("activityRootId", rootID)
 		return nil
@@ -83,27 +94,86 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if err != nil || rootID == "" {
 			return errors.New("S-353.2 requires activityRootId from S-353.1")
 		}
-		dupKey := randomRequestKey()
-		first, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "publish", map[string]any{
+		const childCount = 10
+		seenIDs := make(map[string]bool, childCount)
+		var firstChildID string
+		var firstChildVersion int
+		var replayKey string
+		var replayTitle string
+		for i := 1; i <= childCount; i++ {
+			reqKey := randomRequestKey()
+			title := fmt.Sprintf("Child %d", i)
+			child, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+				"source":     "release",
+				"parentId":   rootID,
+				"title":      title,
+				"requestKey": reqKey,
+			})
+			if err != nil {
+				return err
+			}
+			childID := stringField(child, "id")
+			if childID == "" {
+				return fmt.Errorf("child %d create returned no id", i)
+			}
+			if seenIDs[childID] {
+				return fmt.Errorf("child %d create returned duplicate id %q", i, childID)
+			}
+			if gotParent := stringField(child, "parentId"); gotParent != rootID {
+				return fmt.Errorf("child %q parentId = %q, want %q", childID, gotParent, rootID)
+			}
+			version := intField(child, "version")
+			if version < 1 {
+				return fmt.Errorf("child %q returned invalid version %d", childID, version)
+			}
+			seenIDs[childID] = true
+			if i == 1 {
+				firstChildID = childID
+				firstChildVersion = version
+				replayKey = reqKey
+				replayTitle = title
+			}
+		}
+		replay, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+			"source":     "release",
 			"parentId":   rootID,
-			"title":      "Child 1",
-			"requestKey": dupKey,
+			"title":      replayTitle,
+			"requestKey": replayKey,
 		})
 		if err != nil {
 			return err
 		}
-		replay, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "publish", map[string]any{
-			"parentId":   rootID,
-			"title":      "Child 1",
-			"requestKey": dupKey,
+		if stringField(replay, "id") != firstChildID {
+			return fmt.Errorf("duplicate requestKey created distinct child (%q vs %q)", firstChildID, stringField(replay, "id"))
+		}
+		childrenResp, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "children", map[string]any{
+			"parentId": rootID,
+			"pageSize": 20,
 		})
 		if err != nil {
 			return err
 		}
-		if stringField(first, "id") == "" || stringField(first, "id") != stringField(replay, "id") {
-			return fmt.Errorf("duplicate requestKey created distinct children (%q vs %q)", stringField(first, "id"), stringField(replay, "id"))
+		records, _ := childrenResp["records"].([]any)
+		treeIDs := make(map[string]bool, len(records))
+		for _, item := range records {
+			rec, _ := item.(map[string]any)
+			id := stringField(rec, "id")
+			if id == "" {
+				continue
+			}
+			if stringField(rec, "parentId") != rootID {
+				return fmt.Errorf("tree child %q has parentId %q, want %q", id, stringField(rec, "parentId"), rootID)
+			}
+			treeIDs[id] = true
 		}
-		ctx.Provide("activityChildId", stringField(first, "id"))
+		if len(treeIDs) != childCount {
+			return fmt.Errorf("expected %d distinct children under root %q, got %d", childCount, rootID, len(treeIDs))
+		}
+		if count := intField(childrenResp, "count"); count != childCount {
+			return fmt.Errorf("expected activity children count %d, got %d", childCount, count)
+		}
+		ctx.Provide("activityChildId", firstChildID)
+		ctx.Provide("activityChildVersion", strconv.Itoa(firstChildVersion))
 		return nil
 	})
 
@@ -130,9 +200,16 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if childID == "" {
 			return errors.New("S-353.4 requires activityChildId")
 		}
+		versionStr, _ := ctx.MustRequireString("activityChildVersion")
+		expectedVersion, err := strconv.Atoi(strings.TrimSpace(versionStr))
+		if err != nil || expectedVersion < 1 {
+			return fmt.Errorf("S-353.4 requires valid activityChildVersion, got %q", versionStr)
+		}
 		updated, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "update", map[string]any{
-			"id":     childID,
-			"status": "completed",
+			"id":              childID,
+			"expectedVersion": expectedVersion,
+			"patch":           map[string]any{"status": "completed"},
+			"requestKey":      randomRequestKey(),
 		})
 		if err != nil {
 			return err
@@ -140,19 +217,97 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if stringField(updated, "status") != "completed" {
 			return fmt.Errorf("expected child %q status completed, got %q", childID, stringField(updated, "status"))
 		}
+		if gotVersion := intField(updated, "version"); gotVersion != expectedVersion+1 {
+			return fmt.Errorf("expected child %q version %d after update, got %d", childID, expectedVersion+1, gotVersion)
+		}
 		return nil
 	})
 
 	suite.Step("read bounded snapshot cursor and catch up after transitions", []string{"S-356.1"}, func(ctx *cases.Context) error {
-		snap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{"limit": 10})
+		snap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "snapshot", map[string]any{
+			"view":     "live",
+			"pageSize": 10,
+		})
 		if err != nil {
 			return err
 		}
 		cursor := stringField(snap, "cursor")
 		if cursor == "" {
-			return errors.New("activity changes snapshot omitted cursor")
+			return errors.New("activity snapshot omitted cursor")
+		}
+		// Publish waiting, interaction/answer, resumed progress, and completion
+		// transitions AFTER capturing the snapshot cursor so S-356.2 observes
+		// real ordered transitions rather than an empty feed.
+		act, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+			"source":     "release",
+			"title":      "Resume observation check",
+			"requestKey": randomRequestKey(),
+		})
+		if err != nil {
+			return err
+		}
+		actID := stringField(act, "id")
+		ver := intField(act, "version")
+		if actID == "" || ver < 1 {
+			return fmt.Errorf("activity create for S-356.1 returned invalid record: %+v", act)
+		}
+		waiting, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "update", map[string]any{
+			"id":              actID,
+			"expectedVersion": ver,
+			"patch":           map[string]any{"status": "waiting"},
+			"requestKey":      randomRequestKey(),
+		})
+		if err != nil {
+			return err
+		}
+		ver = intField(waiting, "version")
+		opened, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "interaction-open", map[string]any{
+			"activityId":  actID,
+			"kind":        "text",
+			"prompt":      "Confirm resume",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string"}}, "required": []string{"text"}},
+			"requestKey":  randomRequestKey(),
+		})
+		if err != nil {
+			return err
+		}
+		reqID := stringField(opened, "id")
+		reqVer := intField(opened, "version")
+		if reqID == "" || reqVer < 1 {
+			return fmt.Errorf("interaction-open for S-356.1 returned invalid interaction: %+v", opened)
+		}
+		if _, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "interaction-answer", map[string]any{
+			"id":              reqID,
+			"expectedVersion": reqVer,
+			"answer":          map[string]any{"text": "resumed"},
+			"requestKey":      randomRequestKey(),
+		}); err != nil {
+			return err
+		}
+		resumed, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "update", map[string]any{
+			"id":              actID,
+			"expectedVersion": ver,
+			"patch":           map[string]any{"status": "running", "progress": map[string]any{"completed": 1, "total": 2, "message": "resumed"}},
+			"requestKey":      randomRequestKey(),
+		})
+		if err != nil {
+			return err
+		}
+		ver = intField(resumed, "version")
+		completed, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "update", map[string]any{
+			"id":              actID,
+			"expectedVersion": ver,
+			"patch":           map[string]any{"status": "completed"},
+			"requestKey":      randomRequestKey(),
+		})
+		if err != nil {
+			return err
+		}
+		if stringField(completed, "status") != "completed" {
+			return fmt.Errorf("expected S-356.1 activity %q to complete, got %q", actID, stringField(completed, "status"))
 		}
 		ctx.Provide("activityCursor", cursor)
+		ctx.Provide("s356ActivityId", actID)
 		return nil
 	})
 
@@ -161,38 +316,190 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if cursor == "" {
 			return errors.New("S-356.2 requires activityCursor")
 		}
-		page1, err := callProjectMCP(ctx, resolved, resolved.ProjectID, "tools/call", map[string]any{
-			"name":      "kb-labs__activity_changes",
-			"arguments": map[string]any{"cursor": cursor, "limit": 2},
+		actID, _ := ctx.MustRequireString("s356ActivityId")
+		if actID == "" {
+			return errors.New("S-356.2 requires s356ActivityId from S-356.1")
+		}
+		page1, err := callProjectMCPJSON(ctx, resolved, resolved.ProjectID, "kb-labs__activity_changes", map[string]any{
+			"cursor":   cursor,
+			"pageSize": 2,
 		})
 		if err != nil {
 			return err
 		}
-		replay1, err := callProjectMCP(ctx, resolved, resolved.ProjectID, "tools/call", map[string]any{
-			"name":      "kb-labs__activity_changes",
-			"arguments": map[string]any{"cursor": cursor, "limit": 2},
+		replay1, err := callProjectMCPJSON(ctx, resolved, resolved.ProjectID, "kb-labs__activity_changes", map[string]any{
+			"cursor":   cursor,
+			"pageSize": 2,
 		})
 		if err != nil {
 			return err
 		}
-		if page1 != replay1 {
+		b1, _ := json.Marshal(page1)
+		b2, _ := json.Marshal(replay1)
+		if string(b1) != string(b2) {
 			return errors.New("replaying first MCP cursor page was not deterministic")
+		}
+		var allTransitions []map[string]any
+		seenKeys := make(map[string]bool)
+		lastSeq := -1
+		cur := page1
+		const maxPages = 20
+		for pageNum := 1; pageNum <= maxPages; pageNum++ {
+			rawTransitions, ok := cur["transitions"].([]any)
+			if !ok {
+				return fmt.Errorf("MCP activity_changes page %d omitted transitions array", pageNum)
+			}
+			for _, item := range rawTransitions {
+				tr, _ := item.(map[string]any)
+				seq := intField(tr, "sequence")
+				recID := stringField(tr, "recordId")
+				trType := stringField(tr, "type")
+				key := fmt.Sprintf("%d:%s:%s", seq, recID, trType)
+				if seenKeys[key] {
+					return fmt.Errorf("duplicate transition returned across MCP cursor pages: %s", key)
+				}
+				if seq <= lastSeq {
+					return fmt.Errorf("MCP cursor transitions out of order: sequence %d after %d", seq, lastSeq)
+				}
+				seenKeys[key] = true
+				lastSeq = seq
+				allTransitions = append(allTransitions, tr)
+			}
+			more, _ := cur["more"].(bool)
+			if !more {
+				break
+			}
+			nextCursor := stringField(cur, "cursor")
+			if nextCursor == "" {
+				return fmt.Errorf("MCP activity_changes page %d set more=true without cursor", pageNum)
+			}
+			cur, err = callProjectMCPJSON(ctx, resolved, resolved.ProjectID, "kb-labs__activity_changes", map[string]any{
+				"cursor":   nextCursor,
+				"pageSize": 2,
+			})
+			if err != nil {
+				return err
+			}
+		}
+		if len(allTransitions) == 0 {
+			return errors.New("expected non-empty ordered transitions after S-356.1 cursor")
+		}
+		var observedTypes []string
+		for _, tr := range allTransitions {
+			if stringField(tr, "recordId") == actID {
+				observedTypes = append(observedTypes, stringField(tr, "type"))
+			}
+		}
+		wantOrder := []string{"activity.waiting", "activity.running", "activity.completed"}
+		matchIdx := 0
+		for _, got := range observedTypes {
+			if matchIdx < len(wantOrder) && got == wantOrder[matchIdx] {
+				matchIdx++
+			}
+		}
+		if matchIdx != len(wantOrder) {
+			return fmt.Errorf("expected ordered lifecycle transitions %v for %q, got %v", wantOrder, actID, observedTypes)
 		}
 		return nil
 	})
 
 	suite.Step("watch filtered snapshot cursor while paging updates", []string{"S-356.6"}, func(ctx *cases.Context) error {
-		snap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{
-			"status": "running",
-			"limit":  5,
+		running, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+			"source":     "release",
+			"title":      "Filtered live task",
+			"requestKey": randomRequestKey(),
 		})
 		if err != nil {
 			return err
 		}
-		if _, ok := snap["items"]; !ok {
-			if _, ok2 := snap["records"]; !ok2 {
-				return errors.New("filtered activity snapshot omitted items/records")
+		taskID := stringField(running, "id")
+		taskVer := intField(running, "version")
+		if taskID == "" || taskVer < 1 {
+			return fmt.Errorf("S-356.6 create returned invalid record: %+v", running)
+		}
+		snap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "snapshot", map[string]any{
+			"view":     "live",
+			"filters":  map[string]any{"status": "running"},
+			"pageSize": 5,
+		})
+		if err != nil {
+			return err
+		}
+		records, ok := snap["records"].([]any)
+		if !ok {
+			return errors.New("filtered activity snapshot omitted records")
+		}
+		if !containsRecordID(records, taskID) {
+			return fmt.Errorf("filtered live snapshot omitted running task %q", taskID)
+		}
+		cursor := stringField(snap, "cursor")
+		if cursor == "" {
+			return errors.New("filtered activity snapshot omitted cursor")
+		}
+		// Complete the task after capturing the filtered cursor so changes must
+		// emit a filtered removal entry.
+		if _, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "update", map[string]any{
+			"id":              taskID,
+			"expectedVersion": taskVer,
+			"patch":           map[string]any{"status": "completed"},
+			"requestKey":      randomRequestKey(),
+		}); err != nil {
+			return err
+		}
+		foundRemoved := false
+		nextCursor := cursor
+		for pageNum := 1; pageNum <= 10; pageNum++ {
+			changes, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{
+				"cursor":   nextCursor,
+				"pageSize": 5,
+			})
+			if err != nil {
+				return err
 			}
+			transitions, ok := changes["transitions"].([]any)
+			if !ok {
+				return errors.New("activity changes response omitted transitions")
+			}
+			for _, item := range transitions {
+				tr, _ := item.(map[string]any)
+				data, _ := tr["data"].(map[string]any)
+				removed, _ := data["removed"].(bool)
+				if stringField(tr, "recordId") == taskID && removed && stringField(data, "id") == taskID {
+					foundRemoved = true
+				}
+			}
+			more, _ := changes["more"].(bool)
+			if foundRemoved || !more {
+				break
+			}
+			nextCursor = stringField(changes, "cursor")
+			if nextCursor == "" {
+				break
+			}
+		}
+		if !foundRemoved {
+			return fmt.Errorf("expected filtered changes feed to emit removal for completed task %q", taskID)
+		}
+		afterLive, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "snapshot", map[string]any{
+			"view":     "live",
+			"filters":  map[string]any{"status": "running"},
+			"pageSize": 20,
+		})
+		if err != nil {
+			return err
+		}
+		if liveRecs, _ := afterLive["records"].([]any); containsRecordID(liveRecs, taskID) {
+			return fmt.Errorf("completed task %q still present in filtered live snapshot", taskID)
+		}
+		afterHistory, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "snapshot", map[string]any{
+			"view":     "history",
+			"pageSize": 20,
+		})
+		if err != nil {
+			return err
+		}
+		if histRecs, _ := afterHistory["records"].([]any); !containsRecordID(histRecs, taskID) {
+			return fmt.Errorf("completed task %q missing from history snapshot", taskID)
 		}
 		return nil
 	})
@@ -342,34 +649,130 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("match campaign history and standalone event between CLI and MCP", []string{"S-354.6"}, func(ctx *cases.Context) error {
-		if _, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{"limit": 10}); err != nil {
+		campaign, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+			"source":     "release",
+			"title":      "Campaign history parity",
+			"requestKey": randomRequestKey(),
+		})
+		if err != nil {
 			return err
 		}
-		_, err := callProjectMCP(ctx, resolved, resolved.ProjectID, "tools/call", map[string]any{
-			"name":      "kb-labs__activity_changes",
-			"arguments": map[string]any{"limit": 10},
+		campaignID := stringField(campaign, "id")
+		campaignVer := intField(campaign, "version")
+		if campaignID == "" || campaignVer < 1 {
+			return fmt.Errorf("S-354.6 campaign create returned invalid record: %+v", campaign)
+		}
+		if _, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "update", map[string]any{
+			"id":              campaignID,
+			"expectedVersion": campaignVer,
+			"patch":           map[string]any{"status": "completed"},
+			"requestKey":      randomRequestKey(),
+		}); err != nil {
+			return err
+		}
+		event, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "event-publish", map[string]any{
+			"source":     "release",
+			"type":       "release.history.check",
+			"summary":    "Standalone history event",
+			"requestKey": randomRequestKey(),
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		eventID := stringField(event, "id")
+		if eventID == "" {
+			return fmt.Errorf("S-354.6 event-publish returned no id: %+v", event)
+		}
+		cliHist, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "snapshot", map[string]any{
+			"view":     "history",
+			"pageSize": 20,
+		})
+		if err != nil {
+			return err
+		}
+		mcpHist, err := callProjectMCPJSON(ctx, resolved, resolved.ProjectID, "kb-labs__activity_snapshot", map[string]any{
+			"view":     "history",
+			"pageSize": 20,
+		})
+		if err != nil {
+			return err
+		}
+		cliRecs, ok := cliHist["records"].([]any)
+		if !ok {
+			return errors.New("CLI history snapshot omitted records")
+		}
+		mcpRecs, ok := mcpHist["records"].([]any)
+		if !ok {
+			return errors.New("MCP history snapshot omitted records")
+		}
+		cliKeys := recordTypeIDSet(cliRecs)
+		mcpKeys := recordTypeIDSet(mcpRecs)
+		if !cliKeys["activity:"+campaignID] || !mcpKeys["activity:"+campaignID] {
+			return fmt.Errorf("history snapshots missing campaign activity %q (cli=%v mcp=%v)", campaignID, cliKeys, mcpKeys)
+		}
+		if !cliKeys["event:"+eventID] || !mcpKeys["event:"+eventID] {
+			return fmt.Errorf("history snapshots missing standalone event %q (cli=%v mcp=%v)", eventID, cliKeys, mcpKeys)
+		}
+		if !stringBoolMapEqual(cliKeys, mcpKeys) {
+			return fmt.Errorf("CLI and MCP history snapshots diverged: cli=%v mcp=%v", cliKeys, mcpKeys)
+		}
+		return nil
 	})
 
 	suite.Step("verify approval inbox parity across CLI and MCP", []string{"S-355.1"}, func(ctx *cases.Context) error {
-		cliSnap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{"status": "waiting"})
-		if err != nil {
-			return err
+		rootID, err := ctx.MustRequireString("activityRootId")
+		if err != nil || rootID == "" {
+			return errors.New("S-355.1 requires activityRootId")
 		}
-		mcpResp, err := callProjectMCP(ctx, resolved, resolved.ProjectID, "tools/call", map[string]any{
-			"name":      "kb-labs__activity_changes",
-			"arguments": map[string]any{"status": "waiting"},
+		opened, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "interaction-open", map[string]any{
+			"activityId":  rootID,
+			"kind":        "choice",
+			"prompt":      "Approve release",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"action": map[string]any{"type": "string"}}, "required": []string{"action"}},
+			"choices":     []map[string]any{{"value": "approve", "label": "Approve"}},
+			"requestKey":  randomRequestKey(),
 		})
 		if err != nil {
 			return err
 		}
-		rootID, _ := ctx.MustRequireString("activityRootId")
-		if rootID != "" && !strings.Contains(mcpResp, rootID) {
-			return fmt.Errorf("MCP waiting inbox omitted root %q", rootID)
+		interactionID := stringField(opened, "id")
+		if interactionID == "" {
+			return fmt.Errorf("S-355.1 interaction-open returned no id: %+v", opened)
 		}
-		if cliSnap == nil {
-			return errors.New("CLI waiting inbox returned nil data")
+		cliSnap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "snapshot", map[string]any{
+			"view":     "inbox",
+			"pageSize": 20,
+		})
+		if err != nil {
+			return err
+		}
+		mcpSnap, err := callProjectMCPJSON(ctx, resolved, resolved.ProjectID, "kb-labs__activity_snapshot", map[string]any{
+			"view":     "inbox",
+			"pageSize": 20,
+		})
+		if err != nil {
+			return err
+		}
+		cliRecs, ok := cliSnap["records"].([]any)
+		if !ok {
+			return errors.New("CLI inbox snapshot omitted records")
+		}
+		mcpRecs, ok := mcpSnap["records"].([]any)
+		if !ok {
+			return errors.New("MCP inbox snapshot omitted records")
+		}
+		cliInteractions := interactionOwnerMap(cliRecs)
+		mcpInteractions := interactionOwnerMap(mcpRecs)
+		if cliInteractions[interactionID] != rootID || mcpInteractions[interactionID] != rootID {
+			return fmt.Errorf("inbox snapshots missing interaction %q owned by %q (cli=%v mcp=%v)", interactionID, rootID, cliInteractions, mcpInteractions)
+		}
+		if len(cliInteractions) != len(mcpInteractions) {
+			return fmt.Errorf("CLI and MCP inbox interaction counts diverged: cli=%v mcp=%v", cliInteractions, mcpInteractions)
+		}
+		for id, owner := range cliInteractions {
+			if mcpInteractions[id] != owner {
+				return fmt.Errorf("CLI and MCP inbox diverged for interaction %q: cli owner %q vs mcp owner %q", id, owner, mcpInteractions[id])
+			}
 		}
 		return nil
 	})
@@ -450,7 +853,7 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if unauthRes.exitCode == 0 || !strings.Contains(unauthRes.stdout+unauthRes.stderr, `"code"`) {
 			return errors.New("expected unauthorized cross-source activity update to fail with typed error code")
 		}
-		_, err = callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{"limit": 5})
+		_, err = callActivityCLI(ctx, resolved, resolved.ProjectDir, "snapshot", map[string]any{"view": "live", "pageSize": 5})
 		return err
 	})
 
@@ -662,9 +1065,114 @@ func requireSuccessData(res cliResult, label string) (map[string]any, error) {
 	return data, nil
 }
 
+func callProjectMCPJSON(ctx *cases.Context, cfg Config, projectID, toolName string, args map[string]any) (map[string]any, error) {
+	raw, err := callProjectMCP(ctx, cfg, projectID, "tools/call", map[string]any{
+		"name":      toolName,
+		"arguments": args,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var env struct {
+		Error *struct {
+			Code    any    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &env); err != nil {
+		return nil, fmt.Errorf("MCP %s returned invalid JSON: %w", toolName, err)
+	}
+	if env.Error != nil {
+		return nil, fmt.Errorf("MCP %s returned JSON-RPC error %v: %s", toolName, env.Error.Code, env.Error.Message)
+	}
+	if env.Result.IsError {
+		return nil, fmt.Errorf("MCP %s returned isError=true: %s", toolName, strings.TrimSpace(raw))
+	}
+	if len(env.Result.Content) == 0 {
+		return nil, fmt.Errorf("MCP %s returned empty content", toolName)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(env.Result.Content[0].Text)), &payload); err != nil {
+		return nil, fmt.Errorf("MCP %s content[0].text is not valid JSON: %w", toolName, err)
+	}
+	return payload, nil
+}
+
+func containsRecordID(records []any, targetID string) bool {
+	for _, item := range records {
+		rec, _ := item.(map[string]any)
+		if stringField(rec, "id") == targetID {
+			return true
+		}
+	}
+	return false
+}
+
+func recordTypeIDSet(records []any) map[string]bool {
+	out := make(map[string]bool, len(records))
+	for _, item := range records {
+		rec, _ := item.(map[string]any)
+		rt := stringField(rec, "recordType")
+		id := stringField(rec, "id")
+		if rt != "" && id != "" {
+			out[rt+":"+id] = true
+		}
+	}
+	return out
+}
+
+func interactionOwnerMap(records []any) map[string]string {
+	out := make(map[string]string, len(records))
+	for _, item := range records {
+		rec, _ := item.(map[string]any)
+		if stringField(rec, "recordType") != "interaction" {
+			continue
+		}
+		id := stringField(rec, "id")
+		actID := stringField(rec, "activityId")
+		if id != "" {
+			out[id] = actID
+		}
+	}
+	return out
+}
+
+func stringBoolMapEqual(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
 func stringField(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return strings.TrimSpace(v)
+}
+
+func intField(m map[string]any, key string) int {
+	switch v := m[key].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case json.Number:
+		n, _ := v.Int64()
+		return int(n)
+	default:
+		return 0
+	}
 }
 
 func randomRequestKey() string {

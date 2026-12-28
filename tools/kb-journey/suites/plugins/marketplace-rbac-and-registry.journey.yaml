@@ -11,7 +11,7 @@ cases:
 vars:
   playwrightBin: playwright
   studioE2ECwd: e2e/studio
-  baseUrl: "http://127.0.0.1:5050"
+  baseUrl: "http://127.0.0.1:4000"
   reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
   viewerEmail: "viewer@kb-labs.local"
   viewerPasswordEnv: KB_JOURNEY_VIEWER_PASSWORD
