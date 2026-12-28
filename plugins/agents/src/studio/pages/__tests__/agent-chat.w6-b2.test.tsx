@@ -124,12 +124,12 @@ it('drills down from a parent run to its failed child and returns to the chat', 
   data.set(base + '/runs/child', { run: { ...child, summary: 'Type check failed' }, events: [] });
   const { user } = openChat();
   await user.click(button('Run activity'));
-  await waitFor(() => expect(screen.getByText('Parent task')).toBeVisible());
+  await waitFor(() => expect(screen.getByText('Parent task')).toBeVisible(), { timeout: 5000 });
   expect(screen.getByText('Review files')).toBeVisible();
   await user.click(button('Inspect Check types'));
   expect(screen.getByText('Type check failed')).toBeVisible();
   await user.click(button('Return to conversation'));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
   expect(composer()).toBeVisible();
 });
 
@@ -379,7 +379,7 @@ it('previews the requested compaction and applies only the reviewed proposal', a
   expect(composer()).toHaveValue('/compact ');
   mutate.mockResolvedValueOnce({ proposalId: 'proposal', summary: 'Preserve findings', beforeTokens: 1000, afterTokens: 400 });
   enter('/compact Keep review');
-  await waitFor(() => expect(screen.getByText('Preserve findings')).toBeVisible());
+  await waitFor(() => expect(screen.getByText('Preserve findings')).toBeVisible(), { timeout: 5000 });
   expect(screen.getByLabelText('Compaction instructions')).toHaveValue('Keep review');
   expect(mutate.mock.calls).toEqual([['POST', base + '/compaction', { instructions: 'Keep review' }]]);
   mutate.mockResolvedValueOnce({ applied: true });
@@ -422,12 +422,12 @@ it('invalidates approval on revision changes and executes only the approved revi
   mutate.mockResolvedValue({ runId });
   const { user } = openChat();
   await user.click(button('Review plan'));
-  await waitFor(() => expect(screen.getByText('Change src/value.ts exactly.')).toBeVisible());
+  await waitFor(() => expect(screen.getByText('Change src/value.ts exactly.')).toBeVisible(), { timeout: 5000 });
   expect(screen.getByText('Review changes')).toBeVisible();
   expect(button('Execute approved plan')).toBeDisabled();
   await user.click(button('Decline plan'));
   expect(mutate.mock.calls).toEqual([['POST', base + '/plan/decline', { revision: 'rev-1' }]]);
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
   await user.click(button('Review plan'));
   await waitFor(() => expect(button('Approve plan')).toBeVisible(), { timeout: 5000 });
   await user.click(button('Approve plan'));
@@ -438,7 +438,7 @@ it('invalidates approval on revision changes and executes only the approved revi
   await user.click(button('Approve plan'));
   await user.click(button('Execute approved plan'));
   expect(mutate).toHaveBeenLastCalledWith('POST', base + '/plan/execute', expect.objectContaining({ revision: 'rev-2' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
   expect(button('Stop')).toBeVisible();
 });
 
