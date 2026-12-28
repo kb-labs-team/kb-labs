@@ -37,7 +37,6 @@ import { PlatformAuditStore } from '@kb-labs/core-platform';
 
 const JWT = { secret: 'test-secret-at-least-32-chars-long!' };
 
-// case: S-381.8
 describe('S-381.8 cookieSecure default and gatewayUrl alignment', () => {
   const originalPublicUrl = process.env.GATEWAY_PUBLIC_URL;
   let root: string;
@@ -64,6 +63,7 @@ describe('S-381.8 cookieSecure default and gatewayUrl alignment', () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  // case: S-381.8
   it('keeps cookieSecure: true as the strict schema and runtime default', () => {
     const parsed = GatewayConfigSchema.parse({ auth: {} });
     expect(parsed.auth?.cookieSecure).toBe(true);
