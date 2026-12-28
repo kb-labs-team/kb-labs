@@ -898,7 +898,18 @@ export async function registerPluginSnapshotRoutes(
     validateManifest,
   });
 
-  server.post(`${basePath}/plugins/refresh`, { preHandler: requireRestOperatorWhenSecured, schema: { querystring: { type: 'object', additionalProperties: false }, body: noBodySchema, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { rev: { type: 'integer' }, total: { type: 'integer' }, generatedAt: { type: 'string', format: 'date-time' }, partial: { type: 'boolean' }, stale: { type: 'boolean' } }, required: ['rev', 'total', 'generatedAt', 'partial', 'stale'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } }, async (_request, reply) => {
+  // Capture the plugin set whose routes were mounted at boot; Fastify does not
+  // allow post-ready route re-registration, so refresh must advertise restarts.
+  let mountedPluginVersions: Map<string, string> | undefined;
+  try {
+    mountedPluginVersions = new Map(
+      registry.snapshot().plugins.map((plugin) => [plugin.id, plugin.version]),
+    );
+  } catch {
+    mountedPluginVersions = undefined;
+  }
+
+  server.post(`${basePath}/plugins/refresh`, { preHandler: requireRestOperatorWhenSecured, schema: { querystring: { type: 'object', additionalProperties: false }, body: noBodySchema, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { rev: { type: 'integer' }, total: { type: 'integer' }, generatedAt: { type: 'string', format: 'date-time' }, partial: { type: 'boolean' }, stale: { type: 'boolean' }, routesRequireRestart: { type: 'boolean' }, reloadRequired: { type: 'boolean' } }, required: ['rev', 'total', 'generatedAt', 'partial', 'stale', 'routesRequireRestart', 'reloadRequired'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } }, async (_request, reply) => {
     try {
       await restDomainOperationMetrics.observeOperation(
         "plugin.registry.refresh",
@@ -911,6 +922,12 @@ export async function registerPluginSnapshotRoutes(
         async () => registry.snapshot(),
       );
       emitRegistrySnapshotDiagnostics(snapshot);
+      const routesRequireRestart =
+        !mountedPluginVersions ||
+        mountedPluginVersions.size !== snapshot.plugins.length ||
+        snapshot.plugins.some(
+          (plugin) => mountedPluginVersions.get(plugin.id) !== plugin.version,
+        );
 
       reply.type("application/json");
       return {
@@ -921,6 +938,8 @@ export async function registerPluginSnapshotRoutes(
           generatedAt: snapshot.generatedAt,
           partial: snapshot.partial,
           stale: snapshot.stale,
+          routesRequireRestart,
+          reloadRequired: routesRequireRestart,
         },
       };
     } catch (error) {

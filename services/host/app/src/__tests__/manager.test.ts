@@ -239,6 +239,67 @@ describe("ProjectRuntimeManager (real child processes, fake runtime script)", ()
     for (const lease of leases) {lease.release();}
   });
 
+  // case: S-426.6
+  it("signals lingering leases to close on plugin-set reload and unblocks concurrent acquire calls", async () => {
+    const a = await project();
+    const launcher = countingLauncher();
+    let digest = "lock-a";
+    const subject = manager({
+      getPluginSetDigest: async () => digest,
+      reloadDrainTimeoutMs: 2_000,
+    }, launcher);
+    const oldLease = await subject.acquire(a);
+    const oldPid = pidOf(subject, a.id);
+    const revoked = new Promise<void>((resolve) => {
+      oldLease.signal?.addEventListener("abort", () => {
+        oldLease.release();
+        resolve();
+      }, { once: true });
+    });
+
+    digest = "lock-b";
+    const nextAcquire = subject.acquire(a);
+    const timeout = new Promise<never>((_resolve, reject) => {
+      setTimeout(() => reject(new Error("reload deadlocked waiting for revoked lease")), 1_500);
+    });
+    await Promise.race([revoked, timeout]);
+    const nextLease = await Promise.race([nextAcquire, timeout]);
+
+    expect(oldLease.signal?.aborted).toBe(true);
+    expect(nextLease.signal?.aborted).toBe(false);
+    expect(launcher.launches).toBe(2);
+    expect(isAlive(oldPid)).toBe(false);
+    nextLease.release();
+  });
+
+  // case: S-426.6
+  it("forces reload past reloadDrainTimeoutMs when a lease never releases and ignores late stale release", async () => {
+    const a = await project();
+    const launcher = countingLauncher();
+    let digest = "lock-a";
+    const subject = manager({
+      getPluginSetDigest: async () => digest,
+      reloadDrainTimeoutMs: 120,
+    }, launcher);
+    const stuckLease = await subject.acquire(a);
+    const oldPid = pidOf(subject, a.id);
+
+    digest = "lock-b";
+    const startedAt = Date.now();
+    const nextLease = await subject.acquire(a);
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(elapsedMs).toBeLessThan(2_000);
+    expect(launcher.launches).toBe(2);
+    expect(isAlive(oldPid)).toBe(false);
+    expect(subject.status().runtimes[0]?.inflight).toBe(1);
+
+    stuckLease.release();
+    expect(subject.status().runtimes[0]?.inflight).toBe(1);
+    nextLease.release();
+    expect(subject.status().runtimes[0]?.inflight).toBe(0);
+  });
+
   // case: S-198.11
   it("drains a removed registration and rejects delayed requests before leasing its replacement", async () => {
     const a = await project();

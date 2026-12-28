@@ -104,6 +104,8 @@ export interface RuntimeLease {
   projectId: string;
   address: RuntimeAddress;
   token: string;
+  /** Aborted when the runtime begins reloading or stopping so lingering leases can close cleanly. */
+  signal?: AbortSignal;
   /** Ends the request; idempotent. */
   release(): void;
 }
@@ -145,6 +147,8 @@ export interface ProjectRuntimeManagerOptions {
   healthFailureThreshold?: number;
   /** Interval of the idle sweep. */
   sweepIntervalMs?: number;
+  /** Maximum time reload() waits for active leases to drain before forcing restart. */
+  reloadDrainTimeoutMs?: number;
   restart?: Partial<RestartPolicy>;
   /** Called once each time a runtime became ready for a project. */
   onStarted?: (project: RuntimeProject) => void;
@@ -182,6 +186,7 @@ function isActiveWorkItem(value: unknown): value is ActiveWorkItem {
 }
 
 const READY_WAIT_SLACK_MS = 5000;
+const DEFAULT_RELOAD_DRAIN_TIMEOUT_MS = 5_000;
 
 const DEFAULT_RESTART: RestartPolicy = {
   baseDelayMs: 250,
@@ -228,6 +233,7 @@ interface Entry {
   pluginSetDigest?: string;
   reloadTask?: Promise<void>;
   drained?: Deferred;
+  revokeController?: AbortController;
   /** Wakes a backoff sleep when the entry is being stopped. */
   wake?: () => void;
 }
@@ -639,6 +645,7 @@ export class ProjectRuntimeManager {
       task: Promise.resolve(),
       healthFailures: 0,
       pluginSetDigest,
+      revokeController: new AbortController(),
     };
     this.entries.set(project.id, entry);
     entry.task = this.bringUp(entry);
@@ -669,6 +676,7 @@ export class ProjectRuntimeManager {
     if (!runtime) {
       throw runtimeStartFailed(entry.project.id, "the runtime has no process");
     }
+    const revokeController = (entry.revokeController ??= new AbortController());
     entry.inflight += 1;
     entry.lastUsed = this.now();
     let released = false;
@@ -676,12 +684,17 @@ export class ProjectRuntimeManager {
       projectId: entry.project.id,
       address: runtime.address,
       token: runtime.token,
+      signal: revokeController.signal,
       release: () => {
         if (released) {
           return;
         }
         released = true;
-        entry.inflight -= 1;
+        // Ignore late releases from leases orphaned after a timed-out reload drain.
+        if (entry.process !== runtime) {
+          return;
+        }
+        entry.inflight = Math.max(0, entry.inflight - 1);
         entry.lastUsed = this.now();
         if (entry.inflight === 0) {
           entry.drained?.resolve();
@@ -697,6 +710,8 @@ export class ProjectRuntimeManager {
     }
     entry.state = "reloading";
     entry.drained = entry.inflight > 0 ? deferred() : undefined;
+    // Signal lingering project leases (e.g. persistent WebSockets) to close cleanly.
+    entry.revokeController?.abort(new Error("Service Restart"));
     entry.reloadTask = this.reloadProcess(entry, digest);
     return entry.reloadTask;
   }
@@ -705,7 +720,36 @@ export class ProjectRuntimeManager {
     const previous = entry.process;
     try {
       if (entry.drained) {
-        await entry.drained.promise;
+        const drainTimeoutMs =
+          this.options.reloadDrainTimeoutMs ?? DEFAULT_RELOAD_DRAIN_TIMEOUT_MS;
+        let timedOut = false;
+        let timer: NodeJS.Timeout | undefined;
+        const timeout = new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            timedOut = true;
+            resolve();
+          }, drainTimeoutMs);
+        });
+        try {
+          await Promise.race([entry.drained.promise, timeout]);
+        } finally {
+          if (timer) {
+            clearTimeout(timer);
+          }
+        }
+        if (timedOut && entry.state === "reloading" && entry.inflight > 0) {
+          this.options.logger.warn(
+            "Project runtime reload drain timed out; forcing restart",
+            {
+              projectId: entry.project.id,
+              inflight: entry.inflight,
+              timeoutMs: drainTimeoutMs,
+            },
+          );
+          entry.inflight = 0;
+          entry.drained.resolve();
+          entry.drained = undefined;
+        }
       }
       if (entry.state !== "reloading") {
         return;
@@ -716,6 +760,8 @@ export class ProjectRuntimeManager {
         return;
       }
       entry.process = undefined;
+      entry.inflight = 0;
+      entry.revokeController = new AbortController();
       await this.startOnce(entry);
       if (entry.state === "reloading") {
         entry.pluginSetDigest = digest;
@@ -1054,6 +1100,7 @@ export class ProjectRuntimeManager {
     });
     const reloading = entry.state === "reloading";
     entry.state = "stopping";
+    entry.revokeController?.abort(new Error("Service Restart"));
     this.clearHealthMonitor(entry);
     entry.wake?.();
     if (drain && entry.inflight > 0) {

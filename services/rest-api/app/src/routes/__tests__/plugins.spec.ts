@@ -897,6 +897,61 @@ describe('registerPluginSnapshotRoutes', () => {
     );
   });
 
+  // case: S-426.7
+  it('signals routesRequireRestart and reloadRequired when refresh discovers a changed plugin set', async () => {
+    let currentPlugins: Array<{ id: string; version: string; source: { kind: 'local'; path: string } }> = [
+      { id: '@kb-labs/initial', version: '1.0.0', source: { kind: 'local', path: '/plugins/initial' } },
+    ];
+    const cliApi = {
+      refresh: vi.fn(async () => undefined),
+      snapshot: vi.fn(() => ({
+        ...createMockSnapshot([]),
+        rev: currentPlugins.length,
+        plugins: currentPlugins,
+      })),
+    } as unknown as IEntityRegistry;
+
+    await registerPluginSnapshotRoutes(app, BASE_CONFIG, cliApi);
+
+    const unchanged = await app.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/refresh',
+    });
+    expect(unchanged.statusCode).toBe(200);
+    expect(unchanged.json().data).toMatchObject({
+      total: 1,
+      routesRequireRestart: false,
+      reloadRequired: false,
+    });
+
+    currentPlugins = [
+      ...currentPlugins,
+      { id: '@kb-labs/new-plugin', version: '1.0.0', source: { kind: 'local', path: '/plugins/new-plugin' } },
+    ];
+    const firstChanged = await app.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/refresh',
+    });
+    expect(firstChanged.statusCode).toBe(200);
+    expect(firstChanged.json().data).toMatchObject({
+      total: 2,
+      routesRequireRestart: true,
+      reloadRequired: true,
+    });
+
+    // Remains true on subsequent refreshes until the process restarts and remounts Fastify routes.
+    const secondChanged = await app.inject({
+      method: 'POST',
+      url: '/api/v1/plugins/refresh',
+    });
+    expect(secondChanged.statusCode).toBe(200);
+    expect(secondChanged.json().data).toMatchObject({
+      total: 2,
+      routesRequireRestart: true,
+      reloadRequired: true,
+    });
+  });
+
   it('returns plugin registry from legacy endpoint', async () => {
     const manifest1 = createMockManifest({
       id: '@kb-labs/plugin-1',

@@ -84,6 +84,7 @@ import { createProjectRouting } from "./project-runtime/routing.js";
 import { findScheduledProjects } from "./project-runtime/workflow-schedules.js";
 import { createProjectsRoutes, buildHostPrincipalFromRequest, type HostRbacDeps } from "./projects-routes.js";
 import { createPluginsRoutes, syncHostPluginRbacCatalog } from "./plugins-routes.js";
+import { createPlatformCatalogRefresher } from "./catalog-refresh.js";
 import { createPluginSettingsRoutes } from "./plugin-settings-routes.js";
 import { createLauncherControlClient, type LauncherControlClient } from "./launcher-control-client.js";
 import { buildPlatformAdminMeta, createPlatformAdaptersRoutes } from "./platform-adapters-routes.js";
@@ -363,6 +364,7 @@ export interface ProjectRuntimeOverrides extends Partial<
     | "healthIntervalMs"
     | "healthFailureThreshold"
     | "sweepIntervalMs"
+    | "reloadDrainTimeoutMs"
     | "restart"
   >
 > {
@@ -691,6 +693,9 @@ export async function createHostConfig(
         ...(overrides.sweepIntervalMs !== undefined
           ? { sweepIntervalMs: overrides.sweepIntervalMs }
           : {}),
+        ...(overrides.reloadDrainTimeoutMs !== undefined
+          ? { reloadDrainTimeoutMs: overrides.reloadDrainTimeoutMs }
+          : {}),
         ...(overrides.restart ? { restart: overrides.restart } : {}),
         getPluginSetDigest: (project) =>
           fingerprintDiscoveryObservations([ctx.platformRoot, project.root]),
@@ -773,6 +778,25 @@ export async function createHostConfig(
               bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
             }
           : undefined;
+      const pluginEventLocalesCache = new Map<
+        string,
+        Record<string, Record<string, string>> | undefined
+      >();
+      const catalogRefresher = createPlatformCatalogRefresher({
+        platformRoot: ctx.platformRoot,
+        catalog: ctx.runtime.catalog,
+        logger,
+        onRefreshed: async () => {
+          pluginEventLocalesCache.clear();
+          if (hostRbacDeps) {
+            await syncHostPluginRbacCatalog(
+              getPluginsRbac,
+              hostRbacDeps.bootstrapTenantId,
+            );
+          }
+        },
+      });
+      await catalogRefresher.captureBaseline();
       const pluginEnableProposals = pluginMarketplace
         ? createPluginEnableProposalService({
             activity: pluginActivity,
@@ -782,7 +806,10 @@ export async function createHostConfig(
             docs: sharedDocs,
             logger,
             getCatalogManifests: () => ctx.runtime.catalog.snapshot().manifests,
-            onPluginEnabled: (tenantId) => syncHostPluginRbacCatalog(getPluginsRbac, tenantId),
+            onPluginEnabled: async (tenantId) => {
+              await catalogRefresher.refreshIfChanged(true);
+              await syncHostPluginRbacCatalog(getPluginsRbac, tenantId);
+            },
           })
         : undefined;
       const stopPluginEnablePoller = pluginEnableProposals?.startPolling();
@@ -804,13 +831,19 @@ export async function createHostConfig(
               authEnabled,
               getRbac: getPluginsRbac,
               getCatalogManifests: () => ctx.runtime.catalog.snapshot().manifests,
+              refreshCatalog: async () => {
+                await catalogRefresher.refreshIfChanged(true);
+              },
             }),
           ]
         : [];
       const pluginRegistryRoutes: HostRoutes = async (app) =>
         registerPluginRegistryRoutes(app, {
           apiBasePath: "/api/v1",
-          getSnapshot: () => ctx.runtime.catalog.snapshot(),
+          getSnapshot: async () => {
+            await catalogRefresher.refreshIfChanged();
+            return ctx.runtime.catalog.snapshot();
+          },
           sendSuccess: sendData,
           sendFailure: (reply, error) =>
             sendEnvelope(reply, toErrorEnvelope(error)),
@@ -1022,11 +1055,6 @@ export async function createHostConfig(
             : undefined,
         verifyProjectRuntimeToken: (projectId, token) => manager.verifyRuntimeToken(projectId, token),
       });
-
-      const pluginEventLocalesCache = new Map<
-        string,
-        Record<string, Record<string, string>> | undefined
-      >();
 
       function loadPluginEventLocales(
         pluginRoot: string | undefined,

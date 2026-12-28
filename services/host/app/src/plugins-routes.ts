@@ -77,6 +77,8 @@ export interface PluginsRoutesOptions {
   proposalService?: PluginEnableProposalService;
   /** Optional callback to inspect installed plugin manifests for settings metadata. */
   getCatalogManifests?: () => ReadonlyArray<PluginCatalogManifestEntry>;
+  /** Optional callback to refresh the Host catalog before syncing RBAC metadata. */
+  refreshCatalog?: () => Promise<void>;
 }
 
 interface EnableDisableBody {
@@ -294,6 +296,13 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
   }
 
   async function syncRbacCatalogIfAvailable(tenantId: string): Promise<void> {
+    if (options.refreshCatalog) {
+      try {
+        await options.refreshCatalog();
+      } catch {
+        // Non-fatal catalog refresh
+      }
+    }
     await syncHostPluginRbacCatalog(options.getRbac, tenantId);
   }
 

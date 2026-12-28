@@ -33,7 +33,7 @@ describe("project WebSocket Gateway relay", () => {
     projectDispatcher = undefined;
   });
 
-  async function setup(options: { secured?: boolean } = {}) {
+  async function setup(options: { secured?: boolean; leaseSignal?: AbortSignal } = {}) {
     const seen: Array<{ url: string | undefined; headers: Record<string, string | string[] | undefined> }> = [];
     backend = createServer();
     backendSockets = new WebSocketServer({ server: backend });
@@ -64,6 +64,7 @@ describe("project WebSocket Gateway relay", () => {
         baseUrl: `http://127.0.0.1:${backendPort}`,
         pathPrefix: "/rest",
         headers: { "x-kb-runtime-token": `runtime-${projectId}`, "x-kb-project-id": projectId },
+        ...(options.leaseSignal ? { signal: options.leaseSignal } : {}),
         release: () => released.set(projectId, (released.get(projectId) ?? 0) + 1),
       };
     });
@@ -149,5 +150,48 @@ describe("project WebSocket Gateway relay", () => {
     });
     expect(statusCode).toBe(403);
     expect(resolveProjectService).not.toHaveBeenCalled();
+  });
+
+  // case: S-426.6
+  it("closes an active project WebSocket with 1012 Service Restart and releases the lease when revoked", async () => {
+    const controller = new AbortController();
+    const { url, released } = await setup({ leaseSignal: controller.signal });
+    const client = new WebSocket(`${url}/api/v1/projects/prj_a/rest/ws/plugins/agents/session/session-a`, {
+      origin: `http://127.0.0.1:${new URL(url).port}`,
+    });
+    client.on("error", () => undefined);
+    const nextFrame = createFrameReader(client);
+    await new Promise<void>((resolve, reject) => {
+      client.once("open", resolve);
+      client.once("error", reject);
+    });
+    await nextFrame();
+    expect(released.get("prj_a") ?? 0).toBe(0);
+
+    const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+      client.once("close", (code, reason) => resolve({ code, reason: reason.toString() }));
+    });
+    controller.abort(new Error("Service Restart"));
+
+    await expect(closed).resolves.toEqual({ code: 1012, reason: "Service Restart" });
+    await vi.waitFor(() => expect(released.get("prj_a")).toBe(1));
+  });
+
+  // case: S-426.6
+  it("closes immediately with 1012 Service Restart when the lease signal is already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort(new Error("Service Restart"));
+    const { url, seen, released } = await setup({ leaseSignal: controller.signal });
+    const client = new WebSocket(`${url}/api/v1/projects/prj_a/rest/ws/plugins/agents/session/session-a`, {
+      origin: `http://127.0.0.1:${new URL(url).port}`,
+    });
+    client.on("error", () => undefined);
+    const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+      client.once("close", (code, reason) => resolve({ code, reason: reason.toString() }));
+    });
+
+    await expect(closed).resolves.toEqual({ code: 1012, reason: "Service Restart" });
+    expect(seen).toHaveLength(0);
+    await vi.waitFor(() => expect(released.get("prj_a")).toBe(1));
   });
 });
