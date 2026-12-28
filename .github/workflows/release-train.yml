@@ -162,6 +162,7 @@ jobs:
       channel: ${{ steps.validate.outputs.channel }}
       source_sha: ${{ steps.validate.outputs.source_sha }}
       marketplace_packages: ${{ steps.validate.outputs.marketplace_packages }}
+      marketplace_versions: ${{ steps.validate.outputs.marketplace_versions }}
       marketplace_count: ${{ steps.validate.outputs.marketplace_count }}
       candidate_id: ${{ steps.validate.outputs.candidate_id }}
       candidate_run_id: ${{ steps.validate.outputs.candidate_run_id }}
@@ -229,6 +230,9 @@ jobs:
             fail('candidate_id, candidate_run_id, and bundle_digest must all be set together');
           }
           const hasCandidateMetadata = presentCount === 3;
+          if (dryRun === 'false' && !hasCandidateMetadata) {
+            fail('Live release train (dry_run=false) requires candidate_id, candidate_run_id, and bundle_digest');
+          }
           if (hasCandidateMetadata) {
             if (!SAFE_ID.test(candidateId)) fail(`Invalid candidate_id: ${candidateId}`);
             if (!DIGITS.test(candidateRunId)) fail(`Invalid candidate_run_id: ${candidateRunId}`);
@@ -287,12 +291,16 @@ jobs:
 
           const trainId = `platform-${version}-${sourceSha.slice(0, 7)}`;
           const normalizedPackages = JSON.stringify(marketplacePackages);
+          const marketplaceVersions = channel === 'stable'
+            ? Object.fromEntries(marketplacePackages.map((pkg) => [pkg, version]))
+            : {};
           const lines = [
             `train_id=${trainId}`,
             `version=${version}`,
             `channel=${channel}`,
             `source_sha=${sourceSha}`,
             `marketplace_packages=${normalizedPackages}`,
+            `marketplace_versions=${JSON.stringify(marketplaceVersions)}`,
             `marketplace_count=${marketplacePackages.length}`,
             `candidate_id=${candidateId}`,
             `candidate_run_id=${candidateRunId}`,
@@ -464,15 +472,209 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  verify_scorecard:
+    name: Verify pre-publication scorecard and candidate bundle
+    needs: plan
+    if: needs.plan.result == 'success' && needs.plan.outputs.dry_run == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      scorecard_sha256: ${{ steps.verify.outputs.scorecard_sha256 }}
+      scorecard_source_sha: ${{ steps.verify.outputs.scorecard_source_sha }}
+      release_index_sha256: ${{ steps.verify.outputs.release_index_sha256 }}
+    steps:
+      - name: Require scorecard artifact for live release train
+        env:
+          SCORECARD_ARTIFACT: ${{ inputs.scorecard_artifact }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SCORECARD_ARTIFACT" ]]; then
+            echo "Live release train requires scorecard_artifact with passed: true." >&2
+            exit 1
+          fi
+
+      - name: Checkout trusted verification tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+
+      - name: Build trusted candidate verifier
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --prefer-offline
+          cli/bin/node_modules/.bin/esbuild plugins/release/src/shared/candidate-bundle.ts \
+            --bundle --platform=node --target=node24 --format=esm \
+            --outfile=plugins/release/dist/shared/candidate-bundle.js
+
+      - name: Download kb-journey Release Scorecard artifact (cross-run)
+        if: inputs.scorecard_artifact != '' && inputs.scorecard_run_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.scorecard_artifact }}
+          run-id: ${{ inputs.scorecard_run_id }}
+          github-token: ${{ github.token }}
+          path: .kb/release-train-in/scorecard
+
+      - name: Download kb-journey Release Scorecard artifact (current run)
+        if: inputs.scorecard_artifact != '' && inputs.scorecard_run_id == ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.scorecard_artifact }}
+          path: .kb/release-train-in/scorecard
+
+      - name: Download verified candidate bundle
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-candidate-${{ needs.plan.outputs.candidate_id }}
+          run-id: ${{ needs.plan.outputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+          path: .kb/release-train-in/candidate
+
+      - name: Verify scorecard producing run metadata
+        id: scorecard_run
+        if: inputs.scorecard_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCORECARD_RUN_ID: ${{ inputs.scorecard_run_id }}
+          CANDIDATE_RUN_ID: ${{ needs.plan.outputs.candidate_run_id }}
+          SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SCORECARD_RUN_ID" =~ ^[0-9]+$ ]]
+          head_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SCORECARD_RUN_ID" |
+            jq -er '. | select(.conclusion == "success") | .head_sha')"
+          [[ "$head_sha" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "$SCORECARD_RUN_ID" != "$CANDIDATE_RUN_ID" && "$head_sha" != "$SOURCE_SHA" ]]; then
+            echo "Scorecard run $SCORECARD_RUN_ID head_sha ($head_sha) matches neither source_sha ($SOURCE_SHA) nor candidate_run_id ($CANDIDATE_RUN_ID)" >&2
+            exit 1
+          fi
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Verify scorecard passed and candidate release index
+        id: verify
+        env:
+          CANDIDATE_ID: ${{ needs.plan.outputs.candidate_id }}
+          CANDIDATE_RUN_ID: ${{ needs.plan.outputs.candidate_run_id }}
+          SCORECARD_RUN_ID: ${{ inputs.scorecard_run_id }}
+          SCORECARD_RUN_HEAD_SHA: ${{ steps.scorecard_run.outputs.head_sha }}
+          BUNDLE_DIGEST: ${{ needs.plan.outputs.bundle_digest }}
+          SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import { createHash } from 'node:crypto';
+          import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+          import { verifyCandidateBundle } from './plugins/release/dist/shared/candidate-bundle.js';
+          import { verifyReleaseIndexSignature } from './tools/release/sign-and-seal-candidate-index.mjs';
+
+          const sha256Hex = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+          const scorecardPath = '.kb/release-train-in/scorecard/release-scorecard.json';
+          if (!existsSync(scorecardPath)) {
+            throw new Error('Missing release-scorecard.json in scorecard artifact');
+          }
+          const scorecardBytes = readFileSync(scorecardPath);
+          const scorecard = JSON.parse(scorecardBytes.toString('utf8'));
+          if (scorecard.schema !== 'kb.release-scorecard/v2') {
+            throw new Error(`Invalid release scorecard schema: ${scorecard.schema}`);
+          }
+          if (scorecard.passed !== true) {
+            throw new Error('Release scorecard did not pass; blocking live publication tracks.');
+          }
+          const expectedCandidateId = process.env.CANDIDATE_ID;
+          const acceptableCandidateIds = new Set([
+            expectedCandidateId,
+            `release-candidate-${expectedCandidateId}`,
+          ]);
+          if (!acceptableCandidateIds.has(scorecard.candidateId)) {
+            throw new Error(`Release scorecard candidateId (${scorecard.candidateId}) does not match ${expectedCandidateId}`);
+          }
+          const sameCandidateRun = Boolean(
+            process.env.SCORECARD_RUN_ID &&
+            process.env.SCORECARD_RUN_ID === process.env.CANDIDATE_RUN_ID &&
+            process.env.SCORECARD_RUN_HEAD_SHA,
+          );
+          const matchesCandidateSource = scorecard.sourceSha === process.env.SOURCE_SHA;
+          const matchesCandidateWorkflowHead = sameCandidateRun && scorecard.sourceSha === process.env.SCORECARD_RUN_HEAD_SHA;
+          if (!matchesCandidateSource && !matchesCandidateWorkflowHead) {
+            throw new Error(
+              `Release scorecard sourceSha (${scorecard.sourceSha}) matches neither ${process.env.SOURCE_SHA}` +
+              (sameCandidateRun ? ` nor candidate run head_sha (${process.env.SCORECARD_RUN_HEAD_SHA})` : ''),
+            );
+          }
+          const scorecardSha256 = sha256Hex(scorecardBytes);
+
+          const candidateDir = '.kb/release-train-in/candidate';
+          const verified = verifyCandidateBundle(
+            candidateDir,
+            {
+              expectedDigest: process.env.BUNDLE_DIGEST,
+              candidateId: process.env.CANDIDATE_ID,
+              commit: process.env.SOURCE_SHA,
+              flow: 'platform',
+              version: process.env.VERSION,
+            },
+            {
+              targetKind: process.env.CHANNEL === 'stable' ? 'public' : 'test',
+              promotionChannel: process.env.CHANNEL,
+            },
+          );
+          if (String(verified.provenance.workflowRunId ?? '') !== process.env.CANDIDATE_RUN_ID) {
+            throw new Error('Candidate bundle workflowRunId does not match release train inputs');
+          }
+
+          const releaseIndexPath = `${candidateDir}/release-index.json`;
+          const releaseIndexBytes = readFileSync(releaseIndexPath);
+          if (process.env.CHANNEL === 'stable') {
+            const sigPath = `${candidateDir}/release-index.json.sig`;
+            if (!existsSync(sigPath)) {
+              throw new Error('Stable candidate bundle is missing release-index.json.sig');
+            }
+            verifyReleaseIndexSignature(
+              releaseIndexBytes,
+              readFileSync(sigPath, 'utf8'),
+              process.env.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY ?? '',
+            );
+          }
+          const releaseIndexSha256 = sha256Hex(releaseIndexBytes);
+
+          appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `scorecard_sha256=${scorecardSha256}\nscorecard_source_sha=${scorecard.sourceSha}\nrelease_index_sha256=${releaseIndexSha256}\n`,
+          );
+          EOF
+
   marketplace:
     name: Marketplace package track
-    needs: plan
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.marketplace_count) > 0
+    needs: [plan, verify_scorecard]
+    if: >-
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      fromJSON(needs.plan.outputs.marketplace_count) > 0 &&
+      (needs.plan.outputs.dry_run == 'true' || needs.verify_scorecard.result == 'success')
     permissions:
       contents: read
     uses: ./.github/workflows/release-marketplace-package.yml
     with:
       packages: ${{ needs.plan.outputs.marketplace_packages }}
+      versions: ${{ needs.plan.outputs.marketplace_versions }}
       channel: ${{ needs.plan.outputs.channel }}
       source_sha: ${{ needs.plan.outputs.source_sha }}
       operation: build-publish
@@ -484,8 +686,11 @@ jobs:
 
   images:
     name: Platform images track
-    needs: plan
-    if: needs.plan.result == 'success'
+    needs: [plan, verify_scorecard]
+    if: >-
+      !cancelled() &&
+      needs.plan.result == 'success' &&
+      (needs.plan.outputs.dry_run == 'true' || needs.verify_scorecard.result == 'success')
     permissions:
       contents: write
       packages: write
@@ -520,17 +725,20 @@ jobs:
 
   aggregate:
     name: Assemble release train manifest
-    needs: [plan, marketplace, images, native_macos]
+    needs: [plan, verify_scorecard, marketplace, images, native_macos]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     outputs:
       manifest_artifact: release-train-${{ inputs.version }}
       manifest_sha256: ${{ steps.assemble.outputs.manifest_sha256 }}
     steps:
       - name: Verify producer job results (fail closed)
         env:
+          DRY_RUN: ${{ needs.plan.outputs.dry_run }}
+          SCORECARD_RESULT: ${{ needs.verify_scorecard.result }}
           MARKETPLACE_COUNT: ${{ needs.plan.outputs.marketplace_count }}
           MARKETPLACE_RESULT: ${{ needs.marketplace.result }}
           IMAGES_RESULT: ${{ needs.images.result }}
@@ -538,6 +746,10 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
+          if [[ "$DRY_RUN" != "true" && "$SCORECARD_RESULT" != "success" ]]; then
+            echo "verify_scorecard job did not succeed on live run (result=$SCORECARD_RESULT)" >&2
+            failed=1
+          fi
           if [[ "$IMAGES_RESULT" != "success" ]]; then
             echo "images track did not succeed (result=$IMAGES_RESULT)" >&2
             failed=1
@@ -576,6 +788,15 @@ jobs:
         with:
           name: release-train-plan
           path: .kb/release-train-in/plan
+
+      - name: Download verified candidate bundle
+        if: needs.plan.outputs.has_candidate_metadata == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-candidate-${{ needs.plan.outputs.candidate_id }}
+          run-id: ${{ needs.plan.outputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+          path: .kb/release-train-in/candidate
 
       - name: Download platform images manifest
         if: needs.plan.outputs.dry_run == 'false' && needs.plan.outputs.has_candidate_metadata == 'true'
@@ -633,6 +854,9 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           MARKETPLACE_COUNT: ${{ needs.plan.outputs.marketplace_count }}
           EXPECTED_PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
+          EXPECTED_SCORECARD_SHA256: ${{ needs.verify_scorecard.outputs.scorecard_sha256 }}
+          EXPECTED_SCORECARD_SOURCE_SHA: ${{ needs.verify_scorecard.outputs.scorecard_source_sha }}
+          EXPECTED_RELEASE_INDEX_SHA256: ${{ needs.verify_scorecard.outputs.release_index_sha256 }}
           EXPECTED_IMAGES_MANIFEST_SHA256: ${{ needs.images.outputs.manifest_sha256 }}
           EXPECTED_IMAGES_PREVIEW_SHA256: ${{ needs.images.outputs.preview_manifest_sha256 }}
           EXPECTED_NATIVE_MANIFEST_SHA256: ${{ needs.native_macos.outputs.manifest_sha256 }}
@@ -661,22 +885,54 @@ jobs:
           const releaseNotesBytes = readFileSync(releaseNotesPath);
           const changelogSha256 = sha256Hex(releaseNotesBytes);
 
-          const dryRun = Boolean(plan.dryRun);
+          const dryRun = Boolean(plan.dryRun) && process.env.DRY_RUN !== 'false';
           const runId = String(process.env.RUN_ID || '0');
 
-          const platform = plan.candidate
-            ? {
-                candidateId: plan.candidate.candidateId,
-                runId: plan.candidate.candidateRunId,
-                bundleSha256: plan.candidate.bundleDigest,
-                releaseIndexSha256: sha256Hex(planBytes),
-              }
-            : {
-                candidateId: dryRun ? 'dry-run' : 'unverified-manual',
-                runId,
-                bundleSha256: sha256Hex(Buffer.from(`${dryRun ? 'dry-run' : 'manual'}-no-candidate:${plan.trainId}`, 'utf8')),
-                releaseIndexSha256: sha256Hex(planBytes),
-              };
+          if (!dryRun && !plan.candidate) {
+            throw new Error('Live release train requires verified candidate metadata; missing candidate_id is forbidden');
+          }
+
+          let platform;
+          let verifiedReleaseIndexSha256 = null;
+          if (plan.candidate) {
+            const provenancePath = '.kb/release-train-in/candidate/provenance.json';
+            const releaseIndexPath = '.kb/release-train-in/candidate/release-index.json';
+            if (!existsSync(provenancePath) || !existsSync(releaseIndexPath)) {
+              throw new Error('Downloaded candidate bundle is missing provenance.json or release-index.json');
+            }
+            const provenance = JSON.parse(readFileSync(provenancePath, 'utf8'));
+            if (
+              provenance.candidateId !== plan.candidate.candidateId ||
+              String(provenance.workflowRunId ?? '') !== plan.candidate.candidateRunId ||
+              provenance.bundleDigest !== plan.candidate.bundleDigest ||
+              provenance.commit !== plan.commit ||
+              provenance.version !== plan.version ||
+              provenance.channel !== plan.channel
+            ) {
+              throw new Error('Candidate bundle provenance does not match release train plan');
+            }
+            const releaseIndexSha256 = sha256Hex(readFileSync(releaseIndexPath));
+            if (
+              process.env.EXPECTED_RELEASE_INDEX_SHA256 &&
+              releaseIndexSha256 !== process.env.EXPECTED_RELEASE_INDEX_SHA256
+            ) {
+              throw new Error(`release-index.json digest mismatch: expected ${process.env.EXPECTED_RELEASE_INDEX_SHA256}, got ${releaseIndexSha256}`);
+            }
+            verifiedReleaseIndexSha256 = releaseIndexSha256;
+            platform = {
+              candidateId: plan.candidate.candidateId,
+              runId: plan.candidate.candidateRunId,
+              bundleSha256: plan.candidate.bundleDigest,
+              releaseIndexSha256,
+            };
+          } else {
+            platform = {
+              candidateId: 'dry-run',
+              runId,
+              bundleSha256: sha256Hex(Buffer.from(`dry-run-no-candidate:${plan.trainId}`, 'utf8')),
+              releaseIndexSha256: sha256Hex(Buffer.from(`dry-run-no-release-index:${plan.trainId}`, 'utf8')),
+            };
+          }
 
           let imagesManifestName;
           let imagesManifestSha256;
@@ -686,15 +942,17 @@ jobs:
             if (process.env.EXPECTED_IMAGES_MANIFEST_SHA256 && imagesManifestSha256 !== process.env.EXPECTED_IMAGES_MANIFEST_SHA256) {
               throw new Error(`platform-images.json digest mismatch: expected ${process.env.EXPECTED_IMAGES_MANIFEST_SHA256}, got ${imagesManifestSha256}`);
             }
-          } else if (existsSync('.kb/release-train-in/images/platform-images-preview.json')) {
+          } else if (dryRun && existsSync('.kb/release-train-in/images/platform-images-preview.json')) {
             imagesManifestName = 'platform-images-preview.json';
             imagesManifestSha256 = sha256Hex(readFileSync('.kb/release-train-in/images/platform-images-preview.json'));
             if (process.env.EXPECTED_IMAGES_PREVIEW_SHA256 && imagesManifestSha256 !== process.env.EXPECTED_IMAGES_PREVIEW_SHA256) {
               throw new Error(`platform-images-preview.json digest mismatch: expected ${process.env.EXPECTED_IMAGES_PREVIEW_SHA256}, got ${imagesManifestSha256}`);
             }
-          } else {
+          } else if (dryRun) {
             imagesManifestName = 'docker-compose.yml';
             imagesManifestSha256 = sha256Hex(readFileSync('.kb/release-train-in/compose/docker-compose.yml'));
+          } else {
+            throw new Error('Live release train requires platform-images.json; docker-compose.yml fallback is forbidden');
           }
 
           const composeSha256 = sha256Hex(readFileSync('.kb/release-train-in/compose/docker-compose.yml'));
@@ -763,6 +1021,13 @@ jobs:
             { kind: 'native-manifest', name: 'studio-native-macos.json', sha256: nativeManifestSha256 },
             { kind: 'release-notes', name: 'release-notes.md', sha256: changelogSha256 },
           ];
+          if (verifiedReleaseIndexSha256) {
+            evidence.push({
+              kind: 'release-index',
+              name: 'release-index.json',
+              sha256: verifiedReleaseIndexSha256,
+            });
+          }
           if (marketplace.manifestSha256) {
             evidence.push({
               kind: 'marketplace-manifest',
@@ -780,10 +1045,26 @@ jobs:
             if (sc.schema !== 'kb.release-scorecard/v2') {
               throw new Error(`Invalid release scorecard schema: ${sc.schema}`);
             }
-            if (process.env.DRY_RUN !== 'true' && sc.passed !== true) {
+            if (!dryRun && sc.passed !== true) {
               throw new Error('Release scorecard did not pass; refusing non-dry-run release train assembly.');
             }
+            if (!dryRun) {
+              const acceptableIds = new Set([
+                plan.candidate.candidateId,
+                `release-candidate-${plan.candidate.candidateId}`,
+              ]);
+              if (!acceptableIds.has(sc.candidateId)) {
+                throw new Error(`Release scorecard candidateId (${sc.candidateId}) does not match ${plan.candidate.candidateId}`);
+              }
+              const expectedSourceSha = process.env.EXPECTED_SCORECARD_SOURCE_SHA || plan.commit;
+              if (sc.sourceSha !== expectedSourceSha) {
+                throw new Error(`Release scorecard sourceSha (${sc.sourceSha}) does not match ${expectedSourceSha}`);
+              }
+            }
             const scSha = sha256Hex(scBytes);
+            if (process.env.EXPECTED_SCORECARD_SHA256 && scSha !== process.env.EXPECTED_SCORECARD_SHA256) {
+              throw new Error(`release-scorecard.json digest mismatch: expected ${process.env.EXPECTED_SCORECARD_SHA256}, got ${scSha}`);
+            }
             evidence.push({
               kind: 'release-scorecard',
               name: 'release-scorecard.json',
@@ -792,6 +1073,8 @@ jobs:
             copyFileSync(scorecardPath, '.kb/release-train-out/release-scorecard.json');
             scorecardSummary = sc.passed ? 'PASS' : 'FAIL (dry-run)';
             scorecardShaSummary = `\`${scSha}\``;
+          } else if (!dryRun) {
+            throw new Error('Live release train requires release-scorecard.json with passed: true.');
           }
 
           const manifest = {
