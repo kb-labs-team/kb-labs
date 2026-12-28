@@ -9,9 +9,11 @@ import type { BaseDocument, IDocumentDatabase } from '@kb-labs/core-platform/ada
 import {
   matchesTopicPattern,
   YamlTriggerSpecSchema,
+  type EventSchemaDiff,
   type PlatformEvent,
   type SubscriptionAdmissionPausedBy,
   type SubscriptionConcurrencyPolicy,
+  type SubscriptionEventContract,
   type SubscriptionRecord,
   type YamlTriggerSpec,
 } from '@kb-labs/gateway-contracts';
@@ -100,6 +102,13 @@ export interface CreateSubscriptionInput {
   readonly workflowRef: string;
   readonly grantId: string;
   readonly inputs?: Record<string, string>;
+  readonly inputMap?: Record<string, unknown>;
+  readonly eventContract?: SubscriptionEventContract;
+  readonly sourceUnavailable?: boolean;
+  readonly schemaReviewRequired?: boolean;
+  readonly schemaDiffSummary?: EventSchemaDiff;
+  readonly permissionsUpdated?: boolean;
+  readonly producerIdentity?: string;
   readonly idempotencyKeyTemplate?: string;
   readonly concurrencyGroupTemplate?: string;
   readonly concurrencyPolicy?: SubscriptionConcurrencyPolicy;
@@ -123,6 +132,13 @@ export interface UpdateSubscriptionPatch {
   readonly workflowRef?: string;
   readonly grantId?: string;
   readonly inputs?: Record<string, string>;
+  readonly inputMap?: Record<string, unknown>;
+  readonly eventContract?: SubscriptionEventContract;
+  readonly sourceUnavailable?: boolean;
+  readonly schemaReviewRequired?: boolean;
+  readonly schemaDiffSummary?: EventSchemaDiff;
+  readonly permissionsUpdated?: boolean;
+  readonly producerIdentity?: string;
   readonly idempotencyKeyTemplate?: string;
   readonly concurrencyGroupTemplate?: string;
   readonly concurrencyPolicy?: SubscriptionConcurrencyPolicy;
@@ -209,6 +225,13 @@ interface SubscriptionDoc extends BaseDocument {
   workflowRef: string;
   grantId: string;
   inputs?: Record<string, string>;
+  inputMap?: Record<string, unknown>;
+  eventContract?: SubscriptionEventContract;
+  sourceUnavailable?: boolean;
+  schemaReviewRequired?: boolean;
+  schemaDiffSummary?: EventSchemaDiff;
+  permissionsUpdated?: boolean;
+  producerIdentity?: string;
   idempotencyKeyTemplate?: string;
   concurrencyGroupTemplate?: string;
   concurrencyPolicy?: SubscriptionConcurrencyPolicy;
@@ -352,6 +375,19 @@ function docToRecord(doc: SubscriptionDoc): SubscriptionRecord {
     workflowRef: doc.workflowRef,
     grantId: doc.grantId,
     ...(doc.inputs !== undefined ? { inputs: doc.inputs } : {}),
+    ...(doc.inputMap !== undefined
+      ? { inputMap: doc.inputMap }
+      : doc.inputs !== undefined
+        ? { inputMap: doc.inputs }
+        : {}),
+    ...(doc.eventContract !== undefined ? { eventContract: doc.eventContract } : {}),
+    ...(doc.sourceUnavailable !== undefined ? { sourceUnavailable: doc.sourceUnavailable } : {}),
+    ...(doc.schemaReviewRequired !== undefined
+      ? { schemaReviewRequired: doc.schemaReviewRequired }
+      : {}),
+    ...(doc.schemaDiffSummary !== undefined ? { schemaDiffSummary: doc.schemaDiffSummary } : {}),
+    ...(doc.permissionsUpdated !== undefined ? { permissionsUpdated: doc.permissionsUpdated } : {}),
+    ...(doc.producerIdentity !== undefined ? { producerIdentity: doc.producerIdentity } : {}),
     ...(doc.idempotencyKeyTemplate !== undefined
       ? { idempotencyKeyTemplate: doc.idempotencyKeyTemplate }
       : {}),
@@ -462,8 +498,14 @@ export function renderSubscriptionTemplates(
   const normalizedHeaders = lowerCaseHeaders(headers);
   const renderedInputs: Record<string, unknown> = {};
 
-  if (sub.inputs) {
-    for (const [key, template] of Object.entries(sub.inputs)) {
+  const resolvedInputMap: Record<string, unknown> | undefined =
+    sub.inputMap !== undefined ? sub.inputMap : sub.inputs;
+  if (resolvedInputMap) {
+    for (const [key, template] of Object.entries(resolvedInputMap)) {
+      if (typeof template !== 'string') {
+        renderedInputs[key] = template;
+        continue;
+      }
       const standalone = STANDALONE_TEMPLATE_RE.exec(template);
       if (standalone) {
         const refPath = standalone[1] ?? standalone[2];
@@ -804,6 +846,27 @@ export class SubscriptionStore {
       workflowRef,
       grantId,
       ...(input.inputs !== undefined ? { inputs: input.inputs } : {}),
+      ...(input.inputMap !== undefined
+        ? { inputMap: input.inputMap }
+        : input.inputs !== undefined
+          ? { inputMap: input.inputs }
+          : {}),
+      ...(input.eventContract !== undefined ? { eventContract: input.eventContract } : {}),
+      ...(input.sourceUnavailable !== undefined
+        ? { sourceUnavailable: input.sourceUnavailable }
+        : {}),
+      ...(input.schemaReviewRequired !== undefined
+        ? { schemaReviewRequired: input.schemaReviewRequired }
+        : {}),
+      ...(input.schemaDiffSummary !== undefined
+        ? { schemaDiffSummary: input.schemaDiffSummary }
+        : {}),
+      ...(input.permissionsUpdated !== undefined
+        ? { permissionsUpdated: input.permissionsUpdated }
+        : {}),
+      ...(input.producerIdentity !== undefined
+        ? { producerIdentity: input.producerIdentity }
+        : {}),
       ...(input.idempotencyKeyTemplate !== undefined
         ? { idempotencyKeyTemplate: input.idempotencyKeyTemplate }
         : {}),

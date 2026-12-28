@@ -32,7 +32,12 @@ import { createStateAPI } from './state.js';
 import type { ExecutionScope } from '../platform/execution-scope.js';
 import { createArtifactsAPI } from './artifacts.js';
 import { createShellAPI } from './shell.js';
-import { createEventsAPI, createNoopEventsAPI, type EventEmitterFn } from './events.js';
+import {
+  createEventsAPI,
+  createNoopEventsAPI,
+  type DomainEventPublisherFn,
+  type EventEmitterFn,
+} from './events.js';
 import { createInvokeAPI, createNoopInvokeAPI, type PluginInvokerFn } from './invoke.js';
 import { createWorkflowsAPI, createNoopWorkflowsAPI } from './workflows.js';
 import { createJobsAPI, createNoopJobsAPI } from './jobs.js';
@@ -48,7 +53,12 @@ export { createStateAPI } from './state.js';
 export type { CreateStateAPIOptions, ScopedStateAPI, StateScopeOptions } from './state.js';
 export { createArtifactsAPI } from './artifacts.js';
 export { createShellAPI } from './shell.js';
-export { createEventsAPI, createNoopEventsAPI } from './events.js';
+export {
+  createEventsAPI,
+  createNoopEventsAPI,
+  EVENT_PUBLISHER_UNAVAILABLE_CODE,
+  EventPublisherUnavailableError,
+} from './events.js';
 export { createInvokeAPI, createNoopInvokeAPI } from './invoke.js';
 export { createWorkflowsAPI, createNoopWorkflowsAPI } from './workflows.js';
 export { createJobsAPI, createNoopJobsAPI } from './jobs.js';
@@ -57,7 +67,11 @@ export { createEnvironmentAPI, createNoopEnvironmentAPI } from './environment.js
 export { createWorkspaceAPI, createNoopWorkspaceAPI } from './workspace.js';
 export { createSnapshotAPI, createNoopSnapshotAPI } from './snapshot.js';
 export { emitTargetExecutionAudit } from './target-audit.js';
-export type { EventEmitterFn } from './events.js';
+export type {
+  CreateEventsAPIOptions,
+  DomainEventPublisherFn,
+  EventEmitterFn,
+} from './events.js';
 export type { PluginInvokerFn } from './invoke.js';
 
 export interface CreatePluginAPIOptions {
@@ -76,6 +90,7 @@ export interface CreatePluginAPIOptions {
   signal?: AbortSignal;
   cache: CacheAdapter;
   eventEmitter?: EventEmitterFn;
+  domainEventPublisher?: DomainEventPublisherFn;
   pluginInvoker?: PluginInvokerFn;
   workflowEngine?: IWorkflowEngine;
   /**
@@ -144,6 +159,7 @@ export function createPluginAPI(options: CreatePluginAPIOptions): PluginAPI {
     signal,
     cache,
     eventEmitter,
+    domainEventPublisher,
     pluginInvoker,
     workflowEngine,
     workflowServiceUrl,
@@ -161,8 +177,12 @@ export function createPluginAPI(options: CreatePluginAPIOptions): PluginAPI {
     state: createStateAPI({ pluginId, tenantId, projectId, userId, scope, alreadyScopedCache, cache }),
     artifacts: createArtifactsAPI({ outdir }),
     shell: createShellAPI({ permissions, pluginId, cwd, processExecutor, processIdentity, signal }),
-    events: eventEmitter
-      ? createEventsAPI({ pluginId, emitter: eventEmitter })
+    events: eventEmitter || domainEventPublisher
+      ? createEventsAPI({
+          pluginId,
+          emitter: eventEmitter ?? (async () => {}),
+          domainPublisher: domainEventPublisher,
+        })
       : createNoopEventsAPI(),
     invoke: pluginInvoker
       ? createInvokeAPI({

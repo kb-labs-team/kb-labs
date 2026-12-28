@@ -289,7 +289,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-                        - list
+            - list
             - --scope
             - project
             - --json
@@ -307,7 +307,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-                        - list
+            - list
             - --scope
             - project
             - --json

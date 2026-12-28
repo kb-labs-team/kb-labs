@@ -250,7 +250,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-                        - list
+            - list
             - --json
           cwd: "${{ vars.projectRoot }}"
         expect:

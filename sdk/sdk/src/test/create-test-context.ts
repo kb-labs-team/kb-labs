@@ -406,6 +406,11 @@ function createMockPluginAPI(): PluginAPI {
     },
     events: {
       emit: asyncNoop,
+      publish: async () => ({
+        status: 'accepted' as const,
+        eventId: 'mock-event-id',
+        correlationId: 'mock-correlation-id',
+      }),
     },
     invoke: {
       call: async <T>() => undefined as T,

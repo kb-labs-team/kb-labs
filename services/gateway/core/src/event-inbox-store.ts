@@ -54,6 +54,7 @@ export interface IngestEventInput {
   readonly event: PlatformEvent;
   readonly dedupKey: string;
   readonly bodyHash?: string;
+  readonly payloadDigest?: string;
   readonly requireBodyHashCheck?: boolean;
   readonly headers?: Readonly<Record<string, string>>;
   readonly eventTimestampMs?: number;
@@ -63,6 +64,11 @@ export interface IngestEventInput {
 export type IngestEventResult =
   | { readonly status: 'accepted'; readonly eventId: string }
   | { readonly status: 'duplicate'; readonly eventId: string }
+  | {
+      readonly status: 'conflict';
+      readonly existingEventId: string;
+      readonly reason: 'payload_digest_mismatch';
+    }
   | {
       readonly status: 'replay_rejected';
       readonly existingEventId?: string;
@@ -161,6 +167,7 @@ interface EventInboxDoc extends BaseDocument {
   dedupKey: string;
   source: string;
   bodyHash?: string;
+  payloadDigest?: string;
   /**
    * Unique index key enforcing cross-instance replay protection when
    * `requireBodyHashCheck` is enabled and `bodyHash` is present.
@@ -395,6 +402,8 @@ export class EventInboxStore {
     const dedupKey = assertNonEmpty(input.dedupKey, 'dedupKey');
     const event = PlatformEventSchema.parse(input.event);
     const bodyHash = input.bodyHash !== undefined ? assertNonEmpty(input.bodyHash, 'bodyHash') : undefined;
+    const payloadDigest =
+      input.payloadDigest !== undefined ? assertNonEmpty(input.payloadDigest, 'payloadDigest') : undefined;
     const headers = input.headers ? { ...input.headers } : undefined;
     const nowMs = this.now();
 
@@ -413,6 +422,17 @@ export class EventInboxStore {
       const requireBodyHashCheck = input.requireBodyHashCheck ?? true;
       const existing = await this.findEventDocByDedupKey(this.docs, dedupKey);
       if (existing) {
+        if (
+          payloadDigest !== undefined &&
+          existing.payloadDigest !== undefined &&
+          existing.payloadDigest !== payloadDigest
+        ) {
+          return {
+            status: 'conflict',
+            existingEventId: existing.eventId,
+            reason: 'payload_digest_mismatch',
+          };
+        }
         if (
           requireBodyHashCheck &&
           bodyHash !== undefined &&
@@ -460,6 +480,7 @@ export class EventInboxStore {
           dedupKey,
           source: event.source,
           ...(bodyHash !== undefined ? { bodyHash } : {}),
+          ...(payloadDigest !== undefined ? { payloadDigest } : {}),
           bodyHashKey,
           event,
           fanoutState: 'pending',
@@ -473,6 +494,17 @@ export class EventInboxStore {
         // so the dedupKey is never burned.
         const raced = await this.findEventDocByDedupKey(this.docs, dedupKey);
         if (raced) {
+          if (
+            payloadDigest !== undefined &&
+            raced.payloadDigest !== undefined &&
+            raced.payloadDigest !== payloadDigest
+          ) {
+            return {
+              status: 'conflict',
+              existingEventId: raced.eventId,
+              reason: 'payload_digest_mismatch',
+            };
+          }
           if (
             requireBodyHashCheck &&
             bodyHash !== undefined &&
@@ -1117,10 +1149,12 @@ export class EventInboxStore {
           $set: {
             status: 'expired',
             reason,
-            leaseOwner: undefined,
-            leaseExpiresAt: undefined,
             deliveryUpdatedAt: ts,
             retentionUntil: ts + this.defaultRetentionMs,
+          },
+          $unset: {
+            leaseOwner: 1,
+            leaseExpiresAt: 1,
           },
         },
       );

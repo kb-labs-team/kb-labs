@@ -6,6 +6,8 @@ import {
   UIAlert,
   UIButton,
   UICard,
+  UICheckbox,
+  UIConfirmModal,
   UIDrawer,
   UIEmptyState,
   UIField,
@@ -15,6 +17,7 @@ import {
   UIKeyValueList,
   UIPage,
   UIPageHeader,
+  UISegmented,
   UISelect,
   UISkeleton,
   UIStatusMark,
@@ -26,6 +29,21 @@ import { projectWorkflowEndpoint } from '@kb-labs/workflow-contracts/routes';
 import { useProjectScope } from '@kb-labs/sdk/studio';
 import { describeSchedule, type CronInfo } from './WorkflowsCrons';
 import { presentWorkflowIdentity, translateWorkflowStatus } from '../components/shared/workflow-presentation';
+import {
+  buildAutoInputMapFromSchema,
+  computeAutoMapSummary,
+  extractPluginIdFromSource,
+  formatDeliveryPlainReason,
+  formatInputPillLabel,
+  groupCatalogEvents,
+  humanizeFieldName,
+  marketplacePluginUrl,
+  normalizeEventCatalogResponse,
+  normalizeSchemaDiff,
+  pluginSourceLabel,
+  type EventCatalogEntry,
+  type TriggerSchemaDiff,
+} from './trigger-event-helpers';
 import styles from './WorkflowsTriggers.module.css';
 
 export interface TriggerItem {
@@ -41,6 +59,14 @@ export interface TriggerItem {
   inputs?: Record<string, string>;
   admissionPausedBy?: 'finops' | 'operator' | null;
   permissionsUpdated?: boolean;
+  schemaReviewRequired?: boolean;
+  schemaDiff?: TriggerSchemaDiff | Record<string, unknown>;
+  schemaDiffSummary?: TriggerSchemaDiff | Record<string, unknown>;
+  sourceUnavailable?: boolean;
+  sourcePluginId?: string;
+  newPermissions?: string[];
+  requestedPermissions?: string[];
+  projectName?: string;
   revision?: number;
   createdAt?: number;
   updatedAt?: number;
@@ -407,7 +433,7 @@ function isAbortError(err: unknown): boolean {
   );
 }
 
-type ResourceKey = 'triggers' | 'deliveries' | 'proposals' | 'connections';
+type ResourceKey = 'triggers' | 'deliveries' | 'proposals' | 'connections' | 'eventCatalog';
 
 function derivePermissions(workflowRef: string, source: string, event: string, t: TranslateFn): string[] {
   const recipe = STARTER_RECIPES.find((item) => item.workflowRef === workflowRef);
@@ -439,8 +465,11 @@ function triggerStatusDisplay(
   trigger: TriggerItem,
   t: TranslateFn,
 ): { tone: 'success' | 'warning' | 'error' | 'info' | 'default'; label: string } {
-  if (trigger.permissionsUpdated) {
-    return { tone: 'warning', label: t('workflow.triggers.status.permissionsUpdated', undefined, 'Permissions updated') };
+  if (trigger.sourceUnavailable) {
+    return { tone: 'error', label: t('workflow.triggers.status.sourceUnavailable', undefined, 'Source unavailable') };
+  }
+  if (trigger.schemaReviewRequired || trigger.permissionsUpdated) {
+    return { tone: 'warning', label: t('workflow.triggers.status.needsReview', undefined, 'Needs review') };
   }
   if (trigger.admissionPausedBy === 'finops') {
     return { tone: 'warning', label: t('workflow.triggers.status.pausedByBudget', undefined, 'Paused by budget guard') };
@@ -455,79 +484,29 @@ function formatDeliveryReason(
   delivery: TriggerDeliveryItem,
   t: TranslateFn,
 ): { variant: 'success' | 'warning' | 'error' | 'info' | 'default'; label: string; reason: string } {
-  const status = delivery.status.toLowerCase();
-  const reason = (delivery.reason ?? delivery.lastError ?? '').toLowerCase();
+  return formatDeliveryPlainReason(delivery.status, delivery.reason ?? delivery.lastError, t);
+}
 
-  if (reason.includes('loop') || reason.includes('causation')) {
-    return {
-      variant: 'warning',
-      label: t('workflow.triggers.delivery.label.stopped', undefined, 'Stopped'),
-      reason: t('workflow.triggers.delivery.reason.loop', undefined, 'Stopped to prevent a trigger loop.') };
+const OPAQUE_DRAWER_STYLES = {
+  body: { background: 'var(--bg-secondary)' },
+  header: { background: 'var(--bg-secondary)' },
+  footer: { background: 'var(--bg-secondary)' },
+  wrapper: { background: 'var(--bg-secondary)' },
+};
+
+function readErrorStatus(err: unknown): number | undefined {
+  if (typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status?: unknown }).status === 'number') {
+    return (err as { status: number }).status;
   }
-  if (reason.includes('finops') || reason.includes('budget')) {
-    return {
-      variant: 'warning',
-      label: t('workflow.triggers.delivery.label.pausedByBudget', undefined, 'Paused by budget'),
-      reason: t('workflow.triggers.delivery.reason.budget', undefined, 'Held while paused by budget guard.') };
-  }
-  if (reason.includes('paused') || reason.includes('disabled')) {
-    return {
-      variant: 'default',
-      label: t('workflow.triggers.delivery.label.skipped', undefined, 'Skipped'),
-      reason: t('workflow.triggers.delivery.reason.paused', undefined, 'Skipped while the trigger was paused.') };
-  }
-  if (reason.includes('cooldown') || reason.includes('rate')) {
-    return {
-      variant: 'default',
-      label: t('workflow.triggers.delivery.label.skipped', undefined, 'Skipped'),
-      reason: t('workflow.triggers.delivery.reason.cooldown', undefined, 'Skipped during the cooldown window.') };
-  }
-  if (reason.includes('filter') || reason.includes('mismatch')) {
-    return {
-      variant: 'default',
-      label: t('workflow.triggers.delivery.label.filtered', undefined, 'Filtered'),
-      reason: t('workflow.triggers.delivery.reason.filter', undefined, 'Event did not match the trigger filter.') };
-  }
-  if (status === 'admitted' || status === 'delivered') {
-    return {
-      variant: 'success',
-      label: t('workflow.triggers.delivery.label.delivered', undefined, 'Delivered'),
-      reason: t('workflow.triggers.delivery.reason.delivered', undefined, 'Run queued successfully.') };
-  }
-  if (status === 'suppressed') {
-    return {
-      variant: 'default',
-      label: t('workflow.triggers.delivery.label.filtered', undefined, 'Filtered'),
-      reason: t('workflow.triggers.delivery.reason.suppressed', undefined, 'Event was skipped by trigger rules.') };
-  }
-  if (status === 'rejected') {
-    return {
-      variant: 'error',
-      label: t('workflow.triggers.delivery.label.rejected', undefined, 'Rejected'),
-      reason: t('workflow.triggers.delivery.reason.rejected', undefined, 'Security or payload validation failed.') };
-  }
-  if (status === 'retry') {
-    return {
-      variant: 'warning',
-      label: t('workflow.triggers.delivery.label.retrying', undefined, 'Retrying'),
-      reason: t('workflow.triggers.delivery.reason.retry', undefined, 'An automatic retry is scheduled.') };
-  }
-  if (status === 'dead_letter' || status === 'expired') {
-    return {
-      variant: 'error',
-      label: t('workflow.triggers.delivery.label.failed', undefined, 'Failed'),
-      reason: t('workflow.triggers.delivery.reason.failed', undefined, 'Could not start the workflow. You can replay it manually.') };
-  }
-  return {
-    variant: 'info',
-    label: t('workflow.triggers.delivery.label.queued', undefined, 'Queued'),
-    reason: t('workflow.triggers.delivery.reason.queued', undefined, 'Waiting to run.') };
+  return undefined;
 }
 
 export default function WorkflowsTriggers() {
-  const { t } = useWorkflowStudioI18n();
+  const { t, locale } = useWorkflowStudioI18n();
   const tRef = React.useRef(t);
   tRef.current = t;
+  const localeRef = React.useRef(locale);
+  localeRef.current = locale;
   const { formatDate } = useFormatters();
   const selectedProjectId = useProjectScope();
   const projectId = selectedProjectId ?? '';
@@ -535,6 +514,8 @@ export default function WorkflowsTriggers() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
+  const requestedSource = searchParams.get('source')?.trim() ?? '';
+  const requestedCreate = searchParams.get('create') === '1';
   const activeTab: TriggerTabKey = isTriggerTabKey(requestedTab) ? requestedTab : 'events';
   const selectTab = React.useCallback((next: TriggerTabKey) => {
     setSearchParams((prev) => {
@@ -551,11 +532,13 @@ export default function WorkflowsTriggers() {
   const [deliveries, setDeliveries] = React.useState<TriggerDeliveryItem[]>([]);
   const [proposals, setProposals] = React.useState<TriggerProposalItem[]>([]);
   const [connections, setConnections] = React.useState<ConnectionOption[]>([]);
+  const [eventCatalog, setEventCatalog] = React.useState<EventCatalogEntry[]>([]);
   const [loadingByResource, setLoadingByResource] = React.useState<Record<ResourceKey, boolean>>({
     triggers: true,
     deliveries: true,
     proposals: true,
     connections: true,
+    eventCatalog: true,
   });
   const [triggersError, setTriggersError] = React.useState<string | null>(null);
   const [deliveriesError, setDeliveriesError] = React.useState<string | null>(null);
@@ -575,15 +558,34 @@ export default function WorkflowsTriggers() {
   const [filterInput, setFilterInput] = React.useState('');
   const [workflowRefInput, setWorkflowRefInput] = React.useState('');
   const [inputMapState, setInputMapState] = React.useState<Record<string, string>>({});
+  const [mappingExpanded, setMappingExpanded] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [drawerError, setDrawerError] = React.useState<string | null>(null);
+  const autoOpenedSourceRef = React.useRef<string | null>(null);
 
   // Dry-run drawer state
   const [dryRunTrigger, setDryRunTrigger] = React.useState<TriggerItem | null>(null);
+  const [selectedVariantId, setSelectedVariantId] = React.useState<string | null>(null);
   const [sampleJson, setSampleJson] = React.useState(JSON.stringify(SAMPLE_PAYLOADS.github!.json, null, 2));
   const [dryRunLoading, setDryRunLoading] = React.useState(false);
   const [dryRunError, setDryRunError] = React.useState<string | null>(null);
   const [dryRunResult, setDryRunResult] = React.useState<DryRunResult | null>(null);
+
+  // Replay confirmation state (sibling-safe)
+  const [replayTarget, setReplayTarget] = React.useState<TriggerDeliveryItem | null>(null);
+  const [replaySubmitting, setReplaySubmitting] = React.useState(false);
+
+  // Remove trigger confirmation state (source unavailable recovery)
+  const [removeTarget, setRemoveTarget] = React.useState<TriggerItem | null>(null);
+  const [removeSubmitting, setRemoveSubmitting] = React.useState(false);
+
+  // Unified Needs review drawer state (2 independent gates)
+  const [reviewTrigger, setReviewTrigger] = React.useState<TriggerItem | null>(null);
+  const [reviewInputMap, setReviewInputMap] = React.useState<Record<string, string>>({});
+  const [schemaAck, setSchemaAck] = React.useState(false);
+  const [permissionsAck, setPermissionsAck] = React.useState(false);
+  const [reviewSubmitting, setReviewSubmitting] = React.useState(false);
+  const [reviewError, setReviewError] = React.useState<string | null>(null);
 
   const cronsQuery = useData<{ crons: CronInfo[] }>(projectWorkflowEndpoint(projectId, 'crons'), {
     enabled: hasProject });
@@ -673,12 +675,14 @@ export default function WorkflowsTriggers() {
     deliveries: 0,
     proposals: 0,
     connections: 0,
+    eventCatalog: 0,
   });
   const resourceControllersRef = React.useRef<Record<ResourceKey, AbortController | null>>({
     triggers: null,
     deliveries: null,
     proposals: null,
     connections: null,
+    eventCatalog: null,
   });
   const activeProjectIdRef = React.useRef(projectId);
   const projectEpochRef = React.useRef(0);
@@ -767,6 +771,13 @@ export default function WorkflowsTriggers() {
           );
           if (!isCurrentResource(resource, seq, requestProjectId, requestEpoch, signal)) { return; }
           applyProposalsResult({ status: 'fulfilled', value: res });
+        } else if (resource === 'eventCatalog') {
+          const res = await studioFetch<unknown>(
+            `/api/v1/projects/${encodeURIComponent(requestProjectId)}/event-catalog?locale=${encodeURIComponent(localeRef.current)}`,
+            { signal },
+          );
+          if (!isCurrentResource(resource, seq, requestProjectId, requestEpoch, signal)) { return; }
+          setEventCatalog(normalizeEventCatalogResponse(res));
         } else {
           const res = await studioFetch<{ connections?: ConnectionOption[] }>('/v1/connections', { signal });
           if (!isCurrentResource(resource, seq, requestProjectId, requestEpoch, signal)) { return; }
@@ -780,6 +791,9 @@ export default function WorkflowsTriggers() {
           applyDeliveriesResult({ status: 'rejected', reason: err });
         } else if (resource === 'proposals') {
           applyProposalsResult({ status: 'rejected', reason: err });
+        } else if (resource === 'eventCatalog') {
+          // Graceful fallback to INTERNAL_SOURCE_OPTIONS on older hosts returning 404 or empty.
+          setEventCatalog([]);
         } else {
           applyConnectionsResult({ status: 'rejected', reason: err });
         }
@@ -807,19 +821,21 @@ export default function WorkflowsTriggers() {
       setDeliveries([]);
       setProposals([]);
       setConnections([]);
+      setEventCatalog([]);
       setTriggersError(null);
       setDeliveriesError(null);
       setProposalsError(null);
       setConnectionsError(null);
-      setLoadingByResource({ triggers: false, deliveries: false, proposals: false, connections: false });
+      setLoadingByResource({ triggers: false, deliveries: false, proposals: false, connections: false, eventCatalog: false });
       return;
     }
-    setLoadingByResource({ triggers: true, deliveries: true, proposals: true, connections: true });
+    setLoadingByResource({ triggers: true, deliveries: true, proposals: true, connections: true, eventCatalog: true });
     await Promise.allSettled([
       retryResource('triggers'),
       retryResource('deliveries'),
       retryResource('proposals'),
       retryResource('connections'),
+      retryResource('eventCatalog'),
     ]);
   }, [projectId, isCurrentProject, abortAllResources, retryResource]);
 
@@ -828,6 +844,7 @@ export default function WorkflowsTriggers() {
     setDeliveries([]);
     setProposals([]);
     setConnections([]);
+    setEventCatalog([]);
     setTriggersError(null);
     setDeliveriesError(null);
     setProposalsError(null);
@@ -839,13 +856,61 @@ export default function WorkflowsTriggers() {
     setDrawerError(null);
     setDrawerOpen(false);
     setDryRunTrigger(null);
+    setSelectedVariantId(null);
     setDryRunLoading(false);
     setDryRunError(null);
     setDryRunResult(null);
+    setReplayTarget(null);
+    setRemoveTarget(null);
+    setReviewTrigger(null);
+    setReviewError(null);
+    setSchemaAck(false);
+    setPermissionsAck(false);
     void loadAll();
   }, [projectId, loadAll]);
 
   const usableConnections = connectionsError ? [] : connections;
+
+  const [resolvedProjectName, setResolvedProjectName] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    setResolvedProjectName(null);
+    if (!projectId) {
+      return;
+    }
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await studioFetch<unknown>('/v1/projects', { signal: controller.signal });
+        if (controller.signal.aborted) {
+          return;
+        }
+        const list = Array.isArray(res)
+          ? res
+          : res && typeof res === 'object' && Array.isArray((res as { projects?: unknown[] }).projects)
+            ? (res as { projects: unknown[] }).projects
+            : [];
+        const match = list.find(
+          (item): item is { id?: string; name?: string } =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            (item as { id?: unknown }).id === projectId &&
+            typeof (item as { name?: unknown }).name === 'string',
+        );
+        if (match?.name?.trim()) {
+          setResolvedProjectName(match.name.trim());
+        }
+      } catch {
+        // Best-effort project display name lookup; ignore aborts and older hosts.
+      }
+    })();
+    return () => controller.abort();
+  }, [projectId]);
+
+  const projectDisplayName = React.useMemo(() => {
+    const withName = triggers.find((item) => item.projectName && item.projectName.trim());
+    return withName?.projectName?.trim() || resolvedProjectName || projectId;
+  }, [triggers, resolvedProjectName, projectId]);
 
   const sourceOptions = React.useMemo(() => {
     const connOpts = usableConnections.map((conn) => ({
@@ -857,6 +922,23 @@ export default function WorkflowsTriggers() {
       ),
     }));
     const seen = new Set<string>();
+    const pluginOpts: Array<{ value: string; label: string }> = [];
+    for (const entry of eventCatalog) {
+      if (entry.source.startsWith('plugin:') && !seen.has(entry.source)) {
+        seen.add(entry.source);
+        pluginOpts.push({
+          value: entry.source,
+          label: `${pluginSourceLabel(entry.source)} (${entry.source})`,
+        });
+      }
+    }
+    if (requestedSource.startsWith('plugin:') && !seen.has(requestedSource)) {
+      seen.add(requestedSource);
+      pluginOpts.unshift({
+        value: requestedSource,
+        label: `${pluginSourceLabel(requestedSource)} (${requestedSource})`,
+      });
+    }
     const internalOpts = INTERNAL_SOURCE_OPTIONS.filter((opt) => {
       if (seen.has(opt.value)) {
         return false;
@@ -866,8 +948,80 @@ export default function WorkflowsTriggers() {
     }).map((opt) => ({
       value: opt.value,
       label: t(opt.labelKey, undefined, opt.labelFallback) }));
-    return [...connOpts, ...internalOpts];
-  }, [usableConnections, t]);
+    return [...pluginOpts, ...connOpts, ...internalOpts];
+  }, [usableConnections, eventCatalog, requestedSource, t]);
+
+  const catalogEventsForSource = React.useMemo(
+    () => eventCatalog.filter((entry) => entry.source === sourceInput),
+    [eventCatalog, sourceInput],
+  );
+
+  const groupedCatalogEvents = React.useMemo(
+    () => groupCatalogEvents(catalogEventsForSource),
+    [catalogEventsForSource],
+  );
+
+  const selectedCatalogEvent = React.useMemo(
+    () =>
+      eventCatalog.find((entry) => entry.source === sourceInput && entry.event === eventInput) ??
+      eventCatalog.find((entry) => entry.event === eventInput) ??
+      null,
+    [eventCatalog, sourceInput, eventInput],
+  );
+
+  const applyCatalogEventSelection = React.useCallback((entry: EventCatalogEntry) => {
+    setEventInput(entry.event);
+    const autoMap = buildAutoInputMapFromSchema(entry.schema);
+    if (Object.keys(autoMap).length > 0) {
+      setInputMapState(autoMap);
+      const summary = computeAutoMapSummary(autoMap, entry.schema);
+      setMappingExpanded(summary.missingRequired.length > 0);
+    } else {
+      setInputMapState({ eventId: '{{event.id}}', source: '{{event.source}}' });
+      setMappingExpanded(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (!requestedCreate || !requestedSource) {
+      return;
+    }
+    const key = `${projectId}:${requestedSource}`;
+    if (autoOpenedSourceRef.current === key) {
+      return;
+    }
+    autoOpenedSourceRef.current = key;
+    setEditingId(null);
+    setDrawerError(null);
+    setMissingProvider(null);
+    setNameInput('');
+    setSourceInput(requestedSource);
+    setWorkflowRefInput('');
+    setFilterInput('');
+    const matching = eventCatalog.filter((entry) => entry.source === requestedSource);
+    const grouped = groupCatalogEvents(matching);
+    const firstEvent = grouped.primary[0] ?? grouped.detailed[0];
+    if (firstEvent) {
+      applyCatalogEventSelection(firstEvent);
+    } else {
+      setEventInput(requestedSource.startsWith('plugin:') ? '' : defaultEventForSource(requestedSource, usableConnections));
+      setInputMapState({ eventId: '{{event.id}}', source: '{{event.source}}' });
+      setMappingExpanded(false);
+    }
+    setDrawerOpen(true);
+  }, [requestedCreate, requestedSource, projectId, eventCatalog, usableConnections, applyCatalogEventSelection]);
+
+  // If ?create=1&source=plugin:... opened before event-catalog resolved, auto-bind its primary event once loaded.
+  React.useEffect(() => {
+    if (!drawerOpen || editingId || !sourceInput.startsWith('plugin:') || eventInput.trim()) {
+      return;
+    }
+    const grouped = groupCatalogEvents(eventCatalog.filter((entry) => entry.source === sourceInput));
+    const firstEvent = grouped.primary[0] ?? grouped.detailed[0];
+    if (firstEvent) {
+      applyCatalogEventSelection(firstEvent);
+    }
+  }, [drawerOpen, editingId, sourceInput, eventInput, eventCatalog, applyCatalogEventSelection]);
 
   const openCreateDrawer = (recipe?: StarterRecipe) => {
     setEditingId(null);
@@ -885,15 +1039,23 @@ export default function WorkflowsTriggers() {
       setWorkflowRefInput(recipe.workflowRef);
       setFilterInput(recipe.match ? JSON.stringify(recipe.match, null, 2) : '');
       setInputMapState(recipe.inputMap);
+      setMappingExpanded(false);
     } else {
       const initialSource = sourceOptions[0]?.value ?? 'ops';
       setNameInput('');
       setSourceInput(initialSource);
       setMissingProvider(null);
-      setEventInput(defaultEventForSource(initialSource, usableConnections));
       setWorkflowRefInput('');
       setFilterInput('');
-      setInputMapState({ eventId: '{{event.id}}', source: '{{event.source}}' });
+      const initialGrouped = groupCatalogEvents(eventCatalog.filter((entry) => entry.source === initialSource));
+      const firstCatalogEvent = initialGrouped.primary[0] ?? initialGrouped.detailed[0];
+      if (firstCatalogEvent) {
+        applyCatalogEventSelection(firstCatalogEvent);
+      } else {
+        setEventInput(defaultEventForSource(initialSource, usableConnections));
+        setInputMapState({ eventId: '{{event.id}}', source: '{{event.source}}' });
+        setMappingExpanded(false);
+      }
     }
     setDrawerOpen(true);
   };
@@ -907,6 +1069,7 @@ export default function WorkflowsTriggers() {
     setWorkflowRefInput(trigger.workflowRef);
     setFilterInput(trigger.match ? JSON.stringify(trigger.match, null, 2) : '');
     setInputMapState(trigger.inputMap ?? trigger.inputs ?? {});
+    setMappingExpanded(false);
     setDrawerError(null);
     setDrawerOpen(true);
   };
@@ -1027,6 +1190,7 @@ export default function WorkflowsTriggers() {
     if (!requestProjectId) {
       return;
     }
+    setReplaySubmitting(true);
     setBusyId(delivery.deliveryId);
     setError(null);
     setNotice(null);
@@ -1038,6 +1202,7 @@ export default function WorkflowsTriggers() {
       if (!isCurrentProject(requestProjectId, requestEpoch)) {
         return;
       }
+      setReplayTarget(null);
       setNotice(t('workflow.triggers.notice.replayQueued', undefined, 'Replay queued.'));
       await loadAll(requestEpoch);
     } catch (err) {
@@ -1048,6 +1213,100 @@ export default function WorkflowsTriggers() {
     } finally {
       if (isCurrentProject(requestProjectId, requestEpoch)) {
         setBusyId(null);
+        setReplaySubmitting(false);
+      }
+    }
+  };
+
+  const handleRemoveTrigger = async (trigger: TriggerItem) => {
+    const requestProjectId = projectId;
+    const requestEpoch = projectEpochRef.current;
+    if (!requestProjectId) {
+      return;
+    }
+    setRemoveSubmitting(true);
+    setBusyId(trigger.subscriptionId);
+    setError(null);
+    setNotice(null);
+    try {
+      await studioFetch(
+        `/v1/projects/${encodeURIComponent(requestProjectId)}/triggers/${encodeURIComponent(trigger.subscriptionId)}`,
+        { method: 'DELETE' },
+      );
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
+      setTriggers((prev) => prev.filter((item) => item.subscriptionId !== trigger.subscriptionId));
+      setRemoveTarget(null);
+      setNotice(t('workflow.triggers.notice.removed', undefined, 'Trigger removed.'));
+    } catch (err) {
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
+      setError(readApiError(err, t('workflow.triggers.errors.removeTrigger', undefined, 'Could not remove trigger.'), t));
+    } finally {
+      if (isCurrentProject(requestProjectId, requestEpoch)) {
+        setBusyId(null);
+        setRemoveSubmitting(false);
+      }
+    }
+  };
+
+  const openReviewDrawer = (trigger: TriggerItem) => {
+    setReviewTrigger(trigger);
+    setReviewInputMap({ ...(trigger.inputMap ?? trigger.inputs ?? {}) });
+    setSchemaAck(false);
+    setPermissionsAck(false);
+    setReviewError(null);
+  };
+
+  const handleConfirmReview = async () => {
+    const requestProjectId = projectId;
+    const requestEpoch = projectEpochRef.current;
+    if (!reviewTrigger || !requestProjectId) {
+      return;
+    }
+    setReviewSubmitting(true);
+    setReviewError(null);
+    try {
+      await studioFetch(
+        `/v1/projects/${encodeURIComponent(requestProjectId)}/triggers/${encodeURIComponent(reviewTrigger.subscriptionId)}/review`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ...(typeof reviewTrigger.revision === 'number' ? { expectedRevision: reviewTrigger.revision, revision: reviewTrigger.revision } : {}),
+            acknowledgeSchema: Boolean(reviewTrigger.schemaReviewRequired && schemaAck),
+            acknowledgePermissions: Boolean(reviewTrigger.permissionsUpdated && permissionsAck),
+            ...(Object.keys(reviewInputMap).length > 0 ? { inputMap: reviewInputMap } : {}),
+          }),
+        },
+      );
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
+      setReviewTrigger(null);
+      setNotice(t('workflow.triggers.review.savedNotice', undefined, 'Changes confirmed and trigger resumed.'));
+      await loadAll(requestEpoch);
+    } catch (err) {
+      if (!isCurrentProject(requestProjectId, requestEpoch)) {
+        return;
+      }
+      if (readErrorStatus(err) === 409) {
+        setReviewError(
+          t(
+            'workflow.triggers.review.conflict',
+            undefined,
+            'This trigger changed elsewhere. Refresh the page and review the latest version.',
+          ),
+        );
+      } else {
+        setReviewError(
+          readApiError(err, t('workflow.triggers.errors.reviewTrigger', undefined, 'Could not confirm trigger review.'), t),
+        );
+      }
+    } finally {
+      if (isCurrentProject(requestProjectId, requestEpoch)) {
+        setReviewSubmitting(false);
       }
     }
   };
@@ -1100,6 +1359,20 @@ export default function WorkflowsTriggers() {
     setDryRunTrigger(trigger);
     setDryRunResult(null);
     setDryRunError(null);
+    const catalogMatch =
+      eventCatalog.find((entry) => entry.source === trigger.source && entry.event === trigger.event) ??
+      eventCatalog.find((entry) => entry.event === trigger.event);
+    const variants = catalogMatch?.sampleVariants ?? [];
+    if (variants.length > 0) {
+      setSelectedVariantId(variants[0]!.id);
+      setSampleJson(JSON.stringify(variants[0]!.payload, null, 2));
+      return;
+    }
+    setSelectedVariantId(null);
+    if (catalogMatch?.sample) {
+      setSampleJson(JSON.stringify(catalogMatch.sample, null, 2));
+      return;
+    }
     const defaultKey = trigger.source.includes('argocd')
       ? 'argocd'
       : trigger.source.includes('sentry')
@@ -1269,6 +1542,8 @@ export default function WorkflowsTriggers() {
             {triggers.map((trigger) => {
               const status = triggerStatusDisplay(trigger, t);
               const isBusy = busyId === trigger.subscriptionId;
+              const needsReview = Boolean(trigger.schemaReviewRequired || trigger.permissionsUpdated);
+              const unavailablePluginId = trigger.sourcePluginId || extractPluginIdFromSource(trigger.source);
               return (
                 <li key={trigger.subscriptionId} className={styles.row}>
                   <div className={styles.rowMain}>
@@ -1283,26 +1558,61 @@ export default function WorkflowsTriggers() {
                     </div>
                   </div>
                   <div className={styles.rowActions}>
-                    <UIButton
-                      size="small"
-                      icon={<UIIcon name="flask" size="sm" />}
-                      onClick={() => openDryRun(trigger)}
-                    >
-                      {t('workflow.triggers.actions.testEvent', undefined, 'Test event')}
-                    </UIButton>
-                    <UIButton
-                      size="small"
-                      disabled={isBusy}
-                      icon={<UIIcon name={trigger.enabled ? 'pause' : 'play'} size="sm" />}
-                      onClick={() => void handleToggleTrigger(trigger)}
-                    >
-                      {trigger.enabled
-                        ? t('workflow.triggers.actions.pause', undefined, 'Pause')
-                        : t('workflow.triggers.actions.resume', undefined, 'Resume')}
-                    </UIButton>
-                    <UIButton size="small" variant="text" onClick={() => openEditDrawer(trigger)}>
-                      {t('workflow.triggers.actions.edit', undefined, 'Edit')}
-                    </UIButton>
+                    {trigger.sourceUnavailable ? (
+                      <>
+                        {unavailablePluginId ? (
+                          <Link
+                            to={marketplacePluginUrl(unavailablePluginId)}
+                            className={styles.sourceUnavailableLink}
+                          >
+                            {t('workflow.triggers.actions.reinstallPlugin', undefined, 'Open in Marketplace')}
+                          </Link>
+                        ) : (
+                          <Link to="/marketplace" className={styles.sourceUnavailableLink}>
+                            {t('workflow.triggers.actions.reinstallPlugin', undefined, 'Open in Marketplace')}
+                          </Link>
+                        )}
+                        <UIButton
+                          size="small"
+                          disabled={isBusy}
+                          onClick={() => setRemoveTarget(trigger)}
+                        >
+                          {t('workflow.triggers.actions.removeTrigger', undefined, 'Remove trigger')}
+                        </UIButton>
+                      </>
+                    ) : (
+                      <>
+                        {needsReview && (
+                          <UIButton
+                            size="small"
+                            variant="primary"
+                            onClick={() => openReviewDrawer(trigger)}
+                          >
+                            {t('workflow.triggers.actions.review', undefined, 'Review')}
+                          </UIButton>
+                        )}
+                        <UIButton
+                          size="small"
+                          icon={<UIIcon name="flask" size="sm" />}
+                          onClick={() => openDryRun(trigger)}
+                        >
+                          {t('workflow.triggers.actions.testEvent', undefined, 'Test event')}
+                        </UIButton>
+                        <UIButton
+                          size="small"
+                          disabled={isBusy}
+                          icon={<UIIcon name={trigger.enabled ? 'pause' : 'play'} size="sm" />}
+                          onClick={() => void handleToggleTrigger(trigger)}
+                        >
+                          {trigger.enabled
+                            ? t('workflow.triggers.actions.pause', undefined, 'Pause')
+                            : t('workflow.triggers.actions.resume', undefined, 'Resume')}
+                        </UIButton>
+                        <UIButton size="small" variant="text" onClick={() => openEditDrawer(trigger)}>
+                          {t('workflow.triggers.actions.edit', undefined, 'Edit')}
+                        </UIButton>
+                      </>
+                    )}
                   </div>
                 </li>
               );
@@ -1456,6 +1766,9 @@ export default function WorkflowsTriggers() {
                 <div className={styles.rowTitleLine}>
                   <span className={styles.rowName}>{proposal.title || proposal.name || proposal.workflowRef}</span>
                   <UITag variant="info">{proposal.event}</UITag>
+                  <span className={styles.projectBadge}>
+                    {t('workflow.triggers.projectBadge', { project: projectDisplayName }, `Project: ${projectDisplayName}`)}
+                  </span>
                 </div>
                 <p className={styles.proposalReason}>{proposal.reason}</p>
                 <div className={styles.rowMeta}>
@@ -1543,6 +1856,8 @@ export default function WorkflowsTriggers() {
             {deliveries.map((delivery) => {
               const info = formatDeliveryReason(delivery, t);
               const isBusy = busyId === delivery.deliveryId;
+              const matchedTrigger = triggers.find((item) => item.subscriptionId === delivery.subscriptionId);
+              const rawCode = delivery.reason ?? delivery.lastError;
               return (
                 <li key={delivery.deliveryId} className={styles.row}>
                   <div className={styles.rowMain}>
@@ -1552,20 +1867,50 @@ export default function WorkflowsTriggers() {
                     </div>
                     <div className={styles.rowMeta}>
                       <span>{formatTs(delivery.createdAt)}</span>
-                      <span className={styles.mono}>{delivery.subscriptionId}</span>
+                      {matchedTrigger?.name && <span>{matchedTrigger.name}</span>}
                       {delivery.runId && (
                         <Link to={`/p/workflows/runs/${encodeURIComponent(delivery.runId)}`} className={styles.scheduleLink}>
                           {t('workflow.triggers.deliveries.viewRun', undefined, 'View run')}
                         </Link>
                       )}
                     </div>
+                    <UIAccordion
+                      className={styles.deliveryDetails}
+                      ghost
+                      bordered={false}
+                      size="small"
+                      items={[
+                        {
+                          key: 'details',
+                          label: t('workflow.triggers.delivery.details', undefined, 'Details'),
+                          children: (
+                            <div className={styles.deliveryDetailsBody}>
+                              {rawCode && (
+                                <span className={styles.mono}>
+                                  {t('workflow.triggers.delivery.detailCode', undefined, 'Reason code')}: {rawCode}
+                                </span>
+                              )}
+                              <span className={styles.mono}>
+                                {t('workflow.triggers.delivery.detailSubscription', undefined, 'Trigger ID')}: {delivery.subscriptionId}
+                              </span>
+                              <span className={styles.mono}>
+                                {t('workflow.triggers.delivery.detailEventId', undefined, 'Event ID')}: {delivery.eventId}
+                              </span>
+                              <span className={styles.mono}>
+                                {t('workflow.triggers.delivery.detailDeliveryId', undefined, 'Delivery ID')}: {delivery.deliveryId}
+                              </span>
+                            </div>
+                          ),
+                        },
+                      ]}
+                    />
                   </div>
                   <div className={styles.rowActions}>
                     <UIButton
                       size="small"
                       loading={isBusy}
                       icon={<UIIcon name="rotate-ccw" size="sm" />}
-                      onClick={() => void handleReplayDelivery(delivery)}
+                      onClick={() => setReplayTarget(delivery)}
                     >
                       {t('workflow.triggers.actions.replay', undefined, 'Replay')}
                     </UIButton>
@@ -1649,6 +1994,8 @@ export default function WorkflowsTriggers() {
             : t('workflow.triggers.drawer.createTitle', undefined, 'Create trigger')
         }
         width={480}
+        className={styles.opaqueDrawer}
+        styles={OPAQUE_DRAWER_STYLES}
         mobileBottomSheet
         footer={
           <div className={styles.drawerFooter}>
@@ -1662,9 +2009,15 @@ export default function WorkflowsTriggers() {
         }
       >
         <form id="trigger-editor-form" className={styles.formStack} onSubmit={(event) => void handleSaveTrigger(event)}>
+          <div className={styles.projectBadgeLine}>
+            <span className={styles.projectBadge}>
+              {t('workflow.triggers.projectBadge', { project: projectDisplayName }, `Project: ${projectDisplayName}`)}
+            </span>
+          </div>
+
           {drawerError && <UIAlert variant="error" showIcon message={drawerError} />}
 
-          {connectionsError && (
+          {connectionsError && !sourceInput.startsWith('plugin:') && (
             <UIAlert
               variant="error"
               showIcon
@@ -1677,7 +2030,15 @@ export default function WorkflowsTriggers() {
             />
           )}
 
-          {missingProvider ? (
+          {sourceInput.startsWith('plugin:') ? (
+            <p className={styles.pluginSourceNote}>
+              {t(
+                'workflow.triggers.picker.pluginSourceNote',
+                undefined,
+                'Plugin domain event — no webhook connection required.',
+              )}
+            </p>
+          ) : missingProvider ? (
             <UIAlert
               variant="warning"
               showIcon
@@ -1732,10 +2093,83 @@ export default function WorkflowsTriggers() {
                 const next = String(value);
                 setSourceInput(next);
                 setMissingProvider(null);
-                setEventInput(defaultEventForSource(next, usableConnections));
+                const nextCatalog = groupCatalogEvents(eventCatalog.filter((entry) => entry.source === next));
+                const firstEvent = nextCatalog.primary[0] ?? nextCatalog.detailed[0];
+                if (firstEvent) {
+                  applyCatalogEventSelection(firstEvent);
+                } else {
+                  setEventInput(next.startsWith('plugin:') ? '' : defaultEventForSource(next, usableConnections));
+                }
               }}
             />
           </UIField>
+
+          {catalogEventsForSource.length > 0 && (
+            <div className={styles.eventPicker} role="listbox" aria-label={t('workflow.triggers.fields.eventName', undefined, 'Event name')}>
+              {groupedCatalogEvents.primary.length > 0 && (
+                <>
+                  <div className={styles.eventPickerGroupLabel}>
+                    {t('workflow.triggers.picker.primaryEvents', undefined, 'Primary events')}
+                  </div>
+                  {groupedCatalogEvents.primary.map((entry) => {
+                    const selected = entry.event === eventInput;
+                    return (
+                      <UIButton
+                        key={`${entry.source}:${entry.event}`}
+                        variant="text"
+                        htmlType="button"
+                        role="option"
+                        aria-selected={selected}
+                        className={`${styles.eventOption} ${selected ? styles.eventOptionSelected : ''}`}
+                        onClick={() => applyCatalogEventSelection(entry)}
+                      >
+                        <span className={styles.eventOptionHeader}>
+                          <span className={styles.eventOptionTitle}>{entry.title || entry.event}</span>
+                          {entry.version !== undefined && (
+                            <UITag variant="neutral">
+                              {t('workflow.triggers.picker.versionLabel', { version: String(entry.version) }, `v${entry.version}`)}
+                            </UITag>
+                          )}
+                        </span>
+                        {entry.description && <span className={styles.eventOptionDesc}>{entry.description}</span>}
+                      </UIButton>
+                    );
+                  })}
+                </>
+              )}
+              {groupedCatalogEvents.detailed.length > 0 && (
+                <>
+                  <div className={styles.eventPickerDivider}>
+                    {t('workflow.triggers.picker.detailedEvents', undefined, 'Detailed events')}
+                  </div>
+                  {groupedCatalogEvents.detailed.map((entry) => {
+                    const selected = entry.event === eventInput;
+                    return (
+                      <UIButton
+                        key={`${entry.source}:${entry.event}`}
+                        variant="text"
+                        htmlType="button"
+                        role="option"
+                        aria-selected={selected}
+                        className={`${styles.eventOption} ${selected ? styles.eventOptionSelected : ''}`}
+                        onClick={() => applyCatalogEventSelection(entry)}
+                      >
+                        <span className={styles.eventOptionHeader}>
+                          <span className={styles.eventOptionTitle}>{entry.title || entry.event}</span>
+                          {entry.version !== undefined && (
+                            <UITag variant="neutral">
+                              {t('workflow.triggers.picker.versionLabel', { version: String(entry.version) }, `v${entry.version}`)}
+                            </UITag>
+                          )}
+                        </span>
+                        {entry.description && <span className={styles.eventOptionDesc}>{entry.description}</span>}
+                      </UIButton>
+                    );
+                  })}
+                </>
+              )}
+            </div>
+          )}
 
           <UIField label={t('workflow.triggers.fields.eventName', undefined, 'Event name')} htmlFor="trigger-event-input" required>
             <UIInput
@@ -1761,30 +2195,86 @@ export default function WorkflowsTriggers() {
             onChange={setFilterInput}
           />
 
-          {Object.keys(inputMapState).length > 0 && (
-            <UIAccordion
-              ghost
-              size="small"
-              items={[
-                {
-                  key: 'inputs',
-                  label: t('workflow.triggers.drawer.autoMappedInputs', undefined, 'Auto-mapped inputs'),
-                  children: (
-                    <UIKeyValueList
-                      columns={1}
-                      layout="horizontal"
-                      items={Object.entries(inputMapState).map(([key, value]) => ({
-                        key,
-                        label: key,
-                        value,
-                        mono: true,
-                      }))}
-                    />
-                  ),
-                },
-              ]}
-            />
-          )}
+          {(Object.keys(inputMapState).length > 0 || (selectedCatalogEvent?.schema?.required?.length ?? 0) > 0) && (() => {
+            const summary = computeAutoMapSummary(inputMapState, selectedCatalogEvent?.schema);
+            const showEditor = mappingExpanded || summary.missingRequired.length > 0;
+            const entries = Object.entries(inputMapState);
+            return (
+              <div className={styles.autoMapBox}>
+                <div className={styles.autoMapHeader}>
+                  <div className={styles.autoMapTitleGroup}>
+                    <span className={styles.autoMapHeading}>
+                      {t('workflow.triggers.autoMap.heading', undefined, 'Auto-mapped inputs')}
+                    </span>
+                    <span className={styles.autoMapSummary}>
+                      {t(
+                        'workflow.triggers.autoMap.summary',
+                        { mapped: summary.mappedCount, total: summary.totalCount },
+                        `${summary.mappedCount} of ${summary.totalCount} inputs mapped automatically`,
+                      )}
+                    </span>
+                  </div>
+                  <UIButton
+                    size="small"
+                    variant="text"
+                    onClick={() => setMappingExpanded((prev) => !prev)}
+                  >
+                    {showEditor
+                      ? t('workflow.triggers.autoMap.done', undefined, 'Done')
+                      : t('workflow.triggers.autoMap.edit', undefined, 'Edit')}
+                  </UIButton>
+                </div>
+
+                {summary.missingRequired.length > 0 && (
+                  <UIAlert
+                    variant="warning"
+                    showIcon
+                    message={t(
+                      'workflow.triggers.autoMap.missingRequired',
+                      { fields: summary.missingRequired.join(', ') },
+                      `Required field needs mapping: ${summary.missingRequired.join(', ')}`,
+                    )}
+                  />
+                )}
+
+                {!showEditor && entries.length > 0 && (
+                  <div className={styles.pillList}>
+                    {entries.map(([key, value]) => (
+                      <UITag key={key} variant="neutral">
+                        {formatInputPillLabel(key, value, eventInput, sourceInput, locale, selectedCatalogEvent?.title)}
+                      </UITag>
+                    ))}
+                  </div>
+                )}
+
+                {showEditor && (
+                  <div className={styles.mappingEditor}>
+                    {Array.from(
+                      new Set([...Object.keys(inputMapState), ...(selectedCatalogEvent?.schema?.required ?? [])]),
+                    ).map((key) => (
+                      <div key={key} className={styles.mappingRow}>
+                        <div className={styles.mappingLabelLine}>
+                          <span>{humanizeFieldName(key, locale)}</span>
+                          <span className={styles.mono}>{key}</span>
+                        </div>
+                        <UIInput
+                          aria-label={key}
+                          value={inputMapState[key] ?? ''}
+                          placeholder={`{{event.data.${key}}}`}
+                          onChange={(val) =>
+                            setInputMapState((prev) => ({
+                              ...prev,
+                              [key]: val,
+                            }))
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <UICard
             size="sm"
@@ -1807,72 +2297,364 @@ export default function WorkflowsTriggers() {
         onClose={() => setDryRunTrigger(null)}
         title={t('workflow.triggers.dryRun.title', undefined, 'Test event (Dry run)')}
         width={480}
+        className={styles.opaqueDrawer}
+        styles={OPAQUE_DRAWER_STYLES}
         mobileBottomSheet
       >
-        <div className={styles.formStack}>
-          <div className={styles.sampleButtons}>
-            {Object.entries(SAMPLE_PAYLOADS).map(([key, sample]) => (
-              <UIButton
-                key={key}
-                size="small"
-                onClick={() => setSampleJson(JSON.stringify(sample.json, null, 2))}
-              >
-                {sample.label}
-              </UIButton>
-            ))}
-          </div>
-
-          <UIField label={t('workflow.triggers.dryRun.samplePayload', undefined, 'Sample payload (JSON)')}>
-            <UIInputTextArea
-              className={styles.monoTextArea}
-              rows={7}
-              value={sampleJson}
-              onChange={(e) => setSampleJson(e.target.value)}
-            />
-          </UIField>
-
-          {dryRunError && <UIAlert variant="error" showIcon message={dryRunError} />}
-
-          <UIButton variant="primary" loading={dryRunLoading} onClick={() => void handleRunDryRun()}>
-            {t('workflow.triggers.dryRun.sendButton', undefined, 'Send test event')}
-          </UIButton>
-
-          {dryRunResult && (
-            <div className={styles.dryRunResult} data-testid="dry-run-result">
-              <UIAlert
-                variant="info"
-                showIcon
-                title={t('workflow.triggers.dryRun.completeTitle', undefined, 'Dry run complete')}
-                message={t('workflow.triggers.dryRun.noRunCreated', undefined, 'No workflow run was created.')}
-              />
-              <div className={styles.rowTitleLine}>
-                <UITag variant={dryRunResult.matched ? 'success' : 'default'}>
-                  {dryRunResult.matched
-                    ? t('workflow.triggers.dryRun.matched', undefined, 'Matched')
-                    : t('workflow.triggers.dryRun.ignored', undefined, 'Ignored')}
-                </UITag>
+        {(() => {
+          const dryRunCatalog = dryRunTrigger
+            ? eventCatalog.find((entry) => entry.source === dryRunTrigger.source && entry.event === dryRunTrigger.event) ??
+              eventCatalog.find((entry) => entry.event === dryRunTrigger.event)
+            : null;
+          const variants = dryRunCatalog?.sampleVariants ?? [];
+          return (
+            <div className={styles.formStack}>
+              <div className={styles.projectBadgeLine}>
+                <span className={styles.projectBadge}>
+                  {t('workflow.triggers.projectBadge', { project: projectDisplayName }, `Project: ${projectDisplayName}`)}
+                </span>
               </div>
-              {dryRunResult.matched && Object.keys(dryRunResult.inputs ?? {}).length > 0 && (
-                <UICard
-                  size="sm"
-                  title={t('workflow.triggers.dryRun.resolvedInputs', undefined, 'Resolved inputs')}
-                >
-                  <UIKeyValueList
-                    columns={1}
-                    layout="horizontal"
-                    items={Object.entries(dryRunResult.inputs).map(([key, value]) => ({
-                      key,
-                      label: key,
-                      value: typeof value === 'string' ? value : JSON.stringify(value),
-                      mono: true,
+
+              {variants.length > 0 ? (
+                <UIField label={t('workflow.triggers.dryRun.sampleVariants', undefined, 'Sample payload variant')}>
+                  <UISegmented
+                    value={selectedVariantId ?? variants[0]!.id}
+                    options={variants.map((variant) => ({
+                      label: variant.label,
+                      value: variant.id,
                     }))}
+                    onChange={(next) => {
+                      const chosen = variants.find((variant) => variant.id === String(next));
+                      if (chosen) {
+                        setSelectedVariantId(chosen.id);
+                        setSampleJson(JSON.stringify(chosen.payload, null, 2));
+                      }
+                    }}
                   />
-                </UICard>
+                </UIField>
+              ) : (
+                <div className={styles.sampleButtons}>
+                  {Object.entries(SAMPLE_PAYLOADS).map(([key, sample]) => (
+                    <UIButton
+                      key={key}
+                      size="small"
+                      onClick={() => setSampleJson(JSON.stringify(sample.json, null, 2))}
+                    >
+                      {sample.label}
+                    </UIButton>
+                  ))}
+                </div>
+              )}
+
+              <UIField label={t('workflow.triggers.dryRun.samplePayload', undefined, 'Sample payload (JSON)')}>
+                <UIInputTextArea
+                  className={styles.monoTextArea}
+                  rows={7}
+                  value={sampleJson}
+                  onChange={(e) => setSampleJson(e.target.value)}
+                />
+              </UIField>
+
+              {dryRunError && <UIAlert variant="error" showIcon message={dryRunError} />}
+
+              <div className={styles.dryRunActionRow}>
+                <UIButton variant="primary" loading={dryRunLoading} onClick={() => void handleRunDryRun()}>
+                  {t('workflow.triggers.dryRun.sendButton', undefined, 'Send test event')}
+                </UIButton>
+                <span className={styles.dryRunTrustCue}>
+                  {t('workflow.triggers.dryRun.trustCue', undefined, "Dry run — won't start a workflow")}
+                </span>
+              </div>
+
+              {dryRunResult && (
+                <div className={styles.dryRunResult} data-testid="dry-run-result">
+                  <ul className={styles.verdictList}>
+                    <li className={styles.verdictItem}>
+                      <UITag variant={dryRunResult.matched ? 'success' : 'default'}>
+                        {dryRunResult.matched
+                          ? t('workflow.triggers.dryRun.matched', undefined, 'Matched')
+                          : t('workflow.triggers.dryRun.ignored', undefined, 'Ignored')}
+                      </UITag>
+                      <span>
+                        {dryRunResult.matched
+                          ? t('workflow.triggers.dryRun.verdictMatched', undefined, 'Matches filter')
+                          : t('workflow.triggers.dryRun.verdictFiltered', undefined, 'Filtered out')}
+                      </span>
+                    </li>
+                    <li className={styles.verdictItem}>
+                      <span>
+                        {dryRunResult.matched
+                          ? t(
+                              'workflow.triggers.dryRun.inputsSummary',
+                              { count: Object.keys(dryRunResult.inputs ?? {}).length },
+                              `${Object.keys(dryRunResult.inputs ?? {}).length} mapped inputs ready`,
+                            )
+                          : t('workflow.triggers.dryRun.verdictFiltered', undefined, 'Filtered out')}
+                      </span>
+                    </li>
+                    <li className={styles.verdictItem}>
+                      <span>
+                        {t(
+                          'workflow.triggers.dryRun.nextStepZero',
+                          undefined,
+                          '0 runs created. No workflow run was created.',
+                        )}
+                      </span>
+                    </li>
+                  </ul>
+                  {dryRunResult.matched && Object.keys(dryRunResult.inputs ?? {}).length > 0 && (
+                    <UICard
+                      size="sm"
+                      title={t('workflow.triggers.dryRun.resolvedInputs', undefined, 'Resolved inputs')}
+                    >
+                      <UIKeyValueList
+                        columns={1}
+                        layout="horizontal"
+                        items={Object.entries(dryRunResult.inputs).map(([key, value]) => ({
+                          key,
+                          label: key,
+                          value: typeof value === 'string' ? value : JSON.stringify(value),
+                          mono: true,
+                        }))}
+                      />
+                    </UICard>
+                  )}
+                </div>
               )}
             </div>
-          )}
-        </div>
+          );
+        })()}
       </UIDrawer>
+
+      {/* Unified Needs review drawer (2 independent gates) */}
+      <UIDrawer
+        open={Boolean(reviewTrigger)}
+        onClose={() => setReviewTrigger(null)}
+        title={t('workflow.triggers.review.title', undefined, 'Needs review')}
+        width={480}
+        className={styles.opaqueDrawer}
+        styles={OPAQUE_DRAWER_STYLES}
+        mobileBottomSheet
+        footer={(() => {
+          if (!reviewTrigger) {
+            return null;
+          }
+          const needsSchema = Boolean(reviewTrigger.schemaReviewRequired);
+          const needsPerms = Boolean(reviewTrigger.permissionsUpdated);
+          const canConfirm = (!needsSchema || schemaAck) && (!needsPerms || permissionsAck);
+          return (
+            <div className={styles.drawerFooter}>
+              <UIButton onClick={() => setReviewTrigger(null)}>
+                {t('workflow.triggers.actions.cancel', undefined, 'Cancel')}
+              </UIButton>
+              <UIButton
+                variant="primary"
+                disabled={!canConfirm}
+                loading={reviewSubmitting}
+                onClick={() => void handleConfirmReview()}
+              >
+                {t('workflow.triggers.review.confirm', undefined, 'Confirm & resume')}
+              </UIButton>
+            </div>
+          );
+        })()}
+      >
+        {reviewTrigger && (() => {
+          const schemaDiff = normalizeSchemaDiff(
+            reviewTrigger.schemaDiff ?? reviewTrigger.schemaDiffSummary,
+          );
+          const newPermissions =
+            reviewTrigger.newPermissions ??
+            reviewTrigger.requestedPermissions ??
+            derivePermissions(reviewTrigger.workflowRef, reviewTrigger.source, reviewTrigger.event, t);
+          const projectLabel = reviewTrigger.projectName?.trim() || projectDisplayName;
+          return (
+            <div className={styles.formStack}>
+              <div className={styles.projectBadgeLine}>
+                <span className={styles.projectBadge}>
+                  {t('workflow.triggers.projectBadge', { project: projectLabel }, `Project: ${projectLabel}`)}
+                </span>
+                <span className={styles.mono}>{reviewTrigger.name || reviewTrigger.workflowRef}</span>
+              </div>
+              <p className={styles.reviewNote}>
+                {t(
+                  'workflow.triggers.review.subtitle',
+                  undefined,
+                  'Acknowledge every change below before resuming this trigger.',
+                )}
+              </p>
+              {reviewError && <UIAlert variant="error" showIcon message={reviewError} />}
+
+              {reviewTrigger.schemaReviewRequired && (
+                <section className={styles.reviewSection}>
+                  <h3 className={styles.reviewSectionTitle}>
+                    {t('workflow.triggers.review.schemaSection', undefined, 'Updated event fields')}
+                  </h3>
+                  {schemaDiff && schemaDiff.fields.length > 0 ? (
+                    <ul className={styles.diffList}>
+                      {schemaDiff.fields.map((item) => {
+                        const changeLabel =
+                          item.change === 'added'
+                            ? t('workflow.triggers.review.schemaChange.added', undefined, 'Added')
+                            : item.change === 'removed'
+                              ? t('workflow.triggers.review.schemaChange.removed', undefined, 'Removed')
+                              : t('workflow.triggers.review.schemaChange.changed', undefined, 'Changed');
+                        const changeVariant =
+                          item.change === 'added' ? 'success' : item.change === 'removed' ? 'error' : 'warning';
+                        return (
+                          <li key={`${item.change}:${item.field}`} className={styles.diffRow}>
+                            <div className={styles.diffHeader}>
+                              <UITag variant={changeVariant}>{changeLabel}</UITag>
+                              <span className={styles.diffFieldName}>{item.field}</span>
+                            </div>
+                            {(item.previousType || item.nextType || item.detail) && (
+                              <div className={styles.diffMeta}>
+                                {item.previousType && item.nextType
+                                  ? `${item.previousType} → ${item.nextType}`
+                                  : item.detail || item.nextType || item.previousType}
+                              </div>
+                            )}
+                            {item.change !== 'removed' && (
+                              <UIInput
+                                aria-label={`${t('workflow.triggers.review.mappingLabel', undefined, 'Mapping')} ${item.field}`}
+                                value={reviewInputMap[item.field] ?? `{{event.data.${item.field}}}`}
+                                onChange={(val) =>
+                                  setReviewInputMap((prev) => ({
+                                    ...prev,
+                                    [item.field]: val,
+                                  }))
+                                }
+                              />
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className={styles.reviewNote}>
+                      {t(
+                        'workflow.triggers.review.schemaEmpty',
+                        undefined,
+                        'The event contract changed. Review mappings below before resuming.',
+                      )}
+                    </p>
+                  )}
+                  <div className={styles.reviewAck}>
+                    <UICheckbox checked={schemaAck} onChange={setSchemaAck}>
+                      {t(
+                        'workflow.triggers.review.schemaAck',
+                        undefined,
+                        'I reviewed the updated event fields and mappings',
+                      )}
+                    </UICheckbox>
+                  </div>
+                </section>
+              )}
+
+              {reviewTrigger.permissionsUpdated && (
+                <section className={styles.reviewSection}>
+                  <h3 className={styles.reviewSectionTitle}>
+                    {t('workflow.triggers.review.permissionsSection', undefined, 'New workflow permissions')}
+                  </h3>
+                  <ul className={styles.diffList}>
+                    {newPermissions.map((perm) => (
+                      <li key={perm} className={styles.diffRow}>
+                        <span className={styles.diffMeta}>{perm}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className={styles.reviewAck}>
+                    <UICheckbox checked={permissionsAck} onChange={setPermissionsAck}>
+                      {t(
+                        'workflow.triggers.review.permissionsAck',
+                        undefined,
+                        'I approve the updated workflow permissions',
+                      )}
+                    </UICheckbox>
+                  </div>
+                </section>
+              )}
+            </div>
+          );
+        })()}
+      </UIDrawer>
+
+      {/* Sibling-safe Replay confirmation modal */}
+      <UIConfirmModal
+        open={Boolean(replayTarget)}
+        title={(() => {
+          const targetTrigger = replayTarget
+            ? triggers.find((item) => item.subscriptionId === replayTarget.subscriptionId)
+            : undefined;
+          const label = targetTrigger?.name || replayTarget?.subscriptionId || '';
+          return t('workflow.triggers.replay.title', { name: label }, `Replay only ${label}`);
+        })()}
+        description={
+          <div className={styles.modalMeta}>
+            <span className={styles.projectBadge}>
+              {t('workflow.triggers.projectBadge', { project: projectDisplayName }, `Project: ${projectDisplayName}`)}
+            </span>
+            <span>
+              {t(
+                'workflow.triggers.replay.body',
+                undefined,
+                'Other subscriptions for this event will not run again.',
+              )}
+            </span>
+          </div>
+        }
+        confirmLabel={t('workflow.triggers.replay.confirm', undefined, 'Replay this trigger')}
+        cancelLabel={t('workflow.triggers.actions.cancel', undefined, 'Cancel')}
+        loading={replaySubmitting}
+        onCancel={() => {
+          if (!replaySubmitting) {
+            setReplayTarget(null);
+          }
+        }}
+        onConfirm={() => {
+          if (replayTarget) {
+            void handleReplayDelivery(replayTarget);
+          }
+        }}
+      />
+
+      {/* Source unavailable: Remove trigger confirmation modal */}
+      <UIConfirmModal
+        open={Boolean(removeTarget)}
+        title={t(
+          'workflow.triggers.remove.title',
+          { name: removeTarget?.name || removeTarget?.workflowRef || '' },
+          `Remove trigger “${removeTarget?.name || removeTarget?.workflowRef || ''}”?`,
+        )}
+        description={
+          <div className={styles.modalMeta}>
+            <span className={styles.projectBadge}>
+              {t('workflow.triggers.projectBadge', { project: projectDisplayName }, `Project: ${projectDisplayName}`)}
+            </span>
+            <span>
+              {t(
+                'workflow.triggers.remove.body',
+                undefined,
+                'Past delivery and run history will remain readable. This trigger will stop listening for events.',
+              )}
+            </span>
+          </div>
+        }
+        confirmLabel={t('workflow.triggers.remove.confirm', undefined, 'Remove trigger')}
+        cancelLabel={t('workflow.triggers.actions.cancel', undefined, 'Cancel')}
+        danger
+        loading={removeSubmitting}
+        onCancel={() => {
+          if (!removeSubmitting) {
+            setRemoveTarget(null);
+          }
+        }}
+        onConfirm={() => {
+          if (removeTarget) {
+            void handleRemoveTrigger(removeTarget);
+          }
+        }}
+      />
     </UIPage>
   );
 }

@@ -1,9 +1,9 @@
 ---
 title: "Workflows, Commit & Releases"
 description: "Preview commit plans, run release templates, execute parameterized workflows, and approve steps in Activity Center."
-updatedAt: "2026-12-26"
+updatedAt: "2026-12-28"
 order: 8
-caseRefs: ["S-123", "S-322", "S-351", "S-354", "S-361"]
+caseRefs: ["S-123", "S-322", "S-351", "S-354", "S-361", "S-462"]
 keywords: ["workflows", "release manager", "commit plugin", "activity center"]
 ---
 
@@ -47,6 +47,10 @@ Combine `@kb-labs/commit`, `@kb-labs/release`, and **Workflows** to turn repetit
 ## Run parameterized workflows
 
 <CommandExamples command="workflow run" match="--input" />
+
+## Trigger workflows from release events
+
+`@kb-labs/release` declares durable domain events (`release.promoted`, `release.rolled_back`, and detail event `release.published`). `release.rolled_back` is published only after rollback confirmation succeeds. Connect any workflow from the **Automations** block in Release Manager settings (`/marketplace/settings?pluginId=%40kb-labs%2Frelease`) or directly on `/p/workflows/triggers`, where you can test `stable` and `canary` sample payloads in dry-run mode without starting a live run.
 
 To author your own YAML workflow, continue to [First Workflow](/en/build/first-workflow).
 

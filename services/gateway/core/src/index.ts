@@ -8,6 +8,7 @@ export * from './stores/host-store.js';
 export * from './resolver/gateway-host-resolver.js';
 export * from './connection-store.js';
 export * from './event-inbox-store.js';
+export * from './event-schema-diff.js';
 export * from './subscription-store.js';
 export * from './trigger-loop-guard.js';
 export * from './meta-events.js';

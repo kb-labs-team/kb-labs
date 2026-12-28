@@ -22,7 +22,11 @@ import type {
   CacheAdapter,
   StorageAdapter,
 } from '@kb-labs/plugin-contracts';
-import { PermissionError } from '@kb-labs/plugin-contracts';
+import {
+  PermissionError,
+  isReservedEventNamespace,
+  matchesEventTopic,
+} from '@kb-labs/plugin-contracts';
 import type { INotifier, ILLM, IEmbeddings, IVectorStore, IAnalytics, ILogger, PIIRedactionConfig, LogQuery, LogRecord } from '@kb-labs/core-platform';
 import {
   AnalyticsLLM,
@@ -496,14 +500,6 @@ const wrapStorage: AdapterMiddlewareFn<StorageAdapter> = (adapter, ctx) => {
   };
 };
 
-const RESERVED_EVENT_PREFIXES = ['sys.', 'internal.'] as const;
-
-function matchesTopicPattern(pattern: string, topic: string): boolean {
-  if (pattern === '*') {return true;}
-  if (pattern.endsWith('*')) {return topic.startsWith(pattern.slice(0, -1));}
-  return topic === pattern;
-}
-
 const wrapEventBus: AdapterMiddlewareFn<PlatformServices['eventBus']> = (adapter, ctx) => {
   const perm = ctx.permissions.platform?.events;
   if (ctx.scope?.actorType === 'app' && !perm) {
@@ -521,7 +517,7 @@ const wrapEventBus: AdapterMiddlewareFn<PlatformServices['eventBus']> = (adapter
         { plugin: ctx.pluginId, permission: `platform.events.${op}` },
       );
     }
-    if (RESERVED_EVENT_PREFIXES.some((prefix) => topic.startsWith(prefix))) {
+    if (isReservedEventNamespace(topic)) {
       throw new PermissionError(
         `EventBus topic '${topic}' uses a reserved prefix`,
         { plugin: ctx.pluginId, permission: `platform.events.${op}` },
@@ -529,7 +525,7 @@ const wrapEventBus: AdapterMiddlewareFn<PlatformServices['eventBus']> = (adapter
     }
     if (typeof perm === 'object' && perm !== null) {
       const allowed = op === 'publish' ? perm.publish : perm.subscribe;
-      if (allowed !== undefined && !allowed.some((pattern) => matchesTopicPattern(pattern, topic))) {
+      if (allowed !== undefined && !allowed.some((pattern) => matchesEventTopic(pattern, topic))) {
         throw new PermissionError(
           `EventBus topic '${topic}' not allowed for ${op}. Permitted: ${allowed.join(', ')}`,
           { plugin: ctx.pluginId, permission: `platform.events.${op}` },

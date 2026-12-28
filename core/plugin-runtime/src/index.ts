@@ -42,6 +42,8 @@ export {
   createShellAPI,
   createEventsAPI,
   createNoopEventsAPI,
+  EVENT_PUBLISHER_UNAVAILABLE_CODE,
+  EventPublisherUnavailableError,
   createInvokeAPI,
   createNoopInvokeAPI,
   createWorkflowsAPI,
@@ -56,6 +58,8 @@ export {
   createNoopSnapshotAPI,
   executeCleanup,
   type CreatePluginAPIOptions,
+  type CreateEventsAPIOptions,
+  type DomainEventPublisherFn,
   type EventEmitterFn,
   type PluginInvokerFn,
 } from './api/index.js';

@@ -10,7 +10,7 @@ import {
   useSetProjectPluginEnabled,
   type MarketplaceInstalledPackage,
 } from '@kb-labs/studio-data-client';
-import { UIAlert, UIButton, UIIcon, useUIMessage } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UIConfirmModal, UIIcon, useUIMessage } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
 import { useDataSources } from '@/providers/data-sources-provider';
@@ -39,6 +39,7 @@ import {
 } from '../utils/plugin-settings-navigation';
 import { runMarketplaceOperation } from './marketplace-operation';
 import { MarketplaceRemovalDialog, type MarketplaceRemovalRequest } from './marketplace-removal-dialog';
+import { fetchDependentTriggers, type DependentTriggersResult } from '../api/dependent-triggers';
 import styles from './marketplace.module.css';
 
 function RowSkeletonList({ count = 3, ariaLabel }: { count?: number; ariaLabel: string }) {
@@ -88,6 +89,11 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
   const pendingRef = useRef(new Set<string>());
   const [pendingIds, setPendingIds] = useState(new Set<string>());
   const [removing, setRemoving] = useState<MarketplaceRemovalRequest | null>(null);
+  const [disableConfirm, setDisableConfirm] = useState<{
+    item: MarketplaceInstalledPackage;
+    name: string;
+    dependent: DependentTriggersResult;
+  } | null>(null);
 
   const catalog = new Map(gatewayCatalogItems(metadata.data?.manifests ?? []).map(item => [item.identity, item]));
   const manifestById = new Map((metadata.data?.manifests ?? []).map(entry => [entry.pluginId, entry.manifest]));
@@ -179,6 +185,21 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
     }
   }
 
+  async function requestToggle(item: MarketplaceInstalledPackage, enabled: boolean) {
+    if (!enabled && projectId) {
+      const dependent = await fetchDependentTriggers(projectId, item.id);
+      if (dependent.count > 0) {
+        setDisableConfirm({
+          item,
+          name: getPluginName(item.id),
+          dependent,
+        });
+        return;
+      }
+    }
+    await toggle(item, enabled);
+  }
+
   function renderPluginRow(item: MarketplaceInstalledPackage, scope: 'project' | 'platform') {
     const name = getPluginName(item.id);
     const description = getPluginDescription(item.id);
@@ -252,7 +273,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
         {...(settingsPath ? { settingsPath } : {})}
         {...(openPath ? { openPath } : {})}
         {...(!openPath && firstCliCommand ? { cliCommand: firstCliCommand } : {})}
-        {...(canMutate ? { onToggle: (checked: boolean) => { void toggle(item, checked); } } : {})}
+        {...(canMutate ? { onToggle: (checked: boolean) => { void requestToggle(item, checked); } } : {})}
         {...(canRemove ? { onRemove: () => setRemoving({ identity: item.id, name, kind: 'plugin', scope, ...(shadowsPlatform ? { shadowsPlatform: true } : {}) }) } : {})}
       />
     );
@@ -373,6 +394,51 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
       </section>
 
       {removing && <MarketplaceRemovalDialog request={removing} onClose={() => setRemoving(null)} />}
+      <UIConfirmModal
+        open={Boolean(disableConfirm)}
+        title={
+          locale.startsWith('ru')
+            ? t('plugins.disable.confirmTitle', { name: disableConfirm?.name ?? '' }, `Отключить ${disableConfirm?.name ?? ''}?`)
+            : t('plugins.disable.confirmTitle', { name: disableConfirm?.name ?? '' }, `Disable ${disableConfirm?.name ?? ''}?`)
+        }
+        description={
+          disableConfirm ? (
+            <div>
+              <p>
+                {locale.startsWith('ru')
+                  ? t(
+                      'plugins.disable.dependentTriggersWarning',
+                      { count: disableConfirm.dependent.count },
+                      `От событий этого плагина зависят ${disableConfirm.dependent.count} активных триггеров. Они встанут на паузу; текущие запуски завершатся штатно.`,
+                    )
+                  : t(
+                      'plugins.disable.dependentTriggersWarning',
+                      { count: disableConfirm.dependent.count },
+                      `${disableConfirm.dependent.count} active triggers depend on this plugin's events. They will be paused; running workflows will finish normally.`,
+                    )}
+              </p>
+              <ul>
+                {disableConfirm.dependent.triggers.map((trigger) => (
+                  <li key={trigger.subscriptionId}>
+                    {trigger.name}
+                    {trigger.event ? ` (${trigger.event})` : ''}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null
+        }
+        confirmLabel={t('plugins.disable.confirmAction', undefined, locale.startsWith('ru') ? 'Отключить' : 'Disable')}
+        cancelLabel={t('plugins.common.cancel', undefined, locale.startsWith('ru') ? 'Отмена' : 'Cancel')}
+        onCancel={() => setDisableConfirm(null)}
+        onConfirm={() => {
+          const target = disableConfirm;
+          setDisableConfirm(null);
+          if (target) {
+            void toggle(target.item, false);
+          }
+        }}
+      />
     </>
   );
 }
@@ -390,6 +456,11 @@ function InstalledAdapters({ query, returnTo }: { query: string; returnTo: strin
   const pendingRef = useRef(new Set<string>());
   const [pendingIds, setPendingIds] = useState(new Set<string>());
   const [removing, setRemoving] = useState<MarketplaceRemovalRequest | null>(null);
+  const [disableConfirm, setDisableConfirm] = useState<{
+    item: MarketplaceInstalledPackage;
+    name: string;
+    dependent: DependentTriggersResult;
+  } | null>(null);
 
   const entries = (inventory.data ?? []).filter(item =>
     getInventoryKind(item.primaryKind, 'adapter') === 'adapter'
