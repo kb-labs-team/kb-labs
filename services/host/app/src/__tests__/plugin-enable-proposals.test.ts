@@ -606,7 +606,7 @@ describe("Plugin-enable proposals & Activity Center approval (S-416)", () => {
       marketplace: stubMarketplace() as unknown as MarketplaceClient,
       getCatalogManifests: () => [],
       docs,
-      logger: { info: vi.fn(), warn, error: vi.fn() },
+      logger: { warn },
     });
 
     await service.rehydrate();
