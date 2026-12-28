@@ -42,6 +42,11 @@ on:
         type: string
         required: false
         default: ''
+      candidate_id:
+        description: Candidate identifier bound to manifest, Ring 0 report, and promotion targets
+        type: string
+        required: false
+        default: ''
       index_digest:
         description: Expected sha256:<64-hex> digest of release-index.json (required for promote)
         type: string
@@ -105,6 +110,11 @@ on:
         default: stable
       release_tag:
         description: Binary release tag
+        type: string
+        required: false
+        default: ''
+      candidate_id:
+        description: Candidate identifier bound to manifest, Ring 0 report, and promotion targets
         type: string
         required: false
         default: ''
@@ -240,6 +250,29 @@ jobs:
       contents: read
       actions: read
     steps:
+      - name: Checkout trusted Ring 0 validator
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+
+      - name: Verify cross-run Ring 0 producer run provenance
+        if: inputs.ring0_report_run_id != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RING0_RUN_ID: ${{ inputs.ring0_report_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RING0_RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RING0_RUN_ID" |
+            jq -e '.conclusion == "success" and (.path | endswith("/release-ring0-gate.yml"))' >/dev/null
+
       - name: Download Ring 0 report artifact (cross-run)
         if: inputs.ring0_report_run_id != ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -256,31 +289,25 @@ jobs:
           name: ${{ inputs.ring0_report_artifact }}
           path: .kb/ring0-evidence
 
-      - name: Assert Ring 0 passed for exact target version and channel
+      - name: Strictly verify full Ring 0 report via shared validator
         env:
           VERSION: ${{ inputs.version }}
           CHANNEL: ${{ inputs.channel || 'stable' }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          INDEX_DIGEST: ${{ inputs.index_digest }}
         run: |
           set -euo pipefail
-          node --input-type=module <<'EOF'
-          import { readFileSync } from 'node:fs';
-          const report = JSON.parse(readFileSync('.kb/ring0-evidence/ring0-report.json', 'utf8'));
-          if (report.schema !== 'kb.ring0-report/1') {
-            throw new Error(`Invalid Ring 0 report schema: ${report.schema}`);
-          }
-          if (report.passed !== true || report.status !== 'passed') {
-            throw new Error(`Ring 0 gate did not pass (status=${report.status}, passed=${report.passed})`);
-          }
-          if (report.targetVersion !== process.env.VERSION) {
-            throw new Error(`Ring 0 report targetVersion=${report.targetVersion} != expected=${process.env.VERSION}`);
-          }
-          if (report.channel !== process.env.CHANNEL) {
-            throw new Error(`Ring 0 report channel=${report.channel} != expected=${process.env.CHANNEL}`);
-          }
-          if (report.rollbackWithinSla === false) {
-            throw new Error('Ring 0 offline rollback SLA was exceeded');
-          }
-          EOF
+          args=(
+            verify-ring0
+            --report .kb/ring0-evidence/ring0-report.json
+            --expected-version "$VERSION"
+            --channel "$CHANNEL"
+            --index-digest "$INDEX_DIGEST"
+          )
+          if [ -n "$CANDIDATE_ID" ]; then
+            args+=(--candidate-id "$CANDIDATE_ID")
+          fi
+          node tools/release/atomic-promote-pointers.mjs "${args[@]}"
 
   prepare_snapshot:
     name: Phase 1 — pre-flight and persist recovery snapshot
@@ -333,6 +360,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           CHANNEL: ${{ inputs.channel || 'stable' }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
           INDEX_DIGEST: ${{ inputs.index_digest }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -342,13 +370,19 @@ jobs:
           set -euo pipefail
           mkdir -p .kb/pointer-snapshot
           release_tag="${RELEASE_TAG:-v${VERSION}-binaries}"
-          node tools/release/atomic-promote-pointers.mjs prepare-snapshot \
-            --manifest .kb/pointer-in/manifest/platform-images.json \
-            --version "$VERSION" \
-            --channel "$CHANNEL" \
-            --release-tag "$release_tag" \
-            --index-digest "$INDEX_DIGEST" \
+          args=(
+            prepare-snapshot
+            --manifest .kb/pointer-in/manifest/platform-images.json
+            --version "$VERSION"
+            --channel "$CHANNEL"
+            --release-tag "$release_tag"
+            --index-digest "$INDEX_DIGEST"
             --snapshot-out .kb/pointer-snapshot/pointer-snapshot.json
+          )
+          if [ -n "$CANDIDATE_ID" ]; then
+            args+=(--candidate-id "$CANDIDATE_ID")
+          fi
+          node tools/release/atomic-promote-pointers.mjs "${args[@]}"
 
       - name: Upload durable recovery snapshot BEFORE Phase 2 mutation
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -529,6 +563,22 @@ jobs:
           name: release-pointer-snapshot-${{ inputs.version }}
           path: .kb/pointer-in/snapshot
 
+      - name: Download verified Ring 0 report (cross-run, promote)
+        if: (inputs.operation == 'promote' || inputs.operation == '') && inputs.ring0_report_run_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.ring0_report_artifact }}
+          run-id: ${{ inputs.ring0_report_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .kb/ring0-evidence
+
+      - name: Download verified Ring 0 report (current run, promote)
+        if: (inputs.operation == 'promote' || inputs.operation == '') && inputs.ring0_report_run_id == ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.ring0_report_artifact }}
+          path: .kb/ring0-evidence
+
       - name: Download operational rollback snapshot (cross-run)
         if: inputs.operation == 'rollback' && inputs.snapshot_run_id != ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -551,6 +601,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           CHANNEL: ${{ inputs.channel || 'stable' }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
           INDEX_DIGEST: ${{ inputs.index_digest }}
           REASON: ${{ inputs.reason || 'Operator-initiated pointer rollback' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -563,14 +614,21 @@ jobs:
           release_tag="${RELEASE_TAG:-v${VERSION}-binaries}"
 
           if [ "$OPERATION" = "promote" ]; then
-            node tools/release/atomic-promote-pointers.mjs promote \
-              --manifest .kb/pointer-in/manifest/platform-images.json \
-              --version "$VERSION" \
-              --channel "$CHANNEL" \
-              --release-tag "$release_tag" \
-              --index-digest "$INDEX_DIGEST" \
-              --snapshot .kb/pointer-in/snapshot/pointer-snapshot.json \
+            args=(
+              promote
+              --manifest .kb/pointer-in/manifest/platform-images.json
+              --version "$VERSION"
+              --channel "$CHANNEL"
+              --release-tag "$release_tag"
+              --index-digest "$INDEX_DIGEST"
+              --ring0-report .kb/ring0-evidence/ring0-report.json
+              --snapshot .kb/pointer-in/snapshot/pointer-snapshot.json
               --report-out .kb/pointer-out/promotion-report.json
+            )
+            if [ -n "$CANDIDATE_ID" ]; then
+              args+=(--candidate-id "$CANDIDATE_ID")
+            fi
+            node tools/release/atomic-promote-pointers.mjs "${args[@]}"
           elif [ "$OPERATION" = "rollback" ]; then
             node tools/release/atomic-promote-pointers.mjs rollback \
               --snapshot .kb/pointer-in/snapshot/pointer-snapshot.json \

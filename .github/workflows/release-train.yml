@@ -66,6 +66,11 @@ on:
         type: string
         required: false
         default: ''
+      candidate_source_url:
+        description: Staged candidate binary source URL passed to Ring 0 gate (keeps public pointers untouched)
+        type: string
+        required: false
+        default: ''
       dry_run:
         description: Execute non-mutating dry-run rehearsal with zero external writes
         type: boolean
@@ -124,6 +129,11 @@ on:
         default: ''
       previous_version:
         description: Previous N-1 release version for Ring 0 update/rollback gate (required for live promotion)
+        type: string
+        required: false
+        default: ''
+      candidate_source_url:
+        description: Staged candidate binary source URL passed to Ring 0 gate
         type: string
         required: false
         default: ''
@@ -1217,6 +1227,9 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       previous_version: ${{ inputs.previous_version }}
       channel: ${{ needs.plan.outputs.channel }}
+      candidate_id: ${{ needs.plan.outputs.candidate_id }}
+      index_digest: ${{ needs.verify_scorecard.outputs.release_index_sha256 }}
+      candidate_source_url: ${{ inputs.candidate_source_url }}
       mode: full
       pinned_compose_artifact: ${{ needs.images.outputs.pinned_compose_artifact }}
       dry_run: false
@@ -1239,6 +1252,7 @@ jobs:
       operation: promote
       version: ${{ needs.plan.outputs.version }}
       channel: ${{ needs.plan.outputs.channel }}
+      candidate_id: ${{ needs.plan.outputs.candidate_id }}
       index_digest: ${{ needs.verify_scorecard.outputs.release_index_sha256 }}
       manifest_artifact: ${{ needs.images.outputs.manifest_artifact }}
       ring0_report_artifact: ring0-gate-report-${{ needs.plan.outputs.version }}
