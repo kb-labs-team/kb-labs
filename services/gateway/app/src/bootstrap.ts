@@ -756,11 +756,18 @@ export async function startGateway(
   const jwtConfig = { secret: jwtSecret ?? DEV_JWT_SECRET };
 
   // 7. Read installed platform identity once and align public/bootstrap URLs.
+  // On fresh local installs before receipt.json is written, installedIdentity is
+  // undefined; fall back to http://127.0.0.1:<port> so Gateway and CLI
+  // bootstrap credentials never mix localhost and 127.0.0.1.
   const installedIdentity = await readInstalledPlatformIdentity(platformRoot);
+  const resolvedBootstrapGatewayUrl = resolveBootstrapGatewayUrl({
+    installedGatewayUrl: installedIdentity?.gatewayUrl,
+    bindHost: access.bindHost,
+    listenPort,
+    provisionCliCredentials: config.auth?.bootstrap?.provisionCliCredentials === true,
+  });
   const effectivePublicUrl =
-    process.env.GATEWAY_PUBLIC_URL?.trim() ||
-    installedIdentity?.gatewayUrl?.trim() ||
-    undefined;
+    process.env.GATEWAY_PUBLIC_URL?.trim() || resolvedBootstrapGatewayUrl;
 
   // Auto-provision the CLI's first credential for non-local installs (#271).
   if (config.auth?.bootstrap?.provisionCliCredentials === true) {
@@ -1131,7 +1138,7 @@ export async function startGateway(
     undefined,
     {
       installationId: installationId ?? installedIdentity?.id,
-      ...(installedIdentity?.gatewayUrl ? { gatewayUrl: installedIdentity.gatewayUrl } : {}),
+      ...(resolvedBootstrapGatewayUrl ? { gatewayUrl: resolvedBootstrapGatewayUrl } : {}),
     },
     options.projectServices,
     options.projectServiceTransport,
@@ -1203,6 +1210,22 @@ export function resolveAuthRuntimeConfig(
     bcryptCost,
     cookieSecure,
   };
+}
+
+export function resolveBootstrapGatewayUrl(input: {
+  installedGatewayUrl?: string;
+  bindHost: string;
+  listenPort: number;
+  provisionCliCredentials?: boolean;
+}): string | undefined {
+  const installedUrl = input.installedGatewayUrl?.trim();
+  if (installedUrl) {
+    return installedUrl;
+  }
+  if (isLoopbackHost(input.bindHost) || input.provisionCliCredentials === true) {
+    return `http://127.0.0.1:${input.listenPort}`;
+  }
+  return undefined;
 }
 
 export function isLoopbackHost(host: string): boolean {

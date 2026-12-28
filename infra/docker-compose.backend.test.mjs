@@ -23,7 +23,7 @@ function renderComposeConfig() {
   };
   const stdout = execFileSync(
     'docker',
-    ['compose', '--profile', 'registry', '-f', composePath, 'config', '--format', 'json'],
+    ['compose', '--env-file', '/dev/null', '--profile', 'registry', '-f', composePath, 'config', '--format', 'json'],
     { env, encoding: 'utf8' },
   );
   return JSON.parse(stdout);
@@ -57,7 +57,7 @@ test('docker-compose.backend.yml defaults GATEWAY_BOOTSTRAP_ADMIN_PASSWORD to em
   delete env.GATEWAY_BOOTSTRAP_ADMIN_PASSWORD;
   const stdout = execFileSync(
     'docker',
-    ['compose', '--profile', 'registry', '-f', composePath, 'config', '--format', 'json'],
+    ['compose', '--env-file', '/dev/null', '--profile', 'registry', '-f', composePath, 'config', '--format', 'json'],
     { env, encoding: 'utf8' },
   );
   const config = JSON.parse(stdout);

@@ -4,11 +4,32 @@ import { AuthService, type JwtConfig } from '@kb-labs/gateway-auth';
 import type { TokenVerification } from '@kb-labs/gateway-auth';
 import { HOST_TOKEN_HASH_PREFIX, hashHostToken } from '@kb-labs/gateway-core';
 import type { FastifyRequest } from 'fastify';
+import { configuredPublicOrigin } from '../project-origin.js';
 
 export type AuthRejectionReason = 'expired' | 'invalid' | 'unknown-issuer' | 'inactive' | 'revoked' | 'reissue-required';
 
 export function gatewayRequestUrl(request: FastifyRequest): string {
   return `${request.protocol}://${request.headers.host ?? request.hostname}`;
+}
+
+/**
+ * Resolve the external origin for generated auth links (invites, password reset,
+ * OAuth callbacks, CLI SSO/device URLs). Prefers the operator-configured
+ * `publicUrl` so a reverse proxy rewriting upstream `Host` never leaks an
+ * internal hostname into user-facing URLs.
+ */
+export function resolveAuthBaseOrigin(
+  request: FastifyRequest,
+  cookieSecure: boolean,
+  publicUrl?: string,
+): string {
+  const configured = configuredPublicOrigin(publicUrl);
+  if (configured) {
+    return configured;
+  }
+  const host = typeof request.headers.host === 'string' ? request.headers.host : 'localhost';
+  const proto = cookieSecure ? 'https' : 'http';
+  return `${proto}://${host}`;
 }
 
 export function authRejectionEnvelope(

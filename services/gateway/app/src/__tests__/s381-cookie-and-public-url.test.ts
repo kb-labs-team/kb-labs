@@ -31,7 +31,7 @@ import {
 import { createServer, resolvePublicUrl } from '../server.js';
 import { setSessionCookies } from '../auth/user-cookies.js';
 import { createUserAuthMiddleware } from '../auth/user-auth-middleware.js';
-import { resolveAuthRuntimeConfig } from '../bootstrap.js';
+import { resolveAuthRuntimeConfig, resolveBootstrapGatewayUrl } from '../bootstrap.js';
 import { registerUserAuthRoutes } from '../auth/user-routes.js';
 import { PlatformAuditStore } from '@kb-labs/core-platform';
 
@@ -85,6 +85,254 @@ describe('S-381.8 cookieSecure default and gatewayUrl alignment', () => {
 
     process.env.GATEWAY_PUBLIC_URL = 'https://kb.example.com';
     expect(resolvePublicUrl(4000, 'http://127.0.0.1:4000')).toBe('https://kb.example.com');
+  });
+
+  it('resolveBootstrapGatewayUrl falls back to 127.0.0.1 on fresh installs before receipt.json exists', () => {
+    expect(
+      resolveBootstrapGatewayUrl({
+        installedGatewayUrl: 'http://localhost:4555',
+        bindHost: '127.0.0.1',
+        listenPort: 4000,
+        provisionCliCredentials: true,
+      }),
+    ).toBe('http://localhost:4555');
+
+    expect(
+      resolveBootstrapGatewayUrl({
+        installedGatewayUrl: undefined,
+        bindHost: '127.0.0.1',
+        listenPort: 4000,
+        provisionCliCredentials: false,
+      }),
+    ).toBe('http://127.0.0.1:4000');
+
+    expect(
+      resolveBootstrapGatewayUrl({
+        installedGatewayUrl: undefined,
+        bindHost: '0.0.0.0',
+        listenPort: 4000,
+        provisionCliCredentials: true,
+      }),
+    ).toBe('http://127.0.0.1:4000');
+
+    expect(
+      resolveBootstrapGatewayUrl({
+        installedGatewayUrl: undefined,
+        bindHost: '0.0.0.0',
+        listenPort: 4000,
+        provisionCliCredentials: false,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('uses configured publicUrl for auth links and Origin verification behind a host-rewriting proxy', async () => {
+    const publicUrl = 'https://kb.example.com';
+    const upstreamHost = 'internal-gateway:4000';
+    const docs = createInMemoryDocumentDatabase();
+    const users = new UsersStore(docs);
+    const credentials = new CredentialsStore(docs);
+    const memberships = new MembershipsStore(docs);
+    const sessions = new SessionsStore(docs, { refreshTtlMs: 3600_000, graceWindowMs: 5000 });
+    const invites = new InvitesStore(docs);
+    const apiTokens = new ApiTokensStore(docs);
+    const passwordResets = new PasswordResetStore(docs);
+    const policyRevisions = new PolicyRevisionsStore(docs);
+    const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
+    const roles = new RolesStore(docs, { policyRevisions });
+    const roleBindings = new RoleBindingsStore(docs, { policyRevisions, legacyMemberships: memberships });
+    const authAudit = new PlatformAuditStore(docs);
+    const tenantId = 'proxy-tenant';
+    await roles.ensureBuiltInRoles(tenantId);
+    const providers = await loadIdentityProviders(undefined, {
+      users,
+      credentials,
+      tenantId,
+      bcryptCost: 4,
+      logger: new NoOpLogger(),
+    });
+    const pdp = createPolicyPDP({
+      users,
+      roles,
+      roleBindings,
+      projectMemberships,
+      policyRevisions,
+      legacyMemberships: memberships,
+      sessions,
+    });
+    const userAuthService = createUserAuthService({
+      users,
+      credentials,
+      memberships,
+      sessions,
+      invites,
+      passwordResets,
+      providers,
+      passwordPolicy: createPasswordPolicy({ minLength: 8, maxLength: 256, hibpEnabled: false }),
+      jwtConfig: JWT,
+      accessTtlSec: 900,
+      refreshTtlSec: 3600,
+      bcryptCost: 4,
+      docs,
+      pdp,
+      roles,
+      roleBindings,
+      policyRevisions,
+    });
+
+    const admin = await users.create({
+      userId: 'proxy-admin',
+      tenantId,
+      email: 'admin@proxy.test',
+      displayName: 'Admin',
+      status: 'active',
+      isOwner: true,
+    });
+    const targetUser = await users.create({
+      userId: 'proxy-user',
+      tenantId,
+      email: 'user@proxy.test',
+      displayName: 'User',
+      status: 'active',
+    });
+    await memberships.addMembership({ userId: admin.userId, tenantId, groupId: 'tenant-admin' });
+    const secretInput = 'ProxyFixturePass!1';
+    const hash = await bcrypt.hash(secretInput, 4);
+    await credentials.setCredential({ userId: admin.userId, providerId: 'email-password', hash });
+
+    const tenantResolver = createTenantResolver({ pattern: '{tenant}.kblabs.ru' });
+    const app = Fastify({ logger: false, trustProxy: true });
+    await app.register(fastifyCookie);
+    app.addHook(
+      'onRequest',
+      createUserAuthMiddleware({
+        users,
+        sessions,
+        apiTokens,
+        pdp,
+        tenantResolver,
+        jwtConfig: JWT,
+        cookieSecure: true,
+        publicUrl,
+      }),
+    );
+    registerUserAuthRoutes(app, {
+      userAuthService,
+      users,
+      memberships,
+      sessions,
+      apiTokens,
+      invites,
+      authAudit,
+      providers,
+      pdp,
+      tenantResolver,
+      bootstrapTenantId: tenantId,
+      cookieOpts: { cookieSecure: true },
+      publicUrl,
+      accessTtlSec: 900,
+      refreshTtlSec: 3600,
+      inviteTtlMs: 3600_000,
+      jwtConfig: JWT,
+    });
+    await app.ready();
+    apps.push(app);
+
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/auth/login',
+      headers: { host: upstreamHost, 'x-forwarded-proto': 'https' },
+      payload: { email: 'admin@proxy.test', password: secretInput },
+    });
+    expect(loginRes.statusCode).toBe(200);
+    const setCookies = loginRes.headers['set-cookie'];
+    const list = Array.isArray(setCookies) ? setCookies : [String(setCookies)];
+    const cookieHeader = list.map((c) => c.split(';')[0]).join('; ');
+    const csrfToken =
+      list
+        .map((c) => c.split(';')[0] ?? '')
+        .find((kv) => kv.startsWith('kb_csrf='))
+        ?.slice('kb_csrf='.length) ?? '';
+
+    // Legitimate proxied mutation with rewritten upstream Host succeeds and uses publicUrl.
+    const inviteRes = await app.inject({
+      method: 'POST',
+      url: '/auth/invites',
+      headers: {
+        host: upstreamHost,
+        origin: publicUrl,
+        'sec-fetch-site': 'same-origin',
+        'x-forwarded-proto': 'https',
+        cookie: cookieHeader,
+        'x-csrf-token': csrfToken,
+      },
+      payload: { email: 'invited@proxy.test', role: 'member' },
+    });
+    expect(inviteRes.statusCode, inviteRes.body).toBe(201);
+    expect(inviteRes.json().activationUrl.startsWith(`${publicUrl}/activate/`)).toBe(true);
+    expect(inviteRes.json().activationUrl).not.toContain(upstreamHost);
+
+    const resetRes = await app.inject({
+      method: 'POST',
+      url: `/auth/users/${targetUser.userId}/password-reset-link`,
+      headers: {
+        host: upstreamHost,
+        origin: publicUrl,
+        'sec-fetch-site': 'same-origin',
+        'x-forwarded-proto': 'https',
+        cookie: cookieHeader,
+        'x-csrf-token': csrfToken,
+      },
+    });
+    expect(resetRes.statusCode, resetRes.body).toBe(201);
+    expect(resetRes.json().resetUrl.startsWith(`${publicUrl}/reset-password/`)).toBe(true);
+    expect(resetRes.json().resetUrl).not.toContain(upstreamHost);
+
+    // Foreign Origin must still fail 403.
+    const evilOriginRes = await app.inject({
+      method: 'POST',
+      url: '/auth/invites',
+      headers: {
+        host: upstreamHost,
+        origin: 'https://evil.example.com',
+        'sec-fetch-site': 'same-origin',
+        'x-forwarded-proto': 'https',
+        cookie: cookieHeader,
+        'x-csrf-token': csrfToken,
+      },
+      payload: { email: 'blocked1@proxy.test', role: 'member' },
+    });
+    expect(evilOriginRes.statusCode).toBe(403);
+
+    // Cross-site Sec-Fetch-Site must still fail 403 even with matching publicUrl Origin.
+    const crossSiteRes = await app.inject({
+      method: 'POST',
+      url: '/auth/invites',
+      headers: {
+        host: upstreamHost,
+        origin: publicUrl,
+        'sec-fetch-site': 'cross-site',
+        'x-forwarded-proto': 'https',
+        cookie: cookieHeader,
+        'x-csrf-token': csrfToken,
+      },
+      payload: { email: 'blocked2@proxy.test', role: 'member' },
+    });
+    expect(crossSiteRes.statusCode).toBe(403);
+
+    // Missing CSRF token must still fail 403 even with matching publicUrl Origin.
+    const missingCsrfRes = await app.inject({
+      method: 'POST',
+      url: '/auth/invites',
+      headers: {
+        host: upstreamHost,
+        origin: publicUrl,
+        'sec-fetch-site': 'same-origin',
+        'x-forwarded-proto': 'https',
+        cookie: cookieHeader,
+      },
+      payload: { email: 'blocked3@proxy.test', role: 'member' },
+    });
+    expect(missingCsrfRes.statusCode).toBe(403);
   });
 
   it('emits non-Secure session cookies when cookieSecure=false and Secure cookies when cookieSecure=true', async () => {

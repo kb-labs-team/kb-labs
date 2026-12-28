@@ -613,48 +613,56 @@ func TestBuildRendersExplicitPackageRegistryFallbackWithRegistrySource(t *testin
 
 // case: S-381.8
 func TestBuildSetsCookieSecureFalseOnlyForLoopbackHTTPGatewayURL(t *testing.T) {
+	// Supported installation inputs are restricted to loopback http:// origins
+	// by contracts.ValidateGatewayURL. Non-loopback/https entries below are
+	// renderer-only defensive coverage asserting Build() never downgrades
+	// cookieSecure even if called directly with a non-loopback or HTTPS plan.
 	tests := []struct {
 		name       string
 		gatewayURL string
 		patches    []contracts.ConfigPatch
 		wantSet    bool
 		wantValue  bool
+		supported  bool
 	}{
 		{
-			name:       "loopback ipv4 http",
+			name:       "supported loopback ipv4 http",
 			gatewayURL: "http://127.0.0.1:4000",
 			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
 			wantSet:    true,
 			wantValue:  false,
+			supported:  true,
 		},
 		{
-			name:       "loopback localhost http",
+			name:       "supported loopback localhost http",
 			gatewayURL: "http://localhost:4000",
 			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
 			wantSet:    true,
 			wantValue:  false,
+			supported:  true,
 		},
 		{
-			name:       "loopback ipv6 http",
+			name:       "supported loopback ipv6 http",
 			gatewayURL: "http://[::1]:4000",
 			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
 			wantSet:    true,
 			wantValue:  false,
+			supported:  true,
 		},
 		{
-			name:       "https deployment keeps strict default",
+			name:       "defensive renderer-only https keeps strict default",
 			gatewayURL: "https://kb.example.com",
 			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
 			wantSet:    false,
 		},
 		{
-			name:       "non-loopback http keeps strict default",
+			name:       "defensive renderer-only non-loopback http keeps strict default",
 			gatewayURL: "http://kb.example.com",
 			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
 			wantSet:    false,
 		},
 		{
-			name:       "explicit cookieSecure true patch wins on loopback http",
+			name:       "supported explicit cookieSecure true patch wins on loopback http",
 			gatewayURL: "http://127.0.0.1:4000",
 			patches: []contracts.ConfigPatch{
 				{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"},
@@ -662,13 +670,25 @@ func TestBuildSetsCookieSecureFalseOnlyForLoopbackHTTPGatewayURL(t *testing.T) {
 			},
 			wantSet:   true,
 			wantValue: true,
+			supported: true,
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := testPlan(t.TempDir())
-			plan.Request.GatewayURL = tc.gatewayURL
+			if tc.supported {
+				normalized, err := (contracts.InstallRequest{
+					PlatformRoot: plan.Request.PlatformRoot,
+					GatewayURL:   tc.gatewayURL,
+				}).Normalize()
+				if err != nil {
+					t.Fatalf("InstallRequest.Normalize() rejected supported gatewayURL %q: %v", tc.gatewayURL, err)
+				}
+				plan.Request = normalized
+			} else {
+				plan.Request.GatewayURL = tc.gatewayURL
+			}
 			plan.ConfigPatches = tc.patches
 			output, err := Build(plan)
 			if err != nil {

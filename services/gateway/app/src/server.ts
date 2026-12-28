@@ -455,6 +455,7 @@ export async function createServer(
       trustedProxyCidrs: userAuth.trustedProxyCidrs ?? config.auth?.trustedProxyCidrs,
       provisioning: userAuth.provisioning ?? config.auth?.provisioning,
       cookieSecure: userAuth.cookieSecure,
+      publicUrl: effectivePublicUrl,
     } } : {}),
   });
   app.addHook("onRequest", async (request, reply) => {
@@ -791,6 +792,7 @@ export async function createServer(
           tenantResolver: userAuth.tenantResolver,
           bootstrapTenantId: userAuth.bootstrapTenantId,
           cookieOpts: { cookieSecure: userAuth.cookieSecure },
+          publicUrl: effectivePublicUrl,
           accessTtlSec: userAuth.accessTtlSec,
           refreshTtlSec: userAuth.refreshTtlSec,
           inviteTtlMs: userAuth.inviteTtlMs,

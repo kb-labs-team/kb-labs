@@ -39,6 +39,7 @@ import {
   type UsersStore,
 } from '@kb-labs/gateway-auth';
 import { readSessionAssuranceMeta, readSessionStepUp } from './session-assurance.js';
+import { configuredPublicOrigin } from '../project-origin.js';
 import {
   authRejectionEnvelope,
   extractBearerToken,
@@ -79,6 +80,8 @@ export interface UserAuthMiddlewareDeps {
   trustedProxyCidrs?: readonly string[];
   provisioning?: AccountProvisioningConfig;
   cookieSecure?: boolean;
+  /** Operator-configured public URL; accepted as a valid Origin behind host-rewriting proxies. */
+  publicUrl?: string;
 }
 
 function isUnifiedPdp(pdp: IPolicyDecisionPoint | null | undefined): pdp is UnifiedPolicyDecisionPoint {
@@ -549,9 +552,12 @@ export const createUserAuthMiddleware = (deps: UserAuthMiddlewareDeps) => {
     const rawSecFetchSite = request.headers['sec-fetch-site'];
     const hasSecFetchSite = rawSecFetchSite !== undefined;
     const secFetchSite = typeof rawSecFetchSite === 'string' ? rawSecFetchSite : undefined;
+    const publicOrigin = configuredPublicOrigin(deps.publicUrl);
     let originMatches = false;
     if (originHeader !== undefined) {
-      if (typeof hostHeader === 'string') {
+      if (publicOrigin && originHeader === publicOrigin) {
+        originMatches = true;
+      } else if (typeof hostHeader === 'string') {
         try {
           const expected = new URL(`${resolveEffectiveRequestProto(request)}://${hostHeader}`).origin;
           originMatches = originHeader === expected;
