@@ -313,14 +313,20 @@ fi
 EXPECTED_SIG="$(grep '  release-index.json.sig$' "$TMP_SUM" | awk '{print $1}' | head -n 1)"
 SIG_SAVED=0
 if curl_download_with_fallback "${INDEX_REL_PATH}.sig" "$TMP_SIG"; then
-  if [ -n "$EXPECTED_SIG" ]; then
-    ACTUAL_SIG="$(sha256_file "$TMP_SIG")"
-    if [ "$EXPECTED_SIG" != "$ACTUAL_SIG" ]; then
-      err "Checksum mismatch for release-index.json.sig."
-      err "Expected: $EXPECTED_SIG"
-      err "Actual:   $ACTUAL_SIG"
-      exit 1
-    fi
+  if [ ! -s "$TMP_SIG" ]; then
+    err "Downloaded release-index.json.sig is empty."
+    exit 1
+  fi
+  if [ -z "$EXPECTED_SIG" ]; then
+    err "Checksum for release-index.json.sig not found in checksums.txt."
+    exit 1
+  fi
+  ACTUAL_SIG="$(sha256_file "$TMP_SIG")"
+  if [ "$EXPECTED_SIG" != "$ACTUAL_SIG" ]; then
+    err "Checksum mismatch for release-index.json.sig."
+    err "Expected: $EXPECTED_SIG"
+    err "Actual:   $ACTUAL_SIG"
+    exit 1
   fi
   SIG_SAVED=1
 elif [ -n "${KB_CREATE_RELEASE_INDEX_PUBLIC_KEY:-}" ]; then
@@ -339,19 +345,71 @@ chmod 600 "$TMP_SOURCE"
 printf '%s\n' "$ACTIVE_DOWNLOAD_BASE_URL" > "$TMP_SOURCE"
 
 # Commit staged artifacts only after every download and integrity check passes.
-mkdir -p "$(dirname "$DEST")" "$(dirname "$INDEX_DEST")"
+# Back up any existing target files in the same directories and restore all
+# completed replacements if a later move fails.
+INDEX_DIR="$(dirname "$INDEX_DEST")"
+SOURCE_DEST="${INDEX_DIR}/binary-source"
+SIG_DEST="${INDEX_DEST}.sig"
+mkdir -p "$(dirname "$DEST")" "$INDEX_DIR"
 STAGED_BIN="$(mktemp "$(dirname "$DEST")/.kb-create.tmp.XXXXXX")"
-STAGED_INDEX="$(mktemp "$(dirname "$INDEX_DEST")/.release-index.tmp.XXXXXX")"
-STAGED_SOURCE="$(mktemp "$(dirname "$INDEX_DEST")/.binary-source.tmp.XXXXXX")"
+STAGED_INDEX="$(mktemp "${INDEX_DIR}/.release-index.tmp.XXXXXX")"
+STAGED_SOURCE="$(mktemp "${INDEX_DIR}/.binary-source.tmp.XXXXXX")"
 STAGED_SIG=""
 if [ "$SIG_SAVED" -eq 1 ]; then
-  STAGED_SIG="$(mktemp "$(dirname "$INDEX_DEST")/.release-index.sig.tmp.XXXXXX")"
+  STAGED_SIG="$(mktemp "${INDEX_DIR}/.release-index.sig.tmp.XXXXXX")"
 fi
+
+HAD_BIN=0; HAD_INDEX=0; HAD_SOURCE=0; HAD_SIG=0
+BACKUP_BIN=""; BACKUP_INDEX=""; BACKUP_SOURCE=""; BACKUP_SIG=""
+REPLACED_BIN=0; REPLACED_INDEX=0; REPLACED_SOURCE=0; REPLACED_SIG=0
+COMMIT_DONE=0
+
 cleanup() {
+  rc=$?
+  if [ "$COMMIT_DONE" -ne 1 ]; then
+    if [ "$REPLACED_BIN" -eq 1 ]; then
+      if [ "$HAD_BIN" -eq 1 ]; then mv "$BACKUP_BIN" "$DEST" 2>/dev/null || true; else rm -f "$DEST"; fi
+    fi
+    if [ "$REPLACED_SOURCE" -eq 1 ]; then
+      if [ "$HAD_SOURCE" -eq 1 ]; then mv "$BACKUP_SOURCE" "$SOURCE_DEST" 2>/dev/null || true; else rm -f "$SOURCE_DEST"; fi
+    fi
+    if [ "$REPLACED_INDEX" -eq 1 ]; then
+      if [ "$HAD_INDEX" -eq 1 ]; then mv "$BACKUP_INDEX" "$INDEX_DEST" 2>/dev/null || true; else rm -f "$INDEX_DEST"; fi
+    fi
+    if [ "$REPLACED_SIG" -eq 1 ]; then
+      if [ "$HAD_SIG" -eq 1 ]; then mv "$BACKUP_SIG" "$SIG_DEST" 2>/dev/null || true; else rm -f "$SIG_DEST"; fi
+    fi
+  fi
   rm -f "$TMP_BIN" "$TMP_SUM" "$TMP_INDEX" "$TMP_SIG" "$TMP_SOURCE" \
-    "$STAGED_BIN" "$STAGED_INDEX" "$STAGED_SOURCE" ${STAGED_SIG:+"$STAGED_SIG"}
+    "$STAGED_BIN" "$STAGED_INDEX" "$STAGED_SOURCE" ${STAGED_SIG:+"$STAGED_SIG"} \
+    ${BACKUP_BIN:+"$BACKUP_BIN"} ${BACKUP_INDEX:+"$BACKUP_INDEX"} \
+    ${BACKUP_SOURCE:+"$BACKUP_SOURCE"} ${BACKUP_SIG:+"$BACKUP_SIG"}
+  exit "$rc"
 }
 trap cleanup EXIT
+
+if [ -f "$DEST" ]; then
+  BACKUP_BIN="$(mktemp "$(dirname "$DEST")/.kb-create.bak.XXXXXX")"
+  cat "$DEST" > "$BACKUP_BIN"
+  chmod +x "$BACKUP_BIN"
+  HAD_BIN=1
+fi
+if [ -f "$INDEX_DEST" ]; then
+  BACKUP_INDEX="$(mktemp "${INDEX_DIR}/.release-index.bak.XXXXXX")"
+  cat "$INDEX_DEST" > "$BACKUP_INDEX"
+  HAD_INDEX=1
+fi
+if [ -f "$SOURCE_DEST" ]; then
+  BACKUP_SOURCE="$(mktemp "${INDEX_DIR}/.binary-source.bak.XXXXXX")"
+  cat "$SOURCE_DEST" > "$BACKUP_SOURCE"
+  chmod 600 "$BACKUP_SOURCE"
+  HAD_SOURCE=1
+fi
+if [ -f "$SIG_DEST" ]; then
+  BACKUP_SIG="$(mktemp "${INDEX_DIR}/.release-index.sig.bak.XXXXXX")"
+  cat "$SIG_DEST" > "$BACKUP_SIG"
+  HAD_SIG=1
+fi
 
 cat "$TMP_BIN" > "$STAGED_BIN"
 chmod +x "$STAGED_BIN"
@@ -360,13 +418,19 @@ cat "$TMP_SOURCE" > "$STAGED_SOURCE"
 chmod 600 "$STAGED_SOURCE"
 if [ "$SIG_SAVED" -eq 1 ]; then
   cat "$TMP_SIG" > "$STAGED_SIG"
-  mv "$STAGED_SIG" "${INDEX_DEST}.sig"
+  mv "$STAGED_SIG" "$SIG_DEST"
+  REPLACED_SIG=1
 else
-  rm -f "${INDEX_DEST}.sig"
+  rm -f "$SIG_DEST"
+  REPLACED_SIG=1
 fi
 mv "$STAGED_INDEX" "$INDEX_DEST"
-mv "$STAGED_SOURCE" "$(dirname "$INDEX_DEST")/binary-source"
+REPLACED_INDEX=1
+mv "$STAGED_SOURCE" "$SOURCE_DEST"
+REPLACED_SOURCE=1
 mv "$STAGED_BIN" "$DEST"
+REPLACED_BIN=1
+COMMIT_DONE=1
 
 ensure_path() {
   # Already in current shell's PATH? Nothing to do.

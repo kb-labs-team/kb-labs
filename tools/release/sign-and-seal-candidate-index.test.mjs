@@ -147,14 +147,32 @@ test('release build and delivery workflows enforce end-to-end Ed25519 signing an
   const buildRaw = readFileSync(new URL('../../.github/workflows/release-build-candidate.yml', import.meta.url), 'utf8');
   const deliverRaw = readFileSync(new URL('../../.github/workflows/release-deliver-candidate.yml', import.meta.url), 'utf8');
 
-  const verifyKeyIdx = buildRaw.indexOf('sign-and-seal-candidate-index.mjs verify-keypair');
+  const guardIdx = buildRaw.indexOf('- name: Require protected master workflow before exposing signing key');
+  const trustedCheckoutIdx = buildRaw.indexOf('- name: Checkout trusted signing tooling from workflow revision');
+  const verifyKeyIdx = buildRaw.indexOf('.trusted-signing/tools/release/sign-and-seal-candidate-index.mjs verify-keypair');
   const buildPreflightIdx = buildRaw.indexOf('uses: ./.github/actions/release-build-preflight');
-  const signSealIdx = buildRaw.indexOf('sign-and-seal-candidate-index.mjs sign-and-seal');
+  const signSealIdx = buildRaw.indexOf('.trusted-signing/tools/release/sign-and-seal-candidate-index.mjs sign-and-seal');
   const uploadBundleIdx = buildRaw.indexOf('- name: Upload immutable candidate bundle');
   const isolatedRcIdx = buildRaw.indexOf('- name: Run isolated RC install and update');
+  assert.ok(guardIdx !== -1 && guardIdx < trustedCheckoutIdx && trustedCheckoutIdx < verifyKeyIdx, 'protected master guard and trusted checkout must precede keypair check');
   assert.ok(verifyKeyIdx !== -1 && verifyKeyIdx < buildPreflightIdx, 'keypair check must precede binary build');
   assert.ok(signSealIdx !== -1 && buildPreflightIdx < signSealIdx && signSealIdx < uploadBundleIdx, 'sign-and-seal must run after build and before upload');
   assert.ok(signSealIdx < isolatedRcIdx, 'sign-and-seal must run before isolated RC verification');
+  assert.match(
+    buildRaw.slice(trustedCheckoutIdx, verifyKeyIdx),
+    /ref:\s*\$\{\{\s*github\.sha\s*\}\}/,
+    'trusted signing tooling must be checked out from github.sha, never inputs.commit_sha',
+  );
+  assert.doesNotMatch(
+    buildRaw,
+    /node tools\/release\/sign-and-seal-candidate-index\.mjs/,
+    'signing steps must never run scripts from inputs.commit_sha checkout',
+  );
+  assert.match(
+    buildRaw.slice(signSealIdx, uploadBundleIdx),
+    /RELEASE_PREFLIGHT_COVERAGE:\s*hosted-only/,
+    'sign-and-seal step must declare RELEASE_PREFLIGHT_COVERAGE: hosted-only',
+  );
 
   assert.doesNotMatch(
     deliverRaw,
@@ -166,4 +184,6 @@ test('release build and delivery workflows enforce end-to-end Ed25519 signing an
   const smokeIdx = deliverRaw.indexOf('- name: Run post-publish launcher smoke');
   const smokeBlock = deliverRaw.slice(smokeIdx, deliverRaw.indexOf('- name: Remove run-owned canary registry'));
   assert.match(smokeBlock, /unset KB_CREATE_RELEASE_INDEX_PUBLIC_KEY/);
+  assert.match(smokeBlock, /invalid release-index\.json Ed25519 signature/);
+  assert.match(smokeBlock, /env -u KB_CREATE_RELEASE_INDEX_PUBLIC_KEY "\$binary" plan/);
 });

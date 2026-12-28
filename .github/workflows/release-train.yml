@@ -494,6 +494,31 @@ jobs:
             exit 1
           fi
 
+      - name: Checkout trusted verification tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+
+      - name: Build trusted candidate verifier
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --prefer-offline
+          cli/bin/node_modules/.bin/esbuild plugins/release/src/shared/candidate-bundle.ts \
+            --bundle --platform=node --target=node24 --format=esm \
+            --outfile=plugins/release/dist/shared/candidate-bundle.js
+
       - name: Download kb-journey Release Scorecard artifact (cross-run)
         if: inputs.scorecard_artifact != '' && inputs.scorecard_run_id != ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -518,10 +543,17 @@ jobs:
           github-token: ${{ github.token }}
           path: .kb/release-train-in/candidate
 
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24
+      - name: Verify scorecard producing run metadata
+        if: inputs.scorecard_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCORECARD_RUN_ID: ${{ inputs.scorecard_run_id }}
+          SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SCORECARD_RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SCORECARD_RUN_ID" |
+            jq -e --arg sha "$SOURCE_SHA" '.conclusion == "success" and .head_sha == $sha' >/dev/null
 
       - name: Verify scorecard passed and candidate release index
         id: verify
@@ -532,11 +564,14 @@ jobs:
           SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
           VERSION: ${{ needs.plan.outputs.version }}
           CHANNEL: ${{ needs.plan.outputs.channel }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           node --input-type=module <<'EOF'
           import { createHash } from 'node:crypto';
           import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+          import { verifyCandidateBundle } from './plugins/release/dist/shared/candidate-bundle.js';
+          import { verifyReleaseIndexSignature } from './tools/release/sign-and-seal-candidate-index.mjs';
 
           const sha256Hex = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -552,25 +587,52 @@ jobs:
           if (scorecard.passed !== true) {
             throw new Error('Release scorecard did not pass; blocking live publication tracks.');
           }
+          const expectedCandidateId = process.env.CANDIDATE_ID;
+          const acceptableCandidateIds = new Set([
+            expectedCandidateId,
+            `release-candidate-${expectedCandidateId}`,
+          ]);
+          if (!acceptableCandidateIds.has(scorecard.candidateId)) {
+            throw new Error(`Release scorecard candidateId (${scorecard.candidateId}) does not match ${expectedCandidateId}`);
+          }
+          if (scorecard.sourceSha !== process.env.SOURCE_SHA) {
+            throw new Error(`Release scorecard sourceSha (${scorecard.sourceSha}) does not match ${process.env.SOURCE_SHA}`);
+          }
           const scorecardSha256 = sha256Hex(scorecardBytes);
 
-          const provenancePath = '.kb/release-train-in/candidate/provenance.json';
-          const releaseIndexPath = '.kb/release-train-in/candidate/release-index.json';
-          if (!existsSync(provenancePath) || !existsSync(releaseIndexPath)) {
-            throw new Error('Candidate bundle is missing provenance.json or release-index.json');
+          const candidateDir = '.kb/release-train-in/candidate';
+          const verified = verifyCandidateBundle(
+            candidateDir,
+            {
+              expectedDigest: process.env.BUNDLE_DIGEST,
+              candidateId: process.env.CANDIDATE_ID,
+              commit: process.env.SOURCE_SHA,
+              flow: 'platform',
+              version: process.env.VERSION,
+            },
+            {
+              targetKind: process.env.CHANNEL === 'stable' ? 'public' : 'test',
+              promotionChannel: process.env.CHANNEL,
+            },
+          );
+          if (String(verified.provenance.workflowRunId ?? '') !== process.env.CANDIDATE_RUN_ID) {
+            throw new Error('Candidate bundle workflowRunId does not match release train inputs');
           }
-          const provenance = JSON.parse(readFileSync(provenancePath, 'utf8'));
-          if (
-            provenance.candidateId !== process.env.CANDIDATE_ID ||
-            String(provenance.workflowRunId ?? '') !== process.env.CANDIDATE_RUN_ID ||
-            provenance.bundleDigest !== process.env.BUNDLE_DIGEST ||
-            provenance.commit !== process.env.SOURCE_SHA ||
-            provenance.version !== process.env.VERSION ||
-            provenance.channel !== process.env.CHANNEL
-          ) {
-            throw new Error('Candidate bundle provenance does not match release train inputs');
+
+          const releaseIndexPath = `${candidateDir}/release-index.json`;
+          const releaseIndexBytes = readFileSync(releaseIndexPath);
+          if (process.env.CHANNEL === 'stable') {
+            const sigPath = `${candidateDir}/release-index.json.sig`;
+            if (!existsSync(sigPath)) {
+              throw new Error('Stable candidate bundle is missing release-index.json.sig');
+            }
+            verifyReleaseIndexSignature(
+              releaseIndexBytes,
+              readFileSync(sigPath, 'utf8'),
+              process.env.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY ?? '',
+            );
           }
-          const releaseIndexSha256 = sha256Hex(readFileSync(releaseIndexPath));
+          const releaseIndexSha256 = sha256Hex(releaseIndexBytes);
 
           appendFileSync(
             process.env.GITHUB_OUTPUT,
@@ -963,6 +1025,18 @@ jobs:
             }
             if (!dryRun && sc.passed !== true) {
               throw new Error('Release scorecard did not pass; refusing non-dry-run release train assembly.');
+            }
+            if (!dryRun) {
+              const acceptableIds = new Set([
+                plan.candidate.candidateId,
+                `release-candidate-${plan.candidate.candidateId}`,
+              ]);
+              if (!acceptableIds.has(sc.candidateId)) {
+                throw new Error(`Release scorecard candidateId (${sc.candidateId}) does not match ${plan.candidate.candidateId}`);
+              }
+              if (sc.sourceSha !== plan.commit) {
+                throw new Error(`Release scorecard sourceSha (${sc.sourceSha}) does not match ${plan.commit}`);
+              }
             }
             const scSha = sha256Hex(scBytes);
             if (process.env.EXPECTED_SCORECARD_SHA256 && scSha !== process.env.EXPECTED_SCORECARD_SHA256) {

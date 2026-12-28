@@ -88,7 +88,11 @@ case "$url" in
     if [ -n "${FAKE_SIG_MISSING:-}" ]; then
       exit 22
     fi
-    out="${FAKE_SIG_CONTENT:-ZmFrZS1zaWduYXR1cmU=}"
+    if [ "${FAKE_SIG_EMPTY:-}" = "1" ]; then
+      out=""
+    else
+      out="${FAKE_SIG_CONTENT:-ZmFrZS1zaWduYXR1cmU=}"
+    fi
     ;;
   *release-index.json)
     if [ -n "${FAKE_INDEX_MISSING:-}" ]; then
@@ -140,7 +144,7 @@ run_install() {
   RUN_OUT="$(HOME="$RUN_HOME" PATH="$fakebin" FAKE_STABLE_TAG="${FAKE_STABLE_TAG:-}" \
     FAKE_CANARY_TAG="${FAKE_CANARY_TAG:-}" FAKE_CANARY_MISSING="${FAKE_CANARY_MISSING:-}" \
     FAKE_INDEX_MISSING="${FAKE_INDEX_MISSING:-}" FAKE_INDEX_CONTENT="${FAKE_INDEX_CONTENT:-}" \
-    FAKE_SIG_MISSING="${FAKE_SIG_MISSING:-}" FAKE_SIG_CONTENT="${FAKE_SIG_CONTENT:-}" \
+    FAKE_SIG_MISSING="${FAKE_SIG_MISSING:-}" FAKE_SIG_EMPTY="${FAKE_SIG_EMPTY:-}" FAKE_SIG_CONTENT="${FAKE_SIG_CONTENT:-}" \
     FAKE_CHECKSUM_LINE="${FAKE_CHECKSUM_LINE:-}" FAKE_BIN_CONTENT="$FAKE_BIN_CONTENT" \
     "$SYS_BASH" "$INSTALL_SH" "$@" 2>&1)"
   RUN_CODE=$?
@@ -148,10 +152,12 @@ run_install() {
 
 # ── 1. Success path: checksum matches, binary lands in ~/.local/bin ─────────
 
-FULL_CHECKSUMS="$(printf '%s  %s\n%s  release-index.json' "$FAKE_SHA256" "$BINARY_FILE" "$FAKE_SHA256")"
+FAKE_DEFAULT_SIG="ZmFrZS1zaWduYXR1cmU="
+FAKE_DEFAULT_SIG_SHA256="$(printf '%s' "$FAKE_DEFAULT_SIG" | shasum -a 256 | awk '{print $1}')"
+FULL_CHECKSUMS="$(printf '%s  %s\n%s  release-index.json\n%s  release-index.json.sig' "$FAKE_SHA256" "$BINARY_FILE" "$FAKE_SHA256" "$FAKE_DEFAULT_SIG_SHA256")"
 
 test_success_path() {
-  FAKE_CHECKSUM_LINE="$FULL_CHECKSUMS"
+  FAKE_CHECKSUM_LINE="$(printf '%s  %s\n%s  release-index.json' "$FAKE_SHA256" "$BINARY_FILE" "$FAKE_SHA256")"
   FAKE_SIG_MISSING=1
   run_install
   unset FAKE_SIG_MISSING
@@ -304,7 +310,7 @@ test_pinned_version() {
 # ── Local candidate download base override ──────────────────────────────────
 
 test_download_base_override() {
-  FAKE_CHECKSUM_LINE="$(printf '%s  %s\n%s  release-index.json' "$FAKE_SHA256" "$BINARY_FILE" "$FAKE_SHA256")"
+  FAKE_CHECKSUM_LINE="$FULL_CHECKSUMS"
   RUN_HOME="$(mktemp -d)"
   local fakebin log
   fakebin="$(mktemp -d)"
@@ -512,7 +518,7 @@ test_download_source_rejects_credentials() {
 test_xdg_saved_index() {
   local data
   data="$(mktemp -d)"
-  FAKE_CHECKSUM_LINE="$(printf '%s  %s\n%s  release-index.json' "$FAKE_SHA256" "$BINARY_FILE" "$FAKE_SHA256")"
+  FAKE_CHECKSUM_LINE="$FULL_CHECKSUMS"
   XDG_DATA_HOME="$data" run_install --version v1.2.3
   if [ "$RUN_CODE" -ne 0 ] || [ ! -f "$data/kb-create/release-index.json" ] || [ ! -f "$data/kb-create/binary-source" ]; then
     fail "XDG launcher data" "index and source not saved under XDG_DATA_HOME: $RUN_OUT"
@@ -566,6 +572,9 @@ case "$url" in
   https://github.com/kb-labs-team/kb-labs/releases/download/*/checksums.txt)
     out="$FAKE_CHECKSUM_LINE"
     ;;
+  https://github.com/kb-labs-team/kb-labs/releases/download/*/release-index.json.sig)
+    out="$FAKE_DEFAULT_SIG"
+    ;;
   https://github.com/kb-labs-team/kb-labs/releases/download/*/release-index.json)
     out="$FAKE_BIN_CONTENT"
     ;;
@@ -582,9 +591,10 @@ SHIM
   chmod +x "$fakebin/curl"
   curated_path "$fakebin"
   local checksums
-  checksums="$(printf '%s  %s\n%s  release-index.json' "$FAKE_SHA256" "$BINARY_FILE" "$FAKE_SHA256")"
+  checksums="$FULL_CHECKSUMS"
   RUN_OUT="$(HOME="$RUN_HOME" PATH="$fakebin" FAKE_CURL_LOG="$log" \
     FAKE_CHECKSUM_LINE="$checksums" FAKE_BIN_CONTENT="$FAKE_BIN_CONTENT" \
+    FAKE_DEFAULT_SIG="$FAKE_DEFAULT_SIG" \
     KB_CREATE_DOWNLOAD_BASE_URL="https://releases.kblabs.ru" \
     "$SYS_BASH" "$INSTALL_SH" --version v2.122.0-binaries 2>&1)"
   RUN_CODE=$?
@@ -710,7 +720,7 @@ run_install_over_existing() {
   curated_path "$fakebin"
   RUN_OUT="$(HOME="$RUN_HOME" PATH="$fakebin" FAKE_STABLE_TAG="${FAKE_STABLE_TAG:-}" \
     FAKE_INDEX_MISSING="${FAKE_INDEX_MISSING:-}" FAKE_INDEX_CONTENT="${FAKE_INDEX_CONTENT:-}" \
-    FAKE_SIG_MISSING="${FAKE_SIG_MISSING:-}" FAKE_SIG_CONTENT="${FAKE_SIG_CONTENT:-}" \
+    FAKE_SIG_MISSING="${FAKE_SIG_MISSING:-}" FAKE_SIG_EMPTY="${FAKE_SIG_EMPTY:-}" FAKE_SIG_CONTENT="${FAKE_SIG_CONTENT:-}" \
     FAKE_CHECKSUM_LINE="${FAKE_CHECKSUM_LINE:-}" FAKE_BIN_CONTENT="$FAKE_BIN_CONTENT" \
     "$SYS_BASH" "$INSTALL_SH" "$@" 2>&1)"
   RUN_CODE=$?
@@ -752,7 +762,7 @@ test_atomic_index_checksum_mismatch() {
 }
 
 test_atomic_missing_required_sig() {
-  FAKE_CHECKSUM_LINE="$FULL_CHECKSUMS"
+  FAKE_CHECKSUM_LINE="$(printf '%s  %s\n%s  release-index.json' "$FAKE_SHA256" "$BINARY_FILE" "$FAKE_SHA256")"
   FAKE_SIG_MISSING=1
   KB_CREATE_RELEASE_INDEX_PUBLIC_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" \
     run_install_over_existing --version v2.0.0-binaries
@@ -799,6 +809,60 @@ test_signed_index_saved_and_verified() {
   pass "atomic staging: signed index checksum verified and .sig saved"
 }
 
+test_atomic_empty_sig_rejected() {
+  FAKE_CHECKSUM_LINE="$FULL_CHECKSUMS"
+  FAKE_SIG_EMPTY=1
+  run_install_over_existing --version v2.0.0-binaries
+  unset FAKE_SIG_EMPTY
+  if [ "$RUN_CODE" -eq 0 ]; then
+    fail "empty sig rejected" "expected non-zero exit when downloaded .sig is empty"
+    return
+  fi
+  assert_existing_install_preserved "empty sig rejected" "$RUN_HOME" || return
+  pass "atomic staging: empty .sig rejected and preserves existing install"
+}
+
+test_atomic_unchecksummed_sig_rejected() {
+  FAKE_CHECKSUM_LINE="$(printf '%s  %s\n%s  release-index.json' "$FAKE_SHA256" "$BINARY_FILE" "$FAKE_SHA256")"
+  run_install_over_existing --version v2.0.0-binaries
+  if [ "$RUN_CODE" -eq 0 ]; then
+    fail "unchecksummed sig rejected" "expected non-zero exit when downloaded .sig has no checksum entry"
+    return
+  fi
+  assert_existing_install_preserved "unchecksummed sig rejected" "$RUN_HOME" || return
+  pass "atomic staging: unchecksummed .sig rejected and preserves existing install"
+}
+
+test_atomic_mid_commit_rollback() {
+  FAKE_CHECKSUM_LINE="$FULL_CHECKSUMS"
+  RUN_HOME="$(mktemp -d)"
+  seed_existing_install "$RUN_HOME"
+  local fakebin real_mv
+  fakebin="$(mktemp -d)"
+  write_fake_curl "$fakebin"
+  curated_path "$fakebin"
+  real_mv="$(command -v mv)"
+  rm -f "$fakebin/mv"
+  cat >"$fakebin/mv" <<SHIM
+#!/bin/bash
+if [[ "\$2" == *"/release-index.json" && "\$1" == *".release-index.tmp."* ]]; then
+  echo "simulated disk error moving release-index.json" >&2
+  exit 1
+fi
+exec "$real_mv" "\$@"
+SHIM
+  chmod +x "$fakebin/mv"
+  RUN_OUT="$(HOME="$RUN_HOME" PATH="$fakebin" FAKE_CHECKSUM_LINE="$FAKE_CHECKSUM_LINE" \
+    FAKE_BIN_CONTENT="$FAKE_BIN_CONTENT" "$SYS_BASH" "$INSTALL_SH" --version v2.0.0-binaries 2>&1)"
+  RUN_CODE=$?
+  if [ "$RUN_CODE" -eq 0 ]; then
+    fail "mid-commit rollback" "expected non-zero exit on simulated mv failure"
+    return
+  fi
+  assert_existing_install_preserved "mid-commit rollback" "$RUN_HOME" || return
+  pass "atomic staging: mid-commit failure rolls back .sig and preserves existing install"
+}
+
 # ── run everything ───────────────────────────────────────────────────────────
 
 if [ ! -f "$INSTALL_SH" ]; then
@@ -842,6 +906,9 @@ test_atomic_index_checksum_mismatch
 test_atomic_missing_required_sig
 test_atomic_sig_checksum_mismatch
 test_signed_index_saved_and_verified
+test_atomic_empty_sig_rejected
+test_atomic_unchecksummed_sig_rejected
+test_atomic_mid_commit_rollback
 
 echo ""
 echo "── install.sh test summary ──"

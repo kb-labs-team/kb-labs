@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, generateKeyPairSync } from 'node:crypto';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { join, resolve } from 'node:path';
 import { IMAGE_NAMES } from './generate-platform-image-manifest.mjs';
+import { createCandidateBundle } from '../../plugins/release/dist/shared/candidate-bundle.js';
+import { signAndSealCandidateBundle } from './sign-and-seal-candidate-index.mjs';
 
 const publishImagesPath = new URL('../../.github/workflows/publish-platform-images.yml', import.meta.url);
 const releaseTrainPath = new URL('../../.github/workflows/release-train.yml', import.meta.url);
@@ -38,7 +42,7 @@ function extractIndentedRunScript(source, stepName) {
   const start = source.indexOf(marker);
   assert.notEqual(start, -1, `missing step: ${stepName}`);
   const afterStep = source.slice(start + marker.length);
-  const nextStepIdx = afterStep.search(/\n      - (?:name|uses):/);
+  const nextStepIdx = afterStep.search(/\n(?:      - (?:name|uses):|  [a-zA-Z0-9_-]+:)/);
   const stepBlock = nextStepIdx === -1 ? afterStep : afterStep.slice(0, nextStepIdx);
   const runMatch = /\n(        run: \|\n([\s\S]*))/.exec(stepBlock);
   assert.ok(runMatch, `step "${stepName}" must have a block run: | script`);
@@ -189,6 +193,8 @@ test('release-train.yml defines required triggers, inputs, dry_run default, and 
   assert.match(verifyJob, /needs:\s*plan/);
   assert.match(verifyJob, /needs\.plan\.outputs\.dry_run == 'false'/);
   assert.match(verifyJob, /scorecard\.passed !== true/);
+  assert.match(verifyJob, /verifyCandidateBundle/);
+  assert.match(verifyJob, /verifyReleaseIndexSignature/);
   assert.match(verifyJob, /release-index\.json/);
 
   const mpJob = extractYamlBlock(releaseTrainRaw, '\n  marketplace:\n', '\n  images:\n');
@@ -303,45 +309,132 @@ test('release-train.yml plan script computes stable marketplace_versions and rej
   }
 });
 
-test('release-train.yml verify_scorecard and aggregate reject missing scorecard, wrong digest, and compose fallback on live runs', () => {
+test('release-train.yml verify_scorecard and aggregate reject missing scorecard, wrong candidate/sha, tampered bundle, and compose fallback on live runs', () => {
   const verifyScript = extractIndentedRunScript(releaseTrainRaw, 'Verify scorecard passed and candidate release index');
   const aggScript = extractIndentedRunScript(releaseTrainRaw, 'Assemble and validate unified release-train-manifest.json');
+  const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
   const tempRoot = mkdtempSync(join(tmpdir(), 'kb-train-verify-test-'));
+  const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
   try {
+    symlinkSync(join(repoRoot, 'plugins'), join(tempRoot, 'plugins'));
+    symlinkSync(join(repoRoot, 'tools'), join(tempRoot, 'tools'));
     const outFile = join(tempRoot, 'verify.env');
-    execFileSync('touch', [outFile]);
+    writeFileSync(outFile, '');
     const scorecardDir = join(tempRoot, '.kb/release-train-in/scorecard');
+    const npmDir = join(tempRoot, 'fixture-npm');
+    const marketDir = join(tempRoot, 'fixture-market');
+    const binsDir = join(tempRoot, 'fixture-bins');
+    mkdirSync(scorecardDir, { recursive: true });
+    mkdirSync(npmDir, { recursive: true });
+    mkdirSync(marketDir, { recursive: true });
+    mkdirSync(binsDir, { recursive: true });
+
+    const pkgBytes = Buffer.from('pkg-bytes');
+    writeFileSync(join(npmDir, 'example-2.123.0.tgz'), pkgBytes);
+    writeFileSync(join(npmDir, 'manifest.json'), JSON.stringify([
+      { name: 'example', version: '2.123.0', tarball: 'example-2.123.0.tgz', sha256: sha(pkgBytes) },
+    ]));
+    writeFileSync(join(marketDir, 'manifest.json'), '[]');
+    writeFileSync(join(marketDir, 'marketplace-release-manifest.json'), '{}');
+    writeFileSync(join(binsDir, 'kb-create-linux-amd64'), 'launcher');
+    const indexPath = join(tempRoot, 'index.json');
+    writeFileSync(indexPath, '{"platforms":[{"id":"platform","version":"2.123.0"}]}\n');
+    const binManifestPath = join(tempRoot, 'binary-manifest.json');
+    writeFileSync(binManifestPath, JSON.stringify({
+      binaries: [{ id: 'kb-create', os: 'linux', arch: 'amd64', filename: 'kb-create-linux-amd64', sha256: sha(Buffer.from('launcher')) }],
+    }));
+
     const candidateDir = join(tempRoot, '.kb/release-train-in/candidate');
-    execFileSync('mkdir', ['-p', scorecardDir, candidateDir]);
-    writeFileSync(join(candidateDir, 'provenance.json'), JSON.stringify({
+    createCandidateBundle({
       candidateId: 'cand-1',
-      workflowRunId: '100',
-      bundleDigest: 'b'.repeat(64),
       commit: 'a'.repeat(40),
+      flow: 'platform',
       version: '2.123.0',
       channel: 'stable',
-    }));
-    writeFileSync(join(candidateDir, 'release-index.json'), '{"platforms":[]}\n');
+      gate: { policy: 'release-cases', result: 'passed', runId: '100' },
+      workflowRunId: '100',
+      artifactsDir: npmDir,
+      releaseIndexPath: indexPath,
+      binaryManifestPath: binManifestPath,
+      marketplaceArtifactsDir: marketDir,
+      binariesDir: binsDir,
+      outputDir: candidateDir,
+    });
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const signingKey = privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
+    const publicKeyBase64 = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
+    const signed = signAndSealCandidateBundle({
+      bundleDir: candidateDir,
+      signingKey,
+      expectedPublicKey: publicKeyBase64,
+      channel: 'stable',
+    });
 
     const env = {
       ...process.env,
       GITHUB_OUTPUT: outFile,
       CANDIDATE_ID: 'cand-1',
       CANDIDATE_RUN_ID: '100',
-      BUNDLE_DIGEST: 'b'.repeat(64),
+      BUNDLE_DIGEST: signed.bundleDigest,
       SOURCE_SHA: 'a'.repeat(40),
       VERSION: '2.123.0',
       CHANNEL: 'stable',
+      KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: publicKeyBase64,
     };
 
     const missingSc = spawnSync('bash', ['-c', verifyScript], { cwd: tempRoot, env, encoding: 'utf8' });
     assert.notEqual(missingSc.status, 0);
     assert.match(missingSc.stderr, /Missing release-scorecard\.json/);
 
-    writeFileSync(join(scorecardDir, 'release-scorecard.json'), JSON.stringify({ schema: 'kb.release-scorecard/v2', passed: false }));
+    writeFileSync(join(scorecardDir, 'release-scorecard.json'), JSON.stringify({
+      schema: 'kb.release-scorecard/v2',
+      passed: false,
+      candidateId: 'release-candidate-cand-1',
+      sourceSha: 'a'.repeat(40),
+    }));
     const failedSc = spawnSync('bash', ['-c', verifyScript], { cwd: tempRoot, env, encoding: 'utf8' });
     assert.notEqual(failedSc.status, 0);
     assert.match(failedSc.stderr, /did not pass/);
+
+    // Wrong candidateId must fail closed.
+    writeFileSync(join(scorecardDir, 'release-scorecard.json'), JSON.stringify({
+      schema: 'kb.release-scorecard/v2',
+      passed: true,
+      candidateId: 'other-cand',
+      sourceSha: 'a'.repeat(40),
+    }));
+    const wrongCand = spawnSync('bash', ['-c', verifyScript], { cwd: tempRoot, env, encoding: 'utf8' });
+    assert.notEqual(wrongCand.status, 0);
+    assert.match(wrongCand.stderr, /candidateId/);
+
+    // Wrong sourceSha must fail closed.
+    writeFileSync(join(scorecardDir, 'release-scorecard.json'), JSON.stringify({
+      schema: 'kb.release-scorecard/v2',
+      passed: true,
+      candidateId: 'release-candidate-cand-1',
+      sourceSha: 'f'.repeat(40),
+    }));
+    const wrongSha = spawnSync('bash', ['-c', verifyScript], { cwd: tempRoot, env, encoding: 'utf8' });
+    assert.notEqual(wrongSha.status, 0);
+    assert.match(wrongSha.stderr, /sourceSha/);
+
+    // Valid scorecard + signed canonical bundle passes.
+    writeFileSync(join(scorecardDir, 'release-scorecard.json'), JSON.stringify({
+      schema: 'kb.release-scorecard/v2',
+      passed: true,
+      candidateId: 'release-candidate-cand-1',
+      sourceSha: 'a'.repeat(40),
+    }));
+    const validRes = spawnSync('bash', ['-c', verifyScript], { cwd: tempRoot, env, encoding: 'utf8' });
+    assert.equal(validRes.status, 0, validRes.stderr || validRes.stdout);
+    const verifyOut = readFileSync(outFile, 'utf8');
+    assert.match(verifyOut, new RegExp(`release_index_sha256=${sha(readFileSync(join(candidateDir, 'release-index.json')))}`));
+
+    // Tampering with release-index.json must fail canonical verifyCandidateBundle even if provenance unchanged.
+    writeFileSync(join(candidateDir, 'release-index.json'), '{"platforms":[{"id":"platform","version":"9.9.9"}]}\n');
+    const tamperedBundle = spawnSync('bash', ['-c', verifyScript], { cwd: tempRoot, env, encoding: 'utf8' });
+    assert.notEqual(tamperedBundle.status, 0);
+    assert.match(tamperedBundle.stderr, /Candidate (payload digest|bundle digest)/);
 
     assert.match(aggScript, /docker-compose\.yml fallback is forbidden/);
     assert.match(aggScript, /release-index\.json digest mismatch/);

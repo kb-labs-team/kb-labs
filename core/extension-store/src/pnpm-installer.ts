@@ -52,11 +52,11 @@ export class PnpmInstaller implements PackageInstaller {
 
     await fs.mkdir(projectDir, { recursive: true });
     await fs.mkdir(casDir, { recursive: true });
-    const preparedArtifact = await prepareVerifiedTarball(projectDir, name, spec, options.expectedIntegrity, options.artifactHeaders);
+    const preparedArtifact = await prepareVerifiedTarball(projectDir, name, version, spec, options.expectedIntegrity, options.artifactHeaders);
     const installSpec = preparedArtifact.spec;
     await writeSyntheticProject(projectDir, name, version, installSpec, {
       requestedSpec: spec,
-      verified: Boolean(options.expectedIntegrity),
+      verified: preparedArtifact.artifactSha256 !== undefined,
     });
     const platformRoot = options.platformRoot ?? this.platformRoot;
     const platformKbDir = platformRoot ? path.join(platformRoot, '.kb') : undefined;
@@ -199,6 +199,7 @@ async function pinSyntheticProjectPackageManager(projectDir: string): Promise<vo
 async function prepareVerifiedTarball(
   projectDir: string,
   name: string,
+  version: string,
   spec: string,
   expectedIntegrity: string | undefined,
   artifactHeaders?: Record<string, string>,
@@ -246,11 +247,11 @@ async function prepareVerifiedTarball(
 
   const tarballPath = path.join(projectDir, `${name.replaceAll('/', '-')}.tgz`);
   await fs.writeFile(tarballPath, tarball);
-  await rejectPlatformRuntimeDependencies(tarballPath, name);
+  await rejectPlatformRuntimeDependencies(tarballPath, name, version);
   return { spec: pathToFileURL(tarballPath).href, artifactSha256 };
 }
 
-async function rejectPlatformRuntimeDependencies(tarballPath: string, name: string): Promise<void> {
+async function rejectPlatformRuntimeDependencies(tarballPath: string, name: string, version: string): Promise<void> {
   let manifest: Record<string, unknown>;
   try {
     const { execa } = await import('execa');
@@ -264,6 +265,13 @@ async function rejectPlatformRuntimeDependencies(tarballPath: string, name: stri
     throw new StoreInstallError(
       { plugin: name },
       `Unable to read package manifest from verified tarball: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  if (manifest.name !== name || manifest.version !== version) {
+    throw new StoreInstallError(
+      { plugin: name },
+      `Verified tarball manifest identity mismatch: expected ${name}@${version}, got ${String(manifest.name)}@${String(manifest.version)}.`,
     );
   }
 

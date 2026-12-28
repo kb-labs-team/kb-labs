@@ -547,4 +547,33 @@ it('excludes only the exact requested/verified pkg@version from minimumReleaseAg
   };
   expect(unpinnedYaml.minimumReleaseAge).toBe(10080);
   expect(unpinnedYaml.minimumReleaseAgeExclude).toEqual(['fastq@1.20.5']);
+
+  // Non-HTTP range spec with expectedIntegrity declared (never actually verified) -> NOT excluded.
+  const declaredUnverifiedProject = path.join(dir, 'declared-unverified-project');
+  await new PnpmInstaller({ pnpmPath }).install({
+    name: '@kb-labs/declared-only',
+    version: '2.123.0',
+    spec: '^2.123.0',
+    expectedIntegrity,
+    projectDir: declaredUnverifiedProject,
+    casDir: path.join(dir, 'store'),
+  });
+  const declaredYaml = parseYaml(await fs.readFile(path.join(declaredUnverifiedProject, 'pnpm-workspace.yaml'), 'utf8')) as {
+    minimumReleaseAge: number;
+    minimumReleaseAgeExclude: string[];
+  };
+  expect(declaredYaml.minimumReleaseAge).toBe(10080);
+  expect(declaredYaml.minimumReleaseAgeExclude).toEqual(['fastq@1.20.5']);
+
+  // Verified HTTP tarball whose manifest name/version mismatches -> rejected before pnpm install.
+  const mismatchProject = path.join(dir, 'mismatch-project');
+  await expect(new PnpmInstaller({ pnpmPath }).install({
+    name: '@kb-labs/expected',
+    version: '2.123.0',
+    spec: 'https://registry.example.test/fresh-2.123.0.tgz',
+    expectedIntegrity,
+    projectDir: mismatchProject,
+    casDir: path.join(dir, 'store'),
+  })).rejects.toMatchObject({ code: 'KB_PLUGIN_INSTALL_FAILED' });
+  await expect(fs.access(path.join(mismatchProject, 'observed-spec.txt'))).rejects.toThrow();
 });

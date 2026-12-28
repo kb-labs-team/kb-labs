@@ -440,6 +440,31 @@ jobs:
           unset KB_CREATE_RELEASE_INDEX_PUBLIC_KEY
           binary="${{ github.workspace }}/.kb/release/upload-assets/kb-create-linux-amd64"
           test -x "$binary"
+          # Negative check: with KB_CREATE_RELEASE_INDEX_PUBLIC_KEY unset, a binary
+          # built without pinnedReleaseIndexKey would silently accept an explicit
+          # --index even with a forged .sig (see LoadReleaseIndex). Rejecting the
+          # forged .sig proves the shipped binary enforces its embedded trust root.
+          if [[ "$KB_CREATE_CHANNEL" == "stable" || -s "${KB_CREATE_RELEASE_INDEX}.sig" ]]; then
+            tamper_dir="$(mktemp -d)"
+            trap 'rm -rf "$tamper_dir"' EXIT
+            cp "$KB_CREATE_RELEASE_INDEX" "$tamper_dir/release-index.json"
+            node -e 'process.stdout.write(Buffer.alloc(64, 0).toString("base64") + "\n")' > "$tamper_dir/release-index.json.sig"
+            set +e
+            neg_out="$(env -u KB_CREATE_RELEASE_INDEX_PUBLIC_KEY "$binary" plan --json \
+              --index "$tamper_dir/release-index.json" \
+              --platform-channel "$KB_CREATE_CHANNEL" \
+              --platform-root "$tamper_dir/platform" \
+              --gateway-url "http://127.0.0.1:4999" 2>&1)"
+            neg_status=$?
+            set -e
+            if [ "$neg_status" -eq 0 ] || [[ "$neg_out" != *"invalid release-index.json Ed25519 signature"* ]]; then
+              echo "Shipped binary failed to reject tampered release-index.json.sig with KB_CREATE_RELEASE_INDEX_PUBLIC_KEY unset (status=$neg_status):" >&2
+              echo "$neg_out" >&2
+              exit 1
+            fi
+            rm -rf "$tamper_dir"
+            trap - EXIT
+          fi
           set +e
           # Retries here are for genuine transient issues only (npm registry/CDN
           # propagation lag right after publish) — the minimum-release-age
