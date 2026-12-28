@@ -19,6 +19,12 @@
   transition: background-color 140ms ease;
 }
 
+.runRow.runRow {
+  display: grid;
+  height: auto;
+  white-space: normal;
+}
+
 .runRow:hover {
   background: var(--bg-secondary);
 }
@@ -122,6 +128,12 @@
   border-radius: 8px;
   background: var(--bg-primary);
   overflow-wrap: anywhere;
+}
+
+.boardCard.boardCard {
+  display: flex;
+  height: auto;
+  white-space: normal;
 }
 
 .boardCard .runProgress:empty {

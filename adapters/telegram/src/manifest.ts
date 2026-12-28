@@ -9,7 +9,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: '1.0.0',
   id: 'telegram-notifier',
   name: 'Telegram Notifier',
-  version: '0.1.0',
+  version: '2.123.0',
   description: 'Sends platform notifications to a Telegram chat via Bot API',
   author: 'KB Labs Team',
   license: 'KBPL-1.1',

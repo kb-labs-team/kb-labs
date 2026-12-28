@@ -1,4 +1,5 @@
 import * as nodeFs from "node:fs";
+import * as nodePath from "node:path";
 
 /**
  * The one declared budget of a platform process log file (x279b): the log is
@@ -18,6 +19,7 @@ export interface BoundedFileSinkFs {
   closeSync(fd: number): void;
   renameSync(from: string, to: string): void;
   rmSync(path: string, options: { force: true }): void;
+  mkdirSync?(path: string, options: { recursive: true }): void;
 }
 
 export interface BoundedFileSinkOptions {
@@ -113,6 +115,10 @@ export class BoundedFileSink {
   }
 
   private open(): void {
+    const dir = nodePath.dirname(this.path);
+    if (dir && dir !== ".") {
+      this.fs.mkdirSync?.(dir, { recursive: true });
+    }
     const fd = this.fs.openSync(this.path, "a");
     this.fd = fd;
     this.size = this.fs.fstatSync(fd).size;

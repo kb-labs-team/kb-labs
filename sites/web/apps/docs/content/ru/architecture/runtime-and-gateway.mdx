@@ -22,13 +22,13 @@ keywords: ["c2 схема", "sqlite адаптеры", "единый шлюз", 
 | `documentDatabase` | `@kb-labs/adapters-sqlite` | `@kb-labs/adapters-mongodb` | Нет |
 | `kvStore` | `@kb-labs/adapters-sqlite/kv` | `@kb-labs/adapters-redis` | Нет |
 | `vectorStore` | `@kb-labs/adapters-sqlite/vector-store` | `@kb-labs/adapters-qdrant` | Нет |
-| `analytics` | `@kb-labs/adapters-analytics-sqlite` | `@kb-labs/adapters-analytics-duckdb` | Нет |
+| `analytics` | `@kb-labs/adapters-analytics-sqlite` | `@kb-labs/adapters-analytics-sqlite` | Нет |
 | `eventBus` | `@kb-labs/adapters-eventbus-cache` | `@kb-labs/adapters-redis` | Нет |
 | `cache` | `@kb-labs/adapters-state-broker` | `@kb-labs/adapters-redis` | Нет |
 | `logger` | `@kb-labs/adapters-pino` | Pino + удалённые стоки | Нет |
 | `logs` | `HybridLogReader` | `HybridLogReader` | Нет |
 | `llm` | `@kb-labs/adapters-openai` | Любой `ILLM` адаптер | Только при вызове LLM |
-| `embeddings` | `@kb-labs/adapters-openai/embeddings` | `@kb-labs/adapters-voyage-ai` | Только при расчёте эмбеддингов |
+| `embeddings` | `@kb-labs/adapters-openai/embeddings` | Любой OpenAI-совместимый `IEmbeddings` endpoint | Только при расчёте эмбеддингов |
 
 ## Единый шлюз возможностей
 

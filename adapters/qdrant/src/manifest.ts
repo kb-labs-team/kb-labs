@@ -13,7 +13,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: "1.0.0",
   id: "qdrant-vectorstore",
   name: "Qdrant Vector Store",
-  version: "1.0.0",
+  version: "2.123.0",
   description: "High-performance vector database for semantic search and RAG",
   author: "KB Labs Team",
   license: "KBPL-1.1",
@@ -35,6 +35,8 @@ export const manifest: AdapterManifest = {
     },
     apiKey: {
       type: "string",
+      secret: true,
+      env: "QDRANT_API_KEY",
       description: "API key for authentication (optional)",
     },
     collectionName: {
@@ -51,6 +53,21 @@ export const manifest: AdapterManifest = {
       type: "number",
       default: 30000,
       description: "Request timeout in milliseconds",
+    },
+    wait: {
+      type: "boolean",
+      default: true,
+      description: "Wait for upsert/delete operations to be indexed before returning",
+    },
+    queryPageSize: {
+      type: "number",
+      default: 256,
+      description: "Scroll page size used by query()",
+    },
+    queryMaxResults: {
+      type: "number",
+      default: 10000,
+      description: "Maximum number of points returned by query()",
     },
   },
 };

@@ -610,36 +610,36 @@ describe('kb marketplace bind', () => {
   });
 
   // case: S-054.11
-  it('reports the selected analytics package after binding while the host still reports its prior provider', async () => {
+  it('reports the selected storage package after binding while the host still reports its prior provider', async () => {
     await writeMarketplaceLock(platformRoot, {
       schema: 'kb.marketplace/3', plugins: {},
       adapters: {
-        '@kb-labs/adapters-analytics-file': {
-          version: '1.0.0', integrity: 'sha256-fixture', resolvedPath: installPath('node_modules/@kb-labs/adapters-analytics-file'),
+        '@kb-labs/adapters-s3': {
+          version: '1.0.0', integrity: 'sha256-fixture', resolvedPath: installPath('node_modules/@kb-labs/adapters-s3'),
           enabled: true, source: 'platform',
         },
       },
     });
-    const packageRoot = join(platformRoot, 'node_modules', '@kb-labs', 'adapters-analytics-file');
+    const packageRoot = join(platformRoot, 'node_modules', '@kb-labs', 'adapters-s3');
     await mkdir(packageRoot, { recursive: true });
-    await writeFile(join(packageRoot, 'package.json'), JSON.stringify({ name: '@kb-labs/adapters-analytics-file', type: 'module', kb: { adapter: { manifest: './manifest.js' } } }));
+    await writeFile(join(packageRoot, 'package.json'), JSON.stringify({ name: '@kb-labs/adapters-s3', type: 'module', kb: { adapter: { manifest: './manifest.js' } } }));
     await writeFile(join(packageRoot, 'manifest.js'), `export const manifest = ${JSON.stringify({
-      schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: 'analytics-file', name: 'Analytics File', version: '1.0.0',
-      type: 'core', implements: 'IAnalytics', networkRequired: false, defaultFor: { analytics: [] },
+      schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: 's3', name: 'S3 Storage', version: '1.0.0',
+      type: 'core', implements: 'IStorage', networkRequired: true,
     })};`);
     const { ctx, outputs: bindOutputs } = context();
-    mockAdapterHealth(ctx, [{ slot: 'analytics', mode: 'real', implementation: '@kb-labs/adapters-analytics-sqlite', configuredPackage: '@kb-labs/adapters-analytics-sqlite' }]);
+    mockAdapterHealth(ctx, [{ slot: 'storage', mode: 'real', implementation: '@kb-labs/adapters-fs', configuredPackage: '@kb-labs/adapters-fs' }]);
 
-    expect(await adapterBind.run(ctx, ['analytics', '@kb-labs/adapters-analytics-file'], { json: true })).toBe(0);
+    expect(await adapterBind.run(ctx, ['storage', '@kb-labs/adapters-s3'], { json: true })).toBe(0);
     expect(dataOf<{ effectiveState: { implementation: string } }>(bindOutputs[0]).effectiveState.implementation)
-      .toBe('@kb-labs/adapters-analytics-file');
+      .toBe('@kb-labs/adapters-s3');
     const outputs: unknown[] = [];
     ctx.ui!.json = (data: unknown) => outputs.push(data);
     expect(await adapterList.run(ctx, [], { json: true })).toBe(0);
 
     const adapters = dataOf<{ adapters: Array<Record<string, unknown>> }>(outputs[0]).adapters;
-    expect(adapters.find(({ slot }) => slot === 'analytics')).toMatchObject({
-      implementation: '@kb-labs/adapters-analytics-file',
+    expect(adapters.find(({ slot }) => slot === 'storage')).toMatchObject({
+      implementation: '@kb-labs/adapters-s3',
       mode: 'real',
     });
   });

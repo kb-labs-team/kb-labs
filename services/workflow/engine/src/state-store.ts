@@ -264,8 +264,9 @@ export class StateStore {
   }
 
   async listActiveWork(include?: (run: WorkflowRun) => boolean): Promise<ActiveWorkflowWork> {
-    const runIds = await this.getAllRunIds()
-    const runs = await Promise.all(runIds.map((id) => this.getRun(id)))
+    const runs = this.documents
+      ? (await this.documents.listActive()).map((document) => this.decodeRun(document.runId, document.payload))
+      : await Promise.all((await this.getAllRunIds()).map((id) => this.getRun(id)))
     const activeRuns: string[] = []
     const activeJobs: string[] = []
     for (const run of runs) {

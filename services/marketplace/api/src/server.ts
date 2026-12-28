@@ -24,6 +24,7 @@ export interface CreateServerOptions {
   logger: IContextLogger;
   port?: number;
   host?: string;
+  resolveProjectRoot?: (projectId: string) => Promise<string | undefined>;
 }
 
 /**
@@ -123,6 +124,7 @@ export async function createServer(opts: CreateServerOptions): Promise<FastifyIn
       // Decorate with service and observability instances before registering routes.
       app.decorate('marketplace', opts.service);
       app.decorate('observability', collector);
+      app.decorate('resolveProjectRoot', opts.resolveProjectRoot);
 
       await collector.observeOperation('marketplace.bootstrap', () => registerRoutes(app));
     },

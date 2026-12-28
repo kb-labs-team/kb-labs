@@ -6,7 +6,7 @@
 
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   usePlatformAdapters,
   usePlatformPlugins,
@@ -73,6 +73,7 @@ export function useAvailableUpdatesCount(): number {
 export function MarketplaceUpdates({ returnTo }: { returnTo: string }) {
   const { t } = useLocale();
   const auth = useAuth();
+  const queryClient = useQueryClient();
   const { projectId } = useProjectContext();
   const { projectPlugins, marketplaceInventory, marketplaceRegistry } = useDataSources();
   const projectInventory = useProjectPlugins(projectPlugins, projectId);
@@ -85,6 +86,57 @@ export function MarketplaceUpdates({ returnTo }: { returnTo: string }) {
     retry: false,
   });
   const [selected, setSelected] = useState<MarketplaceInstallRequest | null>(null);
+  const [updatingIds, setUpdatingIds] = useState<Set<string>>(() => new Set());
+
+  async function handlePlatformPluginUpdate(item: UpdateCandidate) {
+    if (updatingIds.has(item.id)) {
+      return;
+    }
+    setUpdatingIds((prev) => new Set(prev).add(item.id));
+    const opKey = `marketplace:update:platform:${item.id}`;
+    UIMessage.open({
+      key: opKey,
+      type: 'loading',
+      content: t('plugins.updates.updatingToast', { name: item.name, version: item.availableVersion }, 'Updating {name} to v{version}…'),
+      duration: 0,
+    });
+    try {
+      // Platform plugin updates must never target the active project (S-434.4).
+      const res = await fetch('/api/v1/marketplace/packages/update', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
+        body: JSON.stringify({ scope: 'platform', packageIds: [item.id] }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as { error?: { message?: string } };
+        throw new Error(body?.error?.message ?? `Update failed (${res.status})`);
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['marketplace', 'inventory', 'platform', 'plugins'] }),
+        queryClient.invalidateQueries({ queryKey: ['marketplace', 'registry', 'catalog', 'updates'] }),
+        queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] }),
+      ]);
+      await platformPlugins.refetch();
+      UIMessage.open({
+        key: opKey,
+        type: 'success',
+        content: t('plugins.discover.updatedToast', { name: item.name, version: item.availableVersion }, 'Updated {name} to v{version}'),
+      });
+    } catch (err: unknown) {
+      UIMessage.open({
+        key: opKey,
+        type: 'error',
+        content: err instanceof Error ? err.message : t('plugins.discover.updateError', { name: item.name }, 'Could not update {name}. Try again.'),
+      });
+    } finally {
+      setUpdatingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
+    }
+  }
 
   const isLoading = projectInventory.isLoading || platformPlugins.isLoading || platformAdapters.isLoading || registry.isLoading;
   const latestById = new Map(registryCatalogItems(registry.data ?? []).map((pkg) => [pkg.identity, pkg]));
@@ -165,6 +217,7 @@ export function MarketplaceUpdates({ returnTo }: { returnTo: string }) {
       <div className={styles.rows}>
         {items.map((item) => {
           const canUpdate = canManageInstalledPackage(auth, item.kind, item.scope);
+          const isUpdating = updatingIds.has(item.id);
           return (
             <article key={`${item.scope}:${item.kind}:${item.id}`} className={styles.simpleRow}>
               <PackageMark name={item.name} identity={item.id} kind={item.kind} />
@@ -186,23 +239,11 @@ export function MarketplaceUpdates({ returnTo }: { returnTo: string }) {
                   <UIButton
                     size="small"
                     variant="primary"
+                    loading={isUpdating}
+                    disabled={isUpdating}
                     onClick={() => {
                       if (item.scope === 'platform' && item.kind === 'plugin') {
-                        // Platform plugin updates must never target the active project (S-434.4).
-                        void fetch('/api/v1/marketplace/packages/update', {
-                          method: 'POST',
-                          credentials: 'same-origin',
-                          headers: { 'content-type': 'application/json', ...getCsrfHeaders() },
-                          body: JSON.stringify({ scope: 'platform', packageIds: [item.id] }),
-                        }).then(async (res) => {
-                          if (!res.ok) {
-                            const body = await res.json().catch(() => ({})) as { error?: { message?: string } };
-                            throw new Error(body?.error?.message ?? `Update failed (${res.status})`);
-                          }
-                          void platformPlugins.refetch();
-                        }).catch((err: unknown) => {
-                          UIMessage.error(err instanceof Error ? err.message : t('plugins.discover.updateError', { name: item.name }, 'Could not update {name}. Try again.'));
-                        });
+                        void handlePlatformPluginUpdate(item);
                         return;
                       }
                       setSelected({
@@ -216,7 +257,9 @@ export function MarketplaceUpdates({ returnTo }: { returnTo: string }) {
                       });
                     }}
                   >
-                    {t('plugins.updates.updateAction', { version: item.availableVersion }, 'Update to v{version}')}
+                    {isUpdating
+                      ? t('plugins.updates.updatingAction', undefined, 'Updating…')
+                      : t('plugins.updates.updateAction', { version: item.availableVersion }, 'Update to v{version}')}
                   </UIButton>
                 ) : (
                   <span className={styles.cardOrigin}>

@@ -164,16 +164,25 @@ export async function loadCatalogAdapterEntries(
       continue;
     }
 
-    if (entry.source === 'workspace' && slot && typeof loaded.createAdapter !== 'function') {
+    const implementsValue = entry.manifest.manifest.implements;
+    const interfaces = Array.isArray(implementsValue) ? implementsValue : [implementsValue];
+    const isNotifierChannel = interfaces.includes('INotifierChannel');
+    const hasCreateAdapter = typeof loaded.createAdapter === 'function';
+    const hasCreateChannel = isNotifierChannel && typeof loaded.createChannel === 'function';
+
+    if (entry.source === 'workspace' && slot && !hasCreateAdapter) {
       throw configuredWorkspaceAdapterInvalidError(slot, id, 'its module does not export createAdapter');
     }
-    const createAdapter = loaded.createAdapter;
-    if (typeof createAdapter !== 'function') {continue;}
+    if (!hasCreateAdapter && !hasCreateChannel) {continue;}
+
+    const adapterFactory = hasCreateAdapter
+      ? (config?: unknown) => (loaded.createAdapter as (config?: unknown, deps?: unknown) => unknown)(config, {})
+      : (config?: unknown) => (loaded.createChannel as (config?: unknown, channelId?: string) => unknown)(config, 'default');
 
     const adapter: DiscoveredAdapter = {
       packageName,
       pkgRoot: entry.packageRoot,
-      createAdapter: (config?: unknown) => createAdapter(config, {}),
+      createAdapter: adapterFactory,
       module: { ...loaded, manifest: entry.manifest.manifest },
       entrypointManifests: { '': entry.manifest.manifest },
     };
@@ -189,6 +198,21 @@ export async function loadCatalogAdapterEntries(
   return discovered;
 }
 
+/** Resolve a package root's entry file via package.json#main, falling back to dist/index.js. */
+export async function resolvePackageMainEntry(pkgRoot: string): Promise<string> {
+  try {
+    const metadata = JSON.parse(
+      await fs.readFile(path.join(pkgRoot, 'package.json'), 'utf-8'),
+    ) as { main?: string };
+    if (typeof metadata.main === 'string' && metadata.main.length > 0) {
+      return path.resolve(pkgRoot, metadata.main);
+    }
+  } catch {
+    // Fall back to dist/index.js when package.json is absent or unreadable.
+  }
+  return path.join(pkgRoot, 'dist', 'index.js');
+}
+
 /** Load an adapter from its discovered package, preserving requested subpaths. */
 export async function loadDiscoveredAdapterModule(
   adapter: DiscoveredAdapter,
@@ -200,7 +224,7 @@ export async function loadDiscoveredAdapterModule(
     : undefined;
   const filePath = subpath
     ? path.join(adapter.pkgRoot, 'dist', `${subpath}.js`)
-    : path.join(adapter.pkgRoot, 'dist', 'index.js');
+    : await resolvePackageMainEntry(adapter.pkgRoot);
 
   await fs.access(filePath);
   const module = await import(pathToFileURL(filePath).href);
@@ -225,7 +249,9 @@ export async function loadWorkspaceAdapterModule(
   const subpath = modulePath.startsWith(`${basePackage}/`)
     ? modulePath.slice(basePackage.length + 1)
     : undefined;
-  const expectedFile = path.join(adapter.pkgRoot, 'dist', `${subpath ?? 'index'}.js`);
+  const expectedFile = subpath
+    ? path.join(adapter.pkgRoot, 'dist', `${subpath}.js`)
+    : await resolvePackageMainEntry(adapter.pkgRoot);
   try {
     await fs.access(expectedFile);
   } catch {

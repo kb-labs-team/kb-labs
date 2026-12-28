@@ -9,5 +9,6 @@ declare module 'fastify' {
   interface FastifyInstance {
     marketplace: MarketplaceService;
     observability: HttpObservabilityCollector;
+    resolveProjectRoot?: (projectId: string) => Promise<string | undefined>;
   }
 }

@@ -1,11 +1,11 @@
 ---
 title: "Внешние хранилища и адаптеры"
-description: "Замена SQLite, StateBroker и локального диска на MongoDB, Redis, Qdrant, S3/MinIO и DuckDB прямо из Studio или через конфиг."
-updatedAt: "2026-12-26"
+description: "Замена SQLite, StateBroker и локального диска на MongoDB, Redis, Qdrant и S3/MinIO прямо из Studio или через конфиг."
+updatedAt: "2026-12-28"
 sourceHash: "668a6a5c25a7"
 order: 4
 caseRefs: ["S-183", "S-346", "S-419", "S-426", "S-427"]
-keywords: ["mongodb", "redis", "qdrant", "minio", "s3", "duckdb", "platform.adapters", "адаптеры"]
+keywords: ["mongodb", "redis", "qdrant", "minio", "s3", "platform.adapters", "адаптеры"]
 ---
 
 Из коробки KB Labs не требует внешних баз: документы, векторы, кэш, аналитика и файлы живут на локальной SQLite, `StateBroker` и диске. Когда проект вырастает до командного сервера, любой слот меняется без правок в коде плагинов.
@@ -31,7 +31,7 @@ keywords: ["mongodb", "redis", "qdrant", "minio", "s3", "duckdb", "platform.adap
         Нажмите на нужную строку в группах **AI & Models**, **Data & Storage** или **Observability & Notifications** (например **Cache** или **File Storage**).
       </Step>
       <Step title="Укажите провайдера и переменные окружения">
-        Выберите `@kb-labs/adapters-redis`, `@kb-labs/adapters-qdrant`, `@kb-labs/adapters-s3` или `@kb-labs/adapters-analytics-duckdb`. Секреты вводите только ссылками `${ENV_VAR}` — старые параметры при смене провайдера очищаются сами.
+        Выберите `@kb-labs/adapters-redis`, `@kb-labs/adapters-qdrant` или `@kb-labs/adapters-s3`. Секреты вводите только ссылками `${ENV_VAR}` — старые параметры при смене провайдера очищаются сами.
       </Step>
       <Step title="Примените через безопасный рестарт">
         Правки попадают в черновик. Нажмите **Restart** на нижней плашке — если новый хост не пройдёт проверку готовности, KB Labs сам откатится к рабочему конфигу.
@@ -53,7 +53,7 @@ keywords: ["mongodb", "redis", "qdrant", "minio", "s3", "duckdb", "platform.adap
           "cache": "@kb-labs/adapters-redis",
           "vectorStore": "@kb-labs/adapters-qdrant",
           "storage": "@kb-labs/adapters-s3",
-          "analytics": "@kb-labs/adapters-analytics-duckdb"
+          "analytics": "@kb-labs/adapters-analytics-sqlite"
         },
         "adapterOptions": {
           "documentDatabase": { "uri": "${KB_MONGODB_DSN}", "database": "kblabs" },
@@ -81,7 +81,6 @@ keywords: ["mongodb", "redis", "qdrant", "minio", "s3", "duckdb", "platform.adap
 | `cache` | `StateBroker` | `@kb-labs/adapters-redis` | Да | `url` перекрывает `host`/`port` |
 | `vectorStore` | SQLite | `@kb-labs/adapters-qdrant` | Да | Берёт fallback из `QDRANT_URL` / `QDRANT_API_KEY` |
 | `storage` | Диск (FS) | `@kb-labs/adapters-s3` | Да | Для MinIO задайте `endpoint` + `forcePathStyle: true` |
-| `analytics` | SQLite | `@kb-labs/adapters-analytics-duckdb` | Да | Встроенный файл DuckDB внутри `KB_HOME` |
 
 ## Гигиена секретов
 

@@ -147,7 +147,7 @@ const CONFIG_CODE = `// kb.config.json: swap adapter here, code stays the same
       "llm":         "@kb-labs/adapters-openai",
       "cache":       "@kb-labs/adapters-redis",
       "vectorStore": "@kb-labs/adapters-qdrant",
-      "analytics":   "@kb-labs/adapters-analytics-duckdb"
+      "analytics":   "@kb-labs/adapters-analytics-sqlite"
     },
     "adapterOptions": {
       "llm":   { "model": "gpt-4o-mini" },

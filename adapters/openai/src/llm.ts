@@ -32,6 +32,10 @@ export interface OpenAILLMConfig {
   baseURL?: string;
   /** Default model to use (matches configSchema field name) */
   model?: string;
+  /** Default sampling temperature when caller does not specify. */
+  temperature?: number;
+  /** Default max output tokens alias matching manifest configSchema. */
+  maxTokens?: number;
   /** Organization ID (optional) */
   organization?: string;
   /** Default max output tokens when caller does not specify. Overrides the API default (4096). */
@@ -47,21 +51,24 @@ const DEFAULT_MAX_TOKENS = 16_384;
 export class OpenAILLM implements ILLM {
   private client: OpenAI;
   private model: string;
+  private defaultTemperature: number | undefined;
   private defaultMaxTokens: number;
   private hasApiKey: boolean;
   private reasoningEffortSupported: boolean;
 
   constructor(config: OpenAILLMConfig = {}) {
     const apiKey = config.apiKey ?? process.env.OPENAI_API_KEY;
-    this.hasApiKey = typeof apiKey === "string" && apiKey.length > 0;
+    const trimmedKey = typeof apiKey === "string" ? apiKey.trim() : "";
+    this.hasApiKey = trimmedKey.length > 0;
     this.reasoningEffortSupported = config.reasoningEffortSupported === true;
     this.client = new OpenAI({
-      apiKey: apiKey ?? "missing-openai-api-key",
+      apiKey: trimmedKey || "missing-openai-api-key",
       baseURL: config.baseURL,
       organization: config.organization,
     });
     this.model = config.model ?? DEFAULT_OPENAI_MODEL;
-    this.defaultMaxTokens = config.defaultMaxTokens ?? DEFAULT_MAX_TOKENS;
+    this.defaultTemperature = config.temperature;
+    this.defaultMaxTokens = config.defaultMaxTokens ?? config.maxTokens ?? DEFAULT_MAX_TOKENS;
   }
 
   private assertCredentials(): void {
@@ -141,7 +148,7 @@ export class OpenAILLM implements ILLM {
       model,
       messages,
       ...this.reasoningPatch(options),
-      temperature: options?.temperature,
+      temperature: options?.temperature ?? this.defaultTemperature,
       max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
       stop: options?.stop,
       ...(this.buildCacheRequestPatch(options) as Record<string, unknown>),
@@ -181,7 +188,7 @@ export class OpenAILLM implements ILLM {
       model,
       messages,
       ...this.reasoningPatch(options),
-      temperature: options?.temperature,
+      temperature: options?.temperature ?? this.defaultTemperature,
       max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
       stop: options?.stop,
       stream: true,
@@ -272,9 +279,8 @@ export class OpenAILLM implements ILLM {
       model,
       messages: openaiMessages,
       ...this.reasoningPatch(options),
-      tools,
-      tool_choice,
-      temperature: options?.temperature,
+      ...(tools.length > 0 ? { tools, tool_choice } : {}),
+      temperature: options?.temperature ?? this.defaultTemperature,
       max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
       stop: options?.stop,
       ...(this.buildCacheRequestPatch(options) as Record<string, unknown>),
@@ -291,18 +297,14 @@ export class OpenAILLM implements ILLM {
           continue;
         }
         try {
-          const input = JSON.parse(tc.function.arguments);
+          const input: unknown = JSON.parse(tc.function.arguments);
           toolCalls.push({
             id: tc.id,
             name: tc.function.name,
             input,
           });
-        } catch (error) {
-          // Failed to parse tool arguments - skip this tool call
-          console.warn("Failed to parse tool arguments", {
-            toolName: tc.function.name,
-            error: error instanceof Error ? error.message : String(error),
-          });
+        } catch {
+          // Malformed tool-call arguments from provider — skip cleanly without stderr noise.
         }
       }
     }

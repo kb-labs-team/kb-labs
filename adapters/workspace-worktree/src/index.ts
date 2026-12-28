@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
-import { readFile, realpath, writeFile } from 'node:fs/promises';
+import { existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
+import { readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { exportGitPatch, metadataEnvironment } from './export-patch.js';
@@ -94,11 +94,14 @@ function sanitizedInstallEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+const EXEC_MAX_BUFFER = 16 * 1024 * 1024;
+
 const TIMEOUTS = {
   worktree: 30_000,
   submodules: 600_000,
   install: 300_000,
   cleanup: 30_000,
+  gitOutput: 30_000,
 } as const;
 
 export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
@@ -110,6 +113,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
   private readonly installDeps: boolean;
   private readonly toolDistPaths: string[];
   private readonly records = new Map<string, WorktreeRecord>();
+  private readonly locks = new Map<string, Promise<void>>();
 
   constructor(config: WorktreeWorkspaceAdapterConfig = {}) {
     this.configuredProjectRoot = config.workspace?.projectRoot;
@@ -273,6 +277,37 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     }
   }
 
+  private async withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.locks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => gate);
+    this.locks.set(key, tail);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.locks.get(key) === tail) {
+        this.locks.delete(key);
+      }
+    }
+  }
+
+  private assertSafeToolDistPath(relativePath: string): void {
+    if (
+      !relativePath
+      || relativePath.includes('\0')
+      || relativePath.includes('\\')
+      || path.isAbsolute(relativePath)
+      || relativePath.split('/').includes('..')
+    ) {
+      throw new Error(`Invalid toolDistPath outside platform root: ${relativePath}`);
+    }
+  }
+
   async materialize(request: MaterializeWorkspaceRequest): Promise<WorkspaceDescriptor> {
     const workspaceId = request.workspaceId ?? `wt_${randomUUID().slice(0, 8)}`;
     this.assertWorkspaceId(workspaceId);
@@ -291,7 +326,37 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     if (this.toolDistPaths.length > 0 && !platformRoot) {
       throw new Error('Workspace materialization needs the platform root to link CLI tools. Pass platformRoot from the platform runtime.');
     }
+    for (const toolDistPath of this.toolDistPaths) {
+      this.assertSafeToolDistPath(toolDistPath);
+    }
     const repoRoot = await this.resolveOwnerRoot(projectRoot);
+    return this.withLock(`repo:${repoRoot}`, () =>
+      this.withLock(`ws:${workspaceId}`, () =>
+        this.materializeLocked({
+          workspaceId,
+          branch,
+          safeBranch,
+          runId,
+          onProgress,
+          request,
+          repoRoot,
+          platformRoot,
+        }),
+      ),
+    );
+  }
+
+  private async materializeLocked(ctx: {
+    workspaceId: string;
+    branch: string;
+    safeBranch: string;
+    runId?: string;
+    onProgress?: MaterializeWorkspaceRequest['onProgress'];
+    request: MaterializeWorkspaceRequest;
+    repoRoot: string;
+    platformRoot?: string;
+  }): Promise<WorkspaceDescriptor> {
+    const { workspaceId, branch, safeBranch, runId, onProgress, request, repoRoot, platformRoot } = ctx;
     const requestedBaseCommit = request.sourceRef
       ? await this.resolveSourceRef(request.sourceRef, repoRoot)
       : undefined;
@@ -309,6 +374,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
           this.assertRequestedBaseMatches(existing, requestedBaseCommit);
         }
         existing.refCount++;
+        existing.status = 'ready';
         onProgress?.({ stage: 'reuse', message: 'Reusing existing worktree', progress: 100 });
         return {
           workspaceId,
@@ -332,6 +398,7 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
       recovered.runId = runId;
       // Do not promote legacy worktrees to trusted ownership during recovery.
       recovered.refCount = 1;
+      recovered.status = 'ready';
       this.records.set(workspaceId, recovered);
       return {
         workspaceId,
@@ -457,11 +524,13 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
       return;
     }
 
-    record.refCount--;
+    record.refCount = Math.max(0, record.refCount - 1);
     // Keep the worktree alive for the entire run — subsequent jobs of the same run
     // reuse it and see all accumulated changes (agent edits, build artifacts, etc.).
     // Startup reports retained worktrees. Explicit destroy() ends their lifetime.
-    record.status = 'released';
+    if (record.refCount === 0) {
+      record.status = 'released';
+    }
   }
 
   async exportPatch(request: WorkspacePatchExportRequest): Promise<WorkspacePatchExport> {
@@ -509,24 +578,45 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
     return exportGitPatch(record.worktreePath, baseCommit, request.signal);
   }
 
-  async destroy(workspaceId: string): Promise<void> {
-    const record = this.records.get(workspaceId);
-    if (!record) {
+  async destroy(workspaceId: string, options?: { force?: boolean }): Promise<void> {
+    const knownRepoRoot = this.records.get(workspaceId)?.repoRoot;
+    const executeDestroy = async () => {
+      const record = this.records.get(workspaceId);
+      if (!record) {
+        return;
+      }
+      if (record.refCount > 0 && !options?.force) {
+        throw new Error(`Workspace ${workspaceId} is still in use (refCount=${record.refCount})`);
+      }
+
+      try {
+        await this.execFile('git', ['worktree', 'remove', '--force', record.worktreePath], record.repoRoot, TIMEOUTS.cleanup);
+      } catch {
+        if (existsSync(record.worktreePath)) {
+          await rm(record.worktreePath, { recursive: true, force: true });
+        }
+        try {
+          await this.execFile('git', ['worktree', 'prune'], record.repoRoot, TIMEOUTS.cleanup);
+        } catch { /* ignore */ }
+      }
+
+      this.records.delete(workspaceId);
+    };
+
+    if (knownRepoRoot) {
+      await this.withLock(`repo:${knownRepoRoot}`, () =>
+        this.withLock(`ws:${workspaceId}`, executeDestroy),
+      );
       return;
     }
+    await this.withLock(`ws:${workspaceId}`, executeDestroy);
+  }
 
-    try {
-      await this.execFile('git', ['worktree', 'remove', '--force', record.worktreePath], record.repoRoot, TIMEOUTS.cleanup);
-    } catch {
-      if (existsSync(record.worktreePath)) {
-        rmSync(record.worktreePath, { recursive: true, force: true });
-      }
-      try {
-        await this.execFile('git', ['worktree', 'prune'], record.repoRoot, TIMEOUTS.cleanup);
-      } catch { /* ignore */ }
+  async dispose(): Promise<void> {
+    while (this.locks.size > 0) {
+      await Promise.allSettled([...this.locks.values()]);
     }
-
-    this.records.delete(workspaceId);
+    this.records.clear();
   }
 
   async startupCleanup(projectRoot = this.configuredProjectRoot): Promise<WorkspaceCleanupResult[]> {
@@ -631,11 +721,22 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
    *   cli/bin/dist  — makes `pnpm kb` resolve to the platform's compiled CLI binary
    */
   private async symlinkDistFromPlatform(worktreePath: string, platformRoot: string): Promise<void> {
+    const resolvedPlatformRoot = path.resolve(platformRoot);
+    const resolvedWorktreeRoot = path.resolve(worktreePath);
+    const realPlatformRoot = await realpath(resolvedPlatformRoot);
     const toolDists = this.toolDistPaths;
     for (const relative of toolDists) {
-      const platDist = path.join(platformRoot, relative);
+      this.assertSafeToolDistPath(relative);
+      const platDist = path.resolve(resolvedPlatformRoot, relative);
+      const worktreeDist = path.resolve(resolvedWorktreeRoot, relative);
+      if (!this.isPathWithin(resolvedPlatformRoot, platDist) || !this.isPathWithin(resolvedWorktreeRoot, worktreeDist)) {
+        throw new Error(`Invalid toolDistPath outside root: ${relative}`);
+      }
       if (!existsSync(platDist)) {continue;}
-      const worktreeDist = path.join(worktreePath, relative);
+      const realPlatDist = await realpath(platDist);
+      if (!this.isPathWithin(realPlatformRoot, realPlatDist)) {
+        throw new Error(`toolDistPath symlink escapes platform root: ${relative}`);
+      }
       if (!existsSync(worktreeDist)) {
         mkdirSync(path.dirname(worktreeDist), { recursive: true });
         try {
@@ -660,15 +761,22 @@ export class WorktreeWorkspaceAdapter implements IWorkspaceProvider {
   }
 
   private async execFile(file: string, args: string[], cwd: string, timeout = 60_000, env?: NodeJS.ProcessEnv): Promise<string> {
-    const { stdout } = await execFileAsync(file, args, { cwd, encoding: 'utf8', timeout, ...(env ? { env } : {}) });
+    const { stdout } = await execFileAsync(file, args, {
+      cwd,
+      encoding: 'utf8',
+      timeout,
+      maxBuffer: EXEC_MAX_BUFFER,
+      ...(env ? { env } : {}),
+    });
     return stdout;
   }
 
-  private async gitOutput(args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<string> {
+  private async gitOutput(args: string[], cwd: string, env?: NodeJS.ProcessEnv, timeout = TIMEOUTS.gitOutput): Promise<string> {
     const { stdout } = await execFileAsync('git', args, {
       cwd,
       encoding: 'utf8',
-      timeout: TIMEOUTS.cleanup,
+      timeout,
+      maxBuffer: EXEC_MAX_BUFFER,
       env: env ?? metadataEnvironment(),
     });
     return stdout;

@@ -13,7 +13,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: '1.0.0',
   id: 'docker-environment-provider',
   name: 'Docker Environment Provider',
-  version: '0.1.0',
+  version: '2.123.0',
   description: 'Long-lived environment provider using local Docker CLI',
   author: 'KB Labs Team',
   license: 'KBPL-1.1',
@@ -58,6 +58,15 @@ export const manifest: AdapterManifest = {
       type: 'string',
       default: '/workspace',
       description: 'Container path used for workspace mount',
+    },
+    startupTimeoutMs: {
+      type: 'number',
+      default: 30000,
+      description: 'Maximum time in milliseconds to wait for container readiness',
+    },
+    extraHosts: {
+      type: 'array',
+      description: 'Additional --add-host entries passed to docker run',
     },
   },
 };

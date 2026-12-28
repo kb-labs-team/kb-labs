@@ -10,7 +10,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: "1.0.0",
   id: "s3-storage",
   name: "S3 Storage",
-  version: "1.0.0",
+  version: "2.123.0",
   description: "S3-compatible storage adapter (AWS S3, MinIO). Implements IStorage.",
   author: "KB Labs Team",
   license: "KBPL-1.1",
@@ -22,6 +22,7 @@ export const manifest: AdapterManifest = {
     custom: {
       s3Compatible: true,
       autoBucket: true,
+      bufferedWriteStreamCapBytes: 67108864,
     },
   },
   configSchema: {
@@ -31,6 +32,7 @@ export const manifest: AdapterManifest = {
     },
     bucket: {
       type: "string",
+      required: true,
       description: "Bucket name. Created automatically if it does not exist.",
     },
     region: {
@@ -40,16 +42,26 @@ export const manifest: AdapterManifest = {
     },
     accessKeyId: {
       type: "string",
+      required: true,
+      secret: true,
       description: "Access key ID (MINIO_ROOT_USER for MinIO)",
     },
     secretAccessKey: {
       type: "string",
+      required: true,
+      secret: true,
       description: "Secret access key (MINIO_ROOT_PASSWORD for MinIO)",
     },
     forcePathStyle: {
       type: "boolean",
       default: true,
       description: "Force path-style URLs — required for MinIO",
+    },
+    maxStreamBytes: {
+      type: "number",
+      default: 67108864,
+      description:
+        "Maximum bytes buffered in memory by writeStream() before rejecting (default: 64 MiB; @aws-sdk/lib-storage multipart upload is not installed).",
     },
   },
 };

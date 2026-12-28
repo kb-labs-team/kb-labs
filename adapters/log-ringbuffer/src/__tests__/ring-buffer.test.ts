@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { LogRingBufferAdapter } from "../index";
+import { LogRingBufferAdapter, manifest } from "../index";
 import type { LogRecord } from "@kb-labs/sdk/adapters";
 
 describe("LogRingBufferAdapter", () => {
@@ -488,6 +488,57 @@ describe("LogRingBufferAdapter", () => {
 
       const logs = buffer.query();
       expect(logs[0]!.fields).toEqual(complexFields);
+    });
+
+    it("falls back to safe defaults for NaN, negative, and Infinity maxSize/ttl", () => {
+      for (const badMaxSize of [Number.NaN, -5, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+        const b = new LogRingBufferAdapter({ maxSize: badMaxSize });
+        expect(b.getStats().maxSize).toBe(1000);
+      }
+
+      for (const badTtl of [Number.NaN, -100, Number.POSITIVE_INFINITY]) {
+        const b = new LogRingBufferAdapter({ ttl: badTtl });
+        const oldTime = Date.now() - 2 * 3600000;
+        b.append({
+          id: "expired",
+          timestamp: oldTime,
+          level: "info",
+          message: "old",
+          fields: {},
+          source: "test",
+        });
+        expect(b.query()).toEqual([]);
+      }
+    });
+
+    it("clears buffers and subscribers on dispose()", () => {
+      const cb = vi.fn();
+      buffer.subscribe(cb);
+      buffer.append({
+        id: "d1",
+        timestamp: Date.now(),
+        level: "info",
+        message: "msg",
+        fields: {},
+        source: "test",
+      });
+      buffer.dispose();
+      expect(buffer.getStats().size).toBe(0);
+      buffer.append({
+        id: "d2",
+        timestamp: Date.now(),
+        level: "info",
+        message: "after",
+        fields: {},
+        source: "test",
+      });
+      expect(cb).toHaveBeenCalledTimes(1);
+    });
+
+    it("aligns manifest defaults and version", () => {
+      expect(manifest.version).toBe("2.123.0");
+      expect(manifest.configSchema?.maxSize?.default).toBe(100);
+      expect(manifest.configSchema?.ttl?.default).toBe(3600000);
     });
   });
 });

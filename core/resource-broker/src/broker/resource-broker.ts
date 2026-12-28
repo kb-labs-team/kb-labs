@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
   IResourceBroker,
+  ResourceBrokerOptions,
   ResourceConfig,
   ResourceRequest,
   ResourceResponse,
@@ -13,6 +14,7 @@ import type {
   ResourceStats,
   RateLimitBackend,
   RateLimitConfig,
+  AcquireResult,
   QueueItem,
   TryAcquireOptions,
   TryAcquireResult,
@@ -85,7 +87,26 @@ export class ResourceBroker implements IResourceBroker {
    */
   private activeProcessing = new Map<string, number>();
 
-  constructor(private rateLimitBackend: RateLimitBackend) {}
+  /**
+   * In-flight queued executeItem() count (drained by shutdown without
+   * deadlocking on externally held tryAcquire() permits).
+   */
+  private activeQueuedCount = 0;
+
+  private readonly maxQueueSize: number;
+
+  private static readonly DEFAULT_MAX_QUEUE_SIZE = 1000;
+
+  constructor(
+    private rateLimitBackend: RateLimitBackend,
+    options?: ResourceBrokerOptions
+  ) {
+    const configuredMax = options?.maxQueueSize;
+    this.maxQueueSize =
+      configuredMax !== undefined && Number.isFinite(configuredMax) && configuredMax >= 0
+        ? configuredMax
+        : ResourceBroker.DEFAULT_MAX_QUEUE_SIZE;
+  }
 
   /**
    * Register a resource with its configuration.
@@ -198,6 +219,60 @@ export class ResourceBroker implements IResourceBroker {
       });
     }
 
+    // Reject impossible token requests upfront so they never stall the queue forever
+    const estimatedTokens = request.estimatedTokens;
+    if (estimatedTokens !== undefined && Number.isFinite(estimatedTokens)) {
+      const { maxTokensPerRequest, tokensPerMinute } = registered.rateLimits;
+      if (
+        maxTokensPerRequest !== undefined &&
+        Number.isFinite(maxTokensPerRequest) &&
+        maxTokensPerRequest > 0 &&
+        estimatedTokens > maxTokensPerRequest
+      ) {
+        return Promise.resolve({
+          success: false,
+          error: new Error(
+            `Estimated tokens (${estimatedTokens}) exceed maxTokensPerRequest (${maxTokensPerRequest}) for resource '${request.resource}'`
+          ),
+          retries: 0,
+          waitTime: 0,
+          processingTime: 0,
+          totalTime: 0,
+        });
+      }
+      if (
+        tokensPerMinute !== undefined &&
+        Number.isFinite(tokensPerMinute) &&
+        tokensPerMinute > 0 &&
+        estimatedTokens > tokensPerMinute
+      ) {
+        return Promise.resolve({
+          success: false,
+          error: new Error(
+            `Estimated tokens (${estimatedTokens}) exceed tokensPerMinute (${tokensPerMinute}) for resource '${request.resource}'`
+          ),
+          retries: 0,
+          waitTime: 0,
+          processingTime: 0,
+          totalTime: 0,
+        });
+      }
+    }
+
+    // Apply queue backpressure when full
+    if (this.queue.size() >= this.maxQueueSize) {
+      return Promise.resolve({
+        success: false,
+        error: new Error(
+          `ResourceBroker queue is full (maxQueueSize=${this.maxQueueSize}) for resource '${request.resource}'`
+        ),
+        retries: 0,
+        waitTime: 0,
+        processingTime: 0,
+        totalTime: 0,
+      });
+    }
+
     // Create full request
     const fullRequest: ResourceRequest = {
       ...request,
@@ -265,6 +340,18 @@ export class ResourceBroker implements IResourceBroker {
       return { ...result, release: noopRelease };
     }
 
+    if (this.shuttingDown) {
+      try {
+        await this.rateLimitBackend.release(resource);
+      } catch {
+        // Best-effort release during shutdown race
+      }
+      return {
+        allowed: false,
+        release: noopRelease,
+      };
+    }
+
     const currentActive = this.activeProcessing.get(resource) ?? 0;
     this.activeProcessing.set(resource, currentActive + 1);
 
@@ -298,19 +385,41 @@ export class ResourceBroker implements IResourceBroker {
 
         const registered = this.resources.get(item.request.resource);
         if (!registered) {
-          // Resource was unregistered - reject and move on
-          this.queue.dequeue();
-          item.reject(new Error(`Resource not registered: ${item.request.resource}`));
+          // Resource was unregistered - remove exact item, reject and move on
+          const removed = this.queue.remove(item.request.id);
+          if (removed) {
+            removed.reject(new Error(`Resource not registered: ${removed.request.resource}`));
+          }
           continue;
         }
 
         // Check rate limits
         const tokens = item.request.estimatedTokens ?? 0;
-        const acquireResult = await this.rateLimitBackend.acquire(
-          item.request.resource,
-          tokens,
-          registered.rateLimits
-        );
+        let acquireResult: AcquireResult;
+        try {
+          acquireResult = await this.rateLimitBackend.acquire(
+            item.request.resource,
+            tokens,
+            registered.rateLimits
+          );
+        } catch (error) {
+          const removed = this.queue.remove(item.request.id);
+          if (removed) {
+            const err = error instanceof Error ? error : new Error(String(error));
+            const now = Date.now();
+            registered.stats.totalErrors++;
+            registered.stats.totalWaitTime += now - removed.enqueuedAt;
+            removed.resolve({
+              success: false,
+              error: err,
+              retries: 0,
+              waitTime: now - removed.enqueuedAt,
+              processingTime: 0,
+              totalTime: now - removed.enqueuedAt,
+            });
+          }
+          continue;
+        }
 
         if (!acquireResult.allowed) {
           // Wait and try again
@@ -318,15 +427,42 @@ export class ResourceBroker implements IResourceBroker {
           continue;
         }
 
-        // Dequeue and process
-        this.queue.dequeue();
+        // Remove the exact item we acquired a permit for (a higher-priority item
+        // may have arrived during await acquire()).
+        const removed = this.queue.remove(item.request.id);
+        const currentRegistered = this.resources.get(item.request.resource);
+
+        if (!removed || this.shuttingDown || !currentRegistered) {
+          // Always balance the acquired permit when the item cannot execute
+          try {
+            await this.rateLimitBackend.release(item.request.resource);
+          } catch {
+            // Best-effort release on shutdown/unregistered/already-removed item
+          }
+          if (removed) {
+            const now = Date.now();
+            const reason = this.shuttingDown
+              ? new Error('ResourceBroker shutdown')
+              : new Error(`Resource not registered: ${removed.request.resource}`);
+            removed.resolve({
+              success: false,
+              error: reason,
+              retries: 0,
+              waitTime: now - removed.enqueuedAt,
+              processingTime: 0,
+              totalTime: now - removed.enqueuedAt,
+            });
+          }
+          continue;
+        }
 
         // Track active processing
-        const currentActive = this.activeProcessing.get(item.request.resource) ?? 0;
-        this.activeProcessing.set(item.request.resource, currentActive + 1);
+        const currentActive = this.activeProcessing.get(removed.request.resource) ?? 0;
+        this.activeProcessing.set(removed.request.resource, currentActive + 1);
+        this.activeQueuedCount += 1;
 
         // Process in background (don't block queue processing)
-        this.executeItem(item, registered).catch(() => {
+        this.executeItem(removed, currentRegistered).catch(() => {
           // Errors are handled in executeItem
         });
       }
@@ -353,6 +489,8 @@ export class ResourceBroker implements IResourceBroker {
 
     let retries = 0;
     let lastError: Error | undefined;
+    // Caller (processQueue) already acquired exactly 1 permit before calling executeItem.
+    let hasPermit = true;
 
     const retryConfig = {
       maxRetries: item.request.maxRetries ?? DEFAULT_RETRY_CONFIG.maxRetries,
@@ -362,22 +500,43 @@ export class ResourceBroker implements IResourceBroker {
       retryableErrors: DEFAULT_RETRY_CONFIG.retryableErrors,
     };
 
+    let timedOutExecution: Promise<unknown> | undefined;
+
     try {
       for (let attempt = 0; attempt <= retryConfig.maxRetries; attempt++) {
+        let timedOut = false;
+        let timeoutId: ReturnType<typeof setTimeout> | undefined;
         try {
-          // Create timeout promise
+          // Create timeout promise with cancellable timer
           const timeoutMs = item.request.timeout ?? 60000;
           const timeoutPromise = new Promise<never>((_, reject) => {
-            setTimeout(() => reject(new Error(`Request timeout after ${timeoutMs}ms`)), timeoutMs);
+            timeoutId = setTimeout(() => {
+              timedOut = true;
+              reject(new Error(`Request timeout after ${timeoutMs}ms`));
+            }, timeoutMs);
           });
 
-          // Execute operation
+          // Execute operation (attach noop catch so a late rejection after timeout is not unhandled)
           const executionPromise = registered.config.executor(
             item.request.operation,
             item.request.args
           );
+          executionPromise.catch(() => {});
 
-          const result = await Promise.race([executionPromise, timeoutPromise]);
+          let result: unknown;
+          try {
+            result = await Promise.race([executionPromise, timeoutPromise]);
+          } catch (raceError) {
+            if (timedOut) {
+              timedOutExecution = executionPromise;
+            }
+            throw raceError;
+          } finally {
+            if (timeoutId !== undefined) {
+              clearTimeout(timeoutId);
+              timeoutId = undefined;
+            }
+          }
 
           // Success
           const endTime = Date.now();
@@ -398,28 +557,80 @@ export class ResourceBroker implements IResourceBroker {
 
           return;
         } catch (error) {
+          if (timeoutId !== undefined) {
+            clearTimeout(timeoutId);
+          }
+
           lastError = error instanceof Error ? error : new Error(String(error));
           retries = attempt;
 
+          // Do not auto-retry executions that timed out via Promise.race with unknown side effects.
+          if (timedOut) {
+            break;
+          }
+
           const decision = shouldRetry(error, attempt, retryConfig);
 
-          if (!decision.shouldRetry) {
+          if (!decision.shouldRetry || this.shuttingDown) {
             break;
+          }
+
+          // Release the current permit before backing off so slots are neither held idle nor leaked on retry.
+          if (hasPermit) {
+            try {
+              await this.rateLimitBackend.release(item.request.resource);
+            } catch {
+              // Best-effort release before retry backoff
+            }
+            hasPermit = false;
           }
 
           // Wait before retry
           await sleep(decision.delayMs);
 
-          // Re-acquire rate limit capacity for retry
+          // Re-acquire rate limit capacity for retry (never execute unpermitted).
           const tokens = item.request.estimatedTokens ?? 0;
-          const acquireResult = await this.rateLimitBackend.acquire(
-            item.request.resource,
-            tokens,
-            registered.rateLimits
-          );
+          const reacquireDeadline = Date.now() + (item.request.timeout ?? 60000);
+          let reacquired = false;
 
-          if (!acquireResult.allowed && acquireResult.waitTimeMs) {
-            await sleep(acquireResult.waitTimeMs);
+          while (!this.shuttingDown) {
+            const currentRegistered = this.resources.get(item.request.resource);
+            if (!currentRegistered) {
+              lastError = new Error(`Resource not registered: ${item.request.resource}`);
+              break;
+            }
+
+            let acquireResult: AcquireResult;
+            try {
+              acquireResult = await this.rateLimitBackend.acquire(
+                item.request.resource,
+                tokens,
+                currentRegistered.rateLimits
+              );
+            } catch (acquireError) {
+              lastError = acquireError instanceof Error ? acquireError : new Error(String(acquireError));
+              break;
+            }
+
+            if (acquireResult.allowed) {
+              hasPermit = true;
+              reacquired = true;
+              break;
+            }
+
+            const retryWaitMs = acquireResult.waitTimeMs ?? 100;
+            if (Date.now() + retryWaitMs > reacquireDeadline) {
+              lastError = new Error(
+                `Rate limit capacity unavailable for retry on resource '${item.request.resource}'`
+              );
+              break;
+            }
+
+            await sleep(retryWaitMs);
+          }
+
+          if (!reacquired) {
+            break;
           }
         }
       }
@@ -441,12 +652,39 @@ export class ResourceBroker implements IResourceBroker {
         totalTime: endTime - item.enqueuedAt,
       });
     } finally {
-      // Release rate limit slot
-      await this.rateLimitBackend.release(item.request.resource);
+      let ownershipReleased = false;
+      const releaseOwnership = async (): Promise<void> => {
+        if (ownershipReleased) {
+          return;
+        }
+        ownershipReleased = true;
 
-      // Update active processing count
-      const currentActive = this.activeProcessing.get(item.request.resource) ?? 1;
-      this.activeProcessing.set(item.request.resource, Math.max(0, currentActive - 1));
+        // Release rate limit slot only if still held (strict 1:1 with acquire())
+        if (hasPermit) {
+          hasPermit = false;
+          try {
+            await this.rateLimitBackend.release(item.request.resource);
+          } catch {
+            // Best-effort release
+          }
+        }
+
+        // Update active processing count without resurrecting an unregistered resource entry
+        this.activeQueuedCount = Math.max(0, this.activeQueuedCount - 1);
+        const currentActive = this.activeProcessing.get(item.request.resource);
+        if (currentActive !== undefined) {
+          this.activeProcessing.set(item.request.resource, Math.max(0, currentActive - 1));
+        }
+      };
+
+      if (timedOutExecution) {
+        // Hold the concurrency permit & active slot until the still-running executor actually settles.
+        void timedOutExecution.finally(() => {
+          void releaseOwnership();
+        });
+      } else {
+        await releaseOwnership();
+      }
     }
   }
 
@@ -521,24 +759,29 @@ export class ResourceBroker implements IResourceBroker {
   async shutdown(timeoutMs = 30000): Promise<void> {
     this.shuttingDown = true;
 
-    const startTime = Date.now();
-
-    // Wait for queue to drain or timeout
-    while (!this.queue.isEmpty() && Date.now() - startTime < timeoutMs) {
-      await sleep(100);
-    }
-
-    // Reject remaining items
+    // Immediately fail all queued items that have not started executing
+    const now = Date.now();
     const remaining = this.queue.clear();
     for (const item of remaining) {
       item.resolve({
         success: false,
         error: new Error('ResourceBroker shutdown'),
         retries: 0,
-        waitTime: Date.now() - item.enqueuedAt,
+        waitTime: now - item.enqueuedAt,
         processingTime: 0,
-        totalTime: Date.now() - item.enqueuedAt,
+        totalTime: now - item.enqueuedAt,
       });
+    }
+
+    // Bounded-wait for in-flight queued executeItem() calls to drain
+    // (externally held tryAcquire() permits may be released after shutdown).
+    const startTime = Date.now();
+    while (this.activeQueuedCount > 0 && Date.now() - startTime < timeoutMs) {
+      const remainingMs = timeoutMs - (Date.now() - startTime);
+      if (remainingMs <= 0) {
+        break;
+      }
+      await sleep(Math.min(25, remainingMs));
     }
   }
 

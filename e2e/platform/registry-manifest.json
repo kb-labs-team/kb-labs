@@ -84,9 +84,6 @@
       "name": "@kb-labs/core-state-daemon"
     },
     {
-      "name": "@kb-labs/adapters-kblabs-gateway"
-    },
-    {
       "name": "@kb-labs/core-workspace"
     },
     {
@@ -156,9 +153,6 @@
       "name": "@kb-labs/adapters-eventbus-cache"
     },
     {
-      "name": "@kb-labs/data-store"
-    },
-    {
       "name": "@kb-labs/adapters-pino"
     },
     {
@@ -169,9 +163,6 @@
     },
     {
       "name": "@kb-labs/adapters-analytics-sqlite"
-    },
-    {
-      "name": "@kb-labs/adapters-analytics-file"
     },
     {
       "name": "@kb-labs/e2e-llm-deterministic"

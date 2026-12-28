@@ -65,9 +65,9 @@ export class MockPlatformSource implements PlatformDataSource {
       adapters: {
         llm: ['@kb-labs/adapters-openai', '@kb-labs/adapters-vibeproxy'],
         embeddings: '@kb-labs/adapters-openai/embeddings',
-        storage: '@kb-labs/data-store',
+        storage: '@kb-labs/adapters-fs',
         logger: '@kb-labs/adapters-pino',
-        analytics: '@kb-labs/adapters-analytics-file',
+        analytics: '@kb-labs/adapters-analytics-sqlite',
         vectorStore: '@kb-labs/adapters-qdrant',
         cache: '@kb-labs/adapters-redis',
       },

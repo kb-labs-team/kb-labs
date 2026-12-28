@@ -226,7 +226,6 @@
             "adapters/redis/**",
             "adapters/qdrant/**",
             "adapters/s3/**",
-            "adapters/analytics-duckdb/**",
             "core/config/src/platform-adapter-config.ts"
           ],
           "caseRefs": ["S-183", "S-346", "S-419", "S-426", "S-427"]

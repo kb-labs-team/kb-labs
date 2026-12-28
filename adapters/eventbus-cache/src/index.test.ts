@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { CacheEventBusAdapter, createAdapter } from './index.js';
+import { CacheEventBusAdapter, createAdapter, manifest } from './index.js';
 import type { ICache } from '@kb-labs/sdk/adapters';
 
 /**
@@ -249,7 +249,153 @@ describe('CacheEventBusAdapter', () => {
       );
 
       expect(adapter).toBeInstanceOf(CacheEventBusAdapter);
-      adapter.disconnect();
+      adapter.dispose();
+    });
+  });
+
+  describe('hardening', () => {
+    it('syncs manifest version to 2.123.0', () => {
+      expect(manifest.version).toBe('2.123.0');
+    });
+
+    it('rejects invalid pollIntervalMs and eventTtlMs', () => {
+      expect(() => new CacheEventBusAdapter(cache, { pollIntervalMs: 0 })).toThrow(RangeError);
+      expect(() => new CacheEventBusAdapter(cache, { pollIntervalMs: -10 })).toThrow(RangeError);
+      expect(() => new CacheEventBusAdapter(cache, { pollIntervalMs: Number.NaN })).toThrow(RangeError);
+      expect(() => new CacheEventBusAdapter(cache, { eventTtlMs: -1 })).toThrow(RangeError);
+      expect(() => new CacheEventBusAdapter(cache, { eventTtlMs: Number.POSITIVE_INFINITY })).toThrow(RangeError);
+    });
+
+    it('prevents overlapping poll() runs while a handler is still in flight', async () => {
+      let concurrent = 0;
+      let maxConcurrent = 0;
+      let releaseHandler: () => void = () => {};
+      const gate = new Promise<void>((resolve) => { releaseHandler = resolve; });
+
+      eventBus.subscribe(TEST_TOPIC, async () => {
+        concurrent += 1;
+        maxConcurrent = Math.max(maxConcurrent, concurrent);
+        await gate;
+        concurrent -= 1;
+      });
+
+      await vi.advanceTimersByTimeAsync(10);
+      await eventBus.publish(TEST_TOPIC, { slow: true });
+
+      // Trigger multiple poll intervals while the first handler is still blocked.
+      await vi.advanceTimersByTimeAsync(500);
+      expect(maxConcurrent).toBe(1);
+
+      releaseHandler();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(concurrent).toBe(0);
+    });
+
+    it('does not invoke handler or cleanup after unsubscribe during zrangebyscore', async () => {
+      let releaseRange: (value: string[]) => void = () => {};
+      const delayedCache: ICache = {
+        get: (k) => cache.get(k),
+        set: (k, v, t) => cache.set(k, v, t),
+        delete: (k) => cache.delete(k),
+        clear: (p) => cache.clear(p),
+        setIfNotExists: (k, v, t) => cache.setIfNotExists(k, v, t),
+        zadd: (k, s, m) => cache.zadd(k, s, m),
+        zrem: vi.fn((k, m) => cache.zrem(k, m)),
+        zrangebyscore: vi.fn(() => new Promise<string[]>((resolve) => { releaseRange = resolve; })),
+      };
+      const bus = new CacheEventBusAdapter(delayedCache, { pollIntervalMs: 50 });
+      const handler = vi.fn(async () => {});
+      const unsubscribe = bus.subscribe(TEST_TOPIC, handler);
+
+      await vi.advanceTimersByTimeAsync(60);
+      unsubscribe();
+      releaseRange([JSON.stringify({ id: 'e1', topic: TEST_TOPIC, data: { x: 1 }, timestamp: Date.now() })]);
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(handler).not.toHaveBeenCalled();
+      expect(delayedCache.zrem).not.toHaveBeenCalled();
+      bus.dispose();
+    });
+
+    it('cleans up old events in bounded batches', async () => {
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const oldTimestamp = Date.now() - 120_000;
+      for (let i = 0; i < 120; i += 1) {
+        await cache.zadd(
+          `test:eventbus:${TEST_TOPIC}`,
+          oldTimestamp + i,
+          JSON.stringify({ id: `old-${i}`, topic: TEST_TOPIC, data: i, timestamp: oldTimestamp + i }),
+        );
+      }
+
+      const trackedCache: ICache = {
+        get: (k) => cache.get(k),
+        set: (k, v, t) => cache.set(k, v, t),
+        delete: (k) => cache.delete(k),
+        clear: (p) => cache.clear(p),
+        setIfNotExists: (k, v, t) => cache.setIfNotExists(k, v, t),
+        zadd: (k, s, m) => cache.zadd(k, s, m),
+        zrangebyscore: (k, min, max) => cache.zrangebyscore(k, min, max),
+        zrem: async (k, m) => {
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await Promise.resolve();
+          await cache.zrem(k, m);
+          inFlight -= 1;
+        },
+      };
+
+      const bus = new CacheEventBusAdapter(trackedCache, {
+        pollIntervalMs: 100,
+        eventTtlMs: 60_000,
+        keyPrefix: 'test:eventbus:',
+      });
+      bus.subscribe(TEST_TOPIC, async () => {});
+      await vi.advanceTimersByTimeAsync(150);
+
+      expect(maxInFlight).toBeLessThanOrEqual(50);
+      expect(await cache.zrangebyscore(`test:eventbus:${TEST_TOPIC}`, 0, Date.now())).toHaveLength(0);
+      bus.dispose();
+    });
+
+    it('does not re-deliver event C when A succeeds, B fails, and C succeeds across timestamps', async () => {
+      const base = Date.now();
+      await cache.zadd(
+        `test:eventbus:${TEST_TOPIC}`,
+        base + 1,
+        JSON.stringify({ id: 'ev-a', topic: TEST_TOPIC, data: { id: 'A' }, timestamp: base + 1 }),
+      );
+      await cache.zadd(
+        `test:eventbus:${TEST_TOPIC}`,
+        base + 2,
+        JSON.stringify({ id: 'ev-b', topic: TEST_TOPIC, data: { id: 'B' }, timestamp: base + 2 }),
+      );
+      await cache.zadd(
+        `test:eventbus:${TEST_TOPIC}`,
+        base + 3,
+        JSON.stringify({ id: 'ev-c', topic: TEST_TOPIC, data: { id: 'C' }, timestamp: base + 3 }),
+      );
+
+      const deliveries: string[] = [];
+      let bFailedOnce = false;
+
+      eventBus.subscribe<{ id: string }>(TEST_TOPIC, async (payload) => {
+        deliveries.push(payload.id);
+        if (payload.id === 'B' && !bFailedOnce) {
+          bFailedOnce = true;
+          throw new Error('transient failure on B');
+        }
+      });
+
+      // Poll 1: A ok (cursor advances to base+1), B fails (holds cursor), C ok (must stay in seenIds).
+      await vi.advanceTimersByTimeAsync(120);
+      // Poll 2: B retried and succeeds; C must NOT be re-delivered.
+      await vi.advanceTimersByTimeAsync(120);
+
+      expect(deliveries.filter((id) => id === 'A')).toHaveLength(1);
+      expect(deliveries.filter((id) => id === 'B')).toHaveLength(2);
+      expect(deliveries.filter((id) => id === 'C')).toHaveLength(1);
     });
   });
 });

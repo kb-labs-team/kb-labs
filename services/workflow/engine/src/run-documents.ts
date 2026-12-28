@@ -1,6 +1,6 @@
 import type { BaseDocument, IDocumentDatabase } from '@kb-labs/core-platform'
 import type { JobRun, WorkflowRun } from '@kb-labs/workflow-contracts'
-import { isTerminal } from '@kb-labs/workflow-constants'
+import { isActive, isTerminal } from '@kb-labs/workflow-constants'
 
 const COLLECTION = 'workflow_run_records_v1'
 const OWNER_COLLECTION = 'workflow_runtime_leases_v1'
@@ -27,6 +27,7 @@ interface RunDocument extends BaseDocument {
   admissionDedupKey?: string
   nextRetryAt: number | null
   hasStartedRetry: boolean
+  hasActiveWork?: boolean
   payload: string
 }
 
@@ -40,6 +41,7 @@ export class WorkflowRunConflictError extends Error {
 export class WorkflowRunDocuments {
   private collectionReady: Promise<void> | undefined
   private leasesReady: Promise<void> | undefined
+  private activeBackfilled = false
   private readonly initializedOwners = new Set<string>()
 
   constructor(private readonly database: IDocumentDatabase, private readonly projectId: string) {}
@@ -51,6 +53,7 @@ export class WorkflowRunDocuments {
       { path: 'admissionDedupKey', unique: true },
       { path: ['projectId', 'registrationId', 'nextRetryAt'] },
       { path: ['projectId', 'hasStartedRetry'] },
+      { path: ['projectId', 'hasActiveWork'] },
     ] }).catch((error: unknown) => {
       this.collectionReady = undefined
       throw error
@@ -89,6 +92,36 @@ export class WorkflowRunDocuments {
   async startedRetries(): Promise<RunDocument[]> {
     await this.ready()
     return this.database.find<RunDocument>(COLLECTION, { projectId: this.projectId, hasStartedRetry: true })
+  }
+
+  private async backfillActiveWork(): Promise<void> {
+    if (this.activeBackfilled) { return }
+    const legacy = await this.database.find<RunDocument>(COLLECTION, {
+      projectId: this.projectId,
+      hasActiveWork: { $exists: false },
+    })
+    for (const doc of legacy) {
+      let active = false
+      try {
+        const parsed = JSON.parse(doc.payload) as Partial<WorkflowRun> | null
+        if (parsed && typeof parsed === 'object' && Array.isArray(parsed.jobs)) {
+          active = (typeof parsed.status === 'string' && isActive(parsed.status, 'run'))
+            || parsed.jobs.some((job) => job && typeof job.status === 'string' && isActive(job.status, 'job'))
+        }
+      } catch {
+        active = false
+      }
+      await this.database.updateById<RunDocument>(COLLECTION, doc.id, {
+        $set: { hasActiveWork: active },
+      })
+    }
+    this.activeBackfilled = true
+  }
+
+  async listActive(): Promise<RunDocument[]> {
+    await this.ready()
+    await this.backfillActiveWork()
+    return this.database.find<RunDocument>(COLLECTION, { projectId: this.projectId, hasActiveWork: true })
   }
 
   private readyLeases(): Promise<void> {
@@ -145,7 +178,7 @@ export class WorkflowRunDocuments {
     await this.database.deleteById(COLLECTION, document.id)
   }
 
-  private fields(run: WorkflowRun): Pick<RunDocument, 'registrationId' | 'admissionKey' | 'admissionDedupKey' | 'nextRetryAt' | 'hasStartedRetry' | 'payload'> {
+  private fields(run: WorkflowRun): Pick<RunDocument, 'registrationId' | 'admissionKey' | 'admissionDedupKey' | 'nextRetryAt' | 'hasStartedRetry' | 'hasActiveWork' | 'payload'> {
     const due = !isTerminal(run.status, 'run') && !run.activityControlState
       ? run.jobs.flatMap((job) => hasPendingWorkflowRetry(job) ? [job.retryIntent.dueAt] : [])
       : []
@@ -159,6 +192,7 @@ export class WorkflowRunDocuments {
       nextRetryAt: due.length ? Math.min(...due) : null,
       hasStartedRetry: run.jobs.some((job) => job.recoveryPending || job.terminationPending || (!isTerminal(run.status, 'run') &&
         (job.retryIntent?.state === 'started' || (job.status === 'running' && !!job.executionOwnerId)))),
+      hasActiveWork: isActive(run.status, 'run') || run.jobs.some((job) => isActive(job.status, 'job')),
       payload: JSON.stringify(run),
     }
   }

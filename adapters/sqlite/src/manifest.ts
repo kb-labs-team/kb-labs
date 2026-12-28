@@ -13,10 +13,10 @@ export const manifest: AdapterManifest = {
   schema: 'kb.adapter/1',
   manifestVersion: '1.0.0',
   id: 'sqlite-stores',
-  name: 'SQLite Document + KV',
-  version: '2.0.0',
+  name: 'SQLite Document + KV + Vector',
+  version: '2.123.0',
   description:
-    'Embedded sqlite-backed storage pair: IDocumentDatabase and IKVStore, sharing a single file and connection.',
+    'Embedded sqlite-backed storage trio: IDocumentDatabase, IKVStore, and IVectorStore, sharing a single file and connection.',
   author: 'KB Labs Team',
   license: 'KBPL-1.1',
   type: 'core',
@@ -45,6 +45,7 @@ export const manifest: AdapterManifest = {
     vectorFilename: {
       type: 'string',
       description: 'Vector database path (use :memory: for an in-memory store)',
+      pathBase: 'platformData',
       defaultPath: { root: 'projectState', segments: ['vector-store', 'vectors.sqlite'] },
       specialValues: [':memory:'],
     },

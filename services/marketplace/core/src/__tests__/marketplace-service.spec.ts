@@ -1978,6 +1978,446 @@ describe('MarketplaceService', () => {
       const missing = await service.getEntry({ scope: "platform" }, '@kb-labs/ghost');
       expect(missing).toBeNull();
     });
+
+    // case: S-220.13
+    it('lists plugins and adapters without throwing KB_ADAPTER_MANIFEST_LOAD when a lock adapter is unbuilt, allows uninstalling an unassigned broken adapter, and skips unbuilt adapters during workspace sync', async () => {
+      await createPluginDir(tmpDir, 'listed-plugin', '@kb-labs/listed-plugin');
+      await createAdapterDir(tmpDir, 'built-adapter', '@kb-labs/built-adapter');
+
+      const unbuiltDir = path.join(tmpDir, 'packages', 'unbuilt-adapter');
+      await fs.mkdir(unbuiltDir, { recursive: true });
+      await fs.writeFile(path.join(unbuiltDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/unbuilt-adapter',
+        version: '1.0.0',
+        description: 'Unbuilt adapter',
+        kb: { adapter: { manifest: './dist/manifest.js' } },
+      }));
+
+      await fs.mkdir(path.join(tmpDir, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          '@kb-labs/listed-plugin': {
+            link: './packages/listed-plugin',
+            enabled: true,
+            source: 'local',
+          },
+        },
+        adapters: {
+          '@kb-labs/built-adapter': {
+            source: 'platform',
+            version: '1.0.0',
+            integrity: 'sha256-built',
+            resolvedPath: './packages/built-adapter',
+            enabled: true,
+          },
+          '@kb-labs/unbuilt-adapter': {
+            source: 'platform',
+            version: '1.0.0',
+            integrity: 'sha256-unbuilt',
+            resolvedPath: './packages/unbuilt-adapter',
+            enabled: true,
+          },
+        },
+      }));
+
+      const service = makeMarketplaceService({ platformRoot: tmpDir, source: createMockSource(new Map()) });
+
+      const plugins = await service.list({ scope: 'platform' }, { kind: 'plugin' });
+      expect(plugins.map(entry => entry.id)).toEqual(['@kb-labs/listed-plugin']);
+
+      const adapters = await service.list({ scope: 'platform' }, { kind: 'adapter' });
+      expect(adapters.map(entry => entry.id).sort()).toEqual(['@kb-labs/built-adapter', '@kb-labs/unbuilt-adapter']);
+      expect(adapters.find(entry => entry.id === '@kb-labs/unbuilt-adapter')).toMatchObject({
+        primaryKind: 'adapter',
+        description: 'Unbuilt adapter',
+      });
+
+      const all = await service.list({ scope: 'platform' });
+      expect(all.map(entry => entry.id).sort()).toEqual([
+        '@kb-labs/built-adapter',
+        '@kb-labs/listed-plugin',
+        '@kb-labs/unbuilt-adapter',
+      ]);
+
+      // Selected adapter slot protection must still block uninstalling an unbuilt adapter.
+      const protectedService = makeMarketplaceService({
+        platformRoot: tmpDir,
+        source: createMockSource(new Map()),
+        resolveSelectedAdapterSlot: async (packageId) => packageId === '@kb-labs/unbuilt-adapter' ? 'cache' : null,
+      });
+      await expect(protectedService.uninstall({ scope: 'platform' }, ['@kb-labs/unbuilt-adapter']))
+        .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_ADAPTER_SELECTED' } });
+
+      // Unassigned broken/unbuilt adapter can be uninstalled cleanly.
+      await service.uninstall({ scope: 'platform' }, ['@kb-labs/unbuilt-adapter']);
+      const lockAfterUninstall = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+      expect(lockAfterUninstall?.adapters?.['@kb-labs/unbuilt-adapter']).toBeUndefined();
+      expect(lockAfterUninstall?.adapters?.['@kb-labs/built-adapter']).toBeDefined();
+
+      // Workspace sync skips unbuilt adapters without aborting sibling valid packages.
+      const unbuiltScanDir = path.join(tmpDir, 'packages', 'unbuilt-scan-adapter');
+      await fs.mkdir(unbuiltScanDir, { recursive: true });
+      await fs.writeFile(path.join(unbuiltScanDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/unbuilt-scan-adapter',
+        version: '1.0.0',
+        kb: { adapter: { manifest: './dist/manifest.js' } },
+      }));
+      await createPluginDir(tmpDir, 'sibling-plugin', '@kb-labs/sibling-plugin');
+
+      const syncResult = await service.sync({ scope: 'platform' }, { include: ['packages/*'] });
+      expect(syncResult.added.map(item => item.id)).toContain('@kb-labs/sibling-plugin');
+      expect(syncResult.skipped).toContainEqual({
+        id: '@kb-labs/unbuilt-scan-adapter',
+        reason: 'adapter manifest could not be loaded',
+      });
+    });
+
+    // case: S-220.13
+    it('blocks uninstalling an adapter selected via entry.package and tolerates unreadable adapter manifests', async () => {
+      const registryAdapterDir = path.join(tmpDir, 'node_modules', '@kb-labs', 'adapters-redis');
+      await fs.mkdir(registryAdapterDir, { recursive: true });
+      await fs.writeFile(path.join(registryAdapterDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-redis',
+        version: '1.0.0',
+        kb: { adapter: { manifest: './dist/manifest.js' } },
+      }));
+
+      const unreadableAdapterDir = path.join(tmpDir, 'packages', 'unreadable-adapter');
+      await fs.mkdir(path.join(unreadableAdapterDir, 'dist'), { recursive: true });
+      await fs.writeFile(path.join(unreadableAdapterDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/unreadable-adapter',
+        version: '1.0.0',
+        kb: { adapter: { manifest: './dist/manifest.js' } },
+      }));
+      const unreadableManifestPath = path.join(unreadableAdapterDir, 'dist', 'manifest.js');
+      await fs.writeFile(unreadableManifestPath, 'export const manifest = { id: "unreadable-adapter", implements: "cache" };\n');
+      await fs.chmod(unreadableManifestPath, 0o000);
+
+      try {
+        const lockRoot = path.join(tmpDir, '.kb');
+        await fs.mkdir(lockRoot, { recursive: true });
+        await fs.writeFile(path.join(lockRoot, 'marketplace.lock'), JSON.stringify({
+          schema: 'kb.marketplace/3',
+          plugins: {},
+          adapters: {
+            'redis-cache': {
+              source: 'marketplace',
+              marketplaceSource: 'npm',
+              signatureStatus: 'unsigned',
+              package: '@kb-labs/adapters-redis',
+              resolvedPath: './node_modules/@kb-labs/adapters-redis',
+              version: '1.0.0',
+              integrity: 'sha256-YWJj',
+              artifactSha256: 'a'.repeat(64),
+              primaryKind: 'adapter',
+              provides: ['adapter'],
+              enabled: true,
+            },
+            '@kb-labs/unreadable-adapter': {
+              source: 'local',
+              link: './packages/unreadable-adapter',
+              version: '1.0.0',
+              enabled: true,
+            },
+          },
+        }));
+
+        const protectedService = makeMarketplaceService({
+          platformRoot: tmpDir,
+          allowLocalPaths: true,
+          source: createMockSource(new Map()),
+          resolveSelectedAdapterSlot: async (id) => id === '@kb-labs/adapters-redis' ? 'cache' : null,
+        });
+
+        // Slot bound to artifact package name is reported on list and blocks uninstall by canonical ID.
+        const listedAdapters = await protectedService.list({ scope: 'platform' }, { kind: 'adapter' });
+        const redisEntry = listedAdapters.find((item) => item.id === 'redis-cache');
+        expect(redisEntry?.adapterMeta?.activeSlots).toEqual(['cache']);
+        await expect(protectedService.uninstall({ scope: 'platform' }, ['redis-cache']))
+          .rejects.toMatchObject({
+            envelope: {
+              code: 'KB_MARKETPLACE_ADAPTER_SELECTED',
+              details: { package: 'redis-cache', slot: 'cache' },
+            },
+          });
+        const lockAfterRefusal = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+        expect(lockAfterRefusal?.adapters?.['redis-cache']).toBeDefined();
+
+        // Install/link still fail closed on unreadable adapter manifests.
+        await expect(protectedService.link({ scope: 'platform' }, unreadableAdapterDir))
+          .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+
+        // Read-only listing, workspace sync, and unselected uninstall tolerate unreadable adapter manifests.
+        const listedAll = await protectedService.list({ scope: 'platform' });
+        expect(listedAll.map((item) => item.id).sort()).toEqual([
+          '@kb-labs/unreadable-adapter',
+          'redis-cache',
+        ]);
+
+        // Even when the entire package directory is unreadable (EACCES on package.json), listing and uninstall succeed.
+        await fs.chmod(unreadableAdapterDir, 0o000);
+        try {
+          const listedInaccessible = await protectedService.list({ scope: 'platform' });
+          expect(listedInaccessible.map((item) => item.id).sort()).toEqual([
+            '@kb-labs/unreadable-adapter',
+            'redis-cache',
+          ]);
+        } finally {
+          await fs.chmod(unreadableAdapterDir, 0o755);
+        }
+
+        const syncScanDir = path.join(tmpDir, 'scan-packages', 'unreadable-scan-adapter');
+        await fs.mkdir(path.join(syncScanDir, 'dist'), { recursive: true });
+        await fs.writeFile(path.join(syncScanDir, 'package.json'), JSON.stringify({
+          name: '@kb-labs/unreadable-scan-adapter',
+          version: '1.0.0',
+          kb: { adapter: { manifest: './dist/manifest.js' } },
+        }));
+        const unreadableScanManifestPath = path.join(syncScanDir, 'dist', 'manifest.js');
+        await fs.writeFile(unreadableScanManifestPath, 'export const manifest = { id: "unreadable-scan-adapter" };\n');
+        await fs.chmod(unreadableScanManifestPath, 0o000);
+        try {
+          const syncResult = await protectedService.sync({ scope: 'platform' }, { include: ['scan-packages/*'] });
+          expect(syncResult.skipped).toContainEqual({
+            id: '@kb-labs/unreadable-scan-adapter',
+            reason: 'adapter manifest could not be loaded',
+          });
+        } finally {
+          await fs.chmod(unreadableScanManifestPath, 0o644);
+        }
+
+        await protectedService.uninstall({ scope: 'platform' }, ['@kb-labs/unreadable-adapter']);
+        const lockAfterUninstall = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+        expect(lockAfterUninstall?.adapters?.['@kb-labs/unreadable-adapter']).toBeUndefined();
+      } finally {
+        await fs.chmod(unreadableManifestPath, 0o644);
+      }
+    });
+
+    // case: S-220.13
+    it('persists local adapter package identity across link/sync for EACCES slot protection and fails closed for legacy entries without package', async () => {
+      const localAdapterDir = path.join(tmpDir, 'packages', 'analytics-sqlite');
+      await fs.mkdir(path.join(localAdapterDir, 'dist'), { recursive: true });
+      await fs.writeFile(path.join(localAdapterDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-analytics-sqlite',
+        version: '2.0.0',
+        kb: { adapter: { manifest: './dist/manifest.json' } },
+      }));
+      await fs.writeFile(path.join(localAdapterDir, 'dist', 'manifest.json'), JSON.stringify({
+        schema: 'kb.adapter/1',
+        id: 'analytics-sqlite',
+        implements: 'analytics',
+      }));
+
+      const service = makeMarketplaceService({
+        platformRoot: tmpDir,
+        allowLocalPaths: true,
+        source: createMockSource(new Map()),
+        resolveSelectedAdapterSlot: async (id) => id === '@kb-labs/adapters-analytics-sqlite' ? 'analytics' : null,
+      });
+
+      const linked = await service.link({ scope: 'platform' }, localAdapterDir);
+      expect(linked.id).toBe('analytics-sqlite');
+      const lockAfterLink = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+      expect(lockAfterLink?.adapters?.['analytics-sqlite']).toMatchObject({
+        source: 'local',
+        package: '@kb-labs/adapters-analytics-sqlite',
+      });
+
+      // Even after the adapter directory becomes unreadable, activeSlots and uninstall slot guard persist.
+      await fs.chmod(localAdapterDir, 0o000);
+      try {
+        const listed = await service.list({ scope: 'platform' }, { kind: 'adapter' });
+        expect(listed.find((item) => item.id === 'analytics-sqlite')?.adapterMeta?.activeSlots).toEqual(['analytics']);
+        await expect(service.uninstall({ scope: 'platform' }, ['analytics-sqlite']))
+          .rejects.toMatchObject({
+            envelope: {
+              code: 'KB_MARKETPLACE_ADAPTER_SELECTED',
+              details: { package: 'analytics-sqlite', slot: 'analytics' },
+            },
+          });
+      } finally {
+        await fs.chmod(localAdapterDir, 0o755);
+      }
+
+      // Legacy local adapter entry WITHOUT persisted `package` fails closed whenever package identity cannot be resolved.
+      const legacyDir = path.join(tmpDir, 'packages', 'legacy-adapter');
+      await fs.mkdir(legacyDir, { recursive: true });
+      await fs.writeFile(path.join(legacyDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-legacy',
+        version: '1.0.0',
+      }));
+      const writeLegacyLock = async (persistedPackage?: string) => {
+        await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
+          schema: 'kb.marketplace/3',
+          plugins: {},
+          adapters: {
+            'legacy-adapter': {
+              source: 'local',
+              link: './packages/legacy-adapter',
+              ...(persistedPackage ? { package: persistedPackage } : {}),
+              enabled: true,
+            },
+          },
+        }));
+      };
+      const protectedLegacyService = makeMarketplaceService({
+        platformRoot: tmpDir,
+        allowLocalPaths: true,
+        source: createMockSource(new Map()),
+        resolveSelectedAdapterSlot: async (id) => id === '@kb-labs/adapters-legacy' ? 'cache' : null,
+      });
+
+      // Valid package.json -> blocked by selected slot protection.
+      await writeLegacyLock();
+      await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_ADAPTER_SELECTED', details: { package: 'legacy-adapter', slot: 'cache' } } });
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // EACCES -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
+      await fs.chmod(legacyDir, 0o000);
+      try {
+        await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+          .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+      } finally {
+        await fs.chmod(legacyDir, 0o755);
+      }
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // Malformed JSON -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
+      await fs.writeFile(path.join(legacyDir, 'package.json'), '{not-valid-json');
+      await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // Missing name -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
+      await fs.writeFile(path.join(legacyDir, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+      await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // Invalid npm package name -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
+      await fs.writeFile(path.join(legacyDir, 'package.json'), JSON.stringify({ name: 'not a package', version: '1.0.0' }));
+      await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // Non-ENOENT read error (EISDIR) -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
+      await fs.rm(path.join(legacyDir, 'package.json'));
+      await fs.mkdir(path.join(legacyDir, 'package.json'));
+      try {
+        await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+          .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+      } finally {
+        await fs.rm(path.join(legacyDir, 'package.json'), { recursive: true, force: true });
+      }
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // Missing package.json (ENOENT) -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
+      await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // WITH persisted `package`: malformed JSON still enforces slot protection, and unselected uninstall succeeds.
+      await fs.writeFile(path.join(legacyDir, 'package.json'), '{not-valid-json');
+      await writeLegacyLock('@kb-labs/adapters-legacy');
+      await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_ADAPTER_SELECTED', details: { package: 'legacy-adapter', slot: 'cache' } } });
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      const unselectedService = makeMarketplaceService({
+        platformRoot: tmpDir,
+        allowLocalPaths: true,
+        source: createMockSource(new Map()),
+        resolveSelectedAdapterSlot: async () => null,
+      });
+      await unselectedService.uninstall({ scope: 'platform' }, ['legacy-adapter']);
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeUndefined();
+
+      // Sync backfills missing `package` identity on matching legacy adapter entries without overwriting enabled/pins.
+      const syncLegacyDir = path.join(tmpDir, 'sync-adapters', 'legacy-sync');
+      await fs.mkdir(path.join(syncLegacyDir, 'dist'), { recursive: true });
+      await fs.writeFile(path.join(syncLegacyDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-legacy-sync',
+        version: '1.2.3',
+        kb: { adapter: { manifest: './dist/manifest.json' } },
+      }));
+      await fs.writeFile(path.join(syncLegacyDir, 'dist', 'manifest.json'), JSON.stringify({
+        schema: 'kb.adapter/1',
+        id: 'legacy-sync',
+        implements: 'cache',
+      }));
+      await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {
+          'legacy-sync': {
+            source: 'local',
+            link: './sync-adapters/legacy-sync',
+            enabled: false,
+          },
+        },
+      }));
+      await service.sync({ scope: 'platform' }, { include: ['sync-adapters/*'] });
+      const lockAfterSync = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+      expect(lockAfterSync?.adapters?.['legacy-sync']).toMatchObject({
+        source: 'local',
+        link: './sync-adapters/legacy-sync',
+        package: '@kb-labs/adapters-legacy-sync',
+        enabled: false,
+      });
+
+      // Unbuilt adapter with distinct lock key and npm name is matched by normalized path before manifest detection.
+      const unbuiltDistinctDir = path.join(tmpDir, 'sync-adapters', 'unbuilt-distinct');
+      await fs.mkdir(unbuiltDistinctDir, { recursive: true });
+      await fs.writeFile(path.join(unbuiltDistinctDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-unbuilt-distinct',
+        version: '9.9.9',
+        kb: { adapter: { manifest: './dist/missing.js' } },
+      }));
+      await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {
+          'distinct-cache': {
+            source: 'platform',
+            version: '1.0.0',
+            integrity: 'sha256-YWJj',
+            resolvedPath: 'sync-adapters/unbuilt-distinct',
+            enabled: false,
+          },
+        },
+      }));
+      await service.sync({ scope: 'platform' }, { include: ['sync-adapters/*'] });
+      const lockAfterUnbuiltSync = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+      expect(lockAfterUnbuiltSync?.adapters?.['distinct-cache']).toEqual({
+        source: 'platform',
+        package: '@kb-labs/adapters-unbuilt-distinct',
+        version: '1.0.0',
+        integrity: 'sha256-YWJj',
+        resolvedPath: 'sync-adapters/unbuilt-distinct',
+        enabled: false,
+      });
+
+      // A malformed local plugin lock entry (no primaryKind) must NOT be misclassified as an adapter on AdapterManifestLoadError.
+      const brokenPluginDir = path.join(tmpDir, 'plugins', 'broken-plugin');
+      await fs.mkdir(brokenPluginDir, { recursive: true });
+      await fs.writeFile(path.join(brokenPluginDir, 'package.json'), '{not valid json');
+      await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          '@kb-labs/broken-plugin': {
+            source: 'local',
+            link: './plugins/broken-plugin',
+            enabled: true,
+          },
+        },
+        adapters: {},
+      }));
+      const adaptersOnly = await service.list({ scope: 'platform' }, { kind: 'adapter' });
+      expect(adaptersOnly.find((entry) => entry.id === '@kb-labs/broken-plugin')).toBeUndefined();
+    });
   });
 
   // ── doctor ───────────────────────────────────────────────────────────

@@ -13,7 +13,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: '1.0.0',
   id: 'eventbus-cache',
   name: 'Cache-backed EventBus',
-  version: '1.0.0',
+  version: '2.123.0',
   description: 'EventBus using ICache for persistent event storage with polling-based subscriptions',
   author: 'KB Labs Team',
   license: 'KBPL-1.1',

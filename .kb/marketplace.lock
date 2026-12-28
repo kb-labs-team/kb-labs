@@ -83,20 +83,6 @@
     }
   },
   "adapters": {
-    "@kb-labs/adapters-analytics-duckdb": {
-      "version": "2.120.1",
-      "integrity": "sha256-L2PxLcC2q/vpVu0VOfwL1NjHUq9ORQoKsN8STnljo5E=",
-      "resolvedPath": "./adapters/analytics-duckdb",
-      "enabled": true,
-      "source": "platform"
-    },
-    "@kb-labs/adapters-analytics-file": {
-      "version": "2.120.1",
-      "integrity": "sha256-aY1p6IbH2g1+vFPdv6vwsI5g9z2lZ4g2mXAvlsDDaYo=",
-      "resolvedPath": "./adapters/analytics-file",
-      "enabled": true,
-      "source": "platform"
-    },
     "@kb-labs/adapters-analytics-sqlite": {
       "version": "2.120.1",
       "integrity": "sha256-vH7Q7eOyBnlrJzZk8skBlMxi6KvbfkdH9qqmHh12IXY=",
@@ -122,13 +108,6 @@
       "version": "2.107.0",
       "integrity": "sha256-pWWOdhhyK5dICEhE1cmCb6gBxT2rrc0BDcsj7R5DP3Y=",
       "resolvedPath": "./adapters/fs",
-      "enabled": true,
-      "source": "platform"
-    },
-    "@kb-labs/adapters-kblabs-gateway": {
-      "version": "2.120.1",
-      "integrity": "sha256-RGeysCgO1ohTgLVwOO6f3csrdI41hTuxA5GxeV0iHDw=",
-      "resolvedPath": "./adapters/kblabs-gateway",
       "enabled": true,
       "source": "platform"
     },
@@ -195,13 +174,6 @@
       "enabled": true,
       "source": "platform"
     },
-    "@kb-labs/adapters-snapshot-localfs": {
-      "version": "2.120.1",
-      "integrity": "sha256-pAhR9FyIuywu28nIRR8cagfAdfR33tGEBSr2f7+7dhY=",
-      "resolvedPath": "./adapters/snapshot-localfs",
-      "enabled": true,
-      "source": "platform"
-    },
     "@kb-labs/adapters-sqlite": {
       "version": "2.120.1",
       "integrity": "sha256-/6CdhBjNVsnjUG0u5eOfPiSmZjUfIivxVzOvfEH4Gu8=",
@@ -230,13 +202,6 @@
       "enabled": true,
       "source": "platform"
     },
-    "@kb-labs/adapters-voyage-ai": {
-      "version": "2.120.1",
-      "integrity": "sha256-P8b/607yV2lEES6iuWLRSJw5f7DbE//GiiTn5OW4s0I=",
-      "resolvedPath": "./adapters/voyage-ai",
-      "enabled": true,
-      "source": "platform"
-    },
     "@kb-labs/adapters-workspace-agent": {
       "version": "2.120.1",
       "integrity": "sha256-WHgmXCv3b+2jxH8cqpkOieXctah66+XCQGbPCsMxub8=",
@@ -255,13 +220,6 @@
       "version": "2.120.1",
       "integrity": "sha256-OiTvGDtFF6LmcdNQxIFSq8vfJ8XK8aEPKWWAxd9qLIQ=",
       "resolvedPath": "./adapters/workspace-worktree",
-      "enabled": true,
-      "source": "platform"
-    },
-    "@kb-labs/data-store": {
-      "version": "2.120.1",
-      "integrity": "sha256-u0XR/7vXjSz7nANDrVwuoPUeRfKxGM1zpxiDnTerSCk=",
-      "resolvedPath": "./adapters/diskio",
       "enabled": true,
       "source": "platform"
     },

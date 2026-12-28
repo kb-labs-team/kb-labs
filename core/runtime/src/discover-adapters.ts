@@ -81,7 +81,7 @@ export async function loadAdapterChannelFactory(
   const adapters = await loadCatalogAdapterEntries(catalog.adapters(), development
     ? { development: true, workspaceRoot: platformRoot, configuredPackages: [], discoverAll: true }
     : { development: false, configuredPackages: [] }, platformRoot);
-  const matches = [...adapters.values()].filter(({ module }) => {
+  const matches = [...new Set(adapters.values())].filter(({ module }) => {
     const implementsValue = module.manifest.implements;
     const interfaces = Array.isArray(implementsValue) ? implementsValue : [implementsValue];
     return module.manifest.channelType === channelType && interfaces.includes('INotifierChannel');
