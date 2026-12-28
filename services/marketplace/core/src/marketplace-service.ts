@@ -1901,9 +1901,30 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       return;
     }
 
+    const backfillAdapterPackage = (adapterId: string): boolean => {
+      const existingAdapter = lock.adapters?.[adapterId];
+      if (!existingAdapter || existingAdapter.package || !VALID_NPM_PACKAGE_NAME.test(pkgName)) {
+        return false;
+      }
+      const existingRel = existingAdapter.source === 'local' ? existingAdapter.link : existingAdapter.resolvedPath;
+      if (!existingRel || path.resolve(scopeRoot, existingRel) !== path.resolve(pkgDir)) {
+        return false;
+      }
+      existingAdapter.package = pkgName;
+      return true;
+    };
+
     if (existingIds.has(pkgName)) {
       const existingPlugin = lock.plugins[pkgName];
-      if (pkgName in (lock.adapters ?? {}) || existingPlugin?.source !== 'local') {
+      if (pkgName in (lock.adapters ?? {})) {
+        if (backfillAdapterPackage(pkgName)) {
+          added.push({ id: pkgName, primaryKind: 'adapter', version: pkgVersion });
+          return;
+        }
+        skipped.push({ id: pkgName, reason: 'already in lock' });
+        return;
+      }
+      if (existingPlugin?.source !== 'local') {
         skipped.push({ id: pkgName, reason: 'already in lock' });
         return;
       }
@@ -1943,7 +1964,15 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
     if (existingIds.has(resolvedId)) {
       const existingPlugin = lock.plugins[resolvedId];
-      if (primaryKind === 'adapter' || !existingPlugin || existingPlugin.source !== 'local') {
+      if (primaryKind === 'adapter') {
+        if (backfillAdapterPackage(resolvedId)) {
+          added.push({ id: resolvedId, primaryKind: 'adapter', version: pkgVersion });
+          return;
+        }
+        skipped.push({ id: resolvedId, reason: 'already in lock' });
+        return;
+      }
+      if (!existingPlugin || existingPlugin.source !== 'local') {
         skipped.push({ id: resolvedId, reason: 'already in lock' });
         return;
       }
@@ -3276,18 +3305,47 @@ export async function loadAdapterManifestStatic(
   try {
     const resolvedRoot = await fs.realpath(packageRoot).catch(() => path.resolve(packageRoot));
 
-    // 1. Explicit kb.adapter.json is authoritative.
-    const explicitAdapterJsonPath = await resolveContainedFile(packageRoot, resolvedRoot, 'kb.adapter.json');
-    if (explicitAdapterJsonPath) {
+    // 1. Explicit kb.adapter.json is authoritative — if present (even as a dangling symlink or invalid JSON), never fall back.
+    let hasExplicitAdapterJson = false;
+    try {
+      await fs.lstat(path.join(resolvedRoot, 'kb.adapter.json'));
+      hasExplicitAdapterJson = true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        throw err;
+      }
+    }
+    if (hasExplicitAdapterJson) {
+      const explicitAdapterJsonPath = await resolveContainedFile(packageRoot, resolvedRoot, 'kb.adapter.json');
+      if (!explicitAdapterJsonPath) {
+        return null;
+      }
       const parsed = await readJsonFileIfPresent(explicitAdapterJsonPath);
       return isAdapterManifest(parsed) ? parsed : null;
     }
 
     // 2. Explicit package.json declarations take precedence over legacy manifest.json / dist/index.js.
     let declaredManifestPath: string | undefined;
-    const packageJsonPath = await resolveContainedFile(packageRoot, resolvedRoot, 'package.json');
-    const pkg = packageJsonPath ? await readJsonFileIfPresent(packageJsonPath) : undefined;
-    if (isPlainRecord(pkg)) {
+    let hasPackageJson = false;
+    try {
+      await fs.lstat(path.join(resolvedRoot, 'package.json'));
+      hasPackageJson = true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        throw err;
+      }
+    }
+    if (hasPackageJson) {
+      const packageJsonPath = await resolveContainedFile(packageRoot, resolvedRoot, 'package.json');
+      if (!packageJsonPath) {
+        throw new AdapterManifestLoadError(packageRoot, `package.json in "${packageId}" could not be resolved safely.`);
+      }
+      const pkg = await readJsonFileIfPresent(packageJsonPath);
+      if (!isPlainRecord(pkg)) {
+        throw new AdapterManifestLoadError(packageRoot, `package.json in "${packageId}" could not be parsed statically.`);
+      }
       const kbLabs = isPlainRecord(pkg.kbLabs) ? pkg.kbLabs : undefined;
       if (kbLabs && kbLabs.adapterManifest !== undefined) {
         return isAdapterManifest(kbLabs.adapterManifest) ? kbLabs.adapterManifest : null;

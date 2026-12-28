@@ -213,9 +213,9 @@ async function readContainedJsonSafe(
   let realFile: string;
   try {
     realFile = await fs.realpath(target);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    return code === 'ENOENT' || code === 'ENOTDIR' ? { status: 'absent' } : { status: 'invalid' };
+  } catch {
+    // lstat succeeded, so ENOENT here indicates a dangling symlink — fail closed as invalid.
+    return { status: 'invalid' };
   }
   if (realFile !== resolvedRoot && !realFile.startsWith(resolvedRoot + path.sep)) {
     return { status: 'invalid' };

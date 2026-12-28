@@ -2266,6 +2266,39 @@ describe('MarketplaceService', () => {
       } finally {
         await fs.chmod(legacyDir, 0o755);
       }
+
+      // Sync backfills missing `package` identity on matching legacy adapter entries without overwriting enabled/pins.
+      const syncLegacyDir = path.join(tmpDir, 'sync-adapters', 'legacy-sync');
+      await fs.mkdir(path.join(syncLegacyDir, 'dist'), { recursive: true });
+      await fs.writeFile(path.join(syncLegacyDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-legacy-sync',
+        version: '1.2.3',
+        kb: { adapter: { manifest: './dist/manifest.json' } },
+      }));
+      await fs.writeFile(path.join(syncLegacyDir, 'dist', 'manifest.json'), JSON.stringify({
+        schema: 'kb.adapter/1',
+        id: 'legacy-sync',
+        implements: 'cache',
+      }));
+      await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {
+          'legacy-sync': {
+            source: 'local',
+            link: './sync-adapters/legacy-sync',
+            enabled: false,
+          },
+        },
+      }));
+      await service.sync({ scope: 'platform' }, { include: ['sync-adapters/*'] });
+      const lockAfterSync = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+      expect(lockAfterSync?.adapters?.['legacy-sync']).toMatchObject({
+        source: 'local',
+        link: './sync-adapters/legacy-sync',
+        package: '@kb-labs/adapters-legacy-sync',
+        enabled: false,
+      });
     });
   });
 

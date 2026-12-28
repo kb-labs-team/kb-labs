@@ -22,7 +22,6 @@ import {
 } from '@kb-labs/core-platform';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import type { RegistryCatalogPackage, ScopeContext } from '@kb-labs/marketplace-contracts';
-import { ScopeResolutionError } from '@kb-labs/marketplace-core';
 import {
   requireMarketplaceReadIdentity,
   requireMarketplaceTrustIdentity,
@@ -364,16 +363,14 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
         const entries = await svc.list(scopeCtx);
         installedEntry = entries.find((item) => item.id === body.id) ?? null;
       }
-    } catch (err) {
-      if (!(err instanceof ScopeResolutionError && err.code === 'SCOPE_PROJECT_ROOT_MISSING')) {
-        return reply.code(409).send({
-          ok: false,
-          error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
-            details: { packageId: body.id },
-            message: 'Installed package inventory could not be read or validated.',
-          }),
-        });
-      }
+    } catch {
+      return reply.code(409).send({
+        ok: false,
+        error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
+          details: { packageId: body.id },
+          message: 'Installed package inventory could not be read or validated.',
+        }),
+      });
     }
 
     let catalogPkg: RegistryCatalogPackage | null = null;
@@ -482,8 +479,22 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
         try {
           relativeBase = server.marketplace.resolveScopeRoot(scopeCtx);
         } catch {
-          relativeBase = platformRoot;
+          return reply.code(409).send({
+            ok: false,
+            error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
+              details: { packageId: body.id },
+              message: 'Project scope root could not be resolved.',
+            }),
+          });
         }
+      } else {
+        return reply.code(409).send({
+          ok: false,
+          error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
+            details: { packageId: body.id },
+            message: 'Project scope root could not be resolved.',
+          }),
+        });
       }
     }
     const normalizedResolvedPath = body.resolvedPath

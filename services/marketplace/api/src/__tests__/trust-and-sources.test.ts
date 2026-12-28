@@ -80,6 +80,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
 
   // case: S-433.4
   it('enforces marketplace:trust for grant/revoke and stores grants outside marketplace.lock', async () => {
+    const projectDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-proj-grant-'));
     const app = await buildApp();
     try {
       const denied = await app.inject({
@@ -91,6 +92,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           kind: 'plugin',
           scope: 'project',
           projectId: 'proj-a',
+          projectRoot: projectDir,
           mode: 'pinned',
           version: '1.0.0',
           artifactSha256: 'a'.repeat(64),
@@ -108,6 +110,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           kind: 'plugin',
           scope: 'project',
           projectId: 'proj-a',
+          projectRoot: projectDir,
           mode: 'pinned',
           version: '1.0.0',
           artifactSha256: 'a'.repeat(64),
@@ -137,6 +140,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       expect(revoked.json().data.requiresReload).toBe(true);
     } finally {
       await app.close();
+      rmSync(projectDir, { recursive: true, force: true });
     }
   });
 
@@ -923,6 +927,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
 
   // case: S-433.4
   it('rejects /trust/grant for uninstalled packages when both permissions and permissionsFingerprint are omitted', async () => {
+    const projectDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-uninstalled-proj-'));
     const app = await buildApp();
     try {
       const missing = await app.inject({
@@ -934,6 +939,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           kind: 'plugin',
           scope: 'project',
           projectId: 'proj-a',
+          projectRoot: projectDir,
           mode: 'pinned',
           version: '1.0.0',
           artifactSha256: 'e'.repeat(64),
@@ -944,6 +950,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       expect(missing.json().error.code).toBe('KB_RUNTIME_INPUT_INVALID');
     } finally {
       await app.close();
+      rmSync(projectDir, { recursive: true, force: true });
     }
   });
 
@@ -1718,6 +1725,72 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       expect(invalidLockRes.statusCode).toBe(409);
       expect(invalidLockRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
       expect(invalidLockRes.json().error.message).toBe('Installed package inventory could not be read or validated.');
+
+      // Project grant without resolvable projectRoot must fail closed with 409.
+      writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+      }));
+      const missingProjRoot = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: 'some-tool',
+          kind: 'plugin',
+          scope: 'project',
+          projectId: 'proj-missing',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/some-tool',
+          source: 'local',
+          permissions: [],
+          isLinked: true,
+        },
+      });
+      expect(missingProjRoot.statusCode).toBe(409);
+      expect(missingProjRoot.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      // Dangling kb.adapter.json symlink and package.json with forbidden key MUST NOT fall back to legacy manifest.json.
+      const { symlinkSync } = await import('node:fs');
+      const danglingAdapterDir = path.join(root, 'plugins', 'dangling-adapter');
+      mkdirSync(danglingAdapterDir, { recursive: true });
+      symlinkSync(path.join(danglingAdapterDir, 'missing.json'), path.join(danglingAdapterDir, 'kb.adapter.json'));
+      writeFileSync(path.join(danglingAdapterDir, 'manifest.json'), JSON.stringify({ id: 'dangling-adapter' }));
+
+      const badPkgAdapterDir = path.join(root, 'plugins', 'bad-pkg-adapter');
+      mkdirSync(badPkgAdapterDir, { recursive: true });
+      writeFileSync(path.join(badPkgAdapterDir, 'package.json'), '{"name":"@kb/bad","constructor":{"bad":true},"kb":{"adapter":{"manifest":"./dist/adapter.json"}}}');
+      writeFileSync(path.join(badPkgAdapterDir, 'manifest.json'), JSON.stringify({ id: 'bad-pkg-adapter' }));
+
+      writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {},
+        adapters: {
+          'dangling-adapter': { source: 'local', link: './plugins/dangling-adapter', enabled: true },
+          'bad-pkg-adapter': { source: 'local', link: './plugins/bad-pkg-adapter', enabled: true },
+        },
+      }));
+      for (const badId of ['dangling-adapter', 'bad-pkg-adapter']) {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/v1/marketplace/trust/grant',
+          headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+          payload: {
+            id: badId,
+            kind: 'adapter',
+            scope: 'platform',
+            mode: 'live-dev-path',
+            version: '1.0.0',
+            resolvedPath: `./plugins/${badId}`,
+            source: 'local',
+            permissions: [],
+            isLinked: true,
+          },
+        });
+        expect(res.statusCode).toBe(409);
+        expect(res.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+      }
     } finally {
       await app.close();
     }
