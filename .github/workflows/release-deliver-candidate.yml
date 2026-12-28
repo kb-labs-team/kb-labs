@@ -289,6 +289,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          EXPECTED_DIGEST: ${{ inputs.expected_digest }}
           REPOSITORY: ${{ github.repository }}
           CANDIDATE_ID: ${{ inputs.candidate_id }}
         run: |
@@ -361,7 +364,16 @@ jobs:
               }
             done
           else
-            gh release create "$binary_tag" "${assets[@]}" --repo "$REPOSITORY" --title "KB Labs Binaries $binary_tag" --notes "Immutable release candidate $CANDIDATE_ID"
+            node scripts/release/render-github-release-notes.mjs \
+              --repo "$REPOSITORY" \
+              --version "$VERSION" \
+              --channel "$CHANNEL" \
+              --tag "$binary_tag" \
+              --commit "$COMMIT_SHA" \
+              --candidate-id "$CANDIDATE_ID" \
+              --digest "$EXPECTED_DIGEST" \
+              --out .kb/release/release-notes.md
+            gh release create "$binary_tag" "${assets[@]}" --repo "$REPOSITORY" --title "KB Labs Binaries $binary_tag" --notes-file .kb/release/release-notes.md
           fi
 
       - name: Trust this candidate for the smoke install

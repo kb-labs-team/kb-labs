@@ -19,6 +19,7 @@ type MarketplaceEntry = { id?: string; name?: string; spec?: string; version?: s
 
 async function actorContext(actor: RegistryActor): Promise<APIRequestContext> {
   return playwrightRequest.newContext({
+    storageState: { cookies: [], origins: [] },
     extraHTTPHeaders: { Authorization: `Bearer ${actor.accessToken}` },
   })
 }

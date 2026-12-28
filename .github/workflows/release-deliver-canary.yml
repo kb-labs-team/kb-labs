@@ -277,12 +277,20 @@ jobs:
               }
             done
           else
+            node scripts/release/render-github-release-notes.mjs \
+              --repo "$REPOSITORY" \
+              --version "$VERSION" \
+              --channel canary \
+              --tag "$binary_tag" \
+              --commit "$COMMIT_SHA" \
+              --candidate-id "$CANDIDATE_ID" \
+              --out .kb/release/canary-release-notes.md
             gh release create "$binary_tag" "${assets[@]}" \
               --repo "$REPOSITORY" \
               --target "$COMMIT_SHA" \
               --prerelease \
               --title "KB Labs Binaries $binary_tag" \
-              --notes "Immutable canary prerelease candidate ${CANDIDATE_ID} (released via KB Labs \`@kb-labs/release\`)."
+              --notes-file .kb/release/canary-release-notes.md
           fi
           if gh release view binaries-canary --repo "$REPOSITORY" >/dev/null 2>&1; then
             gh release upload binaries-canary "$channel_file" --clobber --repo "$REPOSITORY"

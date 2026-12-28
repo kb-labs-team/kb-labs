@@ -151,10 +151,10 @@ describe('reliability-logic pure helpers (S-465.5)', () => {
     expect(failureClassTagVariant('unknown')).toBe('default');
 
     expect(buildReliabilityCliCommand({ operation: 'publish', channel: 'canary' })).toBe(
-      'kb release reliability --window 30d --channel canary --operation publish',
+      'kb release reliability show --window 30d --channel canary --operation publish',
     );
     expect(buildReliabilityCliCommand({ operation: 'unknown', channel: 'unknown' })).toBe(
-      'kb release reliability --window 30d',
+      'kb release reliability show --window 30d',
     );
   });
 });
