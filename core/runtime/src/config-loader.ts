@@ -300,7 +300,10 @@ function toPlatformSection(
       : undefined;
 
   if (platformSection && data.adapterOptions !== undefined) {
-    platformSection.adapterOptions = data.adapterOptions;
+    platformSection.adapterOptions = {
+      ...platformSection.adapterOptions,
+      ...data.adapterOptions,
+    };
   }
 
   return platformSection;

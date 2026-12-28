@@ -202,6 +202,7 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
   private readonly dbPath: string;
   private context: AnalyticsContext;
   private db: Database.Database;
+  private readonly insertEventStmt: Database.Statement;
   private retentionDays = 90;
   private retentionTimer?: ReturnType<typeof setInterval>;
   private readonly logger?: ILogger;
@@ -227,9 +228,10 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
     this.db = new Database(this.dbPath);
 
     try {
+      // Set busy_timeout before switching journal_mode so concurrent openers wait instead of failing.
+      this.db.pragma('busy_timeout = 5000');
       // WAL mode: multiple readers + one writer, no exclusive lock
       this.db.pragma('journal_mode = WAL');
-      this.db.pragma('busy_timeout = 5000');
       this.db.pragma('synchronous = NORMAL');
 
       // Setup schema
@@ -246,6 +248,12 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
         );
       }
       this.pruneExpiredEvents();
+      this.insertEventStmt = this.db.prepare(`
+        INSERT OR IGNORE INTO events
+          (id, schema, type, ts, ingest_ts, run_id, product, version, actor_type, actor_id, actor_name, ctx, payload)
+        VALUES
+          (?, 'kb.v1', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
     } catch (error) {
       try {
         this.db.close();
@@ -283,12 +291,12 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
     }, RETENTION_INTERVAL_MS);
     this.retentionTimer.unref();
 
-    // Platform shutdown closes this adapter after service teardown. Process
-    // listeners remain a final cleanup path for one-shot runtimes.
+    // Platform shutdown closes this adapter after service teardown. The exit
+    // listener remains a final cleanup path for one-shot runtimes; SIGINT/SIGTERM
+    // are intentionally omitted so process signal handlers can finish flushing
+    // analytics before closing the database.
     this._onExit = () => this.close();
     process.on('exit', this._onExit);
-    process.on('SIGINT', this._onExit);
-    process.on('SIGTERM', this._onExit);
   }
 
   private _onExit: () => void;
@@ -309,13 +317,16 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
     }
     try {
       this.db.pragma('wal_checkpoint(TRUNCATE)');
-      this.db.close();
     } catch {
-      // Already closed or corrupted — nothing we can do
+      // Checkpoint failed — still close the handle below
+    } finally {
+      try {
+        this.db.close();
+      } catch {
+        // Already closed or corrupted — nothing we can do
+      }
+      process.removeListener('exit', this._onExit);
     }
-    process.removeListener('exit', this._onExit);
-    process.removeListener('SIGINT', this._onExit);
-    process.removeListener('SIGTERM', this._onExit);
   }
 
   /**
@@ -324,8 +335,8 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
    * close() already provides the complete, correct shutdown sequence:
    *   1. Idempotency guard (this._closed)
    *   2. WAL TRUNCATE checkpoint (flush frames → main DB file, empty WAL)
-   *   3. Connection close (this.db.close())
-   *   4. Process listener deregistration (exit, SIGINT, SIGTERM)
+   *   3. Connection close (this.db.close(), even if checkpoint throws)
+   *   4. Process exit listener deregistration
    *
    * PlatformContainer.shutdown() checks for close() first (container.ts line 830),
    * so the container will call close() on this adapter. dispose() is provided so
@@ -343,14 +354,7 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     const now = new Date().toISOString();
 
-    const stmt = this.db.prepare(`
-      INSERT OR IGNORE INTO events
-        (id, schema, type, ts, ingest_ts, run_id, product, version, actor_type, actor_id, actor_name, ctx, payload)
-      VALUES
-        (?, 'kb.v1', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    stmt.run(
+    this.insertEventStmt.run(
       id,
       event,
       now,
@@ -388,15 +392,15 @@ export class SQLiteAnalytics implements IAnalytics, IDisposable {
 
   async getEvents(query?: EventsQuery): Promise<EventsResponse> {
     const { where, params } = buildWhereClause(query);
-    const limit = Math.min(Math.max(1, Math.trunc(query?.limit ?? 100)), 10_000);
-    const offset = Math.max(0, Math.trunc(query?.offset ?? 0));
+    const limit = Math.min(validateNonNegativeInt(query?.limit, 'limit', 100), 10_000);
+    const offset = validateNonNegativeInt(query?.offset, 'offset', 0);
     const whereClause = where ? ` WHERE ${where}` : '';
 
     const countRow = this.db.prepare(`SELECT COUNT(*) as total FROM events${whereClause}`).get(...params) as { total: number };
     const total = countRow.total;
 
     const rows = this.db.prepare(
-      `SELECT * FROM events${whereClause} ORDER BY ts DESC LIMIT ? OFFSET ?`
+      `SELECT * FROM events${whereClause} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?`
     ).all(...params, limit, offset) as Record<string, unknown>[];
 
     const events: AnalyticsEvent[] = rows.map(rowToEvent);
@@ -573,7 +577,25 @@ function buildWhereClause(query?: EventsQuery): { where: string; params: unknown
   return { where: clauses.join(' AND '), params };
 }
 
+function validateNonNegativeInt(value: number | undefined, name: string, fallback: number): number {
+  if (value === undefined) { return fallback; }
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value) || value < 0) {
+    throw new RangeError(`${name} must be a finite non-negative integer`);
+  }
+  return value;
+}
+
+function safeJsonParse(raw: unknown): unknown {
+  if (!raw) { return undefined; }
+  try {
+    return JSON.parse(String(raw));
+  } catch {
+    return undefined;
+  }
+}
+
 function rowToEvent(r: Record<string, unknown>): AnalyticsEvent {
+  const parsedCtx = safeJsonParse(r['ctx']);
   return {
     id: String(r['id']),
     schema: 'kb.v1',
@@ -592,8 +614,10 @@ function rowToEvent(r: Record<string, unknown>): AnalyticsEvent {
           name: r['actor_name'] ? String(r['actor_name']) : undefined,
         }
       : undefined,
-    ctx: r['ctx'] ? (JSON.parse(String(r['ctx'])) as Record<string, string | number | boolean | null>) : undefined,
-    payload: r['payload'] ? JSON.parse(String(r['payload'])) : undefined,
+    ctx: parsedCtx && typeof parsedCtx === 'object' && !Array.isArray(parsedCtx)
+      ? (parsedCtx as Record<string, string | number | boolean | null>)
+      : undefined,
+    payload: safeJsonParse(r['payload']),
   };
 }
 

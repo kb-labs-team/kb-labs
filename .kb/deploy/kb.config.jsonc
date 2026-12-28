@@ -20,13 +20,13 @@
       // LLM via OpenAI-compatible endpoint (proxy URL set in adapterOptions).
       "llm": "@kb-labs/adapters-openai",
       // File storage backend.
-      "storage": "@kb-labs/adapters-diskio",
+      "storage": "@kb-labs/adapters-fs",
       // Structured logger.
       "logger": "@kb-labs/adapters-pino",
       // In-memory log ring buffer for recent log access.
       "logRingBuffer": "@kb-labs/adapters-log-ringbuffer",
-      // Analytics — JSONL file, no native dependencies.
-      "analytics": "@kb-labs/adapters-analytics-file",
+      // Analytics — SQLite database.
+      "analytics": "@kb-labs/adapters-analytics-sqlite",
       // Service-to-service transport — gateway proxies to internal daemons.
       "serviceTransport": "@kb-labs/adapters-service-transport-http",
       // Shared state for plugins — Redis replaces core-state-daemon.
@@ -60,7 +60,7 @@
     // single `url` with the database in the path and derives uri + database.
     "documentDatabase": { "url": "mongodb://127.0.0.1:27017/kblabs" },
     "logRingBuffer": { "maxSize": 100 },
-    "analytics": { "baseDir": "analytics" },
+    "analytics": { "dbPath": "analytics/analytics.sqlite" },
     // Service transport — logical service IDs → TCP loopback URLs. These IDs are
     // referenced by gateway.upstreams below. They are independent of the
     // devservices short names (gateway-app/rest-api-app/...) used by kb-dev.

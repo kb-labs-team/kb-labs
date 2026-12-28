@@ -236,10 +236,14 @@ describe('WorkflowsTriggers', () => {
       );
     });
 
-    // Deliveries tab with plain-language reason + Replay
+    // Deliveries tab with plain-language reason + collapsible Details + sibling-safe Replay confirmation
     fireEvent.click(screen.getByText('Deliveries'));
-    expect(await screen.findByText('Stopped to prevent a trigger loop.')).toBeTruthy();
-    fireEvent.click(screen.getByText('Replay'));
+    expect(await screen.findByText('Stopped automatically to prevent a trigger loop.')).toBeTruthy();
+    expect(screen.getByText('Details')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Replay' }));
+    expect(await screen.findByText(/Replay only CI Auto-Fix/i)).toBeTruthy();
+    expect(screen.getByText(/Other subscriptions for this event will not run again\./i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Replay this trigger' }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         '/v1/projects/prj_demo/deliveries/dlv_1/replay',
@@ -756,6 +760,7 @@ describe('WorkflowsTriggers', () => {
     );
 
     fireEvent.click(await screen.findByRole('button', { name: 'Replay' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Replay this trigger' }));
     await waitFor(() => {
       expect(resolveReplay).toBeDefined();
     });
@@ -795,5 +800,273 @@ describe('WorkflowsTriggers', () => {
     });
     fireEvent.click(screen.getByRole('tab', { name: /^Events$/ }));
     expect(await screen.findByText('Project B Loaded Trigger')).toBeTruthy();
+  });
+
+  it('groups live event catalog into Primary and Detailed events and honors ?source=plugin:...&create=1', async () => {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/v1/projects/prj_demo/event-catalog')) {
+        return {
+          events: [
+            {
+              source: 'plugin:@kb-labs/release',
+              event: 'release.promoted',
+              title: 'Release promoted',
+              description: 'Once per channel update — recommended for deploys',
+              version: '1',
+              primary: true,
+              schema: {
+                type: 'object',
+                required: ['version', 'channel'],
+                properties: {
+                  version: { type: 'string' },
+                  channel: { type: 'string' },
+                  package: { type: 'string' },
+                },
+              },
+            },
+            {
+              source: 'plugin:@kb-labs/release',
+              event: 'release.package.published',
+              title: 'Package published',
+              description: 'Once per individual package',
+              version: '1',
+              primary: false,
+            },
+          ],
+        };
+      }
+      if (path.endsWith('/triggers')) {return { triggers: [] };}
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
+      return {};
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/p/workflows/triggers?source=plugin:@kb-labs/release&create=1']}>
+        <WorkflowsTriggers />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Primary events')).toBeTruthy();
+    expect(screen.getByText('Detailed events')).toBeTruthy();
+    expect(screen.getByText('Once per channel update — recommended for deploys')).toBeTruthy();
+    expect(screen.getByText('Once per individual package')).toBeTruthy();
+    expect(screen.getByText(/no webhook connection required/i)).toBeTruthy();
+    expect(screen.queryByText(/No external connections configured yet/i)).toBeNull();
+
+    // Smart Auto-Map shows readable pills and hides raw {{event.data.*}} syntax while collapsed
+    expect(screen.getByText('3 of 3 inputs mapped automatically')).toBeTruthy();
+    expect(screen.getByText('Release · Version')).toBeTruthy();
+    expect(screen.getByText('Release · Channel')).toBeTruthy();
+    expect(screen.getByText('Release · Package')).toBeTruthy();
+    expect(screen.queryByDisplayValue('{{event.data.version}}')).toBeNull();
+
+    // Clicking Edit reveals raw mapping editor
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(await screen.findByDisplayValue('{{event.data.version}}')).toBeTruthy();
+  });
+
+  it('renders sampleVariants switcher and trust cue in dry-run drawer', async () => {
+    fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/api/v1/projects/prj_demo/event-catalog')) {
+        return {
+          events: [
+            {
+              source: 'plugin:@kb-labs/release',
+              event: 'release.promoted',
+              title: 'Release promoted',
+              primary: true,
+              sampleVariants: [
+                { id: 'stable', label: 'stable', payload: { channel: 'stable', version: '2.0.0' } },
+                { id: 'canary', label: 'canary', payload: { channel: 'canary', version: '2.1.0-canary.1' } },
+              ],
+            },
+          ],
+        };
+      }
+      if (path === '/v1/projects/prj_demo/triggers' && !init?.method) {
+        return {
+          triggers: [
+            {
+              subscriptionId: 'sub_rel',
+              name: 'Deploy Release',
+              enabled: true,
+              source: 'plugin:@kb-labs/release',
+              event: 'release.promoted',
+              workflowRef: 'deploy-prod',
+            },
+          ],
+        };
+      }
+      if (path === '/v1/projects/prj_demo/triggers/sub_rel/test' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { payload?: { channel?: string } };
+        expect(body.payload?.channel).toBe('canary');
+        return { matched: true, inputs: { version: '2.1.0-canary.1', channel: 'canary' }, runsCreated: 0 };
+      }
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
+      return {};
+    });
+
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Test event/i }));
+    expect(await screen.findByText("Dry run — won't start a workflow")).toBeTruthy();
+
+    fireEvent.click(screen.getByText('canary'));
+    fireEvent.click(screen.getByRole('button', { name: 'Send test event' }));
+
+    const result = await screen.findByTestId('dry-run-result');
+    expect(result.textContent).toContain('Matches filter');
+    expect(result.textContent).toContain('2 mapped inputs ready');
+    expect(result.textContent).toContain('0 runs created');
+  });
+
+  it('requires both independent checkboxes in unified Needs review drawer and shows project attribution', async () => {
+    let reviewBody: Record<string, unknown> | undefined;
+    fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/v1/projects/prj_demo/triggers' && !init?.method) {
+        return {
+          triggers: [
+            {
+              subscriptionId: 'sub_rev',
+              name: 'Release Deploy',
+              projectName: 'Acme Payments',
+              enabled: false,
+              source: 'plugin:@kb-labs/release',
+              event: 'release.promoted',
+              workflowRef: 'deploy-prod',
+              revision: 7,
+              schemaReviewRequired: true,
+              permissionsUpdated: true,
+              schemaDiff: {
+                fields: [
+                  { field: 'channel', change: 'changed', previousType: 'string', nextType: 'enum' },
+                  { field: 'trainId', change: 'added', nextType: 'string' },
+                  { field: 'legacyTag', change: 'removed', previousType: 'string' },
+                ],
+              },
+              newPermissions: ['deploy:prod'],
+              inputMap: { channel: '{{event.data.channel}}' },
+            },
+          ],
+        };
+      }
+      if (path === '/v1/projects/prj_demo/triggers/sub_rev/review' && init?.method === 'POST') {
+        reviewBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return { ok: true };
+      }
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
+      return {};
+    });
+
+    renderPage();
+    expect(await screen.findByText('Needs review')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+
+    expect(await screen.findByText('Project: Acme Payments')).toBeTruthy();
+    expect(screen.getByText('Updated event fields')).toBeTruthy();
+    expect(screen.getByText('New workflow permissions')).toBeTruthy();
+    expect(screen.getByText('channel')).toBeTruthy();
+    expect(screen.getByText('trainId')).toBeTruthy();
+    expect(screen.getByText('legacyTag')).toBeTruthy();
+    expect(screen.getByText('deploy:prod')).toBeTruthy();
+
+    const confirmBtn = screen.getByRole('button', { name: 'Confirm & resume' }) as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+
+    // Checking only one gate keeps Confirm disabled
+    fireEvent.click(screen.getByLabelText('I reviewed the updated event fields and mappings'));
+    expect(confirmBtn.disabled).toBe(true);
+
+    // Checking second gate enables Confirm
+    fireEvent.click(screen.getByLabelText('I approve the updated workflow permissions'));
+    expect(confirmBtn.disabled).toBe(false);
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(reviewBody).toBeDefined();
+    });
+    expect(reviewBody?.acknowledgeSchema).toBe(true);
+    expect(reviewBody?.acknowledgePermissions).toBe(true);
+    expect(reviewBody?.expectedRevision).toBe(7);
+  });
+
+  it('shows actionable Source unavailable recovery with Marketplace link and Remove trigger confirmation', async () => {
+    fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/v1/projects/prj_demo/triggers' && !init?.method) {
+        return {
+          triggers: [
+            {
+              subscriptionId: 'sub_missing',
+              name: 'Orphan Trigger',
+              enabled: false,
+              source: 'plugin:@kb-labs/release',
+              event: 'release.promoted',
+              workflowRef: 'deploy-prod',
+              sourceUnavailable: true,
+            },
+          ],
+        };
+      }
+      if (path === '/v1/projects/prj_demo/triggers/sub_missing' && init?.method === 'DELETE') {
+        return { ok: true };
+      }
+      if (path.includes('/deliveries')) {return { deliveries: [] };}
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
+      return {};
+    });
+
+    renderPage();
+    expect(await screen.findByText('Source unavailable')).toBeTruthy();
+    const marketplaceLink = screen.getByRole('link', { name: 'Open in Marketplace' });
+    expect(marketplaceLink.getAttribute('href')).toBe('/marketplace/package/@kb-labs/release');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove trigger' }));
+    expect(await screen.findByText(/Remove trigger “Orphan Trigger”\?/i)).toBeTruthy();
+    const confirmButtons = screen.getAllByRole('button', { name: 'Remove trigger' });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]!);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/v1/projects/prj_demo/triggers/sub_missing',
+        expect.objectContaining({ method: 'DELETE' }),
+      );
+    });
+    expect(screen.queryByText('Orphan Trigger')).toBeNull();
+  });
+
+  it('renders plain-language explanations for all domain delivery reason codes', async () => {
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/triggers')) {return { triggers: [] };}
+      if (path.includes('/deliveries')) {
+        return {
+          deliveries: [
+            { deliveryId: 'd1', eventId: 'e1', subscriptionId: 's1', status: 'suppressed', reason: 'concurrency_skip', createdAt: Date.now() },
+            { deliveryId: 'd2', eventId: 'e2', subscriptionId: 's1', status: 'suppressed', reason: 'cooldown', createdAt: Date.now() },
+            { deliveryId: 'd3', eventId: 'e3', subscriptionId: 's1', status: 'expired', reason: 'source_unavailable', createdAt: Date.now() },
+            { deliveryId: 'd4', eventId: 'e4', subscriptionId: 's1', status: 'suppressed', reason: 'missed_while_paused', createdAt: Date.now() },
+          ],
+        };
+      }
+      if (path.endsWith('/trigger-proposals')) {return { proposals: [] };}
+      if (path === '/v1/connections') {return { connections: [] };}
+      return {};
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/p/workflows/triggers?tab=deliveries']}>
+        <WorkflowsTriggers />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Skipped because another run for this group is already in progress.')).toBeTruthy();
+    expect(screen.getByText('Skipped during the cooldown window to avoid duplicate runs.')).toBeTruthy();
+    expect(screen.getByText('Event source plugin is unavailable or uninstalled.')).toBeTruthy();
+    expect(screen.getByText('Missed while this trigger was paused. Replay if still needed.')).toBeTruthy();
   });
 });

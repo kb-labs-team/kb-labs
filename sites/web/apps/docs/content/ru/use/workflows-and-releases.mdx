@@ -1,10 +1,10 @@
 ---
 title: "Воркфлоу, коммиты и релизы"
 description: "Предпросмотр планов коммитов, шаблоны релизов, параметризованные воркфлоу и подтверждение шагов в Activity Center."
-updatedAt: "2026-12-26"
-sourceHash: "5752a6729034"
+updatedAt: "2026-12-28"
+sourceHash: "9b548f8c0f9a"
 order: 8
-caseRefs: ["S-123", "S-322", "S-351", "S-354", "S-361"]
+caseRefs: ["S-123", "S-322", "S-351", "S-354", "S-361", "S-462"]
 keywords: ["воркфлоу", "release manager", "commit плагин", "activity center"]
 ---
 
@@ -48,6 +48,10 @@ keywords: ["воркфлоу", "release manager", "commit плагин", "activi
 ## Запуск воркфлоу с параметрами
 
 <CommandExamples command="workflow run" match="--input" />
+
+## Запуск воркфлоу по событиям релиза
+
+`@kb-labs/release` объявляет надёжные доменные события (`release.promoted`, `release.rolled_back` и детальное событие `release.published`). Событие `release.rolled_back` публикуется только после подтверждённого отката. Подключайте воркфлоу прямо из блока **Автоматизации** в настройках Release Manager (`/marketplace/settings?pluginId=%40kb-labs%2Frelease`) или на странице `/p/workflows/triggers`, где можно проверить примеры `stable` и `canary` в режиме dry-run без реального запуска.
 
 Чтобы написать свой YAML-воркфлоу, переходите в [Первый воркфлоу](/ru/build/first-workflow).
 

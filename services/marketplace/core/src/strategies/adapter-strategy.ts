@@ -14,7 +14,7 @@ import type {
 } from '@kb-labs/marketplace-contracts';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { loadAdapterManifestStatic } from '../marketplace-service.js';
+import { collectAdapterLookupIds, loadAdapterManifestStatic } from '../marketplace-service.js';
 
 async function declaresAdapterManifestField(packageRoot: string): Promise<boolean> {
   try {
@@ -96,7 +96,7 @@ export class AdapterStrategy implements EntityKindStrategy {
     const installedManifests = await Promise.all(installed.map(async (entry) => {
       const packagePath = entry.source === 'local' ? entry.link : entry.resolvedPath;
       if (!packagePath) { return null; }
-      return loadAdapterManifestStatic(path.resolve(this.platformRoot, packagePath), entry.id);
+      return loadAdapterManifestStatic(path.resolve(this.platformRoot, packagePath), entry.id).catch(() => null);
     }));
 
     for (const dep of requires.adapters) {
@@ -118,11 +118,39 @@ export class AdapterStrategy implements EntityKindStrategy {
     service: MarketplaceServiceAPI,
     ctx: ScopeContext,
   ): Promise<void> {
-    const selectedSlot = await this.resolveSelectedAdapterSlot(packageId);
-    if (selectedSlot) {
-      throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_ADAPTER_SELECTED', {
-        details: { package: packageId, slot: selectedSlot },
-      }));
+    const entry = await service.getEntry(ctx, packageId);
+    let rawPath: string | undefined = entry
+      ? (entry.source === 'local'
+        ? ('link' in entry && typeof entry.link === 'string' ? entry.link : undefined)
+        : ('resolvedPath' in entry && typeof entry.resolvedPath === 'string' ? entry.resolvedPath : undefined))
+      : undefined;
+    if (!rawPath && entry) {
+      const resolver = (service as {
+        resolveEntryPath?: (scopeRoot: string, entry: unknown) => Promise<string | undefined>;
+      }).resolveEntryPath;
+      if (typeof resolver === 'function') {
+        try {
+          rawPath = await resolver.call(service, this.platformRoot, entry);
+        } catch {
+          // Leave rawPath undefined so unresolved entries without persisted package fail closed below.
+        }
+      }
+    }
+    const packageRoot = rawPath ? path.resolve(this.platformRoot, rawPath) : undefined;
+    const { ids: lookupIds, packageIdentityResolved } = await collectAdapterLookupIds(packageId, entry, packageRoot);
+    for (const candidateId of lookupIds) {
+      const selectedSlot = await this.resolveSelectedAdapterSlot(candidateId);
+      if (selectedSlot) {
+        throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_ADAPTER_SELECTED', {
+          details: { package: packageId, slot: selectedSlot },
+        }));
+      }
+    }
+    if (!packageIdentityResolved) {
+      throw new AdapterManifestLoadError(
+        packageRoot ?? this.platformRoot,
+        'Cannot verify adapter package identity for slot protection while package metadata is unresolved.',
+      );
     }
     const installed = await service.list(ctx, { kind: 'adapter' });
     if (installed.length > 1) {

@@ -57,4 +57,10 @@ export interface Subscription {
   lastTimestamp: number;
   /** IDs of events already delivered (for dedup within same timestamp) */
   seenIds: Set<string>;
+  /** Retry counts for events whose handler threw */
+  failedAttempts: Map<string, number>;
+  /** Whether a poll cycle is currently executing for this subscriber */
+  inFlight: boolean;
+  /** Whether the subscription is still active */
+  active: boolean;
 }

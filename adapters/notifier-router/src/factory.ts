@@ -19,7 +19,7 @@ import type { NotifierRouterDeps } from './types.js';
  * deps.channels = channel instances already built by the platform loader.
  */
 export function createAdapter(
-  config: NotifierAdapterOptions,
+  config: NotifierAdapterOptions | undefined,
   deps: NotifierRouterDeps
 ): INotifier {
   const channels: Record<string, INotifierChannel> = {};
@@ -39,7 +39,7 @@ export function createAdapter(
     eventBus: deps.eventBus,
     logger: deps.logger,
     channels,
-    routing: config.routing ?? [],
+    routing: config?.routing ?? [],
   });
 }
 

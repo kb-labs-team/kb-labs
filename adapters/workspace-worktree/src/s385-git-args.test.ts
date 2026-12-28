@@ -78,6 +78,7 @@ describe('S-385.2 WorktreeWorkspaceAdapter git argument safety', () => {
       args: ['install', '--frozen-lockfile', '--ignore-scripts'],
     });
 
+    await adapter.release('wt_safe');
     await adapter.destroy('wt_safe');
     expect(exec).not.toHaveBeenCalled();
     expect(vi.mocked(execFile).mock.calls.map(([file, args]) => ({ file, args }))).toContainEqual({

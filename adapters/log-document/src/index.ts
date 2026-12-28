@@ -58,6 +58,29 @@ interface LogMetaDoc extends BaseDocument {
 }
 
 const META_COLLECTION = "log_meta";
+const DEFAULT_MAX_BUFFER_SIZE = 10_000;
+const IN_QUERY_CHUNK_SIZE = 500;
+const DEFAULT_QUERY_LIMIT = 100;
+const MAX_QUERY_LIMIT = 10_000;
+
+export interface DocumentLogPersistenceConfig extends LogPersistenceConfig {
+  /** Maximum number of buffered log records kept in memory (default: 10000). */
+  maxBufferSize?: number;
+}
+
+function clampLimit(limit?: number): number {
+  if (limit === undefined || !Number.isFinite(limit) || limit <= 0) {
+    return DEFAULT_QUERY_LIMIT;
+  }
+  return Math.min(Math.floor(limit), MAX_QUERY_LIMIT);
+}
+
+function clampOffset(offset?: number): number {
+  if (offset === undefined || !Number.isFinite(offset) || offset < 0) {
+    return 0;
+  }
+  return Math.floor(offset);
+}
 
 export function encodeLogDedupKey(
   tenantId: string,
@@ -117,6 +140,7 @@ export class DocumentLogPersistence implements ILogPersistence {
   private readonly collection: string;
   private readonly batchSize: number;
   private readonly flushIntervalMs: number;
+  private readonly maxBufferSize: number;
   private readonly retentionOwner: boolean;
   private readonly counterKey: string;
   private readonly retention: Required<
@@ -133,14 +157,16 @@ export class DocumentLogPersistence implements ILogPersistence {
   >;
 
   private buffer: LogRecord[] = [];
+  private droppedCount = 0;
   private flushTimer: NodeJS.Timeout | null = null;
   private retentionTimer: NodeJS.Timeout | null = null;
+  private activeRetention: Promise<void> | null = null;
   private closed = false;
   private flushing: Promise<void> | null = null;
   private seqFloor = 0;
-  private initialised: Promise<void>;
+  private initialised: Promise<void> | null = null;
 
-  constructor(config: LogPersistenceConfig) {
+  constructor(config: DocumentLogPersistenceConfig) {
     this.docs = config.documentDatabase;
     if (typeof this.docs.transaction !== "function") {
       throw new Error(
@@ -150,12 +176,21 @@ export class DocumentLogPersistence implements ILogPersistence {
     this.collection = config.collection ?? "logs";
     this.batchSize = config.batchSize ?? 100;
     this.flushIntervalMs = config.flushInterval ?? 5_000;
+    this.maxBufferSize =
+      typeof config.maxBufferSize === "number" &&
+      Number.isFinite(config.maxBufferSize) &&
+      config.maxBufferSize > 0
+        ? Math.floor(config.maxBufferSize)
+        : DEFAULT_MAX_BUFFER_SIZE;
     this.counterKey = `commitSeq:${this.collection}`;
     this.retentionOwner =
       config.retentionOwner ?? process.env.KB_LOG_RETENTION_OWNER !== "false";
     this.retention = { ...DEFAULT_RETENTION, ...(config.retention ?? {}) };
 
-    this.initialised = this.initializeCollections();
+    // Kick off initialisation eagerly while attaching a rejection handler so
+    // transient startup errors do not trigger UnhandledPromiseRejection and
+    // subsequent calls can retry.
+    this.ensureInitialised();
 
     this.flushTimer = setInterval(() => {
       this.scheduleFlush();
@@ -165,6 +200,62 @@ export class DocumentLogPersistence implements ILogPersistence {
         void this.runRetention();
       }, this.retention.cleanupIntervalMs).unref();
     }
+  }
+
+  /** Number of buffered log records dropped due to maxBufferSize overflow. */
+  get droppedRecords(): number {
+    return this.droppedCount;
+  }
+
+  private ensureInitialised(): Promise<void> {
+    if (!this.initialised) {
+      const init = this.initializeCollections();
+      init.catch(() => {
+        if (this.initialised === init) {
+          this.initialised = null;
+        }
+      });
+      this.initialised = init;
+    }
+    return this.initialised;
+  }
+
+  private shouldDropRecord(record: LogRecord): boolean {
+    return (
+      this.retention.maxAgeDebug === 0 &&
+      (record.level === "debug" || record.level === "trace")
+    );
+  }
+
+  private enqueueRecords(records: readonly LogRecord[]): void {
+    for (const record of records) {
+      this.buffer.push(record);
+    }
+    if (this.buffer.length > this.maxBufferSize) {
+      const overflow = this.buffer.length - this.maxBufferSize;
+      this.droppedCount += overflow;
+      this.buffer = this.buffer.slice(overflow);
+    }
+  }
+
+  private async findByInChunks(
+    db: IDocumentDatabase,
+    field: "logId" | "dedupKey",
+    values: readonly string[],
+  ): Promise<LogDoc[]> {
+    const results: LogDoc[] = [];
+    for (let i = 0; i < values.length; i += IN_QUERY_CHUNK_SIZE) {
+      const chunk = values.slice(i, i + IN_QUERY_CHUNK_SIZE);
+      const rows = await db.find<LogDoc>(
+        this.collection,
+        { [field]: { $in: chunk } } as DocumentFilter<LogDoc>,
+        { limit: chunk.length },
+      );
+      for (const row of rows) {
+        results.push(row);
+      }
+    }
+    return results;
   }
 
   private async initializeCollections(): Promise<void> {
@@ -248,10 +339,10 @@ export class DocumentLogPersistence implements ILogPersistence {
   // ──────────────────────────────────────────────────────────────────────────
 
   async write(record: LogRecord): Promise<void> {
-    if (this.closed) {
+    if (this.closed || this.shouldDropRecord(record)) {
       return;
     }
-    this.buffer.push(record);
+    this.enqueueRecords([record]);
     if (record.level === "error" || record.level === "fatal") {
       await this.flush();
       return;
@@ -268,7 +359,14 @@ export class DocumentLogPersistence implements ILogPersistence {
     if (records.length === 0) {
       return;
     }
-    this.buffer.push(...records);
+    const kept =
+      this.retention.maxAgeDebug === 0
+        ? records.filter((r) => !this.shouldDropRecord(r))
+        : records;
+    if (kept.length === 0) {
+      return;
+    }
+    this.enqueueRecords(kept);
     if (this.buffer.length >= this.batchSize) {
       this.scheduleFlush();
     }
@@ -284,7 +382,7 @@ export class DocumentLogPersistence implements ILogPersistence {
 
       this.flushing = (async () => {
         try {
-          await this.initialised;
+          await this.ensureInitialised();
           // Deduplicate within the in-memory batch first.
           const deduped: LogRecord[] = [];
           const seenLogIds = new Set<string>();
@@ -301,11 +399,7 @@ export class DocumentLogPersistence implements ILogPersistence {
             try {
               await this.runInTx(async (db) => {
                 const candidateIds = deduped.map((r) => r.id);
-                const existing = await db.find<LogDoc>(
-                  this.collection,
-                  { logId: { $in: candidateIds } },
-                  { limit: candidateIds.length },
-                );
+                const existing = await this.findByInChunks(db, "logId", candidateIds);
                 const existingIds = new Set(existing.map((doc) => doc.logId));
                 const toWrite = deduped.filter((r) => !existingIds.has(r.id));
                 if (toWrite.length === 0) {
@@ -371,8 +465,16 @@ export class DocumentLogPersistence implements ILogPersistence {
             }
           }
         } catch (err) {
-          // Re-queue on failure so the next attempt picks up the lost batch.
-          this.buffer.unshift(...batch);
+          // Re-queue on failure without spread args (prevents V8 stack overflow
+          // on large batches), preserving newest records within maxBufferSize.
+          const combined = batch.concat(this.buffer);
+          if (combined.length > this.maxBufferSize) {
+            const overflow = combined.length - this.maxBufferSize;
+            this.droppedCount += overflow;
+            this.buffer = combined.slice(overflow);
+          } else {
+            this.buffer = combined;
+          }
           throw err;
         } finally {
           this.flushing = null;
@@ -391,7 +493,7 @@ export class DocumentLogPersistence implements ILogPersistence {
   async ingestCommittedBatch(
     items: readonly CommittedLogIngestItem[],
   ): Promise<CommittedLogIngestResult> {
-    await this.initialised;
+    await this.ensureInitialised();
     if (items.length === 0) {
       return { accepted: [], duplicates: [], conflicts: [] };
     }
@@ -406,18 +508,8 @@ export class DocumentLogPersistence implements ILogPersistence {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         return await this.runInTx(async (db) => {
-          const [existingByDedupRows, existingByLogIdRows] = await Promise.all([
-            db.find<LogDoc>(
-              this.collection,
-              { dedupKey: { $in: uniqueKeys } },
-              { limit: uniqueKeys.length },
-            ),
-            db.find<LogDoc>(
-              this.collection,
-              { logId: { $in: uniqueLogIds } },
-              { limit: uniqueLogIds.length },
-            ),
-          ]);
+          const existingByDedupRows = await this.findByInChunks(db, "dedupKey", uniqueKeys);
+          const existingByLogIdRows = await this.findByInChunks(db, "logId", uniqueLogIds);
           const existingByKey = new Map<string, LogDoc>();
           for (const doc of existingByDedupRows) {
             if (doc.dedupKey) {
@@ -621,7 +713,7 @@ export class DocumentLogPersistence implements ILogPersistence {
   }
 
   async getLatestCommitSeq(): Promise<number> {
-    await this.initialised;
+    await this.ensureInitialised();
     const rows = await this.docs.find<LogMetaDoc>(
       META_COLLECTION,
       { counterKey: { $eq: this.counterKey } },
@@ -633,9 +725,9 @@ export class DocumentLogPersistence implements ILogPersistence {
   async queryAfterSeq(
     afterCommitSeq: number,
     filters: LogQuery = {},
-    limit = 100,
+    limit = DEFAULT_QUERY_LIMIT,
   ): Promise<LogRecord[]> {
-    await this.initialised;
+    await this.ensureInitialised();
     const latest = await this.getLatestCommitSeq();
     if (latest <= afterCommitSeq) {
       return [];
@@ -643,7 +735,7 @@ export class DocumentLogPersistence implements ILogPersistence {
     const filter = buildFilter({ ...filters, afterCommitSeq });
     const docs = await this.docs.find<LogDoc>(this.collection, filter, {
       sort: { commitSeq: 1 },
-      limit,
+      limit: clampLimit(limit),
     });
     return docs.map(toLogRecord);
   }
@@ -668,10 +760,10 @@ export class DocumentLogPersistence implements ILogPersistence {
       sortOrder?: "asc" | "desc";
     },
   ): Promise<{ logs: LogRecord[]; total: number; hasMore: boolean }> {
-    await this.initialised;
+    await this.ensureInitialised();
     const filter = buildFilter(query);
-    const limit = options?.limit ?? 100;
-    const offset = options?.offset ?? 0;
+    const limit = clampLimit(options?.limit);
+    const offset = clampOffset(options?.offset);
     const sortField = options?.sortBy ?? "timestamp";
     const sortDir = options?.sortOrder === "asc" ? 1 : -1;
 
@@ -692,7 +784,7 @@ export class DocumentLogPersistence implements ILogPersistence {
   }
 
   async getById(id: string): Promise<LogRecord | null> {
-    await this.initialised;
+    await this.ensureInitialised();
     const docs = await this.docs.find<LogDoc>(
       this.collection,
       { logId: { $eq: id } },
@@ -706,7 +798,7 @@ export class DocumentLogPersistence implements ILogPersistence {
     searchText: string,
     options?: { limit?: number; offset?: number; filters?: LogQuery },
   ): Promise<{ logs: LogRecord[]; total: number; hasMore: boolean }> {
-    await this.initialised;
+    await this.ensureInitialised();
     const textFilter: DocumentFilter<LogDoc> = {
       message: { $contains: searchText },
     };
@@ -715,8 +807,8 @@ export class DocumentLogPersistence implements ILogPersistence {
       Object.keys(structuredFilter).length === 0
         ? textFilter
         : { $and: [structuredFilter, textFilter] };
-    const limit = options?.limit ?? 100;
-    const offset = options?.offset ?? 0;
+    const limit = clampLimit(options?.limit);
+    const offset = clampOffset(options?.offset);
 
     const [total, docs] = await Promise.all([
       this.docs.count<LogDoc>(this.collection, filter),
@@ -735,7 +827,7 @@ export class DocumentLogPersistence implements ILogPersistence {
   }
 
   async deleteOlderThan(beforeTimestamp: number): Promise<number> {
-    await this.initialised;
+    await this.ensureInitialised();
     return this.docs.deleteMany<LogDoc>(this.collection, {
       timestamp: { $lt: beforeTimestamp },
     });
@@ -745,7 +837,7 @@ export class DocumentLogPersistence implements ILogPersistence {
     levels: string[],
     beforeTimestamp: number,
   ): Promise<number> {
-    await this.initialised;
+    await this.ensureInitialised();
     return this.docs.deleteMany<LogDoc>(this.collection, {
       $and: [
         { level: { $in: levels as LogLevel[] } },
@@ -760,7 +852,7 @@ export class DocumentLogPersistence implements ILogPersistence {
     newestTimestamp: number;
     sizeBytes: number;
   }> {
-    await this.initialised;
+    await this.ensureInitialised();
     const [totalLogs, oldest, newest] = await Promise.all([
       this.docs.count<LogDoc>(this.collection, {}),
       this.docs.find<LogDoc>(
@@ -788,6 +880,9 @@ export class DocumentLogPersistence implements ILogPersistence {
 
   async close(): Promise<void> {
     if (this.closed) {
+      if (this.activeRetention) {
+        await this.activeRetention;
+      }
       return;
     }
     this.closed = true;
@@ -800,6 +895,14 @@ export class DocumentLogPersistence implements ILogPersistence {
       this.retentionTimer = null;
     }
     await this.flush();
+    if (this.activeRetention) {
+      await this.activeRetention;
+    }
+  }
+
+  /** Alias for close(). */
+  async dispose(): Promise<void> {
+    return this.close();
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -807,9 +910,16 @@ export class DocumentLogPersistence implements ILogPersistence {
   // ──────────────────────────────────────────────────────────────────────────
 
   private async runRetention(): Promise<void> {
-    if (this.closed) {
+    if (this.closed || this.activeRetention) {
       return;
     }
+    this.activeRetention = this.executeRetention().finally(() => {
+      this.activeRetention = null;
+    });
+    await this.activeRetention;
+  }
+
+  private async executeRetention(): Promise<void> {
     const now = Date.now();
     try {
       await this.expire(["trace", "debug"], this.retention.maxAgeDebug, now);
@@ -888,26 +998,29 @@ const buildFilter = (query: LogQuery): DocumentFilter<LogDoc> => {
   return { $and: clauses };
 };
 
-const toLogRecord = (doc: LogDoc): LogRecord => ({
-  id: doc.logId,
-  timestamp: doc.timestamp,
-  level: doc.level,
-  message: doc.message,
-  fields:
-    typeof doc.commitSeq === "number" && doc.fields._commitSeq === undefined
-      ? { ...doc.fields, _commitSeq: doc.commitSeq }
-      : doc.fields,
-  source: doc.source,
-});
+const toLogRecord = (doc: LogDoc): LogRecord => {
+  const fields = doc.fields && typeof doc.fields === "object" ? doc.fields : {};
+  return {
+    id: doc.logId,
+    timestamp: doc.timestamp,
+    level: doc.level,
+    message: doc.message,
+    fields:
+      typeof doc.commitSeq === "number" && fields._commitSeq === undefined
+        ? { ...fields, _commitSeq: doc.commitSeq }
+        : fields,
+    source: doc.source,
+  };
+};
 
 export function createAdapter(
-  config: LogPersistenceConfig,
+  config: DocumentLogPersistenceConfig,
   deps?: Record<string, unknown>,
 ): DocumentLogPersistence {
   // deps.documentDatabase is injected by the adapter-loader when the manifest
   // declares requires.adapters = [{ id: "documentDatabase" }]. Merge it in so
   // callers don't need to duplicate the reference in adapterOptions config.
-  const resolved: LogPersistenceConfig = deps?.["documentDatabase"]
+  const resolved: DocumentLogPersistenceConfig = deps?.["documentDatabase"]
     ? {
         ...config,
         documentDatabase: deps["documentDatabase"] as IDocumentDatabase,

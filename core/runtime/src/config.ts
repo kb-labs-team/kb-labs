@@ -94,7 +94,7 @@ export type AdapterValue = string | string[] | null;
  * - null: NoOp adapter
  */
 export interface AdaptersConfig {
-  /** Analytics adapter package(s) (e.g., "@kb-labs/analytics-adapter" or ["@kb-labs/analytics-file", "@kb-labs/analytics-posthog"]) */
+  /** Analytics adapter package(s) (e.g., "@kb-labs/adapters-analytics-sqlite") */
   analytics?: AdapterValue;
   /** Vector store adapter package(s) (e.g., "@kb-labs/adapters-qdrant") */
   vectorStore?: AdapterValue;
@@ -104,7 +104,7 @@ export interface AdaptersConfig {
   embeddings?: AdapterValue;
   /** Cache adapter package(s) (e.g., "@kb-labs/adapters-redis") */
   cache?: AdapterValue;
-  /** Storage adapter package(s) (e.g., "@kb-labs/data-store") */
+  /** Storage adapter package(s) (e.g., "@kb-labs/adapters-fs") */
   storage?: AdapterValue;
   /** Logger adapter package(s) (e.g., "@kb-labs/adapters-pino") */
   logger?: AdapterValue;
@@ -122,7 +122,7 @@ export interface AdaptersConfig {
   environment?: AdapterValue;
   /** Workspace provider adapter package(s) (e.g., "@kb-labs/adapters-workspace-localfs") */
   workspace?: AdapterValue;
-  /** Snapshot provider adapter package(s) (e.g., "@kb-labs/adapters-snapshot-localfs") */
+  /** Snapshot provider adapter package(s) */
   snapshot?: AdapterValue;
   /** Notifier router adapter (e.g., "@kb-labs/notifier-router"). Config goes in adapterOptions.notifier. */
   notifier?: AdapterValue;

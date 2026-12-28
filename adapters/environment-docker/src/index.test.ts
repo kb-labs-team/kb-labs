@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -339,5 +339,150 @@ describe('DockerEnvironmentAdapter', () => {
     expect(capabilities.supportsLeaseRenewal).toBe(true);
     expect(capabilities.supportsSnapshots).toBe(false);
     expect(capabilities.custom?.provider).toBe('docker-cli');
+  });
+
+  describe('hardening regression tests', () => {
+    it('validates extraHosts entries against option injection, null bytes, and newlines', () => {
+      for (const badHost of ['', '--privileged', '-h', 'host\0name', 'host\nname', 'host\rname']) {
+        expect(() => new DockerEnvironmentAdapter({ extraHosts: [badHost] })).toThrow('Disallowed Docker extraHosts');
+      }
+      expect(() => new DockerEnvironmentAdapter({ extraHosts: ['host.docker.internal:host-gateway'] })).not.toThrow();
+    });
+
+    it('honors autoRemove: false and deduplicates identical root mounts in start()', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'docker-autoremove-'));
+      const workspace = join(directory, 'repo');
+      const argsLog = join(directory, 'args.json');
+      const dockerBinary = join(directory, 'docker');
+      writeFileSync(
+        dockerBinary,
+        `#!/usr/bin/env node\nconst fs = require('node:fs');\nfs.writeFileSync(${JSON.stringify(argsLog)}, JSON.stringify(process.argv.slice(2)));\nprocess.stdout.write('ready\\n');\nprocess.stdin.resume();\nprocess.stdin.on('end', () => process.exit(0));\n`,
+      );
+      chmodSync(dockerBinary, 0o755);
+      const execDocker = vi.fn(async ([command]: string[]) => (command === 'ps' ? '' : 'ok'));
+      const adapter = new DockerEnvironmentAdapter({
+        dockerBinary,
+        execDocker,
+        autoRemove: false,
+      });
+
+      try {
+        const { environmentId } = await adapter.reserve({ runId: 'no-rm-dup-root' });
+        await adapter.start(environmentId, {
+          workspacePath: workspace,
+          executionPolicy: {
+            mounts: [
+              { path: '.', access: 'read-only' },
+              { path: '/workspace', access: 'read-only' },
+            ],
+            environment: {},
+          },
+        });
+        await adapter.dispose();
+
+        const runArgs = JSON.parse(readFileSync(argsLog, 'utf8')) as string[];
+        expect(runArgs).not.toContain('--rm');
+        const mountArgs = runArgs.filter((arg) => arg.includes('target=/workspace'));
+        expect(mountArgs).toHaveLength(1);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    it('caps pre-ready stderr diagnostics buffer and detaches listener once ready', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'docker-diag-cap-'));
+      const dockerBinary = join(directory, 'docker');
+      writeFileSync(
+        dockerBinary,
+        `#!/usr/bin/env node\nprocess.stderr.write('x'.repeat(128 * 1024));\nprocess.exit(1);\n`,
+      );
+      chmodSync(dockerBinary, 0o755);
+      const execDocker = vi.fn(async ([command]: string[]) => (command === 'ps' ? '' : 'ok'));
+      const adapter = new DockerEnvironmentAdapter({ dockerBinary, execDocker });
+
+      try {
+        const { environmentId } = await adapter.reserve({ runId: 'stderr-cap' });
+        let err: { originalError?: { diagnostics?: string } } | undefined;
+        try {
+          await adapter.start(environmentId, {
+            workspacePath: '/repo',
+            executionPolicy: { mounts: [], environment: {} },
+          });
+        } catch (e: unknown) {
+          err = e as { originalError?: { diagnostics?: string } };
+        }
+
+        expect(err).toBeDefined();
+        expect(err?.originalError?.diagnostics?.length).toBeLessThanOrEqual(64 * 1024);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    it('rejects start() when container startup exceeds startupTimeoutMs', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'docker-ready-timeout-'));
+      const dockerBinary = join(directory, 'docker');
+      writeFileSync(
+        dockerBinary,
+        `#!/usr/bin/env node\nsetTimeout(() => process.exit(0), 5000);\nprocess.stdin.resume();\nprocess.stdin.on('end', () => process.exit(0));\n`,
+      );
+      chmodSync(dockerBinary, 0o755);
+      const execDocker = vi.fn(async ([command]: string[]) => (command === 'ps' ? '' : 'ok'));
+      const adapter = new DockerEnvironmentAdapter({
+        dockerBinary,
+        execDocker,
+        startupTimeoutMs: 100,
+      });
+
+      try {
+        const { environmentId } = await adapter.reserve({ runId: 'ready-timeout' });
+        await expect(adapter.start(environmentId, {
+          workspacePath: '/repo',
+          executionPolicy: { mounts: [], environment: {} },
+        })).rejects.toMatchObject({
+          originalError: expect.objectContaining({ message: expect.stringContaining('timed out') }),
+        });
+      } finally {
+        await adapter.dispose();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }, 5000);
+
+    it('expires stale reservations past their TTL', async () => {
+      const adapter = new DockerEnvironmentAdapter({ execDocker: async () => 'ok' });
+      const { environmentId } = await adapter.reserve({ runId: 'ttl-expired', ttlMs: 10 });
+      await new Promise((resolve) => { setTimeout(resolve, 25); });
+      await expect(adapter.start(environmentId, {
+        workspacePath: '/repo',
+        executionPolicy: { mounts: [], environment: {} },
+      })).rejects.toThrow('No reservation found');
+    });
+
+    it('drains >128 KiB of stderr before ready without stalling startup', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'docker-stderr-drain-'));
+      const dockerBinary = join(directory, 'docker');
+      writeFileSync(
+        dockerBinary,
+        `#!/usr/bin/env node\nprocess.stderr.write('e'.repeat(192 * 1024), () => { process.stdout.write('ready\\n'); });\nsetTimeout(() => process.exit(0), 2000);\n`,
+      );
+      chmodSync(dockerBinary, 0o755);
+      const execDocker = vi.fn(async ([command]: string[]) => (command === 'ps' ? '' : 'ok'));
+      const adapter = new DockerEnvironmentAdapter({
+        dockerBinary,
+        execDocker,
+        startupTimeoutMs: 2000,
+      });
+
+      try {
+        const { environmentId } = await adapter.reserve({ runId: 'stderr-drain' });
+        await expect(adapter.start(environmentId, {
+          workspacePath: '/repo',
+          executionPolicy: { mounts: [], environment: {} },
+        })).resolves.toMatchObject({ environmentId });
+      } finally {
+        await adapter.dispose();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }, 5000);
   });
 });

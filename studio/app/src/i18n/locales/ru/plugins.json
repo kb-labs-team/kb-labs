@@ -104,7 +104,9 @@
     "unavailable": "Не удалось проверить наличие обновлений в реестре.",
     "inventoryUnavailable": "Не удалось загрузить установленные пакеты для проверки обновлений.",
     "empty": "Все плагины проекта, плагины платформы и платформенные адаптеры обновлены.",
-    "updateAction": "Обновить до v{version}"
+    "updateAction": "Обновить до v{version}",
+    "updatingAction": "Обновление…",
+    "updatingToast": "Обновляем {name} до v{version}…"
   },
   "sources": {
     "registryTitle": "Настроенные реестры",

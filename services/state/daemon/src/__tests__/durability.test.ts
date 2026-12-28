@@ -514,4 +514,32 @@ describe('StateBroker durability', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('gives sorted sets at least a 24h TTL and preserves longer existing expiries', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'kb-state-broker-zset-ttl-'));
+    const journal = path.join(root, 'state-broker', 'journal.jsonl');
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    try {
+      const before = Date.now();
+      const broker = await AppendOnlyJournalStateBroker.open(root);
+      await broker.zadd('eventbus:topic', 1, 'evt-1');
+
+      const longTtl = 3 * DAY_MS;
+      await broker.set('eventbus:long', [], longTtl);
+      await broker.zadd('eventbus:long', 2, 'evt-2');
+      await broker.stop();
+
+      const records = (await readFile(journal, 'utf8'))
+        .trimEnd()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { key: string; expiresAt: number });
+      const defaultZset = records.filter((r) => r.key === 'eventbus:topic').at(-1);
+      const longZset = records.filter((r) => r.key === 'eventbus:long').at(-1);
+
+      expect(defaultZset!.expiresAt).toBeGreaterThanOrEqual(before + DAY_MS - 1_000);
+      expect(longZset!.expiresAt).toBeGreaterThanOrEqual(before + longTtl - 1_000);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

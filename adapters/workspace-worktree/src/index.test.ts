@@ -331,4 +331,120 @@ describe('WorktreeWorkspaceAdapter', () => {
       expect(defaultInstallCalls).toHaveLength(1);
     });
   });
+
+  describe('hardening regression tests', () => {
+    it('keeps status active while refCount > 0, floors refCount at 0, and blocks destroy while referenced', async () => {
+      const adapter = new WorktreeWorkspaceAdapter({
+        workspace: { projectRoot: '/repo', platformRoot: '/platform' },
+        initSubmodules: false,
+        installDeps: false,
+        toolDistPaths: [],
+      });
+      const records = Reflect.get(adapter, 'records') as Map<string, {
+        workspaceId: string;
+        worktreePath: string;
+        branch: string;
+        status: string;
+        createdAt: string;
+        refCount: number;
+        repoRoot: string;
+        worktreeBaseDir: string;
+      }>;
+      vi.mocked(existsSync).mockReturnValue(true);
+      records.set('wt_ref', {
+        workspaceId: 'wt_ref',
+        worktreePath: '/repo/.worktrees/wt_ref',
+        branch: 'main',
+        status: 'ready',
+        createdAt: new Date().toISOString(),
+        refCount: 2,
+        repoRoot: '/repo',
+        worktreeBaseDir: '/repo/.worktrees',
+      });
+
+      await adapter.release('wt_ref');
+      expect(records.get('wt_ref')?.refCount).toBe(1);
+      expect((await adapter.getStatus('wt_ref')).status).toBe('ready');
+      await expect(adapter.destroy('wt_ref')).rejects.toThrow('still in use');
+
+      await adapter.release('wt_ref');
+      expect(records.get('wt_ref')?.refCount).toBe(0);
+      expect((await adapter.getStatus('wt_ref')).status).toBe('released');
+
+      await adapter.release('wt_ref');
+      expect(records.get('wt_ref')?.refCount).toBe(0);
+
+      await adapter.destroy('wt_ref');
+      expect(records.has('wt_ref')).toBe(false);
+    });
+
+    it('serializes concurrent materialize() calls for the same workspace', async () => {
+      const { execFile } = await import('node:child_process');
+      const execFileMock = vi.mocked(execFile);
+      const originalImpl = execFileMock.getMockImplementation();
+      let inFlight = 0;
+      let maxInFlight = 0;
+
+      execFileMock.mockImplementation(((
+        _file: string,
+        args: string[],
+        _opts: unknown,
+        cb: (err: null, res: { stdout: string; stderr: string }) => void,
+      ) => {
+        if (args[0] === 'worktree' && args[1] === 'add') {
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          setTimeout(() => {
+            inFlight -= 1;
+            cb(null, { stdout: '', stderr: '' });
+          }, 20);
+          return {} as ReturnType<typeof execFile>;
+        }
+        const stdout = (args[0] === 'rev-parse' && args.includes('--verify'))
+          || args.join(' ') === 'rev-parse HEAD'
+          ? 'a'.repeat(40)
+          : '';
+        cb(null, { stdout, stderr: '' });
+        return {} as ReturnType<typeof execFile>;
+      }) as typeof execFile);
+
+      vi.mocked(existsSync).mockReturnValue(false);
+      const adapter = new WorktreeWorkspaceAdapter({
+        workspace: { projectRoot: '/repo', platformRoot: '/platform' },
+        initSubmodules: false,
+        installDeps: false,
+        toolDistPaths: [],
+      });
+
+      try {
+        await Promise.all([
+          adapter.materialize({ workspaceId: 'wt_conc_1', sourceRef: 'main' }).catch(() => {}),
+          adapter.materialize({ workspaceId: 'wt_conc_2', sourceRef: 'main' }).catch(() => {}),
+        ]);
+        expect(maxInFlight).toBe(1);
+      } finally {
+        if (originalImpl) {
+          execFileMock.mockImplementation(originalImpl);
+        }
+      }
+    });
+
+    it('rejects toolDistPaths traversal attempts', async () => {
+      const adapterTraversal = new WorktreeWorkspaceAdapter({
+        workspace: { projectRoot: '/repo', platformRoot: '/platform' },
+        toolDistPaths: ['../outside/dist'],
+      });
+      await expect(
+        adapterTraversal.materialize({ workspaceId: 'wt_bad_dist', sourceRef: 'main' }),
+      ).rejects.toThrow('Invalid toolDistPath');
+
+      const adapterAbsolute = new WorktreeWorkspaceAdapter({
+        workspace: { projectRoot: '/repo', platformRoot: '/platform' },
+        toolDistPaths: ['/etc/passwd'],
+      });
+      await expect(
+        adapterAbsolute.materialize({ workspaceId: 'wt_abs_dist', sourceRef: 'main' }),
+      ).rejects.toThrow('Invalid toolDistPath');
+    });
+  });
 });

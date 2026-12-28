@@ -73,6 +73,35 @@ describe('Platform Loader', () => {
 
       expect(platform.isInitialized).toBe(true);
     });
+
+    it('should coalesce concurrent initPlatform calls into one initialization run', async () => {
+      const emitSpy = vi.spyOn(platform, 'emitLifecyclePhase');
+
+      const [first, second] = await Promise.all([
+        initPlatform({}),
+        initPlatform({}),
+      ]);
+
+      expect(first).toBe(platform);
+      expect(second).toBe(platform);
+      const startCalls = emitSpy.mock.calls.filter(([phase]) => phase === 'start');
+      const readyCalls = emitSpy.mock.calls.filter(([phase]) => phase === 'ready');
+      expect(startCalls).toHaveLength(1);
+      expect(readyCalls).toHaveLength(1);
+      emitSpy.mockRestore();
+    });
+
+    it('should leave isInitialized false when assemblyHook throws', async () => {
+      await expect(
+        initPlatform({}, process.cwd(), undefined, undefined, {
+          assemblyHook: () => {
+            throw new Error('assembly boom');
+          },
+        }),
+      ).rejects.toThrow('assembly boom');
+
+      expect(platform.isInitialized).toBe(false);
+    });
   });
 
   describe('Adapter Configuration', () => {

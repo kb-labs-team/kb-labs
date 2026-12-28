@@ -1,10 +1,10 @@
 ---
 title: "Первый плагин"
 description: "Шаблон standalone-плагина kb.plugin/3, настройки через useConfig, вызов внешнего MCP через useMcp и локальное подключение."
-updatedAt: "2026-12-26"
-sourceHash: "d9c1e5b42e82"
+updatedAt: "2026-12-28"
+sourceHash: "4da7551e665b"
 order: 3
-caseRefs: ["S-003", "S-049", "S-417", "S-428"]
+caseRefs: ["S-003", "S-049", "S-417", "S-428", "S-461"]
 keywords: ["kb.plugin/3", "kb scaffold run plugin", "useConfig", "useMcp", "плагин kb labs"]
 ---
 
@@ -55,6 +55,14 @@ keywords: ["kb.plugin/3", "kb scaffold run plugin", "useConfig", "useMcp", "пл
 Итоговое разрешение всегда считается как пересечение:
 
 `manifest grant ∩ caller RBAC / execution scope ∩ platform & project policy ∩ server tool allowlist`
+
+## Объявление и публикация доменных событий
+
+Плагин может публиковать каталогизированные доменные события для триггеров воркфлоу через `ManifestV3.exports.events` и надёжно отправлять их методом `ctx.api.events.publish()`.
+
+- Опишите каждое событие с версионированной JSON-схемой, уровнем детализации `granularity` (`"primary"` или `"detail"`), ключами локализации (`titleKey`, опционально `descriptionKey`), примерами `sample` / `sampleVariants` для dry-run и указателями `correlationKey` / `idempotencyFields`.
+- Выдайте явные права в `permissions.platform.events.publish` только для пространства имён своего плагина (зарезервированные префиксы вроде `platform.*`, `marketplace.*` и чужие префиксы плагинов отклоняются общей политикой).
+- Отправляйте события вызовом `await ctx.api.events.publish({ type, version, data })` через доверенный IPC хоста. Если надёжный издатель недоступен, вызов завершается с ошибкой `EventPublisherUnavailableError` (`KB_EVENT_PUBLISHER_UNAVAILABLE`) в режиме fail-closed. Устаревший `emit()` (best-effort) сохранён для обратной совместимости.
 
 ## Синхронизация и удаление
 

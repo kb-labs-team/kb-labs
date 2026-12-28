@@ -80,16 +80,15 @@ beforeEach(() => {
     join(tmpDir, 'bin'),
     'npm',
     `
-const { appendFileSync, copyFileSync, readFileSync, writeFileSync } = require('node:fs');
+const { appendFileSync, copyFileSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const args = process.argv.slice(2);
 const statePath = ${JSON.stringify(stateFile)};
 const state = JSON.parse(readFileSync(statePath, 'utf-8'));
 if (args[0] === 'pack') {
   appendFileSync(state.callsLogPath, JSON.stringify(args) + '\\n');
-  state.attempts = (state.attempts || 0) + 1;
-  writeFileSync(statePath, JSON.stringify(state), 'utf-8');
-  if (state.alwaysFail || (state.failBeforeSuccess && state.attempts <= state.failBeforeSuccess)) {
+  const attempts = readFileSync(state.callsLogPath, 'utf-8').trim().split('\\n').filter(Boolean).length;
+  if (state.alwaysFail || (state.failBeforeSuccess && attempts <= state.failBeforeSuccess)) {
     process.stderr.write(state.stderr || 'npm error notarget');
     process.exit(1);
   }

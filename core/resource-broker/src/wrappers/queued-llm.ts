@@ -57,6 +57,12 @@ export class QueuedLLM implements ILLM {
     private realLLM: ILLM
   ) {}
 
+  private resolveResource(options?: LLMOptions): string {
+    // Use resource from metadata if provided (set by LLMRouter), fallback to 'llm'
+    const routedResource = options?.metadata?.resource;
+    return !routedResource || routedResource === 'llm:default' ? 'llm' : routedResource;
+  }
+
   /**
    * Generate a completion through the queue.
    *
@@ -68,10 +74,7 @@ export class QueuedLLM implements ILLM {
   async complete(prompt: string, options?: QueuedLLMOptions): Promise<LLMResponse> {
     const priority: ResourcePriority = options?.priority ?? 'normal';
     const estimatedTokens = estimateTokens(prompt);
-
-    // Use resource from metadata if provided (set by LLMRouter), fallback to 'llm'
-    const routedResource = options?.metadata?.resource;
-    const resource = !routedResource || routedResource === 'llm:default' ? 'llm' : routedResource;
+    const resource = this.resolveResource(options);
 
     const response = await this.broker.enqueue<LLMResponse>({
       resource,
@@ -99,27 +102,44 @@ export class QueuedLLM implements ILLM {
   }
 
   /**
-   * Stream a completion (bypasses queue for real-time UX).
+   * Stream a completion guarded by broker rate-limit admission (`tryAcquire`).
    *
-   * Streaming is passed through directly to the underlying LLM
-   * because:
-   * 1. Real-time user experience requires immediate response
-   * 2. Token counting happens after streaming completes
-   * 3. Rate limits are still enforced by the underlying adapter
+   * Acquires a permit before starting the underlying stream and holds it until
+   * iteration completes, errors, or is terminated early (`return()` / `break`),
+   * releasing idempotently in `finally`.
    *
    * @param prompt - Text prompt
    * @param options - Optional generation options
    * @returns Async iterable of text chunks
    */
-  stream(prompt: string, options?: LLMOptions): AsyncIterable<string> {
-    // Pass through to real LLM for real-time streaming
-    return this.realLLM.stream(prompt, options);
+  async *stream(prompt: string, options?: LLMOptions): AsyncIterable<string> {
+    const resource = this.resolveResource(options);
+    const estimatedTokens = estimateTokens(prompt);
+    const permit = await this.broker.tryAcquire(resource, { tokens: estimatedTokens });
+
+    if (!permit.allowed) {
+      throw new Error(`Rate limit exceeded for resource '${resource}'`);
+    }
+
+    let released = false;
+    const releaseOnce = async (): Promise<void> => {
+      if (released) {return;}
+      released = true;
+      await permit.release();
+    };
+
+    try {
+      for await (const chunk of this.realLLM.stream(prompt, options)) {
+        yield chunk;
+      }
+    } finally {
+      await releaseOnce();
+    }
   }
 
   /**
-   * Chat with native tool calling support (proxies to underlying LLM).
-   * Currently NOT queued - passes through directly for simplicity.
-   * TODO: Add queueing support when needed.
+   * Chat with native tool calling support, guarded by broker rate-limit
+   * admission (`tryAcquire`).
    */
   async chatWithTools(
     messages: LLMMessage[],
@@ -130,9 +150,21 @@ export class QueuedLLM implements ILLM {
       throw new Error('Underlying LLM does not support chatWithTools');
     }
 
-    // TODO: Route through queue for rate limiting
-    // For now, pass through directly to avoid complexity
-    return this.realLLM.chatWithTools(messages, options);
+    const resource = this.resolveResource(options);
+    const estimatedTokens = estimateTokens(
+      messages.map(m => (typeof m.content === 'string' ? m.content : '')).join('\n')
+    );
+    const permit = await this.broker.tryAcquire(resource, { tokens: estimatedTokens });
+
+    if (!permit.allowed) {
+      throw new Error(`Rate limit exceeded for resource '${resource}'`);
+    }
+
+    try {
+      return await this.realLLM.chatWithTools(messages, options);
+    } finally {
+      await permit.release();
+    }
   }
 }
 

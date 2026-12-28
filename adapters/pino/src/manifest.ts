@@ -13,7 +13,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: "1.0.0",
   id: "pino-logger",
   name: "Pino Logger",
-  version: "1.0.0",
+  version: "2.123.0",
   description: "Production-ready structured logger based on Pino",
   author: "KB Labs Team",
   license: "KBPL-1.1",
@@ -47,6 +47,11 @@ export const manifest: AdapterManifest = {
         bufferSize: { type: "number", default: 1000 },
         bufferMaxAge: { type: "number", default: 3600000 },
       },
+    },
+    maxPendingDeliveries: {
+      type: "number",
+      default: 1000,
+      description: "Maximum concurrent pending onLog sink deliveries before dropping.",
     },
   },
 };

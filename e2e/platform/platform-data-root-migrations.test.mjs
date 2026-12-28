@@ -9,7 +9,6 @@ import test from 'node:test';
 const workspaceRoot = fileURLToPath(new URL('../..', import.meta.url));
 const migrationScripts = [
   ['adapters/analytics-sqlite/scripts/migrate-from-jsonl.mjs', 'analytics/analytics.sqlite'],
-  ['adapters/analytics-duckdb/scripts/migrate-from-jsonl.mjs', 'analytics/analytics.duckdb'],
 ];
 
 // case: S-228.1

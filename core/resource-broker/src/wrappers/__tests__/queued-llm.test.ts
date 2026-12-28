@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { QueuedLLM } from '../queued-llm.js';
 import type { ILLM, LLMResponse } from '@kb-labs/core-platform';
-import type { IResourceBroker, ResourceRequest, ResourceResponse } from '../../types.js';
+import type { IResourceBroker, ResourceRequest, ResourceResponse, TryAcquireOptions, TryAcquireResult } from '../../types.js';
 
 type EnqueueRequest = Omit<ResourceRequest, 'id' | 'createdAt'>;
 
@@ -25,9 +25,17 @@ describe('QueuedLLM', () => {
     usage: { promptTokens: 10, completionTokens: 5 },
   };
 
+  let tryAcquireRelease: ReturnType<typeof vi.fn<() => Promise<void>>>;
+  let tryAcquireMock: ReturnType<typeof vi.fn<(resource: string, opts?: TryAcquireOptions) => Promise<TryAcquireResult>>>;
+
   beforeEach(() => {
     enqueueCall = null;
     enqueueCalled = false;
+    tryAcquireRelease = vi.fn<() => Promise<void>>(async () => {});
+    tryAcquireMock = vi.fn<(resource: string, opts?: TryAcquireOptions) => Promise<TryAcquireResult>>(async () => ({
+      allowed: true,
+      release: tryAcquireRelease,
+    }));
 
     // Mock broker that captures enqueue calls
     mockBroker = {
@@ -45,10 +53,7 @@ describe('QueuedLLM', () => {
       },
       register: () => {},
       registerLimit: () => {},
-      tryAcquire: async () => ({
-        allowed: false,
-        release: async () => {},
-      }),
+      tryAcquire: tryAcquireMock,
       getStats: () => ({
         resources: {},
         totalRequests: 0,
@@ -215,23 +220,69 @@ describe('QueuedLLM', () => {
     });
   });
 
-  describe('stream passthrough', () => {
-    it('should bypass queue for streaming (real-time UX)', async () => {
+  describe('stream permit guard', () => {
+    it('acquires and releases permit on full stream consumption without queueing', async () => {
       const chunks: string[] = [];
       for await (const chunk of queuedLLM.stream('Hello')) {
         chunks.push(chunk);
       }
 
       expect(chunks).toEqual(['chunk1', 'chunk2']);
-      // Stream should NOT go through broker
       expect(enqueueCalled).toBe(false);
-      // Stream should go directly to realLLM
+      expect(tryAcquireMock).toHaveBeenCalledWith('llm', expect.objectContaining({ tokens: expect.any(Number) }));
+      expect(tryAcquireRelease).toHaveBeenCalledTimes(1);
       expect(mockLLM.stream).toHaveBeenCalledWith('Hello', undefined);
+    });
+
+    it('releases permit on early break from stream iteration', async () => {
+      const chunks: string[] = [];
+      for await (const chunk of queuedLLM.stream('Hello')) {
+        chunks.push(chunk);
+        break;
+      }
+
+      expect(chunks).toEqual(['chunk1']);
+      expect(tryAcquireMock).toHaveBeenCalledTimes(1);
+      expect(tryAcquireRelease).toHaveBeenCalledTimes(1);
+    });
+
+    it('releases permit when underlying stream throws', async () => {
+      mockLLM.stream = vi.fn(async function* () {
+        yield 'chunk1';
+        throw new Error('stream failure');
+      });
+
+      const chunks: string[] = [];
+      await expect(async () => {
+        for await (const chunk of queuedLLM.stream('Hello')) {
+          chunks.push(chunk);
+        }
+      }).rejects.toThrow('stream failure');
+
+      expect(chunks).toEqual(['chunk1']);
+      expect(tryAcquireMock).toHaveBeenCalledTimes(1);
+      expect(tryAcquireRelease).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects stream when broker tryAcquire denies permit', async () => {
+      tryAcquireMock.mockResolvedValueOnce({
+        allowed: false,
+        release: tryAcquireRelease,
+      });
+
+      await expect(async () => {
+        for await (const _chunk of queuedLLM.stream('Hello')) {
+          // should not yield
+        }
+      }).rejects.toThrow(/rate limit exceeded/i);
+
+      expect(mockLLM.stream).not.toHaveBeenCalled();
+      expect(tryAcquireRelease).not.toHaveBeenCalled();
     });
   });
 
-  describe('chatWithTools passthrough', () => {
-    it('should pass through to realLLM (not queued yet)', async () => {
+  describe('chatWithTools permit guard', () => {
+    it('acquires and releases permit on successful chatWithTools call', async () => {
       const mockToolResponse = {
         content: 'Tool response',
         model: 'gpt-4o',
@@ -247,7 +298,42 @@ describe('QueuedLLM', () => {
       );
 
       expect(result).toEqual(mockToolResponse);
+      expect(tryAcquireMock).toHaveBeenCalledWith('llm', expect.objectContaining({ tokens: expect.any(Number) }));
+      expect(tryAcquireRelease).toHaveBeenCalledTimes(1);
       expect(mockLLM.chatWithTools).toHaveBeenCalled();
+    });
+
+    it('releases permit when chatWithTools throws', async () => {
+      mockLLM.chatWithTools = vi.fn(async () => {
+        throw new Error('tool failure');
+      });
+
+      await expect(
+        queuedLLM.chatWithTools([{ role: 'user', content: 'Hello' }], { tools: [], model: 'gpt-4o' })
+      ).rejects.toThrow('tool failure');
+
+      expect(tryAcquireMock).toHaveBeenCalledTimes(1);
+      expect(tryAcquireRelease).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects chatWithTools when broker tryAcquire denies permit', async () => {
+      mockLLM.chatWithTools = vi.fn(async () => ({
+        content: 'Tool response',
+        model: 'gpt-4o',
+        usage: { promptTokens: 20, completionTokens: 10 },
+        toolCalls: [],
+      }));
+      tryAcquireMock.mockResolvedValueOnce({
+        allowed: false,
+        release: tryAcquireRelease,
+      });
+
+      await expect(
+        queuedLLM.chatWithTools([{ role: 'user', content: 'Hello' }], { tools: [], model: 'gpt-4o' })
+      ).rejects.toThrow(/rate limit exceeded/i);
+
+      expect(mockLLM.chatWithTools).not.toHaveBeenCalled();
+      expect(tryAcquireRelease).not.toHaveBeenCalled();
     });
 
     it('should throw if realLLM does not support chatWithTools', async () => {

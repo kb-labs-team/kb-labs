@@ -1,8 +1,7 @@
 {
   "adapters": {
     "environment": "@kb-labs/adapters-environment-docker",
-    "workspace": "@kb-labs/adapters-workspace-localfs",
-    "snapshot": "@kb-labs/adapters-snapshot-localfs"
+    "workspace": "@kb-labs/adapters-workspace-localfs"
   },
   "adapterOptions": {
     "environment": {
@@ -14,10 +13,6 @@
     "workspace": {
       "rootDir": ".kb/runtime/workspaces",
       "registryDir": ".kb/runtime/workspace-registry"
-    },
-    "snapshot": {
-      "storageDir": ".kb/runtime/snapshots",
-      "workspaceRegistryDir": ".kb/runtime/workspace-registry"
     }
   }
 }

@@ -118,6 +118,9 @@ export class NotifierImpl implements INotifier {
 
   /** First-match routing (firewall semantics: top-down). */
   private matchRouting(event: NotificationEvent): string[] {
+    if (event.audience === 'ui-only') {
+      return [];
+    }
     for (const rule of this.opts.routing) {
       const { match } = rule;
       if (match.severity?.length && !match.severity.includes(event.severity ?? 'info')) {continue;}

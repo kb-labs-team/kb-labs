@@ -140,7 +140,7 @@ No. All paths are relative to `baseDir`. This is by design for security.
 
 | Adapter | Use Case |
 |---------|----------|
-| `@kb-labs/adapters-analytics-file` | File-based analytics storage |
+| `@kb-labs/adapters-s3` | S3 / MinIO object storage |
 
 ## Troubleshooting
 

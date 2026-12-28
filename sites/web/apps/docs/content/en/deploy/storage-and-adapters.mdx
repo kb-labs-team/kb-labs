@@ -1,10 +1,10 @@
 ---
 title: "External Storage & Adapters"
-description: "Swap SQLite, StateBroker, and local filesystem defaults for MongoDB, Redis, Qdrant, S3/MinIO, and DuckDB right from Studio or config."
-updatedAt: "2026-12-26"
+description: "Swap SQLite, StateBroker, and local filesystem defaults for MongoDB, Redis, Qdrant, and S3/MinIO right from Studio or config."
+updatedAt: "2026-12-28"
 order: 4
 caseRefs: ["S-183", "S-346", "S-419", "S-426", "S-427"]
-keywords: ["mongodb", "redis", "qdrant", "minio", "s3", "duckdb", "platform.adapters", "staged config"]
+keywords: ["mongodb", "redis", "qdrant", "minio", "s3", "platform.adapters", "staged config"]
 ---
 
 Out of the box, KB Labs needs zero external databases: documents, vectors, cache, analytics, and artifacts run on local SQLite, `StateBroker`, and disk. When you grow into a team server or multi-node setup, swap any slot without changing a single line of plugin code.
@@ -30,7 +30,7 @@ Out of the box, KB Labs needs zero external databases: documents, vectors, cache
         Click any row under **AI & Models**, **Data & Storage**, or **Observability & Notifications** (for example **Cache** or **File Storage**).
       </Step>
       <Step title="Choose the provider and env references">
-        Select `@kb-labs/adapters-redis`, `@kb-labs/adapters-qdrant`, `@kb-labs/adapters-s3`, or `@kb-labs/adapters-analytics-duckdb`. Enter credentials strictly as `${ENV_VAR}` references—old provider options clear automatically when you switch.
+        Select `@kb-labs/adapters-redis`, `@kb-labs/adapters-qdrant`, or `@kb-labs/adapters-s3`. Enter credentials strictly as `${ENV_VAR}` references—old provider options clear automatically when you switch.
       </Step>
       <Step title="Apply with safe restart">
         Changes save to a staged config file first. Click **Restart** in the bottom bar; if the new host fails readiness checks, KB Labs rolls back automatically to the last working config.
@@ -52,7 +52,7 @@ Out of the box, KB Labs needs zero external databases: documents, vectors, cache
           "cache": "@kb-labs/adapters-redis",
           "vectorStore": "@kb-labs/adapters-qdrant",
           "storage": "@kb-labs/adapters-s3",
-          "analytics": "@kb-labs/adapters-analytics-duckdb"
+          "analytics": "@kb-labs/adapters-analytics-sqlite"
         },
         "adapterOptions": {
           "documentDatabase": { "uri": "${KB_MONGODB_DSN}", "database": "kblabs" },
@@ -80,7 +80,6 @@ Out of the box, KB Labs needs zero external databases: documents, vectors, cache
 | `cache` | `StateBroker` | `@kb-labs/adapters-redis` | Yes | `url` overrides `host`/`port` |
 | `vectorStore` | SQLite | `@kb-labs/adapters-qdrant` | Yes | Falls back to `QDRANT_URL` / `QDRANT_API_KEY` |
 | `storage` | Local FS | `@kb-labs/adapters-s3` | Yes | Set `endpoint` + `forcePathStyle: true` for MinIO |
-| `analytics` | SQLite | `@kb-labs/adapters-analytics-duckdb` | Yes | Embedded SQL-native file under `KB_HOME` |
 
 ## Secret hygiene
 

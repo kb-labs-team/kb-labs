@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { configuredAdapterLoadError, configuredWorkspaceAdapterNotBuiltError, loadDiscoveredAdapterModule, loadWorkspaceAdapterModule } from '../adapter-module-loader.js';
+import { configuredAdapterLoadError, configuredWorkspaceAdapterNotBuiltError, loadCatalogAdapterEntries, loadDiscoveredAdapterModule, loadWorkspaceAdapterModule } from '../adapter-module-loader.js';
+import type { CatalogAdapter } from '@kb-labs/plugin-contracts';
 import { AdapterUnavailableError } from '@kb-labs/core-platform';
 import type { DiscoveredAdapter } from '../discover-adapters.js';
 
@@ -95,6 +96,80 @@ describe('loadDiscoveredAdapterModule', () => {
   it('fails when a requested subpath is missing instead of loading the root adapter', async () => {
     await expect(loadDiscoveredAdapterModule(adapter, '@test/sqlite/kv-missing'))
       .rejects.toThrow('kv-missing.js');
+  });
+
+  it('loads package.json#main when subpath is empty', async () => {
+    const customRoot = path.join(root, 'custom-main');
+    const dist = path.join(customRoot, 'dist');
+    await fs.mkdir(dist, { recursive: true });
+    await fs.writeFile(path.join(customRoot, 'package.json'), JSON.stringify({
+      name: '@test/custom-main',
+      main: './dist/custom-entry.js',
+    }));
+    await fs.writeFile(
+      path.join(dist, 'custom-entry.js'),
+      `export const manifest = { schema: 'kb.adapter/1', implements: 'IStorage' }; export function createAdapter() { return { entry: 'custom' }; }`,
+    );
+    const manifest: DiscoveredAdapter['module']['manifest'] = {
+      schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: 'custom-main', name: 'Custom Main', version: '1.0.0', type: 'core', implements: 'IStorage', networkRequired: false,
+    };
+    const customAdapter: DiscoveredAdapter = {
+      packageName: '@test/custom-main',
+      pkgRoot: customRoot,
+      createAdapter: () => ({}),
+      module: { manifest },
+      entrypointManifests: { '': manifest },
+    };
+
+    const loaded = await loadDiscoveredAdapterModule(customAdapter, '@test/custom-main');
+    const instance = loaded.createAdapter({}, {}) as { entry: string };
+    expect(instance.entry).toBe('custom');
+
+    const loadedWs = await loadWorkspaceAdapterModule('storage', customAdapter, '@test/custom-main');
+    const wsInstance = loadedWs.createAdapter({}, {}) as { entry: string };
+    expect(wsInstance.entry).toBe('custom');
+  });
+
+  it('discovers INotifierChannel adapters exporting createChannel without createAdapter', async () => {
+    const channelRoot = path.join(root, 'telegram-channel');
+    const dist = path.join(channelRoot, 'dist');
+    await fs.mkdir(dist, { recursive: true });
+    await fs.writeFile(path.join(channelRoot, 'package.json'), JSON.stringify({
+      name: '@test/notifier-telegram',
+      main: './dist/channel.js',
+    }));
+    await fs.writeFile(
+      path.join(dist, 'channel.js'),
+      `export function createChannel(config, channelId) { return { config, channelId }; }`,
+    );
+
+    const manifest: DiscoveredAdapter['module']['manifest'] = {
+      schema: 'kb.adapter/1',
+      manifestVersion: '1.0.0',
+      id: 'notifier-telegram',
+      name: 'Telegram Channel',
+      version: '1.0.0',
+      type: 'extension',
+      implements: 'INotifierChannel',
+      channelType: 'telegram',
+      networkRequired: true,
+    };
+    const entry: CatalogAdapter = {
+      id: '@test/notifier-telegram',
+      packageRoot: channelRoot,
+      source: 'workspace',
+      manifest: { kind: 'adapter', manifest, modulePath: path.join(dist, 'channel.js') },
+    };
+
+    const discovered = await loadCatalogAdapterEntries(
+      new Map([['@test/notifier-telegram', entry]]),
+      { development: true, workspaceRoot: root, configuredPackages: [] },
+      root,
+    );
+
+    const found = discovered.get('@test/notifier-telegram');
+    expect(found).toBeDefined();
+    expect(typeof found?.module.createChannel).toBe('function');
   });
 
   // case: S-179.6

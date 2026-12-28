@@ -60,6 +60,29 @@ export { manifest } from "./manifest.js";
  * - No locks needed (single-threaded Node.js)
  * - Memory-bounded by maxSize
  */
+const DEFAULT_MAX_SIZE = 1000;
+const DEFAULT_TTL_MS = 3600000; // 1 hour
+
+function normalizeMaxSize(value: number | undefined): number {
+  if (value === undefined) {
+    return DEFAULT_MAX_SIZE;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return DEFAULT_MAX_SIZE;
+  }
+  return Math.floor(value);
+}
+
+function normalizeTtl(value: number | undefined): number {
+  if (value === undefined) {
+    return DEFAULT_TTL_MS;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return DEFAULT_TTL_MS;
+  }
+  return value;
+}
+
 export class LogRingBufferAdapter implements ILogRingBuffer {
   private buffer: LogRecord[] = [];
   private maxSize: number;
@@ -68,8 +91,8 @@ export class LogRingBufferAdapter implements ILogRingBuffer {
   private evictions = 0;
 
   constructor(config: LogRingBufferConfig = {}) {
-    this.maxSize = config.maxSize ?? 1000;
-    this.ttl = config.ttl ?? 3600000; // 1 hour
+    this.maxSize = normalizeMaxSize(config.maxSize);
+    this.ttl = normalizeTtl(config.ttl);
   }
 
   /**
@@ -84,7 +107,7 @@ export class LogRingBufferAdapter implements ILogRingBuffer {
     this.buffer.push(record);
 
     // Evict oldest if buffer is full
-    if (this.buffer.length > this.maxSize) {
+    while (this.buffer.length > this.maxSize) {
       this.buffer.shift();
       this.evictions++;
     }
@@ -182,6 +205,12 @@ export class LogRingBufferAdapter implements ILogRingBuffer {
   clear(): void {
     this.buffer = [];
     this.evictions = 0;
+  }
+
+  /** Release buffered records and subscribers. */
+  dispose(): void {
+    this.clear();
+    this.subscribers.clear();
   }
 
   /**

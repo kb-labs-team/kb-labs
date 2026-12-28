@@ -1,5 +1,34 @@
 # Product decisions log
 
+## 2026-12-28
+
+### Release 1 includes local solo and secured team self-hosted deployments
+
+Superseding the local-only narrowing in the [2026-12-11 decision](#release-1-a-selectable-local-platform-for-one-developer):
+
+- **Release 1 ships for both solo local developers and teams.** Both deployment modes are part of the Release 1 gate (not supplemental):
+  1. **Local solo mode** (`gateway.access.mode: "local"`, macOS and Linux, selectable CLI / Workflow / MCP / Studio).
+  2. **Secured team self-hosted mode** (`gateway.access.mode: "secured"`, multi-user RBAC, owner bootstrap, invites, sessions, scoped API tokens, shared projects, and the self-hosted team/VPS deployment profile).
+- **Consequence for verification and adapters:** Agents must **not** narrow Release 1 down to solo local-only or treat secured/team runs and the adapters required by the self-hosted team profile as optional/out-of-scope. Every adapter bound or required by the team self-hosted profile (e.g., `redis`, `mongodb`, and the storage/analytics/transport/logging stack selected for self-hosted deployments) must meet its Release 1 stability, concurrency, and security gate before stable promotion.
+- **Explicitly still post-Release-1:** Distributed multi-node `kb-node` execution plane ([ADR-0064](../adr/0064-distributed-execution-plane-and-project-nodes.md), `S-420`–`S-425`) and remote Workspace Agents (local and secured team installations run on the platform-owned host with no Workspace Agent dependency).
+
+### Retirement of 6 redundant adapters (`27 → 21`)
+
+To keep the adapter catalog focused on three clean tiers (**Local**, **Cloud / Team VPS**, and **Future Enterprise**) without redundant packages:
+
+- **Removed from workspace and official Marketplace pool:**
+  - `@kb-labs/data-store` (`adapters/diskio`) → replaced by `@kb-labs/adapters-fs` (local/VPS) and `@kb-labs/adapters-s3` (cloud).
+  - `@kb-labs/adapters-analytics-duckdb` → replaced by `@kb-labs/adapters-analytics-sqlite`.
+  - `@kb-labs/adapters-analytics-file` → replaced by `@kb-labs/adapters-analytics-sqlite` (existing JSONL import scripts stay in `adapters/analytics-sqlite/scripts/`).
+  - `@kb-labs/adapters-snapshot-localfs` → unconfigured by default (`S-054`); `ISnapshotProvider` contract remains intact for future cloud snapshots.
+  - `@kb-labs/adapters-kblabs-gateway` → replaced by `@kb-labs/adapters-openai` with `baseURL`.
+  - `@kb-labs/adapters-voyage-ai` → replaced by `@kb-labs/adapters-openai/embeddings` with `baseURL`.
+- **Remaining official adapter pool (21 packages):**
+  - **Local (13):** `fs`, `sqlite`, `analytics-sqlite`, `state-broker`, `eventbus-cache`, `service-transport-http`, `pino`, `log-ringbuffer`, `log-document`, `openai`, `workspace-localfs`, `workspace-worktree`, `vibeproxy`.
+  - **Cloud / Team VPS (5):** `redis`, `mongodb`, `s3`, `qdrant`, `environment-docker`.
+  - **Future Enterprise (3):** `notifier-router`, `telegram`, `workspace-agent`.
+- `S-054.11` and `S-054.14` switch their non-default replacement fixture from `@kb-labs/adapters-analytics-file` to `@kb-labs/adapters-s3` (clean `fs` ↔ `s3` storage-ownership proof).
+
 ## 2026-12-27
 
 ### Retirement of `@kb-labs/review` (D-07)
@@ -536,6 +565,8 @@ S-054.25.
 ## 2026-12-11
 
 ### Release 1: a selectable local platform for one developer
+
+> **Superseded in scope by [2026-12-28](#release-1-includes-local-solo-and-secured-team-self-hosted-deployments):** Release 1 now includes **both** solo local mode and secured team self-hosted deployments. Do not treat secured/team runs or self-hosted team adapters as supplemental or outside Release 1.
 
 Release 1 is for a developer working locally on macOS or Linux without a human
 login. The installer always provides the CLI and lets the user choose Workflow,
@@ -1549,6 +1580,8 @@ package on the same artifact and makes lifecycle recovery deterministic.
 Cases: S-010.1, S-054.11, S-054.12.
 
 ### One storage default
+
+> **Updated by [2026-12-28](#retirement-of-6-redundant-adapters-27--21):** `@kb-labs/data-store` has been retired and removed from the workspace and Marketplace pool. `@kb-labs/adapters-fs` is the local/VPS default and `@kb-labs/adapters-s3` is the cloud storage option.
 
 `@kb-labs/adapters-fs` is the only adapter that declares itself the default for `storage`. `@kb-labs/data-store` stays installable and bindable, but two defaults made install resolution ambiguous.
 Cases: S-047, S-048.

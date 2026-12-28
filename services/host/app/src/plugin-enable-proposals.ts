@@ -424,6 +424,7 @@ export class PluginEnableProposalService {
         .ensureCollection(PROPOSALS_COLLECTION, {
           indexes: [
             { path: ["proposalId"], unique: true },
+            { path: ["projectId", "status"] },
             { path: ["status"] },
             { path: ["interactionId"] },
           ],
@@ -493,10 +494,9 @@ export class PluginEnableProposalService {
       return;
     }
     if (!this.rehydratePromise) {
+      const docs = this.options.docs;
       this.rehydratePromise = this.ensureDocsCollection()
-        .then(() =>
-          this.options.docs!.find<StoredProposalDocument>(PROPOSALS_COLLECTION, { status: "pending" }),
-        )
+        .then(() => docs.find<StoredProposalDocument>(PROPOSALS_COLLECTION, { status: "pending" }))
         .then((rows) => {
           for (const row of rows) {
             if (

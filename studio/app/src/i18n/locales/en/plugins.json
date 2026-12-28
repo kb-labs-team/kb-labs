@@ -104,7 +104,9 @@
     "unavailable": "Could not check Registry for available updates.",
     "inventoryUnavailable": "Could not load installed packages to check for updates.",
     "empty": "Everything is up to date across project plugins, platform plugins, and platform adapters.",
-    "updateAction": "Update to v{version}"
+    "updateAction": "Update to v{version}",
+    "updatingAction": "Updating…",
+    "updatingToast": "Updating {name} to v{version}…"
   },
   "sources": {
     "registryTitle": "Configured registries",

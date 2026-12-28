@@ -22,7 +22,11 @@ import type {
   CacheAdapter,
   StorageAdapter,
 } from '@kb-labs/plugin-contracts';
-import { PermissionError } from '@kb-labs/plugin-contracts';
+import {
+  PermissionError,
+  isReservedEventNamespace,
+  matchesEventTopic,
+} from '@kb-labs/plugin-contracts';
 import type { INotifier, ILLM, IEmbeddings, IVectorStore, IAnalytics, ILogger, PIIRedactionConfig, LogQuery, LogRecord } from '@kb-labs/core-platform';
 import {
   AnalyticsLLM,
@@ -115,6 +119,11 @@ const wrapLlm: AdapterMiddlewareFn<LLMAdapter> = (adapter, ctx) => {
       const effectiveOptions = enforceAndPinModel(options);
       yield* adapter.stream(prompt, effectiveOptions);
     },
+    ...(adapter.getProtocolCapabilities
+      ? {
+          getProtocolCapabilities: (options) => adapter.getProtocolCapabilities!(options),
+        }
+      : {}),
     ...(adapter.chatWithTools
       ? {
           chatWithTools: async (messages, options) => {
@@ -133,6 +142,12 @@ const wrapEmbeddings: AdapterMiddlewareFn<EmbeddingsAdapter> = (adapter, ctx) =>
   return {
     embed: (text) => adapter.embed(text),
     embedBatch: (texts) => adapter.embedBatch(texts),
+    ...(adapter.embedWithUsage
+      ? { embedWithUsage: (text) => adapter.embedWithUsage!(text) }
+      : {}),
+    ...(adapter.embedBatchWithUsage
+      ? { embedBatchWithUsage: (texts) => adapter.embedBatchWithUsage!(texts) }
+      : {}),
     get dimensions() { return adapter.dimensions; },
     getDimensions: () => adapter.getDimensions(),
   };
@@ -328,6 +343,24 @@ const wrapCache: AdapterMiddlewareFn<CacheAdapter> = (adapter, ctx) => {
     zrangebyscore: async (key, min, max) => adapter.zrangebyscore(toPhysical(key), min, max),
     zrem: async (key, member) => adapter.zrem(toPhysical(key), member),
     setIfNotExists: async (key, value, ttl) => adapter.setIfNotExists(toPhysical(key), value, ttl),
+    ...(adapter.refreshIfEquals
+      ? {
+          refreshIfEquals: async (key, expectedValue, ttl) =>
+            adapter.refreshIfEquals!(toPhysical(key), expectedValue, ttl),
+        }
+      : {}),
+    ...(adapter.deleteIfEquals
+      ? {
+          deleteIfEquals: async (key, expectedValue) =>
+            adapter.deleteIfEquals!(toPhysical(key), expectedValue),
+        }
+      : {}),
+    ...(adapter.replaceIfEquals
+      ? {
+          replaceIfEquals: async (key, expectedValue, nextValue, ttl) =>
+            adapter.replaceIfEquals!(toPhysical(key), expectedValue, nextValue, ttl),
+        }
+      : {}),
   };
 };
 
@@ -381,6 +414,17 @@ const wrapStorage: AdapterMiddlewareFn<StorageAdapter> = (adapter, ctx) => {
     return scopePrefix ? `${scopePrefix}${rawPath.replace(/^\/+/, '')}` : rawPath;
   };
 
+  const stripListEntry = (entry: string, restoreSlash: boolean): string | null => {
+    if (!scopePrefix) {
+      return entry;
+    }
+    if (!entry.startsWith(scopePrefix)) {
+      return null;
+    }
+    const stripped = entry.slice(scopePrefix.length);
+    return restoreSlash ? `/${stripped}` : stripped;
+  };
+
   return {
     read: async (path) => adapter.read(toPhysical(path, false)),
     write: async (path, data) => adapter.write(toPhysical(path, false), data),
@@ -394,22 +438,67 @@ const wrapStorage: AdapterMiddlewareFn<StorageAdapter> = (adapter, ctx) => {
       }
       const restoreSlash = prefix.startsWith('/');
       return entries
-        .filter((entry) => entry.startsWith(scopePrefix))
-        .map((entry) => {
-          const stripped = entry.slice(scopePrefix.length);
-          return restoreSlash ? `/${stripped}` : stripped;
-        });
+        .map((entry) => stripListEntry(entry, restoreSlash))
+        .filter((entry): entry is string => entry !== null);
     },
+    ...(adapter.writeIfNotExists
+      ? {
+          writeIfNotExists: async (path, data) =>
+            adapter.writeIfNotExists!(toPhysical(path, false), data),
+        }
+      : {}),
+    ...(adapter.stat
+      ? {
+          stat: async (path) => {
+            const meta = await adapter.stat!(toPhysical(path, false));
+            if (!meta || !scopePrefix) {
+              return meta;
+            }
+            const stripped = stripListEntry(meta.path, path.startsWith('/'));
+            return stripped === null ? null : { ...meta, path: stripped };
+          },
+        }
+      : {}),
+    ...(adapter.copy
+      ? {
+          copy: async (sourcePath, destPath) =>
+            adapter.copy!(toPhysical(sourcePath, false), toPhysical(destPath, false)),
+        }
+      : {}),
+    ...(adapter.move
+      ? {
+          move: async (sourcePath, destPath) =>
+            adapter.move!(toPhysical(sourcePath, false), toPhysical(destPath, false)),
+        }
+      : {}),
+    ...(adapter.listWithMetadata
+      ? {
+          listWithMetadata: async (prefix) => {
+            const physicalPrefix = toPhysical(prefix, true);
+            const entries = await adapter.listWithMetadata!(physicalPrefix);
+            if (!scopePrefix) {
+              return entries;
+            }
+            const restoreSlash = prefix.startsWith('/');
+            return entries.flatMap((entry) => {
+              const stripped = stripListEntry(entry.path, restoreSlash);
+              return stripped === null ? [] : [{ ...entry, path: stripped }];
+            });
+          },
+        }
+      : {}),
+    ...(adapter.readStream
+      ? {
+          readStream: async (path) => adapter.readStream!(toPhysical(path, false)),
+        }
+      : {}),
+    ...(adapter.writeStream
+      ? {
+          writeStream: async (path, stream) => adapter.writeStream!(toPhysical(path, false), stream),
+        }
+      : {}),
   };
 };
-
-const RESERVED_EVENT_PREFIXES = ['sys.', 'internal.'] as const;
-
-function matchesTopicPattern(pattern: string, topic: string): boolean {
-  if (pattern === '*') {return true;}
-  if (pattern.endsWith('*')) {return topic.startsWith(pattern.slice(0, -1));}
-  return topic === pattern;
-}
 
 const wrapEventBus: AdapterMiddlewareFn<PlatformServices['eventBus']> = (adapter, ctx) => {
   const perm = ctx.permissions.platform?.events;
@@ -428,7 +517,7 @@ const wrapEventBus: AdapterMiddlewareFn<PlatformServices['eventBus']> = (adapter
         { plugin: ctx.pluginId, permission: `platform.events.${op}` },
       );
     }
-    if (RESERVED_EVENT_PREFIXES.some((prefix) => topic.startsWith(prefix))) {
+    if (isReservedEventNamespace(topic)) {
       throw new PermissionError(
         `EventBus topic '${topic}' uses a reserved prefix`,
         { plugin: ctx.pluginId, permission: `platform.events.${op}` },
@@ -436,7 +525,7 @@ const wrapEventBus: AdapterMiddlewareFn<PlatformServices['eventBus']> = (adapter
     }
     if (typeof perm === 'object' && perm !== null) {
       const allowed = op === 'publish' ? perm.publish : perm.subscribe;
-      if (allowed !== undefined && !allowed.some((pattern) => matchesTopicPattern(pattern, topic))) {
+      if (allowed !== undefined && !allowed.some((pattern) => matchesEventTopic(pattern, topic))) {
         throw new PermissionError(
           `EventBus topic '${topic}' not allowed for ${op}. Permitted: ${allowed.join(', ')}`,
           { plugin: ctx.pluginId, permission: `platform.events.${op}` },

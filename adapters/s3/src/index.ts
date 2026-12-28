@@ -54,24 +54,82 @@ export interface S3StorageConfig {
    * Required for MinIO. Defaults to true when endpoint is set.
    */
   forcePathStyle?: boolean;
+  /**
+   * Maximum bytes buffered in memory by `writeStream()` (default: 64 MiB).
+   * `@aws-sdk/lib-storage` is not bundled, so `writeStream()` buffers up to
+   * this limit before calling `PutObjectCommand`.
+   */
+  maxStreamBytes?: number;
+}
+
+const DEFAULT_MAX_STREAM_BYTES = 64 * 1024 * 1024;
+
+function toNodeReadable(body: unknown): NodeJS.ReadableStream {
+  if (body instanceof Readable) {
+    return body;
+  }
+  if (body && typeof (body as { getReader?: unknown }).getReader === "function") {
+    return Readable.fromWeb(body as Parameters<typeof Readable.fromWeb>[0]);
+  }
+  return body as NodeJS.ReadableStream;
 }
 
 /**
- * Convert a ReadableStream (AWS SDK Body) to a Node.js Buffer.
+ * Convert a Node.js ReadableStream to a Buffer, optionally enforcing a byte cap.
  */
-async function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
+async function streamToBuffer(
+  stream: NodeJS.ReadableStream,
+  maxBytes?: number,
+): Promise<Buffer> {
   return new Promise<Buffer>((resolve, reject) => {
     const chunks: Buffer[] = [];
-    stream.on("data", (chunk: Buffer) => chunks.push(chunk));
-    stream.on("end", () => resolve(Buffer.concat(chunks)));
-    stream.on("error", reject);
+    let totalBytes = 0;
+    let settled = false;
+
+    const fail = (err: Error) => {
+      if (settled) {return;}
+      settled = true;
+      const destroyable = stream as { destroy?: (error?: Error) => void };
+      if (typeof destroyable.destroy === "function") {
+        destroyable.destroy();
+      }
+      reject(err);
+    };
+
+    stream.on("data", (chunk: Buffer | Uint8Array | string) => {
+      if (settled) {return;}
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.byteLength;
+      if (maxBytes !== undefined && totalBytes > maxBytes) {
+        fail(
+          new Error(
+            `S3 writeStream exceeded maximum allowed size of ${maxBytes} bytes.`,
+          ),
+        );
+        return;
+      }
+      chunks.push(buf);
+    });
+    stream.on("end", () => {
+      if (settled) {return;}
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+    stream.on("error", (err: Error) => {
+      if (settled) {return;}
+      settled = true;
+      reject(err);
+    });
   });
 }
 
 export class S3StorageAdapter implements IStorage {
   private readonly client: S3Client;
   private readonly bucket: string;
+  private readonly maxStreamBytes: number;
   private bucketEnsured = false;
+  private bucketInitPromise: Promise<void> | null = null;
+  private closed = false;
 
   constructor(config: S3StorageConfig) {
     const {
@@ -81,9 +139,17 @@ export class S3StorageAdapter implements IStorage {
       accessKeyId,
       secretAccessKey,
       forcePathStyle,
+      maxStreamBytes = DEFAULT_MAX_STREAM_BYTES,
     } = config;
 
+    if (!Number.isInteger(maxStreamBytes) || maxStreamBytes <= 0) {
+      throw new RangeError(
+        `S3 maxStreamBytes must be a positive integer, got ${String(maxStreamBytes)}`,
+      );
+    }
+
     this.bucket = bucket;
+    this.maxStreamBytes = maxStreamBytes;
 
     const clientConfig: S3ClientConfig = {
       region,
@@ -102,23 +168,39 @@ export class S3StorageAdapter implements IStorage {
   }
 
   /**
-   * Ensure bucket exists. Called lazily before first real operation.
-   * Non-fatal — if bucket creation fails (e.g. already exists), proceeds anyway.
+   * Ensure bucket exists using a single-flight initialization promise.
+   * Only retries on failure (never latches `bucketEnsured` before completion)
+   * and propagates auth/network/server errors instead of swallowing them.
    */
   private async ensureBucket(): Promise<void> {
     if (this.bucketEnsured) {return;}
-    this.bucketEnsured = true;
-
-    try {
-      await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
-    } catch {
-      // Bucket does not exist — create it
-      try {
-        await this.client.send(new CreateBucketCommand({ Bucket: this.bucket }));
-      } catch {
-        // May already exist (race condition) or user lacks permission — ignore
-      }
+    if (!this.bucketInitPromise) {
+      this.bucketInitPromise = (async () => {
+        try {
+          await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+          this.bucketEnsured = true;
+        } catch (headErr: unknown) {
+          if (!isBucketNotFoundError(headErr)) {
+            throw headErr;
+          }
+          try {
+            await this.client.send(
+              new CreateBucketCommand({ Bucket: this.bucket }),
+            );
+            this.bucketEnsured = true;
+          } catch (createErr: unknown) {
+            if (isBucketAlreadyExistsError(createErr)) {
+              this.bucketEnsured = true;
+              return;
+            }
+            throw createErr;
+          }
+        } finally {
+          this.bucketInitPromise = null;
+        }
+      })();
     }
+    await this.bucketInitPromise;
   }
 
   async read(path: string): Promise<Buffer | null> {
@@ -128,7 +210,7 @@ export class S3StorageAdapter implements IStorage {
         new GetObjectCommand({ Bucket: this.bucket, Key: path }),
       );
       if (!result.Body) {return null;}
-      return streamToBuffer(result.Body as NodeJS.ReadableStream);
+      return streamToBuffer(toNodeReadable(result.Body));
     } catch (err: unknown) {
       if (isNotFoundError(err)) {return null;}
       throw err;
@@ -167,7 +249,10 @@ export class S3StorageAdapter implements IStorage {
       );
       return true;
     } catch (err: unknown) {
-      if (isConditionalConflictError(err)) {
+      if (isPreconditionFailedError(err)) {
+        return false;
+      }
+      if (isConcurrentConflictError(err) && (await this.exists(path))) {
         return false;
       }
       throw err;
@@ -225,11 +310,7 @@ export class S3StorageAdapter implements IStorage {
         new GetObjectCommand({ Bucket: this.bucket, Key: path }),
       );
       if (!result.Body) {return null;}
-      // AWS SDK v3 Body may be a web ReadableStream — convert to Node.js Readable
-      const body = result.Body;
-      if (body instanceof Readable) {return body;}
-      // Web Streams API → Node.js Readable (Node 18+)
-      return Readable.fromWeb(body as Parameters<typeof Readable.fromWeb>[0]);
+      return toNodeReadable(result.Body);
     } catch (err: unknown) {
       if (isNotFoundError(err)) {return null;}
       throw err;
@@ -238,7 +319,7 @@ export class S3StorageAdapter implements IStorage {
 
   async writeStream(path: string, stream: NodeJS.ReadableStream): Promise<void> {
     await this.ensureBucket();
-    const data = await streamToBuffer(stream);
+    const data = await streamToBuffer(stream, this.maxStreamBytes);
     await this.write(path, data);
   }
 
@@ -291,12 +372,29 @@ export class S3StorageAdapter implements IStorage {
 
     return items;
   }
+
+  /**
+   * Release underlying S3 client HTTP sockets/resources.
+   * Safe to call multiple times (idempotent).
+   */
+  close(): void {
+    if (this.closed) {return;}
+    this.closed = true;
+    this.client.destroy();
+  }
+
+  /**
+   * Dispose alias for {@link close}.
+   */
+  dispose(): void {
+    this.close();
+  }
 }
 
 /**
- * Check if an S3 error indicates a conditional write conflict (object already exists).
+ * Check if an S3 error is an explicit HTTP 412 / PreconditionFailed.
  */
-function isConditionalConflictError(err: unknown): boolean {
+function isPreconditionFailedError(err: unknown): boolean {
   if (!err || typeof err !== "object") {return false;}
   const typed = err as {
     name?: string;
@@ -307,25 +405,75 @@ function isConditionalConflictError(err: unknown): boolean {
   return (
     status === 412 ||
     typed.name === "PreconditionFailed" ||
-    typed.Code === "PreconditionFailed" ||
+    typed.Code === "PreconditionFailed"
+  );
+}
+
+/**
+ * Check if an S3 error is an HTTP 409 / ConditionalRequestConflict (verify existence before returning false).
+ */
+function isConcurrentConflictError(err: unknown): boolean {
+  if (!err || typeof err !== "object") {return false;}
+  const typed = err as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+  const status = typed.$metadata?.httpStatusCode;
+  return (
+    status === 409 ||
     typed.name === "ConditionalRequestConflict" ||
     typed.Code === "ConditionalRequestConflict"
   );
 }
 
 /**
- * Check if an S3 error indicates the object/bucket was not found.
+ * Check if an S3 error indicates a missing bucket (for HeadBucket -> CreateBucket).
+ */
+function isBucketNotFoundError(err: unknown): boolean {
+  if (!err || typeof err !== "object") {return false;}
+  const typed = err as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+  const code = typed.name ?? typed.Code;
+  const status = typed.$metadata?.httpStatusCode;
+  return code === "NoSuchBucket" || code === "NotFound" || status === 404;
+}
+
+/**
+ * Check if an S3 CreateBucket error is benign because the bucket already exists.
+ */
+function isBucketAlreadyExistsError(err: unknown): boolean {
+  if (!err || typeof err !== "object") {return false;}
+  const typed = err as { name?: string; Code?: string };
+  const code = typed.name ?? typed.Code;
+  return (
+    code === "BucketAlreadyOwnedByYou" ||
+    code === "BucketAlreadyExists" ||
+    typed.Code === "BucketAlreadyOwnedByYou" ||
+    typed.Code === "BucketAlreadyExists"
+  );
+}
+
+/**
+ * Check if an S3 error indicates a missing object.
+ * Deliberately excludes `NoSuchBucket` so bucket misconfiguration errors propagate.
  */
 function isNotFoundError(err: unknown): boolean {
   if (!err || typeof err !== "object") {return false;}
-  const code = (err as { name?: string; $metadata?: { httpStatusCode?: number } }).name;
-  const status = (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
-  return (
-    code === "NoSuchKey" ||
-    code === "NotFound" ||
-    code === "NoSuchBucket" ||
-    status === 404
-  );
+  const typed = err as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+  const code = typed.name ?? typed.Code;
+  if (code === "NoSuchBucket" || typed.Code === "NoSuchBucket") {
+    return false;
+  }
+  const status = typed.$metadata?.httpStatusCode;
+  return code === "NoSuchKey" || code === "NotFound" || status === 404;
 }
 
 export function createAdapter(config: S3StorageConfig): S3StorageAdapter {

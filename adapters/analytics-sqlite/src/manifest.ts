@@ -10,7 +10,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: '1.0.0',
   id: 'analytics-sqlite',
   name: 'SQLite Analytics',
-  version: '0.1.0',
+  version: '2.123.0',
   description: 'SQLite-based analytics adapter — concurrent writes, WAL mode, SQL analytics, no lock issues',
   author: 'KB Labs Team',
   license: 'KBPL-1.1',

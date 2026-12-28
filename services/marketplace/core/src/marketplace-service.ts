@@ -13,7 +13,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import { IntegrityMismatchError, type IExtensionStore } from '@kb-labs/core-extension-store';
-import { entryRequiresTrustApproval, type ILogger } from '@kb-labs/core-platform';
+import { declaredManifestPath, entryRequiresTrustApproval, type ILogger } from '@kb-labs/core-platform';
 import { createErrorEnvelope, createUntrustedErrorEnvelope, ErrorEnvelopeError, type DetailsFor } from '@kb-labs/core-platform/error-envelope';
 import { resolveMarketplaceLockScope } from '@kb-labs/core-discovery';
 import { glob } from 'glob';
@@ -68,7 +68,7 @@ import type {
 } from '@kb-labs/marketplace-contracts';
 import { readManifestCache, setCacheEntry, removeCacheEntry } from './manifest-cache.js';
 import { PluginStrategy } from './strategies/plugin-strategy.js';
-import { AdapterStrategy } from './strategies/adapter-strategy.js';
+import { AdapterStrategy, AdapterManifestLoadError } from './strategies/adapter-strategy.js';
 import { resolveScopeRoot, resolveQueryRoots, type ServiceRoots } from './scope.js';
 import { isLocalInstallSpec, prepareLocalPackageInstall } from './local-package.js';
 
@@ -307,7 +307,9 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
     // Built-in strategies
     this.registerStrategy(new PluginStrategy());
-    this.registerStrategy(new AdapterStrategy(this.logger, opts.platformRoot, opts.resolveSelectedAdapterSlot));
+    this.registerStrategy(
+      new AdapterStrategy(this.logger, opts.platformRoot, (packageId) => this.resolvePrimarySelectedSlot(packageId)),
+    );
 
     // User-supplied strategies
     if (opts.strategies) {
@@ -336,6 +338,11 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   /** Protected platform root used for platform-owned trust grants (`S-433.1`). */
   getPlatformRoot(): string {
     return this.roots.platformRoot;
+  }
+
+  /** Resolve the filesystem root for `ctx`, honoring constructor `projectRoot` (`S-433`). */
+  resolveScopeRoot(ctx: ScopeContext): string {
+    return resolveScopeRoot(this.roots, ctx);
   }
 
   /** Whether local filesystem paths (`--link` / `live-dev-path`) are allowed on this host. */
@@ -637,6 +644,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           source: 'local',
           link: adapterEntry.link,
           enabled: adapterEntry.enabled ?? true,
+          ...(adapterEntry.package ? { package: adapterEntry.package } : {}),
           ...(adapterEntry.artifactSha256 ? { artifactSha256: adapterEntry.artifactSha256 } : {}),
           ...(adapterEntry.version ? { version: adapterEntry.version } : {}),
           ...(adapterEntry.integrity ? { integrity: adapterEntry.integrity } : {}),
@@ -1261,8 +1269,9 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       }
 
       // Run pre-uninstall hook
-      const packageRoot = await this.resolveEntryPath(scopeRoot, id, entry);
-      const kind = packageRoot ? await this.detectKind(packageRoot) : null;
+      const packageRoot = await this.resolveEntryPath(scopeRoot, entry);
+      const fallbackKind: EntityKind | undefined = entry.primaryKind ?? (lock?.adapters && id in lock.adapters ? 'adapter' : undefined);
+      const kind = packageRoot ? await this.detectKindForExistingEntry(packageRoot, fallbackKind) : (fallbackKind ?? null);
       const strategy = kind ? this.strategies.get(kind) : undefined;
       if (strategy?.beforeUninstall) {
         await strategy.beforeUninstall(id, this, ctx);
@@ -1353,18 +1362,21 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         : [primaryKind];
 
     const integrity = await computeIntegrity(realAbsPath);
+    const resolvedId = manifest?.id ?? (strategy?.resolveId ? await strategy.resolveId(realAbsPath) : null);
+    const canonicalId = resolvedId ?? id;
 
     const entry = createMarketplaceEntry({
       version,
       integrity,
       resolvedPath: outsideScope ? realAbsPath : relativeToRoot(realScopeRoot, realAbsPath),
       source: 'local',
+      ...(primaryKind === 'adapter' && typeof id === 'string' && VALID_NPM_PACKAGE_NAME.test(id)
+        ? { package: id }
+        : {}),
       primaryKind,
       provides,
     });
 
-    const resolvedId = manifest?.id ?? (strategy?.resolveId ? await strategy.resolveId(realAbsPath) : null);
-    const canonicalId = resolvedId ?? id;
     await addToMarketplaceLockAtPath(lockPath, canonicalId, entry, ctx.scope);
     await this.cacheManifest(scopeRoot, canonicalId, realAbsPath, primaryKind, integrity, manifest, ctx.scope, lockPath);
 
@@ -1667,7 +1679,14 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         perScope.push({ scope, entries: [] });
         continue;
       }
-      const entries = [...Object.entries(lock.plugins), ...Object.entries(lock.adapters ?? {})].map(([id, entry]) => ({ ...entry, id }));
+      const entries: MarketplaceEntryWithId[] = [
+        ...Object.entries(lock.plugins).map(([id, entry]) => ({ ...entry, id })),
+        ...Object.entries(lock.adapters ?? {}).map(([id, entry]) => ({
+          ...entry,
+          id,
+          primaryKind: entry.primaryKind ?? ('adapter' as const),
+        })),
+      ];
       perScope.push({ scope, entries });
     }
 
@@ -1675,10 +1694,12 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     const enriched: ScopedMarketplaceEntry[] = [];
     for (const entry of merged.entries) {
       const entryScopeRoot = resolveScopeRoot(this.roots, { scope: entry.scope, projectRoot: ctx.projectRoot });
-      const packageRoot = await this.resolveEntryPath(entryScopeRoot, entry.id, entry);
-      const detectedKind = packageRoot && (filter?.kind || entry.primaryKind === 'adapter' || !entry.primaryKind)
-        ? await this.detectKind(packageRoot)
-        : null;
+      const packageRoot = await this.resolveEntryPath(entryScopeRoot, entry);
+      const detectedKind = entry.primaryKind === 'adapter'
+        ? 'adapter'
+        : packageRoot && (filter?.kind || !entry.primaryKind)
+          ? await this.detectKindForExistingEntry(packageRoot, entry.primaryKind)
+          : (entry.primaryKind ?? null);
       if (filter?.kind && (!packageRoot || detectedKind !== filter.kind)) {
         continue;
       }
@@ -1713,11 +1734,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       }
       const isAdapter = next.primaryKind === 'adapter' || filter?.kind === 'adapter' || detectedKind === 'adapter';
       if (isAdapter) {
-        const lookupIds = new Set<string>([entry.id]);
-        if ('package' in entry && typeof entry.package === 'string' && entry.package.trim()) {
-          lookupIds.add(entry.package);
-        }
-        const activeSlots = await this.getAdapterSlots(Array.from(lookupIds));
+        const { ids: lookupIds } = await collectAdapterLookupIds(entry.id, entry, packageRoot);
+        const activeSlots = await this.getAdapterSlots(lookupIds);
         const metadata = await extractAdapterMetadata(packageRoot, entry.id, activeSlots);
         next = {
           ...next,
@@ -1739,6 +1757,17 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       enriched.push(next);
     }
     return enriched;
+  }
+
+  private async resolvePrimarySelectedSlot(candidateId: string): Promise<string | null> {
+    if (this.resolveAdapterSlots) {
+      const slots = await this.resolveAdapterSlots(candidateId);
+      const first = slots.find(Boolean);
+      if (first) {
+        return first;
+      }
+    }
+    return this.resolveSelectedAdapterSlot(candidateId);
   }
 
   private async getAdapterSlots(packageIds: string[]): Promise<string[]> {
@@ -1873,6 +1902,21 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       return;
     }
 
+    const absPkgDir = path.resolve(pkgDir);
+    for (const [adapterId, existingAdapter] of Object.entries(lock.adapters ?? {})) {
+      const existingRel = existingAdapter.source === 'local' ? existingAdapter.link : existingAdapter.resolvedPath;
+      if (!existingRel || path.resolve(scopeRoot, existingRel) !== absPkgDir) {
+        continue;
+      }
+      if (!existingAdapter.package && VALID_NPM_PACKAGE_NAME.test(pkgName)) {
+        existingAdapter.package = pkgName;
+        added.push({ id: adapterId, primaryKind: 'adapter', version: existingAdapter.version ?? pkgVersion });
+      } else {
+        skipped.push({ id: adapterId, reason: 'already in lock' });
+      }
+      return;
+    }
+
     if (existingIds.has(pkgName)) {
       const existingPlugin = lock.plugins[pkgName];
       if (pkgName in (lock.adapters ?? {}) || existingPlugin?.source !== 'local') {
@@ -1881,9 +1925,18 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       }
     }
 
-    const primaryKind = scope === 'project'
-      ? await this.strategies.get('plugin')?.detectKind(pkgDir) ?? null
-      : await this.detectKind(pkgDir);
+    let primaryKind: EntityKind | null;
+    try {
+      primaryKind = scope === 'project'
+        ? await this.strategies.get('plugin')?.detectKind(pkgDir) ?? null
+        : await this.detectKind(pkgDir);
+    } catch (error) {
+      if (error instanceof AdapterManifestLoadError) {
+        skipped.push({ id: pkgName, reason: 'adapter manifest could not be loaded' });
+        return;
+      }
+      throw error;
+    }
     // Not a KB Labs entity — skip silently during scan (unlike install/link,
     // scanning node_modules legitimately encounters many non-entity packages).
     if (primaryKind === null) { return; }
@@ -1951,6 +2004,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       const adapters = (lock.adapters ??= {});
       adapters[resolvedId] = {
         source: 'platform',
+        ...(VALID_NPM_PACKAGE_NAME.test(pkgName) ? { package: pkgName } : {}),
         version: pkgVersion,
         integrity,
         resolvedPath: createInstallOwnedRelativePath(resolvedPath, scopeRoot),
@@ -1996,7 +2050,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     for (const [id, entry] of entries) {
       let pkgRoot: string | undefined;
       try {
-        pkgRoot = await this.resolveEntryPath(scopeRoot, id, entry);
+        pkgRoot = await this.resolveEntryPath(scopeRoot, entry);
       } catch (error) {
         if (!(error instanceof IntegrityMismatchError)) { throw error; }
         // Discovery below reports this same typed mismatch with its catalogue hint.
@@ -2075,7 +2129,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     };
   }
 
-  private async resolveEntryPath(scopeRoot: string, id: string, entry: MarketplaceLockEntry): Promise<string | undefined> {
+  async resolveEntryPath(scopeRoot: string, entry: MarketplaceLockEntry): Promise<string | undefined> {
     if ('link' in entry && entry.link) {return path.resolve(scopeRoot, entry.link);}
     if ('resolvedPath' in entry && entry.resolvedPath) {return path.resolve(scopeRoot, entry.resolvedPath);}
     if (entry.source === 'marketplace' && 'package' in entry && typeof entry.package === 'string' && this.extensionStore && entry.version) {
@@ -2101,6 +2155,24 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       if (kind) { return kind; }
     }
     return null;
+  }
+
+  private async detectKindForExistingEntry(
+    packageRoot: string,
+    fallbackKind?: EntityKind,
+  ): Promise<EntityKind | null> {
+    if (fallbackKind === 'adapter') {
+      return 'adapter';
+    }
+    try {
+      return (await this.detectKind(packageRoot)) ?? fallbackKind ?? null;
+    } catch (error) {
+      if (error instanceof AdapterManifestLoadError) {
+        // An adapter reader failure alone does not prove a plugin lock entry is an adapter.
+        return fallbackKind ?? null;
+      }
+      throw error;
+    }
   }
 
   /**
@@ -2170,7 +2242,34 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const ADAPTER_STATIC_MANIFEST_FILES = ['kb.adapter.json', 'manifest.json'] as const;
+const VALID_NPM_PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
+
+export async function collectAdapterLookupIds(
+  entryId: string,
+  entry: { package?: unknown } | null | undefined,
+  packageRoot: string | undefined,
+): Promise<{ ids: string[]; packageIdentityResolved: boolean }> {
+  const lookupIds = new Set<string>([entryId]);
+  let packageIdentityResolved = false;
+  if (entry && typeof entry.package === 'string' && VALID_NPM_PACKAGE_NAME.test(entry.package.trim())) {
+    lookupIds.add(entry.package.trim());
+    packageIdentityResolved = true;
+  }
+  if (packageRoot) {
+    try {
+      const pkgRaw = await fs.readFile(path.join(packageRoot, 'package.json'), 'utf-8');
+      const pkg = JSON.parse(pkgRaw) as unknown;
+      if (isPlainRecord(pkg) && typeof pkg.name === 'string' && VALID_NPM_PACKAGE_NAME.test(pkg.name.trim())) {
+        lookupIds.add(pkg.name.trim());
+        packageIdentityResolved = true;
+      }
+    } catch {
+      // Fall back to persisted entry.package above; callers requiring verified
+      // npm package identity check `packageIdentityResolved`.
+    }
+  }
+  return { ids: Array.from(lookupIds), packageIdentityResolved };
+}
 
 class StaticLiteralParseError extends Error {
   constructor(message: string) {
@@ -3010,7 +3109,8 @@ async function readFileBoundedIfPresent(filePath: string): Promise<string | unde
     }
     return await fs.readFile(filePath, 'utf-8');
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
       return undefined;
     }
     throw err;
@@ -3038,6 +3138,49 @@ async function readJsonFileIfPresent(filePath: string): Promise<unknown | undefi
   return safeJsonParse(raw);
 }
 
+/**
+ * Read and strictly validate a contained JSON object inside `resolvedRoot`
+ * (rejecting symlinks escaping `resolvedRoot`, dangling symlinks, files larger
+ * than `MAX_STATIC_MANIFEST_BYTES`, and forbidden keys such as `__proto__`,
+ * `constructor`, or `prototype`).
+ */
+export async function readContainedJsonStrict(
+  resolvedRoot: string,
+  relativePath: string,
+): Promise<{ status: 'present'; data: Record<string, unknown> } | { status: 'absent' } | { status: 'invalid' }> {
+  const target = path.resolve(resolvedRoot, relativePath);
+  const rel = path.relative(resolvedRoot, target);
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return { status: 'invalid' };
+  }
+  try {
+    await fs.lstat(target);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? { status: 'absent' } : { status: 'invalid' };
+  }
+  let realFile: string | undefined;
+  try {
+    realFile = await resolveContainedFile(resolvedRoot, resolvedRoot, relativePath);
+  } catch {
+    return { status: 'invalid' };
+  }
+  if (!realFile) {
+    return { status: 'invalid' };
+  }
+  try {
+    const stat = await fs.stat(realFile);
+    if (!stat.isFile() || stat.size > MAX_STATIC_MANIFEST_BYTES) {
+      return { status: 'invalid' };
+    }
+    const raw = await fs.readFile(realFile, 'utf-8');
+    const parsed = safeJsonParse(raw);
+    return isPlainRecord(parsed) ? { status: 'present', data: parsed } : { status: 'invalid' };
+  } catch {
+    return { status: 'invalid' };
+  }
+}
+
 async function resolveContainedFile(
   packageRoot: string,
   resolvedRoot: string,
@@ -3049,15 +3192,110 @@ async function resolveContainedFile(
   if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
     return undefined;
   }
-  const realCandidate = await fs.realpath(resolvedCandidate).catch(() => undefined);
-  if (!realCandidate) {
-    return undefined;
+  let realCandidate: string;
+  try {
+    realCandidate = await fs.realpath(resolvedCandidate);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return undefined;
+    }
+    throw err;
   }
   const realRel = path.relative(resolvedRoot, realCandidate);
   if (realRel === '..' || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) {
     return undefined;
   }
   return realCandidate;
+}
+
+export type ContainedPluginManifestResult =
+  | { kind: 'manifest'; manifest: ManifestV3 }
+  | { kind: 'not-plugin' }
+  | { kind: 'failed' };
+
+/**
+ * Resolve a static V3 plugin manifest using canonical `@kb-labs/core-discovery`
+ * rules (`package.json` `kb.manifest` -> `<dir>/manifest.json` or `.json`, else
+ * root `kb.plugin.json`) while enforcing `fs.realpath` containment BEFORE
+ * reading any file or invoking `loadManifestFile`.
+ */
+export async function loadContainedPluginManifest(
+  packageRoot: string,
+): Promise<ContainedPluginManifestResult> {
+  let resolvedRoot: string;
+  try {
+    resolvedRoot = await fs.realpath(packageRoot);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? { kind: 'not-plugin' } : { kind: 'failed' };
+  }
+
+  let declaredField: string | undefined;
+  const pkgResult = await readContainedJsonStrict(resolvedRoot, 'package.json');
+  if (pkgResult.status === 'invalid') {
+    return { kind: 'failed' };
+  }
+  if (pkgResult.status === 'present') {
+    declaredField = declaredManifestPath(pkgResult.data);
+  }
+
+  if (declaredField !== undefined) {
+    const absDeclared = path.resolve(resolvedRoot, declaredField);
+    const relDeclared = path.relative(resolvedRoot, absDeclared);
+    if (relDeclared === '..' || relDeclared.startsWith(`..${path.sep}`) || path.isAbsolute(relDeclared)) {
+      return { kind: 'failed' };
+    }
+    const ext = path.extname(absDeclared);
+    let expectedStaticPath: string;
+    if (ext === '.json') {
+      expectedStaticPath = absDeclared;
+    } else if (ext === '.js' || ext === '.mjs' || ext === '.cjs') {
+      expectedStaticPath = path.join(path.dirname(absDeclared), 'manifest.json');
+    } else {
+      return { kind: 'failed' };
+    }
+    let containedManifest: string | undefined;
+    try {
+      containedManifest = await resolveContainedFile(
+        resolvedRoot,
+        resolvedRoot,
+        path.relative(resolvedRoot, expectedStaticPath),
+      );
+    } catch {
+      return { kind: 'failed' };
+    }
+    if (!containedManifest) {
+      return { kind: 'failed' };
+    }
+  } else {
+    const rawRootPlugin = path.join(resolvedRoot, 'kb.plugin.json');
+    try {
+      await fs.lstat(rawRootPlugin);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      return code === 'ENOENT' || code === 'ENOTDIR' ? { kind: 'not-plugin' } : { kind: 'failed' };
+    }
+    let containedRootPlugin: string | undefined;
+    try {
+      containedRootPlugin = await resolveContainedFile(resolvedRoot, resolvedRoot, 'kb.plugin.json');
+    } catch {
+      return { kind: 'failed' };
+    }
+    if (!containedRootPlugin) {
+      return { kind: 'failed' };
+    }
+  }
+
+  const diag = new DiagnosticCollector();
+  const result = await loadManifestFile(resolvedRoot, diag);
+  if (result.kind === 'not-plugin') {
+    return { kind: 'not-plugin' };
+  }
+  if (result.kind === 'failed') {
+    return { kind: 'failed' };
+  }
+  return { kind: 'manifest', manifest: result.loaded.manifest };
 }
 
 /**
@@ -3071,89 +3309,140 @@ export async function loadAdapterManifestStatic(
   packageRoot: string,
   packageId = packageRoot,
 ): Promise<Record<string, unknown> | null> {
-  const resolvedRoot = await fs.realpath(packageRoot).catch(() => path.resolve(packageRoot));
+  try {
+    const resolvedRoot = await fs.realpath(packageRoot).catch(() => path.resolve(packageRoot));
 
-  for (const filename of ADAPTER_STATIC_MANIFEST_FILES) {
-    const filePath = await resolveContainedFile(packageRoot, resolvedRoot, filename);
-    if (!filePath) { continue; }
-    const parsed = await readJsonFileIfPresent(filePath);
-    if (isAdapterManifest(parsed)) {
-      return parsed;
-    }
-  }
-
-  let declaredManifestPath: string | undefined;
-  const packageJsonPath = await resolveContainedFile(packageRoot, resolvedRoot, 'package.json');
-  const pkg = packageJsonPath ? await readJsonFileIfPresent(packageJsonPath) : undefined;
-  if (isPlainRecord(pkg)) {
-    const kbLabs = isPlainRecord(pkg.kbLabs) ? pkg.kbLabs : undefined;
-    if (kbLabs && isAdapterManifest(kbLabs.adapterManifest)) {
-      return kbLabs.adapterManifest;
-    }
-    const kb = isPlainRecord(pkg.kb) ? pkg.kb : undefined;
-    if (kb && isAdapterManifest(kb.adapterManifest)) {
-      return kb.adapterManifest;
-    }
-    const adapterField = kb && isPlainRecord(kb.adapter) ? kb.adapter : undefined;
-    if (adapterField && typeof adapterField.manifest === 'string' && adapterField.manifest.length > 0) {
-      declaredManifestPath = adapterField.manifest;
-    }
-  }
-
-  const candidatePaths: string[] = [];
-  if (declaredManifestPath) {
-    const realManifest = await resolveContainedFile(packageRoot, resolvedRoot, declaredManifestPath);
-    if (realManifest) {
-      candidatePaths.push(realManifest);
-    }
-  }
-  const realIndex = await resolveContainedFile(packageRoot, resolvedRoot, path.join('dist', 'index.js'));
-  if (realIndex && !candidatePaths.includes(realIndex)) {
-    candidatePaths.push(realIndex);
-  }
-
-  for (const filePath of candidatePaths) {
-    const source = await readFileBoundedIfPresent(filePath);
-    if (source === undefined) {
-      continue;
-    }
-
-    if (filePath.endsWith('.json')) {
-      const parsed = safeJsonParse(source);
-      if (isAdapterManifest(parsed)) {
-        return parsed;
-      }
-      continue;
-    }
-
-    const parser = new StaticObjectLiteralParser(source);
-    const exportError = parser.getManifestExportError();
-    if (exportError) {
-      console.warn(
-        `[marketplace] Skipping static manifest cache for adapter "${packageId}": ${exportError}`,
-      );
-      return null;
-    }
-    const start = parser.findExportedManifestStart();
-    if (start === null) {
-      continue;
-    }
-
+    // 1. Explicit kb.adapter.json is authoritative — if present (even as a dangling symlink or invalid JSON), never fall back.
+    let hasExplicitAdapterJson = false;
     try {
-      const parsed = parser.parseObjectAt(start);
-      if (isAdapterManifest(parsed)) {
-        return parsed;
-      }
-      return null;
+      await fs.lstat(path.join(resolvedRoot, 'kb.adapter.json'));
+      hasExplicitAdapterJson = true;
     } catch (err) {
-      console.warn(
-        `[marketplace] Skipping static manifest cache for adapter "${packageId}": ${(err as Error).message}`,
-      );
-      return null;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        throw err;
+      }
     }
-  }
+    if (hasExplicitAdapterJson) {
+      const explicitAdapterJsonPath = await resolveContainedFile(packageRoot, resolvedRoot, 'kb.adapter.json');
+      if (!explicitAdapterJsonPath) {
+        return null;
+      }
+      const parsed = await readJsonFileIfPresent(explicitAdapterJsonPath);
+      return isAdapterManifest(parsed) ? parsed : null;
+    }
 
-  return null;
+    // 2. Explicit package.json declarations take precedence over legacy manifest.json / dist/index.js.
+    let declaredManifestPath: string | undefined;
+    let hasPackageJson = false;
+    try {
+      await fs.lstat(path.join(resolvedRoot, 'package.json'));
+      hasPackageJson = true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        throw err;
+      }
+    }
+    if (hasPackageJson) {
+      const packageJsonPath = await resolveContainedFile(packageRoot, resolvedRoot, 'package.json');
+      if (!packageJsonPath) {
+        throw new AdapterManifestLoadError(packageRoot, `package.json in "${packageId}" could not be resolved safely.`);
+      }
+      const pkg = await readJsonFileIfPresent(packageJsonPath);
+      if (!isPlainRecord(pkg)) {
+        throw new AdapterManifestLoadError(packageRoot, `package.json in "${packageId}" could not be parsed statically.`);
+      }
+      const kbLabs = isPlainRecord(pkg.kbLabs) ? pkg.kbLabs : undefined;
+      if (kbLabs && kbLabs.adapterManifest !== undefined) {
+        return isAdapterManifest(kbLabs.adapterManifest) ? kbLabs.adapterManifest : null;
+      }
+      const kb = isPlainRecord(pkg.kb) ? pkg.kb : undefined;
+      if (kb && kb.adapterManifest !== undefined) {
+        return isAdapterManifest(kb.adapterManifest) ? kb.adapterManifest : null;
+      }
+      const adapterField = kb && isPlainRecord(kb.adapter) ? kb.adapter : undefined;
+      if (adapterField && typeof adapterField.manifest === 'string' && adapterField.manifest.length > 0) {
+        declaredManifestPath = adapterField.manifest;
+      }
+    }
+
+    // 3. When kb.adapter.manifest is explicitly declared, inspect ONLY that file (never fall back).
+    const candidatePaths: string[] = [];
+    if (declaredManifestPath) {
+      const realManifest = await resolveContainedFile(packageRoot, resolvedRoot, declaredManifestPath);
+      if (realManifest) {
+        candidatePaths.push(realManifest);
+      }
+    } else {
+      // 4. Legacy implicit fallbacks only when no explicit adapter declaration exists.
+      const legacyManifestPath = await resolveContainedFile(packageRoot, resolvedRoot, 'manifest.json');
+      if (legacyManifestPath) {
+        const parsed = await readJsonFileIfPresent(legacyManifestPath);
+        if (
+          isAdapterManifest(parsed)
+          && (typeof parsed.schema !== 'string' || parsed.schema.startsWith('kb.adapter/'))
+        ) {
+          return parsed;
+        }
+      }
+      const realIndex = await resolveContainedFile(packageRoot, resolvedRoot, path.join('dist', 'index.js'));
+      if (realIndex) {
+        candidatePaths.push(realIndex);
+      }
+    }
+
+    for (const filePath of candidatePaths) {
+      const source = await readFileBoundedIfPresent(filePath);
+      if (source === undefined) {
+        continue;
+      }
+
+      if (filePath.endsWith('.json')) {
+        const parsed = safeJsonParse(source);
+        if (isAdapterManifest(parsed)) {
+          return parsed;
+        }
+        continue;
+      }
+
+      const parser = new StaticObjectLiteralParser(source);
+      const exportError = parser.getManifestExportError();
+      if (exportError) {
+        console.warn(
+          `[marketplace] Skipping static manifest cache for adapter "${packageId}": ${exportError}`,
+        );
+        return null;
+      }
+      const start = parser.findExportedManifestStart();
+      if (start === null) {
+        continue;
+      }
+
+      try {
+        const parsed = parser.parseObjectAt(start);
+        if (isAdapterManifest(parsed)) {
+          return parsed;
+        }
+        return null;
+      } catch (err) {
+        console.warn(
+          `[marketplace] Skipping static manifest cache for adapter "${packageId}": ${(err as Error).message}`,
+        );
+        return null;
+      }
+    }
+
+    return null;
+  } catch (err) {
+    if (err instanceof AdapterManifestLoadError) {
+      throw err;
+    }
+    throw new AdapterManifestLoadError(
+      packageRoot,
+      `Failed to read adapter manifest in "${packageId}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 function readNonEmptyString(value: unknown): string | undefined {
@@ -3204,9 +3493,9 @@ async function extractAdapterMetadata(
   if (packageRoot) {
     manifest = await loadAdapterManifestStatic(packageRoot, packageId).catch(() => null);
     const resolvedRoot = await fs.realpath(packageRoot).catch(() => path.resolve(packageRoot));
-    const pkgPath = await resolveContainedFile(packageRoot, resolvedRoot, 'package.json');
+    const pkgPath = await resolveContainedFile(packageRoot, resolvedRoot, 'package.json').catch(() => undefined);
     if (pkgPath) {
-      const parsedPkg = await readJsonFileIfPresent(pkgPath);
+      const parsedPkg = await readJsonFileIfPresent(pkgPath).catch(() => undefined);
       if (isPlainRecord(parsedPkg)) {
         pkgJson = parsedPkg;
       }

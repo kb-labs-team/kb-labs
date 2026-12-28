@@ -25,12 +25,20 @@ import { acquireHandle, type SharedHandle } from './shared-handle.js';
 import type { PlatformDataContext } from '@kb-labs/sdk/adapters';
 
 const TABLE = '_kb_kv';
+const SQL_CHUNK_SIZE = 500;
 
 const now = (): number => Date.now();
 
 const throwIfAborted = (signal?: AbortSignal): void => {
   if (signal?.aborted) {
     throw new DOMException('Aborted', 'AbortError');
+  }
+};
+
+const validateTtlMs = (ttlMs: number | undefined, caller: string): void => {
+  if (ttlMs === undefined) { return; }
+  if (typeof ttlMs !== 'number' || !Number.isFinite(ttlMs) || ttlMs <= 0) {
+    throw new RangeError(`${caller}: ttlMs must be a finite positive number`);
   }
 };
 
@@ -50,6 +58,7 @@ export class SqliteKVStore implements IKVStore {
   private readonly db: Database.Database;
   private readonly handle: SharedHandle;
   private sweepHandle: NodeJS.Timeout | null = null;
+  private sweepInFlight = false;
   private closed = false;
 
   constructor(config: SqliteKVConfig) {
@@ -83,41 +92,60 @@ export class SqliteKVStore implements IKVStore {
   async get<T = unknown>(key: string, options?: SignalOpts): Promise<T | null> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const row = this.db
-      .prepare(
-        `SELECT value FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-      )
-      .get(key, now()) as { value: string } | undefined;
-    return row ? decode<T>(row.value) : null;
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const row = this.db
+        .prepare(
+          `SELECT value FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+        )
+        .get(key, now()) as { value: string } | undefined;
+      return row ? decode<T>(row.value) : null;
+    });
   }
 
   async getMany<T = unknown>(keys: string[], options?: SignalOpts): Promise<Array<T | null>> {
     this.checkOpen();
     throwIfAborted(options?.signal);
     if (keys.length === 0) {return [];}
-    const placeholders = keys.map(() => '?').join(',');
-    const rows = this.db
-      .prepare(
-        `SELECT key, value FROM ${TABLE}
-         WHERE key IN (${placeholders}) AND (expires_at IS NULL OR expires_at > ?)`,
-      )
-      .all(...keys, now()) as Array<{ key: string; value: string }>;
-    const map = new Map(rows.map((r) => [r.key, r.value]));
-    return keys.map((k) => {
-      const v = map.get(k);
-      return v === undefined ? null : decode<T>(v);
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const ts = now();
+      const map = new Map<string, string>();
+      for (let i = 0; i < keys.length; i += SQL_CHUNK_SIZE) {
+        const chunk = keys.slice(i, i + SQL_CHUNK_SIZE);
+        const placeholders = chunk.map(() => '?').join(',');
+        const rows = this.db
+          .prepare(
+            `SELECT key, value FROM ${TABLE}
+             WHERE key IN (${placeholders}) AND (expires_at IS NULL OR expires_at > ?)`,
+          )
+          .all(...chunk, ts) as Array<{ key: string; value: string }>;
+        for (const r of rows) {
+          map.set(r.key, r.value);
+        }
+      }
+      return keys.map((k) => {
+        const v = map.get(k);
+        return v === undefined ? null : decode<T>(v);
+      });
     });
   }
 
   async exists(key: string, options?: SignalOpts): Promise<boolean> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const row = this.db
-      .prepare(
-        `SELECT 1 AS hit FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-      )
-      .get(key, now()) as { hit: number } | undefined;
-    return row !== undefined;
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const row = this.db
+        .prepare(
+          `SELECT 1 AS hit FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+        )
+        .get(key, now()) as { hit: number } | undefined;
+      return row !== undefined;
+    });
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -130,45 +158,50 @@ export class SqliteKVStore implements IKVStore {
     if (options?.ifNotExists && options.ifExists) {
       throw new Error('set: ifNotExists and ifExists are mutually exclusive');
     }
-    const ts = now();
-    const expiresAt = options?.ttlMs !== undefined ? ts + options.ttlMs : null;
-    const encoded = encode(value);
+    validateTtlMs(options?.ttlMs, 'set');
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const ts = now();
+      const expiresAt = options?.ttlMs !== undefined ? ts + options.ttlMs : null;
+      const encoded = encode(value);
 
-    if (options?.ifNotExists) {
-      // Replace if expired so callers can reclaim expired keys via ifNotExists.
-      const info = this.db
+      if (options?.ifNotExists) {
+        // Replace if expired so callers can reclaim expired keys via ifNotExists.
+        const info = this.db
+          .prepare(
+            `INSERT INTO ${TABLE}(key, value, expires_at, version) VALUES (?, ?, ?, 1)
+             ON CONFLICT(key) DO UPDATE SET
+               value = excluded.value,
+               expires_at = excluded.expires_at,
+               version = ${TABLE}.version + 1
+             WHERE ${TABLE}.expires_at IS NOT NULL AND ${TABLE}.expires_at <= ?`,
+          )
+          .run(key, encoded, expiresAt, ts);
+        return info.changes > 0;
+      }
+
+      if (options?.ifExists) {
+        const info = this.db
+          .prepare(
+            `UPDATE ${TABLE} SET value = ?, expires_at = ?, version = version + 1
+             WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+          )
+          .run(encoded, expiresAt, key, ts);
+        return info.changes > 0;
+      }
+
+      this.db
         .prepare(
           `INSERT INTO ${TABLE}(key, value, expires_at, version) VALUES (?, ?, ?, 1)
            ON CONFLICT(key) DO UPDATE SET
              value = excluded.value,
              expires_at = excluded.expires_at,
-             version = ${TABLE}.version + 1
-           WHERE ${TABLE}.expires_at IS NOT NULL AND ${TABLE}.expires_at <= ?`,
+             version = ${TABLE}.version + 1`,
         )
-        .run(key, encoded, expiresAt, ts);
-      return info.changes > 0;
-    }
-
-    if (options?.ifExists) {
-      const info = this.db
-        .prepare(
-          `UPDATE ${TABLE} SET value = ?, expires_at = ?, version = version + 1
-           WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-        )
-        .run(encoded, expiresAt, key, ts);
-      return info.changes > 0;
-    }
-
-    this.db
-      .prepare(
-        `INSERT INTO ${TABLE}(key, value, expires_at, version) VALUES (?, ?, ?, 1)
-         ON CONFLICT(key) DO UPDATE SET
-           value = excluded.value,
-           expires_at = excluded.expires_at,
-           version = ${TABLE}.version + 1`,
-      )
-      .run(key, encoded, expiresAt);
-    return true;
+        .run(key, encoded, expiresAt);
+      return true;
+    });
   }
 
   async setMany<T = unknown>(
@@ -178,25 +211,27 @@ export class SqliteKVStore implements IKVStore {
     this.checkOpen();
     throwIfAborted(options?.signal);
     if (entries.length === 0) {return;}
-    const ts = now();
-    const stmt = this.db.prepare(
-      `INSERT INTO ${TABLE}(key, value, expires_at, version) VALUES (?, ?, ?, 1)
-       ON CONFLICT(key) DO UPDATE SET
-         value = excluded.value,
-         expires_at = excluded.expires_at,
-         version = ${TABLE}.version + 1`,
-    );
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      for (const { key, value, ttlMs } of entries) {
-        const expiresAt = ttlMs !== undefined ? ts + ttlMs : null;
-        stmt.run(key, encode(value), expiresAt);
-      }
-      this.db.exec('COMMIT');
-    } catch (err) {
-      try { this.db.exec('ROLLBACK'); } catch { /* ignore */ }
-      throw err;
+    for (const entry of entries) {
+      validateTtlMs(entry.ttlMs, 'setMany');
     }
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const ts = now();
+      const stmt = this.db.prepare(
+        `INSERT INTO ${TABLE}(key, value, expires_at, version) VALUES (?, ?, ?, 1)
+         ON CONFLICT(key) DO UPDATE SET
+           value = excluded.value,
+           expires_at = excluded.expires_at,
+           version = ${TABLE}.version + 1`,
+      );
+      this.runAtomic(() => {
+        for (const { key, value, ttlMs } of entries) {
+          const expiresAt = ttlMs !== undefined ? ts + ttlMs : null;
+          stmt.run(key, encode(value), expiresAt);
+        }
+      });
+    });
   }
 
   async setIfNotExists<T = unknown>(
@@ -214,8 +249,12 @@ export class SqliteKVStore implements IKVStore {
   async delete(key: string, options?: SignalOpts): Promise<boolean> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const info = this.db.prepare(`DELETE FROM ${TABLE} WHERE key = ?`).run(key);
-    return info.changes > 0;
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const info = this.db.prepare(`DELETE FROM ${TABLE} WHERE key = ?`).run(key);
+      return info.changes > 0;
+    });
   }
 
   async cas<T = unknown>(
@@ -226,35 +265,42 @@ export class SqliteKVStore implements IKVStore {
   ): Promise<boolean> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const ts = now();
-    const expiresAt = options?.ttlMs !== undefined ? ts + options.ttlMs : null;
+    validateTtlMs(options?.ttlMs, 'cas');
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const ts = now();
+      const expiresAt = options?.ttlMs !== undefined ? ts + options.ttlMs : null;
 
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const row = this.db
-        .prepare(
-          `SELECT value FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-        )
-        .get(key, ts) as { value: string } | undefined;
-      if (!row) {
-        this.db.exec('COMMIT');
-        return false;
-      }
-      if (!deepEqual(JSON.parse(row.value) as unknown, expected as unknown)) {
-        this.db.exec('COMMIT');
-        return false;
-      }
-      this.db
-        .prepare(
-          `UPDATE ${TABLE} SET value = ?, expires_at = ?, version = version + 1 WHERE key = ?`,
-        )
-        .run(encode(next), expiresAt, key);
-      this.db.exec('COMMIT');
-      return true;
-    } catch (err) {
-      try { this.db.exec('ROLLBACK'); } catch { /* ignore */ }
-      throw err;
-    }
+      return this.runAtomic(() => {
+        const row = this.db
+          .prepare(
+            `SELECT value FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+          )
+          .get(key, ts) as { value: string } | undefined;
+        if (!row) {
+          return false;
+        }
+        if (!deepEqual(JSON.parse(row.value) as unknown, expected as unknown)) {
+          return false;
+        }
+        // Only update expires_at when caller explicitly passed one — otherwise preserve existing TTL.
+        if (options?.ttlMs !== undefined) {
+          this.db
+            .prepare(
+              `UPDATE ${TABLE} SET value = ?, expires_at = ?, version = version + 1 WHERE key = ?`,
+            )
+            .run(encode(next), expiresAt, key);
+        } else {
+          this.db
+            .prepare(
+              `UPDATE ${TABLE} SET value = ?, version = version + 1 WHERE key = ?`,
+            )
+            .run(encode(next), key);
+        }
+        return true;
+      });
+    });
   }
 
   async incr(
@@ -264,82 +310,92 @@ export class SqliteKVStore implements IKVStore {
   ): Promise<number> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const ts = now();
-    const expiresAt = options?.ttlMs !== undefined ? ts + options.ttlMs : null;
+    validateTtlMs(options?.ttlMs, 'incr');
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const ts = now();
+      const expiresAt = options?.ttlMs !== undefined ? ts + options.ttlMs : null;
 
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
-      const row = this.db
-        .prepare(
-          `SELECT value FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-        )
-        .get(key, ts) as { value: string } | undefined;
-      let nextValue: number;
-      if (!row) {
-        nextValue = delta;
-        this.db
+      return this.runAtomic(() => {
+        const row = this.db
           .prepare(
-            `INSERT INTO ${TABLE}(key, value, expires_at, version) VALUES (?, ?, ?, 1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at, version = ${TABLE}.version + 1`,
+            `SELECT value FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
           )
-          .run(key, encode(nextValue), expiresAt);
-      } else {
-        const current = JSON.parse(row.value) as unknown;
-        if (typeof current !== 'number' || !Number.isFinite(current)) {
-          throw new Error(`incr: existing value at '${key}' is not a number`);
-        }
-        nextValue = current + delta;
-        // Only update expires_at when caller explicitly passed one — otherwise leave existing TTL alone.
-        if (options?.ttlMs !== undefined) {
+          .get(key, ts) as { value: string } | undefined;
+        let nextValue: number;
+        if (!row) {
+          nextValue = delta;
           this.db
-            .prepare(`UPDATE ${TABLE} SET value = ?, expires_at = ?, version = version + 1 WHERE key = ?`)
-            .run(encode(nextValue), expiresAt, key);
+            .prepare(
+              `INSERT INTO ${TABLE}(key, value, expires_at, version) VALUES (?, ?, ?, 1)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at, version = ${TABLE}.version + 1`,
+            )
+            .run(key, encode(nextValue), expiresAt);
         } else {
-          this.db
-            .prepare(`UPDATE ${TABLE} SET value = ?, version = version + 1 WHERE key = ?`)
-            .run(encode(nextValue), key);
+          const current = JSON.parse(row.value) as unknown;
+          if (typeof current !== 'number' || !Number.isFinite(current)) {
+            throw new Error(`incr: existing value at '${key}' is not a number`);
+          }
+          nextValue = current + delta;
+          // Only update expires_at when caller explicitly passed one — otherwise leave existing TTL alone.
+          if (options?.ttlMs !== undefined) {
+            this.db
+              .prepare(`UPDATE ${TABLE} SET value = ?, expires_at = ?, version = version + 1 WHERE key = ?`)
+              .run(encode(nextValue), expiresAt, key);
+          } else {
+            this.db
+              .prepare(`UPDATE ${TABLE} SET value = ?, version = version + 1 WHERE key = ?`)
+              .run(encode(nextValue), key);
+          }
         }
-      }
-      this.db.exec('COMMIT');
-      return nextValue;
-    } catch (err) {
-      try { this.db.exec('ROLLBACK'); } catch { /* ignore */ }
-      throw err;
-    }
+        return nextValue;
+      });
+    });
   }
 
   async ttl(key: string): Promise<number | null> {
     this.checkOpen();
-    const ts = now();
-    const row = this.db
-      .prepare(
-        `SELECT expires_at FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-      )
-      .get(key, ts) as { expires_at: number | null } | undefined;
-    if (!row || row.expires_at === null) {return null;}
-    return row.expires_at - ts;
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      const ts = now();
+      const row = this.db
+        .prepare(
+          `SELECT expires_at FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+        )
+        .get(key, ts) as { expires_at: number | null } | undefined;
+      if (!row || row.expires_at === null) {return null;}
+      return row.expires_at - ts;
+    });
   }
 
   async expire(key: string, ttlMs: number): Promise<boolean> {
     this.checkOpen();
-    const ts = now();
-    const info = this.db
-      .prepare(
-        `UPDATE ${TABLE} SET expires_at = ? WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-      )
-      .run(ts + ttlMs, key, ts);
-    return info.changes > 0;
+    validateTtlMs(ttlMs, 'expire');
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      const ts = now();
+      const info = this.db
+        .prepare(
+          `UPDATE ${TABLE} SET expires_at = ? WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+        )
+        .run(ts + ttlMs, key, ts);
+      return info.changes > 0;
+    });
   }
 
   async persist(key: string): Promise<boolean> {
     this.checkOpen();
-    const ts = now();
-    const info = this.db
-      .prepare(
-        `UPDATE ${TABLE} SET expires_at = NULL WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-      )
-      .run(key, ts);
-    return info.changes > 0;
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      const ts = now();
+      const info = this.db
+        .prepare(
+          `UPDATE ${TABLE} SET expires_at = NULL WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+        )
+        .run(key, ts);
+      return info.changes > 0;
+    });
   }
 
   async *scan(
@@ -347,19 +403,25 @@ export class SqliteKVStore implements IKVStore {
     options?: { batchSize?: number } & SignalOpts,
   ): AsyncIterable<{ key: string; value: unknown }> {
     this.checkOpen();
-    const ts = now();
-    const sql = prefix
-      ? `SELECT key, value FROM ${TABLE} WHERE key LIKE ? ESCAPE '\\' AND (expires_at IS NULL OR expires_at > ?) ORDER BY key`
-      : `SELECT key, value FROM ${TABLE} WHERE expires_at IS NULL OR expires_at > ? ORDER BY key`;
-    const stmt = this.db.prepare(sql);
-    const iter = (prefix
-      ? stmt.iterate(likeEscape(prefix) + '%', ts)
-      : stmt.iterate(ts)) as IterableIterator<{ key: string; value: string }>;
+    throwIfAborted(options?.signal);
+    const snapshot = await this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const ts = now();
+      const sql = prefix
+        ? `SELECT key, value FROM ${TABLE} WHERE key LIKE ? ESCAPE '\\' AND (expires_at IS NULL OR expires_at > ?) ORDER BY key`
+        : `SELECT key, value FROM ${TABLE} WHERE expires_at IS NULL OR expires_at > ? ORDER BY key`;
+      const stmt = this.db.prepare(sql);
+      const rows = (prefix
+        ? stmt.all(likeEscape(prefix) + '%', ts)
+        : stmt.all(ts)) as Array<{ key: string; value: string }>;
+      return rows.map((row) => ({ key: row.key, value: JSON.parse(row.value) }));
+    });
     const batchSize = options?.batchSize ?? 100;
     let count = 0;
-    for (const row of iter) {
+    for (const entry of snapshot) {
       if (options?.signal?.aborted) {break;}
-      yield { key: row.key, value: JSON.parse(row.value) };
+      yield entry;
       count++;
       if (count % batchSize === 0 && options?.signal?.aborted) {break;}
     }
@@ -385,19 +447,40 @@ export class SqliteKVStore implements IKVStore {
     this.handle.release();
   }
 
+  private runAtomic<R>(fn: () => R): R {
+    if (this.db.inTransaction) {
+      return fn();
+    }
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const r = fn();
+      this.db.exec('COMMIT');
+      return r;
+    } catch (err) {
+      try { this.db.exec('ROLLBACK'); } catch { /* ignore */ }
+      throw err;
+    }
+  }
+
   private checkOpen(): void {
     if (this.closed) {throw new Error('KV store is closed');}
   }
 
   private sweep(): void {
-    if (this.closed) {return;}
-    try {
-      this.db
-        .prepare(`DELETE FROM ${TABLE} WHERE expires_at IS NOT NULL AND expires_at <= ?`)
-        .run(now());
-    } catch {
-      /* table dropped externally — ignore */
-    }
+    if (this.closed || this.db.inTransaction || this.sweepInFlight) {return;}
+    this.sweepInFlight = true;
+    void this.handle.mutex.runExclusive(async () => {
+      if (this.closed || this.db.inTransaction) {return;}
+      try {
+        this.db
+          .prepare(`DELETE FROM ${TABLE} WHERE expires_at IS NOT NULL AND expires_at <= ?`)
+          .run(now());
+      } catch {
+        /* table dropped externally — ignore */
+      }
+    }).finally(() => {
+      this.sweepInFlight = false;
+    });
   }
 }
 

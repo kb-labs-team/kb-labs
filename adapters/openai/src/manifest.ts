@@ -14,7 +14,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: "1.0.0",
   id: "openai-llm",
   name: "OpenAI LLM",
-  version: "1.0.0",
+  version: "2.123.0",
   description: "OpenAI language model adapter (GPT-4, GPT-3.5, etc.)",
   author: "KB Labs Team",
   license: "KBPL-1.1",
@@ -74,6 +74,18 @@ export const manifest: AdapterManifest = {
     maxTokens: {
       type: "number",
       description: "Maximum tokens to generate",
+    },
+    defaultMaxTokens: {
+      type: "number",
+      description: "Default max output tokens when caller does not specify",
+    },
+    baseURL: {
+      type: "string",
+      description: "Base URL for API (optional, for proxies or Azure)",
+    },
+    organization: {
+      type: "string",
+      description: "Organization ID (optional)",
     },
   },
 };

@@ -376,5 +376,27 @@ describe("SecureStorageAdapter", () => {
         StoragePermissionError,
       );
     });
+
+    it("does not treat empty or root-only prefixes as matching all paths", async () => {
+      const denyEmpty = new SecureStorageAdapter(baseStorage, {
+        denylist: [""],
+        read: true,
+      });
+      expect((await denyEmpty.read("public/file.txt"))?.toString()).toBe("public");
+
+      const denySlash = new SecureStorageAdapter(baseStorage, {
+        denylist: ["/"],
+        read: true,
+      });
+      expect((await denySlash.read("public/file.txt"))?.toString()).toBe("public");
+
+      const allowEmpty = new SecureStorageAdapter(baseStorage, {
+        allowlist: [""],
+        read: true,
+      });
+      await expect(allowEmpty.read("public/file.txt")).rejects.toThrow(
+        StoragePermissionError,
+      );
+    });
   });
 });

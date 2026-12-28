@@ -1,3 +1,6 @@
+const DEFAULT_HTTP_TIMEOUT_MS = 5_000;
+const DEFAULT_MEMORY_MAX_ENTRIES = 10_000;
+
 interface Entry {
   value: unknown;
   expiresAt?: number;
@@ -17,25 +20,51 @@ export interface Broker {
 interface BrokerOptions {
   url?: string;
   secret?: string;
+  timeoutMs?: number;
+  maxEntries?: number;
 }
 
 export function createBroker(options: BrokerOptions): Broker {
   const secret = options.secret ?? process.env.KB_STATE_DAEMON_SECRET;
-  return options.url ? new HttpBroker(options.url, secret) : new MemoryBroker();
+  return options.url
+    ? new HttpBroker(options.url, secret, options.timeoutMs)
+    : new MemoryBroker(options.maxEntries);
 }
 
 class MemoryBroker implements Broker {
   private readonly entries = new Map<string, Entry>();
   private readonly sortedSets = new Map<string, Map<string, number>>();
+  private readonly maxEntries: number;
+
+  constructor(maxEntries = DEFAULT_MEMORY_MAX_ENTRIES) {
+    this.maxEntries =
+      typeof maxEntries === "number" && Number.isFinite(maxEntries) && maxEntries > 0
+        ? Math.floor(maxEntries)
+        : DEFAULT_MEMORY_MAX_ENTRIES;
+  }
 
   async get<T>(key: string): Promise<T | null> {
     const entry = this.entries.get(key);
     if (!entry || this.expired(key, entry)) {return null;}
-    return entry.value as T;
+    return structuredClone(entry.value) as T;
   }
 
   async set<T>(key: string, value: T, ttl?: number): Promise<void> {
-    this.entries.set(key, { value, expiresAt: ttl === undefined ? undefined : Date.now() + ttl });
+    const now = Date.now();
+    this.sweepExpired(now);
+    const cloned = structuredClone(value);
+    if (this.entries.has(key)) {
+      this.entries.delete(key);
+    }
+    while (this.entries.size >= this.maxEntries) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey === undefined) {break;}
+      this.entries.delete(oldestKey);
+    }
+    this.entries.set(key, {
+      value: cloned,
+      expiresAt: ttl === undefined ? undefined : now + ttl,
+    });
   }
 
   async delete(key: string): Promise<void> {
@@ -70,18 +99,34 @@ class MemoryBroker implements Broker {
 
   async zrem(key: string, member: string): Promise<void> { this.sortedSets.get(key)?.delete(member); }
 
-  private expired(key: string, entry: Entry): boolean {
-    if (entry.expiresAt === undefined || entry.expiresAt > Date.now()) {return false;}
+  private expired(key: string, entry: Entry, now = Date.now()): boolean {
+    if (entry.expiresAt === undefined || entry.expiresAt > now) {return false;}
     this.entries.delete(key);
     return true;
+  }
+
+  private sweepExpired(now = Date.now()): void {
+    for (const [key, entry] of this.entries) {
+      if (entry.expiresAt !== undefined && entry.expiresAt <= now) {
+        this.entries.delete(key);
+      }
+    }
   }
 }
 
 class HttpBroker implements Broker {
+  private readonly timeoutMs: number;
+
   constructor(
     private readonly baseUrl: string,
     private readonly secret?: string,
-  ) {}
+    timeoutMs = DEFAULT_HTTP_TIMEOUT_MS,
+  ) {
+    this.timeoutMs =
+      typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? timeoutMs
+        : DEFAULT_HTTP_TIMEOUT_MS;
+  }
 
   async get<T>(key: string): Promise<T | null> {
     if (isLegacyShareTokenCacheKey(key)) {
@@ -91,9 +136,9 @@ class HttpBroker implements Broker {
       }
       return this.read<T | null>(response);
     }
-    const response = await fetch(this.path(key), { headers: this.headers() });
+    const response = await this.fetchWithTimeout(this.path(key), { headers: this.headers() });
     if (response.status === 404) {return null;}
-    return this.read<T>(response);
+    return this.read<T | null>(response);
   }
 
   async set<T>(key: string, value: T, ttl?: number): Promise<void> {
@@ -101,7 +146,7 @@ class HttpBroker implements Broker {
       await this.read(await this.postByKey("store", { key, value, ttl }));
       return;
     }
-    await this.read(await fetch(this.path(key), { method: "PUT", headers: this.headers({ "content-type": "application/json" }), body: JSON.stringify({ value, ttl }) }));
+    await this.read(await this.fetchWithTimeout(this.path(key), { method: "PUT", headers: this.headers({ "content-type": "application/json" }), body: JSON.stringify({ value, ttl }) }));
   }
 
   async delete(key: string): Promise<void> {
@@ -109,11 +154,11 @@ class HttpBroker implements Broker {
       await this.read(await this.postByKey("remove", { key }));
       return;
     }
-    await this.read(await fetch(this.path(key), { method: "DELETE", headers: this.headers() }));
+    await this.read(await this.fetchWithTimeout(this.path(key), { method: "DELETE", headers: this.headers() }));
   }
 
   async clear(pattern = "*"): Promise<void> {
-    await this.read(await fetch(`${this.baseUrl}/state/clear?pattern=${encodeURIComponent(pattern)}`, { method: "POST", headers: this.headers() }));
+    await this.read(await this.fetchWithTimeout(`${this.baseUrl}/state/clear?pattern=${encodeURIComponent(pattern)}`, { method: "POST", headers: this.headers() }));
   }
 
   async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
@@ -123,7 +168,7 @@ class HttpBroker implements Broker {
       await this.read(response);
       return true;
     }
-    const response = await fetch(`${this.path(key)}/if-absent`, { method: "PUT", headers: this.headers({ "content-type": "application/json" }), body: JSON.stringify({ value, ttl }) });
+    const response = await this.fetchWithTimeout(`${this.path(key)}/if-absent`, { method: "PUT", headers: this.headers({ "content-type": "application/json" }), body: JSON.stringify({ value, ttl }) });
     if (response.status === 409) {return false;}
     await this.read(response);
     return true;
@@ -133,11 +178,18 @@ class HttpBroker implements Broker {
   async zrem(key: string, member: string): Promise<void> { await this.zset(key, "DELETE", { member }); }
 
   async zrangebyscore(key: string, min: number, max: number): Promise<string[]> {
-    return this.read<string[]>(await fetch(`${this.path(key)}/range?min=${min}&max=${max}`, { headers: this.headers() }));
+    return (await this.read<string[] | null>(await this.fetchWithTimeout(`${this.path(key)}/range?min=${min}&max=${max}`, { headers: this.headers() }))) ?? [];
   }
 
   private async zset(key: string, method: "PUT" | "DELETE", body: unknown): Promise<void> {
-    await this.read(await fetch(`${this.path(key)}/zset`, { method, headers: this.headers({ "content-type": "application/json" }), body: JSON.stringify(body) }));
+    await this.read(await this.fetchWithTimeout(`${this.path(key)}/zset`, { method, headers: this.headers({ "content-type": "application/json" }), body: JSON.stringify(body) }));
+  }
+
+  private fetchWithTimeout(input: string, init: RequestInit = {}): Promise<Response> {
+    return fetch(input, {
+      ...init,
+      signal: init.signal ?? AbortSignal.timeout(this.timeoutMs),
+    });
   }
 
   private headers(extra?: Record<string, string>): Record<string, string> {
@@ -151,7 +203,7 @@ class HttpBroker implements Broker {
   private path(key: string): string { return `${this.baseUrl}/state/${encodeURIComponent(key)}`; }
 
   private postByKey(operation: string, payload: unknown): Promise<Response> {
-    return fetch(`${this.baseUrl}/state/${operation}`, {
+    return this.fetchWithTimeout(`${this.baseUrl}/state/${operation}`, {
       method: "POST",
       headers: this.headers({ "content-type": "application/json" }),
       body: JSON.stringify(payload),
@@ -160,7 +212,7 @@ class HttpBroker implements Broker {
 
   private async read<T>(response: Response): Promise<T> {
     if (!response.ok && response.status !== 204) {throw new Error(`State broker HTTP ${response.status}: ${await response.text()}`);}
-    if (response.status === 204) {return undefined as T;}
+    if (response.status === 204) {return null as T;}
     return (await response.json()) as T;
   }
 }

@@ -89,6 +89,41 @@ describe('OpenAILLM credentials', () => {
     expectTypeOf<OpenAILLMConfig>().toHaveProperty('model');
     expectTypeOf<'defaultModel' extends keyof OpenAILLMConfig ? true : false>().toEqualTypeOf<false>();
   });
+
+  it('rejects whitespace-only API keys', async () => {
+    const adapter = new OpenAILLM({ apiKey: '   ' });
+    await expect(adapter.complete('hello')).rejects.toBeInstanceOf(AdapterCredentialsMissingError);
+  });
+
+  it('omits empty tools array and skips malformed tool-call JSON without console.warn', async () => {
+    const adapter = new OpenAILLM({ apiKey: 'test-key' });
+    const client = Reflect.get(adapter, 'client') as { chat: { completions: { create: (...args: unknown[]) => Promise<unknown> } } };
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const create = vi.spyOn(client.chat.completions, 'create').mockResolvedValueOnce({
+      model: 'test',
+      choices: [{
+        finish_reason: 'tool_calls',
+        message: {
+          content: '',
+          tool_calls: [
+            { id: 'tc-bad', type: 'function', function: { name: 'bad', arguments: '{not-json' } },
+            { id: 'tc-ok', type: 'function', function: { name: 'good', arguments: '{"ok":true}' } },
+          ],
+        },
+      }],
+      usage: { prompt_tokens: 1, completion_tokens: 1 },
+    });
+
+    try {
+      const response = await adapter.chatWithTools([{ role: 'user', content: 'hi' }], { tools: [] });
+      const sentBody = create.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(sentBody).not.toHaveProperty('tools');
+      expect(response.toolCalls).toEqual([{ id: 'tc-ok', name: 'good', input: { ok: true } }]);
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });
 
 describe('OpenAIEmbeddings credentials', () => {
