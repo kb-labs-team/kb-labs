@@ -14,5 +14,8 @@ export const manifest: AdapterManifest = {
     services: { type: 'object', required: true },
     projectServices: { type: 'object' },
     offset: { type: 'number' },
+    timeoutMs: { type: 'number', default: 30000, description: 'Default request timeout in milliseconds' },
+    bodyTimeoutMs: { type: 'number', description: 'Body idle timeout in milliseconds for RPC calls' },
+    maxResponseBytes: { type: 'number', default: 33554432, description: 'Maximum buffered response size in bytes' },
   },
 };

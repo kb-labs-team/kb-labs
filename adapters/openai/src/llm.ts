@@ -32,6 +32,10 @@ export interface OpenAILLMConfig {
   baseURL?: string;
   /** Default model to use (matches configSchema field name) */
   model?: string;
+  /** Default sampling temperature when caller does not specify. */
+  temperature?: number;
+  /** Default max output tokens alias matching manifest configSchema. */
+  maxTokens?: number;
   /** Organization ID (optional) */
   organization?: string;
   /** Default max output tokens when caller does not specify. Overrides the API default (4096). */
@@ -47,6 +51,7 @@ const DEFAULT_MAX_TOKENS = 16_384;
 export class OpenAILLM implements ILLM {
   private client: OpenAI;
   private model: string;
+  private defaultTemperature: number | undefined;
   private defaultMaxTokens: number;
   private hasApiKey: boolean;
   private reasoningEffortSupported: boolean;
@@ -62,7 +67,8 @@ export class OpenAILLM implements ILLM {
       organization: config.organization,
     });
     this.model = config.model ?? DEFAULT_OPENAI_MODEL;
-    this.defaultMaxTokens = config.defaultMaxTokens ?? DEFAULT_MAX_TOKENS;
+    this.defaultTemperature = config.temperature;
+    this.defaultMaxTokens = config.defaultMaxTokens ?? config.maxTokens ?? DEFAULT_MAX_TOKENS;
   }
 
   private assertCredentials(): void {
@@ -142,7 +148,7 @@ export class OpenAILLM implements ILLM {
       model,
       messages,
       ...this.reasoningPatch(options),
-      temperature: options?.temperature,
+      temperature: options?.temperature ?? this.defaultTemperature,
       max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
       stop: options?.stop,
       ...(this.buildCacheRequestPatch(options) as Record<string, unknown>),
@@ -182,7 +188,7 @@ export class OpenAILLM implements ILLM {
       model,
       messages,
       ...this.reasoningPatch(options),
-      temperature: options?.temperature,
+      temperature: options?.temperature ?? this.defaultTemperature,
       max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
       stop: options?.stop,
       stream: true,
@@ -274,7 +280,7 @@ export class OpenAILLM implements ILLM {
       messages: openaiMessages,
       ...this.reasoningPatch(options),
       ...(tools.length > 0 ? { tools, tool_choice } : {}),
-      temperature: options?.temperature,
+      temperature: options?.temperature ?? this.defaultTemperature,
       max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
       stop: options?.stop,
       ...(this.buildCacheRequestPatch(options) as Record<string, unknown>),

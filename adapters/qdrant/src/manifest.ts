@@ -54,5 +54,20 @@ export const manifest: AdapterManifest = {
       default: 30000,
       description: "Request timeout in milliseconds",
     },
+    wait: {
+      type: "boolean",
+      default: true,
+      description: "Wait for upsert/delete operations to be indexed before returning",
+    },
+    queryPageSize: {
+      type: "number",
+      default: 256,
+      description: "Scroll page size used by query()",
+    },
+    queryMaxResults: {
+      type: "number",
+      default: 10000,
+      description: "Maximum number of points returned by query()",
+    },
   },
 };

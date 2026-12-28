@@ -28,5 +28,10 @@ export const manifest: AdapterManifest = {
       default: "kb:",
       description: "Namespace prefix for cache keys",
     },
+    timeoutMs: {
+      type: "number",
+      default: 5000,
+      description: "HTTP request timeout in milliseconds",
+    },
   },
 };

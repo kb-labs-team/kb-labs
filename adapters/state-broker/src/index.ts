@@ -6,6 +6,8 @@ export { manifest } from "./manifest.js";
 
 export interface StateBrokerCacheConfig {
   namespace?: string;
+  /** HTTP request timeout in milliseconds. */
+  timeoutMs?: number;
   /** Runtime-only environment supplied by the host when assembling its own platform. */
   hostServiceEnvironment?: HostServiceEnvironment;
 }
@@ -13,10 +15,12 @@ export interface StateBrokerCacheConfig {
 export class StateBrokerCacheAdapter implements ICache {
   private brokerInstance?: Broker;
   private readonly namespace: string;
+  private readonly timeoutMs?: number;
   private readonly hostServiceEnvironment?: HostServiceEnvironment;
 
   constructor(config: StateBrokerCacheConfig = {}) {
     this.namespace = config.namespace ?? "kb:";
+    this.timeoutMs = config.timeoutMs;
     this.hostServiceEnvironment = config.hostServiceEnvironment;
   }
 
@@ -59,6 +63,7 @@ export class StateBrokerCacheAdapter implements ICache {
   private get broker(): Broker {
     this.brokerInstance ??= createBroker({
       url: getHostServiceAddress("state-broker", this.hostServiceEnvironment),
+      ...(this.timeoutMs !== undefined ? { timeoutMs: this.timeoutMs } : {}),
       ...(this.hostServiceEnvironment?.KB_STATE_DAEMON_SECRET
         ? { secret: this.hostServiceEnvironment.KB_STATE_DAEMON_SECRET }
         : {}),

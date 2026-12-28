@@ -28,7 +28,7 @@ export const manifest: AdapterManifest = {
     method: "write",
     priority: 0,
   },
-  contexts: ["workspace", "process"],
+  contexts: ["workspace"],
   requires: {
     adapters: [{ id: "documentDatabase", alias: "documentDatabase" }],
   },
@@ -54,6 +54,11 @@ export const manifest: AdapterManifest = {
       type: "number",
       default: 5000,
       description: "Maximum delay before a partial batch is flushed (ms).",
+    },
+    maxBufferSize: {
+      type: "number",
+      default: 10000,
+      description: "Maximum number of buffered log records kept in memory.",
     },
   },
 };

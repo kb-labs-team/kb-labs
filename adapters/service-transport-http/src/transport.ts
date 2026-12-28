@@ -37,6 +37,8 @@ export interface HttpServiceTransportConfig {
   offset?: number;
   /** Maximum response body size in bytes for `call()` (default: 32 MiB). */
   maxResponseBytes?: number;
+  /** Default request timeout in ms (headers and non-stream body fallback). */
+  timeoutMs?: number;
   /** Default body timeout in ms for `call()` (and `stream()` if explicitly set). */
   bodyTimeoutMs?: number;
 }
@@ -140,6 +142,7 @@ export class HttpServiceTransport implements IServiceTransport {
   private readonly services = new Map<string, ServiceEndpointConfig>();
   private readonly offset: number;
   private readonly maxResponseBytes: number;
+  private readonly timeoutMs: number;
   private readonly bodyTimeoutMs?: number;
 
   constructor(private readonly config: HttpServiceTransportConfig) {
@@ -148,6 +151,10 @@ export class HttpServiceTransport implements IServiceTransport {
       typeof config.maxResponseBytes === 'number' && Number.isFinite(config.maxResponseBytes) && config.maxResponseBytes > 0
         ? config.maxResponseBytes
         : DEFAULT_MAX_RESPONSE_BYTES;
+    this.timeoutMs =
+      typeof config.timeoutMs === 'number' && Number.isFinite(config.timeoutMs) && config.timeoutMs > 0
+        ? config.timeoutMs
+        : DEFAULT_REQUEST_TIMEOUT_MS;
     this.bodyTimeoutMs = config.bodyTimeoutMs;
     for (const [id, svc] of Object.entries(config.services)) {
       const cloned: ServiceEndpointConfig = { ...svc };
@@ -278,10 +285,10 @@ export class HttpServiceTransport implements IServiceTransport {
     const svc = this.services.get(serviceId)!;
     const hasPayload = req.payload !== undefined;
     const method = getHttpMethodOverride(req.metadata) ?? (hasPayload ? 'POST' : 'GET');
-    const headersTimeout = req.timeoutMs ?? svc.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    const headersTimeout = req.timeoutMs ?? svc.timeoutMs ?? this.timeoutMs;
     const bodyTimeout = isStream
       ? (svc.bodyTimeoutMs ?? this.bodyTimeoutMs ?? 0)
-      : (req.timeoutMs ?? svc.bodyTimeoutMs ?? this.bodyTimeoutMs ?? svc.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+      : (req.timeoutMs ?? svc.bodyTimeoutMs ?? this.bodyTimeoutMs ?? svc.timeoutMs ?? this.timeoutMs);
 
     return pool.request({
       method,

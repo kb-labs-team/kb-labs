@@ -48,5 +48,10 @@ export const manifest: AdapterManifest = {
         bufferMaxAge: { type: "number", default: 3600000 },
       },
     },
+    maxPendingDeliveries: {
+      type: "number",
+      default: 1000,
+      description: "Maximum concurrent pending onLog sink deliveries before dropping.",
+    },
   },
 };

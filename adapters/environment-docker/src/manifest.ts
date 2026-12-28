@@ -59,5 +59,14 @@ export const manifest: AdapterManifest = {
       default: '/workspace',
       description: 'Container path used for workspace mount',
     },
+    startupTimeoutMs: {
+      type: 'number',
+      default: 30000,
+      description: 'Maximum time in milliseconds to wait for container readiness',
+    },
+    extraHosts: {
+      type: 'array',
+      description: 'Additional --add-host entries passed to docker run',
+    },
   },
 };

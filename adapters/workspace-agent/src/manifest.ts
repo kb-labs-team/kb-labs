@@ -5,7 +5,7 @@ export const manifest: AdapterManifest = {
   manifestVersion: '1.0.0',
   id: 'agent-workspace-provider',
   name: 'Agent Workspace Provider',
-  version: '0.1.0',
+  version: '2.123.0',
   description: 'Workspace provider that fetches files from a local machine via Host Agent connected to the Gateway',
   author: 'KB Labs Team',
   license: 'KBPL-1.1',
