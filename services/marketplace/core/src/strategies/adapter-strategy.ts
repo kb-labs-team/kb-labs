@@ -96,7 +96,7 @@ export class AdapterStrategy implements EntityKindStrategy {
     const installedManifests = await Promise.all(installed.map(async (entry) => {
       const packagePath = entry.source === 'local' ? entry.link : entry.resolvedPath;
       if (!packagePath) { return null; }
-      return loadAdapterManifestStatic(path.resolve(this.platformRoot, packagePath), entry.id);
+      return loadAdapterManifestStatic(path.resolve(this.platformRoot, packagePath), entry.id).catch(() => null);
     }));
 
     for (const dep of requires.adapters) {
@@ -118,11 +118,34 @@ export class AdapterStrategy implements EntityKindStrategy {
     service: MarketplaceServiceAPI,
     ctx: ScopeContext,
   ): Promise<void> {
-    const selectedSlot = await this.resolveSelectedAdapterSlot(packageId);
-    if (selectedSlot) {
-      throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_ADAPTER_SELECTED', {
-        details: { package: packageId, slot: selectedSlot },
-      }));
+    const lookupIds = new Set<string>([packageId]);
+    const entry = await service.getEntry(ctx, packageId).catch(() => null);
+    if (entry && 'package' in entry && typeof entry.package === 'string' && entry.package.trim()) {
+      lookupIds.add(entry.package.trim());
+    }
+    if (entry) {
+      const rawPath = entry.source === 'local'
+        ? ('link' in entry && typeof entry.link === 'string' ? entry.link : undefined)
+        : ('resolvedPath' in entry && typeof entry.resolvedPath === 'string' ? entry.resolvedPath : undefined);
+      if (rawPath) {
+        try {
+          const pkgRaw = await fs.readFile(path.join(path.resolve(this.platformRoot, rawPath), 'package.json'), 'utf-8');
+          const pkg = JSON.parse(pkgRaw) as { name?: unknown };
+          if (typeof pkg.name === 'string' && pkg.name.trim()) {
+            lookupIds.add(pkg.name.trim());
+          }
+        } catch {
+          // Ignore missing or unreadable package.json; lock identities are still checked.
+        }
+      }
+    }
+    for (const candidateId of lookupIds) {
+      const selectedSlot = await this.resolveSelectedAdapterSlot(candidateId);
+      if (selectedSlot) {
+        throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_ADAPTER_SELECTED', {
+          details: { package: packageId, slot: selectedSlot },
+        }));
+      }
     }
     const installed = await service.list(ctx, { kind: 'adapter' });
     if (installed.length > 1) {

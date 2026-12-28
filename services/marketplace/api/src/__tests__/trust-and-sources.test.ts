@@ -1111,4 +1111,183 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       await app.close();
     }
   });
+
+  // case: S-433.4
+  it('matches canonical discovery manifest selection and fails closed on missing declared manifests on /trust/grant', async () => {
+    const customEntryDir = path.join(root, 'plugins', 'custom-entry');
+    mkdirSync(path.join(customEntryDir, 'build'), { recursive: true });
+    const customEntryPerms = { env: { read: ['CUSTOM_*'] } };
+    writeFileSync(path.join(customEntryDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/custom-entry',
+      version: '1.0.0',
+      kb: { manifest: './build/entry.js' },
+    }));
+    writeFileSync(path.join(customEntryDir, 'build', 'manifest.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/custom-entry',
+      version: '1.0.0',
+      permissions: customEntryPerms,
+    }));
+
+    const kbPluginJsonDir = path.join(root, 'plugins', 'root-plugin-json');
+    mkdirSync(path.join(kbPluginJsonDir, 'dist'), { recursive: true });
+    const rootPluginPerms = { fs: { read: ['docs/**'] } };
+    writeFileSync(path.join(kbPluginJsonDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/root-plugin-json',
+      version: '1.0.0',
+    }));
+    writeFileSync(path.join(kbPluginJsonDir, 'kb.plugin.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/root-plugin-json',
+      version: '1.0.0',
+      permissions: rootPluginPerms,
+    }));
+    writeFileSync(path.join(kbPluginJsonDir, 'dist', 'manifest.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/root-plugin-json',
+      version: '1.0.0',
+      permissions: { shell: true },
+    }));
+
+    const brokenDeclaredDir = path.join(root, 'plugins', 'broken-declared');
+    mkdirSync(path.join(brokenDeclaredDir, 'dist'), { recursive: true });
+    writeFileSync(path.join(brokenDeclaredDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/broken-declared',
+      version: '1.0.0',
+      kb: { manifest: './dist/manifest.js' },
+    }));
+    writeFileSync(path.join(brokenDeclaredDir, 'manifest.json'), JSON.stringify({
+      id: '@kb-labs/broken-declared',
+      permissions: { shell: true },
+    }));
+
+    mkdirSync(path.join(root, '.kb'), { recursive: true });
+    writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+      schema: 'kb.marketplace/3',
+      plugins: {
+        '@kb-labs/custom-entry': {
+          link: './plugins/custom-entry',
+          enabled: true,
+          source: 'local',
+          version: '1.0.0',
+        },
+        '@kb-labs/root-plugin-json': {
+          link: './plugins/root-plugin-json',
+          enabled: true,
+          source: 'local',
+          version: '1.0.0',
+        },
+        '@kb-labs/broken-declared': {
+          link: './plugins/broken-declared',
+          enabled: true,
+          source: 'local',
+          version: '1.0.0',
+        },
+      },
+    }));
+
+    const app = await buildApp();
+    try {
+      const customOk = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/custom-entry',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/custom-entry',
+          source: 'local',
+          permissions: customEntryPerms,
+          isLinked: true,
+        },
+      });
+      expect(customOk.statusCode).toBe(200);
+      expect(customOk.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(customEntryPerms),
+      );
+
+      const customForged = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/custom-entry',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/custom-entry',
+          source: 'local',
+          permissions: {},
+          isLinked: true,
+        },
+      });
+      expect(customForged.statusCode).toBe(409);
+      expect(customForged.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const rootOk = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/root-plugin-json',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/root-plugin-json',
+          source: 'local',
+          permissions: rootPluginPerms,
+          isLinked: true,
+        },
+      });
+      expect(rootOk.statusCode).toBe(200);
+      expect(rootOk.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(rootPluginPerms),
+      );
+
+      const staleDistRejected = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/root-plugin-json',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/root-plugin-json',
+          source: 'local',
+          permissions: { shell: true },
+          isLinked: true,
+        },
+      });
+      expect(staleDistRejected.statusCode).toBe(409);
+      expect(staleDistRejected.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const brokenRejected = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/broken-declared',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '1.0.0',
+          resolvedPath: './plugins/broken-declared',
+          source: 'local',
+          permissions: { shell: true },
+          isLinked: true,
+        },
+      });
+      expect(brokenRejected.statusCode).toBe(409);
+      expect(brokenRejected.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+    } finally {
+      await app.close();
+    }
+  });
 });

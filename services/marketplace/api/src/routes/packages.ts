@@ -31,7 +31,7 @@ import {
   type AdapterManifest,
 } from '@kb-labs/core-platform';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
-import { readManifestCache } from '@kb-labs/marketplace-core';
+import { loadContainedPluginManifest, readManifestCache } from '@kb-labs/marketplace-core';
 import type { InstallResultEntry, RegistryCatalogPackage, RegistryCatalogSummary, ScopeContext } from '@kb-labs/marketplace-contracts';
 import { RegistryCatalogClientError } from '@kb-labs/marketplace-npm';
 import {
@@ -234,48 +234,34 @@ export async function resolveAuthoritativeInstalledPermissions(
     const candidateRoot = path.isAbsolute(rawPackagePath)
       ? rawPackagePath
       : path.resolve(scopeRoot, rawPackagePath);
-    const resolvedRoot = await fs.realpath(candidateRoot).catch(() => candidateRoot);
-    const pkgJson = await readContainedJsonSafe(resolvedRoot, 'package.json');
-    let declaredJsonPath: string | undefined;
-    if (pkgJson) {
-      const kb = pkgJson.kb && typeof pkgJson.kb === 'object' ? (pkgJson.kb as Record<string, unknown>) : undefined;
-      const kbLabs = pkgJson.kbLabs && typeof pkgJson.kbLabs === 'object' ? (pkgJson.kbLabs as Record<string, unknown>) : undefined;
-      const rawManifest = typeof kb?.manifest === 'string'
-        ? kb.manifest
-        : (typeof kbLabs?.manifest === 'string' ? kbLabs.manifest : undefined);
-      if (rawManifest && rawManifest.trim().length > 0) {
-        declaredJsonPath = rawManifest.trim().replace(/\.(?:c|m)?js$/i, '.json');
+    const resolvedRoot = await fs.realpath(candidateRoot).catch(() => null);
+    if (resolvedRoot) {
+      const discovered = await loadContainedPluginManifest(resolvedRoot);
+      if (discovered.kind === 'manifest') {
+        return discovered.manifest.permissions ?? [];
       }
-    }
-    const manifestCandidates = Array.from(new Set([
-      ...(declaredJsonPath ? [declaredJsonPath] : []),
-      path.join('dist', 'manifest.json'),
-      'kb.plugin.json',
-      'manifest.json',
-      'kb.adapter.json',
-    ]));
-    for (const relPath of manifestCandidates) {
-      const manifestJson = await readContainedJsonSafe(resolvedRoot, relPath);
-      if (manifestJson) {
-        if ('permissions' in manifestJson && manifestJson.permissions !== undefined) {
-          return manifestJson.permissions;
+      if (discovered.kind === 'failed') {
+        // Package declares a plugin manifest that is missing, invalid, or escapes packageRoot — fail closed.
+        return [];
+      }
+      // Not a V3 plugin package (e.g. legacy manifest.json / package.json metadata): check contained JSON fallbacks.
+      const manifestJson = await readContainedJsonSafe(resolvedRoot, 'manifest.json');
+      if (manifestJson && 'permissions' in manifestJson && manifestJson.permissions !== undefined) {
+        return manifestJson.permissions;
+      }
+      const pkgJson = await readContainedJsonSafe(resolvedRoot, 'package.json');
+      if (pkgJson) {
+        const kbLabs = pkgJson.kbLabs && typeof pkgJson.kbLabs === 'object' ? (pkgJson.kbLabs as Record<string, unknown>) : undefined;
+        if (kbLabs && kbLabs.permissions !== undefined) {
+          return kbLabs.permissions;
         }
-        if ('schema' in manifestJson || 'id' in manifestJson) {
-          return [];
+        const kb = pkgJson.kb && typeof pkgJson.kb === 'object' ? (pkgJson.kb as Record<string, unknown>) : undefined;
+        if (kb && kb.permissions !== undefined) {
+          return kb.permissions;
         }
-      }
-    }
-    if (pkgJson) {
-      const kbLabs = pkgJson.kbLabs && typeof pkgJson.kbLabs === 'object' ? (pkgJson.kbLabs as Record<string, unknown>) : undefined;
-      if (kbLabs && kbLabs.permissions !== undefined) {
-        return kbLabs.permissions;
-      }
-      const kb = pkgJson.kb && typeof pkgJson.kb === 'object' ? (pkgJson.kb as Record<string, unknown>) : undefined;
-      if (kb && kb.permissions !== undefined) {
-        return kb.permissions;
-      }
-      if (pkgJson.permissions !== undefined) {
-        return pkgJson.permissions;
+        if (pkgJson.permissions !== undefined) {
+          return pkgJson.permissions;
+        }
       }
     }
   }

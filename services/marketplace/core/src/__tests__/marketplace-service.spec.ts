@@ -2072,6 +2072,116 @@ describe('MarketplaceService', () => {
         reason: 'adapter manifest could not be loaded',
       });
     });
+
+    // case: S-220.13
+    it('blocks uninstalling an adapter selected via entry.package and tolerates unreadable adapter manifests', async () => {
+      const registryAdapterDir = path.join(tmpDir, 'node_modules', '@kb-labs', 'adapters-redis');
+      await fs.mkdir(registryAdapterDir, { recursive: true });
+      await fs.writeFile(path.join(registryAdapterDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/adapters-redis',
+        version: '1.0.0',
+        kb: { adapter: { manifest: './dist/manifest.js' } },
+      }));
+
+      const unreadableAdapterDir = path.join(tmpDir, 'packages', 'unreadable-adapter');
+      await fs.mkdir(path.join(unreadableAdapterDir, 'dist'), { recursive: true });
+      await fs.writeFile(path.join(unreadableAdapterDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/unreadable-adapter',
+        version: '1.0.0',
+        kb: { adapter: { manifest: './dist/manifest.js' } },
+      }));
+      const unreadableManifestPath = path.join(unreadableAdapterDir, 'dist', 'manifest.js');
+      await fs.writeFile(unreadableManifestPath, 'export const manifest = { id: "unreadable-adapter", implements: "cache" };\n');
+      await fs.chmod(unreadableManifestPath, 0o000);
+
+      try {
+        const lockRoot = path.join(tmpDir, '.kb');
+        await fs.mkdir(lockRoot, { recursive: true });
+        await fs.writeFile(path.join(lockRoot, 'marketplace.lock'), JSON.stringify({
+          schema: 'kb.marketplace/3',
+          plugins: {},
+          adapters: {
+            'redis-cache': {
+              source: 'marketplace',
+              marketplaceSource: 'npm',
+              signatureStatus: 'unsigned',
+              package: '@kb-labs/adapters-redis',
+              resolvedPath: './node_modules/@kb-labs/adapters-redis',
+              version: '1.0.0',
+              integrity: 'sha256-YWJj',
+              artifactSha256: 'a'.repeat(64),
+              primaryKind: 'adapter',
+              provides: ['adapter'],
+              enabled: true,
+            },
+            '@kb-labs/unreadable-adapter': {
+              source: 'local',
+              link: './packages/unreadable-adapter',
+              version: '1.0.0',
+              enabled: true,
+            },
+          },
+        }));
+
+        const protectedService = makeMarketplaceService({
+          platformRoot: tmpDir,
+          allowLocalPaths: true,
+          source: createMockSource(new Map()),
+          resolveSelectedAdapterSlot: async (id) => id === '@kb-labs/adapters-redis' ? 'cache' : null,
+        });
+
+        // Slot bound to artifact package name is reported on list and blocks uninstall by canonical ID.
+        const listedAdapters = await protectedService.list({ scope: 'platform' }, { kind: 'adapter' });
+        const redisEntry = listedAdapters.find((item) => item.id === 'redis-cache');
+        expect(redisEntry?.adapterMeta?.activeSlots).toEqual(['cache']);
+        await expect(protectedService.uninstall({ scope: 'platform' }, ['redis-cache']))
+          .rejects.toMatchObject({
+            envelope: {
+              code: 'KB_MARKETPLACE_ADAPTER_SELECTED',
+              details: { package: 'redis-cache', slot: 'cache' },
+            },
+          });
+        const lockAfterRefusal = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+        expect(lockAfterRefusal?.adapters?.['redis-cache']).toBeDefined();
+
+        // Install/link still fail closed on unreadable adapter manifests.
+        await expect(protectedService.link({ scope: 'platform' }, unreadableAdapterDir))
+          .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+
+        // Read-only listing, workspace sync, and unselected uninstall tolerate unreadable adapter manifests.
+        const listedAll = await protectedService.list({ scope: 'platform' });
+        expect(listedAll.map((item) => item.id).sort()).toEqual([
+          '@kb-labs/unreadable-adapter',
+          'redis-cache',
+        ]);
+
+        const syncScanDir = path.join(tmpDir, 'scan-packages', 'unreadable-scan-adapter');
+        await fs.mkdir(path.join(syncScanDir, 'dist'), { recursive: true });
+        await fs.writeFile(path.join(syncScanDir, 'package.json'), JSON.stringify({
+          name: '@kb-labs/unreadable-scan-adapter',
+          version: '1.0.0',
+          kb: { adapter: { manifest: './dist/manifest.js' } },
+        }));
+        const unreadableScanManifestPath = path.join(syncScanDir, 'dist', 'manifest.js');
+        await fs.writeFile(unreadableScanManifestPath, 'export const manifest = { id: "unreadable-scan-adapter" };\n');
+        await fs.chmod(unreadableScanManifestPath, 0o000);
+        try {
+          const syncResult = await protectedService.sync({ scope: 'platform' }, { include: ['scan-packages/*'] });
+          expect(syncResult.skipped).toContainEqual({
+            id: '@kb-labs/unreadable-scan-adapter',
+            reason: 'adapter manifest could not be loaded',
+          });
+        } finally {
+          await fs.chmod(unreadableScanManifestPath, 0o644);
+        }
+
+        await protectedService.uninstall({ scope: 'platform' }, ['@kb-labs/unreadable-adapter']);
+        const lockAfterUninstall = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+        expect(lockAfterUninstall?.adapters?.['@kb-labs/unreadable-adapter']).toBeUndefined();
+      } finally {
+        await fs.chmod(unreadableManifestPath, 0o644);
+      }
+    });
   });
 
   // ── doctor ───────────────────────────────────────────────────────────
