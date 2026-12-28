@@ -78,6 +78,9 @@ const pluginPermissions = combinePermissions()
     llm: true,                       // LLM for changelog generation
     analytics: true,                 // Track release events
     activity: { publish: true },     // Best-effort high-level release domain Activity events
+    events: {
+      publish: ['release.promoted', 'release.rolled_back', 'release.published'],
+    },
     database: {
       document: {
         collections: [
@@ -1519,4 +1522,119 @@ export const manifest = {
       description: 'Workspace changelog output produced during release.',
     },
   ],
+
+  exports: {
+    events: [
+      {
+        type: 'release.promoted',
+        version: 1,
+        granularity: 'primary',
+        titleKey: 'events.promoted.title',
+        descriptionKey: 'events.promoted.description',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['trainId', 'version', 'channel', 'previousVersion', 'commitSha'],
+          properties: {
+            trainId: { type: 'string', minLength: 1 },
+            version: { type: 'string', minLength: 1 },
+            channel: { type: 'string', enum: ['stable', 'canary'] },
+            previousVersion: { type: 'string', minLength: 1 },
+            commitSha: { type: 'string', minLength: 7 },
+          },
+        },
+        sample: {
+          trainId: 'train-2026-12-28-stable',
+          version: '2.124.0',
+          channel: 'stable',
+          previousVersion: '2.123.0',
+          commitSha: '2fcef84fb4c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5',
+        },
+        sampleVariants: {
+          stable: {
+            labelKey: 'events.promoted.variants.stable',
+            data: {
+              trainId: 'train-2026-12-28-stable',
+              version: '2.124.0',
+              channel: 'stable',
+              previousVersion: '2.123.0',
+              commitSha: '2fcef84fb4c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5',
+            },
+          },
+          canary: {
+            labelKey: 'events.promoted.variants.canary',
+            data: {
+              trainId: 'train-2026-12-28-canary',
+              version: '2.124.0-canary.42',
+              channel: 'canary',
+              previousVersion: '2.124.0-canary.41',
+              commitSha: 'bf353f2339a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4',
+            },
+          },
+        },
+        correlationKey: '/trainId',
+        idempotencyFields: ['/trainId', '/channel', '/version'],
+      },
+      {
+        type: 'release.rolled_back',
+        version: 1,
+        granularity: 'primary',
+        titleKey: 'events.rolledBack.title',
+        descriptionKey: 'events.rolledBack.description',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['trainId', 'receiptId', 'channel', 'fromVersion', 'toVersion', 'reason'],
+          properties: {
+            trainId: { type: 'string', minLength: 1 },
+            receiptId: { type: 'string', minLength: 1 },
+            channel: { type: 'string', enum: ['stable', 'canary'] },
+            fromVersion: { type: 'string', minLength: 1 },
+            toVersion: { type: 'string', minLength: 1 },
+            reason: { type: 'string', minLength: 1 },
+          },
+        },
+        sample: {
+          trainId: 'train-2026-12-28-stable',
+          receiptId: 'rb-a1b2c3d4e5f6',
+          channel: 'stable',
+          fromVersion: '2.124.0',
+          toVersion: '2.123.0',
+          reason: 'Post-promotion smoke regression',
+        },
+        correlationKey: '/trainId',
+        idempotencyFields: ['/receiptId'],
+      },
+      {
+        type: 'release.published',
+        version: 1,
+        granularity: 'detail',
+        titleKey: 'events.published.title',
+        descriptionKey: 'events.published.description',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['releaseId', 'package', 'version', 'channel', 'commitSha', 'registry'],
+          properties: {
+            releaseId: { type: 'string', minLength: 1 },
+            package: { type: 'string', minLength: 1 },
+            version: { type: 'string', minLength: 1 },
+            channel: { type: 'string', enum: ['stable', 'canary'] },
+            commitSha: { type: 'string', minLength: 7 },
+            registry: { type: 'string', minLength: 1 },
+          },
+        },
+        sample: {
+          releaseId: 'rel-2026-12-28-001',
+          package: '@kb-labs/sdk',
+          version: '2.124.0',
+          channel: 'stable',
+          commitSha: '2fcef84fb4c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5',
+          registry: 'https://registry.npmjs.org',
+        },
+        correlationKey: '/releaseId',
+        idempotencyFields: ['/releaseId', '/package', '/version', '/registry'],
+      },
+    ],
+  },
 };

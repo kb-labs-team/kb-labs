@@ -4,7 +4,7 @@
 - **Date:** 2026-12-26
 - **Owners:** Platform Architecture, Security & Studio UX
 - **Related:** [ADR-0050](0050-product-cases-are-the-specification.md), [ADR-0056](0056-activity-and-interactions.md), [ADR-0057](0057-studio-navigation-panels.md), [ADR-0058](0058-agent-execution-policy.md), [ADR-0061](0061-platform-trust-boundaries-and-capability-scoping.md), [ADR-0063](0063-pluggable-auth-adapters-and-project-rbac.md), [ADR-0064](0064-distributed-execution-plane-and-project-nodes.md), [ADR-0068](0068-governed-outbound-mcp-capabilities-and-proposals.md)
-- **Cases:** [S-440](../qa/scenarios/S-440-async-webhook-ingress-and-ci-recovery.md), [S-441](../qa/scenarios/S-441-marketplace-auto-review-and-ecosystem-fanout.md), [S-442](../qa/scenarios/S-442-platform-app-events-and-gitops-incident-remediation.md), [S-443](../qa/scenarios/S-443-meta-workflows-digest-watchdog-and-finops-guard.md), [S-444](../qa/scenarios/S-444-research-case-reachability-cve-and-fleet-migration.md), [S-445](../qa/scenarios/S-445-research-case-evidence-verification-and-repro-preview.md), [S-446](../qa/scenarios/S-446-trigger-and-connection-lifecycle-and-yaml-import.md), [S-447](../qa/scenarios/S-447-durable-delivery-recovery-dead-letter-and-replay.md), [S-448](../qa/scenarios/S-448-studio-async-ux-trigger-proposals-and-marketplace-templates.md) (all `status: planned`, `release: false` — post-Release-1 cloud/async scope; Release 1 `local` mode remains untouched)
+- **Cases:** [S-440](../qa/scenarios/S-440-async-webhook-ingress-and-ci-recovery.md), [S-441](../qa/scenarios/S-441-marketplace-auto-review-and-ecosystem-fanout.md), [S-442](../qa/scenarios/S-442-platform-app-events-and-gitops-incident-remediation.md), [S-443](../qa/scenarios/S-443-meta-workflows-digest-watchdog-and-finops-guard.md), [S-444](../qa/scenarios/S-444-research-case-reachability-cve-and-fleet-migration.md), [S-445](../qa/scenarios/S-445-research-case-evidence-verification-and-repro-preview.md), [S-446](../qa/scenarios/S-446-trigger-and-connection-lifecycle-and-yaml-import.md), [S-447](../qa/scenarios/S-447-durable-delivery-recovery-dead-letter-and-replay.md), [S-448](../qa/scenarios/S-448-studio-async-ux-trigger-proposals-and-marketplace-templates.md), [S-461](../qa/scenarios/S-461-plugin-event-contracts-trusted-publication-and-catalog.md), [S-462](../qa/scenarios/S-462-release-domain-events-durable-publication-and-rollback.md), [S-463](../qa/scenarios/S-463-plugin-event-workflow-fanout-concurrency-and-authority.md), [S-464](../qa/scenarios/S-464-plugin-event-isolation-schema-evolution-and-source-lifecycle.md) (all `status: planned`, `release: false` — post-Release-1 cloud/async scope; Release 1 `local` mode remains untouched)
 
 ## Context
 
@@ -243,3 +243,91 @@ Key UX workflows:
 | **Phase 2** | Internal platform events (`registry-service` outbox + `candidate → stable` CAS promotion, `plugins/ops` incident emitter, meta-events `workflow.run.*` / `workflow.approval.requested` / `metering.budget.threshold_reached`), `A → A` & `A → B → A` loop guards, FinOps `admission.pause`, multi-project `correlationId` fan-out with RBAC-filtered rollups. | `S-441.1–.6`, `S-443.1–.4`, `S-444.1–.5` |
 | **Phase 3** | `builtin:wait-event` (pre-arrival, project-scoped correlation, timeout race, restart recovery) and `node-routed` private MCP. | `S-440.6`, `S-442.3–.6` |
 | **Phase 4** | Studio Async UX (`Administration → Connections`, `Workflows → Triggers`, `Deliveries`/Replay, `Dry-run`, `kb_trigger_propose`, `Activity` Evidence Cards + Mobile PWA), Marketplace `TriggerTemplate` 1-click install + Permission Diff Gate, Evidence-First Verification & Repro-First Preview packages. | `S-443.5`, `S-445.1–.5`, `S-448.1–.5` |
+
+## Plugin Domain Event Exports and Durable Producer Contracts
+
+First-party and third-party plugins declare cataloged domain events via `ManifestV3.exports.events` and emit them durably through `ctx.api.events.publish()` over trusted host IPC. Legacy best-effort `emit()` remains unchanged for backward compatibility with existing `ManifestV3` plugins that do not declare `exports.events`.
+
+### 1. Declaration and Publication Surface
+
+Each entry in `ManifestV3.exports.events` carries versioned schema metadata, UI presentation metadata, correlation and idempotency field pointers, and sanitized dry-run fixtures:
+
+```ts
+// Inside a plugin manifest (ManifestV3)
+exports: {
+  events: [
+    {
+      type: 'release.promoted',
+      version: '1.0.0',
+      schema: {
+        type: 'object',
+        required: ['packageName', 'version', 'channel', 'integrity'],
+        properties: {
+          packageName: { type: 'string' },
+          version: { type: 'string' },
+          channel: { type: 'string', enum: ['stable', 'canary'] },
+          integrity: { type: 'string' },
+        },
+        additionalProperties: false,
+      },
+      sample: {
+        packageName: '@kb-labs/studio',
+        version: '1.4.0',
+        channel: 'stable',
+        integrity: 'sha512-example',
+      },
+      sampleVariants: {
+        stable: { packageName: '@kb-labs/studio', version: '1.4.0', channel: 'stable', integrity: 'sha512-stable' },
+        canary: { packageName: '@kb-labs/studio', version: '1.5.0-canary.1', channel: 'canary', integrity: 'sha512-canary' },
+      },
+      titleKey: 'events.releasePromoted.title',
+      descriptionKey: 'events.releasePromoted.description',
+      granularity: 'primary', // 'primary' | 'detail'
+      correlationKey: 'packageName',
+      idempotencyFields: ['packageName', 'version', 'channel'],
+      deprecated: false,
+    },
+  ],
+}
+```
+
+Plugins publish declared events using the durable SDK call (host computes provenance and validates schema/permissions before returning acceptance):
+
+```ts
+await ctx.api.events.publish({
+  type: 'release.promoted',
+  requestKey: `promote:${operationId}`,
+  data: { packageName, version, channel, integrity },
+});
+```
+
+### 2. Five Non-Negotiable Invariants
+
+1. **Declaration ≠ permission:** declaring an event in `exports.events` only registers its contract in the catalog; publishing still requires an active `events.publish` permission checked live on every IPC call (without restarting workers).
+2. **Publication ≠ execution authority:** publishing a domain event proves provenance only; it never selects a workflow directly or grants `AutomationGrant` permissions to subscribers.
+3. **Accepted = durable:** `ctx.api.events.publish()` returns accepted only after the normalized event commits to durable storage (`EventInboxStore` on SQLite WAL / Control-Plane DB).
+4. **Committed operation keeps a recoverable obligation:** every committed producer mutation retains a durable publication obligation until Inbox persistence is acknowledged, surviving `SIGKILL`, HTTP disconnects, and dropped `IEventBus` wake-up hints.
+5. **Causation survives every boundary:** trusted `EventLineage` (`correlationId`, `causationId`, `causationDepth`, ancestor chain) is propagated and enforced by the host across plugins, child workflows, pauses, and restarts — never trusted from plugin payloads.
+
+### 3. Producer Consistency Patterns
+
+- **DB transactional outbox (`@kb-labs/ops`):** when the mutation lives in the same Control-Plane database, write the domain record and outbox obligation in a single database transaction; background relay drains into `EventInboxStore` idempotently.
+- **Recoverable operation journal (`@kb-labs/release`):** when the authoritative mutation occurs in an external system (e.g., Verdaccio dist-tags/pointers), record an intent in a durable journal before mutating, verify external state independently via read-back (never trusting a synthetic receipt such as `restored: true`), and emit `release.promoted` / `release.rolled_back` only after confirming the real pointer state. Partial or unconfirmed rollbacks emit **0** `release.rolled_back` events.
+- **Independent from Activity:** best-effort Activity feeds (`ADR-0056`) never substitute for durable domain-event delivery; faulting one path must not break or mask obligations in the other.
+
+### 4. Namespace Policy, Provenance, Gates, and Lifecycle
+
+- **Unified reserved namespace policy:** plugins and Platform Apps cannot declare or publish into `marketplace.`, `workflow.`, `metering.`, `system.`, `sys.`, or `internal.`.
+- **Exact source binding:** host IPC stamps `source: "plugin:<id>"` (distinct from `source: "app:<id>"` and `source: "conn:<id>"`), `tenantId`, `projectId`, timestamp, and `EventLineage`. Spoofed authority fields in plugin payloads are rejected or ignored.
+- **Independent evolution gates:** breaking schema upgrades (`removed required field`, `incompatible type change`, `narrowed enum`, `deleted event`) pause only affected subscriptions inside the **Schema Diff Gate**. When a workflow package upgrade also expands capabilities, the **Permission Diff Gate** surfaces as a separate confirmation inside the same review drawer — confirming one never silently confirms the other. Both require current CAS revision and `browser-operator` authorization in `secured` mode.
+- **Producer uninstall/disable lifecycle:** uninstall and disable dialogs call `GET .../dependent-triggers` as a pre-flight warning. After uninstall, active runs finish cleanly, `retry` deliveries transition terminally to `expired` (`reason: "source_unavailable"`), historical records remain immutable and readable, and reinstalls never silently resurrect old grants or paused subscriptions.
+
+### 5. Seven Product UX Design Corrections
+
+1. **Automations block on `PluginSettingsPage`:** plugins declaring `exports.events` render a compact hairline block listing connected triggers and a single `+ Connect workflow` action pointing to `/p/workflows/triggers?source=plugin:<id>&create=1`.
+2. **`granularity: 'primary' | 'detail'` grouping:** event pickers display high-level `primary` events first and lower-level `detail` events (e.g., per-package publish) beneath a `Detail events` divider.
+3. **Plain language EN/RU on Tier 1–3 screens:** status and suppression reasons read naturally in EN/RU without raw infra jargon; error codes, JSON, and digests live inside expandable `Details` (Tier 4).
+4. **Smart Auto-Map pills:** matching event fields and workflow inputs bind automatically into a collapsed summary row with visual tokens, auto-expanding only when a required input remains unmapped.
+5. **Dry-run trust cue and `sampleVariants`:** `Send test event` supports named `sampleVariants` (e.g., `stable` / `canary`) and states explicitly *"Preview only — workflow will not run"*; `Replay` confirmation states explicitly that only the selected trigger re-runs (sibling subscriptions never duplicate).
+6. **Uninstall pre-flight and honest partial rollback:** dependent triggers are listed before disabling/uninstalling a producer; `Source unavailable` cards offer actionable `Reinstall` / `Delete trigger` paths; unconfirmed or partial rollbacks show per-pointer actual state and emit zero `release.rolled_back` events.
+7. **Mobile `390×844` project attribution and accent discipline:** every decision card (`Approval`, `Proposal`, `Needs review`) displays the **project name badge** on `390×844`, `Schema Diff` renders as a single-column inset list with `1px` dividers, and each decision region keeps at most one solid inverse primary CTA.

@@ -195,7 +195,7 @@ describe('SubscriptionStore lifecycle', () => {
         dedupKey: `dedup-paused-${i}`,
       });
       expect(ingested.status).toBe('accepted');
-      if (ingested.status === 'replay_rejected') {
+      if (ingested.status === 'replay_rejected' || ingested.status === 'conflict') {
         throw new Error('Expected accepted event');
       }
       pausedEventIds.push(ingested.eventId);
@@ -232,7 +232,7 @@ describe('SubscriptionStore lifecycle', () => {
       dedupKey: 'dedup-after-resume',
     });
     expect(freshIngest.status).not.toBe('replay_rejected');
-    if (freshIngest.status === 'replay_rejected') {
+    if (freshIngest.status === 'replay_rejected' || freshIngest.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
     const freshFanout = await inbox.fanoutEvent(freshIngest.eventId, activeAfterResume, { now });
@@ -265,7 +265,7 @@ describe('SubscriptionStore lifecycle', () => {
       dedupKey: 'dedup-before-del',
     });
     expect(ingest.status).not.toBe('replay_rejected');
-    if (ingest.status === 'replay_rejected') {
+    if (ingest.status === 'replay_rejected' || ingest.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
     const fanout = await inbox.fanoutEvent(ingest.eventId, [sub], { now });
@@ -293,7 +293,7 @@ describe('SubscriptionStore lifecycle', () => {
       dedupKey: 'dedup-after-del',
     });
     expect(postDeleteIngest.status).not.toBe('replay_rejected');
-    if (postDeleteIngest.status === 'replay_rejected') {
+    if (postDeleteIngest.status === 'replay_rejected' || postDeleteIngest.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
     const postDeleteFanout = await inbox.fanoutEvent(postDeleteIngest.eventId, [raw!], { now });

@@ -508,6 +508,37 @@ test('two-pass delivery submits every package before verifying and polls submitt
   assert.ok(peakVerifies > 1, `expected parallel verification, peak was ${peakVerifies}`);
 });
 
+test('retries when registry metadata is visible before the tarball propagates (HTTP 404)', async t => {
+  const f = await fixture(t, { includeMarketplacePlugin: true, includeMarketplaceDependency: true });
+  setPlatformRegistry(f);
+  const baseFetch = globalThis.fetch;
+  let injected404 = false;
+  const fetchImpl = async url => {
+    const href = String(url);
+    if (!injected404 && href.includes('/files/') && href.includes('commit')) {
+      injected404 = true;
+      return new Response('Not found', { status: 404 });
+    }
+    return baseFetch(url);
+  };
+
+  const result = await deliverMarketplaceCandidate({
+    artifactsDir: f.artifactsDir,
+    platformArtifactsDir: f.platformArtifactsDir,
+    candidate,
+    tag: 'candidate-candidate-abc',
+    expectedRegistry: f.registry,
+    releaseConfig: f.releaseConfig,
+    fetchImpl,
+    publishPackage: f.publishPackage,
+    retryDelayMs: 0,
+    maxAttempts: 3,
+  });
+
+  assert.equal(injected404, true, 'expected simulated tarball 404 on first readback');
+  assert.ok(result.results.every(row => row.status === 'published'));
+});
+
 test('candidate registry readback selects verified roots for the promotion plan', async t => {
   const f = await fixture(t, { includeMarketplacePlugin: true, includeMarketplaceDependency: true });
   setPlatformRegistry(f);

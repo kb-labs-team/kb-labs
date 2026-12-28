@@ -4,5 +4,6 @@ export * from './ssh-collector.js';
 export * from './s3-collector.js';
 export * from './endpoint-collector.js';
 export * from './db.js';
+export * from './event-outbox.js';
 export * from './diagnostics.js';
 export * from './service.js';

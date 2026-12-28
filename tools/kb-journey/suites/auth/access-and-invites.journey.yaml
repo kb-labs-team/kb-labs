@@ -196,7 +196,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-                        - list
+            - list
             - --json
           cwd: "${{ vars.registeredProjectDir }}"
         expect:
@@ -439,7 +439,7 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - marketplace
-                        - list
+            - list
             - --json
         expect:
           notContains:

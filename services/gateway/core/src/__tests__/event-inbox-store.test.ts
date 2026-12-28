@@ -150,7 +150,7 @@ describe('EventInboxStore', () => {
       requireBodyHashCheck: true,
     });
     expect(accepted.status).toBe('accepted');
-    if (accepted.status === 'replay_rejected') {
+    if (accepted.status === 'replay_rejected' || accepted.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
 
@@ -197,7 +197,7 @@ describe('EventInboxStore', () => {
       dedupKey: 'src:conn:conn-gh-1:evt-race-1',
     });
     expect(ingest.status).toBe('accepted');
-    if (ingest.status === 'replay_rejected') {
+    if (ingest.status === 'replay_rejected' || ingest.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
 
@@ -251,7 +251,7 @@ describe('EventInboxStore', () => {
       dedupKey: 'src:conn:conn-gh-1:evt-hint-ok',
     });
     expect(first.status).toBe('accepted');
-    if (first.status === 'replay_rejected') {
+    if (first.status === 'replay_rejected' || first.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
     expect(hints).toEqual([{ eventId: first.eventId }]);
@@ -263,7 +263,7 @@ describe('EventInboxStore', () => {
       dedupKey: 'src:conn:conn-gh-1:evt-hint-dropped',
     });
     expect(second.status).toBe('accepted');
-    if (second.status === 'replay_rejected') {
+    if (second.status === 'replay_rejected' || second.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
     expect(failingBus.publish).toHaveBeenCalledWith(EVENTS_INGESTED_TOPIC, {
@@ -301,7 +301,7 @@ describe('EventInboxStore', () => {
       dedupKey: 'src:conn:conn-gh-1:evt-backoff-1',
     });
     expect(ingest.status).not.toBe('replay_rejected');
-    if (ingest.status === 'replay_rejected') {
+    if (ingest.status === 'replay_rejected' || ingest.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
 
@@ -401,7 +401,7 @@ describe('EventInboxStore', () => {
       dedupKey: 'src:conn:conn-gh-1:evt-replay-1',
     });
     expect(ingest.status).not.toBe('replay_rejected');
-    if (ingest.status === 'replay_rejected') {
+    if (ingest.status === 'replay_rejected' || ingest.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
 
@@ -461,7 +461,7 @@ describe('EventInboxStore', () => {
       dedupKey: 'src:conn:conn-gh-1:evt-crash-before',
     });
     expect(ingestA.status).not.toBe('replay_rejected');
-    if (ingestA.status === 'replay_rejected') {
+    if (ingestA.status === 'replay_rejected' || ingestA.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
     expect((await store.getEvent(ingestA.eventId))?.fanoutState).toBe('pending');
@@ -473,7 +473,7 @@ describe('EventInboxStore', () => {
       dedupKey: 'src:conn:conn-gh-1:evt-crash-midway',
     });
     expect(ingestB.status).not.toBe('replay_rejected');
-    if (ingestB.status === 'replay_rejected') {
+    if (ingestB.status === 'replay_rejected' || ingestB.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
     await expect(
@@ -582,7 +582,7 @@ describe('EventInboxStore', () => {
       requireBodyHashCheck: true,
     });
     expect(raced.status).toBe('replay_rejected');
-    if (raced.status === 'replay_rejected') {
+    if (raced.status === 'replay_rejected' || raced.status === 'conflict') {
       expect(raced.reason).toBe('body_hash_mismatch');
     }
     findSpy.mockRestore();
@@ -599,7 +599,7 @@ describe('EventInboxStore', () => {
       event: makeEvent({ id: 'evt-fence-1' }),
       dedupKey: 'src:conn:conn-gh-1:evt-fence-1',
     });
-    if (ingest.status === 'replay_rejected') {
+    if (ingest.status === 'replay_rejected' || ingest.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
     const fanout = await store.fanoutEvent(ingest.eventId, [makeSubscription()], { now });

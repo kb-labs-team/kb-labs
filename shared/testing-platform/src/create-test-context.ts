@@ -357,6 +357,11 @@ export function createMockPluginAPI(): PluginAPI {
     },
     events: {
       emit: vi.fn(async () => {}),
+      publish: vi.fn(async () => ({
+        status: 'accepted' as const,
+        eventId: 'mock-event-id',
+        correlationId: 'mock-correlation-id',
+      })),
     },
     invoke: {
       call: vi.fn(async (_pluginId: string, _input?: unknown, _options?: unknown) => undefined) as InvokeAPI['call'],

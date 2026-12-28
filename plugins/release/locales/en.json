@@ -569,7 +569,15 @@
     "train.execution.rollbackActorLabel": "Requested by",
     "train.execution.rollbackActorPlaceholder": "e.g. alex@company.com",
     "train.execution.rollbackSuccess": "Rollback receipt {receiptId} recorded",
-    "train.execution.resumeSuccess": "Resumed {trainId}: state \"{state}\""
+    "train.execution.resumeSuccess": "Resumed {trainId}: state \"{state}\"",
+    "events.promoted.title": "Release promoted",
+    "events.promoted.description": "A release train moved a channel pointer to a new verified version.",
+    "events.promoted.variants.stable": "stable channel promotion",
+    "events.promoted.variants.canary": "canary channel promotion",
+    "events.rolledBack.title": "Release rolled back",
+    "events.rolledBack.description": "A release train rollback confirmed restoration of previous channel pointers without deleting published versions.",
+    "events.published.title": "Package published",
+    "events.published.description": "An individual package version was published to npm or the configured registry."
   },
   "errors": {}
 }

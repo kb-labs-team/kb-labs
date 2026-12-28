@@ -418,7 +418,7 @@ describe('Track 4A: trigger proposals, CLI parity, and RBAC correlation rollups'
       },
       dedupKey: 'dedup_cli_1',
     });
-    if (ing.status === 'replay_rejected') {
+    if (ing.status === 'replay_rejected' || ing.status === 'conflict') {
       throw new Error('Expected accepted event');
     }
     const offSub = await ctx.subscriptionStore.getById('sub_off');

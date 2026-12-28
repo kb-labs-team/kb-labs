@@ -1,9 +1,9 @@
 ---
 title: "First Plugin"
 description: "Scaffold a standalone kb.plugin/3 plugin, read execution-scoped settings with useConfig, call external MCP with useMcp, and link locally."
-updatedAt: "2026-12-26"
+updatedAt: "2026-12-28"
 order: 3
-caseRefs: ["S-003", "S-049", "S-417", "S-428"]
+caseRefs: ["S-003", "S-049", "S-417", "S-428", "S-461"]
 keywords: ["kb.plugin/3", "kb scaffold run plugin", "useConfig", "useMcp", "local plugin"]
 ---
 
@@ -54,6 +54,14 @@ Instead of bundling `@modelcontextprotocol/sdk` or reading cookies/secrets direc
 Effective authorization is always the intersection:
 
 `manifest grant ∩ caller RBAC / execution scope ∩ platform & project policy ∩ server tool allowlist`
+
+## Declaring and publishing domain events
+
+Plugins can expose cataloged domain events for workflow triggers through `ManifestV3.exports.events` and publish them durably with `ctx.api.events.publish()`.
+
+- Declare each event with a versioned JSON Schema, `granularity` (`"primary"` or `"detail"`), localization keys (`titleKey`, optional `descriptionKey`), optional `sample` / `sampleVariants` dry-run fixtures, and `correlationKey` / `idempotencyFields` pointers.
+- Grant explicit publish rights in `permissions.platform.events.publish` using namespaces owned by your plugin (reserved system prefixes such as `platform.*`, `marketplace.*`, and foreign plugin prefixes are rejected by shared policy validation).
+- Call `await ctx.api.events.publish({ type, version, data })` over trusted host IPC. If the durable publisher is unavailable, it fails closed with `EventPublisherUnavailableError` (`KB_EVENT_PUBLISHER_UNAVAILABLE`). Legacy best-effort `emit()` stays available for backward compatibility.
 
 ## Sync and cleanup
 

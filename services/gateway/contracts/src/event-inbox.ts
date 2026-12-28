@@ -1,4 +1,20 @@
 import { z } from 'zod';
+import {
+  RESERVED_SYSTEM_EVENT_PREFIXES,
+  isReservedSystemEventType,
+  matchesEventTopic,
+} from '@kb-labs/plugin-contracts';
+
+export {
+  RESERVED_SYSTEM_EVENT_PREFIXES,
+  isReservedSystemEventType,
+  matchesEventTopic,
+};
+
+/**
+ * Backward-compatible alias for {@link matchesEventTopic}.
+ */
+export const matchesTopicPattern = matchesEventTopic;
 
 /**
  * Wake-up hint topic published on `IEventBus` after an event is durably
@@ -8,6 +24,16 @@ import { z } from 'zod';
  * periodic sweep remain the authoritative source of truth.
  */
 export const EVENTS_INGESTED_TOPIC = 'events.ingested' as const;
+
+export const EventLineageSchema = z.object({
+  correlationId: z.string().min(1),
+  rootEventId: z.string().min(1),
+  parentEventId: z.string().min(1).optional(),
+  causationDepth: z.number().int().nonnegative(),
+  originatingSubscriptionId: z.string().min(1).optional(),
+  subscriptionPath: z.array(z.string().min(1)),
+});
+export type EventLineage = z.infer<typeof EventLineageSchema>;
 
 export const PlatformEventSchema = z.object({
   id: z.string().min(1),
@@ -20,6 +46,10 @@ export const PlatformEventSchema = z.object({
   correlationId: z.string().min(1).optional(),
   causationId: z.string().min(1).optional(),
   causationDepth: z.number().int().nonnegative().optional(),
+  schemaVersion: z.number().int().positive().optional(),
+  schemaDigest: z.string().min(1).optional(),
+  producerIdentity: z.string().min(1).optional(),
+  lineage: EventLineageSchema.optional(),
   data: z.record(z.string(), z.unknown()),
 });
 export type PlatformEvent = z.infer<typeof PlatformEventSchema>;
@@ -87,45 +117,64 @@ export const SubscriptionConcurrencyPolicySchema = z.enum([
 ]);
 export type SubscriptionConcurrencyPolicy = z.infer<typeof SubscriptionConcurrencyPolicySchema>;
 
-/**
- * Authoritative system event namespaces that external Platform Apps may never
- * publish regardless of their allowlist (ADR-0071 §2).
- */
-export const RESERVED_SYSTEM_EVENT_PREFIXES = [
-  'marketplace.',
-  'workflow.',
-  'metering.',
-  'system.',
-] as const;
+export const SubscriptionEventContractSchema = z.object({
+  version: z.number().int().positive(),
+  schemaDigest: z.string().min(1),
+  producerIdentity: z.string().min(1),
+});
+export type SubscriptionEventContract = z.infer<typeof SubscriptionEventContractSchema>;
 
-/**
- * Returns `true` when `eventType` belongs to a reserved system namespace
- * (case-insensitive prefix check).
- */
-export function isReservedSystemEventType(eventType: string): boolean {
-  const normalized = eventType.trim().toLowerCase();
-  return RESERVED_SYSTEM_EVENT_PREFIXES.some((prefix) => normalized.startsWith(prefix));
-}
+export const EventSchemaDiffChangeSchema = z.object({
+  path: z.string().min(1),
+  from: z.unknown(),
+  to: z.unknown(),
+  breaking: z.boolean(),
+});
+export type EventSchemaDiffChange = z.infer<typeof EventSchemaDiffChangeSchema>;
 
-/**
- * Matches an event type against an exact topic, a prefix wildcard (`prefix.*`),
- * or the global wildcard (`*`).
- */
-export function matchesTopicPattern(pattern: string, eventType: string): boolean {
-  const normalizedPattern = pattern.trim();
-  const normalizedEvent = eventType.trim();
-  if (!normalizedPattern || !normalizedEvent) {
-    return false;
-  }
-  if (normalizedPattern === '*') {
-    return true;
-  }
-  if (normalizedPattern.endsWith('.*')) {
-    const prefix = normalizedPattern.slice(0, -1);
-    return normalizedEvent.startsWith(prefix) && normalizedEvent.length > prefix.length;
-  }
-  return normalizedPattern === normalizedEvent;
-}
+export const EventSchemaDiffSchema = z.object({
+  compatible: z.boolean(),
+  added: z.array(z.string()),
+  removed: z.array(z.string()),
+  changed: z.array(EventSchemaDiffChangeSchema),
+});
+export type EventSchemaDiff = z.infer<typeof EventSchemaDiffSchema>;
+
+export const EventCatalogSampleVariantSchema = z.object({
+  labelKey: z.string().min(1),
+  data: z.record(z.string(), z.unknown()),
+});
+export type EventCatalogSampleVariant = z.infer<typeof EventCatalogSampleVariantSchema>;
+
+export const EventCatalogEntrySchema = z.object({
+  source: z.string().min(1),
+  producer: z.string().min(1),
+  type: z.string().min(1),
+  version: z.number().int().positive(),
+  schemaDigest: z.string().min(1),
+  schema: z.record(z.string(), z.unknown()),
+  title: z.string().min(1),
+  description: z.string().optional(),
+  granularity: z.enum(['primary', 'detail']),
+  sample: z.record(z.string(), z.unknown()).optional(),
+  sampleVariants: z.record(z.string(), EventCatalogSampleVariantSchema).optional(),
+  correlationKey: z.string().min(1).optional(),
+  idempotencyFields: z.array(z.string().min(1)).optional(),
+  availability: z.string().min(1),
+  revision: z.number().int().nonnegative(),
+});
+export type EventCatalogEntry = z.infer<typeof EventCatalogEntrySchema>;
+
+export const EventDryRunResultSchema = z.object({
+  schemaValid: z.boolean(),
+  matched: z.boolean(),
+  reason: z.string().optional(),
+  renderedInputs: z.record(z.string(), z.unknown()),
+  diagnostics: z.array(z.string()),
+  requiredPermissions: z.array(z.string()),
+  runsCreated: z.number().int().nonnegative(),
+});
+export type EventDryRunResult = z.infer<typeof EventDryRunResultSchema>;
 
 export const SubscriptionAdmissionPausedBySchema = z.enum(['finops', 'operator']);
 export type SubscriptionAdmissionPausedBy = z.infer<typeof SubscriptionAdmissionPausedBySchema>;
@@ -148,6 +197,13 @@ export const SubscriptionRecordSchema = z.object({
   workflowRef: z.string().min(1),
   grantId: z.string().min(1),
   inputs: z.record(z.string(), z.string()).optional(),
+  inputMap: z.record(z.string(), z.unknown()).optional(),
+  eventContract: SubscriptionEventContractSchema.optional(),
+  sourceUnavailable: z.boolean().optional(),
+  schemaReviewRequired: z.boolean().optional(),
+  schemaDiffSummary: EventSchemaDiffSchema.optional(),
+  permissionsUpdated: z.boolean().optional(),
+  producerIdentity: z.string().min(1).optional(),
   idempotencyKeyTemplate: z.string().min(1).optional(),
   concurrencyGroupTemplate: z.string().min(1).optional(),
   concurrencyPolicy: SubscriptionConcurrencyPolicySchema.optional(),

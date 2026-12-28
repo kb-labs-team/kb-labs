@@ -170,6 +170,9 @@ export function createDurableWebhookBridge(deps: {
       if (result.status === 'replay_rejected') {
         return { status: 'replay_rejected', reason: result.reason ?? 'body_hash_replay_detected' };
       }
+      if (result.status === 'conflict') {
+        return { status: 'replay_rejected', reason: result.reason };
+      }
       return result;
     },
   };
