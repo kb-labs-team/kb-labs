@@ -119,13 +119,25 @@ export class AdapterStrategy implements EntityKindStrategy {
     ctx: ScopeContext,
   ): Promise<void> {
     const entry = await service.getEntry(ctx, packageId);
-    const rawPath = entry
+    let rawPath: string | undefined = entry
       ? (entry.source === 'local'
         ? ('link' in entry && typeof entry.link === 'string' ? entry.link : undefined)
         : ('resolvedPath' in entry && typeof entry.resolvedPath === 'string' ? entry.resolvedPath : undefined))
       : undefined;
+    if (!rawPath && entry) {
+      const resolver = (service as {
+        resolveEntryPath?: (scopeRoot: string, id: string, entry: unknown) => Promise<string | undefined>;
+      }).resolveEntryPath;
+      if (typeof resolver === 'function') {
+        try {
+          rawPath = await resolver.call(service, this.platformRoot, packageId, entry);
+        } catch {
+          // Leave rawPath undefined so unresolved entries without persisted package fail closed below.
+        }
+      }
+    }
     const packageRoot = rawPath ? path.resolve(this.platformRoot, rawPath) : undefined;
-    const { ids: lookupIds, packageJsonAccessDenied } = await collectAdapterLookupIds(packageId, entry, packageRoot);
+    const { ids: lookupIds, packageIdentityResolved } = await collectAdapterLookupIds(packageId, entry, packageRoot);
     for (const candidateId of lookupIds) {
       const selectedSlot = await this.resolveSelectedAdapterSlot(candidateId);
       if (selectedSlot) {
@@ -134,11 +146,10 @@ export class AdapterStrategy implements EntityKindStrategy {
         }));
       }
     }
-    const hasPersistedPackage = Boolean(entry && 'package' in entry && typeof entry.package === 'string' && entry.package.trim());
-    if (packageJsonAccessDenied && !hasPersistedPackage) {
+    if (!packageIdentityResolved) {
       throw new AdapterManifestLoadError(
         packageRoot ?? this.platformRoot,
-        'Cannot verify adapter package identity for slot protection while package.json is inaccessible.',
+        'Cannot verify adapter package identity for slot protection while package metadata is unresolved.',
       );
     }
     const installed = await service.list(ctx, { kind: 'adapter' });

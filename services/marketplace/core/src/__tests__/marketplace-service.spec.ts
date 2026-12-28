@@ -2241,31 +2241,93 @@ describe('MarketplaceService', () => {
         await fs.chmod(localAdapterDir, 0o755);
       }
 
-      // Legacy local adapter entry WITHOUT persisted `package` fails closed when package.json is inaccessible.
+      // Legacy local adapter entry WITHOUT persisted `package` fails closed whenever package identity cannot be resolved.
       const legacyDir = path.join(tmpDir, 'packages', 'legacy-adapter');
       await fs.mkdir(legacyDir, { recursive: true });
       await fs.writeFile(path.join(legacyDir, 'package.json'), JSON.stringify({
         name: '@kb-labs/adapters-legacy',
         version: '1.0.0',
       }));
-      await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
-        schema: 'kb.marketplace/3',
-        plugins: {},
-        adapters: {
-          'legacy-adapter': {
-            source: 'local',
-            link: './packages/legacy-adapter',
-            enabled: true,
+      const writeLegacyLock = async (persistedPackage?: string) => {
+        await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
+          schema: 'kb.marketplace/3',
+          plugins: {},
+          adapters: {
+            'legacy-adapter': {
+              source: 'local',
+              link: './packages/legacy-adapter',
+              ...(persistedPackage ? { package: persistedPackage } : {}),
+              enabled: true,
+            },
           },
-        },
-      }));
+        }));
+      };
+      const protectedLegacyService = makeMarketplaceService({
+        platformRoot: tmpDir,
+        allowLocalPaths: true,
+        source: createMockSource(new Map()),
+        resolveSelectedAdapterSlot: async (id) => id === '@kb-labs/adapters-legacy' ? 'cache' : null,
+      });
+
+      // Valid package.json -> blocked by selected slot protection.
+      await writeLegacyLock();
+      await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_ADAPTER_SELECTED', details: { package: 'legacy-adapter', slot: 'cache' } } });
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // EACCES -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
       await fs.chmod(legacyDir, 0o000);
       try {
-        await expect(service.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
           .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
       } finally {
         await fs.chmod(legacyDir, 0o755);
       }
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // Malformed JSON -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
+      await fs.writeFile(path.join(legacyDir, 'package.json'), '{not-valid-json');
+      await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // Missing name -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
+      await fs.writeFile(path.join(legacyDir, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+      await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // Non-ENOENT read error (EISDIR) -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
+      await fs.rm(path.join(legacyDir, 'package.json'));
+      await fs.mkdir(path.join(legacyDir, 'package.json'));
+      try {
+        await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+          .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+      } finally {
+        await fs.rm(path.join(legacyDir, 'package.json'), { recursive: true, force: true });
+      }
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // Missing package.json (ENOENT) -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
+      await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      // WITH persisted `package`: malformed JSON still enforces slot protection, and unselected uninstall succeeds.
+      await fs.writeFile(path.join(legacyDir, 'package.json'), '{not-valid-json');
+      await writeLegacyLock('@kb-labs/adapters-legacy');
+      await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_ADAPTER_SELECTED', details: { package: 'legacy-adapter', slot: 'cache' } } });
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
+      const unselectedService = makeMarketplaceService({
+        platformRoot: tmpDir,
+        allowLocalPaths: true,
+        source: createMockSource(new Map()),
+        resolveSelectedAdapterSlot: async () => null,
+      });
+      await unselectedService.uninstall({ scope: 'platform' }, ['legacy-adapter']);
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeUndefined();
 
       // Sync backfills missing `package` identity on matching legacy adapter entries without overwriting enabled/pins.
       const syncLegacyDir = path.join(tmpDir, 'sync-adapters', 'legacy-sync');

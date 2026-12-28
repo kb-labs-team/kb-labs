@@ -2248,27 +2248,27 @@ export async function collectAdapterLookupIds(
   entryId: string,
   entry: { package?: unknown } | null | undefined,
   packageRoot: string | undefined,
-): Promise<{ ids: string[]; packageJsonAccessDenied: boolean }> {
+): Promise<{ ids: string[]; packageIdentityResolved: boolean }> {
   const lookupIds = new Set<string>([entryId]);
+  let packageIdentityResolved = false;
   if (entry && typeof entry.package === 'string' && entry.package.trim()) {
     lookupIds.add(entry.package.trim());
+    packageIdentityResolved = true;
   }
-  let packageJsonAccessDenied = false;
   if (packageRoot) {
     try {
       const pkgRaw = await fs.readFile(path.join(packageRoot, 'package.json'), 'utf-8');
-      const pkg = JSON.parse(pkgRaw) as { name?: unknown };
-      if (typeof pkg.name === 'string' && pkg.name.trim()) {
+      const pkg = JSON.parse(pkgRaw) as unknown;
+      if (isPlainRecord(pkg) && typeof pkg.name === 'string' && pkg.name.trim()) {
         lookupIds.add(pkg.name.trim());
+        packageIdentityResolved = true;
       }
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'EACCES' || code === 'EPERM') {
-        packageJsonAccessDenied = true;
-      }
+    } catch {
+      // Fall back to persisted entry.package above; callers requiring verified
+      // npm package identity check `packageIdentityResolved`.
     }
   }
-  return { ids: Array.from(lookupIds), packageJsonAccessDenied };
+  return { ids: Array.from(lookupIds), packageIdentityResolved };
 }
 
 class StaticLiteralParseError extends Error {
