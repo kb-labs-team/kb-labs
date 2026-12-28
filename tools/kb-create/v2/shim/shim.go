@@ -173,7 +173,7 @@ func installation(platformRoot string) (installationOwner, error) {
 	if err != nil {
 		return installationOwner{}, err
 	}
-	if err := layout.Validate(); err != nil {
+	if err := layout.ValidateFast(); err != nil {
 		return installationOwner{}, err
 	}
 	id, err := versionroot.InstallationIDForPath(platformRoot)

@@ -1,0 +1,379 @@
+package v2cli
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/kb-labs/clikit/diag"
+	"github.com/kb-labs/create/v2/artifacts"
+	"github.com/kb-labs/create/v2/catalog"
+	"github.com/kb-labs/create/v2/contracts"
+	"github.com/kb-labs/create/v2/semrange"
+)
+
+type launcherUpdateResult struct {
+	Updated     bool   `json:"updated"`
+	FromVersion string `json:"fromVersion"`
+	ToVersion   string `json:"toVersion"`
+	Path        string `json:"path,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+type launcherAsset struct {
+	Version   string
+	URL       string
+	SHA256    string
+	SizeBytes int64
+	Filename  string
+}
+
+type launcherSelfUpdateOptions struct {
+	Executable      string
+	CurrentVersion  string
+	Asset           launcherAsset
+	Offline         bool
+	BinarySource    string
+	FallbackBaseURL string
+	IndexData       []byte
+	IndexSignature  []byte
+	Client          *http.Client
+	SwapHook        func(stagedPath, realPath string) error
+	Verify          func(realPath string) error
+}
+
+func resolveLauncherBinaryUpdate(source catalog.Catalog, platformVersion, currentVersion, goos, goarch string) (launcherAsset, bool) {
+	if currentVersion == "" || currentVersion == "dev" {
+		return launcherAsset{}, false
+	}
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if goarch == "" {
+		goarch = runtime.GOARCH
+	}
+	currentSemver, err := semrange.ParseVersion(currentVersion)
+	if err != nil {
+		return launcherAsset{}, false
+	}
+	var platform catalog.PlatformBundle
+	foundPlatform := false
+	for _, candidate := range source.Platforms {
+		if platformVersion != "" && candidate.Version == platformVersion {
+			platform = candidate
+			foundPlatform = true
+			break
+		}
+	}
+	if !foundPlatform && platformVersion == "" {
+		if stable := source.Channels[contracts.ChannelStable]; stable != "" {
+			for _, candidate := range source.Platforms {
+				if candidate.Version == stable {
+					platform = candidate
+					foundPlatform = true
+					break
+				}
+			}
+		}
+	}
+	if !foundPlatform && len(source.Platforms) > 0 {
+		platform = source.Platforms[0]
+		foundPlatform = true
+	}
+	if !foundPlatform {
+		return launcherAsset{}, false
+	}
+	var matched *catalog.Binary
+	for i := range platform.Binaries {
+		b := &platform.Binaries[i]
+		if b.ID == "kb-create" && b.OS == goos && b.Arch == goarch {
+			matched = b
+			break
+		}
+	}
+	if matched == nil || matched.URL == "" || matched.SHA256 == "" {
+		return launcherAsset{}, false
+	}
+	targetVersion := matched.Version
+	if targetVersion == "" && source.Compatibility != nil {
+		suffix := ":" + goos + "/" + goarch
+		for _, label := range source.Compatibility.Labels {
+			if label.Kind == "binary" && label.ArtifactID == "kb-create" && strings.HasSuffix(label.ID, suffix) && label.Version != "" {
+				if matchesPlatformLabel(label, platform.Version) {
+					targetVersion = label.Version
+					break
+				}
+			}
+		}
+	}
+	if targetVersion == "" {
+		targetVersion = platform.Version
+	}
+	targetSemver, err := semrange.ParseVersion(targetVersion)
+	if err != nil {
+		return launcherAsset{}, false
+	}
+	// Never downgrade an equal or already-newer launcher.
+	if semrange.AtLeast(targetSemver).Satisfies(currentSemver) {
+		return launcherAsset{}, false
+	}
+	return launcherAsset{
+		Version:   targetVersion,
+		URL:       matched.URL,
+		SHA256:    strings.ToLower(strings.TrimSpace(matched.SHA256)),
+		SizeBytes: matched.SizeBytes,
+		Filename:  matched.Filename,
+	}, true
+}
+
+func matchesPlatformLabel(label catalog.CompatibilityLabel, platformVersion string) bool {
+	if len(label.Requires) == 0 || platformVersion == "" {
+		return true
+	}
+	want := "platform@" + platformVersion
+	for _, req := range label.Requires {
+		if req.Label == want {
+			return true
+		}
+	}
+	return false
+}
+
+func selfUpdateLauncher(_ context.Context, opts launcherSelfUpdateOptions) (launcherUpdateResult, *diag.Diag) {
+	if opts.Offline {
+		return launcherUpdateResult{
+			Updated:     false,
+			FromVersion: opts.CurrentVersion,
+			ToVersion:   opts.Asset.Version,
+			Reason:      "offline",
+		}, nil
+	}
+	if opts.Executable == "" {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"The running kb-create executable path could not be determined for self-update.",
+			"Download the updated kb-create launcher manually and retry `kb-create update`.", nil)
+	}
+	expectedSHA := strings.ToLower(strings.TrimSpace(opts.Asset.SHA256))
+	if len(expectedSHA) != sha256.Size*2 {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid,
+			"The release index launcher entry is missing a valid SHA-256 digest.",
+			"Use a verified release index and retry `kb-create update`.",
+			fmt.Errorf("invalid launcher sha256 %q", opts.Asset.SHA256))
+	}
+	if _, err := hex.DecodeString(expectedSHA); err != nil {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid,
+			"The release index launcher entry has a malformed SHA-256 digest.",
+			"Use a verified release index and retry `kb-create update`.", err)
+	}
+	if catalog.HasTrustedReleaseIndexKey() || len(opts.IndexSignature) > 0 {
+		if len(opts.IndexSignature) == 0 || len(opts.IndexData) == 0 {
+			return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid,
+				"Launcher self-update requires a verified Ed25519 release-index signature.",
+				"Ensure release-index.json.sig is present beside the release index and retry `kb-create update`.",
+				fmt.Errorf("missing release-index.json.sig for launcher self-update"))
+		}
+		if err := catalog.VerifyIndexSignature(opts.IndexData, opts.IndexSignature); err != nil {
+			return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid,
+				"Launcher self-update refused because the release-index signature is invalid.",
+				"Download a signed release index from the trusted KB Labs release origin and retry.", err)
+		}
+	}
+	realPath, err := filepath.EvalSymlinks(opts.Executable)
+	if err != nil {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"The kb-create executable target could not be resolved for self-update.",
+			"Check the executable path and permissions, or replace the launcher binary manually.", err)
+	}
+	realPath = filepath.Clean(realPath)
+	installDir := filepath.Dir(realPath)
+	if err := probeDirWritable(installDir); err != nil {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"Cannot self-update the launcher because its directory is not writable: "+installDir,
+			"Fix directory permissions or replace the launcher binary manually, then retry `"+contracts.ShellCommand("kb-create", "update")+"`.", err)
+	}
+
+	downloadURL := opts.Asset.URL
+	if opts.BinarySource != "" && opts.Asset.Filename != "" {
+		if parsed, ok := releaseTagBaseURL(opts.Asset.URL); ok {
+			if idx := strings.LastIndex(parsed, "/"); idx > 0 {
+				tag := parsed[idx+1:]
+				downloadURL = strings.TrimRight(opts.BinarySource, "/") + "/" + tag + "/" + opts.Asset.Filename
+			}
+		}
+	}
+	client := opts.Client
+	if client == nil {
+		client = releaseIndexHTTPClient
+	}
+	item := contracts.Artifact{
+		ID:          "kb-create",
+		Kind:        "binary",
+		Version:     opts.Asset.Version,
+		SHA256:      expectedSHA,
+		SizeBytes:   opts.Asset.SizeBytes,
+		URL:         downloadURL,
+		ResolvedURL: downloadURL,
+		Target:      "kb-create",
+	}
+	data, _, err := artifacts.FetchBinaryWithFallback(client, item, downloadURL, opts.FallbackBaseURL)
+	if err != nil {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeApplyFailed,
+			"Failed to download launcher "+opts.Asset.Version+" from "+downloadURL+".",
+			"Check network access or binary source settings and retry `"+contracts.ShellCommand("kb-create", "update")+"`.", err)
+	}
+	if opts.Asset.SizeBytes > 0 && int64(len(data)) != opts.Asset.SizeBytes {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeApplyFailed,
+			fmt.Sprintf("Downloaded kb-create %s size mismatch: expected %d bytes, got %d bytes.", opts.Asset.Version, opts.Asset.SizeBytes, len(data)),
+			"Retry `kb-create update` or download the launcher binary manually.",
+			fmt.Errorf("size mismatch: expected %d, got %d", opts.Asset.SizeBytes, len(data)))
+	}
+	actualSum := fmt.Sprintf("%x", sha256.Sum256(data))
+	if actualSum != expectedSHA {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeApplyFailed,
+			fmt.Sprintf("Downloaded kb-create %s checksum mismatch: expected %s, got %s.", opts.Asset.Version, expectedSHA, actualSum),
+			"Refusing to replace the launcher binary; retry `kb-create update` from a trusted mirror.",
+			fmt.Errorf("checksum mismatch: expected %s, got %s", expectedSHA, actualSum))
+	}
+
+	stagedFile, err := os.CreateTemp(installDir, ".kb-create-update-*.tmp")
+	if err != nil {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			fmt.Sprintf("Cannot create self-update staging file in %s.", installDir),
+			"Check permissions and free disk space in "+installDir+" and retry.", err)
+	}
+	stagedPath := stagedFile.Name()
+	cleanupStage := func() { _ = os.Remove(stagedPath) }
+	if err := stagedFile.Chmod(0o755); err != nil {
+		_ = stagedFile.Close()
+		cleanupStage()
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"Cannot set executable permissions on staged kb-create binary.",
+			"Check permissions on "+installDir+" and retry.", err)
+	}
+	if _, err := stagedFile.Write(data); err != nil {
+		_ = stagedFile.Close()
+		cleanupStage()
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"Failed to write staged kb-create binary.",
+			"Check free disk space in "+installDir+" and retry.", err)
+	}
+	if err := stagedFile.Sync(); err != nil {
+		_ = stagedFile.Close()
+		cleanupStage()
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"Failed to sync staged kb-create binary.",
+			"Check filesystem health and retry.", err)
+	}
+	if err := stagedFile.Close(); err != nil {
+		cleanupStage()
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"Failed to close staged kb-create binary.",
+			"Check filesystem health and retry.", err)
+	}
+
+	backupPath, err := copyExecutableBackup(realPath, installDir)
+	if err != nil {
+		cleanupStage()
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"Failed to back up the existing kb-create binary before self-update.",
+			"Check permissions and free disk space in "+installDir+" and retry.", err)
+	}
+	cleanupBackup := func() { _ = os.Remove(backupPath) }
+
+	swapErr := error(nil)
+	if opts.SwapHook != nil {
+		swapErr = opts.SwapHook(stagedPath, realPath)
+	} else {
+		swapErr = os.Rename(stagedPath, realPath)
+	}
+	if swapErr != nil {
+		cleanupStage()
+		cleanupBackup()
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"Failed to swap the updated kb-create binary into place; the existing binary was left intact.",
+			"Check executable permissions and retry `kb-create update`.", swapErr)
+	}
+
+	if opts.Verify != nil {
+		if verifyErr := opts.Verify(realPath); verifyErr != nil {
+			restoreErr := os.Rename(backupPath, realPath)
+			cleanupStage()
+			if restoreErr != nil {
+				return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeRollbackFailed,
+					"Updated kb-create binary failed verification and restoring the previous binary also failed.",
+					"Run `"+contracts.ShellCommand("mv", "--", backupPath, realPath)+"` to restore the previous binary manually.",
+					errors.Join(verifyErr, restoreErr))
+			}
+			return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+				"Updated kb-create binary failed verification; the previous binary was restored.",
+				"Retry `kb-create update` or download the launcher binary manually.", verifyErr)
+		}
+	}
+
+	cleanupBackup()
+	return launcherUpdateResult{
+		Updated:     true,
+		FromVersion: opts.CurrentVersion,
+		ToVersion:   opts.Asset.Version,
+		Path:        realPath,
+		SHA256:      actualSum,
+	}, nil
+}
+
+func probeDirWritable(dir string) error {
+	probe, err := os.CreateTemp(dir, ".kb-create-write-probe-*")
+	if err != nil {
+		return err
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(name)
+	return nil
+}
+
+func copyExecutableBackup(src, dir string) (string, error) {
+	info, err := os.Stat(src)
+	if err != nil {
+		return "", err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	backup, err := os.CreateTemp(dir, ".kb-create-backup-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	backupPath := backup.Name()
+	cleanup := func() { _ = os.Remove(backupPath) }
+	if err := backup.Chmod(info.Mode().Perm()); err != nil {
+		_ = backup.Close()
+		cleanup()
+		return "", err
+	}
+	if _, err := io.Copy(backup, in); err != nil {
+		_ = backup.Close()
+		cleanup()
+		return "", err
+	}
+	if err := backup.Sync(); err != nil {
+		_ = backup.Close()
+		cleanup()
+		return "", err
+	}
+	if err := backup.Close(); err != nil {
+		cleanup()
+		return "", err
+	}
+	return backupPath, nil
+}

@@ -81,9 +81,9 @@ func (c hostCommand) setup(runnerOperation string) (*host.ProcessRunner, host.St
 	pinned := c.ResumeVersionRoot != "" || c.ResumeReceipt != ""
 	if layoutErr == nil && !pinned {
 		if runnerOperation == "restart" {
-			layoutErr = layout.ValidateStructure()
+			layoutErr = layout.ValidateStructureFast()
 		} else {
-			layoutErr = layout.Validate()
+			layoutErr = layout.ValidateFast()
 		}
 	}
 	if layoutErr != nil {

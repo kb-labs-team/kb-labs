@@ -437,7 +437,7 @@ func (r *ProcessRunner) Start(ctx context.Context) (Info, error) {
 	// is still selected for restart. Its health cannot confirm that selection.
 	if !r.pinnedVersion {
 		layout, layoutErr := versionroot.New(r.InstallRoot)
-		if layoutErr == nil && layout.Validate() == nil {
+		if layoutErr == nil && layout.ValidateFast() == nil {
 			if err := layout.RecordHealthy(); err != nil {
 				r.kill(record.PID)
 				return Info{}, err
@@ -1046,8 +1046,12 @@ func RootConflict(platformRoot string, pid int) *diag.Diag {
 	return hostError(contracts.CodeHostAlreadyRunning, "The KB Labs host for platform root "+platformRoot+" is already running (pid "+pidText+").", "Stop that platform first with `"+command+"`.", nil, meta)
 }
 
+var listenerOwnerTimeout = 2 * time.Second
+
 func listenerOwner(port string) portOwner {
-	output, err := exec.Command("lsof", "-nP", "-iTCP:"+port, "-sTCP:LISTEN", "-Fp", "-Fc").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), listenerOwnerTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "lsof", "-nP", "-iTCP:"+port, "-sTCP:LISTEN", "-Fp", "-Fc").Output()
 	var owner portOwner
 	if err == nil {
 		for _, line := range strings.Split(string(output), "\n") {

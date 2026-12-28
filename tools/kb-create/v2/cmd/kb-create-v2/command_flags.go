@@ -51,6 +51,7 @@ var flagCatalog = map[string]flagDefinition{
 	"no-open":                             {Name: "no-open", Usage: "do not automatically open Studio in a browser after install", Kind: boolFlag},
 	"resume":                              {Name: "resume", Usage: "resume persisted non-secret scenario answers", Kind: boolFlag},
 	"fix":                                 {Name: "fix", Usage: "apply manifest-declared safe defaults", Kind: boolFlag},
+	"deep":                                {Name: "deep", Usage: "run exhaustive recursive filesystem layout verification", Kind: boolFlag},
 	"recover":                             {Name: "recover", Usage: "recover the administrator account", Kind: boolFlag},
 	"email":                               {Name: "email", Usage: "administrator email for recovery"},
 	"tenant":                              {Name: "tenant", Usage: "tenant ID for recovery"},

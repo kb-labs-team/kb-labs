@@ -45,6 +45,7 @@ type doctorCommandInput struct {
 	Executable   string
 	InputFile    string
 	Fix          bool
+	Deep         bool
 	Yes          bool
 	JSON         bool
 	Recover      recoverRequest

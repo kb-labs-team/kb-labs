@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -23,7 +24,7 @@ import (
 	"github.com/kb-labs/create/v2/marketplace"
 	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/resolve"
-	"github.com/kb-labs/create/v2/runtime"
+	kbruntime "github.com/kb-labs/create/v2/runtime"
 	"github.com/kb-labs/create/v2/secrets"
 	"github.com/kb-labs/create/v2/shim"
 	"github.com/kb-labs/create/v2/supervisor"
@@ -43,6 +44,7 @@ type updateCommandResult struct {
 	PendingRestart            *contracts.PendingRestart `json:"pendingRestart,omitempty"`
 	LogPath                   string                    `json:"logPath"`
 	ProjectRegistrationNotice string                    `json:"projectRegistrationNotice,omitempty"`
+	LauncherUpdate            *launcherUpdateResult     `json:"launcherUpdate,omitempty"`
 }
 
 type updateCommandInput struct {
@@ -68,6 +70,31 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 	resolved, failure := resolvePlan(planInput{Operation: "update", Index: input.Index, RequestFile: input.RequestFile, ConfigFile: input.ConfigFile, Direct: input.Direct,
 		ScenarioID: input.ScenarioID, Answers: input.Answers, Resume: input.Resume, Executable: input.Executable, Arguments: input.Arguments})
 	if failure != nil {
+		if failure.Code == contracts.CodeLauncherTooOld {
+			if isOfflineUpdateInput(input) {
+				if failure.Hint == "" {
+					failure.Hint = "This update is offline, so kb-create could not self-update. Run online or replace the kb-create binary manually, then retry."
+				} else {
+					failure.Hint = "Offline update cannot self-update the launcher. " + failure.Hint
+				}
+				return updateCommandResult{}, failure
+			}
+			updatedLauncher, selfErr := maybeSelfUpdateLauncherFromIndex(ctx, input, commandDeps, "")
+			if selfErr != nil {
+				return updateCommandResult{}, selfErr
+			}
+			if updatedLauncher != nil && updatedLauncher.Updated {
+				failure.Message = fmt.Sprintf("Launcher was updated from %s to %s; rerun `kb-create update` to finish updating the platform.", updatedLauncher.FromVersion, updatedLauncher.ToVersion)
+				failure.Hint = "Rerun `" + input.RetryCommand + "` with the updated launcher."
+				if failure.Meta == nil {
+					failure.Meta = map[string]any{}
+				}
+				failure.Meta["launcherUpdated"] = true
+				failure.Meta["launcherFromVersion"] = updatedLauncher.FromVersion
+				failure.Meta["launcherToVersion"] = updatedLauncher.ToVersion
+				failure.Meta["launcherPath"] = updatedLauncher.Path
+			}
+		}
 		return updateCommandResult{}, failure
 	}
 	if input.ConfigFile != "" {
@@ -87,7 +114,7 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 	}
 	layout, layoutErr := versionroot.ForPlatformPath(plan.Request.PlatformRoot)
 	if layoutErr == nil {
-		layoutErr = layout.Validate()
+		layoutErr = layout.ValidateFast()
 	}
 	if layoutErr != nil {
 		return updateCommandResult{}, unsupportedPlatformLayout(plan.Request.PlatformRoot, layoutErr)
@@ -166,7 +193,79 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 		return updateCommandResult{}, failure
 	}
 	result.UpdateSummary = &updateSummary
+	if plan.Request.Source != contracts.SourceOffline {
+		updatedLauncher, selfErr := maybeSelfUpdateLauncherFromCatalog(ctx, input, commandDeps, resolved.Catalog, plan.ServiceGraph.PlatformVersion, plan.BinarySource)
+		if selfErr != nil {
+			return updateCommandResult{}, selfErr
+		}
+		if updatedLauncher != nil {
+			result.LauncherUpdate = updatedLauncher
+		}
+	}
 	return result, nil
+}
+
+func isOfflineUpdateInput(input updateCommandInput) bool {
+	if input.Direct.Offline {
+		return true
+	}
+	if input.ConfigFile != "" {
+		if cfg, err := readInstallConfig(input.ConfigFile); err == nil && cfg.Source == contracts.SourceOffline {
+			return true
+		}
+	}
+	if input.RequestFile != "" {
+		if data, err := readRequest(input.RequestFile); err == nil {
+			if req, err := transport.DecodeRequestRaw(data); err == nil && req.Source == contracts.SourceOffline {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func maybeSelfUpdateLauncherFromIndex(ctx context.Context, input updateCommandInput, deps commandDependencies, platformVersion string) (*launcherUpdateResult, *diag.Diag) {
+	if input.Index == "" {
+		return nil, nil
+	}
+	source, err := catalog.LoadReleaseIndex(input.Index, input.Index != "")
+	if err != nil {
+		return nil, nil
+	}
+	binarySource, _ := selectBinarySource(input.Direct.BinarySource)
+	return maybeSelfUpdateLauncherFromCatalog(ctx, input, deps, source, platformVersion, binarySource)
+}
+
+func maybeSelfUpdateLauncherFromCatalog(ctx context.Context, input updateCommandInput, deps commandDependencies, source catalog.Catalog, platformVersion, binarySource string) (*launcherUpdateResult, *diag.Diag) {
+	asset, needsUpdate := resolveLauncherBinaryUpdate(source, platformVersion, buildVersion, runtime.GOOS, runtime.GOARCH)
+	if !needsUpdate {
+		return nil, nil
+	}
+	var indexData, indexSig []byte
+	if input.Index != "" {
+		indexData, _ = os.ReadFile(input.Index)
+		indexSig, _ = os.ReadFile(input.Index + ".sig")
+	}
+	opts := launcherSelfUpdateOptions{
+		Executable:      input.Executable,
+		CurrentVersion:  buildVersion,
+		Asset:           asset,
+		Offline:         false,
+		BinarySource:    binarySource,
+		FallbackBaseURL: releaseIndexFallbackBaseURL,
+		IndexData:       indexData,
+		IndexSignature:  indexSig,
+		Client:          releaseIndexHTTPClient,
+	}
+	updater := selfUpdateLauncher
+	if deps.SelfUpdate != nil {
+		updater = deps.SelfUpdate
+	}
+	updated, failure := updater(ctx, opts)
+	if failure != nil {
+		return nil, failure
+	}
+	return &updated, nil
 }
 
 func planUpdateWithMarketplaceLock(activeRoot string, plan contracts.ResolvedInstallPlan,
@@ -267,7 +366,7 @@ func requireUpdateSecrets(active contracts.InstallReceipt, plan contracts.Resolv
 
 // runUpdateCommand stages and verifies a complete version root before the
 // stable platform path is atomically switched to it.
-func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot string, plan contracts.ResolvedInstallPlan, state, launcherState host.State, runtimeOverrides *runtime.Dependencies) (commandResult updateCommandResult, failure *diag.Diag) {
+func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot string, plan contracts.ResolvedInstallPlan, state, launcherState host.State, runtimeOverrides *kbruntime.Dependencies) (commandResult updateCommandResult, failure *diag.Diag) {
 	requestRoot := plan.Request.PlatformRoot
 	layout, err := versionroot.ForPlatformPath(installRoot)
 	if err != nil {
@@ -392,14 +491,14 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	if err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeInstallLayoutUnsupported, "the shared artifact cache path could not be resolved", "run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` before retrying the update", err)
 	}
-	deps := runtime.Dependencies{Context: ctx, Artifacts: installer, CorrelationID: correlationID, Secrets: &store, MarketplaceBootstrap: marketplace.MachineBootstrapper{Offline: offline, MutationLock: marketplaceLease.Token(), MarketplaceSources: plan.Request.MarketplaceSources}}
+	deps := kbruntime.Dependencies{Context: ctx, Artifacts: installer, CorrelationID: correlationID, Secrets: &store, MarketplaceBootstrap: marketplace.MachineBootstrapper{Offline: offline, MutationLock: marketplaceLease.Token(), MarketplaceSources: plan.Request.MarketplaceSources}}
 	deps.SnapshotSourceRoot = activeRoot
 	deps.MarketplaceLockSourceRoot = activeRoot
 	preservedEntries, err := marketplace.SnapshotPreservedEntries(activeRoot)
 	if err != nil {
 		return updateCommandResult{}, contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "verified active lock and receipt", err)
 	}
-	if err := marketplace.ValidateReleaseDefaultOwnership(preservedEntries, runtime.LocalizeMarketplaceNpmPins(previousCatalog.MarketplaceDefaults, previousReceipt.Plan.MarketplaceNpmURL)); err != nil {
+	if err := marketplace.ValidateReleaseDefaultOwnership(preservedEntries, kbruntime.LocalizeMarketplaceNpmPins(previousCatalog.MarketplaceDefaults, previousReceipt.Plan.MarketplaceNpmURL)); err != nil {
 		return updateCommandResult{}, contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "active sealed release-default ownership", err)
 	}
 	deps.MarketplacePreservedEntries = preservedEntries
@@ -429,7 +528,7 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	updated, snapshot, err = runtime.Update(ctx, plan, deps)
+	updated, snapshot, err = kbruntime.Update(ctx, plan, deps)
 	if err != nil {
 		return updateCommandResult{}, applyDossier(stage, correlationID, transcript.Path(), plan, redactions, err)
 	}

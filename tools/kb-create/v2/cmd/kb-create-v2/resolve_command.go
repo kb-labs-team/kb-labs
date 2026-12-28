@@ -146,7 +146,7 @@ func knownGatewayRoots(executable string) []gateway.Root {
 		if layoutErr != nil {
 			return
 		}
-		if layoutErr = layout.Validate(); layoutErr != nil {
+		if layoutErr = layout.ValidateFast(); layoutErr != nil {
 			return
 		}
 		if active, readErr := receipt.Read(layout.PlatformRoot()); readErr == nil {
@@ -808,7 +808,7 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			}
 			candidateLayout, ownerErr := versionroot.ForPlatformPath(candidate.PlatformRoot)
 			if ownerErr == nil {
-				ownerErr = candidateLayout.Validate()
+				ownerErr = candidateLayout.ValidateFast()
 			}
 			if ownerErr == nil {
 				candidateRoot := filepath.Clean(candidateLayout.PlatformRoot())

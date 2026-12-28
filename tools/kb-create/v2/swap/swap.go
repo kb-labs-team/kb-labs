@@ -85,9 +85,13 @@ func Run(ctx context.Context, host Host, op Operation) (Outcome, error) {
 				cause = errors.Join(changeErr, fmt.Errorf("restart the previous host: %w", resumeErr))
 			}
 		}
-		failure := contracts.NewDiag(contracts.CodeUpdateApplyFailed,
-			fmt.Sprintf("The %s could not be applied; the previous version %s was restored.", op.Name, op.PreviousVersion),
-			"Inspect the local log and the diagnostic dossier, fix the reported cause and run the command again.", cause)
+		message := fmt.Sprintf("The %s could not be applied; the previous version %s was restored.", op.Name, op.PreviousVersion)
+		hint := "Inspect the local log and the diagnostic dossier, fix the reported cause and run the command again."
+		if !previousRestored {
+			message = fmt.Sprintf("The %s could not be applied and restarting the previous version %s also failed.", op.Name, op.PreviousVersion)
+			hint = "Inspect the local log, diagnostic dossier, and run `kb-create doctor` to recover the installation."
+		}
+		failure := contracts.NewDiag(contracts.CodeUpdateApplyFailed, message, hint, cause)
 		failure.Meta = map[string]any{"version": op.PreviousVersion}
 		var marketplaceFailure *diag.Diag
 		if previousRestored && errors.As(changeErr, &marketplaceFailure) && marketplaceFailure.Code == contracts.CodeMarketplaceInstallFailed {

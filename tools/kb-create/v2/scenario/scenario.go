@@ -161,12 +161,17 @@ func ValidateCatalog(source catalog.Catalog) error {
 		if err != nil {
 			return fmt.Errorf("scenario %q: %w", id, err)
 		}
-		options := resolve.Options{}
+		options := resolve.Options{LauncherVersion: "dev"}
 		for _, platform := range source.Platforms {
-			if platform.Version != platformVersion || len(platform.Binaries) == 0 {
+			if platform.Version != platformVersion {
 				continue
 			}
-			options.OS, options.Arch = platform.Binaries[0].OS, platform.Binaries[0].Arch
+			if platform.MinLauncherVersion != "" {
+				options.LauncherVersion = platform.MinLauncherVersion
+			}
+			if len(platform.Binaries) > 0 {
+				options.OS, options.Arch = platform.Binaries[0].OS, platform.Binaries[0].Arch
+			}
 			break
 		}
 		if err := resolve.ValidateWith(request, source, options); err != nil {

@@ -1,6 +1,7 @@
 package v2cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"github.com/kb-labs/create/v2/shim"
 	"github.com/kb-labs/create/v2/supervisor"
 	"github.com/kb-labs/create/v2/swap"
+	"github.com/kb-labs/create/v2/verify"
 	"github.com/kb-labs/create/v2/versionroot"
 	"github.com/spf13/cobra"
 )
@@ -173,7 +175,7 @@ func executeRollback(ctx context.Context, input rollbackCommandInput) (recoveryC
 	}
 	layout, layoutErr := versionroot.ForPlatformPath(root)
 	if layoutErr == nil {
-		layoutErr = layout.Validate()
+		layoutErr = layout.ValidateFast()
 	}
 	if layoutErr != nil {
 		return recoveryCommandResult{}, unsupportedPlatformLayout(root, layoutErr)
@@ -330,6 +332,26 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 	var activation versionroot.RollbackActivation
 	operation := swap.Operation{Name: "rollback", PreviousVersion: outgoing.Plan.ServiceGraph.PlatformVersion,
 		Change: func(ctx context.Context, _ bool) (_ string, changeErr error) {
+			if input.Artifacts == nil {
+				if intactRoot, ok := findIntactRollbackRoot(layout, targetReceipt, outgoingRoot); ok {
+					fmt.Fprintf(transcript, "Fast offline rollback: reusing intact version root %s\n", intactRoot)
+					if err := shim.EnsureVersionTarget(platformRoot, intactRoot); err != nil {
+						return "", err
+					}
+					if err := ctx.Err(); err != nil {
+						return "", err
+					}
+					recovery, err = receipt.CreateSnapshot(outgoingRoot, layout.SnapshotsDir(), time.Now().UTC())
+					if err != nil {
+						return "", err
+					}
+					err = switchVersion(targetReceipt, func() error {
+						activation, err = layout.ActivateExistingRollback(intactRoot, outgoingRoot, versionroot.UpdateMetadata{SnapshotID: recovery.ID, LogPath: logRelative})
+						return err
+					})
+					return recovery.ID, err
+				}
+			}
 			stage, err := layout.Stage()
 			if err != nil {
 				return "", err
@@ -403,6 +425,63 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 		fmt.Fprintf(transcript, "Prune obsolete version roots: %v\n", err)
 	}
 	return recoveryMutationResult{Snapshot: recovery, WasRunning: result.WasRunning, LogPath: transcript.Path()}, nil
+}
+
+func findIntactRollbackRoot(layout versionroot.Layout, targetReceipt contracts.InstallReceipt, outgoingRoot string) (string, bool) {
+	if targetReceipt.ID == "" || targetReceipt.InstallationID == "" || targetReceipt.Plan.PlanHash == "" {
+		return "", false
+	}
+	outgoingClean := filepath.Clean(outgoingRoot)
+	var candidates []string
+	if lastHealthy, err := layout.LastHealthyRoot(); err == nil && lastHealthy != "" {
+		candidates = append(candidates, lastHealthy)
+	}
+	if recoveryRoot, err := layout.RecoveryRoot(); err == nil && recoveryRoot != "" {
+		candidates = append(candidates, recoveryRoot)
+	}
+	entries, err := os.ReadDir(layout.VersionsDir())
+	if err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() || len(entry.Name()) > 0 && entry.Name()[0] == '.' {
+				continue
+			}
+			candidates = append(candidates, filepath.Join(layout.VersionsDir(), entry.Name()))
+		}
+	}
+	seen := make(map[string]struct{}, len(candidates))
+	for _, candidate := range candidates {
+		clean := filepath.Clean(candidate)
+		if clean == outgoingClean {
+			continue
+		}
+		if _, already := seen[clean]; already {
+			continue
+		}
+		seen[clean] = struct{}{}
+		contractPath := filepath.Join(clean, ".kb", "v2", "platform-layout.json")
+		contractData, err := os.ReadFile(contractPath)
+		if err != nil || !bytes.Equal(contractData, contracts.PlatformLayoutDocument()) {
+			continue
+		}
+		installed, err := receipt.Read(clean)
+		if err != nil {
+			continue
+		}
+		if installed.InstallationID != targetReceipt.InstallationID ||
+			installed.ID != targetReceipt.ID ||
+			installed.Plan.PlanHash != targetReceipt.Plan.PlanHash {
+			continue
+		}
+		check, err := verify.RunWithConfigRoot(installed.Plan, time.Now().UTC(), clean)
+		if err != nil {
+			continue
+		}
+		if targetReceipt.Verification.ConfigSHA256 != "" && check.ConfigSHA256 != targetReceipt.Verification.ConfigSHA256 {
+			continue
+		}
+		return clean, true
+	}
+	return "", false
 }
 
 type recoveryMutationResult struct {

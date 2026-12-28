@@ -60,6 +60,11 @@ if [[ "$FLOW" == platform && "$CHANNEL" == canary ]]; then
   fi
 fi
 
+min_launcher_args=()
+if [[ -n "${MIN_LAUNCHER_VERSION:-}" ]]; then
+  min_launcher_args=(--min-launcher-version "$MIN_LAUNCHER_VERSION")
+fi
+
 node tools/kb-create/scripts/prepare-release-index.mjs \
   --flow "$FLOW" \
   --channel "$CHANNEL" \
@@ -70,6 +75,7 @@ node tools/kb-create/scripts/prepare-release-index.mjs \
   --platform-requires "$platform_requires" \
   --platform-adapter-config "$platform_adapters" \
   --platform-adapter-options "$platform_adapter_options" \
+  ${min_launcher_args[@]+"${min_launcher_args[@]}"} \
   ${registry_args[@]+"${registry_args[@]}"} \
   "${release_config_args[@]}" \
   "${marketplace_index_args[@]}" \
