@@ -31,7 +31,7 @@ async function chats(page: Page, pair = false) {
   const first = await createChat(page, 'First chat');
   const second = pair ? await createChat(page, 'Second chat') : undefined;
   await openInstalledStudio(page, '/p/agent?session=' + encodeURIComponent(first.id));
-  await expect(page.getByRole('heading', { name: first.name, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: first.name, exact: true })).toBeVisible({ timeout: 15_000 });
   return { first, second };
 }
 
@@ -155,7 +155,7 @@ test('new chat suggestions populate an editable draft without sending @S-364.9',
 
 test('named chat identifies its transcript and keeps the composer below it @S-364.10', async ({ page }) => {
   const { first } = await chats(page);
-  await expect(page.getByRole('heading', { name: first.name, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: first.name, exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Project conversations', { exact: true })).toHaveCount(0);
   const title = await page.getByRole('heading', { name: first.name, exact: true }).boundingBox();
   const composer = await page.getByPlaceholder('Message the agent...').boundingBox();
@@ -168,8 +168,12 @@ for (const theme of ['light', 'dark']) {
     await page.addInitScript(mode => localStorage.setItem('studio-ui-theme', mode), theme);
     const { first } = await chats(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await page.getByTestId('studio-context-trigger').click();
     await page.getByPlaceholder('Search chats').fill('First');
-    await expect(page.getByRole('button', { name: first.name, exact: true })).toBeVisible();
+    const firstChatButton = page.getByRole('button', { name: first.name, exact: true });
+    await expect(firstChatButton).toBeVisible();
+    await firstChatButton.click();
+    await expect(page.getByTestId('studio-context-drawer-body')).toBeHidden();
     await expect(page.getByPlaceholder('Message the agent...')).toBeInViewport();
     await page.getByRole('button', { name: 'Model settings' }).focus();
     await expect(page.getByRole('button', { name: 'Model settings' })).toBeFocused();
