@@ -451,12 +451,15 @@ func newRunCommand() *cobra.Command {
 				if regURL := strings.TrimSpace(os.Getenv("KB_TEST_REGISTRY_URL")); regURL != "" {
 					provisionEnv = map[string]string{"KB_TEST_REGISTRY_URL": regURL}
 				}
+				allowCandidateNpmOnly := (preloadedSpec != nil && !specRequiresTrustedRegistry(preloadedSpec)) ||
+					(preloadedSpec == nil && specPath == "" && shardName == "" && playwrightJSONPath == "" && builtinSuiteAllowsCandidateNpmOnly(suiteName))
 				var err error
 				managed, err = host.ProvisionManagedHost(ctx, host.ManagedHostConfig{
-					SnapshotDir:  provisionFrom,
-					PlatformRoot: effectiveInstallRoot,
-					DossierDir:   dossierDir,
-					Env:          provisionEnv,
+					SnapshotDir:           provisionFrom,
+					PlatformRoot:          effectiveInstallRoot,
+					DossierDir:            dossierDir,
+					AllowCandidateNpmOnly: allowCandidateNpmOnly,
+					Env:                   provisionEnv,
 				})
 				timing.ProvisionMs = time.Since(provisionStart).Milliseconds()
 				if err != nil {
@@ -888,9 +891,10 @@ func runShardSpecIsolated(
 		provisionEnv = map[string]string{"KB_TEST_REGISTRY_URL": regURL}
 	}
 	specManaged, err := host.ProvisionManagedHost(ctx, host.ManagedHostConfig{
-		SnapshotDir: provisionFrom,
-		DossierDir:  dossierDir,
-		Env:         provisionEnv,
+		SnapshotDir:           provisionFrom,
+		DossierDir:            dossierDir,
+		AllowCandidateNpmOnly: !specRequiresTrustedRegistry(loadedSpec),
+		Env:                   provisionEnv,
 	})
 	timing.ProvisionMs += time.Since(provisionStart).Milliseconds()
 	if err != nil {
@@ -1525,4 +1529,41 @@ func newSummarizeFailuresCommand() *cobra.Command {
 	cmd.Flags().StringVar(&reportDir, "report-dir", "", "Shard report directory containing diagnostic bundles or host dossiers")
 	cmd.Flags().StringVar(&markdownOut, "markdown-out", "", "Optional path to append rendered Markdown when failure count > 0")
 	return cmd
+}
+
+// builtinSuiteAllowsCandidateNpmOnly reports whether a built-in Go suite is
+// candidate-compatible and installs candidate plugins from the local npm
+// fixture without testing trusted Marketplace Registry endpoints.
+func builtinSuiteAllowsCandidateNpmOnly(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "installer-p0-core":
+		return true
+	default:
+		return false
+	}
+}
+
+// specRequiresTrustedRegistry reports whether a Journey spec explicitly
+// exercises Marketplace Registry install or catalog endpoints and therefore
+// must retain its configured Registry source even when provisioned from a
+// candidate npm-fixture snapshot.
+func specRequiresTrustedRegistry(s *spec.JourneySpec) bool {
+	if s == nil {
+		return false
+	}
+	for _, sc := range s.Scenarios {
+		for _, st := range sc.Steps {
+			if st.HTTP == nil {
+				continue
+			}
+			rawURL, _ := st.HTTP["url"].(string)
+			u := strings.ToLower(rawURL)
+			if strings.Contains(u, "/marketplace/registry/") ||
+				strings.Contains(u, "/marketplace/packages/registry/") ||
+				strings.Contains(u, "/marketplace/adapters/registry/") {
+				return true
+			}
+		}
+	}
+	return false
 }

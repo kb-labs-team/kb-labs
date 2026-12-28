@@ -365,10 +365,43 @@ func preferredRefreshSelector(input planInput) contracts.VersionSelector {
 	if channel := strings.TrimSpace(input.Direct.PlatformChannel); channel != "" {
 		return contracts.VersionSelector{Channel: contracts.Channel(channel)}
 	}
-	if input.Request != nil && (input.Request.Platform.Version != "" || input.Request.Platform.Channel != "") {
-		return input.Request.Platform
-	}
 	return contracts.VersionSelector{}
+}
+
+func resolveRefreshSelector(input planInput, config installConfig, baseRequest *contracts.InstallRequest, activeRootCandidate string) contracts.VersionSelector {
+	var selector contracts.VersionSelector
+	if baseRequest != nil {
+		selector = baseRequest.Platform
+	}
+	if input.ConfigFile != "" && config.Platform != nil {
+		version := strings.TrimSpace(config.Platform.Version)
+		channel := contracts.Channel(strings.TrimSpace(string(config.Platform.Channel)))
+		if version != "" && channel != "" {
+			selector = contracts.VersionSelector{Version: version, Channel: channel}
+		} else if version != "" {
+			selector = contracts.VersionSelector{Version: version}
+		} else if channel != "" {
+			selector = contracts.VersionSelector{Channel: channel}
+		}
+	}
+	if cli := preferredRefreshSelector(input); cli.Version != "" || cli.Channel != "" {
+		selector = cli
+	}
+	if selector.Version == "" && selector.Channel == "" {
+		selector.Channel = contracts.ChannelStable
+		if activeRootCandidate != "" {
+			if activeRoot, activeErr := activePlatformRoot(activeRootCandidate); activeErr == nil {
+				if active, readErr := receipt.Read(activeRoot); readErr == nil {
+					if active.Plan.PlatformChannel != "" {
+						selector.Channel = contracts.Channel(active.Plan.PlatformChannel)
+					} else if active.Plan.Request.Platform.Channel != "" {
+						selector.Channel = active.Plan.Request.Platform.Channel
+					}
+				}
+			}
+		}
+	}
+	return selector
 }
 
 // resolvePlan performs the shared, read-only request and release resolution
@@ -404,59 +437,14 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		}
 		input.Direct.PlatformRoot = resolvedRoot
 	}
-	binarySource, sourceErr := selectBinarySource(input.Direct.BinarySource)
-	if sourceErr != nil {
-		return resolvedPlan{}, failure(contracts.CodeInputRequired, "binary source is invalid", "Pass an HTTP(S) base URL without credentials using --binary-source or set "+artifacts.BinarySourceEnv+", then rerun the command.", sourceErr)
-	}
-	source, err := catalog.LoadReleaseIndex(input.Index, explicitIndex)
-	if err != nil {
-		if !explicitIndex && !input.Direct.Offline && binarySource != "" {
-			selector := preferredRefreshSelector(input)
-			if selector.Version == "" && selector.Channel == "" {
-				selector.Channel = contracts.ChannelStable
-				candidateRoot := strings.TrimSpace(input.Direct.PlatformRoot)
-				if candidateRoot == "" {
-					candidateRoot = strings.TrimSpace(config.PlatformRoot)
-				}
-				if candidateRoot != "" {
-					if activeRoot, activeErr := activePlatformRoot(candidateRoot); activeErr == nil {
-						if active, readErr := receipt.Read(activeRoot); readErr == nil {
-							if active.Plan.PlatformChannel != "" {
-								selector.Channel = contracts.Channel(active.Plan.PlatformChannel)
-							} else if active.Plan.Request.Platform.Channel != "" {
-								selector.Channel = active.Plan.Request.Platform.Channel
-							}
-						}
-					}
-				}
-			}
-			refreshed, refreshErr := refreshSavedReleaseIndex(input.Index, binarySource, selector, releaseIndexFallbackBaseURL)
-			if refreshErr == nil {
-				source = refreshed
-				err = nil
-			} else {
-				hint := fmt.Sprintf("Auto-refresh from %s failed (%s). Pass a valid --index file or check network access.", binarySource, refreshErr.Error())
-				failure := indexFailure(err, hint)
-				failure.Hint = hint
-				return resolvedPlan{}, failure
-			}
-		}
-		if err != nil {
-			return resolvedPlan{}, indexFailure(err, "supply a valid immutable V2 release index")
-		}
-	} else if !explicitIndex && !input.Direct.Offline && binarySource != "" {
-		selector := preferredRefreshSelector(input)
-		if (selector.Version != "" || selector.Channel != "") && !catalogHasPlatformSelector(source, selector) {
-			refreshed, refreshErr := refreshSavedReleaseIndex(input.Index, binarySource, selector, releaseIndexFallbackBaseURL)
-			if refreshErr != nil {
-				return resolvedPlan{}, indexFailure(refreshErr, "Check the release source and its Ed25519 signature.")
-			}
-			source = refreshed
-		}
-	}
+	// Decode --input before deciding whether to refresh the saved release index
+	// so explicit platform selectors and "source": "offline" in the request or
+	// config are honored before any network access occurs.
 	registryRoot := input.Direct.PlatformRoot
 	var requestData []byte
+	var baseRequest *contracts.InstallRequest
 	if input.Request != nil {
+		baseRequest = input.Request
 		registryRoot = input.Request.PlatformRoot
 	} else if input.RequestFile != "" {
 		var readErr error
@@ -474,6 +462,15 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			}
 			return resolvedPlan{}, failure(contracts.CodeIncompatibleComponents, "request could not be read", "supply a readable V2 request JSON file", decodeErr)
 		}
+		// Keep the raw (unnormalized) request for refresh selector and offline
+		// detection so omitted platform.channel/version stays empty instead of
+		// defaulting to "stable" before consulting the active receipt.
+		rawRequest, rawErr := transport.DecodeRequestRaw(requestData)
+		if rawErr == nil {
+			baseRequest = &rawRequest
+		} else {
+			baseRequest = &decoded
+		}
 		registryRoot = decoded.PlatformRoot
 	}
 	if strings.TrimSpace(config.PlatformRoot) != "" {
@@ -481,6 +478,54 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 	}
 	if strings.TrimSpace(input.Direct.PlatformRoot) != "" {
 		registryRoot = strings.TrimSpace(input.Direct.PlatformRoot)
+	}
+	effectiveSource := contracts.ArtifactSource("")
+	if baseRequest != nil {
+		effectiveSource = baseRequest.Source
+	}
+	if input.ConfigFile != "" && strings.TrimSpace(string(config.Source)) != "" {
+		effectiveSource = contracts.ArtifactSource(strings.TrimSpace(string(config.Source)))
+	}
+	if input.Direct.Offline {
+		effectiveSource = contracts.SourceOffline
+	}
+	effectiveOffline := effectiveSource == contracts.SourceOffline
+	binarySource, sourceErr := selectBinarySource(input.Direct.BinarySource)
+	if sourceErr != nil {
+		return resolvedPlan{}, failure(contracts.CodeInputRequired, "binary source is invalid", "Pass an HTTP(S) base URL without credentials using --binary-source or set "+artifacts.BinarySourceEnv+", then rerun the command.", sourceErr)
+	}
+	source, err := catalog.LoadReleaseIndex(input.Index, explicitIndex)
+	if err != nil {
+		if !explicitIndex && !effectiveOffline && binarySource != "" {
+			selector := resolveRefreshSelector(input, config, baseRequest, registryRoot)
+			refreshed, refreshErr := refreshSavedReleaseIndex(input.Index, binarySource, selector, releaseIndexFallbackBaseURL)
+			if refreshErr == nil {
+				source = refreshed
+				err = nil
+			} else {
+				hint := fmt.Sprintf("Auto-refresh from %s failed (%s). Pass a valid --index file or check network access.", binarySource, refreshErr.Error())
+				failure := indexFailure(err, hint)
+				failure.Hint = hint
+				return resolvedPlan{}, failure
+			}
+		}
+		if err != nil {
+			return resolvedPlan{}, indexFailure(err, "supply a valid immutable V2 release index")
+		}
+	} else if !explicitIndex && !effectiveOffline && binarySource != "" {
+		selector := resolveRefreshSelector(input, config, baseRequest, registryRoot)
+		mustRefresh := input.Operation == "update" ||
+			((selector.Version != "" || selector.Channel != "") && !catalogHasPlatformSelector(source, selector))
+		if mustRefresh {
+			refreshed, refreshErr := refreshSavedReleaseIndex(input.Index, binarySource, selector, releaseIndexFallbackBaseURL)
+			if refreshErr != nil {
+				hint := fmt.Sprintf("Auto-refresh from %s failed (%s). Pass a valid --index file, pass --offline to use the cached index, or check network access.", binarySource, refreshErr.Error())
+				failure := indexFailure(refreshErr, hint)
+				failure.Hint = hint
+				return resolvedPlan{}, failure
+			}
+			source = refreshed
+		}
 	}
 	registrySource := input.Direct.Registry
 	marketplaceNpmFromPackageRegistry := input.Direct.Registry != ""

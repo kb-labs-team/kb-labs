@@ -16,7 +16,7 @@ cases:
 vars:
   kbBin: kb
   gitBin: git
-  baseUrl: "http://127.0.0.1:5050"
+  baseUrl: "http://127.0.0.1:4000"
   workRoot: plugin-isolation-fixture
   projectAPath: plugin-isolation-fixture/project-a
   projectBPath: plugin-isolation-fixture/project-b

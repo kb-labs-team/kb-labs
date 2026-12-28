@@ -11,7 +11,7 @@ cases:
 vars:
   kbBin: kb
   gitBin: git
-  baseUrl: "http://127.0.0.1:5050"
+  baseUrl: "http://127.0.0.1:4000"
   workRoot: worktree-scope-fixture
   projectAPath: worktree-scope-fixture/project-a
   projectARel: project-a

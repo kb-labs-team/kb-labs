@@ -19,7 +19,7 @@ cases:
   - S-401.9
   - S-401.10
 vars:
-  baseUrl: "http://127.0.0.1:5050"
+  baseUrl: "http://127.0.0.1:4000"
   ownerEmail: "owner@kb-labs.local"
   ownerPasswordEnv: KB_JOURNEY_OWNER_PASSWORD
   orgAdminEmail: "org-admin@kb-labs.local"
