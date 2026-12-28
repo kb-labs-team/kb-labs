@@ -755,13 +755,20 @@ export async function startGateway(
   }
   const jwtConfig = { secret: jwtSecret ?? DEV_JWT_SECRET };
 
-  // 7. Auto-provision the CLI's first credential for non-local installs (#271).
+  // 7. Read installed platform identity once and align public/bootstrap URLs.
+  const installedIdentity = await readInstalledPlatformIdentity(platformRoot);
+  const effectivePublicUrl =
+    process.env.GATEWAY_PUBLIC_URL?.trim() ||
+    installedIdentity?.gatewayUrl?.trim() ||
+    undefined;
+
+  // Auto-provision the CLI's first credential for non-local installs (#271).
   if (config.auth?.bootstrap?.provisionCliCredentials === true) {
     const bootstrapAuthService = new AuthService(cache, jwtConfig);
     await ensureBootstrapCliCredentials({
       enabled: true,
       authService: bootstrapAuthService,
-      gatewayUrl: `http://127.0.0.1:${listenPort}`,
+      gatewayUrl: effectivePublicUrl ?? `http://127.0.0.1:${listenPort}`,
       logger,
     }).catch((err: unknown) => {
       logger.warn("Bootstrap CLI credentials provisioning failed (non-fatal)", {
@@ -782,7 +789,6 @@ export async function startGateway(
   }
 
   // 9. Create server
-  const installedIdentity = await readInstalledPlatformIdentity(platformRoot);
   const installationId = process.env.KB_INSTALLATION_ID;
   if (installedIdentity && !installationId) {
     throw new ErrorEnvelopeError(createErrorEnvelope("KB_INSTALL_RECEIPT_UNAVAILABLE", {
@@ -1123,7 +1129,10 @@ export async function startGateway(
     options.projectRouting,
     options.hostRoutes,
     undefined,
-    { installationId: installationId ?? installedIdentity?.id },
+    {
+      installationId: installationId ?? installedIdentity?.id,
+      ...(installedIdentity?.gatewayUrl ? { gatewayUrl: installedIdentity.gatewayUrl } : {}),
+    },
     options.projectServices,
     options.projectServiceTransport,
     options.readinessControlAddress,

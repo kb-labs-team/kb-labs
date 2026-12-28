@@ -240,11 +240,20 @@ export interface UserAuthServerDeps {
 }
 
 /**
- * Public base URL of the gateway: GATEWAY_PUBLIC_URL when set, otherwise the
- * loopback URL of the resolved listen port.
+ * Public base URL of the gateway: GATEWAY_PUBLIC_URL when set, then an
+ * explicitly configured installation gatewayUrl, otherwise the loopback URL of
+ * the resolved listen port.
  */
-export function resolvePublicUrl(listenPort: number): string {
-  return process.env.GATEWAY_PUBLIC_URL ?? `http://localhost:${listenPort}`;
+export function resolvePublicUrl(listenPort: number, configuredUrl?: string): string {
+  const envUrl = process.env.GATEWAY_PUBLIC_URL?.trim();
+  if (envUrl) {
+    return envUrl;
+  }
+  const explicit = configuredUrl?.trim();
+  if (explicit) {
+    return explicit;
+  }
+  return `http://localhost:${listenPort}`;
 }
 
 export function resolveTrustProxy(raw: string | undefined): boolean | string | string[] {
@@ -305,7 +314,7 @@ export async function createServer(
   projectRouting?: ProjectRouting,
   hostRoutes?: HostRoutes,
   routeObserver?: (route: RouteOptions) => void,
-  installationIdentity?: { installationId?: string },
+  installationIdentity?: { installationId?: string; gatewayUrl?: string },
   projectServices?: readonly ProjectServiceDeclaration[],
   projectServiceTransport?: Pick<IServiceTransport, "resolveProjectService">,
   readinessControlAddress?: string,
@@ -316,6 +325,10 @@ export async function createServer(
   platformAdmin?: GatewayPlatformAdminOptions,
 ) {
   const effectiveInternalSecret = internalSecret ?? process.env.GATEWAY_INTERNAL_SECRET;
+  const effectivePublicUrl =
+    process.env.GATEWAY_PUBLIC_URL?.trim() ||
+    installationIdentity?.gatewayUrl?.trim() ||
+    undefined;
   const bootId = platformAdmin?.bootId ?? randomUUID();
   const activeConfigRevision =
     platformAdmin?.activeConfigRevision ??
@@ -510,7 +523,7 @@ export async function createServer(
     description:
       "Central API gateway — auth, LLM, telemetry, platform dispatch",
     version: "1.0.0",
-    servers: [{ url: resolvePublicUrl(config.port), description: "Local dev" }],
+    servers: [{ url: resolvePublicUrl(config.port, effectivePublicUrl), description: "Local dev" }],
     ui: !isProduction,
   });
 
@@ -626,7 +639,7 @@ export async function createServer(
             peerAddress: request.raw.socket.remoteAddress,
             localPort: request.raw.socket.localPort,
           }, {
-            publicUrl: process.env.GATEWAY_PUBLIC_URL,
+            publicUrl: effectivePublicUrl,
             authEnabled: access.authEnabled,
           });
           const rewritten = rewriteStaticProxyRequestHeaders(
@@ -679,7 +692,7 @@ export async function createServer(
       projectServices,
       projectServiceTransport ?? serviceTransport,
       config.projectRequestTimeoutMs ?? 30_000,
-      { publicUrl: process.env.GATEWAY_PUBLIC_URL, authEnabled: access.authEnabled },
+      { publicUrl: effectivePublicUrl, authEnabled: access.authEnabled },
       projectWsServer,
       {
         localMcpAuth: config.access?.localMcpAuth ?? "required",
@@ -963,7 +976,15 @@ export async function createServer(
           ...snapshot,
           bootId,
           activeConfigRevision,
-          ...(studioStatic ? { studio: { url: `${request.protocol}://${request.host}/` } } : {}),
+          ...(studioStatic
+            ? {
+                studio: {
+                  url: effectivePublicUrl
+                    ? `${effectivePublicUrl.replace(/\/+$/, "")}/`
+                    : `${request.protocol}://${request.host}/`,
+                },
+              }
+            : {}),
           ...(projectRouting ? { projectRuntimes: projectRouting.status() } : {}),
         };
       },
@@ -1399,7 +1420,7 @@ export async function createServer(
             : (typeof request.headers['accept-language'] === 'string' ? request.headers['accept-language'] : '');
         const locale: 'en' | 'ru' = rawLocale.trim().toLowerCase().startsWith('ru') ? 'ru' : 'en';
         const bundle = buildAdminNodeOnboardingBundle({
-          gatewayPublicUrl: resolvePublicUrl(config.port),
+          gatewayPublicUrl: resolvePublicUrl(config.port, effectivePublicUrl),
           namespaceId: auth.namespaceId,
           locale,
           ...(distributedExecution?.docsUrl ? { docsUrl: distributedExecution.docsUrl } : {}),
@@ -3761,7 +3782,7 @@ export async function createServer(
   // Delivery auth is handled by the webhook router itself (secret / hmac / custom).
   if ((webhookManifests?.length || durableWebhookBridge) && webhookHistoryStore) {
     const webhookBaseUrl =
-      resolvePublicUrl(config.port);
+      resolvePublicUrl(config.port, effectivePublicUrl);
     await app.register(async (webhookScope) => {
       await registerWebhookRoutes(webhookScope, {
         cache,
@@ -3797,7 +3818,7 @@ export async function createServer(
     {
       authEnabled: access.authEnabled,
       allowHelloProjectScope: !access.authEnabled,
-      publicUrl: process.env.GATEWAY_PUBLIC_URL,
+      publicUrl: effectivePublicUrl,
       internalSecret: effectiveInternalSecret,
       ...(userAuth ? {
         userAuth: {

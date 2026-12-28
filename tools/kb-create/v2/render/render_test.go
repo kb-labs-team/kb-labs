@@ -610,3 +610,83 @@ func TestBuildRendersExplicitPackageRegistryFallbackWithRegistrySource(t *testin
 		t.Fatalf("explicit package-registry fallback was not rendered with the Registry source: %#v", config.Marketplace.Sources)
 	}
 }
+
+// case: S-381.8
+func TestBuildSetsCookieSecureFalseOnlyForLoopbackHTTPGatewayURL(t *testing.T) {
+	tests := []struct {
+		name       string
+		gatewayURL string
+		patches    []contracts.ConfigPatch
+		wantSet    bool
+		wantValue  bool
+	}{
+		{
+			name:       "loopback ipv4 http",
+			gatewayURL: "http://127.0.0.1:4000",
+			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
+			wantSet:    true,
+			wantValue:  false,
+		},
+		{
+			name:       "loopback localhost http",
+			gatewayURL: "http://localhost:4000",
+			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
+			wantSet:    true,
+			wantValue:  false,
+		},
+		{
+			name:       "loopback ipv6 http",
+			gatewayURL: "http://[::1]:4000",
+			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
+			wantSet:    true,
+			wantValue:  false,
+		},
+		{
+			name:       "https deployment keeps strict default",
+			gatewayURL: "https://kb.example.com",
+			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
+			wantSet:    false,
+		},
+		{
+			name:       "non-loopback http keeps strict default",
+			gatewayURL: "http://kb.example.com",
+			patches:    []contracts.ConfigPatch{{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"}},
+			wantSet:    false,
+		},
+		{
+			name:       "explicit cookieSecure true patch wins on loopback http",
+			gatewayURL: "http://127.0.0.1:4000",
+			patches: []contracts.ConfigPatch{
+				{Path: "/gateway/access/mode", JSON: `"secured"`, Owner: "manifest:gateway.access.mode"},
+				{Path: "/gateway/auth/cookieSecure", JSON: `true`, Owner: "operator:gateway.auth.cookieSecure"},
+			},
+			wantSet:   true,
+			wantValue: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := testPlan(t.TempDir())
+			plan.Request.GatewayURL = tc.gatewayURL
+			plan.ConfigPatches = tc.patches
+			output, err := Build(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var parsed map[string]any
+			if err := json.Unmarshal(output.Config, &parsed); err != nil {
+				t.Fatal(err)
+			}
+			gateway, _ := parsed["gateway"].(map[string]any)
+			auth, _ := gateway["auth"].(map[string]any)
+			got, exists := auth["cookieSecure"]
+			if exists != tc.wantSet {
+				t.Fatalf("gateway.auth.cookieSecure exists=%v (val=%v), want exists=%v\nconfig=%s", exists, got, tc.wantSet, output.Config)
+			}
+			if tc.wantSet && got != tc.wantValue {
+				t.Fatalf("gateway.auth.cookieSecure=%v, want %v\nconfig=%s", got, tc.wantValue, output.Config)
+			}
+		})
+	}
+}

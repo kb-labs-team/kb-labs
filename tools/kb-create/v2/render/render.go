@@ -5,6 +5,8 @@ package render
 import (
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,6 +77,7 @@ func Build(plan contracts.ResolvedInstallPlan) (Output, error) {
 		delete(platformConfig, "mode")
 	}
 	applyHostSection(config)
+	applyGatewayCookieDefaults(config, plan.Request.GatewayURL)
 	// A manifest default is only a baseline; a binding the resolver actually
 	// chose for this plan must win over it on the same key.
 	reapplyResolved(config, "platform", "adapters", adapters)
@@ -151,6 +154,41 @@ func applyHostSection(config map[string]any) {
 	}
 	section["auth"] = auth
 	config["host"] = section
+}
+
+// applyGatewayCookieDefaults writes gateway.auth.cookieSecure = false only for
+// plain-HTTP loopback installations (when not explicitly overridden by a config
+// patch). HTTPS and non-loopback deployments keep Gateway's strict true default.
+func applyGatewayCookieDefaults(config map[string]any, gatewayURL string) {
+	if !isLoopbackHTTPURL(gatewayURL) {
+		return
+	}
+	gateway, _ := config["gateway"].(map[string]any)
+	if gateway == nil {
+		gateway = map[string]any{}
+		config["gateway"] = gateway
+	}
+	auth, _ := gateway["auth"].(map[string]any)
+	if auth == nil {
+		auth = map[string]any{}
+		gateway["auth"] = auth
+	}
+	if _, explicit := auth["cookieSecure"]; !explicit {
+		auth["cookieSecure"] = false
+	}
+}
+
+func isLoopbackHTTPURL(raw string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme != "http" || parsed.Host == "" {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func setConfigValue(root map[string]any, pointer, raw string) error {
