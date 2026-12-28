@@ -31,6 +31,7 @@ import {
 import { createServer, resolvePublicUrl } from '../server.js';
 import { setSessionCookies } from '../auth/user-cookies.js';
 import { createUserAuthMiddleware } from '../auth/user-auth-middleware.js';
+import { resolveAuthBaseOrigin } from '../auth/tokens.js';
 import { resolveAuthRuntimeConfig, resolveBootstrapGatewayUrl } from '../bootstrap.js';
 import { registerUserAuthRoutes } from '../auth/user-routes.js';
 import { PlatformAuditStore } from '@kb-labs/core-platform';
@@ -87,42 +88,68 @@ describe('S-381.8 cookieSecure default and gatewayUrl alignment', () => {
     expect(resolvePublicUrl(4000, 'http://127.0.0.1:4000')).toBe('https://kb.example.com');
   });
 
-  it('resolveBootstrapGatewayUrl falls back to 127.0.0.1 on fresh installs before receipt.json exists', () => {
+  it('resolveBootstrapGatewayUrl infers 127.0.0.1 only for plain-HTTP loopback installs, never for secured HTTPS/proxied deployments', () => {
+    // Explicit installed receipt URL always wins.
     expect(
       resolveBootstrapGatewayUrl({
         installedGatewayUrl: 'http://localhost:4555',
-        bindHost: '127.0.0.1',
+        bindHost: '0.0.0.0',
         listenPort: 4000,
-        provisionCliCredentials: true,
+        authEnabled: true,
+        cookieSecure: true,
       }),
     ).toBe('http://localhost:4555');
 
+    // Plain-HTTP local loopback installs (no auth or cookieSecure: false) infer 127.0.0.1.
     expect(
       resolveBootstrapGatewayUrl({
         installedGatewayUrl: undefined,
         bindHost: '127.0.0.1',
         listenPort: 4000,
-        provisionCliCredentials: false,
+        authEnabled: false,
+        cookieSecure: true,
       }),
     ).toBe('http://127.0.0.1:4000');
 
     expect(
       resolveBootstrapGatewayUrl({
         installedGatewayUrl: undefined,
-        bindHost: '0.0.0.0',
+        bindHost: '127.0.0.1',
         listenPort: 4000,
-        provisionCliCredentials: true,
+        authEnabled: true,
+        cookieSecure: false,
       }),
     ).toBe('http://127.0.0.1:4000');
 
+    // Secured 0.0.0.0 deployment without receipt/GATEWAY_PUBLIC_URL keeps request-host + https://.
     expect(
       resolveBootstrapGatewayUrl({
         installedGatewayUrl: undefined,
         bindHost: '0.0.0.0',
         listenPort: 4000,
-        provisionCliCredentials: false,
+        authEnabled: true,
+        cookieSecure: true,
       }),
     ).toBeUndefined();
+
+    // TLS-proxied loopback gateway (authEnabled + cookieSecure: true) keeps request-host + https://.
+    const proxiedFallback = resolveBootstrapGatewayUrl({
+      installedGatewayUrl: undefined,
+      bindHost: '127.0.0.1',
+      listenPort: 4000,
+      authEnabled: true,
+      cookieSecure: true,
+    });
+    expect(proxiedFallback).toBeUndefined();
+
+    // When publicUrl is undefined on a secured deployment, auth links keep request Host + https://.
+    expect(
+      resolveAuthBaseOrigin(
+        { headers: { host: 'app.example.com' } } as Parameters<typeof resolveAuthBaseOrigin>[0],
+        true,
+        proxiedFallback,
+      ),
+    ).toBe('https://app.example.com');
   });
 
   it('uses configured publicUrl for auth links and Origin verification behind a host-rewriting proxy', async () => {

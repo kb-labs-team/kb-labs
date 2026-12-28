@@ -756,18 +756,20 @@ export async function startGateway(
   const jwtConfig = { secret: jwtSecret ?? DEV_JWT_SECRET };
 
   // 7. Read installed platform identity once and align public/bootstrap URLs.
-  // On fresh local installs before receipt.json is written, installedIdentity is
-  // undefined; fall back to http://127.0.0.1:<port> so Gateway and CLI
-  // bootstrap credentials never mix localhost and 127.0.0.1.
+  // Keep the CLI credential loopback fallback separate from the public origin
+  // passed to createServer: secured HTTPS / TLS-proxied deployments without an
+  // explicit GATEWAY_PUBLIC_URL or installed receipt must keep request-host +
+  // https:// rather than promoting http://127.0.0.1:<port>.
   const installedIdentity = await readInstalledPlatformIdentity(platformRoot);
+  const resolvedCookieSecure =
+    userAuth?.cookieSecure ?? resolveAuthRuntimeConfig(config.auth, process.env).cookieSecure;
   const resolvedBootstrapGatewayUrl = resolveBootstrapGatewayUrl({
     installedGatewayUrl: installedIdentity?.gatewayUrl,
     bindHost: access.bindHost,
     listenPort,
-    provisionCliCredentials: config.auth?.bootstrap?.provisionCliCredentials === true,
+    authEnabled: access.authEnabled,
+    cookieSecure: resolvedCookieSecure,
   });
-  const effectivePublicUrl =
-    process.env.GATEWAY_PUBLIC_URL?.trim() || resolvedBootstrapGatewayUrl;
 
   // Auto-provision the CLI's first credential for non-local installs (#271).
   if (config.auth?.bootstrap?.provisionCliCredentials === true) {
@@ -775,7 +777,10 @@ export async function startGateway(
     await ensureBootstrapCliCredentials({
       enabled: true,
       authService: bootstrapAuthService,
-      gatewayUrl: effectivePublicUrl ?? `http://127.0.0.1:${listenPort}`,
+      gatewayUrl:
+        process.env.GATEWAY_PUBLIC_URL?.trim() ||
+        installedIdentity?.gatewayUrl?.trim() ||
+        `http://127.0.0.1:${listenPort}`,
       logger,
     }).catch((err: unknown) => {
       logger.warn("Bootstrap CLI credentials provisioning failed (non-fatal)", {
@@ -1216,13 +1221,14 @@ export function resolveBootstrapGatewayUrl(input: {
   installedGatewayUrl?: string;
   bindHost: string;
   listenPort: number;
-  provisionCliCredentials?: boolean;
+  authEnabled: boolean;
+  cookieSecure: boolean;
 }): string | undefined {
   const installedUrl = input.installedGatewayUrl?.trim();
   if (installedUrl) {
     return installedUrl;
   }
-  if (isLoopbackHost(input.bindHost) || input.provisionCliCredentials === true) {
+  if (isLoopbackHost(input.bindHost) && (!input.authEnabled || !input.cookieSecure)) {
     return `http://127.0.0.1:${input.listenPort}`;
   }
   return undefined;
