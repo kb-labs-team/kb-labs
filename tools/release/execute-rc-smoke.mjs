@@ -34,9 +34,17 @@ try {
       !/^[a-f0-9]{64}$/.test(capture.manifestSha256 ?? '') ||
       digestFile(lock)!==capture.lockSha256 || digestFile(join(offline,'manifest.json'))!==capture.manifestSha256)
     throw new Error('Captured dependencies do not match the trusted preparation step');
+  const releaseIndexPublicKey = process.env.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY;
+  if (releaseIndexPublicKey && !contract.indexSignatureSha256) {
+    throw new Error('Isolated RC smoke requires release-index.json.sig when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured');
+  }
   renameSync(offline,join(inputs,'offline'));
   copyFileSync(lock,join(inputs,'pnpm-lock.yaml'));
-  writeFileSync(join(inputs,'contract.json'),JSON.stringify({...contract,...capture}),{flag:'wx',mode:0o600});
+  writeFileSync(join(inputs,'contract.json'),JSON.stringify({
+    ...contract,
+    ...capture,
+    ...(releaseIndexPublicKey ? {releaseIndexPublicKey} : {}),
+  }),{flag:'wx',mode:0o600});
   execFileSync('docker',dockerSmokeArgs({image,inputs}),{stdio:'inherit'});
   writeFileSync(receiptPath,JSON.stringify({schema:2,checks:['source-bundle-binding','isolated-install-update'],...intent,...contract,...capture,image,indexDigest,images,
     result:'passed'}),{flag:'wx',mode:0o600});
