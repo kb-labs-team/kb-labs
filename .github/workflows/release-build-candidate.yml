@@ -190,6 +190,42 @@ jobs:
         with:
           ref: ${{ inputs.commit_sha }}
           fetch-depth: 0
+      # Keep this guard inline before exposing RELEASE_INDEX_SIGNING_KEY to any
+      # checkout script. Candidate builds may target arbitrary commits, so
+      # signing tooling is always checked out from the trusted master workflow
+      # commit (github.sha), never from inputs.commit_sha.
+      - name: Require protected master workflow before exposing signing key
+        if: inputs.flow == 'platform' && inputs.channel == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == kb-labs-team/kb-labs && "$GITHUB_REF" == refs/heads/master ]] || exit 1
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]] || exit 1
+          gh api "repos/$GITHUB_REPOSITORY/branches/master" |
+            jq -e --arg head "$GITHUB_SHA" '.protected == true and .commit.sha == $head' >/dev/null
+      - name: Checkout trusted signing tooling from workflow revision
+        if: inputs.flow == 'platform'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: .trusted-signing
+          sparse-checkout: |
+            tools/release
+            tools/kb-create/scripts
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify Ed25519 signing key pair before building binaries
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Validates hosted RELEASE_INDEX_SIGNING_KEY against KB_CREATE_RELEASE_INDEX_PUBLIC_KEY using trusted master tooling before building binaries.
+          CHANNEL: ${{ inputs.channel }}
+          RELEASE_INDEX_SIGNING_KEY: ${{ secrets.RELEASE_INDEX_SIGNING_KEY }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          node .trusted-signing/tools/release/sign-and-seal-candidate-index.mjs verify-keypair --channel "$CHANNEL"
       - name: Build selected release flow
         env:
           MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
@@ -206,6 +242,21 @@ jobs:
           gate-policy: ${{ needs.resolve-gate-policy.outputs.policy }}
           gate-result: ${{ needs.journey-gate.result == 'success' && 'passed' || 'skipped' }}
           gate-run-id: ${{ needs.journey-gate.result == 'success' && github.run_id || '' }}
+
+      - name: Sign release index and re-seal candidate bundle
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Signs release-index.json with the hosted RELEASE_INDEX_SIGNING_KEY using trusted master tooling and re-seals bundle digests before upload and isolated RC smoke.
+          CHANNEL: ${{ inputs.channel }}
+          RELEASE_INDEX_SIGNING_KEY: ${{ secrets.RELEASE_INDEX_SIGNING_KEY }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          trap 'rm -rf .trusted-signing' EXIT
+          node .trusted-signing/tools/release/sign-and-seal-candidate-index.mjs sign-and-seal \
+            --bundle-dir "$GITHUB_WORKSPACE/.kb/release/bundle" \
+            --channel "$CHANNEL"
 
       - name: Upload same-run Marketplace candidate artifact
         id: upload-marketplace-candidate
@@ -378,6 +429,7 @@ jobs:
         env:
           RELEASE_PREFLIGHT_COVERAGE: hosted-only
           RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Runs verified candidate artifacts in a network-disabled container.
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
           RC_CANDIDATE_ID: ${{ inputs.candidate_id }}
           RC_COMMIT: ${{ inputs.commit_sha }}
           RC_RUN_ID: ${{ github.run_id }}

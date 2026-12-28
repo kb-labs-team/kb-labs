@@ -209,27 +209,56 @@ jobs:
           verifyMarketplaceBundleBinding('.kb/release/bundle', '.kb/release/marketplace-artifacts');
           NODE
 
-      - name: Sign release index
+      - name: Verify or sign release index
         if: inputs.flow == 'platform'
         env:
+          CHANNEL: ${{ inputs.channel }}
           RELEASE_INDEX_SIGNING_KEY: ${{ secrets.RELEASE_INDEX_SIGNING_KEY }}
-          EXPECTED_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
         run: |
           set -euo pipefail
+          mkdir -p .kb/release
+          rm -f .kb/release/release-index.json.sig
+          bundle_sig=".kb/release/bundle/release-index.json.sig"
+          if [[ "$CHANNEL" == "stable" ]]; then
+            if [[ -z "$KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" ]]; then
+              echo "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required for stable delivery." >&2
+              exit 1
+            fi
+            if [[ ! -s "$bundle_sig" ]]; then
+              echo "Stable candidate bundle is missing release-index.json.sig." >&2
+              exit 1
+            fi
+            node tools/release/sign-and-seal-candidate-index.mjs verify-sig \
+              --index .kb/release/bundle/release-index.json \
+              --sig "$bundle_sig"
+            cp "$bundle_sig" .kb/release/release-index.json.sig
+            test -s .kb/release/release-index.json.sig
+            exit 0
+          fi
+          if [[ -s "$bundle_sig" ]]; then
+            if [[ -n "$KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" ]]; then
+              node tools/release/sign-and-seal-candidate-index.mjs verify-sig \
+                --index .kb/release/bundle/release-index.json \
+                --sig "$bundle_sig"
+            fi
+            cp "$bundle_sig" .kb/release/release-index.json.sig
+            test -s .kb/release/release-index.json.sig
+            exit 0
+          fi
           if [[ -z "$RELEASE_INDEX_SIGNING_KEY" ]]; then
-            if [[ -n "$EXPECTED_RELEASE_INDEX_PUBLIC_KEY" ]]; then
+            if [[ -n "$KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" ]]; then
               echo "RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured." >&2
               exit 1
             fi
-            echo "RELEASE_INDEX_SIGNING_KEY is unset; publishing the release index without an Ed25519 signature. Configure the secret to enable signed index delivery."
+            echo "RELEASE_INDEX_SIGNING_KEY is unset for canary delivery; publishing the release index without an Ed25519 signature."
             exit 0
           fi
           public_key="$(node tools/kb-create/scripts/sign-release-index.mjs .kb/release/bundle/release-index.json .kb/release/release-index.json.sig)"
-          if [[ -n "$EXPECTED_RELEASE_INDEX_PUBLIC_KEY" && "$public_key" != "$EXPECTED_RELEASE_INDEX_PUBLIC_KEY" ]]; then
+          if [[ -n "$KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" && "$public_key" != "$KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" ]]; then
             echo 'RELEASE_INDEX_SIGNING_KEY does not match KB_CREATE_RELEASE_INDEX_PUBLIC_KEY.' >&2
             exit 1
           fi
-          echo "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
           test -s .kb/release/release-index.json.sig
 
       - name: Deliver exact candidate tarballs
@@ -340,12 +369,17 @@ jobs:
           if (!fs.existsSync(indexSource)) throw new Error('candidate bundle is missing release-index.json');
           const indexDest = path.join(outputDir, 'release-index.json');
           fs.copyFileSync(indexSource, indexDest);
-          const signatureSource = '.kb/release/release-index.json.sig';
-          if (process.env.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY) {
-            fs.copyFileSync(signatureSource, `${indexDest}.sig`);
-          }
           const indexDigest = crypto.createHash('sha256').update(fs.readFileSync(indexDest)).digest('hex');
           fs.appendFileSync(path.join(outputDir, 'checksums.txt'), `${indexDigest}  release-index.json\n`);
+          const signatureSource = '.kb/release/release-index.json.sig';
+          if (fs.existsSync(signatureSource)) {
+            const sigDest = `${indexDest}.sig`;
+            fs.copyFileSync(signatureSource, sigDest);
+            const sigDigest = crypto.createHash('sha256').update(fs.readFileSync(sigDest)).digest('hex');
+            fs.appendFileSync(path.join(outputDir, 'checksums.txt'), `${sigDigest}  release-index.json.sig\n`);
+          } else if (process.env.CHANNEL === 'stable') {
+            throw new Error('stable delivery requires release-index.json.sig');
+          }
           NODE
           mapfile -t assets < <(find .kb/release/upload-assets -maxdepth 1 -type f -print | sort)
           test "${#assets[@]}" -gt 0
@@ -401,8 +435,36 @@ jobs:
           KB_REGISTRY_URL: ${{ inputs.channel == 'canary' && steps.delivery-target.outputs.registry || '' }}
         run: |
           set -euo pipefail
+          # Prove the shipped binary's embedded -ldflags public key verifies
+          # release-index.json.sig without relying on runner environment vars.
+          unset KB_CREATE_RELEASE_INDEX_PUBLIC_KEY
           binary="${{ github.workspace }}/.kb/release/upload-assets/kb-create-linux-amd64"
           test -x "$binary"
+          # Negative check: with KB_CREATE_RELEASE_INDEX_PUBLIC_KEY unset, a binary
+          # built without pinnedReleaseIndexKey would silently accept an explicit
+          # --index even with a forged .sig (see LoadReleaseIndex). Rejecting the
+          # forged .sig proves the shipped binary enforces its embedded trust root.
+          if [[ "$KB_CREATE_CHANNEL" == "stable" || -s "${KB_CREATE_RELEASE_INDEX}.sig" ]]; then
+            tamper_dir="$(mktemp -d)"
+            trap 'rm -rf "$tamper_dir"' EXIT
+            cp "$KB_CREATE_RELEASE_INDEX" "$tamper_dir/release-index.json"
+            node -e 'process.stdout.write(Buffer.alloc(64, 0).toString("base64") + "\n")' > "$tamper_dir/release-index.json.sig"
+            set +e
+            neg_out="$(env -u KB_CREATE_RELEASE_INDEX_PUBLIC_KEY "$binary" plan --json \
+              --index "$tamper_dir/release-index.json" \
+              --platform-channel "$KB_CREATE_CHANNEL" \
+              --platform-root "$tamper_dir/platform" \
+              --gateway-url "http://127.0.0.1:4999" 2>&1)"
+            neg_status=$?
+            set -e
+            if [ "$neg_status" -eq 0 ] || [[ "$neg_out" != *"invalid release-index.json Ed25519 signature"* ]]; then
+              echo "Shipped binary failed to reject tampered release-index.json.sig with KB_CREATE_RELEASE_INDEX_PUBLIC_KEY unset (status=$neg_status):" >&2
+              echo "$neg_out" >&2
+              exit 1
+            fi
+            rm -rf "$tamper_dir"
+            trap - EXIT
+          fi
           set +e
           # Retries here are for genuine transient issues only (npm registry/CDN
           # propagation lag right after publish) — the minimum-release-age
