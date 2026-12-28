@@ -147,6 +147,34 @@ test('planMarketplaceRelease emits dry-run plan with zeroPublish and candidate s
   assert.equal(stablePlan.channel, 'stable');
   assert.equal(stablePlan.targetPublishChannel, 'candidate');
 
+  assert.throws(
+    () => planMarketplaceRelease({
+      packages: ['@kb-labs/commit', '@kb-labs/adapters-fs'],
+      channel: 'stable',
+      operation: 'build-publish',
+      sourceSha: FULL_SHA,
+      allowlist,
+    }),
+    /Explicit version is required/,
+  );
+
+  const stableBatchPlan = planMarketplaceRelease({
+    packages: ['@kb-labs/commit', '@kb-labs/adapters-fs'],
+    channel: 'stable',
+    operation: 'build-publish',
+    sourceSha: FULL_SHA,
+    versions: {
+      '@kb-labs/commit': '2.123.0',
+      '@kb-labs/adapters-fs': '2.123.0',
+    },
+    allowlist,
+  });
+  assert.equal(stableBatchPlan.packages.length, 2);
+  assert.deepEqual(
+    stableBatchPlan.packages.map((p) => [p.name, p.version]),
+    [['@kb-labs/adapters-fs', '2.123.0'], ['@kb-labs/commit', '2.123.0']],
+  );
+
   assert.throws(() => planMarketplaceRelease({
     packages: ['@kb-labs/commit'],
     channel: 'stable',

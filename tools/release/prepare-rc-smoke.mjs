@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { verifyCandidateBundle } from '../../plugins/release/dist/shared/candidate-bundle.js';
 import { verifyMarketplaceBundleBinding } from '../../tools/kb-create/scripts/deliver-marketplace-candidate.mjs';
@@ -34,6 +34,17 @@ export function prepareRcSmoke({bundle, marketplace, output, intent}) {
     copyChecked(join(marketplace,row.tarball),join(output,'packages',row.sha256+'.tgz'),row.sha256);
   }
   const index=readFileSync(join(bundle,'release-index.json'));
+  const signaturePath=join(bundle,'release-index.json.sig');
+  let indexSignatureSha256;
+  if (existsSync(signaturePath)) {
+    const signature=readFileSync(signaturePath);
+    if (signature.length===0) throw new Error('Release index signature is empty');
+    writeFileSync(join(output,'release-index.json.sig'),signature,{flag:'wx'});
+    writeFileSync(join(output,'candidate','release-index.json.sig'),signature,{flag:'wx'});
+    indexSignatureSha256=hash(signature);
+  } else if (process.env.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY) {
+    throw new Error('Candidate bundle is missing release-index.json.sig required by KB_CREATE_RELEASE_INDEX_PUBLIC_KEY');
+  }
   const binaries=JSON.parse(readFileSync(join(bundle,'binary-manifest.json'),'utf8')).binaries;
   const launchers=binaries.filter(row=>row.id==='kb-create' && row.os==='linux' && row.arch==='amd64');
   if (launchers.length!==1) throw new Error('Linux amd64 launcher missing');
@@ -56,6 +67,10 @@ export function prepareRcSmoke({bundle, marketplace, output, intent}) {
   chmodSync(join(output,'kb-create'),0o700);
   writeFileSync(join(output,'release-index.json'),index,{flag:'wx'});
   writeFileSync(join(output,'candidate','release-index.json'),index,{flag:'wx'});
-  return {binarySha256:launcher.sha256,indexSha256:hash(index),
-    packageTag:'candidate-platform-'+version+'-rc.'+intent.candidateId.split('.').at(-1)+'-stable-'+intent.commit.slice(0,12)};
+  return {
+    binarySha256:launcher.sha256,
+    indexSha256:hash(index),
+    ...(indexSignatureSha256 ? {indexSignatureSha256} : {}),
+    packageTag:'candidate-platform-'+version+'-rc.'+intent.candidateId.split('.').at(-1)+'-stable-'+intent.commit.slice(0,12),
+  };
 }

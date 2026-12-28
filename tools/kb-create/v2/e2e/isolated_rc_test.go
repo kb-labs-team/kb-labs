@@ -77,6 +77,49 @@ func TestIsolatedRCRequiresExactInputs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+
+	t.Run("stages release-index.json.sig when present", func(t *testing.T) {
+		sigPath := index + ".sig"
+		sigBytes := []byte("c2lnbmF0dXJl")
+		if err := os.WriteFile(sigPath, sigBytes, 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Remove(sigPath) })
+		stageDir := t.TempDir()
+		stagedIndex, _, err := stageIsolatedRC(stageDir)
+		if err != nil {
+			t.Fatalf("expected signature staging to succeed: %v", err)
+		}
+		gotSig, err := os.ReadFile(stagedIndex + ".sig")
+		if err != nil || string(gotSig) != string(sigBytes) {
+			t.Fatalf("staged signature mismatch: got %q, err %v", gotSig, err)
+		}
+		t.Setenv("KB_CREATE_EXPECTED_INDEX_SIGNATURE_SHA256", fmt.Sprintf("%x", sha256.Sum256(sigBytes)))
+		if _, _, err := stageIsolatedRC(t.TempDir()); err != nil {
+			t.Fatalf("expected matching signature digest to succeed: %v", err)
+		}
+		t.Setenv("KB_CREATE_EXPECTED_INDEX_SIGNATURE_SHA256", strings.Repeat("0", 64))
+		if _, _, err := stageIsolatedRC(t.TempDir()); err == nil {
+			t.Fatal("accepted mismatched signature digest")
+		}
+	})
+
+	t.Run("fails closed when signature required but missing", func(t *testing.T) {
+		t.Setenv("KB_CREATE_RELEASE_INDEX_PUBLIC_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+		if _, _, err := stageIsolatedRC(t.TempDir()); err == nil {
+			t.Fatal("accepted missing signature when public key is configured")
+		}
+		t.Setenv("KB_CREATE_RELEASE_INDEX_PUBLIC_KEY", "")
+		t.Setenv("KB_CREATE_RELEASE_INDEX_SIGNATURE", filepath.Join(dir, "missing.sig"))
+		if _, _, err := stageIsolatedRC(t.TempDir()); err == nil {
+			t.Fatal("accepted missing explicit signature path")
+		}
+		t.Setenv("KB_CREATE_RELEASE_INDEX_SIGNATURE", "")
+		t.Setenv("KB_CREATE_EXPECTED_INDEX_SIGNATURE_SHA256", strings.Repeat("a", 64))
+		if _, _, err := stageIsolatedRC(t.TempDir()); err == nil {
+			t.Fatal("accepted missing signature when expected digest is set")
+		}
+	})
 }
 
 // The caller must authenticate the expected digests independently of the
@@ -116,6 +159,33 @@ func stageIsolatedRC(dir string) (string, string, error) {
 			return "", "", err
 		}
 	}
+
+	explicitSig := os.Getenv("KB_CREATE_RELEASE_INDEX_SIGNATURE")
+	expectedSigDigest := os.Getenv("KB_CREATE_EXPECTED_INDEX_SIGNATURE_SHA256")
+	publicKey := os.Getenv("KB_CREATE_RELEASE_INDEX_PUBLIC_KEY")
+	sigRequired := explicitSig != "" || expectedSigDigest != "" || publicKey != ""
+	sigSrc := explicitSig
+	if sigSrc == "" {
+		sigSrc = os.Getenv("KB_CREATE_RELEASE_INDEX") + ".sig"
+	}
+	if info, err := os.Lstat(sigSrc); err == nil {
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return "", "", fmt.Errorf("release index signature must name a non-empty regular file")
+		}
+		sigData, err := os.ReadFile(sigSrc)
+		if err != nil {
+			return "", "", err
+		}
+		if expectedSigDigest != "" && fmt.Sprintf("%x", sha256.Sum256(sigData)) != expectedSigDigest {
+			return "", "", fmt.Errorf("KB_CREATE_EXPECTED_INDEX_SIGNATURE_SHA256 does not match release-index.json.sig")
+		}
+		if err := os.WriteFile(index+".sig", sigData, 0400); err != nil {
+			return "", "", err
+		}
+	} else if sigRequired {
+		return "", "", fmt.Errorf("release-index.json.sig is required when signature or public key is configured: %w", err)
+	}
+
 	return index, binary, nil
 }
 
