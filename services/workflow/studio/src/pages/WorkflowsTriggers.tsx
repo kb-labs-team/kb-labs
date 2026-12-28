@@ -2102,9 +2102,10 @@ export default function WorkflowsTriggers() {
                   {groupedCatalogEvents.primary.map((entry) => {
                     const selected = entry.event === eventInput;
                     return (
-                      <button
+                      <UIButton
                         key={`${entry.source}:${entry.event}`}
-                        type="button"
+                        variant="text"
+                        htmlType="button"
                         role="option"
                         aria-selected={selected}
                         className={`${styles.eventOption} ${selected ? styles.eventOptionSelected : ''}`}
@@ -2119,7 +2120,7 @@ export default function WorkflowsTriggers() {
                           )}
                         </span>
                         {entry.description && <span className={styles.eventOptionDesc}>{entry.description}</span>}
-                      </button>
+                      </UIButton>
                     );
                   })}
                 </>
@@ -2132,9 +2133,10 @@ export default function WorkflowsTriggers() {
                   {groupedCatalogEvents.detailed.map((entry) => {
                     const selected = entry.event === eventInput;
                     return (
-                      <button
+                      <UIButton
                         key={`${entry.source}:${entry.event}`}
-                        type="button"
+                        variant="text"
+                        htmlType="button"
                         role="option"
                         aria-selected={selected}
                         className={`${styles.eventOption} ${selected ? styles.eventOptionSelected : ''}`}
@@ -2149,7 +2151,7 @@ export default function WorkflowsTriggers() {
                           )}
                         </span>
                         {entry.description && <span className={styles.eventOptionDesc}>{entry.description}</span>}
-                      </button>
+                      </UIButton>
                     );
                   })}
                 </>
