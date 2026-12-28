@@ -371,14 +371,17 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       for (const record of allPreservedRecords) {
         if (record.entry.source === 'local') {
           const rawLink = record.entry.link;
-          const exists = await resolvePreservedLocalLinkExists(scopeRoot, rawLink);
-          if (!exists) {
+          const resolvedLocal = await materializePreservedLocalLink(scopeRoot, rawLink);
+          if (!resolvedLocal.exists) {
             this.logger.warn(`Skipping preserved local Marketplace ${record.kind} "${record.id}": linked directory does not exist`, {
               id: record.id,
               kind: record.kind,
               link: rawLink,
             });
             continue;
+          }
+          if (resolvedLocal.link !== rawLink) {
+            record.entry = { ...record.entry, link: resolvedLocal.link as typeof rawLink };
           }
         }
         preservedRecords.push(record);
@@ -3624,28 +3627,74 @@ function isOfflineArchiveCacheMiss(error: unknown): boolean {
   return /missing from the (?:offline|local) cache|offline cache miss|no such file or directory/i.test(message);
 }
 
-async function resolvePreservedLocalLinkExists(scopeRoot: string, rawLink: string): Promise<boolean> {
+function isPathWithinRoot(rootDir: string, candidatePath: string): boolean {
+  const rel = path.relative(rootDir, candidatePath);
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+async function copyLocalLinkTreeSafe(srcDir: string, dstDir: string, rootReal: string): Promise<void> {
+  await fs.mkdir(dstDir, { recursive: true });
+  const entries = await fs.readdir(srcDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    if (entry.isSymbolicLink()) {
+      const target = await fs.readlink(srcPath);
+      const resolvedTarget = path.isAbsolute(target)
+        ? path.resolve(target)
+        : path.resolve(srcDir, target);
+      if (!isPathWithinRoot(rootReal, resolvedTarget)) {
+        throw bootstrapInputError(`Preserved local Marketplace link contains a symlink escaping its package root: ${entry.name}`);
+      }
+      await fs.symlink(target, dstPath);
+    } else if (entry.isDirectory()) {
+      await copyLocalLinkTreeSafe(srcPath, dstPath, rootReal);
+    } else if (entry.isFile()) {
+      await fs.copyFile(srcPath, dstPath);
+    }
+  }
+}
+
+async function materializePreservedLocalLink(scopeRoot: string, rawLink: string): Promise<{ exists: boolean; link: string }> {
   if (path.isAbsolute(rawLink)) {
-    return fs.stat(rawLink).then(stat => stat.isDirectory(), () => false);
+    const exists = await fs.stat(rawLink).then(stat => stat.isDirectory(), () => false);
+    return { exists, link: rawLink };
   }
   const directCandidate = path.resolve(scopeRoot, rawLink);
   if (await fs.stat(directCandidate).then(stat => stat.isDirectory(), () => false)) {
-    return true;
+    return { exists: true, link: rawLink };
   }
   // When bootstrapping a staged version root (<installRoot>/versions/<name>),
-  // resolve relative local links against the active root (<installRoot>/current) as well.
-  const resolvedScope = path.resolve(scopeRoot);
+  // resolve relative local links against the active root (<installRoot>/current).
+  // Copy targets inside the outgoing version root into the stage root so the
+  // entry survives activation and removal of the outgoing version; rebase
+  // targets outside the outgoing version root to their resolved absolute path.
+  const resolvedScope = await fs.realpath(scopeRoot).catch(() => path.resolve(scopeRoot));
   if (path.basename(path.dirname(resolvedScope)) === 'versions') {
     const installRoot = path.dirname(path.dirname(resolvedScope));
+    let activeRoot: string;
     try {
-      const activeRoot = await fs.realpath(path.join(installRoot, 'current'));
-      const activeCandidate = path.resolve(activeRoot, rawLink);
-      return await fs.stat(activeCandidate).then(stat => stat.isDirectory(), () => false);
+      activeRoot = await fs.realpath(path.join(installRoot, 'current'));
     } catch {
-      return false;
+      return { exists: false, link: rawLink };
     }
+    const activeCandidate = path.resolve(activeRoot, rawLink);
+    const activeStat = await fs.stat(activeCandidate).then(stat => stat, () => null);
+    if (!activeStat?.isDirectory()) {
+      return { exists: false, link: rawLink };
+    }
+    const activeCandidateReal = await fs.realpath(activeCandidate);
+    if (isPathWithinRoot(activeRoot, activeCandidateReal)) {
+      const stageCandidate = path.resolve(resolvedScope, rawLink);
+      if (!isPathWithinRoot(resolvedScope, stageCandidate)) {
+        return { exists: false, link: rawLink };
+      }
+      await copyLocalLinkTreeSafe(activeCandidateReal, stageCandidate, activeCandidateReal);
+      return { exists: true, link: rawLink };
+    }
+    return { exists: true, link: activeCandidateReal };
   }
-  return false;
+  return { exists: false, link: rawLink };
 }
 
 function isLoopbackBootstrapSourceUrl(value: string): boolean {

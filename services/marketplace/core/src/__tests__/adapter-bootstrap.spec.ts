@@ -536,14 +536,16 @@ describe('MarketplaceService.bootstrapAdapters', () => {
   });
 
   // case: S-343.3
-  it('preserves a relative local link that exists only under the active root in a versioned layout', async () => {
+  it('materializes a relative local link from the active root into the stage root so it survives removal of the outgoing version', async () => {
     const relativeLink = './packages/active-only-local';
     if (!isUserOwnedLinkPath(relativeLink)) { throw new Error('test local link should be valid'); }
     temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-versioned-local-'));
     const activeRoot = path.join(temporaryRoot, 'versions', '2.123.0');
     const stageRoot = path.join(temporaryRoot, 'versions', '2.124.0');
     mutationLockPath = path.join(temporaryRoot, 'state', 'marketplace.lock.guard');
-    await fs.mkdir(path.join(activeRoot, relativeLink), { recursive: true });
+    const activeLocalDir = path.join(activeRoot, relativeLink);
+    await fs.mkdir(activeLocalDir, { recursive: true });
+    await fs.writeFile(path.join(activeLocalDir, 'package.json'), JSON.stringify({ name: '@custom/active-only-local', version: '1.0.0' }));
     await fs.mkdir(stageRoot, { recursive: true });
     await fs.mkdir(path.dirname(mutationLockPath), { recursive: true });
     await fs.symlink(activeRoot, path.join(temporaryRoot, 'current'), 'dir');
@@ -572,6 +574,11 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       mutationLock: { path: mutationLockPath, token: mutationToken },
     });
 
+    // Simulate activation and pruning of the outgoing version root.
+    await fs.rm(path.join(temporaryRoot, 'current'));
+    await fs.symlink(stageRoot, path.join(temporaryRoot, 'current'), 'dir');
+    await fs.rm(activeRoot, { recursive: true, force: true });
+
     const lock = await readMarketplaceLock(stageRoot, new DiagnosticCollector(), 'platform');
     expect(lock?.adapters?.['active-only-local']).toMatchObject({
       source: 'local',
@@ -579,6 +586,8 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       package: '@custom/active-only-local',
       enabled: true,
     });
+    const resolvedPackageJson = JSON.parse(await fs.readFile(path.resolve(stageRoot, lock!.adapters!['active-only-local']!.link, 'package.json'), 'utf8'));
+    expect(resolvedPackageJson).toMatchObject({ name: '@custom/active-only-local', version: '1.0.0' });
   });
 
   it('serializes competing Marketplace writers across service instances', async () => {

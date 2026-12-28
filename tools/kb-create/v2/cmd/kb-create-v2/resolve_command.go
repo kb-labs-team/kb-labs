@@ -462,7 +462,15 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			}
 			return resolvedPlan{}, failure(contracts.CodeIncompatibleComponents, "request could not be read", "supply a readable V2 request JSON file", decodeErr)
 		}
-		baseRequest = &decoded
+		// Keep the raw (unnormalized) request for refresh selector and offline
+		// detection so omitted platform.channel/version stays empty instead of
+		// defaulting to "stable" before consulting the active receipt.
+		rawRequest, rawErr := transport.DecodeRequestRaw(requestData)
+		if rawErr == nil {
+			baseRequest = &rawRequest
+		} else {
+			baseRequest = &decoded
+		}
 		registryRoot = decoded.PlatformRoot
 	}
 	if strings.TrimSpace(config.PlatformRoot) != "" {

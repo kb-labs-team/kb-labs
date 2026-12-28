@@ -162,17 +162,6 @@ func localLinkExists(root, kind, id string, item Item, warn bool) bool {
 	if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
 		return true
 	}
-	// When root is a staged version directory inside <installRoot>/versions/<name>,
-	// check the active root targeted by <installRoot>/current as well.
-	if !filepath.IsAbs(localPath) && filepath.Base(filepath.Dir(root)) == "versions" {
-		installRoot := filepath.Dir(filepath.Dir(root))
-		if activeRoot, err := filepath.EvalSymlinks(filepath.Join(installRoot, "current")); err == nil {
-			activeCandidate := filepath.Join(activeRoot, filepath.FromSlash(localPath))
-			if info, statErr := os.Stat(activeCandidate); statErr == nil && info.IsDir() {
-				return true
-			}
-		}
-	}
 	if warn {
 		fmt.Fprintf(os.Stderr, "warning: skipping preserved local Marketplace %s %q because linked directory %q is missing or inaccessible\n", kind, id, candidate)
 	}

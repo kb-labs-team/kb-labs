@@ -567,7 +567,7 @@ func verifyStagedBootstrapState(stageRoot string, request BootstrapRequest) erro
 			if item.Source != "local" {
 				diffs = addUniqueSorted(diffs, "source")
 			}
-			if len(diffs) > 0 {
+			if len(diffs) > 0 && !(len(diffs) == 1 && diffs[0] == "link" && preservedLocalLinkRebasedToAbs(stageRoot, preserved.Entry.Link, item.Link)) {
 				return fmt.Errorf("staged lock changed preserved local row %q (fields: %s)", preserved.ID, strings.Join(diffs, ", "))
 			}
 		}
@@ -581,6 +581,38 @@ func verifyStagedBootstrapState(stageRoot string, request BootstrapRequest) erro
 		}
 	}
 	return nil
+}
+
+func preservedLocalLinkRebasedToAbs(stageRoot, origLink, rebasedLink string) bool {
+	if origLink == "" || filepath.IsAbs(origLink) || !filepath.IsAbs(rebasedLink) {
+		return false
+	}
+	resolvedStage, err := filepath.EvalSymlinks(stageRoot)
+	if err != nil {
+		return false
+	}
+	if filepath.Base(filepath.Dir(resolvedStage)) != "versions" {
+		return false
+	}
+	installRoot := filepath.Dir(filepath.Dir(resolvedStage))
+	activeRoot, err := filepath.EvalSymlinks(filepath.Join(installRoot, "current"))
+	if err != nil {
+		return false
+	}
+	activeCandidate := filepath.Join(activeRoot, filepath.FromSlash(origLink))
+	activeCandidateReal, err := filepath.EvalSymlinks(activeCandidate)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(activeCandidateReal)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	rel, err := filepath.Rel(activeRoot, activeCandidateReal)
+	if err != nil || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)) {
+		return false
+	}
+	return filepath.Clean(rebasedLink) == filepath.Clean(activeCandidateReal)
 }
 
 func diffPreservedMarketplaceItem(actual, expected Item, ignoreResolvedPath bool) []string {

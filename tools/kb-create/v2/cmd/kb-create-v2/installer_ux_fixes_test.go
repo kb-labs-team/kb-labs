@@ -559,6 +559,89 @@ func TestUpdateAutoRefreshesStaleOrInvalidSavedReleaseIndex(t *testing.T) {
 		}
 	})
 
+	t.Run("update with --input omitting platform preserves active canary channel on refresh", func(t *testing.T) {
+		home := t.TempDir()
+		xdg := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_DATA_HOME", xdg)
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("KB_CREATE_RELEASE_INDEX_PUBLIC_KEY", base64.StdEncoding.EncodeToString(pub))
+		sign := func(data []byte) []byte {
+			return []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, data)))
+		}
+		indexPath := savedReleaseIndex(home)
+		if err := os.MkdirAll(filepath.Dir(indexPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		stale := sealedCatalogBytes(t, "2.123.0-canary.1", contracts.ChannelCanary)
+		if err := os.WriteFile(indexPath, stale, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(indexPath+".sig", sign(stale), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		platformRoot := filepath.Join(home, "platform")
+		writeVersionedReceipt(t, platformRoot, contracts.InstallReceipt{
+			ID: "installed-canary",
+			Plan: contracts.ResolvedInstallPlan{
+				PlatformChannel: string(contracts.ChannelCanary),
+				Request: contracts.InstallRequest{
+					Platform: contracts.VersionSelector{Channel: contracts.ChannelCanary},
+				},
+			},
+		})
+
+		canary := sealedCatalogBytes(t, "2.124.0-canary.1", contracts.ChannelCanary)
+		canarySig := sign(canary)
+		canarySum := fmt.Sprintf("%x", sha256.Sum256(canary))
+		stableHits := 0
+		canaryHits := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/binaries-stable/channel.json":
+				stableHits++
+				http.NotFound(w, r)
+			case "/binaries-canary/channel.json":
+				canaryHits++
+				_, _ = w.Write([]byte(`{"tag":"v2.124.0-canary.1-binaries"}`))
+			case "/v2.124.0-canary.1-binaries/checksums.txt":
+				_, _ = fmt.Fprintf(w, "%s  release-index.json\n", canarySum)
+			case "/v2.124.0-canary.1-binaries/release-index.json.sig":
+				_, _ = w.Write(canarySig)
+			case "/v2.124.0-canary.1-binaries/release-index.json":
+				_, _ = w.Write(canary)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+		t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", server.URL)
+
+		reqPath := filepath.Join(t.TempDir(), "request.json")
+		reqJSON := fmt.Sprintf(`{"platformRoot":%q}`, platformRoot)
+		if err := os.WriteFile(reqPath, []byte(reqJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		resolved, failure := resolvePlan(planInput{
+			Operation:   "update",
+			RequestFile: reqPath,
+		})
+		if failure != nil {
+			t.Fatalf("expected canary refresh to succeed, got: %+v (%v)", failure, failure.Cause)
+		}
+		if stableHits != 0 || canaryHits != 1 {
+			t.Fatalf("channel hits: stable=%d canary=%d, want 0/1", stableHits, canaryHits)
+		}
+		if resolved.Plan.ServiceGraph.PlatformVersion != "2.124.0-canary.1" {
+			t.Fatalf("resolved version = %q, want 2.124.0-canary.1", resolved.Plan.ServiceGraph.PlatformVersion)
+		}
+	})
+
 	t.Run("bare update returns actionable hint when refresh fails", func(t *testing.T) {
 		home := t.TempDir()
 		xdg := t.TempDir()
