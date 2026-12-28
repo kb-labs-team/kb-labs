@@ -48,7 +48,7 @@ import {
 } from '@kb-labs/gateway-auth';
 import { COOKIE_CLI_CONSENT, consumeCliLoopbackPreStartIntent } from './cli-and-recovery-routes.js';
 import { validateReturnTo } from './oauth-return-to.js';
-import { gatewayRequestUrl } from './tokens.js';
+import { gatewayRequestUrl, resolveAuthBaseOrigin } from './tokens.js';
 import {
   DEFAULT_OWNER_STEP_UP_TTL_MS,
   authContextToPrincipal,
@@ -114,6 +114,7 @@ export interface OAuthRouteDeps {
   kv?: IKVStore;
   securityAudit?: SecurityAuditStore;
   cookieOpts: CookieOptions;
+  publicUrl?: string;
   rateLimiter?: RateLimiter;
   oauthCallbackPerIpPerMinute?: number;
 }
@@ -122,10 +123,14 @@ function getCookies(request: FastifyRequest): Record<string, string | undefined>
   return (request as FastifyRequest & { cookies?: Record<string, string | undefined> }).cookies ?? {};
 }
 
-function callbackUrl(request: FastifyRequest, id: string, secure: boolean): string {
-  const host = typeof request.headers.host === 'string' ? request.headers.host : 'localhost';
-  const proto = secure ? 'https' : 'http';
-  return `${proto}://${host}/api/auth/oauth/${id}/callback`;
+function callbackUrl(
+  request: FastifyRequest,
+  id: string,
+  secure: boolean,
+  publicUrl?: string,
+): string {
+  const baseOrigin = resolveAuthBaseOrigin(request, secure, publicUrl);
+  return `${baseOrigin}/api/auth/oauth/${id}/callback`;
 }
 
 function isLegacyRedirectProvider(
@@ -184,6 +189,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
     kv,
     securityAudit,
     cookieOpts,
+    publicUrl,
     rateLimiter,
   } = deps;
   const perIpPerMinute = deps.oauthCallbackPerIpPerMinute ?? 60;
@@ -298,7 +304,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
         const tenantId = tenantResolver.resolve(host) ?? bootstrapTenantId ?? '';
         const returnTo = validateReturnTo(request.query?.returnTo);
         const state = issueCsrfToken();
-        const redirectUri = callbackUrl(request, id, cookieOpts.cookieSecure);
+        const redirectUri = callbackUrl(request, id, cookieOpts.cookieSecure, publicUrl);
         const startResult = await provider.startAuthorization({ state, redirectUri });
 
         await oauthState.put(state, {
@@ -523,7 +529,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
 
       const pub = adapter.getPublicDescriptor({ tenantId });
       const defaultExpectedMethod = pub.expectedCallbackMethod ?? 'GET';
-      const redirectUri = callbackUrl(request, id, cookieOpts.cookieSecure);
+      const redirectUri = callbackUrl(request, id, cookieOpts.cookieSecure, publicUrl);
       const returnTo = validateReturnTo(request.query?.returnTo);
 
       const instance = authProviderInstances
@@ -664,7 +670,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
       return failCallback(reply);
     }
 
-    const redirectUri = callbackUrl(request, tx.providerId, cookieOpts.cookieSecure);
+    const redirectUri = callbackUrl(request, tx.providerId, cookieOpts.cookieSecure, publicUrl);
     const adapterSession = tx.adapterSession ? { ...tx.adapterSession } : undefined;
     const inviteToken =
       typeof adapterSession?.__inviteToken === 'string' ? adapterSession.__inviteToken : undefined;
@@ -1016,7 +1022,7 @@ export function registerOAuthRoutes(app: FastifyInstance, deps: OAuthRouteDeps):
         if (!isLegacyRedirectProvider(provider)) {
           return failCallback(reply);
         }
-        const redirectUri = callbackUrl(request, record.providerId, cookieOpts.cookieSecure);
+        const redirectUri = callbackUrl(request, record.providerId, cookieOpts.cookieSecure, publicUrl);
         try {
           const result = await userAuthService.login(
             {

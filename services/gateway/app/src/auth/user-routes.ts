@@ -81,7 +81,7 @@ import { isVerifiedLocalOperatorRequest } from './health-route.js';
 import { registerOAuthRoutes } from './oauth-routes.js';
 import { registerRbacAdminRoutes } from './rbac-admin-routes.js';
 import { authContextToPrincipal, sendGatewayAuthError } from './session-assurance.js';
-import { authRejectionEnvelope, gatewayRequestUrl } from './tokens.js';
+import { authRejectionEnvelope, gatewayRequestUrl, resolveAuthBaseOrigin } from './tokens.js';
 import type { UserAuthContext } from './user-auth-middleware.js';
 import {
   COOKIE_ACCESS,
@@ -165,6 +165,8 @@ export interface UserAuthRouteDeps {
   tenantResolver: TenantResolver;
   bootstrapTenantId: string;
   cookieOpts: CookieOptions;
+  /** Operator-configured public base URL used for generated auth links instead of request Host. */
+  publicUrl?: string;
   accessTtlSec: number;
   refreshTtlSec: number;
   inviteTtlMs: number;
@@ -475,6 +477,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     tenantResolver,
     bootstrapTenantId,
     cookieOpts,
+    publicUrl,
     accessTtlSec,
     refreshTtlSec,
     inviteTtlMs,
@@ -542,6 +545,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       kv,
       securityAudit,
       cookieOpts,
+      publicUrl,
       rateLimiter,
       oauthCallbackPerIpPerMinute,
     });
@@ -601,6 +605,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       bootstrapTenantId,
       platformRoot,
       cookieOpts,
+      publicUrl,
       accessTtlSec,
       refreshTtlSec,
       jwtConfig,
@@ -1482,10 +1487,9 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       targetUserId: target.userId,
       tenantId: ctx.tenantId,
     });
-    const host = typeof request.headers.host === 'string' ? request.headers.host : 'localhost';
-    const protocol = cookieOpts.cookieSecure ? 'https' : 'http';
+    const baseOrigin = resolveAuthBaseOrigin(request, cookieOpts.cookieSecure, publicUrl);
     return reply.code(201).send({
-      resetUrl: `${protocol}://${host}/reset-password/${encodeURIComponent(reset.token)}`,
+      resetUrl: `${baseOrigin}/reset-password/${encodeURIComponent(reset.token)}`,
       expiresAt: reset.expiresAt,
     });
   });
@@ -2306,9 +2310,8 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         });
       }
 
-      const host = typeof request.headers.host === 'string' ? request.headers.host : 'localhost';
-      const protocol = cookieOpts.cookieSecure ? 'https' : 'http';
-      const activationUrl = `${protocol}://${host}/activate/${encodeURIComponent(result.activationToken)}`;
+      const baseOrigin = resolveAuthBaseOrigin(request, cookieOpts.cookieSecure, publicUrl);
+      const activationUrl = `${baseOrigin}/activate/${encodeURIComponent(result.activationToken)}`;
 
       return reply.code(201).send({ inviteId: result.inviteId, activationUrl });
     } catch (err) {
