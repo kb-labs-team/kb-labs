@@ -280,9 +280,14 @@ export async function resolveAuthoritativeInstalledPermissions(
     }
   }
   const cache = await readManifestCache(scopeRoot, ctx.scope).catch(() => null);
-  const cachedManifest = cache?.entries?.[canonicalId]?.manifest;
-  if (cachedManifest) {
-    return cachedManifest.permissions ?? [];
+  const cacheEntry = cache?.entries?.[canonicalId];
+  if (
+    cacheEntry?.manifest
+    && typeof entry.integrity === 'string'
+    && entry.integrity.length > 0
+    && cacheEntry.integrity === entry.integrity
+  ) {
+    return cacheEntry.manifest.permissions ?? [];
   }
   if (typeof entry.version === 'string' && catalogPkg) {
     const installedVer = catalogPkg.versions.find((v) => v.version === entry.version);

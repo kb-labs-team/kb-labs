@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { KBSidebar, type NavigationItem } from './kb-sidebar';
 import { KBMobileChrome, KBMobileShell } from './kb-mobile-shell';
@@ -234,5 +234,42 @@ describe('Studio shell regressions', () => {
     );
     expect(screen.queryByRole('button', { name: 'Demo' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Observability' })).toBeTruthy();
+  });
+
+  it('shows rail tooltip on keyboard focus and suppresses it on mouse click until blur or hover', async () => {
+    render(
+      <KBSidebar
+        items={BASE_ITEMS}
+        currentPath="/"
+        onNavigate={vi.fn()}
+      />,
+    );
+
+    const appsButton = screen.getByRole('menuitem', { name: 'Apps' });
+
+    // Keyboard Tab focus (without mousedown) opens the tooltip.
+    fireEvent.focus(appsButton);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip.textContent).toContain('Apps — 1 plugin needs attention');
+
+    // Pointer click suppresses the tooltip even while the button stays focused and pointer leaves.
+    fireEvent.mouseDown(appsButton);
+    fireEvent.click(appsButton);
+    fireEvent.mouseLeave(appsButton);
+    await waitFor(() => {
+      const currentTooltip = screen.queryByRole('tooltip');
+      expect(
+        !currentTooltip || currentTooltip.closest('.ant-tooltip')?.classList.contains('ant-tooltip-hidden'),
+      ).toBe(true);
+    });
+
+    // Blur clears suppression so a subsequent keyboard focus shows the tooltip again.
+    fireEvent.blur(appsButton);
+    fireEvent.focus(appsButton);
+    await waitFor(() => {
+      const reopened = screen.getByRole('tooltip');
+      expect(reopened.textContent).toContain('Apps — 1 plugin needs attention');
+      expect(reopened.closest('.ant-tooltip')?.classList.contains('ant-tooltip-hidden')).toBe(false);
+    });
   });
 });

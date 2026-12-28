@@ -988,6 +988,16 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           artifactSha256: 'f'.repeat(64),
           enabled: true,
         },
+        '@acme/stale-cached-plugin': {
+          source: 'marketplace',
+          marketplaceSource: 'npm',
+          signatureStatus: 'unsigned',
+          package: '@acme/stale-cached-plugin',
+          version: '1.3.0',
+          integrity: 'sha256-bmV3',
+          artifactSha256: 'a'.repeat(64),
+          enabled: true,
+        },
       },
     }));
     writeFileSync(path.join(root, '.kb', 'marketplace.manifests.json'), JSON.stringify({
@@ -995,11 +1005,22 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       entries: {
         '@acme/cached-plugin': {
           manifestType: 'plugin',
-          integrity: 'sha256-cached',
+          integrity: 'sha256-YWJj',
           cachedAt: '2026-12-28T00:00:00.000Z',
           manifest: {
             schema: 'kb.plugin/3',
             id: '@acme/cached-plugin',
+            version: '1.2.0',
+            permissions: cachedPermissions,
+          },
+        },
+        '@acme/stale-cached-plugin': {
+          manifestType: 'plugin',
+          integrity: 'sha256-YWJj',
+          cachedAt: '2026-12-28T00:00:00.000Z',
+          manifest: {
+            schema: 'kb.plugin/3',
+            id: '@acme/stale-cached-plugin',
             version: '1.2.0',
             permissions: cachedPermissions,
           },
@@ -1068,6 +1089,24 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       expect(cachedGrant.json().data.grant.permissionsFingerprint).toBe(
         computePermissionsFingerprint(cachedPermissions),
       );
+
+      const staleCachedGrant = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/stale-cached-plugin',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'pinned',
+          version: '1.3.0',
+          artifactSha256: 'a'.repeat(64),
+          source: 'marketplace',
+          permissions: cachedPermissions,
+        },
+      });
+      expect(staleCachedGrant.statusCode).toBe(409);
+      expect(staleCachedGrant.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
     } finally {
       await app.close();
     }

@@ -353,18 +353,24 @@ export function KBSidebar({
         key={item.key}
         title={tooltipTitle}
         placement="right"
-        trigger={['hover']}
+        trigger={['hover', 'focus']}
         open={suppressedRailTooltipKey === item.key ? false : undefined}
       >
         <UIButton variant="text" htmlType="button" role="menuitem" aria-label={item.label}
           aria-current={containsItem(item, activeRailKey) ? 'page' : undefined}
           aria-description={item.attentionLabel}
           className={[styles.railButton, containsItem(item, activeRailKey) && styles.railButtonActive].filter(Boolean).join(' ')}
+          onMouseEnter={() => {
+            setSuppressedRailTooltipKey((prev) => (prev === item.key ? undefined : prev));
+          }}
+          onMouseDown={() => {
+            setSuppressedRailTooltipKey(item.key);
+          }}
           onClick={() => {
             setSuppressedRailTooltipKey(item.key);
             selectRail(item);
           }}
-          onMouseLeave={() => {
+          onBlur={() => {
             setSuppressedRailTooltipKey((prev) => (prev === item.key ? undefined : prev));
           }}>
           <RailIcon item={item} />
@@ -660,7 +666,7 @@ export function KBSidebar({
           <div className={styles.rail}>
             <div className={styles.projectHeader}>
               {projectSelector ? projectSelector(true) : (
-                <UITooltip title="KB Labs Studio" placement="right" trigger={['hover']}>
+                <UITooltip title="KB Labs Studio" placement="right" trigger={['hover', 'focus']}>
                   <button
                     type="button"
                     className={styles.brandButton}
@@ -679,7 +685,7 @@ export function KBSidebar({
                 </UITooltip>
               )}
             </div>
-            {collapsed && <UITooltip title={t('shell.expandPanel', undefined, 'Expand sidebar')} placement="right" trigger={['hover']}>
+            {collapsed && <UITooltip title={t('shell.expandPanel', undefined, 'Expand sidebar')} placement="right" trigger={['hover', 'focus']}>
               <UIButton variant="text" htmlType="button" className={styles.railButton} aria-label={t('shell.expandPanel', undefined, 'Expand sidebar')} onClick={() => setCollapsed(false)}>
                 <UIIcon name="panel-left-open" size="base" />
               </UIButton>

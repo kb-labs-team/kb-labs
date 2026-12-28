@@ -38,11 +38,6 @@ export type PluginEnableChoice = (typeof PLUGIN_ENABLE_CHOICES)[number];
 const PROPOSALS_COLLECTION = "host_plugin_enable_proposals_v1";
 const MAX_RESOLVED_CACHE = 200;
 
-function isMissingCollectionError(error: unknown): boolean {
-  const msg = error instanceof Error ? error.message : String(error);
-  return /no such table|collection.*does not exist/i.test(msg);
-}
-
 interface StoredProposalDocument extends BaseDocument {
   readonly proposalId: string;
   readonly projectId: string;
@@ -413,16 +408,39 @@ export class PluginEnableProposalService {
   private readonly inFlight = new Map<string, Promise<PluginEnableAnswerResult>>();
   private rehydrated = false;
   private rehydratePromise?: Promise<void>;
+  private ensureCollectionPromise?: Promise<void>;
   private readonly now: () => number;
 
   constructor(private readonly options: PluginEnableProposalServiceOptions) {
     this.now = options.now ?? Date.now;
   }
 
+  private async ensureDocsCollection(): Promise<void> {
+    if (!this.options.docs) {
+      return;
+    }
+    if (!this.ensureCollectionPromise) {
+      this.ensureCollectionPromise = this.options.docs
+        .ensureCollection(PROPOSALS_COLLECTION, {
+          indexes: [
+            { path: ["proposalId"], unique: true },
+            { path: ["projectId", "status"] },
+            { path: ["status"] },
+          ],
+        })
+        .catch((error: unknown) => {
+          this.ensureCollectionPromise = undefined;
+          throw error;
+        });
+    }
+    await this.ensureCollectionPromise;
+  }
+
   private async persistProposal(proposal: PluginEnableProposalRecord): Promise<void> {
     if (!this.options.docs) {
       return;
     }
+    await this.ensureDocsCollection();
     const payload: Omit<StoredProposalDocument, "id" | "createdAt" | "updatedAt"> = {
       proposalId: proposal.proposalId,
       projectId: proposal.projectId,
@@ -475,8 +493,9 @@ export class PluginEnableProposalService {
       return;
     }
     if (!this.rehydratePromise) {
-      this.rehydratePromise = this.options.docs
-        .find<StoredProposalDocument>(PROPOSALS_COLLECTION, { status: "pending" })
+      const docs = this.options.docs;
+      this.rehydratePromise = this.ensureDocsCollection()
+        .then(() => docs.find<StoredProposalDocument>(PROPOSALS_COLLECTION, { status: "pending" }))
         .then((rows) => {
           for (const row of rows) {
             if (
@@ -511,10 +530,6 @@ export class PluginEnableProposalService {
           this.rehydrated = true;
         })
         .catch((error: unknown) => {
-          if (isMissingCollectionError(error)) {
-            this.rehydrated = true;
-            return;
-          }
           this.rehydratePromise = undefined;
           this.options.logger?.warn("Failed to rehydrate pending plugin-enable proposals", {
             error: error instanceof Error ? error.message : String(error),

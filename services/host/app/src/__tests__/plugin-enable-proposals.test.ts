@@ -585,21 +585,28 @@ describe("Plugin-enable proposals & Activity Center approval (S-416)", () => {
   });
 
   // case: S-416.2
-  it("treats missing SQLite proposals table as empty during rehydrate without warning spam and persists subsequent proposals", async () => {
+  it("initializes the proposals collection via ensureCollection before find/upsert on SQLite-contract docs", async () => {
     const docs = new InMemoryDocumentDatabase();
     const activity = new ActivityService(docs);
     let tableCreated = false;
+    const origEnsureCollection = docs.ensureCollection.bind(docs);
     const origFind = docs.find.bind(docs);
     const origUpdateOne = docs.updateOne.bind(docs);
+    const ensureSpy = vi.spyOn(docs, "ensureCollection").mockImplementation(async (collection, options) => {
+      if (collection === "host_plugin_enable_proposals_v1") {
+        tableCreated = true;
+      }
+      return origEnsureCollection(collection, options);
+    });
     const findSpy = vi.spyOn(docs, "find").mockImplementation(async (collection, filter, options) => {
       if (collection === "host_plugin_enable_proposals_v1" && !tableCreated) {
-        throw new Error("no such table: doc_host_plugin_enable_proposals_v1");
+        throw new Error("SQLITE_ERROR: no such table: doc_host_plugin_enable_proposals_v1");
       }
       return origFind(collection, filter, options);
     });
     const updateOneSpy = vi.spyOn(docs, "updateOne").mockImplementation(async (collection, filter, update, options) => {
-      if (collection === "host_plugin_enable_proposals_v1" && options?.upsert) {
-        tableCreated = true;
+      if (collection === "host_plugin_enable_proposals_v1" && !tableCreated) {
+        throw new Error("SQLITE_ERROR: no such table: doc_host_plugin_enable_proposals_v1");
       }
       return origUpdateOne(collection, filter, update, options);
     });
@@ -628,6 +635,8 @@ describe("Plugin-enable proposals & Activity Center approval (S-416)", () => {
     await service.reconcilePendingAnswers(projectId);
 
     expect(warnSpy).not.toHaveBeenCalled();
+    expect(ensureSpy).toHaveBeenCalledTimes(1);
+    expect(ensureSpy).toHaveBeenCalledWith("host_plugin_enable_proposals_v1", expect.any(Object));
     expect(findSpy).toHaveBeenCalledTimes(1);
 
     const proposal = await service.proposePluginEnable({
@@ -637,16 +646,131 @@ describe("Plugin-enable proposals & Activity Center approval (S-416)", () => {
       tenantId: TENANT_ID,
       requestedByActorId: "agent-pat-1",
     });
-    expect(tableCreated).toBe(true);
     expect(updateOneSpy).toHaveBeenCalled();
 
+    // Restart against the same docs store and verify rehydration + approval succeed cleanly.
+    const restarted = createPluginEnableProposalService({
+      activity,
+      marketplace: marketplace as unknown as MarketplaceClient,
+      getCatalogManifests: () => [sampleManifest],
+      docs,
+      logger,
+    });
     const { human } = contexts();
-    const approved = await service.handlePluginEnableInteractionAnswer({
+    const approved = await restarted.handlePluginEnableInteractionAnswer({
       interactionId: proposal.interactionId,
       answer: "approve",
       actor: human,
       expectedVersion: proposal.interactionVersion,
     });
+    expect(approved.action).toBe("approved");
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(marketplace.setEnabled).toHaveBeenCalledTimes(1);
+
+    // Also verify a fresh service calling proposePluginEnable BEFORE any rehydrate() initializes the collection.
+    tableCreated = false;
+    ensureSpy.mockClear();
+    const freshDocs = new InMemoryDocumentDatabase();
+    let freshTableCreated = false;
+    const origFreshEnsure = freshDocs.ensureCollection.bind(freshDocs);
+    const origFreshUpdate = freshDocs.updateOne.bind(freshDocs);
+    vi.spyOn(freshDocs, "ensureCollection").mockImplementation(async (collection, options) => {
+      if (collection === "host_plugin_enable_proposals_v1") {
+        freshTableCreated = true;
+      }
+      return origFreshEnsure(collection, options);
+    });
+    vi.spyOn(freshDocs, "updateOne").mockImplementation(async (collection, filter, update, options) => {
+      if (collection === "host_plugin_enable_proposals_v1" && !freshTableCreated) {
+        throw new Error("SQLITE_ERROR: no such table: doc_host_plugin_enable_proposals_v1");
+      }
+      return origFreshUpdate(collection, filter, update, options);
+    });
+    const directService = createPluginEnableProposalService({
+      activity: new ActivityService(freshDocs),
+      marketplace: marketplace as unknown as MarketplaceClient,
+      getCatalogManifests: () => [sampleManifest],
+      docs: freshDocs,
+      logger,
+    });
+    const directProposal = await directService.proposePluginEnable({
+      projectId,
+      projectRoot: projectDir,
+      packageId: "@kb-labs/commit",
+      tenantId: TENANT_ID,
+      requestedByActorId: "agent-pat-2",
+    });
+    expect(freshTableCreated).toBe(true);
+    expect(directProposal.status).toBe("pending");
+  });
+
+  // case: S-416.2
+  it("warns and retries rehydration when docs.find fails with an unrelated or transient database error", async () => {
+    const docs = new InMemoryDocumentDatabase();
+    const activity = new ActivityService(docs);
+    const logger = new NoOpLogger();
+    const warnSpy = vi.spyOn(logger, "warn");
+    const marketplace = stubMarketplace([
+      {
+        id: "@kb-labs/commit",
+        version: "2.3.1",
+        source: "local",
+        primaryKind: "plugin",
+        provides: ["plugin"],
+        enabled: false,
+        scope: "project",
+      },
+    ]);
+
+    const firstService = createPluginEnableProposalService({
+      activity,
+      marketplace: marketplace as unknown as MarketplaceClient,
+      getCatalogManifests: () => [sampleManifest],
+      docs,
+      logger,
+    });
+    const proposal = await firstService.proposePluginEnable({
+      projectId,
+      projectRoot: projectDir,
+      packageId: "@kb-labs/commit",
+      tenantId: TENANT_ID,
+      requestedByActorId: "agent-pat-1",
+    });
+
+    const origFind = docs.find.bind(docs);
+    let injected = false;
+    let proposalFindCalls = 0;
+    vi.spyOn(docs, "find").mockImplementation(async (collection, filter, options) => {
+      if (collection === "host_plugin_enable_proposals_v1") {
+        proposalFindCalls += 1;
+        if (!injected) {
+          injected = true;
+          throw new Error("SQLITE_ERROR: no such table: doc_unrelated_table");
+        }
+      }
+      return origFind(collection, filter, options);
+    });
+
+    const secondService = createPluginEnableProposalService({
+      activity,
+      marketplace: marketplace as unknown as MarketplaceClient,
+      getCatalogManifests: () => [sampleManifest],
+      docs,
+      logger,
+    });
+
+    await secondService.reconcilePendingAnswers(projectId);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(proposalFindCalls).toBe(1);
+
+    const { human } = contexts();
+    const approved = await secondService.handlePluginEnableInteractionAnswer({
+      interactionId: proposal.interactionId,
+      answer: "approve",
+      actor: human,
+      expectedVersion: proposal.interactionVersion,
+    });
+    expect(proposalFindCalls).toBe(2);
     expect(approved.action).toBe("approved");
     expect(marketplace.setEnabled).toHaveBeenCalledTimes(1);
   });
