@@ -1,4 +1,5 @@
 import { defineCommand, useEnv, validationError, handleError, type PluginCommandContextV3, type CommandResult } from '@kb-labs/sdk';
+import { createProjectRegistry, findProjectContainingPath, resolveProjectExecutionContext } from '@kb-labs/core-project-registry';
 
 import { get, getGatewayJson, post } from '../http.js';
 import { resolveCliScope, CliScopeError } from '../scope.js';
@@ -76,6 +77,11 @@ async function resolvePluginManifestPermissions(
   return undefined;
 }
 
+function createCliProjectRegistry() {
+  const kbHome = useEnv('KB_HOME');
+  return createProjectRegistry(kbHome ? { env: { ...process.env, KB_HOME: kbHome } } : undefined);
+}
+
 interface TrustFlags {
   json?: boolean;
   scope?: string;
@@ -127,17 +133,47 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
         return validationError('Specify a package ID to trust', 'Usage: kb marketplace trust grant <package-id> [--dev-path]');
       }
 
-      let scopeCtx;
-      try {
-        scopeCtx = await resolveCliScope(ctx.cwd, flags.scope);
-      } catch (err) {
-        return err instanceof CliScopeError ? validationError(err.message) : handleError(err);
+      const explicitProjectId = flags['project-id'] ?? useEnv('KB_PROJECT_ID');
+      let scopeCtx: { scope: 'platform' | 'project'; projectRoot?: string };
+      let effectiveProjectId = explicitProjectId;
+      let effectiveProjectRoot: string | undefined;
+
+      if (flags.scope === 'project' && explicitProjectId) {
+        scopeCtx = { scope: 'project' };
+      } else {
+        try {
+          scopeCtx = await resolveCliScope(ctx.cwd, flags.scope);
+        } catch (err) {
+          return err instanceof CliScopeError ? validationError(err.message) : handleError(err);
+        }
+        effectiveProjectRoot = scopeCtx.projectRoot;
+      }
+
+      if (scopeCtx.scope === 'project') {
+        try {
+          const registry = createCliProjectRegistry();
+          if (effectiveProjectId) {
+            const projectContext = await resolveProjectExecutionContext(registry, effectiveProjectId);
+            effectiveProjectRoot = projectContext.projectRoot;
+          } else if (effectiveProjectRoot) {
+            const matched = await findProjectContainingPath(registry, effectiveProjectRoot);
+            if (matched) {
+              effectiveProjectId = matched.project.id;
+              effectiveProjectRoot = matched.project.path;
+            }
+          }
+        } catch {
+          // Let the Marketplace API fail closed with 409 if an explicit projectId is unregistered,
+          // or continue with scopeCtx.projectRoot when the registry is unavailable.
+        }
       }
 
       try {
         const mode = flags['dev-path'] ? 'live-dev-path' : 'pinned';
         const query: Record<string, string> = { scope: scopeCtx.scope };
-        if (scopeCtx.projectRoot) { query.projectRoot = scopeCtx.projectRoot; }
+        if (scopeCtx.scope === 'project' && effectiveProjectRoot) {
+          query.projectRoot = effectiveProjectRoot;
+        }
         const list = await get<{
           entries?: Array<{
             id: string;
@@ -171,16 +207,16 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
             'Link the package with `kb marketplace link` or pass --path <dir>.',
           );
         }
-        const projectId = flags['project-id'];
         const resolvedKind = flags.kind ?? installed?.primaryKind ?? 'plugin';
         const resolvedPermissions = resolvedKind === 'plugin'
-          ? await resolvePluginManifestPermissions(packageId, scopeCtx.scope, projectId)
+          ? await resolvePluginManifestPermissions(packageId, scopeCtx.scope, effectiveProjectId)
           : undefined;
         const res = await post<{ data?: { grant?: unknown }; grant?: unknown }>('/trust/grant', {
           id: packageId,
           kind: resolvedKind,
           scope: scopeCtx.scope,
-          ...(scopeCtx.scope === 'project' && projectId ? { projectId } : {}),
+          ...(scopeCtx.scope === 'project' && effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+          ...(scopeCtx.scope === 'project' && effectiveProjectRoot ? { projectRoot: effectiveProjectRoot } : {}),
           mode,
           version: resolvedVersion,
           source: flags.source ?? installed?.source ?? 'local',
@@ -212,11 +248,32 @@ export const trustRevoke = defineCommand<unknown, TrustInput, { revoked: boolean
         return validationError('Specify a package ID to revoke trust from', 'Usage: kb marketplace trust revoke <package-id>');
       }
       try {
+        let effectiveProjectId = flags['project-id'];
+        if (flags.scope === 'project') {
+          effectiveProjectId = flags['project-id'] ?? useEnv('KB_PROJECT_ID');
+          if (!effectiveProjectId) {
+            try {
+              const scopeCtx = await resolveCliScope(ctx.cwd, 'project');
+              if (scopeCtx.projectRoot) {
+                const matched = await findProjectContainingPath(createCliProjectRegistry(), scopeCtx.projectRoot);
+                effectiveProjectId = matched?.project.id;
+              }
+            } catch {
+              // Handled cleanly by the validationError below.
+            }
+          }
+          if (!effectiveProjectId) {
+            return validationError(
+              'Could not resolve a registered project ID for --scope project.',
+              'Run inside a registered project or pass --project-id <id>.',
+            );
+          }
+        }
         const res = await post<{ data?: { revoked?: boolean }; revoked?: boolean }>('/trust/revoke', {
           id: packageId,
           ...(flags.kind ? { kind: flags.kind } : {}),
           ...(flags.scope ? { scope: flags.scope } : {}),
-          ...(flags['project-id'] ? { projectId: flags['project-id'] } : {}),
+          ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
         });
         const revoked = Boolean(res.data?.revoked ?? res.revoked);
         if (!flags.json) {

@@ -408,16 +408,39 @@ export class PluginEnableProposalService {
   private readonly inFlight = new Map<string, Promise<PluginEnableAnswerResult>>();
   private rehydrated = false;
   private rehydratePromise?: Promise<void>;
+  private ensureCollectionPromise?: Promise<void>;
   private readonly now: () => number;
 
   constructor(private readonly options: PluginEnableProposalServiceOptions) {
     this.now = options.now ?? Date.now;
   }
 
+  private async ensureDocsCollection(): Promise<void> {
+    if (!this.options.docs) {
+      return;
+    }
+    if (!this.ensureCollectionPromise) {
+      this.ensureCollectionPromise = this.options.docs
+        .ensureCollection(PROPOSALS_COLLECTION, {
+          indexes: [
+            { path: ["proposalId"], unique: true },
+            { path: ["projectId", "status"] },
+            { path: ["status"] },
+          ],
+        })
+        .catch((error: unknown) => {
+          this.ensureCollectionPromise = undefined;
+          throw error;
+        });
+    }
+    await this.ensureCollectionPromise;
+  }
+
   private async persistProposal(proposal: PluginEnableProposalRecord): Promise<void> {
     if (!this.options.docs) {
       return;
     }
+    await this.ensureDocsCollection();
     const payload: Omit<StoredProposalDocument, "id" | "createdAt" | "updatedAt"> = {
       proposalId: proposal.proposalId,
       projectId: proposal.projectId,
@@ -470,8 +493,9 @@ export class PluginEnableProposalService {
       return;
     }
     if (!this.rehydratePromise) {
-      this.rehydratePromise = this.options.docs
-        .find<StoredProposalDocument>(PROPOSALS_COLLECTION, { status: "pending" })
+      const docs = this.options.docs;
+      this.rehydratePromise = this.ensureDocsCollection()
+        .then(() => docs.find<StoredProposalDocument>(PROPOSALS_COLLECTION, { status: "pending" }))
         .then((rows) => {
           for (const row of rows) {
             if (

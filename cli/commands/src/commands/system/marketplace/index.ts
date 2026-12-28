@@ -156,6 +156,7 @@ const marketplaceTrustGroup = defineSystemCommandGroup('trust', 'Manage platform
   marketplaceCommand('grant', 'Grant trust to a local package', {
     kind: kindFlag,
     scope: scopeFlag,
+    'project-id': { type: 'string', description: 'Registered project ID for project-scoped trust grants' },
     version: { type: 'string', description: 'Package version to pin' },
     sha256: { type: 'string', description: 'Artifact SHA-256 digest to pin' },
     source: { type: 'string', description: 'Package source identifier' },
@@ -166,6 +167,7 @@ const marketplaceTrustGroup = defineSystemCommandGroup('trust', 'Manage platform
   marketplaceCommand('revoke', 'Revoke trust from a package', {
     kind: kindFlag,
     scope: scopeFlag,
+    'project-id': { type: 'string', description: 'Registered project ID for project-scoped trust revokes' },
     json: jsonFlag,
   }, trustRevoke),
 ]);

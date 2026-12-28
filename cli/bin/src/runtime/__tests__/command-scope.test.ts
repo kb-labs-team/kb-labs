@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { registerBuiltinSystemCommands, registry } from '@kb-labs/cli-commands';
-import { resolveProjectScope } from '../command-scope';
+import { resolveExplicitProjectId, resolveProjectScope } from '../command-scope';
 import type { RegisteredCommand } from '@kb-labs/cli-commands';
 
 describe('bootstrap command scope resolution', () => {
@@ -100,5 +100,26 @@ describe('bootstrap command scope resolution', () => {
     expect(source).toContain('resolveProjectScope');
     expect(resolver).not.toMatch(/cmdPath\[[^\]]+\]\s*===/);
     expect(resolver).not.toMatch(/(?:cmdPath\.(?:includes|some)|isPlatformAuthExempt)\([^)]*["'][^"']+["']/);
+  });
+
+  // case: S-433.4
+  it('resolves explicit project IDs only for system commands declaring project-id', () => {
+    registerBuiltinSystemCommands();
+    const grantRoute = registry.resolve(['marketplace', 'trust', 'grant']);
+    const revokeRoute = registry.resolve(['marketplace', 'trust', 'revoke']);
+    const installRoute = registry.resolve(['marketplace', 'install']);
+
+    expect(resolveExplicitProjectId(grantRoute, { scope: 'project', 'project-id': 'prj_flag' }, { KB_PROJECT_ID: 'prj_env' }))
+      .toBe('prj_flag');
+    expect(resolveExplicitProjectId(grantRoute, { scope: 'project' }, { KB_PROJECT_ID: 'prj_env' }))
+      .toBe('prj_env');
+    expect(resolveExplicitProjectId(grantRoute, {}, { KB_PROJECT_ID: 'prj_env' }))
+      .toBeUndefined();
+    expect(resolveExplicitProjectId(grantRoute, { scope: 'platform' }, { KB_PROJECT_ID: 'prj_env' }))
+      .toBeUndefined();
+    expect(resolveExplicitProjectId(revokeRoute, { scope: 'project' }, { KB_PROJECT_ID: 'prj_env' }))
+      .toBe('prj_env');
+    expect(resolveExplicitProjectId(installRoute, { scope: 'project', 'project-id': 'prj_flag' }, { KB_PROJECT_ID: 'prj_env' }))
+      .toBeUndefined();
   });
 });

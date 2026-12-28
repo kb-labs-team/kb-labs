@@ -45,8 +45,8 @@ import { isProjectRegistryError, projectErrorEnvelope } from "@kb-labs/core-proj
 import { hasUsablePlatformAuth, resolveActiveGateway, resolveActiveGatewayAddress } from "@kb-labs/cli-runtime/gateway";
 import { dispatchWithPlatformAuthGate } from "./platform-auth-gate";
 import { isPlatformAuthExemptFlag } from "./platform-auth-policy";
-import { resolveProjectScope } from "./command-scope";
-import { resolveCliProjectOwnerId } from './project-owner.js';
+import { resolveExplicitProjectId, resolveProjectScope } from "./command-scope";
+import { resolveCliProjectOwner } from './project-owner.js';
 import { confirmConfiguredProjectGateway, matchesConfiguredGatewayUrl } from './configured-project-gateway.js';
 import { canBindResolvedProjectIdToGateway, shouldUseInstalledProjectRuntime } from './project-runtime-routing.js';
 import { handleExecutionError } from "./execution-error";
@@ -303,13 +303,19 @@ async function executeCliInContext(
     explicitGatewayUrl: global.gatewayUrl,
   });
   let registeredProjectId: string | undefined;
+  let projectConfigCwd = cwd;
   if (projectScope === "required") {
     try {
-      registeredProjectId = await resolveCliProjectOwnerId(cwd, env);
+      const explicitProjectId = resolveExplicitProjectId(authRoute, flagsObj, env);
+      const owner = await resolveCliProjectOwner(cwd, env, { explicitProjectId });
+      registeredProjectId = owner.projectId;
+      if (explicitProjectId) {
+        projectConfigCwd = owner.projectRoot;
+      }
       if ((accessMode === 'secured' || accessMode === 'local') && global.gatewayUrl && registeredProjectId) {
-        const configured = await configuredGatewayAddress(cwd, loadedConfig.platformRoot, env);
+        const configured = await configuredGatewayAddress(projectConfigCwd, loadedConfig.platformRoot, env);
         if (matchesConfiguredGatewayUrl(configured.gatewayUrl, global.gatewayUrl)) {
-          const target = await configuredGatewayUrl(cwd, loadedConfig.platformRoot, env);
+          const target = await configuredGatewayUrl(projectConfigCwd, loadedConfig.platformRoot, env);
           verifiedInstalledProjectRoute = await confirmConfiguredProjectGateway({
             target, explicitGatewayUrl: global.gatewayUrl, projectId: registeredProjectId, env,
           });
@@ -321,7 +327,7 @@ async function executeCliInContext(
   }
   if (projectScope === "required") {
     try {
-      loadedConfig = await resolveProjectConfig(cwd, options.moduleUrl, {
+      loadedConfig = await resolveProjectConfig(projectConfigCwd, options.moduleUrl, {
         projectId: registeredProjectId,
         env,
       });
@@ -354,7 +360,7 @@ async function executeCliInContext(
   let commandGatewayAddress: Awaited<ReturnType<typeof configuredGatewayAddress>>;
   try {
     commandGatewayAddress = await configuredGatewayAddress(
-      cwd,
+      projectConfigCwd,
       platformRoot,
       env,
       platform.getAdapter<IServiceTransport>('serviceTransport'),

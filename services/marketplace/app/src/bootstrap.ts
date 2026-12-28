@@ -25,19 +25,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+export interface MarketplaceSetupOptions {
+  resolveProjectRoot?: (projectId: string) => Promise<string | undefined>;
+}
+
 /**
  * Marketplace service body. Importable and side-effect-free: it only starts
  * work when called with a resolved {@link ServiceContext}.
  */
-export async function setup({
-  logger,
-  port,
-  host,
-  platformRoot,
-  publishListenAddress,
-}: ServiceContext): Promise<() => Promise<void>> {
+export async function setup(
+  {
+    logger,
+    port,
+    host,
+    platformRoot,
+    publishListenAddress,
+  }: ServiceContext,
+  options?: MarketplaceSetupOptions,
+): Promise<() => Promise<void>> {
   const service = await createMarketplaceService(platformRoot, logger);
-  const server = await createServer({ service, port, logger });
+  const server = await createServer({
+    service,
+    port,
+    logger,
+    ...(options?.resolveProjectRoot ? { resolveProjectRoot: options.resolveProjectRoot } : {}),
+  });
   await server.listen(getListenOptions(port, host));
   await publishTcpListenAddress(server.server.address(), host, publishListenAddress, "Marketplace service");
 
