@@ -36,9 +36,12 @@ describe('OpenAI embedding usage', () => {
     const client = Reflect.get(adapter, 'client') as {
       embeddings: { create: (...args: unknown[]) => Promise<unknown> };
     };
-    const batch1 = Array.from({ length: 512 }, (_, i) => ({ index: 511 - i, embedding: [511 - i] }));
+    const batch1 = Array.from({ length: 512 }, (_, i) => ({ index: 511 - i, embedding: Array.from({ length: 256 }, () => 511 - i) }));
     const batch1OrderBefore = batch1.map((item) => item.index);
-    const batch2 = [{ index: 0, embedding: [512] }, { index: 1, embedding: [513] }];
+    const batch2 = [
+      { index: 0, embedding: Array.from({ length: 256 }, () => 512) },
+      { index: 1, embedding: Array.from({ length: 256 }, () => 513) },
+    ];
 
     const create = vi.spyOn(client.embeddings, 'create')
       .mockResolvedValueOnce({ model: 'text-embedding-3-small', usage: { total_tokens: 100 }, data: batch1 })
@@ -52,12 +55,33 @@ describe('OpenAI embedding usage', () => {
     expect(create).toHaveBeenNthCalledWith(2, { model: 'text-embedding-3-small', input: inputs.slice(512), dimensions: 256 });
     expect(batch1.map((item) => item.index)).toEqual(batch1OrderBefore);
     expect(result.vectors).toHaveLength(514);
-    expect(result.vectors[0]).toEqual([0]);
-    expect(result.vectors[513]).toEqual([513]);
+    expect(result.vectors[0]).toEqual(Array.from({ length: 256 }, () => 0));
+    expect(result.vectors[513]).toEqual(Array.from({ length: 256 }, () => 513));
     expect(result.totalTokens).toBe(110);
 
     create.mockResolvedValueOnce({ model: 'text-embedding-3-small', usage: { total_tokens: 1 }, data: [{ index: 0, embedding: [1] }] });
     await expect(adapter.embedBatchWithUsage(['a', 'b'])).rejects.toThrow('returned 1 vectors for 2 inputs');
+
+    create.mockResolvedValueOnce({
+      model: 'text-embedding-3-small',
+      usage: { total_tokens: 2 },
+      data: [{ index: 0, embedding: new Array(256).fill(0) }, { index: 0, embedding: new Array(256).fill(1) }],
+    });
+    await expect(adapter.embedBatchWithUsage(['a', 'b'])).rejects.toThrow(/duplicate index/i);
+
+    create.mockResolvedValueOnce({
+      model: 'text-embedding-3-small',
+      usage: { total_tokens: 2 },
+      data: [{ index: 2, embedding: new Array(256).fill(0) }],
+    });
+    await expect(adapter.embedBatchWithUsage(['a'])).rejects.toThrow(/out-of-range index/i);
+
+    create.mockResolvedValueOnce({
+      model: 'text-embedding-3-small',
+      usage: { total_tokens: 1 },
+      data: [{ index: 0, embedding: [0.1, 0.2] }],
+    });
+    await expect(adapter.embedBatchWithUsage(['a'])).rejects.toThrow(/length 2, expected 256/i);
   });
 
   it('rejects whitespace-only API keys', async () => {

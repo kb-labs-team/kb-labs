@@ -167,15 +167,17 @@ export class RedisCacheAdapter implements ICache {
     if (this.closed) {
       throw new Error("Redis cache adapter is closed.");
     }
+    if (this.connectPromise) {
+      await this.connectPromise;
+      return;
+    }
     if (
-      this.client.status === "wait" &&
+      (this.client.status === "wait" || this.client.status === "connecting") &&
       typeof this.client.connect === "function"
     ) {
-      if (!this.connectPromise) {
-        this.connectPromise = this.client.connect().finally(() => {
-          this.connectPromise = undefined;
-        });
-      }
+      this.connectPromise = this.client.connect().finally(() => {
+        this.connectPromise = undefined;
+      });
       await this.connectPromise;
     }
   }
@@ -224,6 +226,13 @@ export class RedisCacheAdapter implements ICache {
   }
 
   async clear(pattern?: string): Promise<void> {
+    if (this.keyPrefix === "" && (!pattern || pattern === "*")) {
+      throw new AdapterOperationError(
+        "cache",
+        "clear",
+        "Refusing unscoped Redis clear when keyPrefix is empty; configure a non-empty keyPrefix or pass a scoped pattern.",
+      );
+    }
     const fullPattern = `${escapeGlob(this.keyPrefix)}${pattern || "*"}`;
     let cursor = "0";
 

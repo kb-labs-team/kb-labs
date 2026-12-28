@@ -296,7 +296,18 @@ export class FilesystemStorageAdapter implements IStorage {
           : typeof chunk === "string"
             ? Buffer.from(chunk, "utf8")
             : Buffer.from(chunk as Uint8Array);
-        await fileHandle.write(buffer);
+        let offset = 0;
+        while (offset < buffer.length) {
+          const { bytesWritten } = await fileHandle.write(
+            buffer,
+            offset,
+            buffer.length - offset,
+          );
+          if (bytesWritten <= 0) {
+            throw new Error(`Short write while streaming to "${filepath}" (bytesWritten=${bytesWritten})`);
+          }
+          offset += bytesWritten;
+        }
       }
 
       await fileHandle.sync();

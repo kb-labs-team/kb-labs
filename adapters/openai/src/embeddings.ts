@@ -92,6 +92,26 @@ export class OpenAIEmbeddings implements IEmbeddings {
           `OpenAI embeddings API returned ${response.data.length} vectors for ${chunk.length} inputs`,
         );
       }
+      const seenIndices = new Set<number>();
+      for (const item of response.data) {
+        if (!Number.isInteger(item.index) || item.index < 0 || item.index >= chunk.length) {
+          throw new Error(
+            `OpenAI embeddings API returned out-of-range index ${String(item.index)} for chunk of size ${chunk.length}`,
+          );
+        }
+        if (seenIndices.has(item.index)) {
+          throw new Error(`OpenAI embeddings API returned duplicate index ${item.index}`);
+        }
+        seenIndices.add(item.index);
+        if (
+          this.configuredDimensions !== undefined &&
+          item.embedding.length !== this.configuredDimensions
+        ) {
+          throw new Error(
+            `OpenAI embeddings API returned vector of length ${item.embedding.length}, expected ${this.configuredDimensions}`,
+          );
+        }
+      }
       const sorted = [...response.data].sort((a, b) => a.index - b.index);
       for (const item of sorted) {
         vectors.push(item.embedding);

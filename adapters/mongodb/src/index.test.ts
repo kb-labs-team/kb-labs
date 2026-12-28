@@ -343,4 +343,34 @@ describe("MongoDBAdapter lifecycle, TTL, poolSize, and insertMany", () => {
     expect(manifest.configSchema?.url).toMatchObject({ secret: true });
     expect(manifest.capabilities?.custom).toEqual({ indexes: true });
   });
+
+  it("converts numeric TTL predicates recursively to Date while preserving non-TTL numbers", () => {
+    const t1 = 1_700_000_000_000;
+    const t2 = 1_700_000_005_000;
+    const meta = { ttlPath: "expiresAt", ttlMs: 60_000 };
+
+    const translated = translateFilter(
+      {
+        attempts: { $gte: 2 },
+        expiresAt: { $gt: t1, $lte: t2 },
+        $and: [
+          { expiresAt: t1 },
+          { expiresAt: { $in: [t1, t2] } },
+          { $or: [{ expiresAt: { $lt: t2 } }, { expiresAt: { $ne: t1 } }] },
+          { score: { $eq: 10 } },
+        ],
+      } as Record<string, unknown>,
+      meta,
+    ) as Record<string, unknown>;
+
+    expect(translated.attempts).toEqual({ $gte: 2 });
+    expect(translated.expiresAt).toEqual({ $gt: new Date(t1), $lte: new Date(t2) });
+    const andClauses = translated.$and as Array<Record<string, unknown>>;
+    expect(andClauses[0]).toEqual({ expiresAt: new Date(t1) });
+    expect(andClauses[1]).toEqual({ expiresAt: { $in: [new Date(t1), new Date(t2)] } });
+    expect(andClauses[2]).toEqual({
+      $or: [{ expiresAt: { $lt: new Date(t2) } }, { expiresAt: { $ne: new Date(t1) } }],
+    });
+    expect(andClauses[3]).toEqual({ score: { $eq: 10 } });
+  });
 });

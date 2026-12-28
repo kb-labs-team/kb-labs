@@ -210,18 +210,26 @@ export class CacheEventBusAdapter implements IEventBus {
           }
         }
 
-        // Advance cursor — purge seenIds for timestamps we've moved past
+        // Advance cursor — purge seenIds only for timestamps strictly before maxTimestamp,
+        // preserving already-delivered events at or after maxTimestamp (e.g. A ok, B failed, C ok).
         if (maxTimestamp > subscription.lastTimestamp) {
-          subscription.seenIds.clear();
-          // Re-add IDs at the new maxTimestamp boundary (they may repeat next poll)
+          const preservedIds = new Set<string>();
           for (const eventJson of events) {
             try {
               const ev = JSON.parse(eventJson) as StoredEvent<T>;
-              if (ev.timestamp === maxTimestamp && !subscription.failedAttempts.has(ev.id)) {
-                subscription.seenIds.add(ev.id);
-                boundSet(subscription.seenIds, DEFAULT_MAX_SEEN_IDS);
+              if (
+                ev.timestamp >= maxTimestamp &&
+                !subscription.failedAttempts.has(ev.id) &&
+                (ev.timestamp === maxTimestamp || subscription.seenIds.has(ev.id))
+              ) {
+                preservedIds.add(ev.id);
               }
             } catch { /* ignore parse errors */ }
+          }
+          subscription.seenIds.clear();
+          for (const id of preservedIds) {
+            subscription.seenIds.add(id);
+            boundSet(subscription.seenIds, DEFAULT_MAX_SEEN_IDS);
           }
           subscription.lastTimestamp = maxTimestamp;
         }

@@ -280,4 +280,43 @@ describe('RedisCacheAdapter', () => {
     expect(manifest.configSchema?.url).toMatchObject({ type: 'string', secret: true });
     expect(manifest.configSchema?.password).toMatchObject({ type: 'string', secret: true });
   });
+
+  it('refuses unscoped clear when keyPrefix is empty', async () => {
+    const cache = createAdapter({ keyPrefix: '' });
+    await expect(cache.clear()).rejects.toMatchObject({
+      code: 'KB_ADAPTER_OPERATION_FAILED',
+      slot: 'cache',
+      operation: 'clear',
+    });
+    await expect(cache.clear('*')).rejects.toMatchObject({
+      code: 'KB_ADAPTER_OPERATION_FAILED',
+      slot: 'cache',
+      operation: 'clear',
+    });
+    expect(redisClient.scan).not.toHaveBeenCalled();
+
+    redisClient.scan.mockResolvedValueOnce(['0', []]);
+    await cache.clear('tenant:a:*');
+    expect(redisClient.scan).toHaveBeenCalledWith('0', 'MATCH', 'tenant:a:*', 'COUNT', 100);
+  });
+
+  it('shares a single connect() promise across concurrent cold-start calls even while connecting', async () => {
+    redisClient.status = 'wait';
+    let finishConnect: () => void = () => {};
+    redisClient.connect.mockImplementationOnce(async () => {
+      redisClient.status = 'connecting';
+      await new Promise<void>((resolve) => { finishConnect = resolve; });
+      redisClient.status = 'ready';
+    });
+
+    const cache = createAdapter({});
+    const p1 = cache.get('k1');
+    const p2 = cache.get('k2');
+    await Promise.resolve();
+    finishConnect();
+    await Promise.all([p1, p2]);
+
+    expect(redisClient.connect).toHaveBeenCalledTimes(1);
+    expect(redisClient.get).toHaveBeenCalledTimes(2);
+  });
 });

@@ -635,4 +635,42 @@ describe('ResourceBroker — hardening regressions', () => {
     expect(slowAttempts).toBe(1);
     clearTimeoutSpy.mockRestore();
   });
+
+  it('holds concurrency permit and active count until timed-out executor settles', async () => {
+    const broker = makeBroker();
+    let active = 0;
+    let peak = 0;
+
+    broker.register('serial', {
+      rateLimits: {
+        requestsPerMinute: 600,
+        maxConcurrentRequests: 1,
+      },
+      timeout: 20,
+      maxRetries: 0,
+      executor: async () => {
+        active++;
+        peak = Math.max(peak, active);
+        try {
+          await new Promise<void>((resolve) => { setTimeout(resolve, 150); });
+          return 'done';
+        } finally {
+          active--;
+        }
+      },
+    });
+
+    const p1 = broker.enqueue({ resource: 'serial', operation: 'op', args: [1], priority: 'normal' });
+    const p2 = broker.enqueue({ resource: 'serial', operation: 'op', args: [2], priority: 'normal' });
+
+    const r1 = await p1;
+    expect(r1.success).toBe(false);
+    expect(r1.error?.message).toMatch(/timeout/i);
+
+    await broker.shutdown(500);
+    const r2 = await p2;
+    expect(r2.success).toBe(false);
+    expect(peak).toBe(1);
+    expect(active).toBe(0);
+  });
 });

@@ -92,48 +92,60 @@ export class SqliteKVStore implements IKVStore {
   async get<T = unknown>(key: string, options?: SignalOpts): Promise<T | null> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const row = this.db
-      .prepare(
-        `SELECT value FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-      )
-      .get(key, now()) as { value: string } | undefined;
-    return row ? decode<T>(row.value) : null;
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const row = this.db
+        .prepare(
+          `SELECT value FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+        )
+        .get(key, now()) as { value: string } | undefined;
+      return row ? decode<T>(row.value) : null;
+    });
   }
 
   async getMany<T = unknown>(keys: string[], options?: SignalOpts): Promise<Array<T | null>> {
     this.checkOpen();
     throwIfAborted(options?.signal);
     if (keys.length === 0) {return [];}
-    const ts = now();
-    const map = new Map<string, string>();
-    for (let i = 0; i < keys.length; i += SQL_CHUNK_SIZE) {
-      const chunk = keys.slice(i, i + SQL_CHUNK_SIZE);
-      const placeholders = chunk.map(() => '?').join(',');
-      const rows = this.db
-        .prepare(
-          `SELECT key, value FROM ${TABLE}
-           WHERE key IN (${placeholders}) AND (expires_at IS NULL OR expires_at > ?)`,
-        )
-        .all(...chunk, ts) as Array<{ key: string; value: string }>;
-      for (const r of rows) {
-        map.set(r.key, r.value);
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const ts = now();
+      const map = new Map<string, string>();
+      for (let i = 0; i < keys.length; i += SQL_CHUNK_SIZE) {
+        const chunk = keys.slice(i, i + SQL_CHUNK_SIZE);
+        const placeholders = chunk.map(() => '?').join(',');
+        const rows = this.db
+          .prepare(
+            `SELECT key, value FROM ${TABLE}
+             WHERE key IN (${placeholders}) AND (expires_at IS NULL OR expires_at > ?)`,
+          )
+          .all(...chunk, ts) as Array<{ key: string; value: string }>;
+        for (const r of rows) {
+          map.set(r.key, r.value);
+        }
       }
-    }
-    return keys.map((k) => {
-      const v = map.get(k);
-      return v === undefined ? null : decode<T>(v);
+      return keys.map((k) => {
+        const v = map.get(k);
+        return v === undefined ? null : decode<T>(v);
+      });
     });
   }
 
   async exists(key: string, options?: SignalOpts): Promise<boolean> {
     this.checkOpen();
     throwIfAborted(options?.signal);
-    const row = this.db
-      .prepare(
-        `SELECT 1 AS hit FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-      )
-      .get(key, now()) as { hit: number } | undefined;
-    return row !== undefined;
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const row = this.db
+        .prepare(
+          `SELECT 1 AS hit FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+        )
+        .get(key, now()) as { hit: number } | undefined;
+      return row !== undefined;
+    });
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -344,14 +356,17 @@ export class SqliteKVStore implements IKVStore {
 
   async ttl(key: string): Promise<number | null> {
     this.checkOpen();
-    const ts = now();
-    const row = this.db
-      .prepare(
-        `SELECT expires_at FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
-      )
-      .get(key, ts) as { expires_at: number | null } | undefined;
-    if (!row || row.expires_at === null) {return null;}
-    return row.expires_at - ts;
+    return this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      const ts = now();
+      const row = this.db
+        .prepare(
+          `SELECT expires_at FROM ${TABLE} WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)`,
+        )
+        .get(key, ts) as { expires_at: number | null } | undefined;
+      if (!row || row.expires_at === null) {return null;}
+      return row.expires_at - ts;
+    });
   }
 
   async expire(key: string, ttlMs: number): Promise<boolean> {
@@ -388,25 +403,27 @@ export class SqliteKVStore implements IKVStore {
     options?: { batchSize?: number } & SignalOpts,
   ): AsyncIterable<{ key: string; value: unknown }> {
     this.checkOpen();
-    const ts = now();
-    const sql = prefix
-      ? `SELECT key, value FROM ${TABLE} WHERE key LIKE ? ESCAPE '\\' AND (expires_at IS NULL OR expires_at > ?) ORDER BY key`
-      : `SELECT key, value FROM ${TABLE} WHERE expires_at IS NULL OR expires_at > ? ORDER BY key`;
-    const stmt = this.db.prepare(sql);
-    const iter = (prefix
-      ? stmt.iterate(likeEscape(prefix) + '%', ts)
-      : stmt.iterate(ts)) as IterableIterator<{ key: string; value: string }>;
+    throwIfAborted(options?.signal);
+    const snapshot = await this.handle.runWithTxLock(async () => {
+      this.checkOpen();
+      throwIfAborted(options?.signal);
+      const ts = now();
+      const sql = prefix
+        ? `SELECT key, value FROM ${TABLE} WHERE key LIKE ? ESCAPE '\\' AND (expires_at IS NULL OR expires_at > ?) ORDER BY key`
+        : `SELECT key, value FROM ${TABLE} WHERE expires_at IS NULL OR expires_at > ? ORDER BY key`;
+      const stmt = this.db.prepare(sql);
+      const rows = (prefix
+        ? stmt.all(likeEscape(prefix) + '%', ts)
+        : stmt.all(ts)) as Array<{ key: string; value: string }>;
+      return rows.map((row) => ({ key: row.key, value: JSON.parse(row.value) }));
+    });
     const batchSize = options?.batchSize ?? 100;
     let count = 0;
-    try {
-      for (const row of iter) {
-        if (options?.signal?.aborted) {break;}
-        yield { key: row.key, value: JSON.parse(row.value) };
-        count++;
-        if (count % batchSize === 0 && options?.signal?.aborted) {break;}
-      }
-    } finally {
-      iter.return?.();
+    for (const entry of snapshot) {
+      if (options?.signal?.aborted) {break;}
+      yield entry;
+      count++;
+      if (count % batchSize === 0 && options?.signal?.aborted) {break;}
     }
   }
 

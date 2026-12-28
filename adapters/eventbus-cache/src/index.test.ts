@@ -358,5 +358,44 @@ describe('CacheEventBusAdapter', () => {
       expect(await cache.zrangebyscore(`test:eventbus:${TEST_TOPIC}`, 0, Date.now())).toHaveLength(0);
       bus.dispose();
     });
+
+    it('does not re-deliver event C when A succeeds, B fails, and C succeeds across timestamps', async () => {
+      const base = Date.now();
+      await cache.zadd(
+        `test:eventbus:${TEST_TOPIC}`,
+        base + 1,
+        JSON.stringify({ id: 'ev-a', topic: TEST_TOPIC, data: { id: 'A' }, timestamp: base + 1 }),
+      );
+      await cache.zadd(
+        `test:eventbus:${TEST_TOPIC}`,
+        base + 2,
+        JSON.stringify({ id: 'ev-b', topic: TEST_TOPIC, data: { id: 'B' }, timestamp: base + 2 }),
+      );
+      await cache.zadd(
+        `test:eventbus:${TEST_TOPIC}`,
+        base + 3,
+        JSON.stringify({ id: 'ev-c', topic: TEST_TOPIC, data: { id: 'C' }, timestamp: base + 3 }),
+      );
+
+      const deliveries: string[] = [];
+      let bFailedOnce = false;
+
+      eventBus.subscribe<{ id: string }>(TEST_TOPIC, async (payload) => {
+        deliveries.push(payload.id);
+        if (payload.id === 'B' && !bFailedOnce) {
+          bFailedOnce = true;
+          throw new Error('transient failure on B');
+        }
+      });
+
+      // Poll 1: A ok (cursor advances to base+1), B fails (holds cursor), C ok (must stay in seenIds).
+      await vi.advanceTimersByTimeAsync(120);
+      // Poll 2: B retried and succeeds; C must NOT be re-delivered.
+      await vi.advanceTimersByTimeAsync(120);
+
+      expect(deliveries.filter((id) => id === 'A')).toHaveLength(1);
+      expect(deliveries.filter((id) => id === 'B')).toHaveLength(2);
+      expect(deliveries.filter((id) => id === 'C')).toHaveLength(1);
+    });
   });
 });

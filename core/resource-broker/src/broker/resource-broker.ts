@@ -340,6 +340,18 @@ export class ResourceBroker implements IResourceBroker {
       return { ...result, release: noopRelease };
     }
 
+    if (this.shuttingDown) {
+      try {
+        await this.rateLimitBackend.release(resource);
+      } catch {
+        // Best-effort release during shutdown race
+      }
+      return {
+        allowed: false,
+        release: noopRelease,
+      };
+    }
+
     const currentActive = this.activeProcessing.get(resource) ?? 0;
     this.activeProcessing.set(resource, currentActive + 1);
 
@@ -488,6 +500,8 @@ export class ResourceBroker implements IResourceBroker {
       retryableErrors: DEFAULT_RETRY_CONFIG.retryableErrors,
     };
 
+    let timedOutExecution: Promise<unknown> | undefined;
+
     try {
       for (let attempt = 0; attempt <= retryConfig.maxRetries; attempt++) {
         let timedOut = false;
@@ -512,6 +526,11 @@ export class ResourceBroker implements IResourceBroker {
           let result: unknown;
           try {
             result = await Promise.race([executionPromise, timeoutPromise]);
+          } catch (raceError) {
+            if (timedOut) {
+              timedOutExecution = executionPromise;
+            }
+            throw raceError;
           } finally {
             if (timeoutId !== undefined) {
               clearTimeout(timeoutId);
@@ -633,21 +652,38 @@ export class ResourceBroker implements IResourceBroker {
         totalTime: endTime - item.enqueuedAt,
       });
     } finally {
-      // Release rate limit slot only if still held (strict 1:1 with acquire())
-      if (hasPermit) {
-        try {
-          await this.rateLimitBackend.release(item.request.resource);
-        } catch {
-          // Best-effort release
+      let ownershipReleased = false;
+      const releaseOwnership = async (): Promise<void> => {
+        if (ownershipReleased) {
+          return;
         }
-        hasPermit = false;
-      }
+        ownershipReleased = true;
 
-      // Update active processing count without resurrecting an unregistered resource entry
-      this.activeQueuedCount = Math.max(0, this.activeQueuedCount - 1);
-      const currentActive = this.activeProcessing.get(item.request.resource);
-      if (currentActive !== undefined) {
-        this.activeProcessing.set(item.request.resource, Math.max(0, currentActive - 1));
+        // Release rate limit slot only if still held (strict 1:1 with acquire())
+        if (hasPermit) {
+          hasPermit = false;
+          try {
+            await this.rateLimitBackend.release(item.request.resource);
+          } catch {
+            // Best-effort release
+          }
+        }
+
+        // Update active processing count without resurrecting an unregistered resource entry
+        this.activeQueuedCount = Math.max(0, this.activeQueuedCount - 1);
+        const currentActive = this.activeProcessing.get(item.request.resource);
+        if (currentActive !== undefined) {
+          this.activeProcessing.set(item.request.resource, Math.max(0, currentActive - 1));
+        }
+      };
+
+      if (timedOutExecution) {
+        // Hold the concurrency permit & active slot until the still-running executor actually settles.
+        void timedOutExecution.finally(() => {
+          void releaseOwnership();
+        });
+      } else {
+        await releaseOwnership();
       }
     }
   }

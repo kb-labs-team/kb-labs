@@ -177,7 +177,12 @@ const ALLOWED_FILTER_OPERATORS = new Set([
 
 const mapField = (key: string): string => (key === 'id' ? '_id' : key);
 
-export const translateFilter = <T>(filter: DocumentFilter<T>): Filter<Document> => {
+const TTL_COMPARISON_OPERATORS = new Set(['$eq', '$ne', '$gt', '$gte', '$lt', '$lte']);
+
+export const translateFilter = <T>(
+  filter: DocumentFilter<T>,
+  meta?: CollectionMeta,
+): Filter<Document> => {
   const out: Record<string, unknown> = {};
   const extraAnd: Array<Record<string, unknown>> = [];
 
@@ -188,13 +193,14 @@ export const translateFilter = <T>(filter: DocumentFilter<T>): Filter<Document> 
       }
       const arr = value as Array<DocumentFilter<T>>;
       if (arr.length === 0) {continue;}
-      out[rawKey] = arr.map((sub) => translateFilter<T>(sub));
+      out[rawKey] = arr.map((sub) => translateFilter<T>(sub, meta));
       continue;
     }
     if (rawKey.startsWith('$')) {
       throw new Error(`[adapters-mongodb] Unsupported top-level filter operator "${rawKey}".`);
     }
     const key = mapField(rawKey);
+    const isTtlField = meta?.ttlPath !== undefined && (meta.ttlPath === rawKey || meta.ttlPath === key);
 
     if (value === null || value === undefined) {
       out[key] = null;
@@ -211,7 +217,7 @@ export const translateFilter = <T>(filter: DocumentFilter<T>): Filter<Document> 
       const opKeys = Object.keys(ops);
       const hasOperator = opKeys.some((k) => k.startsWith('$'));
       if (hasOperator) {
-        const { mongo, regexPatterns } = translateOperators(key, ops);
+        const { mongo, regexPatterns } = translateOperators(key, ops, isTtlField);
         if (Object.keys(mongo).length > 0) {
           out[key] = mongo;
         }
@@ -229,7 +235,7 @@ export const translateFilter = <T>(filter: DocumentFilter<T>): Filter<Document> 
         continue;
       }
     }
-    out[key] = value;
+    out[key] = isTtlField && typeof value === 'number' ? new Date(value) : value;
   }
 
   if (extraAnd.length > 0) {
@@ -246,6 +252,7 @@ export const translateFilter = <T>(filter: DocumentFilter<T>): Filter<Document> 
 const translateOperators = (
   field: string,
   ops: Record<string, unknown>,
+  isTtlField = false,
 ): { mongo: Record<string, unknown>; regexPatterns: string[] } => {
   const mongo: Record<string, unknown> = {};
   const regexPatterns: string[] = [];
@@ -271,6 +278,10 @@ const translateOperators = (
         throw new TypeError(`[adapters-mongodb] "$endsWith" on "${field}" must be a string.`);
       }
       regexPatterns.push(`${likeEscape(val)}$`);
+    } else if (isTtlField && TTL_COMPARISON_OPERATORS.has(op) && typeof val === 'number') {
+      mongo[op] = new Date(val);
+    } else if (isTtlField && (op === '$in' || op === '$nin') && Array.isArray(val)) {
+      mongo[op] = val.map((el) => (typeof el === 'number' ? new Date(el) : el));
     } else {
       mongo[op] = val;
     }
@@ -578,7 +589,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
     throwIfAborted(options?.signal);
     const meta = this.meta.get(collection);
     const col = this.db.collection(collection);
-    let cursor = col.find(applyTtlFilter(translateFilter<T>(filter), meta));
+    let cursor = col.find(applyTtlFilter(translateFilter<T>(filter, meta), meta));
     const proj = translateProjection<T, P>(options?.project);
     if (proj) {cursor = cursor.project(proj);}
     if (options?.sort) {cursor = cursor.sort(translateSort(options.sort) as Sort);}
@@ -597,7 +608,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
     throwIfAborted(options?.signal);
     const meta = this.meta.get(collection);
     const col = this.db.collection(collection);
-    let cursor = col.find(applyTtlFilter(translateFilter<T>(filter), meta));
+    let cursor = col.find(applyTtlFilter(translateFilter<T>(filter, meta), meta));
     const proj = translateProjection<T, P>(options?.project);
     if (proj) {cursor = cursor.project(proj);}
     if (options?.sort) {cursor = cursor.sort(translateSort(options.sort) as Sort);}
@@ -638,7 +649,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
     const meta = this.meta.get(collection);
     return this.db
       .collection(collection)
-      .countDocuments(applyTtlFilter(translateFilter<T>(filter), meta));
+      .countDocuments(applyTtlFilter(translateFilter<T>(filter, meta), meta));
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -697,7 +708,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
     throwIfAborted(options?.signal);
     const meta = this.meta.get(collection);
     const doc = await this.db.collection(collection).findOneAndUpdate(
-      translateFilter<T>(filter),
+      translateFilter<T>(filter, meta),
       buildUpdate<T>(update, { upsert: options?.upsert }, meta),
       { upsert: options?.upsert ?? false, returnDocument: 'after' },
     );
@@ -715,7 +726,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
     const meta = this.meta.get(collection);
     const result = await this.db
       .collection(collection)
-      .updateMany(translateFilter<T>(filter), buildUpdate<T>(update, {}, meta));
+      .updateMany(translateFilter<T>(filter, meta), buildUpdate<T>(update, {}, meta));
     return result.matchedCount;
   }
 
@@ -743,9 +754,10 @@ export class MongoDBAdapter implements IDocumentDatabase {
   ): Promise<number> {
     await this.ensureConnected();
     throwIfAborted(options?.signal);
+    const meta = this.meta.get(collection);
     const result = await this.db
       .collection(collection)
-      .deleteMany(translateFilter<T>(filter));
+      .deleteMany(translateFilter<T>(filter, meta));
     return result.deletedCount;
   }
 
@@ -785,14 +797,14 @@ export class MongoDBAdapter implements IDocumentDatabase {
         if (op.type === 'update') {
           return {
             updateOne: {
-              filter: translateFilter<T>(op.filter),
+              filter: translateFilter<T>(op.filter, meta),
               update: buildUpdate<T>(op.update, { upsert: op.upsert }, meta),
               upsert: op.upsert ?? false,
             },
           };
         }
         return {
-          deleteMany: { filter: translateFilter<T>(op.filter) },
+          deleteMany: { filter: translateFilter<T>(op.filter, meta) },
         };
       });
       const result = await this.db
@@ -859,7 +871,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
         const meta = collectionMeta.get(collection);
         let cursor = db
           .collection(collection)
-          .find(applyTtlFilter(translateFilter<T>(filter), meta), { session });
+          .find(applyTtlFilter(translateFilter<T>(filter, meta), meta), { session });
         const proj = translateProjection<T, P>(options?.project);
         if (proj) {cursor = cursor.project(proj);}
         if (options?.sort) {cursor = cursor.sort(translateSort(options.sort) as Sort);}
@@ -889,7 +901,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
         const meta = collectionMeta.get(collection);
         return db
           .collection(collection)
-          .countDocuments(applyTtlFilter(translateFilter<T>(filter), meta), { session });
+          .countDocuments(applyTtlFilter(translateFilter<T>(filter, meta), meta), { session });
       },
       async insertOne<T extends BaseDocument>(
         collection: string,
@@ -934,7 +946,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
         throwIfAborted(options?.signal);
         const meta = collectionMeta.get(collection);
         const doc = await db.collection(collection).findOneAndUpdate(
-          translateFilter<T>(filter),
+          translateFilter<T>(filter, meta),
           buildUpdate<T>(update, { upsert: options?.upsert }, meta),
           { session, upsert: options?.upsert ?? false, returnDocument: 'after' },
         );
@@ -950,7 +962,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
         const meta = collectionMeta.get(collection);
         const result = await db
           .collection(collection)
-          .updateMany(translateFilter<T>(filter), buildUpdate<T>(update, {}, meta), { session });
+          .updateMany(translateFilter<T>(filter, meta), buildUpdate<T>(update, {}, meta), { session });
         return result.matchedCount;
       },
       async updateById<T extends BaseDocument>(
@@ -974,9 +986,10 @@ export class MongoDBAdapter implements IDocumentDatabase {
         options?: SignalOpts,
       ): Promise<number> {
         throwIfAborted(options?.signal);
+        const meta = collectionMeta.get(collection);
         const result = await db
           .collection(collection)
-          .deleteMany(translateFilter<T>(filter), { session });
+          .deleteMany(translateFilter<T>(filter, meta), { session });
         return result.deletedCount;
       },
       async deleteById(collection: string, id: string, options?: SignalOpts): Promise<boolean> {

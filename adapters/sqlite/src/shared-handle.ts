@@ -43,7 +43,8 @@ export class Mutex {
 interface SharedEntry {
   handle: Database.Database;
   mutex: Mutex;
-  txContext: AsyncLocalStorage<boolean>;
+  txContext: AsyncLocalStorage<symbol>;
+  activeTxToken: symbol | null;
   refCount: number;
   readonly: boolean;
 }
@@ -64,9 +65,10 @@ export interface AcquireOpts {
 export interface SharedHandle {
   handle: Database.Database;
   mutex: Mutex;
-  txContext: AsyncLocalStorage<boolean>;
+  txContext: AsyncLocalStorage<symbol>;
   readonly: boolean;
   runWithTxLock: <T>(fn: () => Promise<T>) => Promise<T>;
+  runTransaction: <T>(fn: () => Promise<T>) => Promise<T>;
   release: () => void;
 }
 
@@ -83,7 +85,8 @@ export function acquireHandle(opts: AcquireOpts): SharedHandle {
     const entry: SharedEntry = {
       handle,
       mutex: new Mutex(),
-      txContext: new AsyncLocalStorage<boolean>(),
+      txContext: new AsyncLocalStorage<symbol>(),
+      activeTxToken: null,
       refCount: 1,
       readonly: requestedReadonly,
     };
@@ -122,7 +125,8 @@ export function acquireHandle(opts: AcquireOpts): SharedHandle {
   const entry: SharedEntry = {
     handle,
     mutex: new Mutex(),
-    txContext: new AsyncLocalStorage<boolean>(),
+    txContext: new AsyncLocalStorage<symbol>(),
+    activeTxToken: null,
     refCount: 1,
     readonly: requestedReadonly,
   };
@@ -132,11 +136,24 @@ export function acquireHandle(opts: AcquireOpts): SharedHandle {
 
 const makeRunWithTxLock = (entry: SharedEntry) =>
   <T>(fn: () => Promise<T>): Promise<T> => {
-    if (entry.txContext.getStore()) {
+    const token = entry.txContext.getStore();
+    if (token !== undefined && token === entry.activeTxToken) {
       return fn();
     }
     return entry.mutex.runExclusive(fn);
   };
+
+const makeRunTransaction = (entry: SharedEntry) =>
+  <T>(fn: () => Promise<T>): Promise<T> =>
+    entry.mutex.runExclusive(async () => {
+      const token = Symbol('sqlite-tx');
+      entry.activeTxToken = token;
+      try {
+        return await entry.txContext.run(token, fn);
+      } finally {
+        entry.activeTxToken = null;
+      }
+    });
 
 const wrapMemory = (entry: SharedEntry): SharedHandle => {
   let released = false;
@@ -146,6 +163,7 @@ const wrapMemory = (entry: SharedEntry): SharedHandle => {
     txContext: entry.txContext,
     readonly: entry.readonly,
     runWithTxLock: makeRunWithTxLock(entry),
+    runTransaction: makeRunTransaction(entry),
     release: () => {
       if (released) { return; }
       released = true;
@@ -163,6 +181,7 @@ const wrap = (key: string, entry: SharedEntry): SharedHandle => {
     txContext: entry.txContext,
     readonly: entry.readonly,
     runWithTxLock: makeRunWithTxLock(entry),
+    runTransaction: makeRunTransaction(entry),
     release: () => {
       if (released) { return; }
       released = true;
