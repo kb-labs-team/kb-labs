@@ -148,6 +148,33 @@ test('validateReleaseTrainManifest rejects prerelease versions on stable channel
   assert.equal(res2.valid, false);
   assert.ok(res2.errors.some((e) => e.includes('marketplace.releaseId is required')));
   assert.ok(res2.errors.some((e) => e.includes('marketplace.manifestSha256 must be a 64-character hex')));
+
+  const unverifiedManual = makeValidManifest({
+    state: 'staged',
+    platform: {
+      candidateId: 'unverified-manual',
+      runId: '100042',
+      bundleSha256: HEX64_B,
+      releaseIndexSha256: HEX64_C,
+    },
+  });
+  const res3 = validateReleaseTrainManifest(unverifiedManual);
+  assert.equal(res3.valid, false);
+  assert.ok(res3.errors.some((e) => e.includes('unverified-manual')));
+
+  const copiedPlanDigest = makeValidManifest({
+    state: 'staged',
+    planSha256: HEX64_A,
+    platform: {
+      candidateId: 'cand-42',
+      runId: '100042',
+      bundleSha256: HEX64_B,
+      releaseIndexSha256: HEX64_A,
+    },
+  });
+  const res4 = validateReleaseTrainManifest(copiedPlanDigest);
+  assert.equal(res4.valid, false);
+  assert.ok(res4.errors.some((e) => e.includes('must not equal planSha256')));
 });
 
 test('validateRollbackReceipt enforces separate kb.release-train-rollback/1 schema and immutable artifact retention', () => {

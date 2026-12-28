@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 
 // Runs inside the pinned Linux smoke image with Docker networking disabled.
 // The image supplies Node, the reviewed registry and the compiled Go test binary.
@@ -73,12 +73,23 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       !/^[a-f0-9]{64}$/.test(contract.lockSha256 ?? '') ||
       !/^candidate-platform-\d+\.\d+\.\d+-rc\.[1-9]\d*-stable-[a-f0-9]{12}$/.test(contract.packageTag ?? ''))
     throw new Error('Invalid independently verified smoke contract');
+  const signatureExists = existsSync('/inputs/release-index.json.sig');
+  if (contract.indexSignatureSha256 !== undefined) {
+    if (!/^[a-f0-9]{64}$/.test(contract.indexSignatureSha256) || !signatureExists)
+      throw new Error('Missing or invalid release-index.json.sig contract');
+  }
+  if (contract.releaseIndexPublicKey && (!signatureExists || !/^[a-f0-9]{64}$/.test(contract.indexSignatureSha256 ?? ''))) {
+    throw new Error('Missing release-index.json.sig required by releaseIndexPublicKey');
+  }
   mkdirSync('/tmp/home', { recursive: true });
   await runIsolatedRC({
     PATH: process.env.PATH, HOME:'/tmp/home', TMPDIR:'/tmp',
     COREPACK_HOME:'/opt/kb-rc/corepack',
     KB_RC_PNPM_METADATA:'/opt/kb-rc/pnpm.json', KB_RC_PNPM_TARBALL:'/opt/kb-rc/pnpm-11.4.0.tgz',
     KB_CREATE_BINARY:'/inputs/kb-create', KB_CREATE_RELEASE_INDEX:'/inputs/release-index.json',
+    ...(signatureExists ? { KB_CREATE_RELEASE_INDEX_SIGNATURE:'/inputs/release-index.json.sig' } : {}),
+    ...(contract.indexSignatureSha256 ? { KB_CREATE_EXPECTED_INDEX_SIGNATURE_SHA256:contract.indexSignatureSha256 } : {}),
+    ...(contract.releaseIndexPublicKey ? { KB_CREATE_RELEASE_INDEX_PUBLIC_KEY:contract.releaseIndexPublicKey } : {}),
     KB_CREATE_EXPECTED_BINARY_SHA256:contract.binarySha256,
     KB_CREATE_EXPECTED_INDEX_SHA256:contract.indexSha256, KB_CREATE_PACKAGE_TAG:contract.packageTag,
     KB_OFFLINE_DIRECTORY:'/inputs/offline', KB_OFFLINE_MANIFEST:'/inputs/offline/manifest.json',
