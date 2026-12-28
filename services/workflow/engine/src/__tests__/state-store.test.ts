@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { StateStore } from '../state-store.js';
 import { withLock } from '../lock.js';
 import type { WorkflowRun, JobRun } from '@kb-labs/workflow-contracts';
+import type { BaseDocument } from '@kb-labs/core-platform/adapters';
 import type { ICache } from '@kb-labs/core-platform';
 import { InMemoryDocumentDatabase, InMemoryStorage } from '@kb-labs/core-platform/inmemory';
 import { mockLogger } from '@kb-labs/shared-testing';
@@ -617,7 +618,9 @@ describe('StateStore', () => {
       jobs: ['run-legacy-active:build'],
     });
 
-    const [stored] = await docs.find<{ revision: number; hasActiveWork?: boolean }>(
+    const [stored] = await docs.find<
+      BaseDocument & { projectId: string; runId: string; revision: number; hasActiveWork?: boolean }
+    >(
       'workflow_run_records_v1',
       { projectId, runId: legacyActive.id },
       { limit: 1 },
