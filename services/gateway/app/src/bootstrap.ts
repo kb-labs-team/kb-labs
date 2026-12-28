@@ -1206,7 +1206,9 @@ export function resolveAuthRuntimeConfig(
   const cookieSecure =
     env.AUTH_COOKIE_SECURE === "false"
       ? false
-      : (authConfig?.cookieSecure ?? true);
+      : env.AUTH_COOKIE_SECURE === "true"
+        ? true
+        : (authConfig?.cookieSecure ?? true);
 
   return {
     accessTtlSec,
