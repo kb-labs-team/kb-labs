@@ -31,7 +31,13 @@ import {
   type AdapterManifest,
 } from '@kb-labs/core-platform';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
-import { loadContainedPluginManifest, readManifestCache } from '@kb-labs/marketplace-core';
+import {
+  AdapterManifestLoadError,
+  ScopeResolutionError,
+  loadAdapterManifestStatic,
+  loadContainedPluginManifest,
+  readManifestCache,
+} from '@kb-labs/marketplace-core';
 import type { InstallResultEntry, RegistryCatalogPackage, RegistryCatalogSummary, ScopeContext } from '@kb-labs/marketplace-contracts';
 import { RegistryCatalogClientError } from '@kb-labs/marketplace-npm';
 import {
@@ -192,23 +198,46 @@ export async function lookupCatalogPackageForSpec(
 async function readContainedJsonSafe(
   resolvedRoot: string,
   relativePath: string,
-): Promise<Record<string, unknown> | null> {
+): Promise<{ status: 'present'; data: Record<string, unknown> } | { status: 'absent' } | { status: 'invalid' }> {
   const target = path.resolve(resolvedRoot, relativePath);
-  const realFile = await fs.realpath(target).catch(() => null);
-  if (!realFile || (realFile !== resolvedRoot && !realFile.startsWith(resolvedRoot + path.sep))) {
-    return null;
+  const rel = path.relative(resolvedRoot, target);
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return { status: 'invalid' };
   }
-  return readJsonSafe(realFile);
+  try {
+    await fs.lstat(target);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? { status: 'absent' } : { status: 'invalid' };
+  }
+  let realFile: string;
+  try {
+    realFile = await fs.realpath(target);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? { status: 'absent' } : { status: 'invalid' };
+  }
+  if (realFile !== resolvedRoot && !realFile.startsWith(resolvedRoot + path.sep)) {
+    return { status: 'invalid' };
+  }
+  const data = await readJsonSafe(realFile);
+  return data ? { status: 'present', data } : { status: 'invalid' };
 }
 
-export async function resolveAuthoritativeInstalledPermissions(
+export type AuthoritativeInstalledPermissionsResult =
+  | { status: 'resolved'; permissions: unknown }
+  | { status: 'not-installed' }
+  | { status: 'unresolved'; reason: string };
+
+export async function resolveAuthoritativeInstalledPermissionsResult(
   marketplace: FastifyInstance['marketplace'],
   ctx: ScopeContext,
   canonicalId: string,
   catalogPkg?: RegistryCatalogPackage | null,
-): Promise<unknown> {
+): Promise<AuthoritativeInstalledPermissionsResult> {
   const svc = marketplace as unknown as {
     getPlatformRoot?: () => string;
+    resolveScopeRoot?: (scopeCtx: ScopeContext) => string;
     getEntry?: (scopeCtx: ScopeContext, id: string) => Promise<Record<string, unknown> | null>;
     list?: (scopeCtx: ScopeContext) => Promise<Array<Record<string, unknown>>>;
   };
@@ -221,12 +250,27 @@ export async function resolveAuthoritativeInstalledPermissions(
   }
   if (!entry) {
     // Package is not installed in this scope — never trust caller-supplied currentPermissions.
-    return [];
+    return { status: 'not-installed' };
   }
-  const platformRoot = typeof svc.getPlatformRoot === 'function' ? svc.getPlatformRoot() : process.cwd();
-  const scopeRoot = ctx.scope === 'project' && ctx.projectRoot
-    ? path.resolve(ctx.projectRoot)
-    : path.resolve(platformRoot);
+  let scopeRoot: string;
+  if (typeof svc.resolveScopeRoot === 'function') {
+    try {
+      scopeRoot = svc.resolveScopeRoot(ctx);
+    } catch (err) {
+      if (err instanceof ScopeResolutionError) {
+        return { status: 'unresolved', reason: 'Project scope root could not be resolved.' };
+      }
+      return { status: 'unresolved', reason: 'Installed package scope root could not be resolved.' };
+    }
+  } else if (ctx.scope === 'project') {
+    if (!ctx.projectRoot) {
+      return { status: 'unresolved', reason: 'Project scope root could not be resolved.' };
+    }
+    scopeRoot = path.resolve(ctx.projectRoot);
+  } else {
+    const platformRoot = typeof svc.getPlatformRoot === 'function' ? svc.getPlatformRoot() : process.cwd();
+    scopeRoot = path.resolve(platformRoot);
+  }
   const rawPackagePath = typeof entry.link === 'string' && entry.link.length > 0
     ? entry.link
     : (typeof entry.resolvedPath === 'string' && entry.resolvedPath.length > 0 ? entry.resolvedPath : undefined);
@@ -234,33 +278,78 @@ export async function resolveAuthoritativeInstalledPermissions(
     const candidateRoot = path.isAbsolute(rawPackagePath)
       ? rawPackagePath
       : path.resolve(scopeRoot, rawPackagePath);
-    const resolvedRoot = await fs.realpath(candidateRoot).catch(() => null);
+    let resolvedRoot: string | null = null;
+    try {
+      resolvedRoot = await fs.realpath(candidateRoot);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        if (typeof entry.link === 'string' && entry.link.length > 0) {
+          return { status: 'unresolved', reason: 'Linked package directory does not exist.' };
+        }
+      } else {
+        return { status: 'unresolved', reason: 'Installed package directory could not be accessed.' };
+      }
+    }
     if (resolvedRoot) {
       const discovered = await loadContainedPluginManifest(resolvedRoot);
       if (discovered.kind === 'manifest') {
-        return discovered.manifest.permissions ?? [];
+        return { status: 'resolved', permissions: discovered.manifest.permissions ?? [] };
       }
       if (discovered.kind === 'failed') {
-        // Package declares a plugin manifest that is missing, invalid, or escapes packageRoot — fail closed.
-        return [];
+        return { status: 'unresolved', reason: 'Installed plugin manifest could not be loaded or validated.' };
       }
-      // Not a V3 plugin package (e.g. legacy manifest.json / package.json metadata): check contained JSON fallbacks.
+      // Not a V3 plugin package (e.g. legacy manifest.json / package.json / adapter metadata): check contained JSON fallbacks.
       const manifestJson = await readContainedJsonSafe(resolvedRoot, 'manifest.json');
-      if (manifestJson && 'permissions' in manifestJson && manifestJson.permissions !== undefined) {
-        return manifestJson.permissions;
+      if (manifestJson.status === 'invalid') {
+        return { status: 'unresolved', reason: 'Installed manifest.json could not be read safely.' };
+      }
+      if (manifestJson.status === 'present') {
+        if ('permissions' in manifestJson.data && manifestJson.data.permissions !== undefined) {
+          return { status: 'resolved', permissions: manifestJson.data.permissions };
+        }
+        if ('id' in manifestJson.data || 'schema' in manifestJson.data) {
+          return { status: 'resolved', permissions: [] };
+        }
       }
       const pkgJson = await readContainedJsonSafe(resolvedRoot, 'package.json');
-      if (pkgJson) {
-        const kbLabs = pkgJson.kbLabs && typeof pkgJson.kbLabs === 'object' ? (pkgJson.kbLabs as Record<string, unknown>) : undefined;
+      if (pkgJson.status === 'invalid') {
+        return { status: 'unresolved', reason: 'Installed package.json could not be read safely.' };
+      }
+      if (pkgJson.status === 'present') {
+        const kbLabs = pkgJson.data.kbLabs && typeof pkgJson.data.kbLabs === 'object' ? (pkgJson.data.kbLabs as Record<string, unknown>) : undefined;
         if (kbLabs && kbLabs.permissions !== undefined) {
-          return kbLabs.permissions;
+          return { status: 'resolved', permissions: kbLabs.permissions };
         }
-        const kb = pkgJson.kb && typeof pkgJson.kb === 'object' ? (pkgJson.kb as Record<string, unknown>) : undefined;
+        const kb = pkgJson.data.kb && typeof pkgJson.data.kb === 'object' ? (pkgJson.data.kb as Record<string, unknown>) : undefined;
         if (kb && kb.permissions !== undefined) {
-          return kb.permissions;
+          return { status: 'resolved', permissions: kb.permissions };
         }
-        if (pkgJson.permissions !== undefined) {
-          return pkgJson.permissions;
+        if (pkgJson.data.permissions !== undefined) {
+          return { status: 'resolved', permissions: pkgJson.data.permissions };
+        }
+        let adapterManifest: Record<string, unknown> | null = null;
+        try {
+          adapterManifest = await loadAdapterManifestStatic(resolvedRoot, canonicalId);
+        } catch (err) {
+          if (err instanceof AdapterManifestLoadError) {
+            return { status: 'unresolved', reason: 'Installed adapter manifest could not be loaded.' };
+          }
+          throw err;
+        }
+        if (adapterManifest) {
+          return {
+            status: 'resolved',
+            permissions: 'permissions' in adapterManifest && adapterManifest.permissions !== undefined
+              ? adapterManifest.permissions
+              : [],
+          };
+        }
+        const adapterField = kb && typeof kb.adapter === 'object' && kb.adapter !== null
+          ? (kb.adapter as Record<string, unknown>)
+          : undefined;
+        if (typeof adapterField?.manifest === 'string' && adapterField.manifest.length > 0) {
+          return { status: 'unresolved', reason: 'Declared adapter manifest could not be loaded.' };
         }
       }
     }
@@ -273,16 +362,26 @@ export async function resolveAuthoritativeInstalledPermissions(
     && entry.integrity.length > 0
     && cacheEntry.integrity === entry.integrity
   ) {
-    return cacheEntry.manifest.permissions ?? [];
+    return { status: 'resolved', permissions: cacheEntry.manifest.permissions ?? [] };
   }
   if (typeof entry.version === 'string' && catalogPkg) {
     const installedVer = catalogPkg.versions.find((v) => v.version === entry.version);
     if (installedVer?.meta?.permissions !== undefined) {
-      return installedVer.meta.permissions;
+      return { status: 'resolved', permissions: installedVer.meta.permissions };
     }
   }
-  // Fail closed when authoritative installed permissions cannot be resolved.
-  return [];
+  // Distinct unresolved status so /trust/grant rejects instead of persisting empty permissions.
+  return { status: 'unresolved', reason: 'Authoritative permissions for the installed package could not be verified.' };
+}
+
+export async function resolveAuthoritativeInstalledPermissions(
+  marketplace: FastifyInstance['marketplace'],
+  ctx: ScopeContext,
+  canonicalId: string,
+  catalogPkg?: RegistryCatalogPackage | null,
+): Promise<unknown> {
+  const result = await resolveAuthoritativeInstalledPermissionsResult(marketplace, ctx, canonicalId, catalogPkg);
+  return result.status === 'resolved' ? result.permissions : [];
 }
 
 async function enforcePermissionDiffApproval(

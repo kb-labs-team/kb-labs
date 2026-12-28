@@ -11,6 +11,7 @@ export {
   MarketplaceBootstrapInstallError,
   MarketplaceVersionError,
   PackageClassificationError,
+  loadAdapterManifestStatic,
   loadContainedPluginManifest,
   mergeScopedEntries,
 } from './marketplace-service.js';

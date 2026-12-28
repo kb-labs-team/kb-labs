@@ -1286,8 +1286,167 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       });
       expect(brokenRejected.statusCode).toBe(409);
       expect(brokenRejected.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      // Omitted or empty permissions MUST also fail closed when manifest resolution fails.
+      for (const extra of [{}, { permissions: [] }, { permissions: {} }]) {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/api/v1/marketplace/trust/grant',
+          headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+          payload: {
+            id: '@kb-labs/broken-declared',
+            kind: 'plugin',
+            scope: 'platform',
+            mode: 'live-dev-path',
+            version: '1.0.0',
+            resolvedPath: './plugins/broken-declared',
+            source: 'local',
+            isLinked: true,
+            ...extra,
+          },
+        });
+        expect(res.statusCode).toBe(409);
+        expect(res.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+      }
     } finally {
       await app.close();
+    }
+  });
+
+  // case: S-433.4
+  it('rejects escaping plugin manifest symlinks and honors constructor-configured projectRoot on /trust/grant', async () => {
+    const { symlinkSync } = await import('node:fs');
+    const outsideDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-outside-'));
+    const projectDir = mkdtempSync(path.join(tmpdir(), 'kb-mkt-proj-'));
+    try {
+      // Symlinked kb.plugin.json escaping packageRoot must fail closed before reading.
+      const escapedManifestPath = path.join(outsideDir, 'outside-plugin.json');
+      writeFileSync(escapedManifestPath, JSON.stringify({
+        schema: 'kb.plugin/3',
+        id: '@kb-labs/escaped-symlink',
+        version: '1.0.0',
+        permissions: [],
+      }));
+      const symlinkPluginDir = path.join(root, 'plugins', 'escaped-symlink');
+      mkdirSync(symlinkPluginDir, { recursive: true });
+      writeFileSync(path.join(symlinkPluginDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/escaped-symlink',
+        version: '1.0.0',
+      }));
+      symlinkSync(escapedManifestPath, path.join(symlinkPluginDir, 'kb.plugin.json'));
+
+      mkdirSync(path.join(root, '.kb'), { recursive: true });
+      writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          '@kb-labs/escaped-symlink': {
+            link: './plugins/escaped-symlink',
+            enabled: true,
+            source: 'local',
+            version: '1.0.0',
+          },
+          '@kb-labs/scoped-plugin': {
+            link: './plugins/scoped-plugin',
+            enabled: true,
+            source: 'local',
+            version: '1.0.0',
+          },
+        },
+      }));
+      const platformScopedDir = path.join(root, 'plugins', 'scoped-plugin');
+      mkdirSync(platformScopedDir, { recursive: true });
+      writeFileSync(path.join(platformScopedDir, 'kb.plugin.json'), JSON.stringify({
+        schema: 'kb.plugin/3',
+        id: '@kb-labs/scoped-plugin',
+        version: '1.0.0',
+        permissions: { env: { read: ['PLATFORM_ONLY'] } },
+      }));
+
+      // Distinct project root with its own lock and permissions.
+      const projectScopedPerms = { env: { read: ['PROJECT_ONLY'] } };
+      const projectScopedDir = path.join(projectDir, 'plugins', 'scoped-plugin');
+      mkdirSync(projectScopedDir, { recursive: true });
+      writeFileSync(path.join(projectScopedDir, 'kb.plugin.json'), JSON.stringify({
+        schema: 'kb.plugin/3',
+        id: '@kb-labs/scoped-plugin',
+        version: '1.0.0',
+        permissions: projectScopedPerms,
+      }));
+      mkdirSync(path.join(projectDir, '.kb'), { recursive: true });
+      writeFileSync(path.join(projectDir, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          '@kb-labs/scoped-plugin': {
+            link: './plugins/scoped-plugin',
+            enabled: true,
+            source: 'local',
+            version: '1.0.0',
+          },
+        },
+      }));
+
+      const baseLogger = new NoOpLogger();
+      const logger = createContextLogger(baseLogger, {
+        applicationId: 'marketplace-api-test',
+        serviceId: 'marketplace',
+        instanceId: 'test',
+        layer: 'service',
+      });
+      const service = new MarketplaceService({
+        platformRoot: root,
+        projectRoot: projectDir,
+        sources: [],
+        logger: baseLogger,
+        allowLocalPaths: true,
+        resolveSelectedAdapterSlot: async () => null,
+      });
+      const app = await createServer({ service, logger });
+      try {
+        const escapedRes = await app.inject({
+          method: 'POST',
+          url: '/api/v1/marketplace/trust/grant',
+          headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+          payload: {
+            id: '@kb-labs/escaped-symlink',
+            kind: 'plugin',
+            scope: 'platform',
+            mode: 'live-dev-path',
+            version: '1.0.0',
+            resolvedPath: './plugins/escaped-symlink',
+            source: 'local',
+            isLinked: true,
+          },
+        });
+        expect(escapedRes.statusCode).toBe(409);
+        expect(escapedRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+        const projectGrant = await app.inject({
+          method: 'POST',
+          url: '/api/v1/marketplace/trust/grant',
+          headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+          payload: {
+            id: '@kb-labs/scoped-plugin',
+            kind: 'plugin',
+            scope: 'project',
+            projectId: 'proj-default',
+            mode: 'live-dev-path',
+            version: '1.0.0',
+            resolvedPath: './plugins/scoped-plugin',
+            source: 'local',
+            permissions: projectScopedPerms,
+            isLinked: true,
+          },
+        });
+        expect(projectGrant.statusCode).toBe(200);
+        expect(projectGrant.json().data.grant.permissionsFingerprint).toBe(
+          computePermissionsFingerprint(projectScopedPerms),
+        );
+      } finally {
+        await app.close();
+      }
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+      rmSync(projectDir, { recursive: true, force: true });
     }
   });
 });

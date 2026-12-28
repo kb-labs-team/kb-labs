@@ -13,7 +13,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import { IntegrityMismatchError, type IExtensionStore } from '@kb-labs/core-extension-store';
-import { entryRequiresTrustApproval, type ILogger } from '@kb-labs/core-platform';
+import { declaredManifestPath, entryRequiresTrustApproval, type ILogger } from '@kb-labs/core-platform';
 import { createErrorEnvelope, createUntrustedErrorEnvelope, ErrorEnvelopeError, type DetailsFor } from '@kb-labs/core-platform/error-envelope';
 import { resolveMarketplaceLockScope } from '@kb-labs/core-discovery';
 import { glob } from 'glob';
@@ -338,6 +338,11 @@ export class MarketplaceService implements MarketplaceServiceAPI {
   /** Protected platform root used for platform-owned trust grants (`S-433.1`). */
   getPlatformRoot(): string {
     return this.roots.platformRoot;
+  }
+
+  /** Resolve the filesystem root for `ctx`, honoring constructor `projectRoot` (`S-433`). */
+  resolveScopeRoot(ctx: ScopeContext): string {
+    return resolveScopeRoot(this.roots, ctx);
   }
 
   /** Whether local filesystem paths (`--link` / `live-dev-path`) are allowed on this host. */
@@ -3099,9 +3104,15 @@ async function resolveContainedFile(
   if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
     return undefined;
   }
-  const realCandidate = await fs.realpath(resolvedCandidate).catch(() => undefined);
-  if (!realCandidate) {
-    return undefined;
+  let realCandidate: string;
+  try {
+    realCandidate = await fs.realpath(resolvedCandidate);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return undefined;
+    }
+    throw err;
   }
   const realRel = path.relative(resolvedRoot, realCandidate);
   if (realRel === '..' || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) {
@@ -3118,36 +3129,106 @@ export type ContainedPluginManifestResult =
 /**
  * Resolve a static V3 plugin manifest using canonical `@kb-labs/core-discovery`
  * rules (`package.json` `kb.manifest` -> `<dir>/manifest.json` or `.json`, else
- * root `kb.plugin.json`) while enforcing `fs.realpath` containment inside
- * `packageRoot`.
+ * root `kb.plugin.json`) while enforcing `fs.realpath` containment BEFORE
+ * reading any file or invoking `loadManifestFile`.
  */
 export async function loadContainedPluginManifest(
   packageRoot: string,
 ): Promise<ContainedPluginManifestResult> {
-  const resolvedRoot = await fs.realpath(packageRoot).catch(() => null);
-  if (!resolvedRoot) {
-    return { kind: 'not-plugin' };
+  let resolvedRoot: string;
+  try {
+    resolvedRoot = await fs.realpath(packageRoot);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? { kind: 'not-plugin' } : { kind: 'failed' };
   }
-  const pkgPath = path.join(resolvedRoot, 'package.json');
-  const pkgReal = await fs.realpath(pkgPath).catch((err: NodeJS.ErrnoException) =>
-    err?.code === 'ENOENT' ? undefined : null,
-  );
-  if (
-    pkgReal === null
-    || (pkgReal !== undefined && pkgReal !== resolvedRoot && !pkgReal.startsWith(resolvedRoot + path.sep))
-  ) {
-    return { kind: 'failed' };
+
+  let declaredField: string | undefined;
+  const rawPkgPath = path.join(resolvedRoot, 'package.json');
+  let pkgExists = false;
+  try {
+    await fs.lstat(rawPkgPath);
+    pkgExists = true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      return { kind: 'failed' };
+    }
   }
+  if (pkgExists) {
+    let containedPkgPath: string | undefined;
+    try {
+      containedPkgPath = await resolveContainedFile(resolvedRoot, resolvedRoot, 'package.json');
+    } catch {
+      return { kind: 'failed' };
+    }
+    if (!containedPkgPath) {
+      return { kind: 'failed' };
+    }
+    try {
+      const pkg = JSON.parse(await fs.readFile(containedPkgPath, 'utf-8')) as unknown;
+      if (!isPlainRecord(pkg)) {
+        return { kind: 'failed' };
+      }
+      declaredField = declaredManifestPath(pkg);
+    } catch {
+      return { kind: 'failed' };
+    }
+  }
+
+  if (declaredField !== undefined) {
+    const absDeclared = path.resolve(resolvedRoot, declaredField);
+    const relDeclared = path.relative(resolvedRoot, absDeclared);
+    if (relDeclared === '..' || relDeclared.startsWith(`..${path.sep}`) || path.isAbsolute(relDeclared)) {
+      return { kind: 'failed' };
+    }
+    const ext = path.extname(absDeclared);
+    let expectedStaticPath: string;
+    if (ext === '.json') {
+      expectedStaticPath = absDeclared;
+    } else if (ext === '.js' || ext === '.mjs' || ext === '.cjs') {
+      expectedStaticPath = path.join(path.dirname(absDeclared), 'manifest.json');
+    } else {
+      return { kind: 'failed' };
+    }
+    let containedManifest: string | undefined;
+    try {
+      containedManifest = await resolveContainedFile(
+        resolvedRoot,
+        resolvedRoot,
+        path.relative(resolvedRoot, expectedStaticPath),
+      );
+    } catch {
+      return { kind: 'failed' };
+    }
+    if (!containedManifest) {
+      return { kind: 'failed' };
+    }
+  } else {
+    const rawRootPlugin = path.join(resolvedRoot, 'kb.plugin.json');
+    try {
+      await fs.lstat(rawRootPlugin);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      return code === 'ENOENT' || code === 'ENOTDIR' ? { kind: 'not-plugin' } : { kind: 'failed' };
+    }
+    let containedRootPlugin: string | undefined;
+    try {
+      containedRootPlugin = await resolveContainedFile(resolvedRoot, resolvedRoot, 'kb.plugin.json');
+    } catch {
+      return { kind: 'failed' };
+    }
+    if (!containedRootPlugin) {
+      return { kind: 'failed' };
+    }
+  }
+
   const diag = new DiagnosticCollector();
   const result = await loadManifestFile(resolvedRoot, diag);
   if (result.kind === 'not-plugin') {
     return { kind: 'not-plugin' };
   }
   if (result.kind === 'failed') {
-    return { kind: 'failed' };
-  }
-  const realManifest = await fs.realpath(result.loaded.manifestPath).catch(() => null);
-  if (!realManifest || (realManifest !== resolvedRoot && !realManifest.startsWith(resolvedRoot + path.sep))) {
     return { kind: 'failed' };
   }
   return { kind: 'manifest', manifest: result.loaded.manifest };
@@ -3200,10 +3281,11 @@ export async function loadAdapterManifestStatic(
       if (realManifest) {
         candidatePaths.push(realManifest);
       }
-    }
-    const realIndex = await resolveContainedFile(packageRoot, resolvedRoot, path.join('dist', 'index.js'));
-    if (realIndex && !candidatePaths.includes(realIndex)) {
-      candidatePaths.push(realIndex);
+    } else {
+      const realIndex = await resolveContainedFile(packageRoot, resolvedRoot, path.join('dist', 'index.js'));
+      if (realIndex) {
+        candidatePaths.push(realIndex);
+      }
     }
 
     for (const filePath of candidatePaths) {

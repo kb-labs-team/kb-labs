@@ -30,6 +30,7 @@ import {
 import {
   lookupCatalogPackageForSpec,
   resolveAuthoritativeInstalledPermissions,
+  resolveAuthoritativeInstalledPermissionsResult,
 } from './packages.js';
 
 interface StoredRegistrySource {
@@ -404,9 +405,29 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
     const isRequestedVersionInstalled = installedEntry !== null
       && (body.source !== 'registry' || installedEntry.version === body.version);
     if (isRequestedVersionInstalled || catalogPermissions !== undefined) {
-      const authoritativePermissions = isRequestedVersionInstalled
-        ? await resolveAuthoritativeInstalledPermissions(server.marketplace, scopeCtx, body.id, catalogPkg)
-        : catalogPermissions;
+      let authoritativePermissions: unknown;
+      if (isRequestedVersionInstalled) {
+        const resolved = await resolveAuthoritativeInstalledPermissionsResult(
+          server.marketplace,
+          scopeCtx,
+          body.id,
+          catalogPkg,
+        );
+        if (resolved.status !== 'resolved') {
+          return reply.code(409).send({
+            ok: false,
+            error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
+              details: { packageId: body.id },
+              message: resolved.status === 'unresolved'
+                ? resolved.reason
+                : 'Authoritative permissions for the installed package could not be verified.',
+            }),
+          });
+        }
+        authoritativePermissions = resolved.permissions;
+      } else {
+        authoritativePermissions = catalogPermissions;
+      }
       const authoritativeFingerprint = computePermissionsFingerprint(authoritativePermissions);
       const fingerprintMismatch = body.permissionsFingerprint !== undefined
         && body.permissionsFingerprint !== authoritativeFingerprint;
@@ -440,9 +461,18 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
     }
 
     const platformRoot = server.marketplace.getPlatformRoot();
-    const relativeBase = body.scope === 'project' && body.projectRoot
-      ? path.resolve(body.projectRoot)
-      : platformRoot;
+    let relativeBase = platformRoot;
+    if (body.scope === 'project') {
+      if (body.projectRoot) {
+        relativeBase = path.resolve(body.projectRoot);
+      } else if (typeof server.marketplace.resolveScopeRoot === 'function') {
+        try {
+          relativeBase = server.marketplace.resolveScopeRoot(scopeCtx);
+        } catch {
+          relativeBase = platformRoot;
+        }
+      }
+    }
     const normalizedResolvedPath = body.resolvedPath
       ? (path.isAbsolute(body.resolvedPath)
         ? path.resolve(body.resolvedPath)
