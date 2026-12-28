@@ -4,6 +4,7 @@
 package v2cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,6 +125,7 @@ type commandDependencies struct {
 	Marketplace      marketplace.InstallClient
 	Command          *cobra.Command
 	Executable       string
+	SelfUpdate       func(context.Context, launcherSelfUpdateOptions) (launcherUpdateResult, *diag.Diag)
 }
 
 func productionCommandDependencies(command *cobra.Command) commandDependencies {

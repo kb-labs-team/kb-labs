@@ -92,6 +92,8 @@ export interface ProjectUpstream {
   socketPath?: string;
   /** Set on the proxied request; replaces any client-supplied header of the same name. */
   headers: Readonly<Record<string, string>>;
+  /** Aborted when the runtime begins reloading or stopping so persistent leases can close cleanly. */
+  signal?: AbortSignal;
   /** Called exactly once when the proxied exchange has ended, whatever the outcome. */
   release(): void;
 }
@@ -1652,9 +1654,38 @@ export async function registerProjectRoutes(
 
             const clientSocket = client as unknown as WebSocket;
             const projectUpstream = pending.upstream;
-            const release = pending.release;
+            const leaseSignal =
+              "signal" in projectUpstream && projectUpstream.signal instanceof AbortSignal
+                ? projectUpstream.signal
+                : undefined;
             let projectWs: WebSocket | undefined;
             let clientClosed = false;
+            const onAbortEarly = (): void => {
+              clientClosed = true;
+              if (clientSocket.readyState === WebSocket.OPEN) {
+                clientSocket.close(1012, "Service Restart");
+              }
+              pending.release();
+            };
+            if (leaseSignal?.aborted) {
+              onAbortEarly();
+              return;
+            }
+            const stopWsWatchRef: { current?: () => void } = {};
+            const onLeaseAbort = (): void => {
+              clientClosed = true;
+              stopWsWatchRef.current?.();
+              if (clientSocket.readyState === WebSocket.OPEN) {
+                clientSocket.close(1012, "Service Restart");
+              }
+              projectWs?.terminate();
+              release();
+            };
+            const release = (): void => {
+              leaseSignal?.removeEventListener("abort", onLeaseAbort);
+              pending.release();
+            };
+            leaseSignal?.addEventListener("abort", onLeaseAbort, { once: true });
             const wsManifests = resolveManifests();
             const wsPluginId = extractProjectPluginIdFromSuffix(
               route.path.replace(/^\/+/, ""),
@@ -1674,6 +1705,7 @@ export async function registerProjectRoutes(
                 release();
               },
             );
+            stopWsWatchRef.current = stopWsWatch;
             clientSocket.once("close", () => {
               clientClosed = true;
               stopWsWatch?.();

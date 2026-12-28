@@ -165,3 +165,37 @@ func TestSnapshotRetentionKeepsNewestRecoveryBoundaries(t *testing.T) {
 		t.Fatalf("retained snapshots = %#v", items)
 	}
 }
+
+// case: S-024.12
+func TestPruneSnapshotsProtectingKeepsReferencedRollbackSnapshot(t *testing.T) {
+	root := t.TempDir()
+	snapshotsDir := filepath.Join(root, "snapshots")
+	var ids []string
+	for _, created := range []int64{1, 2, 3, 4} {
+		if err := Write(root, contracts.InstallReceipt{Schema: contracts.ReceiptSchema, ID: fmt.Sprintf("receipt-%d", created), Plan: contracts.ResolvedInstallPlan{PlanHash: fmt.Sprintf("plan-%d", created)}}); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := CreateSnapshot(root, snapshotsDir, time.Unix(created, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, snap.ID)
+	}
+	protectedOldest := ids[0]
+	if err := PruneSnapshotsProtecting(snapshotsDir, 2, protectedOldest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadSnapshot(snapshotsDir, protectedOldest); err != nil {
+		t.Fatalf("protected rollback snapshot %s was deleted: %v", protectedOldest, err)
+	}
+	items, err := ListSnapshots(snapshotsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("retained snapshots count = %d, want 3 (2 newest + 1 protected): %#v", len(items), items)
+	}
+	if _, err := os.Stat(SnapshotPath(snapshotsDir, ids[1])); !os.IsNotExist(err) {
+		t.Fatalf("expected unprotected older snapshot %s pruned, stat err = %v", ids[1], err)
+	}
+}

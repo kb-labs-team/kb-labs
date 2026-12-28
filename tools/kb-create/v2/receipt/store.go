@@ -67,6 +67,13 @@ func ListSnapshots(directory string) ([]SnapshotUsage, error) {
 }
 
 func PruneSnapshots(directory string, keep int) error {
+	return PruneSnapshotsProtecting(directory, keep)
+}
+
+// PruneSnapshotsProtecting removes recovery snapshots older than the newest
+// keep entries while never deleting any snapshot ID listed in protected (such
+// as the rollback target referenced by the active receipt or update metadata).
+func PruneSnapshotsProtecting(directory string, keep int, protected ...string) error {
 	if keep < 0 {
 		return fmt.Errorf("snapshot retention count cannot be negative")
 	}
@@ -77,7 +84,16 @@ func PruneSnapshots(directory string, keep int) error {
 	if keep > len(items) {
 		keep = len(items)
 	}
+	protect := make(map[string]struct{}, len(protected))
+	for _, id := range protected {
+		if id != "" {
+			protect[id] = struct{}{}
+		}
+	}
 	for _, item := range items[keep:] {
+		if _, keepID := protect[item.ID]; keepID {
+			continue
+		}
 		if err := os.Remove(SnapshotPath(directory, item.ID)); err != nil {
 			return fmt.Errorf("prune recovery snapshot %s: %w", item.ID, err)
 		}

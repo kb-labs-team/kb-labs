@@ -26,7 +26,18 @@ func releaseIndexKey() (ed25519.PublicKey, error) {
 	return key, nil
 }
 
-// The detached .sig covers the exact file bytes, including any final newline.
+// HasTrustedReleaseIndexKey reports whether a pinned or environment-configured
+// Ed25519 release-index public key is present.
+func HasTrustedReleaseIndexKey() bool {
+	if pinnedReleaseIndexKey != "" {
+		return true
+	}
+	_, configured := os.LookupEnv(releaseKeyEnv)
+	return configured
+}
+
+// VerifyIndexSignature verifies a detached Ed25519 signature over the exact
+// file bytes, including any final newline.
 func VerifyIndexSignature(data, encoded []byte) error {
 	key, err := releaseIndexKey()
 	if err != nil {

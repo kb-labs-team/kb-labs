@@ -77,6 +77,8 @@ export interface PluginsRoutesOptions {
   proposalService?: PluginEnableProposalService;
   /** Optional callback to inspect installed plugin manifests for settings metadata. */
   getCatalogManifests?: () => ReadonlyArray<PluginCatalogManifestEntry>;
+  /** Optional callback to refresh the Host catalog before syncing RBAC metadata. */
+  refreshCatalog?: () => Promise<void>;
 }
 
 interface EnableDisableBody {
@@ -238,6 +240,7 @@ function installResultContainsAuthProvider(result: unknown): boolean {
 export async function syncHostPluginRbacCatalog(
   getRbac: (() => PluginsRbacDeps | undefined) | undefined,
   tenantId: string,
+  options?: { throwOnError?: boolean },
 ): Promise<void> {
   const rbac = getRbac?.();
   if (!rbac?.rbacPluginCatalog || !rbac.getCatalogManifests) {
@@ -263,11 +266,13 @@ export async function syncHostPluginRbacCatalog(
         rbacPermissions,
       };
     });
-    if (plugins.length > 0) {
-      await rbac.rbacPluginCatalog.syncInstalledPlugins(tenantId, plugins);
-    }
+    // Always sync authoritative plugin list (including empty) so removed plugins clear stale rows.
+    await rbac.rbacPluginCatalog.syncInstalledPlugins(tenantId, plugins);
     rbac.pdp?.clearCaches();
-  } catch {
+  } catch (error) {
+    if (options?.throwOnError) {
+      throw error;
+    }
     // Non-fatal catalog sync
   }
 }
@@ -294,6 +299,13 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
   }
 
   async function syncRbacCatalogIfAvailable(tenantId: string): Promise<void> {
+    if (options.refreshCatalog) {
+      try {
+        await options.refreshCatalog();
+      } catch {
+        // Non-fatal catalog refresh
+      }
+    }
     await syncHostPluginRbacCatalog(options.getRbac, tenantId);
   }
 

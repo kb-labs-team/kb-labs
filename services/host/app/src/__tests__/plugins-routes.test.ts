@@ -16,7 +16,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { Writable } from "node:stream";
 import { createProjectRegistry } from "@kb-labs/core-project-registry";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
-import { createPluginsRoutes } from "../plugins-routes.js";
+import { createPluginsRoutes, type PluginsRbacDeps } from "../plugins-routes.js";
 import { MarketplaceClientError, type MarketplaceClient } from "../marketplace-client.js";
 
 interface ErrorBody {
@@ -694,5 +694,99 @@ describe("createPluginsRoutes", () => {
         },
       },
     });
+  });
+
+  // case: S-426.7
+  it("refreshes the catalog before syncing Host RBAC metadata after a plugin mutation", async () => {
+    const order: string[] = [];
+    const refreshCatalog = vi.fn(async () => {
+      order.push("refresh");
+    });
+    const syncInstalledPlugins = vi.fn(async () => {
+      order.push("sync");
+    });
+    const clearCaches = vi.fn(() => {
+      order.push("clearCaches");
+    });
+    const marketplace = stubMarketplace({ setEnabled: vi.fn().mockResolvedValue(undefined) });
+    app = Fastify();
+    await app.register(
+      createPluginsRoutes({
+        registry,
+        marketplace,
+        refreshCatalog,
+        getRbac: (): PluginsRbacDeps => ({
+          rbacPluginCatalog: { syncInstalledPlugins } as unknown as PluginsRbacDeps["rbacPluginCatalog"],
+          pdp: {
+            authorize: vi.fn(async () => ({ allow: true })),
+            enumerateScopedPermissions: vi.fn(async () => ({ permissions: ["*"], policyRevision: 1 })),
+            clearCaches,
+          } as unknown as PluginsRbacDeps["pdp"],
+          getCatalogManifests: () => [
+            {
+              pluginId: "@acme/live",
+              manifest: {
+                id: "@acme/live",
+                version: "1.0.0",
+                display: { name: "Live Plugin" },
+                rbac: {
+                  permissions: [
+                    { id: "acme:live:read", title: "Read Live", defaultGrant: "none" },
+                  ],
+                },
+              },
+            },
+          ],
+          bootstrapTenantId: "default",
+        }),
+      }),
+    );
+    await app.ready();
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/plugins/enable",
+      payload: { projectId, packageId: "@acme/live" },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(refreshCatalog).toHaveBeenCalledTimes(1);
+    expect(syncInstalledPlugins).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(["refresh", "sync", "clearCaches"]);
+  });
+
+  // case: S-426.7
+  it("syncs an empty plugin catalog to clear stale RBAC permissions when the last plugin is removed", async () => {
+    const syncInstalledPlugins = vi.fn(async () => undefined);
+    const clearCaches = vi.fn();
+    const marketplace = stubMarketplace({ uninstallPackages: vi.fn().mockResolvedValue(undefined) });
+    app = Fastify();
+    await app.register(
+      createPluginsRoutes({
+        registry,
+        marketplace,
+        getRbac: (): PluginsRbacDeps => ({
+          rbacPluginCatalog: { syncInstalledPlugins } as unknown as PluginsRbacDeps["rbacPluginCatalog"],
+          pdp: {
+            authorize: vi.fn(async () => ({ allow: true })),
+            enumerateScopedPermissions: vi.fn(async () => ({ permissions: ["*"], policyRevision: 1 })),
+            clearCaches,
+          } as unknown as PluginsRbacDeps["pdp"],
+          getCatalogManifests: () => [],
+          bootstrapTenantId: "default",
+        }),
+      }),
+    );
+    await app.ready();
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/v1/plugins/uninstall",
+      payload: { projectId, packageId: "@acme/last-plugin" },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(syncInstalledPlugins).toHaveBeenCalledWith("default", []);
+    expect(clearCaches).toHaveBeenCalledTimes(1);
   });
 });

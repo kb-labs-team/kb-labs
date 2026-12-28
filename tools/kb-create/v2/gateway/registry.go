@@ -560,7 +560,7 @@ func validatedPlatformIdentity(platformRoot string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if err := layout.Validate(); err != nil {
+	if err := layout.ValidateFast(); err != nil {
 		return "", "", err
 	}
 	installationID, err := versionroot.InstallationIDForPath(platformRoot)

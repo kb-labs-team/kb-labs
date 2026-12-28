@@ -1075,6 +1075,7 @@ type ServiceSelectionMetadata struct {
 // hashes are immutable release assets, never guessed from a "latest" tag.
 type Binary struct {
 	ID        string `json:"id"`
+	Version   string `json:"version,omitempty"`
 	OS        string `json:"os"`
 	Arch      string `json:"arch"`
 	URL       string `json:"url"`

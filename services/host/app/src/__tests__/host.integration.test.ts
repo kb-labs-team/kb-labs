@@ -1,8 +1,12 @@
 import * as marketplaceApp from "@kb-labs/marketplace-app";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  computePermissionsFingerprint,
+  upsertMarketplaceTrustGrant,
+} from "@kb-labs/core-platform";
 import { installPlatformResolveHook } from "@kb-labs/plugin-runtime";
 import type { IProjectRegistry } from "@kb-labs/core-project-registry";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -231,6 +235,99 @@ describe("kb-host (one process, real launchPlatform, in-memory adapters)", () =>
       pluginResponse,
     );
     expect(Array.isArray(pluginRegistry.manifests)).toBe(true);
+  });
+
+  // case: S-426.7
+  it("refreshes /api/v1/studio/registry when platform marketplace.lock changes without restarting kb-host", async () => {
+    running = await startTestHost();
+
+    const initialResponse = await running.fetchGateway("/api/v1/studio/registry");
+    expect(initialResponse.status).toBe(200);
+    const initialRegistry = await readUxSuccessResult<{
+      plugins: Array<{ pluginId: string }>;
+    }>(initialResponse);
+    expect(
+      initialRegistry.plugins.some((entry) => entry.pluginId === "@vendor/live-studio-plugin"),
+    ).toBe(false);
+
+    const pluginDir = join(running.projectRoot, "plugins", "live-studio-plugin");
+    await mkdir(pluginDir, { recursive: true });
+    await writeFile(
+      join(pluginDir, "package.json"),
+      JSON.stringify({
+        name: "@vendor/live-studio-plugin",
+        version: "1.0.0",
+        kb: { manifest: "./kb.plugin.json" },
+      }),
+    );
+    await writeFile(
+      join(pluginDir, "kb.plugin.json"),
+      JSON.stringify({
+        schema: "kb.plugin/3",
+        id: "@vendor/live-studio-plugin",
+        version: "1.0.0",
+        display: { name: "Live Studio Plugin", description: "Added while kb-host runs" },
+        studio: {
+          version: 2,
+          remoteName: "liveStudioPlugin",
+          pages: [
+            {
+              id: "live-page",
+              title: "Live Page",
+              route: "/live-page",
+              entry: "./LivePage",
+            },
+          ],
+          menus: [],
+        },
+      }),
+    );
+    await writeFile(
+      join(running.projectRoot, ".kb", "marketplace.lock"),
+      JSON.stringify({
+        schema: "kb.marketplace/3",
+        plugins: {
+          "@vendor/live-studio-plugin": {
+            link: pluginDir,
+            enabled: true,
+            source: "local",
+          },
+        },
+      }),
+    );
+    upsertMarketplaceTrustGrant(
+      running.projectRoot,
+      {
+        id: "@vendor/live-studio-plugin",
+        kind: "plugin",
+        scope: "platform",
+        mode: "live-dev-path",
+        version: "1.0.0",
+        resolvedPath: pluginDir,
+        source: "local",
+        permissionsFingerprint: computePermissionsFingerprint(undefined),
+        grantedAt: "2026-12-28T00:00:00.000Z",
+        grantedBy: "local-admin",
+      },
+      { topology: "local", isLinked: true },
+    );
+
+    const refreshedResponse = await running.fetchGateway("/api/v1/studio/registry");
+    expect(refreshedResponse.status).toBe(200);
+    const refreshedRegistry = await readUxSuccessResult<{
+      plugins: Array<{ pluginId: string; pluginVersion: string }>;
+    }>(refreshedResponse);
+    if (refreshedRegistry.plugins.length === 0) {
+      const diagResponse = await running.fetchGateway("/api/v1/plugins/registry");
+      const diagBody = await diagResponse.text();
+      throw new Error(`Expected @vendor/live-studio-plugin in studio registry; /plugins/registry=${diagBody}`);
+    }
+    expect(refreshedRegistry.plugins).toContainEqual(
+      expect.objectContaining({
+        pluginId: "@vendor/live-studio-plugin",
+        pluginVersion: "1.0.0",
+      }),
+    );
   });
 
   it("stops every module on SIGTERM, exits 0 and releases all ports", async () => {
