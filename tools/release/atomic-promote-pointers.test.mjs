@@ -169,8 +169,10 @@ test('verifyRing0Report enforces distinct previousVersion, matching rollbackElap
 
   // Missing previousVersion MUST fail!
   assert.equal(verifyRing0Report(makePassingRing0Report(target, { previousVersion: undefined }), expect).valid, false);
-  // Identical previousVersion and targetVersion MUST fail!
+  // Identical previousVersion and targetVersion (including leading 'v'!) MUST fail!
   assert.equal(verifyRing0Report(makePassingRing0Report(target, { previousVersion: target.version }), expect).valid, false);
+  assert.equal(verifyRing0Report(makePassingRing0Report(target, { previousVersion: `v${target.version}` }), expect).valid, false);
+  assert.equal(verifyRing0Report(makePassingRing0Report(target, { previousVersion: 'not-semver' }), expect).valid, false);
   // Contradictory offline_rollback.elapsedMs vs report.rollbackElapsedMs MUST fail!
   const contradictoryTiming = makePassingRing0Report(target);
   contradictoryTiming.steps.find((s) => s.step === 'offline_rollback').elapsedMs = 123;

@@ -821,9 +821,20 @@ export async function runRing0Gate({
     }
 
     // Stop supervised CLI host before Compose boot to avoid port/process collisions.
+    // Fail the gate on nonzero stop exit and leave cliApplied=true so finally retries cleanup.
     if (cliApplied) {
-      await runCommand('cli_stop', 'kb-create', ['stop', '--platform-root', platformRoot], { cwd: homeDir, env });
-      cliApplied = false;
+      const stopRes = await runCommand('cli_stop', 'kb-create', ['stop', '--platform-root', platformRoot], { cwd: homeDir, env });
+      if (stopRes.exitCode === 0) {
+        cliApplied = false;
+      } else {
+        const detail = redact((stopRes.stderr || stopRes.stdout || `exit code ${stopRes.exitCode}`).trim());
+        if (!failedStep) {
+          failedStep = 'cli_stop';
+          failureMessage = `cli_stop failed (exit ${stopRes.exitCode}): ${detail}`;
+        } else {
+          failureMessage = `${failureMessage}; cli_stop also failed (exit ${stopRes.exitCode}): ${detail}`;
+        }
+      }
     }
 
     if (runCompose && !failedStep) {

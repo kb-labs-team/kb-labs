@@ -206,31 +206,34 @@ export function verifyRing0Report(report, {
     );
   }
 
-  // Unconditionally require valid, distinct previousVersion and targetVersion + all 4 transitions.
-  if (typeof report.previousVersion !== 'string' || !report.previousVersion.trim()) {
-    errors.push('Ring 0 report is missing previousVersion (N-1)');
+  // Unconditionally require valid canonical SemVer, distinct previousVersion and targetVersion + all 4 transitions.
+  const SEMVER_CANONICAL = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+  const normPrev = typeof report.previousVersion === 'string' ? report.previousVersion.trim().replace(/^v/, '') : '';
+  const normTarget = typeof report.targetVersion === 'string' ? report.targetVersion.trim().replace(/^v/, '') : '';
+  if (!normPrev || !SEMVER_CANONICAL.test(normPrev)) {
+    errors.push(`Ring 0 previousVersion must be valid SemVer, got ${JSON.stringify(report.previousVersion)}`);
   }
-  if (typeof report.targetVersion !== 'string' || !report.targetVersion.trim()) {
-    errors.push('Ring 0 report is missing targetVersion');
+  if (!normTarget || !SEMVER_CANONICAL.test(normTarget)) {
+    errors.push(`Ring 0 targetVersion must be valid SemVer, got ${JSON.stringify(report.targetVersion)}`);
   }
-  if (report.previousVersion && report.targetVersion && report.previousVersion === report.targetVersion) {
-    errors.push(`Ring 0 previousVersion and targetVersion must differ (both are ${report.targetVersion})`);
+  if (normPrev && normTarget && normPrev === normTarget) {
+    errors.push(`Ring 0 previousVersion and targetVersion must differ after normalization (both are ${normTarget})`);
   }
   const prevCheck = byName.get('verify_previous_version');
   const targetCheck = byName.get('verify_target_version');
   const rbCheck = byName.get('verify_rolled_back_version');
   const againCheck = byName.get('verify_updated_again_version');
-  if (prevCheck?.observedVersion !== report.previousVersion) {
-    errors.push(`Ring 0 verify_previous_version observedVersion=${prevCheck?.observedVersion ?? '<missing>'} != ${report.previousVersion}`);
+  if (prevCheck?.observedVersion !== normPrev) {
+    errors.push(`Ring 0 verify_previous_version observedVersion=${prevCheck?.observedVersion ?? '<missing>'} != ${normPrev}`);
   }
-  if (targetCheck?.observedVersion !== report.targetVersion) {
-    errors.push(`Ring 0 verify_target_version observedVersion=${targetCheck?.observedVersion ?? '<missing>'} != ${report.targetVersion}`);
+  if (targetCheck?.observedVersion !== normTarget) {
+    errors.push(`Ring 0 verify_target_version observedVersion=${targetCheck?.observedVersion ?? '<missing>'} != ${normTarget}`);
   }
-  if (rbCheck?.observedVersion !== report.previousVersion) {
-    errors.push(`Ring 0 verify_rolled_back_version observedVersion=${rbCheck?.observedVersion ?? '<missing>'} != ${report.previousVersion}`);
+  if (rbCheck?.observedVersion !== normPrev) {
+    errors.push(`Ring 0 verify_rolled_back_version observedVersion=${rbCheck?.observedVersion ?? '<missing>'} != ${normPrev}`);
   }
-  if (againCheck?.observedVersion !== report.targetVersion) {
-    errors.push(`Ring 0 verify_updated_again_version observedVersion=${againCheck?.observedVersion ?? '<missing>'} != ${report.targetVersion}`);
+  if (againCheck?.observedVersion !== normTarget) {
+    errors.push(`Ring 0 verify_updated_again_version observedVersion=${againCheck?.observedVersion ?? '<missing>'} != ${normTarget}`);
   }
   if (expectedIndexDigest) {
     const want = normalizeSha256Digest(expectedIndexDigest, 'expectedIndexDigest');

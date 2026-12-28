@@ -332,6 +332,36 @@ test('runRing0Gate rejects simultaneous composeYaml and composeFile, tampered in
     });
     assert.equal(teardownFail.passed, false);
     assert.equal(teardownFail.failedStep, 'compose_teardown');
+
+    // cli_stop failure fails the gate AND retries stop in finally!
+    let stopAttempts = 0;
+    const stopFail = await runRing0Gate({
+      mode: 'cli',
+      channel: 'stable',
+      targetVersion: '1.8.0',
+      previousVersion: '1.7.0',
+      useNetworkNamespace: false,
+      runCommand: async (step, _cmd, args, opts) => {
+        if (step === 'cli_stop') {
+          stopAttempts += 1;
+          return { exitCode: stopAttempts === 1 ? 1 : 0, stdout: '', stderr: 'host stuck' };
+        }
+        if (step === 'verify_auth_status') return { exitCode: 0, stdout: makeHumanSessionEnvelope(), stderr: '' };
+        if (step === 'update_from_previous' || step === 'update_again') {
+          mkdirSync(join(opts.env.HOME, '.local', 'share', 'kb-create'), { recursive: true });
+          writeFileSync(join(opts.env.HOME, '.local', 'share', 'kb-create', 'release-index.json'), makeRealReleaseIndexBytes('1.8.0'));
+          return { exitCode: 0, stdout: 'ok', stderr: '' };
+        }
+        if (step === 'offline_rollback_probe') return { exitCode: 0, stdout: okOfflineProbe, stderr: '' };
+        if (step === 'verify_target_version' || step === 'verify_updated_again_version') return { exitCode: 0, stdout: '{"installedVersion":"1.8.0"}', stderr: '' };
+        if (args[0] === 'status') return { exitCode: 0, stdout: '{"installedVersion":"1.7.0"}', stderr: '' };
+        return { exitCode: 0, stdout: 'ok', stderr: '' };
+      },
+    });
+    assert.equal(stopFail.passed, false);
+    assert.equal(stopFail.failedStep, 'cli_stop');
+    assert.match(stopFail.error, /host stuck/);
+    assert.equal(stopAttempts, 2, 'finally must retry cli_stop when first shutdown fails');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
