@@ -2297,6 +2297,12 @@ describe('MarketplaceService', () => {
         .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
       expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
 
+      // Invalid npm package name -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
+      await fs.writeFile(path.join(legacyDir, 'package.json'), JSON.stringify({ name: 'not a package', version: '1.0.0' }));
+      await expect(protectedLegacyService.uninstall({ scope: 'platform' }, ['legacy-adapter']))
+        .rejects.toMatchObject({ code: 'KB_ADAPTER_MANIFEST_LOAD' });
+      expect((await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform'))?.adapters?.['legacy-adapter']).toBeDefined();
+
       // Non-ENOENT read error (EISDIR) -> fails closed with KB_ADAPTER_MANIFEST_LOAD.
       await fs.rm(path.join(legacyDir, 'package.json'));
       await fs.mkdir(path.join(legacyDir, 'package.json'));

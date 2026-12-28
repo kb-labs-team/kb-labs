@@ -2251,7 +2251,7 @@ export async function collectAdapterLookupIds(
 ): Promise<{ ids: string[]; packageIdentityResolved: boolean }> {
   const lookupIds = new Set<string>([entryId]);
   let packageIdentityResolved = false;
-  if (entry && typeof entry.package === 'string' && entry.package.trim()) {
+  if (entry && typeof entry.package === 'string' && VALID_NPM_PACKAGE_NAME.test(entry.package.trim())) {
     lookupIds.add(entry.package.trim());
     packageIdentityResolved = true;
   }
@@ -2259,7 +2259,7 @@ export async function collectAdapterLookupIds(
     try {
       const pkgRaw = await fs.readFile(path.join(packageRoot, 'package.json'), 'utf-8');
       const pkg = JSON.parse(pkgRaw) as unknown;
-      if (isPlainRecord(pkg) && typeof pkg.name === 'string' && pkg.name.trim()) {
+      if (isPlainRecord(pkg) && typeof pkg.name === 'string' && VALID_NPM_PACKAGE_NAME.test(pkg.name.trim())) {
         lookupIds.add(pkg.name.trim());
         packageIdentityResolved = true;
       }
