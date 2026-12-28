@@ -479,9 +479,13 @@ jobs:
               set -eu
               fixture_root=/tmp/kb-e2e-studio-marketplace
               cookie_jar="$fixture_root/session.cookies"
+              csrf_token=$(awk '\''$6 == "kb_csrf" {print $7}'\'' "$cookie_jar" | tail -n 1)
+              test -n "$csrf_token"
               payload=$(jq -cn --arg path "$1" --arg name "$2" "{path:\$path,name:\$name}")
               curl -fsS -c "$cookie_jar" -b "$cookie_jar" \
                 -H "content-type: application/json" \
+                -H "origin: http://localhost:4000" \
+                -H "x-csrf-token: $csrf_token" \
                 --data "$payload" http://localhost:4000/api/v1/projects | jq -er ".data.id"
             ' sh "$1" "$2"
           }
@@ -541,9 +545,12 @@ jobs:
             platform sh -lc '
             fixture_root=/tmp/kb-e2e-studio-marketplace
             cookie_jar="$fixture_root/session.cookies"
+            csrf_token=$(awk '\''$6 == "kb_csrf" {print $7}'\'' "$cookie_jar" | tail -n 1)
             for project_id in "$KB_STUDIO_MARKETPLACE_PROJECT_A_ID" "$KB_STUDIO_MARKETPLACE_PROJECT_B_ID"; do
-              if [ -n "$project_id" ] && [ -f "$cookie_jar" ]; then
+              if [ -n "$project_id" ] && [ -f "$cookie_jar" ] && [ -n "$csrf_token" ]; then
                 curl -fsS -b "$cookie_jar" -c "$cookie_jar" \
+                  -H "origin: http://localhost:4000" \
+                  -H "x-csrf-token: $csrf_token" \
                   -X DELETE "http://localhost:4000/api/v1/projects/$project_id" >/dev/null || true
               fi
             done

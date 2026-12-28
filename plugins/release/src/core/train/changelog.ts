@@ -8,6 +8,7 @@
  * with deterministic fallback, and seals `changelogSha256`.
  */
 
+import { execFileSync } from 'node:child_process';
 import { generateChangelog } from '../../changelog/changelog-generator.js';
 import { resolveGitRange } from '../../changelog/git-range.js';
 import { parseCommits } from '../../changelog/parser.js';
@@ -28,6 +29,29 @@ import { DEFAULT_RELEASE_BRANDING } from '../../changelog/formatters/llm-markdow
 import { buildCompatibilityMatrix, classifyCompatibilityMatrix, isBreakingCommit, resolveBreakingChanges } from './planner.js';
 import { findLatestPromotedTrain, saveTrainChangelog, saveTrainManifest } from './store.js';
 import type { CommitSummaryInput, GenerateTrainChangelogInput } from './types.js';
+
+const BINARIES_TAG_RE = /^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?-binaries$/;
+const PLATFORM_TAG_RE = /^platform-v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+const PRERELEASE_TAG_HINT_RE = /-(?:canary|rc|alpha|beta)\./i;
+
+function resolveStableReleaseTag(cwd: string, commit: string): string | undefined {
+  try {
+    const raw = execFileSync(
+      'git',
+      ['tag', '--merged', `${commit}^`, '--sort=-creatordate'],
+      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const tags = raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const pick = (re: RegExp) =>
+      tags.find((tag) => re.test(tag) && !PRERELEASE_TAG_HINT_RE.test(tag));
+    return pick(BINARIES_TAG_RE) ?? pick(PLATFORM_TAG_RE);
+  } catch {
+    return undefined;
+  }
+}
 
 function classifyChangeTrack(change: {
   scope?: string;
@@ -296,9 +320,14 @@ export async function generateTrainChangelog(
   // and caller did not supply synthetic commits.
   if (input.commits === undefined && repoRoot && gitCwd) {
     try {
+      const explicitFrom = input.from ?? plan.previousCommit ?? previousPromoted?.commit;
+      const stableTagFrom =
+        !explicitFrom && plan.channel === 'stable'
+          ? resolveStableReleaseTag(gitCwd, input.to ?? plan.commit)
+          : undefined;
       const resolvedRange = await resolveGitRange({
         cwd: gitCwd,
-        from: input.from ?? plan.previousCommit ?? previousPromoted?.commit,
+        from: explicitFrom ?? stableTagFrom,
         to: input.to ?? plan.commit,
         tagGlob: plan.channel === 'stable' ? 'platform-v*' : undefined,
       });

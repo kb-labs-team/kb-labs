@@ -164,7 +164,7 @@ describe('ReleaseExecutionDrawer (S-465.5)', () => {
     expect(html).toContain('Attempt #2');
     expect(html).toContain('Runner lost heartbeat');
     expect(html).toContain('Retry attempt #2 started');
-    expect(html).toContain('kb release reliability --window 30d --channel canary --operation publish');
+    expect(html).toContain('kb release reliability show --window 30d --channel canary --operation publish');
     expect(html).toContain('abcdef1');
     expect(html).toContain('Commit SHA');
   });

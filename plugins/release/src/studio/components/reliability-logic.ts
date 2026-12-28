@@ -238,7 +238,7 @@ export function localizeReliabilityEvent(
 export function buildReliabilityCliCommand(
   exec: Pick<ReliabilityExecutionDetail, 'operation' | 'channel'>,
 ): string {
-  const parts = ['kb release reliability', '--window 30d'];
+  const parts = ['kb release reliability show', '--window 30d'];
   if (exec.channel && exec.channel !== 'unknown') {
     parts.push(`--channel ${exec.channel}`);
   }

@@ -1,5 +1,5 @@
 /**
- * `kb release reliability` — inspect release reliability metrics, failure
+ * `kb release reliability show` — inspect release reliability metrics, failure
  * taxonomy, and attempt-level execution history (with optional `--sync`).
  */
 

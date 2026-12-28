@@ -1010,9 +1010,9 @@ export const manifest = {
         }),
       },
 
-      // release:reliability
+      // release:reliability:show
       {
-        path: 'release reliability',
+        path: 'release reliability show',
         category: 'Control Plane',
         describe: 'Show release reliability metrics, failure taxonomy, and attempt-level execution history',
         operationType: 'analyze' as const,
@@ -1046,8 +1046,8 @@ export const manifest = {
           json: { type: 'boolean', description: 'Output a single JSON envelope' },
         }),
         examples: [
-          'kb release reliability --window 30d',
-          'kb release reliability --window 30d --channel canary --operation publish --sync --limit 60 --json',
+          'kb release reliability show --window 30d',
+          'kb release reliability show --window 30d --channel canary --operation publish --sync --limit 60 --json',
         ],
       },
     ],

@@ -350,3 +350,4 @@ jobs:
           name: "${{ inputs.flow }} v${{ inputs.version }}"
           body: "${{ steps.changelog.outputs.prBody }}"
           prerelease: "${{ inputs.channel == 'canary' }}"
+          updateIfExists: true
