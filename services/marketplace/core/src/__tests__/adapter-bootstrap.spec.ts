@@ -476,6 +476,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     if (!isUserOwnedLinkPath(rawLocalLink)) { throw new Error('test local link should be valid'); }
     const localLink = rawLocalLink;
     const { service, source, root } = await createService([]);
+    await fs.mkdir(path.join(root, localLink), { recursive: true });
     await service.bootstrapAdapters(request([], {
       preservedEntries: [{
         id: 'custom-storage',
@@ -490,6 +491,48 @@ describe('MarketplaceService.bootstrapAdapters', () => {
         'custom-storage': { source: 'local', link: localLink, package: '@custom/storage-adapter', enabled: false },
       },
     });
+  });
+
+  // case: S-343.3
+  it('preserves local entries with empty integrity, rejects invalid integrity, and skips missing local links with a warning', async () => {
+    const existingLink = 'packages/adapters/live-local';
+    const missingLink = 'packages/adapters/deleted-local';
+    if (!isUserOwnedLinkPath(existingLink) || !isUserOwnedLinkPath(missingLink)) {
+      throw new Error('test local links should be valid');
+    }
+    const { service, source, root } = await createService([]);
+    await fs.mkdir(path.join(root, existingLink), { recursive: true });
+
+    const entryWithEmptyIntegrity = {
+      source: 'local',
+      link: existingLink,
+      package: '@custom/live-local',
+      integrity: '',
+      enabled: true,
+    } as unknown as MarketplaceAdapterEntry;
+
+    await service.bootstrapAdapters(request([], {
+      preservedEntries: [
+        { id: 'live-local', kind: 'adapter', entry: entryWithEmptyIntegrity },
+        { id: 'deleted-local', kind: 'adapter', entry: { source: 'local', link: missingLink, package: '@custom/deleted-local', enabled: true } },
+      ],
+    }));
+
+    expect(source.installed).toEqual([]);
+    const lock = await readMarketplaceLock(root, new DiagnosticCollector(), 'platform');
+    expect(lock?.adapters).toMatchObject({
+      'live-local': { source: 'local', link: existingLink, package: '@custom/live-local', enabled: true },
+    });
+    expect(lock?.adapters?.['live-local']).not.toHaveProperty('integrity');
+    expect(lock?.adapters).not.toHaveProperty('deleted-local');
+
+    await expect(service.bootstrapAdapters(request([], {
+      preservedEntries: [{
+        id: 'bad-local',
+        kind: 'adapter',
+        entry: { source: 'local', link: existingLink, package: '@custom/bad-local', integrity: 'not-an-sri', enabled: true } as unknown as MarketplaceAdapterEntry,
+      }],
+    }))).rejects.toThrow(/integrity must be a valid sha256 or sha512 SRI value/);
   });
 
   it('serializes competing Marketplace writers across service instances', async () => {
@@ -805,5 +848,155 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     await expect(service.bootstrapAdapters(request([first, second]))).rejects.toThrow('fixture staged graph verification failed');
     expect(source.rolledBack.sort()).toEqual(['@kb-labs/adapters-alpha', '@kb-labs/adapters-beta']);
     expect(source.committed).toEqual([]);
+  });
+
+  // case: S-339.1
+  it('verifies Ed25519 signature and persists key fingerprint for fresh Registry release-default adapters', async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    const pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const pubFingerprint = `sha256-${crypto.createHash('sha256').update(pubPem).digest('hex')}`;
+    const regUrl = 'https://registry.example.test';
+    const regArchive = Buffer.from('signed release default adapter');
+    const regIntegrity = `sha256-${crypto.createHash('sha256').update(regArchive).digest('base64')}`;
+    const regSha256 = crypto.createHash('sha256').update(regArchive).digest('hex');
+    const adapterId = '@kb-labs/adapter-fs';
+    const pkgName = '@kb-labs/adapters-fs';
+    const version = '2.124.0';
+    const payload = Buffer.from(JSON.stringify({ integrity: regIntegrity, pkg: `${adapterId}@${version}` }));
+    const signature = { algorithm: 'ed25519' as const, value: crypto.sign(null, payload, privateKey).toString('base64') };
+
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-reg-default-'));
+    const guardPath = path.join(root, '.kb', 'v2', 'marketplace.lock.guard');
+    await fs.mkdir(path.dirname(guardPath), { recursive: true });
+    await fs.writeFile(guardPath, JSON.stringify({ schema: 'kb.marketplace.mutation-lock/v1', token: mutationToken, pid: process.pid }), { mode: 0o600 });
+    const packageRoot = path.join(root, 'source-packages', pkgName);
+    await fs.mkdir(path.join(packageRoot, 'dist'), { recursive: true });
+    await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({
+      name: pkgName, version, kb: { adapter: { manifest: './dist/adapter-manifest.js' } },
+    }));
+    await fs.writeFile(path.join(packageRoot, 'dist', 'adapter-manifest.js'), `export const manifest = ${JSON.stringify({
+      schema: 'kb.adapter/1', manifestVersion: '1.0.0', id: adapterId, name: adapterId, version,
+      type: 'core', implements: 'ITestAdapter', networkRequired: false,
+    })};`);
+
+    const makeSource = (sig = signature, key: string | undefined = pubPem): MarketplaceSource => ({
+      kind: 'registry',
+      sourceUrl: regUrl,
+      verificationKey: key,
+      resolveIdentity: async (identity) => {
+        if (identity !== `${adapterId}@${version}`) { return { status: 'not-found-unowned' }; }
+        return {
+          status: 'found',
+          package: {
+            id: pkgName, canonicalIdentity: adapterId, signatureSubject: adapterId,
+            version, integrity: regIntegrity, primaryKind: 'adapter', signature: sig,
+          },
+        };
+      },
+      verifyArtifact: async (_pkg, expectedSha256) => {
+        if (expectedSha256 !== regSha256) { throw new Error('sha256 mismatch'); }
+      },
+      verifyBootstrapStage: async () => {},
+      resolve: async () => { throw new Error('unused'); },
+      install: async (pkg) => ({ id: pkg.id, version: pkg.version, packageRoot, integrity: pkg.integrity, artifactSha256: regSha256 }),
+      commitInstall: async () => {},
+      rollbackInstall: async () => {},
+      remove: async () => {},
+    });
+
+    const bootstrapReq: MarketplaceBootstrapRequest = {
+      schema: 'kb.marketplace.bootstrap/v1',
+      adapters: [{
+        id: adapterId, package: pkgName, version, sha256: regSha256, integrity: regIntegrity,
+        source: { kind: 'registry', url: regUrl },
+      }],
+      sealedArtifacts: [{ package: '@kb-labs/platform-core', version, sha256: '1'.repeat(64) }],
+      platformRuntimeArtifacts: [],
+      platformRuntimeCacheRoot: path.join(path.dirname(guardPath), 'cache'),
+      pnpm: { node: '/runtime/node', script: '/runtime/pnpm.cjs', corepackHome: '/runtime/corepack', offline: false, cacheDir: '/runtime/cache', storeDir: '/runtime/store' },
+      mutationLock: { path: guardPath, token: mutationToken },
+    };
+
+    try {
+      const validService = new MarketplaceService({
+        platformRoot: root,
+        sources: [makeSource()],
+        logger: new NoOpLogger(),
+        resolveSelectedAdapterSlot: async () => null,
+      });
+      const result = await validService.bootstrapAdapters(bootstrapReq);
+      expect(result.installed).toMatchObject([{ id: adapterId, signatureStatus: 'verified', managedBy: 'release-default' }]);
+      const lock = await readMarketplaceLock(root, new DiagnosticCollector(), 'platform');
+      expect(lock?.adapters?.[adapterId]).toMatchObject({
+        marketplaceSource: 'registry',
+        marketplaceSourceUrl: regUrl,
+        marketplaceSourceChannel: 'ordered',
+        marketplaceSourceKeyFingerprint: pubFingerprint,
+        signatureStatus: 'verified',
+        managedBy: 'release-default',
+      });
+
+      const badSigService = new MarketplaceService({
+        platformRoot: root,
+        sources: [makeSource({ algorithm: 'ed25519', value: Buffer.alloc(64, 1).toString('base64') })],
+        logger: new NoOpLogger(),
+        resolveSelectedAdapterSlot: async () => null,
+      });
+      await expect(badSigService.bootstrapAdapters(bootstrapReq)).rejects.toThrow();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-023.23
+  it('migrates preserved loopback npm package from non-loopback npm source on cache miss only when identity, version, integrity, and sha256 match', async () => {
+    const loopbackUrl = 'http://127.0.0.1:4873';
+    const plugin = { id: '@kb-labs/commit', package: '@vendor/commit-entry', version: '2.123.0', sha256, integrity, kind: 'plugin' as const };
+    const { service, source, root } = await createService([plugin]);
+
+    const origVerify = source.verifyArtifact.bind(source);
+    source.verifyArtifact = async (pkg, expectedSha256, options) => {
+      if (options?.offline) { throw new Error('offline cache miss'); }
+      return origVerify(pkg, expectedSha256);
+    };
+
+    const preservedEntry = [{
+      id: plugin.id,
+      kind: 'plugin' as const,
+      entry: {
+        source: 'marketplace', package: plugin.package, version: plugin.version, integrity: plugin.integrity,
+        primaryKind: 'plugin', provides: ['plugin'],
+        resolvedPath: createInstallOwnedRelativePath('node_modules/@vendor/commit-entry'), enabled: false,
+        marketplaceSource: 'npm', marketplaceSourceUrl: loopbackUrl, signatureStatus: 'unsigned', artifactSha256: plugin.sha256,
+      } as MarketplaceEntry,
+    }];
+
+    // Matching replacement npm source succeeds on cache miss.
+    const result = await service.bootstrapAdapters(request([], { preservedEntries: preservedEntry }));
+    expect(result.installed).toMatchObject([{ id: plugin.id, package: plugin.package, version: plugin.version }]);
+    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toMatchObject({
+      plugins: { [plugin.id]: { package: plugin.package, version: plugin.version, enabled: false, marketplaceSourceUrl: loopbackUrl } },
+    });
+
+    // Mismatching integrity from replacement npm source fails closed.
+    const badIntegrity = `sha512-${Buffer.alloc(64, 7).toString('base64')}`;
+    vi.spyOn(source, 'resolveIdentity').mockResolvedValueOnce({
+      status: 'found',
+      package: { id: plugin.package, version: plugin.version, integrity: badIntegrity, primaryKind: 'plugin' },
+    });
+    await expect(service.bootstrapAdapters(request([], { preservedEntries: preservedEntry }))).rejects.toThrow(/integrity: expected/);
+
+    // Mismatching artifact sha256 from replacement npm source fails closed.
+    source.failVerifyPackage = plugin.package;
+    await expect(service.bootstrapAdapters(request([], { preservedEntries: preservedEntry }))).rejects.toThrow(/verified artifact does not match/);
+    source.failVerifyPackage = undefined;
+
+    // Non-loopback original source URL still refuses fallback on cache miss.
+    await expect(service.bootstrapAdapters(request([], {
+      preservedEntries: [{
+        ...preservedEntry[0]!,
+        entry: { ...preservedEntry[0]!.entry, marketplaceSourceUrl: 'https://other-registry.example.test/npm' } as MarketplaceEntry,
+      }],
+    }))).rejects.toThrow(/missing from the local cache and the configured source URL differs/);
   });
 });

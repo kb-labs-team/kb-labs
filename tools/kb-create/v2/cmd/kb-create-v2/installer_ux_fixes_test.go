@@ -2,7 +2,10 @@ package v2cli
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -240,6 +243,175 @@ func TestUpdateAutoRefreshesStaleOrInvalidSavedReleaseIndex(t *testing.T) {
 		}
 		if hits != 0 {
 			t.Fatalf("explicit --index triggered %d network requests", hits)
+		}
+	})
+
+	t.Run("bare update refreshes stale cached stable index via channel pointer", func(t *testing.T) {
+		home := t.TempDir()
+		xdg := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_DATA_HOME", xdg)
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("KB_CREATE_RELEASE_INDEX_PUBLIC_KEY", base64.StdEncoding.EncodeToString(pub))
+		sign := func(data []byte) []byte {
+			return []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, data)))
+		}
+		indexPath := savedReleaseIndex(home)
+		if err := os.MkdirAll(filepath.Dir(indexPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		stale := sealedCatalogBytes(t, "2.123.0", contracts.ChannelStable)
+		if err := os.WriteFile(indexPath, stale, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(indexPath+".sig", sign(stale), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		platformRoot := filepath.Join(home, "platform")
+		writeVersionedReceipt(t, platformRoot, contracts.InstallReceipt{
+			ID: "installed-2-123-0",
+			Plan: contracts.ResolvedInstallPlan{
+				PlatformChannel: string(contracts.ChannelStable),
+				Request: contracts.InstallRequest{
+					Platform: contracts.VersionSelector{Channel: contracts.ChannelStable},
+				},
+			},
+		})
+
+		fresh := sealedCatalogBytes(t, "2.124.0", contracts.ChannelStable)
+		signature := sign(fresh)
+		sum := fmt.Sprintf("%x", sha256.Sum256(fresh))
+		channelHits := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/binaries-stable/channel.json":
+				channelHits++
+				_, _ = w.Write([]byte(`{"tag":"v2.124.0-binaries"}`))
+			case "/v2.124.0-binaries/checksums.txt":
+				_, _ = fmt.Fprintf(w, "%s  release-index.json\n", sum)
+			case "/v2.124.0-binaries/release-index.json.sig":
+				_, _ = w.Write(signature)
+			case "/v2.124.0-binaries/release-index.json":
+				_, _ = w.Write(fresh)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+		t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", server.URL)
+
+		resolved, failure := resolvePlan(planInput{
+			Operation: "update",
+			Direct:    directRequest{PlatformRoot: platformRoot},
+		})
+		if failure != nil {
+			t.Fatalf("expected bare update refresh to succeed, got: %+v (%v)", failure, failure.Cause)
+		}
+		if channelHits != 1 {
+			t.Fatalf("channel pointer hits = %d, want 1", channelHits)
+		}
+		if resolved.Plan.ServiceGraph.PlatformVersion != "2.124.0" {
+			t.Fatalf("resolved version = %q, want 2.124.0", resolved.Plan.ServiceGraph.PlatformVersion)
+		}
+		saved, err := os.ReadFile(indexPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(saved, fresh) {
+			t.Fatal("cached release-index.json was not updated from 2.123.0 to 2.124.0")
+		}
+	})
+
+	t.Run("bare update with --offline uses stale cached index without network refresh", func(t *testing.T) {
+		home := t.TempDir()
+		xdg := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_DATA_HOME", xdg)
+		indexPath := savedReleaseIndex(home)
+		if err := os.MkdirAll(filepath.Dir(indexPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		stale := sealedCatalogBytes(t, "2.123.0", contracts.ChannelStable)
+		writeSignedTestIndex(t, indexPath, stale)
+
+		platformRoot := filepath.Join(home, "platform")
+		writeVersionedReceipt(t, platformRoot, contracts.InstallReceipt{
+			ID: "installed-2-123-0",
+			Plan: contracts.ResolvedInstallPlan{
+				PlatformChannel: string(contracts.ChannelStable),
+				Request: contracts.InstallRequest{
+					Platform: contracts.VersionSelector{Channel: contracts.ChannelStable},
+				},
+			},
+		})
+
+		hits := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits++
+			http.NotFound(w, r)
+		}))
+		defer server.Close()
+		t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", server.URL)
+
+		_, failure := resolvePlan(planInput{
+			Operation: "update",
+			Direct:    directRequest{PlatformRoot: platformRoot, Offline: true},
+		})
+		if hits != 0 {
+			t.Fatalf("offline bare update triggered %d network requests", hits)
+		}
+		if failure != nil && failure.Code == contracts.CodeReleaseIndexInvalid {
+			t.Fatalf("offline bare update rejected valid cached index: %+v", failure)
+		}
+		saved, err := os.ReadFile(indexPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(saved, stale) {
+			t.Fatal("offline bare update modified cached release-index.json")
+		}
+	})
+
+	t.Run("bare update returns actionable hint when refresh fails", func(t *testing.T) {
+		home := t.TempDir()
+		xdg := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_DATA_HOME", xdg)
+		indexPath := savedReleaseIndex(home)
+		if err := os.MkdirAll(filepath.Dir(indexPath), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		stale := sealedCatalogBytes(t, "2.123.0", contracts.ChannelStable)
+		writeSignedTestIndex(t, indexPath, stale)
+
+		platformRoot := filepath.Join(home, "platform")
+		writeVersionedReceipt(t, platformRoot, contracts.InstallReceipt{
+			ID: "installed-2-123-0",
+			Plan: contracts.ResolvedInstallPlan{
+				PlatformChannel: string(contracts.ChannelStable),
+				Request: contracts.InstallRequest{
+					Platform: contracts.VersionSelector{Channel: contracts.ChannelStable},
+				},
+			},
+		})
+
+		server := httptest.NewServer(http.NotFoundHandler())
+		defer server.Close()
+		t.Setenv("KB_CREATE_DOWNLOAD_BASE_URL", server.URL)
+
+		_, failure := resolvePlan(planInput{
+			Operation: "update",
+			Direct:    directRequest{PlatformRoot: platformRoot},
+		})
+		if failure == nil {
+			t.Fatal("expected refresh failure")
+		}
+		if !strings.Contains(failure.Hint, "--offline") || !strings.Contains(failure.Hint, "--index") {
+			t.Fatalf("expected actionable retry hint mentioning --offline and --index, got %q", failure.Hint)
 		}
 	})
 }

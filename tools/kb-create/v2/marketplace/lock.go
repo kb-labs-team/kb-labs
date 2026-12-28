@@ -42,7 +42,7 @@ type Lock struct {
 
 type Item struct {
 	Version                         string                     `json:"version"`
-	Integrity                       string                     `json:"integrity"`
+	Integrity                       string                     `json:"integrity,omitempty"`
 	TreeIntegrity                   string                     `json:"treeIntegrity,omitempty"`
 	ResolvedPath                    string                     `json:"resolvedPath,omitempty"`
 	Package                         string                     `json:"package,omitempty"`
@@ -166,6 +166,21 @@ func snapshotPreservedEntries(platformRoot string, requireInstalled bool) ([]Pre
 	appendEntry := func(kind, id string, item Item) error {
 		if item.Source == "platform" {
 			return nil
+		}
+		if item.Source == "local" && requireInstalled {
+			localPath := item.Link
+			if localPath == "" {
+				localPath = item.ResolvedPath
+			}
+			if localPath != "" && !filepath.IsAbs(localPath) {
+				localPath = filepath.Join(platformRoot, filepath.FromSlash(localPath))
+			}
+			if localPath != "" {
+				if info, statErr := os.Stat(localPath); statErr != nil || !info.IsDir() {
+					fmt.Fprintf(os.Stderr, "warning: skipping preserved local Marketplace %s %q because linked directory %q is missing or inaccessible\n", kind, id, localPath)
+					return nil
+				}
+			}
 		}
 		if item.ManagedBy != "" && item.ManagedBy != "release-default" {
 			return fmt.Errorf("active Marketplace %s %q has an unsupported ownership marker", kind, id)

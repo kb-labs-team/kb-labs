@@ -371,6 +371,29 @@ func preferredRefreshSelector(input planInput) contracts.VersionSelector {
 	return contracts.VersionSelector{}
 }
 
+func resolveRefreshSelector(input planInput, config installConfig) contracts.VersionSelector {
+	selector := preferredRefreshSelector(input)
+	if selector.Version == "" && selector.Channel == "" {
+		selector.Channel = contracts.ChannelStable
+		candidateRoot := strings.TrimSpace(input.Direct.PlatformRoot)
+		if candidateRoot == "" {
+			candidateRoot = strings.TrimSpace(config.PlatformRoot)
+		}
+		if candidateRoot != "" {
+			if activeRoot, activeErr := activePlatformRoot(candidateRoot); activeErr == nil {
+				if active, readErr := receipt.Read(activeRoot); readErr == nil {
+					if active.Plan.PlatformChannel != "" {
+						selector.Channel = contracts.Channel(active.Plan.PlatformChannel)
+					} else if active.Plan.Request.Platform.Channel != "" {
+						selector.Channel = active.Plan.Request.Platform.Channel
+					}
+				}
+			}
+		}
+	}
+	return selector
+}
+
 // resolvePlan performs the shared, read-only request and release resolution
 // used by plan, apply, update, and install. The caller owns operation-specific
 // validation and mutation after resolution.
@@ -411,25 +434,7 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 	source, err := catalog.LoadReleaseIndex(input.Index, explicitIndex)
 	if err != nil {
 		if !explicitIndex && !input.Direct.Offline && binarySource != "" {
-			selector := preferredRefreshSelector(input)
-			if selector.Version == "" && selector.Channel == "" {
-				selector.Channel = contracts.ChannelStable
-				candidateRoot := strings.TrimSpace(input.Direct.PlatformRoot)
-				if candidateRoot == "" {
-					candidateRoot = strings.TrimSpace(config.PlatformRoot)
-				}
-				if candidateRoot != "" {
-					if activeRoot, activeErr := activePlatformRoot(candidateRoot); activeErr == nil {
-						if active, readErr := receipt.Read(activeRoot); readErr == nil {
-							if active.Plan.PlatformChannel != "" {
-								selector.Channel = contracts.Channel(active.Plan.PlatformChannel)
-							} else if active.Plan.Request.Platform.Channel != "" {
-								selector.Channel = active.Plan.Request.Platform.Channel
-							}
-						}
-					}
-				}
-			}
+			selector := resolveRefreshSelector(input, config)
 			refreshed, refreshErr := refreshSavedReleaseIndex(input.Index, binarySource, selector, releaseIndexFallbackBaseURL)
 			if refreshErr == nil {
 				source = refreshed
@@ -445,11 +450,16 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			return resolvedPlan{}, indexFailure(err, "supply a valid immutable V2 release index")
 		}
 	} else if !explicitIndex && !input.Direct.Offline && binarySource != "" {
-		selector := preferredRefreshSelector(input)
-		if (selector.Version != "" || selector.Channel != "") && !catalogHasPlatformSelector(source, selector) {
+		selector := resolveRefreshSelector(input, config)
+		mustRefresh := input.Operation == "update" ||
+			((selector.Version != "" || selector.Channel != "") && !catalogHasPlatformSelector(source, selector))
+		if mustRefresh {
 			refreshed, refreshErr := refreshSavedReleaseIndex(input.Index, binarySource, selector, releaseIndexFallbackBaseURL)
 			if refreshErr != nil {
-				return resolvedPlan{}, indexFailure(refreshErr, "Check the release source and its Ed25519 signature.")
+				hint := fmt.Sprintf("Auto-refresh from %s failed (%s). Pass a valid --index file, pass --offline to use the cached index, or check network access.", binarySource, refreshErr.Error())
+				failure := indexFailure(refreshErr, hint)
+				failure.Hint = hint
+				return resolvedPlan{}, failure
 			}
 			source = refreshed
 		}

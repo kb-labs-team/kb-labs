@@ -662,7 +662,9 @@ func Rollback(platformRoot, snapshotID string, deps Dependencies) (contracts.Sna
 		if deps.MarketplaceBootstrap == nil {
 			return snapshot, fmt.Errorf("rollback: Marketplace bootstrap executor is unavailable for target lock restoration")
 		}
-		marketplaceRecords, bootstrapErr := bootstrapMarketplaceDefaults(ctx, active.Plan, deps.MarketplaceBootstrap, preserved)
+		rollbackPlan := active.Plan
+		rollbackPlan.Request.PlatformRoot = platformRoot
+		marketplaceRecords, bootstrapErr := bootstrapMarketplaceDefaults(ctx, rollbackPlan, deps.MarketplaceBootstrap, preserved)
 		if bootstrapErr != nil {
 			return snapshot, fmt.Errorf("rollback: rematerialize target Marketplace entries: %w", bootstrapErr)
 		}
