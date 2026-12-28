@@ -4,13 +4,16 @@
  *
  * - Fails closed if an immutable version tag already exists in GHCR with a
  *   different digest (never silently overwrites an immutable tag).
+ * - Supports `--require-exists` for post-push verification (absent tag fails).
+ * - Supports `--expected-revision` for idempotent partial-matrix reruns when a
+ *   pushed immutable tag already carries the exact source commit revision label.
  * - Renders and strictly validates a Docker Compose override pinning all 8
  *   canonical platform services to `ghcr.io/kb-labs-team/<service>@sha256:<hex>`.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { IMAGE_NAMES } from './create-image-manifest.mjs';
 
@@ -18,6 +21,7 @@ export const DEFAULT_REGISTRY_PREFIX = 'ghcr.io/kb-labs-team';
 export const SHA256_DIGEST_RE = /^sha256:[a-f0-9]{64}$/;
 const IMAGE_NAME_RE = /^[a-z0-9][a-z0-9._/-]*$/;
 const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+const FULL_SHA_RE = /^[a-f0-9]{40}$/;
 const NOT_FOUND_RE = /\b(manifest unknown|name unknown|not found|404)\b/i;
 
 export class DigestConflictError extends Error {
@@ -28,6 +32,8 @@ export class DigestConflictError extends Error {
     this.ref = details.ref ?? null;
     this.expectedDigest = details.expectedDigest ?? null;
     this.existingDigest = details.existingDigest ?? null;
+    this.existingRevision = details.existingRevision ?? null;
+    this.expectedRevision = details.expectedRevision ?? null;
     this.conflicts = details.conflicts ?? [];
   }
 }
@@ -146,15 +152,53 @@ export function defaultResolveExistingDigest(ref, { run = spawnSync } = {}) {
 }
 
 /**
+ * Default GHCR OCI revision label resolver for idempotent rerun checks.
+ */
+export function defaultResolveExistingRevision(ref, { run = spawnSync } = {}) {
+  const skopeoCheck = run('skopeo', ['inspect', '--config', `docker://${ref}`], {
+    encoding: 'utf8',
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  if (!skopeoCheck.error) {
+    if (skopeoCheck.status === 0) {
+      const cfg = JSON.parse(skopeoCheck.stdout || '{}');
+      return cfg?.config?.Labels?.['org.opencontainers.image.revision'] ?? null;
+    }
+    const stderr = skopeoCheck.stderr ?? '';
+    if (NOT_FOUND_RE.test(stderr)) return null;
+    throw new Error(`Failed to inspect GHCR config for ${ref} via skopeo: ${stderr.trim()}`);
+  }
+
+  const dockerCheck = run('docker', ['buildx', 'imagetools', 'inspect', '--format', '{{json .Image}}', ref], {
+    encoding: 'utf8',
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  if (dockerCheck.error) {
+    throw new Error(`Neither skopeo nor docker buildx is available to inspect config for ${ref}: ${dockerCheck.error.message}`);
+  }
+  if (dockerCheck.status === 0) {
+    const cfg = JSON.parse(dockerCheck.stdout || '{}');
+    return cfg?.config?.Labels?.['org.opencontainers.image.revision'] ?? null;
+  }
+  const stderr = dockerCheck.stderr ?? '';
+  if (NOT_FOUND_RE.test(stderr)) return null;
+  throw new Error(`Failed to inspect GHCR config for ${ref} via docker buildx: ${stderr.trim()}`);
+}
+
+/**
  * Verifies an immutable version tag in GHCR either does not exist yet or points
- * to the EXACT expected candidate digest. Fails closed on any conflict or error.
+ * to the EXACT expected candidate digest (or expected revision on pre-push rerun).
+ * Fails closed on any conflict, missing required tag, or inspection error.
  */
 export async function checkTagDigestGuard({
   image,
   tag,
   expectedDigest = null,
+  expectedRevision = null,
   failIfExists = false,
+  requireExists = false,
   resolveExistingDigest = defaultResolveExistingDigest,
+  resolveExistingRevision = defaultResolveExistingRevision,
 } = {}) {
   if (typeof image !== 'string' || !image.trim() || image.includes('@')) {
     throw new Error(`Invalid image repository: ${JSON.stringify(image)}`);
@@ -164,20 +208,38 @@ export async function checkTagDigestGuard({
     throw new Error(`Image argument must not include a tag or digest: ${image}`);
   }
   assertImmutableTag(tag);
-  if (!failIfExists) {
+  if (failIfExists && requireExists) {
+    throw new Error('failIfExists and requireExists are mutually exclusive');
+  }
+  if (expectedDigest !== null) {
     assertValidDigest(expectedDigest, 'expectedDigest');
-  } else if (expectedDigest !== null) {
-    assertValidDigest(expectedDigest, 'expectedDigest');
+  } else if (!failIfExists && !expectedRevision) {
+    throw new Error('checkTagDigestGuard requires expectedDigest, expectedRevision, or failIfExists');
+  }
+  if (expectedRevision !== null && !FULL_SHA_RE.test(expectedRevision)) {
+    throw new Error(`Invalid expectedRevision (expected 40 lowercase hex): ${JSON.stringify(expectedRevision)}`);
   }
 
   const ref = `${parsedBase.repository}:${tag}`;
   const existingDigest = await resolveExistingDigest(ref);
   if (existingDigest === null) {
+    if (requireExists) {
+      throw new DigestConflictError(
+        `Required immutable GHCR tag does not exist: ${ref} (expected ${expectedDigest})`,
+        {
+          code: 'GHCR_TAG_MISSING',
+          ref,
+          expectedDigest,
+          existingDigest: null,
+        },
+      );
+    }
     return {
       status: 'absent',
       ref,
       expectedDigest,
       existingDigest: null,
+      existingRevision: null,
       conflict: false,
     };
   }
@@ -196,23 +258,51 @@ export async function checkTagDigestGuard({
     );
   }
 
-  if (existingDigest !== expectedDigest) {
+  if (expectedDigest !== null) {
+    if (existingDigest !== expectedDigest) {
+      throw new DigestConflictError(
+        `GHCR digest conflict for immutable tag ${ref}: existing=${existingDigest}, expected=${expectedDigest}`,
+        {
+          code: 'GHCR_DIGEST_CONFLICT',
+          ref,
+          expectedDigest,
+          existingDigest,
+        },
+      );
+    }
+    return {
+      status: 'match',
+      ref,
+      expectedDigest,
+      existingDigest,
+      existingRevision: null,
+      conflict: false,
+    };
+  }
+
+  // Pre-push idempotent rerun mode: allow existing immutable tag ONLY when its
+  // OCI revision label matches the exact source commit being built.
+  const existingRevision = await resolveExistingRevision(ref);
+  if (existingRevision !== expectedRevision) {
     throw new DigestConflictError(
-      `GHCR digest conflict for immutable tag ${ref}: existing=${existingDigest}, expected=${expectedDigest}`,
+      `GHCR immutable tag ${ref} already exists for revision ${existingRevision ?? '<missing>'} (expected ${expectedRevision}); refusing to overwrite`,
       {
         code: 'GHCR_DIGEST_CONFLICT',
         ref,
-        expectedDigest,
+        expectedDigest: null,
         existingDigest,
+        existingRevision,
+        expectedRevision,
       },
     );
   }
 
   return {
-    status: 'match',
+    status: 'match-revision',
     ref,
-    expectedDigest,
+    expectedDigest: null,
     existingDigest,
+    existingRevision,
     conflict: false,
   };
 }
@@ -225,6 +315,7 @@ export async function checkBatchTagDigestGuard({
   images,
   tag,
   failIfExists = false,
+  requireExists = false,
   resolveExistingDigest = defaultResolveExistingDigest,
 } = {}) {
   if (!images || typeof images !== 'object' || Array.isArray(images)) {
@@ -242,6 +333,7 @@ export async function checkBatchTagDigestGuard({
         tag,
         expectedDigest: parsed.digest,
         failIfExists,
+        requireExists,
         resolveExistingDigest,
       });
       results.push({ service, ...result });
@@ -262,19 +354,57 @@ export async function checkBatchTagDigestGuard({
   }
 
   if (conflicts.length > 0) {
-    const summary = conflicts.map((c) => `${c.ref} (existing=${c.existingDigest}, expected=${c.expectedDigest})`).join('; ');
+    const summary = conflicts
+      .map((c) => `${c.ref} (${c.code}: existing=${c.existingDigest ?? 'missing'}, expected=${c.expectedDigest})`)
+      .join('; ');
+    const code = conflicts.every((c) => c.code === 'GHCR_TAG_MISSING')
+      ? 'GHCR_TAG_MISSING'
+      : conflicts.every((c) => c.code === 'GHCR_TAG_ALREADY_EXISTS')
+        ? 'GHCR_TAG_ALREADY_EXISTS'
+        : 'GHCR_DIGEST_CONFLICT';
     throw new DigestConflictError(
-      `GHCR digest conflict(s) detected for tag ${tag}: ${summary}`,
-      {
-        code: conflicts.every((c) => c.code === 'GHCR_TAG_ALREADY_EXISTS')
-          ? 'GHCR_TAG_ALREADY_EXISTS'
-          : 'GHCR_DIGEST_CONFLICT',
-        conflicts,
-      },
+      `GHCR digest guard failure(s) for tag ${tag}: ${summary}`,
+      { code, conflicts },
     );
   }
 
   return { tag, checked: results.length, results };
+}
+
+function collectDigestEntries(directory) {
+  const entries = {};
+  const walk = (dir) => {
+    for (const item of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (item.name.startsWith('.')) continue;
+      const fullPath = join(dir, item.name);
+      if (item.isDirectory()) {
+        walk(fullPath);
+      } else if (item.isFile() && item.name.endsWith('.json')) {
+        const parsed = JSON.parse(readFileSync(fullPath, 'utf8'));
+        if (!parsed?.image || !parsed?.digest) {
+          throw new Error(`Invalid digest entry JSON in ${fullPath}`);
+        }
+        if (Object.hasOwn(entries, parsed.image)) {
+          throw new Error(`Duplicate digest entry for service ${parsed.image}`);
+        }
+        entries[parsed.image] = assertValidDigest(parsed.digest, `digest for ${parsed.image}`);
+      }
+    }
+  };
+  walk(directory);
+  return entries;
+}
+
+export function loadImagesFromDigestsDir(directory, registryPrefix = DEFAULT_REGISTRY_PREFIX) {
+  const digests = collectDigestEntries(resolve(directory));
+  return Object.fromEntries(
+    IMAGE_NAMES.map((service) => {
+      if (!Object.hasOwn(digests, service)) {
+        throw new Error(`Missing digest JSON for required service: ${service}`);
+      }
+      return [service, `${registryPrefix}/${service}@${digests[service]}`];
+    }),
+  );
 }
 
 function normalizePinnedImages(imagesByService, {
@@ -426,18 +556,22 @@ async function main(argv) {
         ['--image', 'image'],
         ['--tag', 'tag'],
         ['--digest', 'digest'],
+        ['--expected-revision', 'expectedRevision'],
         ['--fail-if-exists', 'failIfExists'],
+        ['--require-exists', 'requireExists'],
       ]),
-      new Set(['--fail-if-exists']),
+      new Set(['--fail-if-exists', '--require-exists']),
     );
     if (!flags.image || !flags.tag) {
-      throw new Error('Usage: ghcr-digest-guard.mjs check-tag --image <repo> --tag <ver> (--digest <sha256:...> | --fail-if-exists)');
+      throw new Error('Usage: ghcr-digest-guard.mjs check-tag --image <repo> --tag <ver> (--digest <sha256:...> | --expected-revision <sha> | --fail-if-exists) [--require-exists]');
     }
     const result = await checkTagDigestGuard({
       image: flags.image,
       tag: flags.tag,
       expectedDigest: flags.digest ?? null,
+      expectedRevision: flags.expectedRevision ?? null,
       failIfExists: Boolean(flags.failIfExists),
+      requireExists: Boolean(flags.requireExists),
     });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return;
@@ -448,19 +582,24 @@ async function main(argv) {
       rest,
       new Map([
         ['--manifest', 'manifest'],
+        ['--compose', 'compose'],
         ['--tag', 'tag'],
         ['--fail-if-exists', 'failIfExists'],
+        ['--require-exists', 'requireExists'],
       ]),
-      new Set(['--fail-if-exists']),
+      new Set(['--fail-if-exists', '--require-exists']),
     );
-    if (!flags.manifest || !flags.tag) {
-      throw new Error('Usage: ghcr-digest-guard.mjs check-manifest --manifest <platform-images.json> --tag <ver> [--fail-if-exists]');
+    if ((!flags.manifest && !flags.compose) || !flags.tag) {
+      throw new Error('Usage: ghcr-digest-guard.mjs check-manifest (--manifest <platform-images.json> | --compose <docker-compose.pinned.yml>) --tag <ver> [--fail-if-exists | --require-exists]');
     }
-    const manifest = JSON.parse(readFileSync(resolve(flags.manifest), 'utf8'));
+    const images = flags.manifest
+      ? JSON.parse(readFileSync(resolve(flags.manifest), 'utf8')).images
+      : validatePinnedComposeYaml(readFileSync(resolve(flags.compose), 'utf8')).images;
     const result = await checkBatchTagDigestGuard({
-      images: manifest.images,
+      images,
       tag: flags.tag,
       failIfExists: Boolean(flags.failIfExists),
+      requireExists: Boolean(flags.requireExists),
     });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return;
@@ -471,22 +610,26 @@ async function main(argv) {
       rest,
       new Map([
         ['--manifest', 'manifest'],
+        ['--digests-dir', 'digestsDir'],
         ['--out', 'out'],
         ['--registry-prefix', 'registryPrefix'],
       ]),
     );
-    if (!flags.manifest || !flags.out) {
-      throw new Error('Usage: ghcr-digest-guard.mjs render-compose --manifest <platform-images.json> --out <docker-compose.pinned.yml>');
+    if ((!flags.manifest && !flags.digestsDir) || !flags.out) {
+      throw new Error('Usage: ghcr-digest-guard.mjs render-compose (--manifest <platform-images.json> | --digests-dir <dir>) --out <docker-compose.pinned.yml>');
     }
-    const manifest = JSON.parse(readFileSync(resolve(flags.manifest), 'utf8'));
-    const yaml = renderPinnedComposeOverride(manifest.images, {
-      expectedRegistryPrefix: flags.registryPrefix ?? DEFAULT_REGISTRY_PREFIX,
+    const registryPrefix = flags.registryPrefix ?? DEFAULT_REGISTRY_PREFIX;
+    const images = flags.manifest
+      ? JSON.parse(readFileSync(resolve(flags.manifest), 'utf8')).images
+      : loadImagesFromDigestsDir(flags.digestsDir, registryPrefix);
+    const yaml = renderPinnedComposeOverride(images, {
+      expectedRegistryPrefix: registryPrefix,
     });
     const outPath = resolve(flags.out);
     mkdirSync(dirname(outPath), { recursive: true });
     writeFileSync(outPath, yaml, 'utf8');
     validatePinnedComposeYaml(yaml, {
-      expectedRegistryPrefix: flags.registryPrefix ?? DEFAULT_REGISTRY_PREFIX,
+      expectedRegistryPrefix: registryPrefix,
     });
     return;
   }

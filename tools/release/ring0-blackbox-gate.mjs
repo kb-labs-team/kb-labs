@@ -6,14 +6,17 @@
  * environment overrides (explicitly scrubbing every KB_CREATE_* key).
  *
  * Covers:
- * - CLI lifecycle: install.sh -> first login -> marketplace install -> local link
- *   -> bare `kb-create update` from N-1 -> offline `rollback` (< 10_000 ms SLA)
- *   -> `update`
- * - Clean published Compose boot & first-login health check using a strictly
- *   digest-pinned `image@sha256:...` manifest.
+ * - CLI lifecycle: install.sh -> noninteractive apply (N-1) -> verify version
+ *   -> auth check -> marketplace install -> external local link -> bare
+ *   `kb-create update` -> verify version (target) -> offline `rollback --yes`
+ *   (network-isolated env, < 10_000 ms SLA) -> verify version (N-1) -> bare
+ *   `kb-create update` -> verify version (target)
+ * - Clean published Compose boot & first-login health check combining base
+ *   Compose file + strictly digest-pinned `image@sha256:...` override, with
+ *   guaranteed teardown on partial startup failures.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -22,25 +25,36 @@ import { validatePinnedComposeYaml } from './ghcr-digest-guard.mjs';
 
 export const RING0_SCHEMA = 'kb.ring0-report/1';
 export const ROLLBACK_SLA_MS = 10_000;
+export const DEFAULT_BASE_COMPOSE = 'infra/docker-compose.backend.yml';
 
 export const REQUIRED_CLI_STEPS = Object.freeze([
   'install',
+  'apply_previous',
+  'verify_previous_version',
   'first_login',
   'marketplace_install',
   'local_link',
   'update_from_previous',
+  'verify_target_version',
   'offline_rollback',
+  'verify_rolled_back_version',
   'update_again',
+  'verify_updated_again_version',
 ]);
 
 export const COMPOSE_STEPS = Object.freeze([
   'compose_validate_pinned',
+  'compose_validate_effective_config',
   'compose_boot',
   'compose_first_login_health',
   'compose_teardown',
 ]);
 
 const VALID_MODES = new Set(['full', 'cli', 'compose']);
+
+function stripLeadingV(version) {
+  return String(version ?? '').trim().replace(/^v/, '').replace(/-binaries$/, '');
+}
 
 /**
  * Copies baseEnv, scrubs EVERY KB_CREATE_* variable (case-insensitive), and
@@ -74,6 +88,25 @@ export function buildCleanEnv(baseEnv = process.env, { homeDir, pnpmStoreDir, pa
   env.NO_COLOR = '1';
   env.PATH = [localBin, pathPrefix, existingPath].filter(Boolean).join(':');
   return { env, scrubbedKeys };
+}
+
+/**
+ * Produces an offline-enforced environment that directs any accidental HTTP/HTTPS
+ * egress to a closed loopback port (so offline rollback cannot silently hit the network).
+ */
+export function buildOfflineEnv(cleanEnv) {
+  const env = { ...cleanEnv };
+  for (const key of Object.keys(env)) {
+    if (/^(http|https|all|no)_proxy$/i.test(key)) {
+      delete env[key];
+    }
+  }
+  env.HTTP_PROXY = 'http://127.0.0.1:1';
+  env.HTTPS_PROXY = 'http://127.0.0.1:1';
+  env.ALL_PROXY = 'http://127.0.0.1:1';
+  env.NO_PROXY = '';
+  env.npm_config_offline = 'true';
+  return env;
 }
 
 export function assertScrubbedEnv(env) {
@@ -124,6 +157,22 @@ async function defaultCheckHttpHealth(url) {
   }
 }
 
+function parseInstalledVersion(stdout) {
+  const trimmed = String(stdout ?? '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    const candidate = parsed?.installedVersion ?? parsed?.version ?? parsed?.receipt?.plan?.serviceGraph?.platformVersion;
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return stripLeadingV(candidate);
+    }
+  } catch {
+    // Plain version string fallback for simple fixtures/CLIs
+  }
+  const match = /\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/.exec(trimmed);
+  return match ? match[1] : null;
+}
+
 function composeArgs(projectName, baseComposeFile, pinnedComposeFile, tail) {
   const args = ['compose', '-p', projectName];
   if (baseComposeFile) args.push('-f', baseComposeFile);
@@ -134,8 +183,10 @@ function composeArgs(projectName, baseComposeFile, pinnedComposeFile, tail) {
 
 /**
  * Executes (or dry-run validates) the Ring 0 black-box acceptance gate.
+ * Resolves all caller-supplied file paths to absolute paths before switching
+ * child process cwd to the isolated temp HOME.
  * Always returns a truthful `kb.ring0-report/1` object; never sets `passed: true`
- * on dry-run or after any failed step or rollback SLA breach.
+ * on dry-run or after any failed step, teardown failure, or rollback SLA breach.
  */
 export async function runRing0Gate({
   mode = 'full',
@@ -145,13 +196,14 @@ export async function runRing0Gate({
   installScript = 'tools/kb-create/install.sh',
   marketplacePlugin = '@kb-labs/commit',
   localPluginDir = null,
-  baseComposeFile = null,
+  baseComposeFile = DEFAULT_BASE_COMPOSE,
   composeFile = null,
   composeYaml = null,
   composeProject = null,
   healthUrl = 'http://127.0.0.1:4000/health',
   rollbackSlaMs = ROLLBACK_SLA_MS,
   baseEnv = process.env,
+  callerCwd = process.cwd(),
   dryRun = false,
   runCommand = defaultRunCommand,
   checkHttpHealth = defaultCheckHttpHealth,
@@ -168,15 +220,30 @@ export async function runRing0Gate({
     throw new Error(`Invalid Ring 0 channel: ${JSON.stringify(channel)}`);
   }
 
+  const runCli = mode === 'full' || mode === 'cli';
+  const runCompose = mode === 'full' || mode === 'compose';
+  const normalizedTarget = stripLeadingV(targetVersion);
+  const normalizedPrevious = previousVersion ? stripLeadingV(previousVersion) : null;
+
+  if (runCli && !normalizedPrevious) {
+    throw new Error('Ring 0 CLI mode requires previousVersion (N-1) to verify update and rollback transitions');
+  }
+
+  // Resolve ALL input paths to absolute paths BEFORE switching child cwd to temp HOME.
+  const absInstallScript = resolve(callerCwd, installScript);
+  const absLocalPluginDir = localPluginDir ? resolve(callerCwd, localPluginDir) : null;
+  const absBaseComposeFile = baseComposeFile ? resolve(callerCwd, baseComposeFile) : null;
+  const absComposeFileInput = composeFile ? resolve(callerCwd, composeFile) : null;
+
   const startedAt = new Date().toISOString();
   const totalStart = now();
   const tempRoot = mkdtempSync(join(tmpdir(), 'kb-ring0-'));
   const homeDir = join(tempRoot, 'home');
   const pnpmStoreDir = join(tempRoot, 'pnpm-store');
-  const pluginDir = localPluginDir ?? join(tempRoot, 'local-plugin');
+  const pluginDir = absLocalPluginDir ?? join(tempRoot, 'local-plugin');
   mkdirSync(homeDir, { recursive: true });
   mkdirSync(pnpmStoreDir, { recursive: true });
-  if (!localPluginDir) {
+  if (!absLocalPluginDir) {
     mkdirSync(pluginDir, { recursive: true });
     writeFileSync(
       join(pluginDir, 'package.json'),
@@ -188,14 +255,12 @@ export async function runRing0Gate({
   assertScrubbedEnv(env);
 
   const projectName = composeProject ?? `kb-ring0-${Date.now()}`;
-  const runCli = mode === 'full' || mode === 'cli';
-  const runCompose = mode === 'full' || mode === 'compose';
   const steps = [];
   let failedStep = null;
   let failureMessage = null;
   let rollbackElapsedMs = null;
   let rollbackWithinSla = null;
-  let activeComposeFile = composeFile;
+  let activeComposeFile = absComposeFileInput;
 
   const recordStep = (step, status, elapsedMs, details = {}) => {
     steps.push({ step, status, elapsedMs: Math.max(0, Math.round(elapsedMs)), ...details });
@@ -204,7 +269,7 @@ export async function runRing0Gate({
   try {
     if (dryRun) {
       if (runCompose) {
-        const yamlText = composeYaml ?? (composeFile ? readFileSync(resolve(composeFile), 'utf8') : null);
+        const yamlText = composeYaml ?? (absComposeFileInput ? readFileSync(absComposeFileInput, 'utf8') : null);
         if (!yamlText) {
           throw new Error('Dry-run compose validation requires composeFile or composeYaml');
         }
@@ -229,12 +294,18 @@ export async function runRing0Gate({
         passed: false,
         mode,
         channel,
-        targetVersion,
-        previousVersion,
+        targetVersion: normalizedTarget,
+        previousVersion: normalizedPrevious,
         scrubbedEnvKeys: scrubbedKeys.sort(),
         rollbackElapsedMs: null,
         rollbackSlaMs,
         rollbackWithinSla: null,
+        resolvedPaths: {
+          installScript: absInstallScript,
+          localPluginDir: pluginDir,
+          baseComposeFile: absBaseComposeFile,
+          composeFile: activeComposeFile,
+        },
         steps,
         failedStep: null,
         error: null,
@@ -244,8 +315,8 @@ export async function runRing0Gate({
       };
     }
 
-    const execChecked = async (step, cmd, args, extraEnv = null) => {
-      const stepEnv = extraEnv ? { ...env, ...extraEnv } : env;
+    const execChecked = async (step, cmd, args, stepEnvOverride = null) => {
+      const stepEnv = stepEnvOverride ?? env;
       assertScrubbedEnv(stepEnv);
       const t0 = now();
       const res = await runCommand(step, cmd, args, { cwd: homeDir, env: stepEnv });
@@ -261,24 +332,50 @@ export async function runRing0Gate({
     };
 
     if (runCli) {
-      const installArgs = [installScript, '--channel', channel];
-      if (previousVersion) {
-        installArgs.push('--version', previousVersion.startsWith('v') ? previousVersion : `v${previousVersion}-binaries`);
-      }
+      const previousTag = `v${normalizedPrevious}-binaries`;
       const cliPlan = [
-        { step: 'install', cmd: 'sh', args: installArgs },
+        { step: 'install', cmd: 'sh', args: [absInstallScript, '--channel', channel, '--version', previousTag] },
+        { step: 'apply_previous', cmd: 'kb-create', args: ['apply', '--platform-version', normalizedPrevious, '--platform-channel', channel, '--no-open'] },
+        { step: 'verify_previous_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedPrevious },
         { step: 'first_login', cmd: 'kb', args: ['auth', 'status'] },
         { step: 'marketplace_install', cmd: 'kb', args: ['marketplace', 'install', marketplacePlugin] },
-        { step: 'local_link', cmd: 'kb', args: ['marketplace', 'link', pluginDir] },
-        // Bare `kb-create update` — explicitly zero flags and zero KB_CREATE_* overrides.
+        { step: 'local_link', cmd: 'kb', args: ['marketplace', 'link', pluginDir, '--external'] },
+        // Bare `kb-create update` — zero override flags and zero KB_CREATE_* env vars.
         { step: 'update_from_previous', cmd: 'kb-create', args: ['update'] },
-        { step: 'offline_rollback', cmd: 'kb-create', args: ['rollback'], extraEnv: { KB_OFFLINE: '1' } },
+        { step: 'verify_target_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedTarget },
+        { step: 'offline_rollback', cmd: 'kb-create', args: ['rollback', '--yes', '--json'], offline: true },
+        { step: 'verify_rolled_back_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedPrevious },
         { step: 'update_again', cmd: 'kb-create', args: ['update'] },
+        { step: 'verify_updated_again_version', cmd: 'kb-create', args: ['status', '--json'], expectVersion: normalizedTarget },
       ];
 
       for (const entry of cliPlan) {
-        const outcome = await execChecked(entry.step, entry.cmd, entry.args, entry.extraEnv ?? null);
+        const stepEnv = entry.offline ? buildOfflineEnv(env) : env;
+        const outcome = await execChecked(entry.step, entry.cmd, entry.args, stepEnv);
         if (!outcome.ok) break;
+
+        if (entry.expectVersion) {
+          const observed = parseInstalledVersion(outcome.res.stdout);
+          if (observed !== entry.expectVersion) {
+            const msg = `RING0_VERSION_MISMATCH at ${entry.step}: expected=${entry.expectVersion}, observed=${observed ?? '<missing>'}`;
+            recordStep(entry.step, 'failed', outcome.elapsed, {
+              exitCode: 0,
+              expectedVersion: entry.expectVersion,
+              observedVersion: observed,
+              error: msg,
+            });
+            failedStep = entry.step;
+            failureMessage = msg;
+            break;
+          }
+          recordStep(entry.step, 'passed', outcome.elapsed, {
+            exitCode: 0,
+            expectedVersion: entry.expectVersion,
+            observedVersion: observed,
+          });
+          continue;
+        }
+
         if (entry.step === 'offline_rollback') {
           rollbackElapsedMs = Math.max(0, Math.round(outcome.elapsed));
           rollbackWithinSla = rollbackElapsedMs < rollbackSlaMs;
@@ -295,12 +392,12 @@ export async function runRing0Gate({
     }
 
     if (runCompose && !failedStep) {
-      let composeBooted = false;
+      let composeAttempted = false;
       try {
         const tValidate = now();
         let yamlText = composeYaml;
         if (!yamlText && activeComposeFile) {
-          yamlText = readFileSync(resolve(activeComposeFile), 'utf8');
+          yamlText = readFileSync(activeComposeFile, 'utf8');
         }
         if (!yamlText) {
           throw new Error('Ring 0 compose check requires composeFile or composeYaml');
@@ -314,29 +411,63 @@ export async function runRing0Gate({
           services: validated.services,
         });
 
+        // Validate effective merged Compose config (base + digest-pinned override) before booting.
+        const effectiveBase = absBaseComposeFile && existsSync(absBaseComposeFile) ? absBaseComposeFile : null;
+        if (!effectiveBase) {
+          throw new Error(`Ring 0 compose check requires base Compose file at ${absBaseComposeFile ?? '<unset>'}`);
+        }
+        const cfgRes = await execChecked(
+          'compose_validate_effective_config',
+          'docker',
+          composeArgs(projectName, effectiveBase, activeComposeFile, ['config', '--quiet']),
+        );
+        if (!cfgRes.ok) {
+          return {
+            schema: RING0_SCHEMA,
+            status: 'failed',
+            passed: false,
+            mode,
+            channel,
+            targetVersion: normalizedTarget,
+            previousVersion: normalizedPrevious,
+            scrubbedEnvKeys: scrubbedKeys.sort(),
+            rollbackElapsedMs,
+            rollbackSlaMs,
+            rollbackWithinSla,
+            steps,
+            failedStep,
+            error: failureMessage,
+            startedAt,
+            finishedAt: new Date().toISOString(),
+            totalElapsedMs: Math.max(0, Math.round(now() - totalStart)),
+          };
+        }
+        recordStep('compose_validate_effective_config', 'passed', cfgRes.elapsed, { exitCode: 0 });
+
+        // Mark attempted BEFORE `up` so partial startups are ALWAYS torn down.
+        composeAttempted = true;
         const bootRes = await execChecked(
           'compose_boot',
           'docker',
-          composeArgs(projectName, baseComposeFile, activeComposeFile, ['up', '-d', '--wait']),
+          composeArgs(projectName, effectiveBase, activeComposeFile, ['up', '-d', '--wait']),
         );
         if (bootRes.ok) {
-          composeBooted = true;
           recordStep('compose_boot', 'passed', bootRes.elapsed, { exitCode: 0 });
 
           const tHealth = now();
           const health = await checkHttpHealth(healthUrl);
           const healthElapsed = now() - tHealth;
           if (!health.ok) {
-            const msg = `First-login health check failed at ${healthUrl} (status=${health.status})`;
+            const msg = `First-login health check failed at ${healthUrl} (httpStatus=${health.status})`;
             recordStep('compose_first_login_health', 'failed', healthElapsed, {
-              status: health.status,
+              httpStatus: health.status,
               error: msg,
             });
             failedStep = 'compose_first_login_health';
             failureMessage = msg;
           } else {
             recordStep('compose_first_login_health', 'passed', healthElapsed, {
-              status: health.status,
+              httpStatus: health.status,
             });
           }
         }
@@ -348,17 +479,32 @@ export async function runRing0Gate({
           recordStep('compose_validate_pinned', 'failed', 0, { error: msg });
         }
       } finally {
-        if (composeBooted) {
+        if (composeAttempted) {
+          const effectiveBase = absBaseComposeFile && existsSync(absBaseComposeFile) ? absBaseComposeFile : null;
           const tDown = now();
           const downRes = await runCommand(
             'compose_teardown',
             'docker',
-            composeArgs(projectName, baseComposeFile, activeComposeFile, ['down', '-v', '--remove-orphans']),
+            composeArgs(projectName, effectiveBase, activeComposeFile, ['down', '-v', '--remove-orphans']),
             { cwd: homeDir, env },
           );
-          recordStep('compose_teardown', downRes.exitCode === 0 ? 'passed' : 'failed', now() - tDown, {
-            exitCode: downRes.exitCode,
-          });
+          if (downRes.exitCode !== 0) {
+            const detail = (downRes.stderr || downRes.stdout || `exit code ${downRes.exitCode}`).trim();
+            recordStep('compose_teardown', 'failed', now() - tDown, {
+              exitCode: downRes.exitCode,
+              error: detail,
+            });
+            if (!failedStep) {
+              failedStep = 'compose_teardown';
+              failureMessage = `compose_teardown failed (exit ${downRes.exitCode}): ${detail}`;
+            } else {
+              failureMessage = `${failureMessage}; compose_teardown also failed (exit ${downRes.exitCode}): ${detail}`;
+            }
+          } else {
+            recordStep('compose_teardown', 'passed', now() - tDown, {
+              exitCode: 0,
+            });
+          }
         }
       }
     }
@@ -373,8 +519,8 @@ export async function runRing0Gate({
     passed,
     mode,
     channel,
-    targetVersion,
-    previousVersion,
+    targetVersion: normalizedTarget,
+    previousVersion: normalizedPrevious,
     scrubbedEnvKeys: scrubbedKeys.sort(),
     rollbackElapsedMs,
     rollbackSlaMs,
@@ -430,12 +576,12 @@ function parseArgs(argv) {
 async function main(argv) {
   const options = parseArgs(argv);
   const { report: reportPath, ...gateOptions } = options;
-  const report = await runRing0Gate(gateOptions);
+  const resolvedReportPath = reportPath ? resolve(reportPath) : null;
+  const report = await runRing0Gate({ ...gateOptions, callerCwd: process.cwd() });
   const serialized = `${JSON.stringify(report, null, 2)}\n`;
-  if (reportPath) {
-    const resolved = resolve(reportPath);
-    mkdirSync(dirname(resolved), { recursive: true });
-    writeFileSync(resolved, serialized, 'utf8');
+  if (resolvedReportPath) {
+    mkdirSync(dirname(resolvedReportPath), { recursive: true });
+    writeFileSync(resolvedReportPath, serialized, 'utf8');
   }
   process.stdout.write(serialized);
   if (report.status === 'failed') {

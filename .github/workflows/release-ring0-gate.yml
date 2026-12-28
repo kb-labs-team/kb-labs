@@ -14,7 +14,7 @@ on:
         type: string
         required: true
       previous_version:
-        description: Previous N-1 release version for update/rollback verification
+        description: Previous N-1 release version (required for full and cli modes)
         type: string
         required: false
         default: ''
@@ -34,7 +34,7 @@ on:
           - compose
         default: full
       pinned_compose_artifact:
-        description: Artifact containing docker-compose.pinned.yml (e.g. platform-images-manifest)
+        description: Artifact containing docker-compose.pinned.yml (required for full and compose modes)
         type: string
         required: false
         default: ''
@@ -60,7 +60,7 @@ on:
         type: string
         required: true
       previous_version:
-        description: Previous N-1 release version
+        description: Previous N-1 release version (required for full and cli modes)
         type: string
         required: false
         default: ''
@@ -75,7 +75,7 @@ on:
         required: false
         default: full
       pinned_compose_artifact:
-        description: Artifact containing docker-compose.pinned.yml
+        description: Artifact containing docker-compose.pinned.yml (required for full and compose modes)
         type: string
         required: false
         default: ''
@@ -109,6 +109,26 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - name: Validate mode-specific required inputs
+        env:
+          MODE: ${{ inputs.mode || 'full' }}
+          PREVIOUS_VERSION: ${{ inputs.previous_version }}
+          COMPOSE_ARTIFACT: ${{ inputs.pinned_compose_artifact }}
+        run: |
+          set -euo pipefail
+          if [ "$MODE" != "full" ] && [ "$MODE" != "cli" ] && [ "$MODE" != "compose" ]; then
+            echo "Invalid mode: $MODE (expected full, cli, or compose)" >&2
+            exit 1
+          fi
+          if { [ "$MODE" = "full" ] || [ "$MODE" = "cli" ]; } && [ -z "$PREVIOUS_VERSION" ]; then
+            echo "Mode '$MODE' requires previous_version (N-1) for update and rollback verification." >&2
+            exit 1
+          fi
+          if { [ "$MODE" = "full" ] || [ "$MODE" = "compose" ]; } && [ -z "$COMPOSE_ARTIFACT" ]; then
+            echo "Mode '$MODE' requires pinned_compose_artifact containing docker-compose.pinned.yml." >&2
+            exit 1
+          fi
+
       - name: Checkout trusted Ring 0 harness
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -145,7 +165,6 @@ jobs:
           MODE: ${{ inputs.mode || 'full' }}
           MARKETPLACE_PLUGIN: ${{ inputs.marketplace_plugin || '@kb-labs/commit' }}
           DRY_RUN: ${{ inputs.dry_run }}
-          COMPOSE_ARTIFACT: ${{ inputs.pinned_compose_artifact }}
         run: |
           set -euo pipefail
           # Explicitly clear any KB_CREATE_* overrides in shell as defense in depth;
@@ -158,12 +177,17 @@ jobs:
             --channel "$CHANNEL"
             --version "$TARGET_VERSION"
             --marketplace-plugin "$MARKETPLACE_PLUGIN"
+            --base-compose-file infra/docker-compose.backend.yml
             --report .kb/ring0-out/ring0-report.json
           )
           if [ -n "$PREVIOUS_VERSION" ]; then
             args+=(--previous-version "$PREVIOUS_VERSION")
           fi
-          if [ -n "$COMPOSE_ARTIFACT" ] && [ -f ".kb/ring0-in/docker-compose.pinned.yml" ]; then
+          if [ "$MODE" = "full" ] || [ "$MODE" = "compose" ]; then
+            if [ ! -f ".kb/ring0-in/docker-compose.pinned.yml" ]; then
+              echo "Missing .kb/ring0-in/docker-compose.pinned.yml for mode '$MODE'." >&2
+              exit 1
+            fi
             args+=(--compose-file .kb/ring0-in/docker-compose.pinned.yml)
           fi
           if [ "$DRY_RUN" != "false" ]; then

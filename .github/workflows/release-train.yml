@@ -61,6 +61,11 @@ on:
         type: string
         required: false
         default: ''
+      previous_version:
+        description: Previous N-1 release version for Ring 0 update/rollback gate (required for live promotion)
+        type: string
+        required: false
+        default: ''
       dry_run:
         description: Execute non-mutating dry-run rehearsal with zero external writes
         type: boolean
@@ -117,6 +122,11 @@ on:
         type: string
         required: false
         default: ''
+      previous_version:
+        description: Previous N-1 release version for Ring 0 update/rollback gate (required for live promotion)
+        type: string
+        required: false
+        default: ''
       dry_run:
         description: Execute non-mutating dry-run rehearsal with zero external writes
         type: boolean
@@ -128,6 +138,9 @@ on:
         required: false
       KB_MARKETPLACE_REGISTRY_URL:
         description: Target KB Labs Marketplace Registry base URL (unused when dry_run is true)
+        required: false
+      NPM_TOKEN:
+        description: Existing npm dist-tag token (used only for live atomic pointer promotion after Ring 0)
         required: false
     outputs:
       train_id:
@@ -1180,3 +1193,47 @@ jobs:
           path: .kb/release-train-out/
           retention-days: 30
           if-no-files-found: error
+
+  ring0_gate:
+    name: Ring 0 black-box acceptance gate
+    needs: [plan, verify_scorecard, images, aggregate]
+    if: >-
+      needs.plan.result == 'success' &&
+      needs.aggregate.result == 'success' &&
+      needs.plan.outputs.dry_run == 'false' &&
+      inputs.previous_version != ''
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-ring0-gate.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      previous_version: ${{ inputs.previous_version }}
+      channel: ${{ needs.plan.outputs.channel }}
+      mode: full
+      pinned_compose_artifact: ${{ needs.images.outputs.pinned_compose_artifact }}
+      dry_run: false
+
+  promote_pointers:
+    name: Atomic 4-way pointer promotion
+    needs: [plan, verify_scorecard, images, aggregate, ring0_gate]
+    if: >-
+      needs.plan.result == 'success' &&
+      needs.aggregate.result == 'success' &&
+      needs.ring0_gate.result == 'success' &&
+      needs.plan.outputs.dry_run == 'false' &&
+      needs.plan.outputs.channel == 'stable'
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+    uses: ./.github/workflows/release-promote-rollback.yml
+    with:
+      operation: promote
+      version: ${{ needs.plan.outputs.version }}
+      channel: ${{ needs.plan.outputs.channel }}
+      index_digest: ${{ needs.verify_scorecard.outputs.release_index_sha256 }}
+      manifest_artifact: ${{ needs.images.outputs.manifest_artifact }}
+      dry_run: false
+    secrets:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -136,8 +136,8 @@ test('publish-platform-images.yml exposes preview_manifest job and tag_latest in
     ...publishImagesRaw.matchAll(/tag_latest:\n(?:        [^\n]+\n)*?        default: (true|false)/g),
   ];
   assert.equal(tagLatestMatches.length, 2, 'tag_latest must be defined in workflow_dispatch and workflow_call');
-  assert.equal(tagLatestMatches[0][1], 'true');
-  assert.equal(tagLatestMatches[1][1], 'true');
+  assert.equal(tagLatestMatches[0][1], 'false');
+  assert.equal(tagLatestMatches[1][1], 'false');
 
   assert.match(publishImagesRaw, /preview_manifest_artifact:/);
   assert.match(publishImagesRaw, /preview_manifest_sha256:/);
@@ -150,8 +150,8 @@ test('publish-platform-images.yml exposes preview_manifest job and tag_latest in
   assert.match(previewJob, /platform-images-preview\.sha256/);
 
   const tagStep = extractIndentedRunScript(publishImagesRaw, 'Resolve image tags');
-  assert.match(tagStep, /\[ "\$EVENT_NAME" = "release" \] \|\| \[ "\$IS_STABLE" = "true" \]/);
-  assert.match(tagStep, /\[ "\$TAG_LATEST" = "true" \]/);
+  assert.match(tagStep, /\[ "\$IS_STABLE" = "true" \] && \[ "\$TAG_LATEST" = "true" \]/);
+  assert.doesNotMatch(tagStep, /EVENT_NAME.*release/);
 
   assert.deepEqual([...IMAGE_NAMES].sort(), [...EXPECTED_COMPOSE_SERVICES].sort());
 });

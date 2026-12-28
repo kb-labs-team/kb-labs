@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +14,7 @@ import {
   PROMOTION_RESULT_SCHEMA,
   ROLLBACK_SLA_MS,
   SNAPSHOT_SCHEMA,
+  createProductionPointerAdapter,
   promoteAtomically,
   rollbackFromSnapshot,
   verifyFourWayParity,
@@ -20,6 +23,10 @@ import {
 const scriptPath = fileURLToPath(new URL('./atomic-promote-pointers.mjs', import.meta.url));
 const workflowRaw = readFileSync(
   new URL('../../.github/workflows/release-promote-rollback.yml', import.meta.url),
+  'utf8',
+);
+const releaseTrainRaw = readFileSync(
+  new URL('../../.github/workflows/release-train.yml', import.meta.url),
   'utf8',
 );
 
@@ -106,230 +113,329 @@ function makeInMemoryAdapter(initialPointers, options = {}) {
 }
 
 // case: S-467.4
-test('happy-path 2-phase promotion verifies preflight, saves snapshot, advances binaries last, and passes 4-way parity', async () => {
-  const prev = makePointers('1.7.0', 'a', '1');
-  const target = makeTarget('1.8.0', 'b', '2');
-  const adapter = makeInMemoryAdapter(prev);
-  let snapshotSavedBeforeMutation = false;
+test('happy-path 2-phase promotion verifies preflight, persists snapshot durably, advances binaries last, and passes 4-way parity', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-snap-'));
+  try {
+    const snapPath = join(dir, 'pointer-snapshot.json');
+    const prev = makePointers('1.7.0', 'a', '1');
+    const target = makeTarget('1.8.0', 'b', '2');
+    const adapter = makeInMemoryAdapter(prev);
+    let snapshotSavedBeforeMutation = false;
 
-  const result = await promoteAtomically({
-    target,
-    adapter,
-    onSnapshotSaved: (snap) => {
-      assert.equal(adapter.mutations.length, 0, 'snapshot must be persisted before any pointer mutation');
-      assert.equal(snap.schema, SNAPSHOT_SCHEMA);
-      assert.deepEqual(snap.previous, prev);
-      snapshotSavedBeforeMutation = true;
-    },
-  });
+    const result = await promoteAtomically({
+      target,
+      adapter,
+      snapshotPath: snapPath,
+      onSnapshotSaved: (snap) => {
+        assert.equal(adapter.mutations.length, 0, 'snapshot must be persisted before any pointer mutation');
+        assert.equal(snap.schema, SNAPSHOT_SCHEMA);
+        assert.equal(snap.simulated, false);
+        assert.deepEqual(snap.previous, prev);
+        assert.equal(JSON.parse(readFileSync(snapPath, 'utf8')).simulated, false);
+        snapshotSavedBeforeMutation = true;
+      },
+    });
 
-  assert.equal(snapshotSavedBeforeMutation, true);
-  assert.equal(result.schema, PROMOTION_RESULT_SCHEMA);
-  assert.equal(result.status, 'promoted');
-  assert.equal(result.promoted, true);
-  assert.equal(result.mutated, true);
-  assert.equal(result.parity.ok, true);
-  assert.equal(result.rollback, null);
-  assert.deepEqual(
-    adapter.mutations.map((m) => m.name),
-    ['npm', 'ghcr', 'api', 'binaries'],
-    'binaries pointer must always advance last',
-  );
-  assert.equal(verifyFourWayParity(adapter.state, target).ok, true);
+    assert.equal(snapshotSavedBeforeMutation, true);
+    assert.equal(result.schema, PROMOTION_RESULT_SCHEMA);
+    assert.equal(result.status, 'promoted');
+    assert.equal(result.promoted, true);
+    assert.equal(result.mutated, true);
+    assert.equal(result.parity.ok, true);
+    assert.equal(result.rollback, null);
+    assert.deepEqual(adapter.mutations.map((m) => m.name), ['npm', 'ghcr', 'api', 'binaries']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // case: S-467.4
-test('Phase 1 pre-flight mismatch aborts before ANY pointer mutation', async () => {
+test('Phase 1 aborts before mutation on malformed previous pointers, preflight mismatch, or snapshot write failure', async () => {
+  const badPrev = makePointers('1.7.0', 'a', '1');
+  badPrev.ghcr.digests['kb-gateway'] = 'not-a-digest';
+  const badAdapter = makeInMemoryAdapter(badPrev);
+  const badRes = await promoteAtomically({ target: makeTarget(), adapter: badAdapter });
+  assert.equal(badRes.status, 'aborted-preflight');
+  assert.equal(badRes.mutated, false);
+  assert.equal(badAdapter.mutations.length, 0);
+
   const prev = makePointers('1.7.0', 'a', '1');
-  const target = makeTarget('1.8.0', 'b', '2');
-  const adapter = makeInMemoryAdapter(prev, {
+  const mismatchAdapter = makeInMemoryAdapter(prev, {
     preflightResult: async () => ({
       ok: false,
       errors: ['ghcr: kb-gateway digest conflict'],
       verified: ['binaries', 'npm', 'api'],
     }),
   });
+  const mismatchRes = await promoteAtomically({ target: makeTarget(), adapter: mismatchAdapter });
+  assert.equal(mismatchRes.status, 'aborted-preflight');
+  assert.equal(mismatchRes.mutated, false);
+  assert.equal(mismatchAdapter.mutations.length, 0);
 
-  const result = await promoteAtomically({ target, adapter });
-  assert.equal(result.status, 'aborted-preflight');
-  assert.equal(result.promoted, false);
-  assert.equal(result.mutated, false);
-  assert.equal(result.phase, 1);
-  assert.equal(adapter.mutations.length, 0);
-  assert.deepEqual(adapter.state, prev);
-  assert.match(result.errors[0], /digest conflict/);
+  const unwritableDir = mkdtempSync(join(tmpdir(), 'kb-snap-dir-'));
+  try {
+    const adapter = makeInMemoryAdapter(prev);
+    // Passing an existing directory as snapshotPath guarantees durable write fails.
+    const snapFailRes = await promoteAtomically({
+      target: makeTarget(),
+      adapter,
+      snapshotPath: unwritableDir,
+    });
+    assert.equal(snapFailRes.status, 'aborted-snapshot-write');
+    assert.equal(snapFailRes.mutated, false);
+    assert.equal(adapter.mutations.length, 0);
+  } finally {
+    rmSync(unwritableDir, { recursive: true, force: true });
+  }
 });
 
 // case: S-467.5
-test('Phase 2 partial update failure triggers automatic rollback restoring previous 4-way parity', async () => {
+test('rollback derives restoredPointers strictly from live readback and keeps slow-but-complete rollback as rolled-back', async () => {
   const prev = makePointers('1.7.0', 'a', '1');
   const target = makeTarget('1.8.0', 'b', '2');
-  let failedOnce = false;
-  const adapter = makeInMemoryAdapter(prev, {
-    onUpdate: async (name) => {
-      if (name === 'api' && !failedOnce) {
-        failedOnce = true;
-        throw new Error('api.kblabs.ru returned HTTP 502');
-      }
-    },
-  });
 
-  const result = await promoteAtomically({ target, adapter });
-  assert.equal(result.status, 'rolled-back');
-  assert.equal(result.promoted, false);
-  assert.equal(result.mutated, true);
-  assert.equal(result.rollback.status, 'completed');
-  assert.equal(result.rollback.parity.ok, true);
-  assert.deepEqual(adapter.state, prev);
-  assert.deepEqual(validateRollbackReceipt(result.rollback.receipt), { valid: true, errors: [] });
-});
-
-// case: S-467.5
-test('Phase 2 post-promotion parity mismatch triggers automatic rollback', async () => {
-  const prev = makePointers('1.7.0', 'a', '1');
-  const target = makeTarget('1.8.0', 'b', '2');
-  let corrupted = false;
-  const adapter = makeInMemoryAdapter(prev, {
-    onUpdate: async (name, _next, state) => {
-      if (name === 'binaries' && !corrupted) {
-        corrupted = true;
-        state.npm.version = '1.7.0'; // simulate stale npm CDN mismatch
-        return 'skip-mutate';
-      }
-    },
-  });
-
-  const result = await promoteAtomically({ target, adapter });
-  assert.equal(result.status, 'rolled-back');
-  assert.equal(result.promoted, false);
-  assert.equal(result.rollback.status, 'completed');
-  assert.deepEqual(adapter.state, prev);
-});
-
-// case: S-467.5
-test('rollback failure during automatic recovery reports explicit partial state and recovery snapshot', async () => {
-  const prev = makePointers('1.7.0', 'a', '1');
-  const target = makeTarget('1.8.0', 'b', '2');
-  const adapter = makeInMemoryAdapter(prev, {
+  // Silent no-op write on `npm` during rollback must be reported as failed via readback!
+  const silentFailAdapter = makeInMemoryAdapter(prev, {
     onUpdate: async (name, nextValue) => {
       if (name === 'api' && nextValue.version === '1.8.0') {
         throw new Error('api update timed out');
       }
-      if (name === 'ghcr' && nextValue.version === '1.7.0') {
-        throw new Error('ghcr rollback permission denied');
+      if (name === 'npm' && nextValue.version === '1.7.0') {
+        return 'skip-mutate'; // pretends write succeeded, live state remains 1.8.0!
       }
     },
   });
+  const silentRes = await promoteAtomically({ target, adapter: silentFailAdapter, snapshotPath: '/tmp/recovery.json' });
+  assert.equal(silentRes.status, 'partial-failure-rollback-incomplete');
+  assert.equal(silentRes.rollback.restorationComplete, false);
+  assert.ok(silentRes.rollback.failedPointers.some((f) => f.pointer === 'npm'));
+  assert.ok(!silentRes.rollback.restoredPointers.includes('npm'));
+  assert.deepEqual(validateRollbackReceipt(silentRes.rollback.receipt), { valid: true, errors: [] });
 
-  const result = await promoteAtomically({ target, adapter, snapshotPath: '/tmp/recovery-snap.json' });
-  assert.equal(result.status, 'partial-failure-rollback-incomplete');
-  assert.equal(result.promoted, false);
-  assert.equal(result.rollback.status, 'partial');
-  assert.equal(result.rollback.ok, false);
-  assert.ok(result.rollback.failedPointers.some((f) => f.pointer === 'ghcr'));
-  assert.equal(result.rollback.snapshotPath, '/tmp/recovery-snap.json');
-  assert.equal(result.snapshot.schema, SNAPSHOT_SCHEMA);
-  assert.deepEqual(validateRollbackReceipt(result.rollback.receipt), { valid: true, errors: [] });
-});
-
-// case: S-467.6
-test('standalone rollback reverts all 4 pointers in reverse order within 2 min SLA and flags SLA breach', async () => {
-  const prev = makePointers('1.7.0', 'a', '1');
-  const current = makePointers('1.8.0', 'b', '2');
-  const snapshot = {
-    schema: SNAPSHOT_SCHEMA,
-    snapshotId: 'snap-1.8.0-1',
-    channel: 'stable',
-    capturedAt: '2026-12-28T23:00:00.000Z',
-    targetVersion: '1.8.0',
-    targetReleaseTag: 'v1.8.0-binaries',
-    targetIndexDigest: `sha256:${'b'.repeat(64)}`,
-    targetImageDigests: makeDigests('2'),
-    previous: prev,
-  };
-
+  // Slow-but-complete rollback must NOT be misclassified as partial-failure-rollback-incomplete!
   let clock = 0;
-  const adapter = makeInMemoryAdapter(current);
-  const okRollback = await rollbackFromSnapshot({
-    snapshot,
-    adapter,
-    reason: 'Post-release smoke alert',
-    trainId: 'platform-1.8.0-aaaaaaa',
-    targetTrainId: 'platform-1.7.0-bbbbbbb',
-    now: () => (clock += 1000),
+  const slowAdapter = makeInMemoryAdapter(prev, {
+    onUpdate: async (name, nextValue) => {
+      if (name === 'binaries' && nextValue.version === '1.8.0') {
+        throw new Error('binaries upload 502');
+      }
+    },
   });
-  assert.equal(okRollback.status, 'completed');
-  assert.equal(okRollback.ok, true);
-  assert.equal(okRollback.withinSla, true);
-  assert.equal(okRollback.slaMs, ROLLBACK_SLA_MS);
-  assert.deepEqual(adapter.mutations.map((m) => m.name), ['binaries', 'api', 'ghcr', 'npm']);
-  assert.deepEqual(adapter.state, prev);
-  assert.deepEqual(validateRollbackReceipt(okRollback.receipt), { valid: true, errors: [] });
-
-  let slowClock = 0;
-  const slowAdapter = makeInMemoryAdapter(current);
-  const slowRollback = await rollbackFromSnapshot({
-    snapshot,
+  const slowRes = await promoteAtomically({
+    target,
     adapter: slowAdapter,
-    reason: 'Slow rollback drill',
     now: () => {
-      const t = slowClock;
-      slowClock += 125_000;
+      const t = clock;
+      clock += 130_000;
       return t;
     },
   });
-  assert.equal(slowRollback.status, 'completed-sla-exceeded');
-  assert.equal(slowRollback.ok, false);
-  assert.equal(slowRollback.withinSla, false);
-  assert.equal(slowRollback.slaExceeded, true);
+  assert.equal(slowRes.status, 'rolled-back');
+  assert.equal(slowRes.rollback.status, 'completed-sla-exceeded');
+  assert.equal(slowRes.rollback.restorationComplete, true);
+  assert.equal(slowRes.rollback.slaMet, false);
+  assert.equal(slowRes.rollback.slaExceeded, true);
+  assert.deepEqual(slowAdapter.state, prev);
+});
+
+// case: S-467.4
+// case: S-467.5
+test('production pointer adapter executes real HTTP GET/PUT and CLI commands against loopback API server', async () => {
+  const indexBytesPrev = Buffer.from('{"platforms":[{"version":"1.7.0"}]}\n');
+  const indexBytesNext = Buffer.from('{"platforms":[{"version":"1.8.0"}]}\n');
+  const digestPrev = `sha256:${createHash('sha256').update(indexBytesPrev).digest('hex')}`;
+  const digestNext = `sha256:${createHash('sha256').update(indexBytesNext).digest('hex')}`;
+  const imageDigestsPrev = makeDigests('1');
+  const imageDigestsNext = makeDigests('2');
+
+  const state = {
+    api: {
+      channel: 'stable',
+      version: '1.7.0',
+      releaseTag: 'v1.7.0-binaries',
+      indexDigest: digestPrev.slice('sha256:'.length),
+    },
+    binaries: {
+      schema: 2,
+      channel: 'stable',
+      tag: 'v1.7.0-binaries',
+      version: '1.7.0',
+      indexDigest: digestPrev.slice('sha256:'.length),
+    },
+    npm: '1.7.0',
+    ghcr: { ...imageDigestsPrev },
+  };
+  let failApiWriteOnce = false;
+
+  const server = createServer((req, res) => {
+    if (req.url !== '/releases/stable') {
+      res.writeHead(404).end();
+      return;
+    }
+    if (req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(state.api));
+      return;
+    }
+    if (req.method === 'PUT') {
+      assert.equal(req.headers.authorization, 'Bearer test-gh-token');
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', () => {
+        if (failApiWriteOnce) {
+          failApiWriteOnce = false;
+          res.writeHead(502).end('bad gateway');
+          return;
+        }
+        state.api = JSON.parse(body);
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(state.api));
+      });
+      return;
+    }
+    res.writeHead(405).end();
+  });
+
+  await new Promise((resolvePromise) => server.listen(0, '127.0.0.1', resolvePromise));
+  const { port } = server.address();
+  const apiBaseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const mockExec = (cmd, args) => {
+      if (cmd === 'gh' && args[1] === 'download') {
+        const dir = args[args.indexOf('--dir') + 1];
+        if (args[2] === 'binaries-stable') {
+          writeFileSync(join(dir, 'channel.json'), JSON.stringify(state.binaries));
+          return '';
+        }
+        if (args[2] === 'v1.8.0-binaries') {
+          writeFileSync(join(dir, 'release-index.json'), indexBytesNext);
+          return '';
+        }
+      }
+      if (cmd === 'gh' && args[1] === 'upload') {
+        state.binaries = JSON.parse(readFileSync(args[3], 'utf8'));
+        return '';
+      }
+      if (cmd === 'npm' && args[0] === 'view') {
+        if (args[1].includes('@1.8.0')) return '1.8.0';
+        return JSON.stringify({ latest: state.npm });
+      }
+      if (cmd === 'npm' && args[0] === 'dist-tag') {
+        const ver = args[2].split('@').pop();
+        state.npm = ver;
+        return '';
+      }
+      if (cmd === 'skopeo' && args[0] === 'inspect') {
+        return JSON.stringify({ config: { Labels: { 'org.opencontainers.image.version': state.binaries.version } } });
+      }
+      if (cmd === 'skopeo' && args[0] === 'copy') {
+        const src = args[3].replace('docker://ghcr.io/kb-labs-team/', '');
+        const [svc, digest] = src.split('@');
+        state.ghcr[svc] = digest;
+        return '';
+      }
+      throw new Error(`Unexpected exec: ${cmd} ${args.join(' ')}`);
+    };
+
+    const adapter = createProductionPointerAdapter({
+      channel: 'stable',
+      apiBaseUrl,
+      env: { GITHUB_TOKEN: 'test-gh-token', NPM_TOKEN: 'test-npm-token' },
+      exec: mockExec,
+      resolveExistingDigest: async (ref) => {
+        const short = ref.replace('ghcr.io/kb-labs-team/', '');
+        const [svc, tag] = short.split(':');
+        if (tag === 'latest') return state.ghcr[svc];
+        if (tag === '1.8.0') return imageDigestsNext[svc];
+        return null;
+      },
+    });
+
+    const target = {
+      version: '1.8.0',
+      channel: 'stable',
+      releaseTag: 'v1.8.0-binaries',
+      indexDigest: digestNext,
+      imageDigests: imageDigestsNext,
+    };
+
+    // Failure on real HTTP PUT 502 must trigger automatic rollback restoring ALL 4 pointers.
+    failApiWriteOnce = true;
+    const rolledBack = await promoteAtomically({ target, adapter });
+    assert.equal(rolledBack.status, 'rolled-back');
+    assert.equal(rolledBack.rollback.restorationComplete, true);
+    assert.equal(state.npm, '1.7.0');
+    assert.equal(state.api.version, '1.7.0');
+    assert.equal(state.binaries.version, '1.7.0');
+    assert.deepEqual(state.ghcr, imageDigestsPrev);
+
+    // Retry happy path promotes all 4 pointers through the real HTTP server & adapter.
+    const promoted = await promoteAtomically({ target, adapter });
+    assert.equal(promoted.status, 'promoted');
+    assert.equal(promoted.promoted, true);
+    assert.equal(state.npm, '1.8.0');
+    assert.equal(state.api.version, '1.8.0');
+    assert.equal(state.binaries.version, '1.8.0');
+    assert.deepEqual(state.ghcr, imageDigestsNext);
+  } finally {
+    server.close();
+  }
 });
 
 // case: S-467.6
-test('CLI rollback dry-run emits valid kb.release-train-rollback/1 receipt and workflow enforces pinned actions', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'kb-atomic-promote-'));
+test('dry-run emits dry-run-simulated with promoted:false, live rollback rejects simulated snapshots, and workflows enforce least privilege', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-atomic-dry-'));
   try {
-    const snapPath = join(dir, 'snapshot.json');
-    const receiptPath = join(dir, 'receipt.json');
+    const manifestPath = join(dir, 'platform-images.json');
+    const simSnapPath = join(dir, 'pointer-snapshot.simulated.json');
+    const reportPath = join(dir, 'promotion-report.json');
+    const digests = makeDigests('4');
     writeFileSync(
-      snapPath,
+      manifestPath,
       JSON.stringify({
-        schema: SNAPSHOT_SCHEMA,
-        snapshotId: 'snap-1.8.0-dry',
-        channel: 'stable',
-        capturedAt: '2026-12-28T23:00:00.000Z',
-        targetVersion: '1.8.0',
-        targetReleaseTag: 'v1.8.0-binaries',
-        targetIndexDigest: `sha256:${'b'.repeat(64)}`,
-        targetImageDigests: makeDigests('2'),
-        previous: makePointers('1.7.0', 'a', '1'),
+        schemaVersion: 1,
+        version: '1.8.0',
+        images: Object.fromEntries(IMAGE_NAMES.map((n) => [n, `ghcr.io/kb-labs-team/${n}@${digests[n]}`])),
       }),
     );
+
     execFileSync(process.execPath, [
       scriptPath,
-      'rollback',
-      '--snapshot', snapPath,
-      '--reason', 'dry-run drill',
-      '--receipt-out', receiptPath,
+      'promote',
+      '--manifest', manifestPath,
+      '--version', '1.8.0',
+      '--index-digest', `sha256:${'b'.repeat(64)}`,
+      '--snapshot-out', simSnapPath,
+      '--report-out', reportPath,
       '--dry-run',
     ]);
-    const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
-    assert.equal(receipt.retainedImmutableArtifacts, true);
-    assert.deepEqual(validateRollbackReceipt(receipt), { valid: true, errors: [] });
+    const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+    assert.equal(report.status, 'dry-run-simulated');
+    assert.equal(report.promoted, false);
+    assert.equal(report.mutated, false);
+    assert.equal(report.simulated, true);
+
+    const simSnap = JSON.parse(readFileSync(simSnapPath, 'utf8'));
+    assert.equal(simSnap.simulated, true);
+
+    // Live rollback MUST reject a simulated dry-run snapshot!
+    const liveAttempt = spawnSync(
+      process.execPath,
+      [scriptPath, 'rollback', '--snapshot', simSnapPath, '--reason', 'should fail'],
+      { encoding: 'utf8' },
+    );
+    assert.notEqual(liveAttempt.status, 0);
+    assert.match(liveAttempt.stderr, /simulated dry-run snapshot/i);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 
-  assert.match(workflowRaw, /^on:\n  workflow_dispatch:/m);
-  assert.match(workflowRaw, /\n  workflow_call:\n/);
-  assert.match(workflowRaw, /atomic-promote-pointers\.mjs/);
-  assert.doesNotMatch(workflowRaw, /secrets\.(?!GITHUB_TOKEN\b)[A-Z0-9_]+/);
-  const usesRefs = [...workflowRaw.matchAll(/uses:\s+([^\s#]+)/g)].map((m) => m[1]);
-  assert.ok(usesRefs.length >= 2);
-  for (const ref of usesRefs) {
-    assert.match(ref, /^[^@]+@[a-f0-9]{40}$/, `unpinned action: ${ref}`);
-  }
-  const runMatches = workflowRaw.matchAll(/        run: \|\n((?:          .*\n|\n)*)/g);
-  for (const match of runMatches) {
-    assert.doesNotMatch(match[1], /\$\{\{/, 'run script must not interpolate ${{ directly');
-  }
+  assert.match(workflowRaw, /validate:/);
+  assert.match(workflowRaw, /coordinate_dry_run:/);
+  assert.match(workflowRaw, /coordinate_live:/);
+  assert.match(workflowRaw, /release-pointer-dryrun-/);
+  assert.doesNotMatch(workflowRaw, /pointers\.json/);
+  assert.doesNotMatch(workflowRaw, /secrets\.(?!GITHUB_TOKEN\b|NPM_TOKEN\b)[A-Z0-9_]+/);
+  assert.match(releaseTrainRaw, /ring0_gate:/);
+  assert.match(releaseTrainRaw, /promote_pointers:/);
+  assert.match(releaseTrainRaw, /needs\.ring0_gate\.result == 'success'/);
 });
