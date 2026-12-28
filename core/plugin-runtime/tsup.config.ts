@@ -11,6 +11,8 @@ export default defineConfig([
   {
     ...nodePreset,
     tsconfig: 'tsconfig.build.json',
+    // package.json runs pnpm clean first; clean: true races cleanDtsFiles against sibling tsup configs
+    clean: false,
     entry: {
       index: 'src/index.ts',
       'sandbox/index': 'src/sandbox/index.ts',
