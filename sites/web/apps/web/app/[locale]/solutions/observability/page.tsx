@@ -81,36 +81,6 @@ const CONFIG_SQLITE = `// kb.config.json
 }`;
 
 // i18n-ignore: code example
-const CONFIG_DUCKDB = `// kb.config.json
-{
-  "platform": {
-    "adapters": {
-      "analytics": "@kb-labs/adapters-analytics-duckdb"
-    },
-    "adapterOptions": {
-      "analytics": {
-        "dbPath": "analytics/analytics.duckdb"
-      }
-    }
-  }
-}`;
-
-// i18n-ignore: code example
-const CONFIG_FILE = `// kb.config.json
-{
-  "platform": {
-    "adapters": {
-      "analytics": "@kb-labs/adapters-analytics-file"
-    },
-    "adapterOptions": {
-      "analytics": {
-        "baseDir": "analytics/buffer"
-      }
-    }
-  }
-}`;
-
-// i18n-ignore: code example
 const QUERY_STATS = `// getStats(): aggregate across all events // i18n-ignore
 const stats = await analytics.getStats();
 // {
@@ -263,16 +233,6 @@ export default async function ObservabilityPage({ params }: Props) {
                       id: 'sqlite',
                       label: 'SQLite', // i18n-ignore: brand name
                       content: <CodeBlock code={CONFIG_SQLITE} language="json" bare />,
-                    },
-                    {
-                      id: 'duckdb',
-                      label: 'DuckDB', // i18n-ignore: brand name
-                      content: <CodeBlock code={CONFIG_DUCKDB} language="json" bare />,
-                    },
-                    {
-                      id: 'file',
-                      label: 'File', // i18n-ignore: tech term
-                      content: <CodeBlock code={CONFIG_FILE} language="json" bare />,
                     },
                   ]}
                 />

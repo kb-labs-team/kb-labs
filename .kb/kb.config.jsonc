@@ -332,7 +332,6 @@
                   "adapters-mongodb",
                   "adapters-qdrant",
                   "adapters-pino",
-                  "data-store",
                   "adapters-sqlite",
                   "adapters-vibeproxy"
                 ]

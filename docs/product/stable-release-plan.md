@@ -1,14 +1,20 @@
 # Release 1: path to stable
 
-Release 1 is the local, selectable platform described in the
-[product decision](decisions.md#release-1-a-selectable-local-platform-for-one-developer).
+Release 1 covers **both** solo local mode (`gateway.access.mode: "local"`) and
+secured team self-hosted deployments (`gateway.access.mode: "secured"`), as
+updated in the
+[2026-12-28 product decision](decisions.md#release-1-includes-local-solo-and-secured-team-self-hosted-deployments)
+(superseding the local-only narrowing in the
+[2026-12-11 decision](decisions.md#release-1-a-selectable-local-platform-for-one-developer)).
 The case catalog is the source of product requirements; this plan orders the
 remaining work and does not replace the cases or their run evidence.
 
 ## Release rule
 
-- Every `release: true` local case must be implemented and active, with all
-  applicable steps passing an installed journey on both macOS and Linux.
+- Every `release: true` case for both local and secured/team Release 1 modes
+  must be implemented and active, with all applicable steps passing an
+  installed journey on both macOS and Linux (plus the secured team
+  self-hosted profile). Do not treat secured/team runs as supplemental.
 - Workflow, MCP, and Studio are optional selections. Verify CLI-only and the
   eight component combinations required by S-348, including the user-visible
   operation of each selected component. Do not silently skip an unavailable
