@@ -27,7 +27,7 @@ vi.mock('../../../src/studio/components/ReliabilityTab.js', () => ({
 
 import ReliabilityPage from '../../../src/studio/pages/ReliabilityPage.js';
 
-describe('ReliabilityPage (S-462.4)', () => {
+describe('ReliabilityPage (S-466.4)', () => {
   it('renders wide read-only Reliability page without scope selector or primary header CTA', () => {
     const html = renderToStaticMarkup(React.createElement(ReliabilityPage));
     expect(html).toContain('data-width="wide"');

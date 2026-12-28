@@ -51,13 +51,13 @@ function makeResponse(
   };
 }
 
-describe('Reliability UI logic & EN/RU parity (S-461.5)', () => {
-  // case: S-461.5
+describe('Reliability UI logic & EN/RU parity (S-465.5)', () => {
+  // case: S-465.5
   it('resolves reliability tab cleanly', () => {
     expect(resolveReleaseTab('reliability')).toBe('reliability');
   });
 
-  // case: S-461.5
+  // case: S-465.5
   it('formats explicit denominators and honest overview summary without composite scores', () => {
     expect(formatRateWithDenominator({ value: 0.8, numerator: 8, denominator: 10 })).toBe('80% (8/10)');
     expect(formatRateWithDenominator({ value: null, numerator: 0, denominator: 0 })).toBe('— (n=0)');
@@ -87,7 +87,7 @@ describe('Reliability UI logic & EN/RU parity (S-461.5)', () => {
     });
   });
 
-  // case: S-461.5
+  // case: S-465.5
   it('keeps complete EN/RU reliability keys with Slavic plurals and canonical terms', () => {
     const reliabilityKeys = Object.keys(en.ui).filter((k) => k.startsWith('reliability.') || k === 'page.tabs.reliability');
     expect(reliabilityKeys.length).toBeGreaterThanOrEqual(20);

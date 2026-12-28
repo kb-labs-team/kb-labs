@@ -30,8 +30,8 @@ function makeTempRoot(): string {
   return root;
 }
 
-describe('reliability-db canonical ledger (S-461.1, S-461.2)', () => {
-  // case: S-461.1
+describe('reliability-db canonical ledger (S-465.1, S-465.2)', () => {
+  // case: S-465.1
   it('preserves attempt #1 failure and attempt #2 recovery separately and upserts idempotently', async () => {
     const repoRoot = makeTempRoot();
     const db = createInMemoryReleaseDb();
@@ -180,7 +180,7 @@ describe('reliability-db canonical ledger (S-461.1, S-461.2)', () => {
     expect(ledger.lastSyncedAt).toBe('2026-12-27T13:00:00.000Z');
   });
 
-  // case: S-461.2
+  // case: S-465.2
   it('returns storageStatus unavailable and NEVER writes or reads registry-cache.json when DB is absent', async () => {
     const repoRoot = makeTempRoot();
     const res = await listReliabilityLedger({ repoRoot, db: null });
@@ -192,7 +192,7 @@ describe('reliability-db canonical ledger (S-461.1, S-461.2)', () => {
     expect(existsSync(join(repoRoot, '.kb/release/registry-cache.json'))).toBe(false);
   });
 
-  // case: S-461.1
+  // case: S-465.1
   it('declares all three reliability collections in manifest permissions', () => {
     const docPerm = (
       manifest.permissions as {
@@ -209,7 +209,7 @@ describe('reliability-db canonical ledger (S-461.1, S-461.2)', () => {
     );
   });
 
-  // case: S-462.2
+  // case: S-466.2
   it('uses a single bulk find per batch instead of N+1 queries and skips unchanged rows', async () => {
     const repoRoot = makeTempRoot();
     const rawDb = createInMemoryReleaseDb();

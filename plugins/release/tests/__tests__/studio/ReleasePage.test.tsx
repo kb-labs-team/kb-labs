@@ -41,7 +41,7 @@ vi.mock('../../../src/studio/components/OverviewTab.js', () => ({
 
 import ReleasePage from '../../../src/studio/pages/ReleasePage.js';
 
-describe('ReleasePage (S-462.4)', () => {
+describe('ReleasePage (S-466.4)', () => {
   it('renders unified wide Releases page with single Sync button, New release button, and no scope dropdown', () => {
     mockSearchParams = new URLSearchParams();
     const html = renderToStaticMarkup(React.createElement(ReleasePage));

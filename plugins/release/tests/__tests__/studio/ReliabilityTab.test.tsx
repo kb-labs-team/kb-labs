@@ -134,7 +134,7 @@ beforeEach(() => {
   };
 });
 
-describe('ReliabilityTab (S-461.5)', () => {
+describe('ReliabilityTab (S-465.5)', () => {
   it('renders honest storage unavailable state without fabricating metrics', () => {
     mockQueryState.data = {
       storageStatus: 'unavailable',

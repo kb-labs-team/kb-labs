@@ -30,8 +30,8 @@ function makeTempRoot(): string {
   return root;
 }
 
-describe('reliability-sync (S-461.2, S-461.4)', () => {
-  // case: S-461.4
+describe('reliability-sync (S-465.2, S-465.4)', () => {
+  // case: S-465.4
   it('parses generic GitHub owner/repo URLs without hardcoded defaults', async () => {
     expect(parseGitHubRepoFromRemoteUrl('git@github.com:acme/widget-app.git')).toBe('acme/widget-app');
     expect(parseGitHubRepoFromRemoteUrl('https://github.com/acme/widget-app.git')).toBe('acme/widget-app');
@@ -61,7 +61,7 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     expect(none).toBeNull();
   });
 
-  // case: S-461.4
+  // case: S-465.4
   it('ingests local history/trains and GitHub Actions attempts with X-GitHub-Api-Version: 2026-03-10', async () => {
     const repoRoot = makeTempRoot();
     const db = createInMemoryReleaseDb();
@@ -267,7 +267,7 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     expect(rollbackExec?.isRollback).toBe(true);
   });
 
-  // case: S-461.4
+  // case: S-465.4
   it('discovers release workflows across pages and ingests per-workflow runs even when repo-wide runs are CI noise', async () => {
     const repoRoot = makeTempRoot();
     const db = createInMemoryReleaseDb();
@@ -443,7 +443,7 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     expect(result.executionsSynced).toBe(2);
   });
 
-  // case: S-461.4
+  // case: S-465.4
   it('fetches job and failing step details on failed attempts to produce concise classified failure summaries', async () => {
     const repoRoot = makeTempRoot();
     const db = createInMemoryReleaseDb();
@@ -525,7 +525,7 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     });
   });
 
-  // case: S-461.2
+  // case: S-465.2
   it('reports degraded unavailable storage on sync when documentDatabase is absent', async () => {
     const repoRoot = makeTempRoot();
     const res = await syncReleaseReliability(
@@ -538,7 +538,7 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     expect(res.warnings.length).toBeGreaterThan(0);
   });
 
-  // case: S-462.2
+  // case: S-466.2
   it('runs parallel direct-fetch requests with bounded concurrency, single token resolution, and per-attempt runUrl', async () => {
     const repoRoot = makeTempRoot();
     const db = createInMemoryReleaseDb();
@@ -669,7 +669,7 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     }
   });
 
-  // case: S-462.1
+  // case: S-466.1
   it('discovers all workflows and suggests operation, track, and channel', async () => {
     const discovered = await discoverGitHubWorkflows({
       repo: 'acme/demo',
@@ -719,7 +719,7 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     ]);
   });
 
-  // case: S-462.2
+  // case: S-466.2
   it('skips attempt and job detail HTTP fetches for completed cached runs while re-applying updated workflowMappings', async () => {
     const repoRoot = makeTempRoot();
     const db = createInMemoryReleaseDb();
@@ -881,7 +881,7 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     expect(afterLedger.lastSyncedAt).toBe('2026-12-27T11:00:00.000Z');
   });
 
-  // case: S-462.2
+  // case: S-466.2
   it('fetches prior attempt and new attempt jobs when a cached completed run gets a new retry attempt', async () => {
     const repoRoot = makeTempRoot();
     const db = createInMemoryReleaseDb();
@@ -1004,7 +1004,7 @@ describe('reliability-sync (S-461.2, S-461.4)', () => {
     expect(attempts.map((a) => a.attempt)).toEqual([1, 2]);
   });
 
-  // case: S-462.2
+  // case: S-466.2
   it('stops fetching job details and emits one non-fatal warning when timeBudgetMs is exceeded', async () => {
     const repoRoot = makeTempRoot();
     const db = createInMemoryReleaseDb();

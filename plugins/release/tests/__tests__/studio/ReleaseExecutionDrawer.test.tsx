@@ -126,7 +126,7 @@ const RECOVERED_EXECUTION: ReliabilityExecutionDetail = {
   ],
 };
 
-describe('ReleaseExecutionDrawer (S-461.5)', () => {
+describe('ReleaseExecutionDrawer (S-465.5)', () => {
   it('renders nothing when closed or without an execution', () => {
     expect(
       renderToStaticMarkup(

@@ -34,8 +34,8 @@ function makeExecution(overrides: Partial<ReleaseExecutionRecord>): ReleaseExecu
   };
 }
 
-describe('reliability-analytics (S-461.2, S-461.3)', () => {
-  // case: S-461.2
+describe('reliability-analytics (S-465.2, S-465.3)', () => {
+  // case: S-465.2
   it('returns degraded state with null metrics when storage is unavailable', () => {
     const res = computeReliabilityAnalytics({
       storageStatus: 'unavailable',
@@ -56,7 +56,7 @@ describe('reliability-analytics (S-461.2, S-461.3)', () => {
     expect(res.sampleSize).toBe(0);
   });
 
-  // case: S-461.2
+  // case: S-465.2
   it('marks sampleSize < 5 as insufficient-data and flags stale when lastSyncedAt is null or > 24h', () => {
     const res = computeReliabilityAnalytics({
       storageStatus: 'available',
@@ -98,7 +98,7 @@ describe('reliability-analytics (S-461.2, S-461.3)', () => {
     });
   });
 
-  // case: S-461.3
+  // case: S-465.3
   it('computes rates, percentiles, rollbacks, matrix, taxonomy, and prior-window deltas accurately', () => {
     const now = new Date('2026-12-27T12:00:00.000Z');
     const executions: ReleaseExecutionRecord[] = [
@@ -211,7 +211,7 @@ describe('reliability-analytics (S-461.2, S-461.3)', () => {
     );
   });
 
-  // case: S-461.3
+  // case: S-465.3
   it('classifies all deterministic failure classes and redacts/truncates summaries to <= 240 chars', () => {
     expect(classifyReliabilityFailure({ error: 'EUNSUPPORTEDPROTOCOL workspace:*' }).failureClass).toBe('package-content');
     expect(classifyReliabilityFailure({ error: 'ENOSPC: no space left on device' }).failureClass).toBe('ci-infrastructure');
@@ -233,7 +233,7 @@ describe('reliability-analytics (S-461.2, S-461.3)', () => {
     expect(safe).toContain('[REDACTED]');
   });
 
-  // case: S-461.3
+  // case: S-465.3
   it('classifies GitHub job and step signals deterministically with zero-step and step priority', () => {
     expect(
       classifyReliabilityFailure({
@@ -332,7 +332,7 @@ describe('reliability-analytics (S-461.2, S-461.3)', () => {
     ).toBe('unknown');
   });
 
-  // case: S-462.3
+  // case: S-466.3
   it('scopes changeFailureRate to production executions by default and supports all scope', () => {
     const now = new Date('2026-12-27T12:00:00.000Z');
     const executions: ReleaseExecutionRecord[] = [
@@ -379,7 +379,7 @@ describe('reliability-analytics (S-461.2, S-461.3)', () => {
     });
   });
 
-  // case: S-462.3
+  // case: S-466.3
   it('computes honest healthTone thresholds from sampleSize, firstPass, and effective success rates', () => {
     const now = new Date('2026-12-27T12:00:00.000Z');
     const makeBatch = (count: number, firstOk: number, finalOk: number) =>

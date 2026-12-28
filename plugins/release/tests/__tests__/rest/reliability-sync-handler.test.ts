@@ -45,7 +45,7 @@ function makeRoot(): string {
   return root;
 }
 
-describe('POST /reliability/sync handler (S-461.2, S-461.4)', () => {
+describe('POST /reliability/sync handler (S-465.2, S-465.4)', () => {
   it('rejects request bodies containing credential fields', async () => {
     const root = makeRoot();
     activeDb = createInMemoryReleaseDb();
@@ -87,7 +87,7 @@ describe('POST /reliability/sync handler (S-461.2, S-461.4)', () => {
     ).rejects.toThrow(/credential/i);
   });
 
-  // case: S-461.2
+  // case: S-465.2
   it('returns honest unavailable degraded sync response when documentDatabase is missing', async () => {
     const root = makeRoot();
     activeDb = undefined;

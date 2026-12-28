@@ -50,8 +50,8 @@ function makeRoot(): string {
   return root;
 }
 
-describe('POST /settings/discover-workflows handler (S-462.1)', () => {
-  // case: S-462.1
+describe('POST /settings/discover-workflows handler (S-466.1)', () => {
+  // case: S-466.1
   it('discovers workflows for explicit or configured repository with suggestions', async () => {
     const root = makeRoot();
     activeConfig = { repository: 'acme/from-config' };
@@ -82,7 +82,7 @@ describe('POST /settings/discover-workflows handler (S-462.1)', () => {
     expect(res.workflows[0]?.suggestedOperation).toBe('publish');
   });
 
-  // case: S-462.1
+  // case: S-466.1
   it('rejects credential keys in request body', async () => {
     const root = makeRoot();
     const ctx = createMockContext({ cwd: root });

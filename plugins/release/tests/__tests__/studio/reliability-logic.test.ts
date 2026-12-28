@@ -51,7 +51,7 @@ function makeResponse(
   };
 }
 
-describe('reliability-logic pure helpers (S-461.5)', () => {
+describe('reliability-logic pure helpers (S-465.5)', () => {
   it('formats rates, percentages, and deltas without fabricating values', () => {
     expect(formatRateWithDenominator({ value: 0.75, numerator: 3, denominator: 4 })).toBe('75% (3/4)');
     expect(formatRateWithDenominator({ value: null, numerator: 0, denominator: 0 })).toBe('— (n=0)');

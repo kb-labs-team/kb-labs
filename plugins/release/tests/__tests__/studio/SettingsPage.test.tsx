@@ -55,7 +55,7 @@ vi.mock('@kb-labs/sdk/studio', () => ({
 
 import SettingsPage from '../../../src/studio/pages/SettingsPage.js';
 
-describe('SettingsPage (S-462.1)', () => {
+describe('SettingsPage (S-466.1)', () => {
   it('renders loading skeleton before settings arrive', () => {
     mockSettingsState = {
       data: undefined,

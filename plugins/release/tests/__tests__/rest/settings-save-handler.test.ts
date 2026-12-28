@@ -52,8 +52,8 @@ function makeRoot(): string {
   return root;
 }
 
-describe('PUT /settings handler (S-462.1)', () => {
-  // case: S-462.1
+describe('PUT /settings handler (S-466.1)', () => {
+  // case: S-466.1
   it('persists valid settings and returns updated response with updatedAt', async () => {
     const root = makeRoot();
     const ctx = createMockContext({ cwd: root });
@@ -92,7 +92,7 @@ describe('PUT /settings handler (S-462.1)', () => {
     });
   });
 
-  // case: S-462.1
+  // case: S-466.1
   it('rejects both snake_case and camelCase credential keys', async () => {
     const root = makeRoot();
     const ctx = createMockContext({ cwd: root });

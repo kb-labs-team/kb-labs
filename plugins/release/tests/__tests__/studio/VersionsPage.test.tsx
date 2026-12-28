@@ -11,7 +11,7 @@ vi.mock('react-router-dom', () => ({
 
 import VersionsPage from '../../../src/studio/pages/VersionsPage.js';
 
-describe('VersionsPage (S-462.4)', () => {
+describe('VersionsPage (S-466.4)', () => {
   it('redirects /p/release/versions cleanly to unified /p/release', () => {
     mockSearchParams = new URLSearchParams();
     expect(renderToStaticMarkup(React.createElement(VersionsPage))).toContain(

@@ -14,7 +14,7 @@ import {
   ReleaseTrackSchema,
 } from '../../src/contracts/schema/reliability.schema.js';
 
-describe('reliability.schema contracts (S-461.1, S-461.2)', () => {
+describe('reliability.schema contracts (S-465.1, S-465.2)', () => {
   it('defines canonical 3-entity collection names and enums', () => {
     expect(RELIABILITY_COLLECTIONS).toEqual({
       executions: 'release_executions',

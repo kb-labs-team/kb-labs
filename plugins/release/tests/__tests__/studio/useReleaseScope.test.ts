@@ -10,7 +10,7 @@ const SCOPES: ReleaseScopeInfo[] = [
   { id: 'root', name: '@acme/monorepo', path: '.', type: 'root' },
 ];
 
-describe('useReleaseScope helpers (S-462.4)', () => {
+describe('useReleaseScope helpers (S-466.4)', () => {
   it('prefers root scope as default and falls back cleanly', () => {
     expect(resolveDefaultScopeId(undefined)).toBe('');
     expect(resolveDefaultScopeId([])).toBe('');

@@ -7,15 +7,15 @@ import {
   ReleaseSettingsSchema,
 } from '../../src/contracts/schema/settings.schema.js';
 
-describe('settings.schema contracts (S-462.1)', () => {
-  // case: S-462.1
+describe('settings.schema contracts (S-466.1)', () => {
+  // case: S-466.1
   it('parses CfrScopeSchema with production and all options', () => {
     expect(CfrScopeSchema.parse('production')).toBe('production');
     expect(CfrScopeSchema.parse('all')).toBe('all');
     expect(() => CfrScopeSchema.parse('canary')).toThrow();
   });
 
-  // case: S-462.1
+  // case: S-466.1
   it('applies repo-agnostic defaults in ReleaseSettingsSchema', () => {
     const parsed = ReleaseSettingsSchema.parse({});
     expect(parsed.repository).toBeUndefined();
@@ -37,7 +37,7 @@ describe('settings.schema contracts (S-462.1)', () => {
     });
   });
 
-  // case: S-462.1
+  // case: S-466.1
   it('validates repository format and numeric bounds', () => {
     expect(() => ReleaseSettingsSchema.parse({ repository: 'bad-repo' })).toThrow();
     expect(() =>
@@ -51,7 +51,7 @@ describe('settings.schema contracts (S-462.1)', () => {
     ).toThrow();
   });
 
-  // case: S-462.1
+  // case: S-466.1
   it('validates ReleaseSettingsResponseSchema and discover-workflows schemas', () => {
     const res = ReleaseSettingsResponseSchema.parse({
       settings: ReleaseSettingsSchema.parse({ repository: 'acme/service' }),

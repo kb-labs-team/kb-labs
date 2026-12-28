@@ -55,7 +55,7 @@ vi.mock('../../../src/studio/components/ReleaseStepper.js', () => ({
 
 import PreparePage from '../../../src/studio/pages/PreparePage.js';
 
-describe('PreparePage (S-462.4)', () => {
+describe('PreparePage (S-466.4)', () => {
   it('defaults to Release Train mode without header segmented toggle or scope selector', () => {
     mockSearchParams = new URLSearchParams();
     const html = renderToStaticMarkup(React.createElement(PreparePage));

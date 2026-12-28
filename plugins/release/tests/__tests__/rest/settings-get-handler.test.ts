@@ -53,8 +53,8 @@ function makeRoot(): string {
   return root;
 }
 
-describe('GET /settings handler (S-462.1)', () => {
-  // case: S-462.1
+describe('GET /settings handler (S-466.1)', () => {
+  // case: S-466.1
   it('returns merged settings, readiness booleans, and read-only checks/flows summaries', async () => {
     const root = makeRoot();
     activeDb = createInMemoryReleaseDb();

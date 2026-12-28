@@ -25,8 +25,8 @@ function makeRoot(): string {
   return root;
 }
 
-describe('settings-store (S-462.1)', () => {
-  // case: S-462.1
+describe('settings-store (S-466.1)', () => {
+  // case: S-466.1
   it('returns null overrides when settings file does not exist', () => {
     const root = makeRoot();
     expect(loadReleaseSettingsOverrides(root)).toEqual({
@@ -35,7 +35,7 @@ describe('settings-store (S-462.1)', () => {
     });
   });
 
-  // case: S-462.1
+  // case: S-466.1
   it('persists settings atomically to .kb/release/settings.json and merges defaults -> config -> overrides', () => {
     const root = makeRoot();
     const saved = saveReleaseSettingsOverrides(root, {
@@ -97,7 +97,7 @@ describe('settings-store (S-462.1)', () => {
     expect(overlay.reliability?.workflowMappings).toHaveLength(1);
   });
 
-  // case: S-462.1
+  // case: S-466.1
   it('merges config defaults cleanly when partial overrides file exists on disk', () => {
     const root = makeRoot();
     mkdirSync(join(root, '.kb/release'), { recursive: true });
@@ -131,7 +131,7 @@ describe('settings-store (S-462.1)', () => {
     expect(effective.settings.reliability.workflowMappings).toHaveLength(1);
   });
 
-  // case: S-462.1
+  // case: S-466.1
   it('rejects snake_case and camelCase credential keys on save and load', () => {
     const root = makeRoot();
     expect(() =>

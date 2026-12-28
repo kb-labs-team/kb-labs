@@ -42,8 +42,8 @@ function makeRootWithPkg(version: string): string {
   return root;
 }
 
-describe('GET /git-timeline handler (S-462.3)', () => {
-  // case: S-462.3
+describe('GET /git-timeline handler (S-466.3)', () => {
+  // case: S-466.3
   it('computes SemVer-safe suggestedVersion for prefixed prerelease tags without NaN', async () => {
     const root = makeRootWithPkg('0.0.1');
     const ctx = createMockContext({ cwd: root });
@@ -66,7 +66,7 @@ describe('GET /git-timeline handler (S-462.3)', () => {
     expect(res.suggestedVersion).not.toContain('NaN');
   });
 
-  // case: S-462.3
+  // case: S-466.3
   it('returns undefined suggestedVersion instead of NaN when version is unparseable', async () => {
     const root = makeRootWithPkg('not-a-semver');
     const ctx = createMockContext({ cwd: root });

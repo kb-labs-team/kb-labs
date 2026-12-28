@@ -46,8 +46,8 @@ function makeRoot(): string {
   return root;
 }
 
-describe('GET /reliability handler (S-461.2, S-461.3)', () => {
-  // case: S-461.2
+describe('GET /reliability handler (S-465.2, S-465.3)', () => {
+  // case: S-465.2
   it('returns honest degraded state with null metrics when documentDatabase is unavailable', async () => {
     const root = makeRoot();
     activeDb = undefined;
@@ -63,7 +63,7 @@ describe('GET /reliability handler (S-461.2, S-461.3)', () => {
     expect(res.repo).toBe('acme/demo');
   });
 
-  // case: S-461.3
+  // case: S-465.3
   it('aggregates executions and filters by channel, operation, and track from query params', async () => {
     const root = makeRoot();
     const db = createInMemoryReleaseDb();

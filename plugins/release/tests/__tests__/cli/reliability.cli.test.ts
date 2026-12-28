@@ -46,8 +46,8 @@ function makeRoot(): string {
   return root;
 }
 
-describe('release:reliability CLI command (S-461.2, S-461.3)', () => {
-  // case: S-461.2
+describe('release:reliability CLI command (S-465.2, S-465.3)', () => {
+  // case: S-465.2
   it('reports degraded unavailable storage honestly in human and JSON modes', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-27T12:00:00.000Z'));
@@ -75,7 +75,7 @@ describe('release:reliability CLI command (S-461.2, S-461.3)', () => {
     expect(sideBoxSpy).toHaveBeenCalledTimes(1);
   });
 
-  // case: S-461.3
+  // case: S-465.3
   it('computes summary metrics and failure taxonomy from documentDatabase', async () => {
     const root = makeRoot();
     const db = createInMemoryReleaseDb();

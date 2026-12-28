@@ -34,7 +34,7 @@ const BASE_SETTINGS: ReleaseSettings = {
   },
 };
 
-describe('settings-logic pure helpers (S-462.1)', () => {
+describe('settings-logic pure helpers (S-466.1)', () => {
   it('round-trips draft conversion, equality detection, and whitespace normalization without secrets', () => {
     const draft = toSettingsDraft(BASE_SETTINGS);
     expect(areSettingsDraftsEqual(draft, toSettingsDraft(BASE_SETTINGS))).toBe(true);

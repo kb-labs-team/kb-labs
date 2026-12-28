@@ -31,7 +31,7 @@ const DESTINATIONS = [
   { id: 'release.settings', label: 'Settings', path: '/p/release/settings' },
 ];
 
-describe('NavigationPanel (S-462.4)', () => {
+describe('NavigationPanel (S-466.4)', () => {
   it('renders only the 3 primary release destinations, marks active route, and shows honest degraded dot on 27% first-pass', () => {
     mockReliabilityData = {
       storageStatus: 'available',
