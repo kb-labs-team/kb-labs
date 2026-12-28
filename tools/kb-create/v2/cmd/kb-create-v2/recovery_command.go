@@ -517,7 +517,7 @@ func resolveContainedRegularFile(authorizedRoot, baseDir, path string, allowSyml
 	if err != nil || !info.Mode().IsRegular() {
 		return "", false
 	}
-	if requireExec && info.Mode().Perm()&0o111 == 0 {
+	if requireExec && !canExecuteFile(resolved, info) {
 		return "", false
 	}
 	return resolved, true

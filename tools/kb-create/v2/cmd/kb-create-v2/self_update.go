@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -61,7 +60,6 @@ type launcherSelfUpdateOptions struct {
 var (
 	defaultLauncherVerifyTimeout = 5 * time.Second
 	defaultLauncherLockTimeout   = 10 * time.Second
-	launcherVersionPattern       = regexp.MustCompile(`\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\b`)
 )
 
 // resolveLauncherBinaryUpdate selects the authoritative kb-create launcher
@@ -426,11 +424,34 @@ func probeLauncherVersion(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	match := launcherVersionPattern.FindString(string(output))
-	if match == "" {
-		return "", fmt.Errorf("could not parse version from %q", strings.TrimSpace(string(output)))
+	return parseLauncherVersionOutput(string(output))
+}
+
+func parseLauncherVersionOutput(raw string) (string, error) {
+	line := strings.TrimSpace(raw)
+	if idx := strings.IndexAny(line, "\r\n"); idx >= 0 {
+		line = strings.TrimSpace(line[:idx])
 	}
-	return match, nil
+	if line == "" {
+		return "", fmt.Errorf("empty version output")
+	}
+	fields := strings.Fields(line)
+	var token string
+	if len(fields) >= 2 && fields[0] == "kb-create" {
+		token = fields[1]
+	} else if len(fields) == 1 {
+		token = fields[0]
+	} else {
+		return "", fmt.Errorf("could not parse version from %q", line)
+	}
+	token = strings.TrimPrefix(token, "v")
+	if token == "dev" {
+		return "dev", nil
+	}
+	if _, err := semrange.ParseVersion(token); err != nil {
+		return "", fmt.Errorf("invalid launcher semantic version %q: %w", token, err)
+	}
+	return token, nil
 }
 
 func acquireSelfUpdateLock(ctx context.Context, installDir, realPath string, timeout time.Duration) (func(), error) {

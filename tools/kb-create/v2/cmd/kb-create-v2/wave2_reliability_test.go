@@ -573,4 +573,22 @@ func TestFastRollbackRejectsSymlinkedParentAndEscapingHostCommand(t *testing.T) 
 	if candidateMatchesSnapshotAndArtifacts(layout.InstallRoot(), dirA, snapA, active) {
 		t.Fatal("expected symlinked parent dir for snapshot managed file to be rejected")
 	}
+
+	// Restore config dir and test 0645 owned host command (world-executable bit set,
+	// owner-execute bit NOT set -> effective UID gets EACCES).
+	if os.Geteuid() != 0 {
+		_ = os.Remove(cfgParent)
+		if err := os.MkdirAll(cfgParent, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cfgPath, cfgBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(hostBin, 0o645); err != nil {
+			t.Fatal(err)
+		}
+		if candidateMatchesSnapshotAndArtifacts(layout.InstallRoot(), dirA, snapA, active) {
+			t.Fatal("expected 0645 owned host command without effective execute access to be rejected")
+		}
+	}
 }

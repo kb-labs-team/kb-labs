@@ -608,3 +608,29 @@ func TestSelfUpdateLauncherStaleLockFileDoesNotBlock(t *testing.T) {
 		t.Fatalf("stale lockfile blocked self-update: res=%#v err=%v", res, failure)
 	}
 }
+
+// case: S-214.14
+func TestParseLauncherVersionOutputPreservesFullToken(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{"kb-create 2.2.0 (commit abc123)\n", "2.2.0"},
+		{"kb-create v2.2.0\n", "2.2.0"},
+		{"kb-create 2.2.0-rc.1-\n", "2.2.0-rc.1-"},
+		{"kb-create 2.2.0-rc.1- (commit abc123)\n", "2.2.0-rc.1-"},
+		{"kb-create 2.2.0-rc.1+build.42\n", "2.2.0-rc.1+build.42"},
+		{"kb-create dev\n", "dev"},
+		{"2.3.0-alpha.1-\n", "2.3.0-alpha.1-"},
+	} {
+		got, err := parseLauncherVersionOutput(tc.raw)
+		if err != nil || got != tc.want {
+			t.Fatalf("parseLauncherVersionOutput(%q) = (%q, %v), want (%q, nil)", tc.raw, got, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "kb-create", "kb-create not-a-version\n", "unexpected output format\n", "kb-create 01.0.0\n"} {
+		if got, err := parseLauncherVersionOutput(bad); err == nil {
+			t.Fatalf("parseLauncherVersionOutput(%q) = %q, want error", bad, got)
+		}
+	}
+}
