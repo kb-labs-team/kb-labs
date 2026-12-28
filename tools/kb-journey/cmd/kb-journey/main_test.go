@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kb-labs/kb-journey/internal/spec"
 )
 
 func TestCLIListValidateAndSnapshot(t *testing.T) {
@@ -164,5 +166,45 @@ func TestBuiltinSuitesWiringAndEnvPrecedence(t *testing.T) {
 	}
 	if fallbackCfg.BaseURL != "http://127.0.0.1:4999" {
 		t.Errorf("explicit BaseURL = %q, want %q", fallbackCfg.BaseURL, "http://127.0.0.1:4999")
+	}
+}
+
+func TestSpecRequiresTrustedRegistry(t *testing.T) {
+	stepsDir := filepath.Join("..", "..", "steps")
+	cases := []struct {
+		specPath string
+		want     bool
+	}{
+		{filepath.Join("..", "..", "suites", "plugins", "marketplace-rbac-and-registry.journey.yaml"), true},
+		{filepath.Join("..", "..", "suites", "plugins", "plugin-commit.journey.yaml"), false},
+		{filepath.Join("..", "..", "suites", "plugins", "plugin-analytics.journey.yaml"), false},
+	}
+	for _, tc := range cases {
+		loaded, _, err := spec.LoadAndValidateSpec(tc.specPath, stepsDir)
+		if err != nil {
+			t.Fatalf("LoadAndValidateSpec(%s): %v", tc.specPath, err)
+		}
+		if got := specRequiresTrustedRegistry(loaded); got != tc.want {
+			t.Errorf("specRequiresTrustedRegistry(%s) = %v, want %v", tc.specPath, got, tc.want)
+		}
+	}
+}
+
+func TestBuiltinSuiteAllowsCandidateNpmOnly(t *testing.T) {
+	cases := []struct {
+		suite string
+		want  bool
+	}{
+		{"installer-p0-core", true},
+		{"installer-explore-corepack", false},
+		{"smoke", false},
+		{"activity", false},
+		{"marketplace-rbac-and-registry", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := builtinSuiteAllowsCandidateNpmOnly(tc.suite); got != tc.want {
+			t.Errorf("builtinSuiteAllowsCandidateNpmOnly(%q) = %v, want %v", tc.suite, got, tc.want)
+		}
 	}
 }

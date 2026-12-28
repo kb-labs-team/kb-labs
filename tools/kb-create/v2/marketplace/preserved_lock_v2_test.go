@@ -12,16 +12,21 @@ import (
 )
 
 func TestSnapshotPreservedEntriesUsesLockAsSourceAndRetainsFullRows(t *testing.T) {
-	root := t.TempDir()
+	base := t.TempDir()
+	root := filepath.Join(base, "platform")
 	lockDir := filepath.Join(root, ".kb")
+	localDir := filepath.Join(base, "local-adapter")
 	if err := os.MkdirAll(lockDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(localDir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	writePackageJSON(t, root, "@example/fs", `{"name":"@example/fs","version":"2.0.0"}`)
 	writePackageJSON(t, root, "@example/commit", `{"name":"@example/commit","version":"1.2.3"}`)
 	pluginDigest := strings.Repeat("a", 64)
 	adapterDigest := strings.Repeat("b", 64)
-	lock := `{"schema":"kb.marketplace/3","plugins":{"commit":{"version":"1.2.3","integrity":"sha512-plugin","package":"@example/commit","resolvedPath":"node_modules/@example/commit","source":"marketplace","marketplaceSource":"npm","marketplaceSourceUrl":"https://registry.npmjs.org","signatureStatus":"unsigned","artifactSha256":"` + pluginDigest + `","primaryKind":"plugin","provides":["cli-command"],"trust":"trusted","enabled":true}},"adapters":{"fs":{"version":"2.0.0","integrity":"sha512-adapter","package":"@example/fs","resolvedPath":"node_modules/@example/fs","source":"marketplace","marketplaceSource":"npm","marketplaceSourceUrl":"https://registry.npmjs.org","signatureStatus":"unsigned","artifactSha256":"` + adapterDigest + `","managedBy":"release-default","enabled":false},"local":{"source":"local","link":"../../workspace/adapters/local","enabled":true}}}`
+	lock := `{"schema":"kb.marketplace/3","plugins":{"commit":{"version":"1.2.3","integrity":"sha512-plugin","package":"@example/commit","resolvedPath":"node_modules/@example/commit","source":"marketplace","marketplaceSource":"npm","marketplaceSourceUrl":"https://registry.npmjs.org","signatureStatus":"unsigned","artifactSha256":"` + pluginDigest + `","primaryKind":"plugin","provides":["cli-command"],"trust":"trusted","enabled":true}},"adapters":{"fs":{"version":"2.0.0","integrity":"sha512-adapter","package":"@example/fs","resolvedPath":"node_modules/@example/fs","source":"marketplace","marketplaceSource":"npm","marketplaceSourceUrl":"https://registry.npmjs.org","signatureStatus":"unsigned","artifactSha256":"` + adapterDigest + `","managedBy":"release-default","enabled":false},"local":{"source":"local","link":"../local-adapter","enabled":true}}}`
 	if err := os.WriteFile(filepath.Join(lockDir, "marketplace.lock"), []byte(lock), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -30,17 +35,52 @@ func TestSnapshotPreservedEntriesUsesLockAsSourceAndRetainsFullRows(t *testing.T
 	if err != nil {
 		t.Fatalf("SnapshotPreservedEntries should not require the platform receipt: %v", err)
 	}
-	if len(entries) != 3 || entries[0].ID != "commit" || entries[0].ArtifactSHA256 != pluginDigest || entries[1].ID != "fs" || entries[1].Package != "@example/fs" || entries[1].ArtifactSHA256 != adapterDigest || entries[1].Entry.Enabled || entries[2].ID != "local" || entries[2].Entry.Link != "../../workspace/adapters/local" || entries[2].ArtifactSHA256 != "" {
+	if len(entries) != 3 || entries[0].ID != "commit" || entries[0].ArtifactSHA256 != pluginDigest || entries[1].ID != "fs" || entries[1].Package != "@example/fs" || entries[1].ArtifactSHA256 != adapterDigest || entries[1].Entry.Enabled || entries[2].ID != "local" || entries[2].Entry.Link != "../local-adapter" || entries[2].ArtifactSHA256 != "" {
 		t.Fatalf("preserved entries = %#v", entries)
 	}
 	encoded, err := json.Marshal(entries)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{`"managedBy":"release-default"`, `"primaryKind":"plugin"`, `"provides":["cli-command"]`, `"trust":"trusted"`, `"link":"../../workspace/adapters/local"`, `"artifactSha256":"` + pluginDigest + `"`} {
+	for _, field := range []string{`"managedBy":"release-default"`, `"primaryKind":"plugin"`, `"provides":["cli-command"]`, `"trust":"trusted"`, `"link":"../local-adapter"`, `"artifactSha256":"` + pluginDigest + `"`} {
 		if !strings.Contains(string(encoded), field) {
 			t.Fatalf("preserved rows lost %s: %s", field, encoded)
 		}
+	}
+	if strings.Contains(string(encoded), `"integrity":""`) {
+		t.Fatalf("local preserved entry emitted empty integrity field: %s", encoded)
+	}
+}
+
+// case: S-343.3
+func TestSnapshotPreservedEntriesOmitsEmptyLocalIntegrityAndSkipsMissingLocalLink(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "platform")
+	existingDir := filepath.Join(base, "existing-local")
+	if err := os.MkdirAll(filepath.Join(root, ".kb"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(existingDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock := `{"schema":"kb.marketplace/3","plugins":{"present":{"source":"local","link":"../existing-local","enabled":true},"missing":{"source":"local","link":"../deleted-local","enabled":true}}}`
+	if err := os.WriteFile(filepath.Join(root, ".kb", "marketplace.lock"), []byte(lock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := SnapshotPreservedEntries(root)
+	if err != nil {
+		t.Fatalf("SnapshotPreservedEntries should skip missing local dir instead of failing: %v", err)
+	}
+	if len(entries) != 1 || entries[0].ID != "present" || entries[0].Entry.Link != "../existing-local" {
+		t.Fatalf("preserved entries = %#v, want only present", entries)
+	}
+	encoded, err := json.Marshal(entries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"integrity"`) {
+		t.Fatalf("local entry without SRI integrity should omit integrity field, got: %s", encoded)
 	}
 }
 

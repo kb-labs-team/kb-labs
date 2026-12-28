@@ -383,6 +383,24 @@ elif [[ -f "$CANDIDATE_ROOT/release-index.json" && -d "$CANDIDATE_ROOT/npm" ]]; 
     --binary-source "http://127.0.0.1:${BIN_PORT}"
 
   test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
+  # Release-candidate bundles pack all candidate plugins into the local npm
+  # fixture (RC_PACKAGES). Leave marketplace.sources intact in the base snapshot
+  # so Registry-dependent journeys (e.g. S-431.5) keep their trusted Registry
+  # source; write an explicit provenance marker so candidate npm-only shards
+  # opt into dropping the canonical production Registry on their disposable clone.
+  node -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const [root] = process.argv.slice(1);
+    const stateDir = path.join(root, "state");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const markerPath = path.join(stateDir, "journey-candidate-snapshot.json");
+    fs.writeFileSync(
+      markerPath,
+      JSON.stringify({ schema: "kb.journey-candidate-snapshot/v1", npmCandidateOnly: true }, null, 2) + "\n",
+      { mode: 0o600 },
+    );
+  ' "$INSTALLED_ROOT"
   if [[ -n "${CANDIDATE_REG_TAR:-}" ]]; then
     echo "Packaging compact candidate registry bundle into ${CANDIDATE_REG_TAR}"
     reg_stage="$SNAP_WORK/candidate-registry-stage"

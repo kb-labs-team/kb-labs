@@ -24,7 +24,7 @@ cases:
   - S-103.11
 vars:
   kbBin: kb
-  baseUrl: "http://127.0.0.1:5050"
+  baseUrl: "http://127.0.0.1:4000"
   adminEmail: "admin@kb-labs.local"
   adminPasswordEnv: KB_JOURNEY_ADMIN_PASSWORD
   memberEmail: "member@kb-labs.local"

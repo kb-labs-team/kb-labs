@@ -55,7 +55,7 @@ export const manifest = {
   rest: {
     basePath: '/v1/plugins/analytics',
     routes: [
-      { method: 'GET' as const, path: '/report', description: 'Show project AI spending and model breakdown', handler: './rest/handlers/report-handler.js#default' },
+      { method: 'GET' as const, path: '/report', description: 'Show project AI spending and model breakdown', handler: './rest/handlers/report-handler.js#default', permissions },
       { method: 'GET' as const, path: '/overview', description: 'Show project analytics statistics and usage', handler: './rest/handlers/overview-handler.js#default', permissions: overviewPermissions },
       { method: 'GET' as const, path: '/events', description: 'Browse project analytics events', handler: './rest/handlers/events-handler.js#default', permissions: eventPermissions },
     ],

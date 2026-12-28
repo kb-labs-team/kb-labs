@@ -844,6 +844,212 @@ func TestManagedHostRebindsLoopbackMarketplaceSources(t *testing.T) {
 	}
 }
 
+func TestManagedHostDropsDefaultProdRegistryOnlyForCandidateLoopbackSnapshots(t *testing.T) {
+	writeSnapshot := func(t *testing.T, origGen string, withMarker bool) string {
+		t.Helper()
+		src := t.TempDir()
+		versionDir := filepath.Join(src, "versions", "1.0.0")
+		genPath := filepath.Join(versionDir, contracts.GeneratedRuntimeConfigPath())
+		if err := os.MkdirAll(filepath.Dir(genPath), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(genPath, []byte(origGen), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if withMarker {
+			stateDir := filepath.Join(src, "state")
+			if err := os.MkdirAll(stateDir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			marker := `{"schema":"` + CandidateSnapshotMarkerSchema + `","npmCandidateOnly":true}` + "\n"
+			if err := os.WriteFile(filepath.Join(stateDir, CandidateSnapshotMarkerFile), []byte(marker), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(filepath.Join("versions", "1.0.0"), filepath.Join(src, "current")); err != nil {
+			t.Fatal(err)
+		}
+		return src
+	}
+	readSources := func(t *testing.T, platformRoot string) []struct {
+		Kind string `json:"kind"`
+		URL  string `json:"url"`
+	} {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(platformRoot, "current", contracts.GeneratedRuntimeConfigPath()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Marketplace struct {
+				Sources []struct {
+					Kind string `json:"kind"`
+					URL  string `json:"url"`
+				} `json:"sources"`
+			} `json:"marketplace"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Marketplace.Sources
+	}
+
+	const canonicalPair = `{
+  "marketplace": {
+    "sources": [
+      { "kind": "registry", "url": "https://api.kblabs.ru/api/v1/registry", "signingPublicKey": "ed25519:prod" },
+      { "kind": "npm", "url": "http://127.0.0.1:38888" }
+    ]
+  }
+}
+`
+
+	t.Run("drops canonical api.kblabs.ru registry for marked candidate snapshot when opted in", func(t *testing.T) {
+		src := writeSnapshot(t, canonicalPair, true)
+		targetRegistry := "http://127.0.0.1:42979"
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			SnapshotDir:           src,
+			AllowCandidateNpmOnly: true,
+			Env:                   map[string]string{"KB_TEST_REGISTRY_URL": targetRegistry},
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		got := readSources(t, mh.PlatformRoot)
+		if len(got) != 1 || got[0].Kind != "npm" || got[0].URL != targetRegistry {
+			t.Fatalf("cloned marketplace.sources = %+v, want single npm source %q", got, targetRegistry)
+		}
+
+		srcAfter, err := os.ReadFile(filepath.Join(src, "versions", "1.0.0", contracts.GeneratedRuntimeConfigPath()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(srcAfter), `"https://api.kblabs.ru/api/v1/registry"`) {
+			t.Fatalf("source snapshot marketplace.sources was mutated: %s", string(srcAfter))
+		}
+	})
+
+	t.Run("preserves canonical registry on marked candidate snapshot for registry-dependent journeys", func(t *testing.T) {
+		src := writeSnapshot(t, canonicalPair, true)
+		targetRegistry := "http://127.0.0.1:42979"
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			SnapshotDir:           src,
+			AllowCandidateNpmOnly: false,
+			Env:                   map[string]string{"KB_TEST_REGISTRY_URL": targetRegistry},
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		got := readSources(t, mh.PlatformRoot)
+		if len(got) != 2 || got[0].Kind != "registry" || got[0].URL != "https://api.kblabs.ru/api/v1/registry" || got[1].URL != targetRegistry {
+			t.Fatalf("cloned marketplace.sources = %+v, want registry preserved and npm rebound to %q", got, targetRegistry)
+		}
+	})
+
+	t.Run("preserves canonical registry on unmarked non-candidate snapshot even when opted in", func(t *testing.T) {
+		src := writeSnapshot(t, canonicalPair, false)
+		targetRegistry := "http://127.0.0.1:42979"
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			SnapshotDir:           src,
+			AllowCandidateNpmOnly: true,
+			Env:                   map[string]string{"KB_TEST_REGISTRY_URL": targetRegistry},
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		got := readSources(t, mh.PlatformRoot)
+		if len(got) != 2 || got[0].Kind != "registry" || got[0].URL != "https://api.kblabs.ru/api/v1/registry" || got[1].URL != targetRegistry {
+			t.Fatalf("cloned marketplace.sources = %+v, want registry preserved on unmarked snapshot", got)
+		}
+	})
+
+	t.Run("preserves custom endpoint on api.kblabs.ru hostname", func(t *testing.T) {
+		customCfg := `{
+  "marketplace": {
+    "sources": [
+      { "kind": "registry", "url": "https://api.kblabs.ru:8443/private/registry", "signingPublicKey": "ed25519:private" },
+      { "kind": "npm", "url": "http://127.0.0.1:38888" }
+    ]
+  }
+}
+`
+		src := writeSnapshot(t, customCfg, true)
+		targetRegistry := "http://127.0.0.1:42979"
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			SnapshotDir:           src,
+			AllowCandidateNpmOnly: true,
+			Env:                   map[string]string{"KB_TEST_REGISTRY_URL": targetRegistry},
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		got := readSources(t, mh.PlatformRoot)
+		if len(got) != 2 || got[0].URL != "https://api.kblabs.ru:8443/private/registry" || got[1].URL != targetRegistry {
+			t.Fatalf("cloned marketplace.sources = %+v, want custom api.kblabs.ru endpoint preserved", got)
+		}
+	})
+
+	t.Run("preserves default api.kblabs.ru registry when no loopback npm source exists", func(t *testing.T) {
+		origGen := `{
+  "marketplace": {
+    "sources": [
+      { "kind": "registry", "url": "https://api.kblabs.ru/api/v1/registry", "signingPublicKey": "ed25519:prod" },
+      { "kind": "npm", "url": "https://registry.npmjs.org" }
+    ]
+  }
+}
+`
+		src := writeSnapshot(t, origGen, true)
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			SnapshotDir:           src,
+			AllowCandidateNpmOnly: true,
+			Env:                   map[string]string{"KB_TEST_REGISTRY_URL": "http://127.0.0.1:42979"},
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		got := readSources(t, mh.PlatformRoot)
+		if len(got) != 2 ||
+			got[0].URL != "https://api.kblabs.ru/api/v1/registry" ||
+			got[1].URL != "https://registry.npmjs.org" {
+			t.Fatalf("cloned marketplace.sources = %+v, want untouched production defaults", got)
+		}
+	})
+
+	t.Run("isDefaultProductionRegistryURL matches only canonical endpoint", func(t *testing.T) {
+		cases := []struct {
+			raw  string
+			want bool
+		}{
+			{"https://api.kblabs.ru/api/v1/registry", true},
+			{"https://api.kblabs.ru/api/v1/registry/", true},
+			{"https://api.kblabs.ru:443/api/v1/registry", true},
+			{"https://API.KBLABS.RU/api/v1/registry/", true},
+			{"https://api.kblabs.ru:8443/private/registry", false},
+			{"https://api.kblabs.ru:8443/api/v1/registry", false},
+			{"https://api.kblabs.ru/private/registry", false},
+			{"http://api.kblabs.ru/api/v1/registry", false},
+			{"https://api.kblabs.ru/api/v1/registry?env=staging", false},
+			{"https://registry.example.test/api/v1/registry", false},
+		}
+		for _, tc := range cases {
+			if got := isDefaultProductionRegistryURL(tc.raw); got != tc.want {
+				t.Errorf("isDefaultProductionRegistryURL(%q) = %v, want %v", tc.raw, got, tc.want)
+			}
+		}
+	})
+}
+
 func TestManagedHostReceiptIdentityRebindAndEphemeralSecrets(t *testing.T) {
 	isHex64 := func(s string) bool {
 		if len(s) != 64 {

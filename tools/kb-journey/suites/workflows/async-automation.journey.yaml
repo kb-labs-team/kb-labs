@@ -10,7 +10,7 @@ cases:
   - S-448.3
 vars:
   kbBin: kb
-  baseUrl: "http://127.0.0.1:5050"
+  baseUrl: "http://127.0.0.1:4000"
   repoPath: async-automation-repo
   workflowName: async-ci-repair
   triggerId: sub-async-ci-repair
