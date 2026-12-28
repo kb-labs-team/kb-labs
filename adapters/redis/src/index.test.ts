@@ -262,7 +262,7 @@ describe('RedisCacheAdapter', () => {
     vi.useFakeTimers();
     const cache = createAdapter({ quitTimeoutMs: 50 });
 
-    redisClient.quit.mockImplementation(() => new Promise(() => undefined));
+    redisClient.quit.mockImplementation(() => new Promise(() => { /* intentionally never settles */ }));
 
     const p1 = cache.close();
     const p2 = cache.dispose();

@@ -12,22 +12,25 @@ import {
   wrapLlm,
   wrapStorage,
 } from '../adapter-registry.js';
-import type { AdapterWrapContext } from '../middleware.js';
+import type { MiddlewareContext } from '../middleware.js';
 
 function makeContext(
-  platformPermissions: NonNullable<AdapterWrapContext['permissions']['platform']>,
+  platformPermissions: NonNullable<MiddlewareContext['permissions']['platform']>,
   scoped = false,
-): AdapterWrapContext {
+): MiddlewareContext {
   return {
     pluginId: '@kb-labs/test-plugin',
     permissions: { platform: platformPermissions },
+    lifecycle: { onReady: () => {}, onDispose: () => {}, on: () => {} },
     ...(scoped
       ? {
           scope: {
             tenantId: 'tenant-a',
             projectId: 'project-1',
-            mode: 'local',
-            actorType: 'user',
+            mode: 'local' as const,
+            actorType: 'plugin' as const,
+            principalId: '@kb-labs/test-plugin',
+            userId: 'user-1',
           },
         }
       : {}),

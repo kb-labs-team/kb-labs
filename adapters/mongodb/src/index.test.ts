@@ -327,7 +327,7 @@ describe("MongoDBAdapter lifecycle, TTL, poolSize, and insertMany", () => {
     expect(closeSpy).toHaveBeenCalledWith(false);
     expect(clearTimeoutSpy).toHaveBeenCalled();
 
-    closeSpy.mockImplementationOnce(() => new Promise(() => undefined));
+    closeSpy.mockImplementationOnce(() => new Promise(() => { /* intentionally never settles */ }));
     closeSpy.mockResolvedValueOnce(undefined);
 
     const slowAdapter = new MongoDBAdapter({ uri: "mongodb://127.0.0.1:27017", database: "test" });

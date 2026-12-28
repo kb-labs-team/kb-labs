@@ -147,7 +147,7 @@ describe("S3StorageAdapter hardening", () => {
       }
       if (command instanceof CreateBucketCommand) {
         createCalls++;
-        await new Promise((r) => setTimeout(r, 15));
+        await new Promise<void>((r) => { setTimeout(r, 15); });
         return {};
       }
       return {};

@@ -481,16 +481,20 @@ describe('DocumentLogPersistence hardening', () => {
     ]);
     const stubDb: IDocumentDatabase = {
       ensureCollection: vi.fn(async () => {}),
-      find: findMock,
-      findOne: vi.fn(async () => null),
+      find: findMock as unknown as IDocumentDatabase['find'],
+      findStream: async function* () {},
+      findById: vi.fn(async () => null),
       insertOne: vi.fn(async (_c, doc) => ({ ...doc, id: '1', createdAt: 1, updatedAt: 1 })),
       insertMany: vi.fn(async () => []),
       updateOne: vi.fn(async () => null),
       updateMany: vi.fn(async () => 0),
-      deleteOne: vi.fn(async () => false),
+      updateById: vi.fn(async () => null),
+      deleteById: vi.fn(async () => false),
       deleteMany: vi.fn(async () => 0),
+      bulkWrite: vi.fn(async () => ({ inserted: 0, updated: 0, deleted: 0 })),
       count: vi.fn(async () => 1),
       transaction: vi.fn(async (fn) => fn(stubDb as never)),
+      ping: vi.fn(async () => ({ ok: true, latencyMs: 0 })),
       close: vi.fn(async () => {}),
     };
 

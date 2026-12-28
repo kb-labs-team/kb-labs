@@ -7,8 +7,8 @@ import type {
   ILLM,
   IPlatformAdapters,
   IStorage,
-  StorageMetadata,
 } from '@kb-labs/core-platform';
+import type { StorageMetadata } from '@kb-labs/core-platform/adapters';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import {
   CacheProxy,

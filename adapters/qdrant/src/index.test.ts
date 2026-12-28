@@ -76,7 +76,7 @@ describe("QdrantVectorStore hardening", () => {
 
   it("uses collectionExists with single-flight initialization and handles HTTP 409 idempotently", async () => {
     mockClient.collectionExists.mockImplementation(async () => {
-      await new Promise((r) => setTimeout(r, 15));
+      await new Promise<void>((r) => { setTimeout(r, 15); });
       return { exists: false };
     });
     mockClient.createCollection.mockRejectedValueOnce(

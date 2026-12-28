@@ -60,7 +60,7 @@ async function startStubHttpServer(
       res.end(JSON.stringify(result.body));
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
   const address = server.address();
   if (!address || typeof address === 'string') {
     throw new Error('Failed to bind stub HTTP server');
@@ -85,7 +85,7 @@ describe('adapter chain end-to-end resolution and propagation', () => {
     vi.restoreAllMocks();
     await resetPlatform();
     for (const server of servers.splice(0)) {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
     }
     if (prevKbHome === undefined) {
       delete process.env.KB_HOME;
@@ -113,6 +113,9 @@ describe('adapter chain end-to-end resolution and propagation', () => {
       expect(manifestRel, `${dir} must declare kb.adapter.manifest`).toBeTruthy();
 
       const manifestAbs = path.join(ADAPTERS_DIR, dir, manifestRel!);
+      const manifestSource = await readFile(manifestAbs, 'utf8');
+      expect(manifestSource, `${dir} built manifest must be self-contained for static parsing`).toContain('kb.adapter/1');
+      expect(manifestSource, `${dir} built manifest must not rely on chunk re-export`).not.toMatch(/export\s*\{\s*manifest\s*\}\s*from\s*['"]\.\/chunk-/);
       const loaded = await import(pathToFileURL(manifestAbs).href) as { manifest?: AdapterManifest };
       const manifest = loaded.manifest;
       expect(manifest, `${dir} built manifest must export manifest`).toBeDefined();
@@ -433,7 +436,7 @@ describe('adapter chain end-to-end resolution and propagation', () => {
     expect(serviceStub.requests).toHaveLength(1);
 
     // Notifier dispatches through eventBus -> state-broker -> telegram channel
-    await platform.notifier.notify({ severity: 'info', title: 'Chain', body: 'Hello' });
+    await platform.notifier!.notify({ severity: 'info', title: 'Chain', body: 'Hello' });
     expect(
       stateBrokerStub.requests.some(
         (r) =>

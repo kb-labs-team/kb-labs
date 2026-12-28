@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createServer, type RequestListener } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createBroker } from '../broker.js';
 import { manifest } from '../manifest.js';
@@ -12,7 +12,7 @@ describe('StateBroker hardening', () => {
     }
   });
 
-  async function listen(handler: Parameters<typeof createServer>[0]) {
+  async function listen(handler: RequestListener) {
     const server = createServer(handler);
     await new Promise<void>((resolve) => {
       server.listen(0, '127.0.0.1', resolve);

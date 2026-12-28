@@ -333,7 +333,7 @@ describe('adapters/sqlite hardening regressions', () => {
           {
             $set: { tag: 'created' },
             $inc: { count: 3 },
-            $unset: { dropMe: '' },
+            $unset: { dropMe: 1 },
           },
           { upsert: true },
         );

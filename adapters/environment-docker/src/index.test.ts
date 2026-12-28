@@ -402,11 +402,17 @@ describe('DockerEnvironmentAdapter', () => {
 
       try {
         const { environmentId } = await adapter.reserve({ runId: 'stderr-cap' });
-        const err = await adapter.start(environmentId, {
-          workspacePath: '/repo',
-          executionPolicy: { mounts: [], environment: {} },
-        }).catch((e: unknown) => e as { originalError?: { diagnostics?: string } });
+        let err: { originalError?: { diagnostics?: string } } | undefined;
+        try {
+          await adapter.start(environmentId, {
+            workspacePath: '/repo',
+            executionPolicy: { mounts: [], environment: {} },
+          });
+        } catch (e: unknown) {
+          err = e as { originalError?: { diagnostics?: string } };
+        }
 
+        expect(err).toBeDefined();
         expect(err?.originalError?.diagnostics?.length).toBeLessThanOrEqual(64 * 1024);
       } finally {
         rmSync(directory, { recursive: true, force: true });
