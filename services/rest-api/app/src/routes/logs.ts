@@ -1192,6 +1192,7 @@ export async function registerLogRoutes(
               if (!drainAll || committed.length < pageSize || closed || reply.raw.writableEnded) {
                 break;
               }
+              await new Promise<void>((resolve) => { setImmediate(resolve); });
             } while (!closed && !reply.raw.writableEnded && !reply.raw.destroyed);
           } catch {
             // Keep SSE open across transient read hiccups without advancing cursor.

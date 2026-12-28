@@ -269,6 +269,10 @@ export class DocumentLogPersistence implements ILogPersistence {
         { path: "source" },
         { path: "fields.reasonCode" },
         { path: "fields.logKind" },
+        { path: ["fields.projectId", "commitSeq"] },
+        { path: ["fields.nodeId", "commitSeq"] },
+        { path: ["fields.projectId", "timestamp"] },
+        { path: ["level", "timestamp"] },
         ...LOG_CONTEXT_FIELDS.map((field) => ({ path: `fields.${field}` })),
       ],
     });
@@ -724,6 +728,10 @@ export class DocumentLogPersistence implements ILogPersistence {
     limit = DEFAULT_QUERY_LIMIT,
   ): Promise<LogRecord[]> {
     await this.ensureInitialised();
+    const latest = await this.getLatestCommitSeq();
+    if (latest <= afterCommitSeq) {
+      return [];
+    }
     const filter = buildFilter({ ...filters, afterCommitSeq });
     const docs = await this.docs.find<LogDoc>(this.collection, filter, {
       sort: { commitSeq: 1 },

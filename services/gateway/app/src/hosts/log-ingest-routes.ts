@@ -1201,6 +1201,7 @@ export function registerHostLogRoutes(scope: FastifyInstance, deps: HostLogRoute
               if (missed.length < replayPageSize) {
                 break;
               }
+              await new Promise<void>((resolve) => { setImmediate(resolve); });
             }
           } while (drainRequested && !closed && !reply.raw.writableEnded && !reply.raw.destroyed);
         } finally {

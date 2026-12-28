@@ -72,4 +72,21 @@ describe('acquireHandle — directory creation', () => {
       await rm(base, { recursive: true, force: true });
     }
   });
+
+  it('configures WAL durability and memory pragmas on writable file-backed handles', async () => {
+    const base = await mkdtemp(join(tmpdir(), 'sqlite-test-'));
+    try {
+      const filename = join(base, 'wal-pragmas.sqlite');
+      const h = acquireHandle({ filename });
+      handles.push(h);
+      expect(h.handle.pragma('journal_mode', { simple: true })).toBe('wal');
+      // SQLite returns synchronous=1 for NORMAL.
+      expect(h.handle.pragma('synchronous', { simple: true })).toBe(1);
+      // SQLite returns temp_store=2 for MEMORY.
+      expect(h.handle.pragma('temp_store', { simple: true })).toBe(2);
+      expect(h.handle.pragma('cache_size', { simple: true })).toBe(-16000);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
 });

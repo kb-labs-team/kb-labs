@@ -115,6 +115,11 @@ export function acquireHandle(opts: AcquireOpts): SharedHandle {
   handle.pragma(`busy_timeout = ${DEFAULT_BUSY_TIMEOUT_MS}`);
   if (!requestedReadonly && opts.wal !== false) {
     handle.pragma('journal_mode = WAL');
+    handle.pragma('synchronous = NORMAL');
+  }
+  if (!opts.readonly) {
+    handle.pragma('temp_store = MEMORY');
+    handle.pragma('cache_size = -16000');
   }
   handle.pragma('foreign_keys = ON');
   // Make LIKE case-sensitive — the $startsWith / $contains / $endsWith

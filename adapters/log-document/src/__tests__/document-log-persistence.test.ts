@@ -465,20 +465,33 @@ describe('DocumentLogPersistence hardening', () => {
   });
 
   it('guards null/undefined doc.fields in toLogRecord() and clamps limit/offset', async () => {
-    const findMock = vi.fn(async () => [
-      {
-        id: 'row-1',
-        createdAt: 1,
-        updatedAt: 1,
-        logId: 'null-fields-log',
-        timestamp: Date.now(),
-        level: 'info' as const,
-        message: 'legacy row',
-        fields: null as unknown as Record<string, unknown>,
-        source: 'legacy',
-        commitSeq: 7,
-      },
-    ]);
+    const findMock = vi.fn(async (collection: string) => {
+      if (collection === 'log_meta') {
+        return [
+          {
+            id: 'meta-1',
+            createdAt: 1,
+            updatedAt: 1,
+            counterKey: 'commitSeq:clamp_test',
+            value: 7,
+          },
+        ];
+      }
+      return [
+        {
+          id: 'row-1',
+          createdAt: 1,
+          updatedAt: 1,
+          logId: 'null-fields-log',
+          timestamp: Date.now(),
+          level: 'info' as const,
+          message: 'legacy row',
+          fields: null as unknown as Record<string, unknown>,
+          source: 'legacy',
+          commitSeq: 7,
+        },
+      ];
+    });
     const stubDb: IDocumentDatabase = {
       ensureCollection: vi.fn(async () => {}),
       find: findMock as unknown as IDocumentDatabase['find'],

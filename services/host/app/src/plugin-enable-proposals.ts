@@ -426,6 +426,7 @@ export class PluginEnableProposalService {
             { path: ["proposalId"], unique: true },
             { path: ["projectId", "status"] },
             { path: ["status"] },
+            { path: ["interactionId"] },
           ],
         })
         .catch((error: unknown) => {
