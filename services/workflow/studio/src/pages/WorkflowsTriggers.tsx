@@ -2,6 +2,7 @@ import { useWorkflowStudioI18n, type TranslateFn } from '../i18n/messages';
 import * as React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  UIAccordion,
   UIAlert,
   UIButton,
   UICard,
@@ -1873,25 +1874,36 @@ export default function WorkflowsTriggers() {
                         </Link>
                       )}
                     </div>
-                    <details className={styles.deliveryDetails}>
-                      <summary>{t('workflow.triggers.delivery.details', undefined, 'Details')}</summary>
-                      <div className={styles.deliveryDetailsBody}>
-                        {rawCode && (
-                          <span className={styles.mono}>
-                            {t('workflow.triggers.delivery.detailCode', undefined, 'Reason code')}: {rawCode}
-                          </span>
-                        )}
-                        <span className={styles.mono}>
-                          {t('workflow.triggers.delivery.detailSubscription', undefined, 'Trigger ID')}: {delivery.subscriptionId}
-                        </span>
-                        <span className={styles.mono}>
-                          {t('workflow.triggers.delivery.detailEventId', undefined, 'Event ID')}: {delivery.eventId}
-                        </span>
-                        <span className={styles.mono}>
-                          {t('workflow.triggers.delivery.detailDeliveryId', undefined, 'Delivery ID')}: {delivery.deliveryId}
-                        </span>
-                      </div>
-                    </details>
+                    <UIAccordion
+                      className={styles.deliveryDetails}
+                      ghost
+                      bordered={false}
+                      size="small"
+                      items={[
+                        {
+                          key: 'details',
+                          label: t('workflow.triggers.delivery.details', undefined, 'Details'),
+                          children: (
+                            <div className={styles.deliveryDetailsBody}>
+                              {rawCode && (
+                                <span className={styles.mono}>
+                                  {t('workflow.triggers.delivery.detailCode', undefined, 'Reason code')}: {rawCode}
+                                </span>
+                              )}
+                              <span className={styles.mono}>
+                                {t('workflow.triggers.delivery.detailSubscription', undefined, 'Trigger ID')}: {delivery.subscriptionId}
+                              </span>
+                              <span className={styles.mono}>
+                                {t('workflow.triggers.delivery.detailEventId', undefined, 'Event ID')}: {delivery.eventId}
+                              </span>
+                              <span className={styles.mono}>
+                                {t('workflow.triggers.delivery.detailDeliveryId', undefined, 'Delivery ID')}: {delivery.deliveryId}
+                              </span>
+                            </div>
+                          ),
+                        },
+                      ]}
+                    />
                   </div>
                   <div className={styles.rowActions}>
                     <UIButton
