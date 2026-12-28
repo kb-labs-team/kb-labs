@@ -2,6 +2,7 @@ import { request as playwrightRequest, test, expect, type APIRequestContext } fr
 import { MARKETPLACE, REGISTRY } from '@kb-labs/e2e-shared/urls.js'
 import { createRegistryIdentity } from '@kb-labs/e2e-marketplace-registry/fixtures/identity.js'
 import { createTestTarball, testManifestIdentity } from '@kb-labs/e2e-marketplace-registry/fixtures/create-test-tarball.js'
+import { adminBearerContext, authorHandleForNamespace } from '../../../fixtures/registry-plugin.js'
 
 // ── Marketplace install via KB Registry ───────────────────────────────────────
 // Requires: kb-dev start (gateway + marketplace :5070 + registry :5071 running)
@@ -32,6 +33,7 @@ async function publishToRegistry(
   request: APIRequestContext,
   pkgName: string,
   visibility: 'public' | 'private' = 'public',
+  authorHandle = REG_HANDLE,
 ) {
   // Marketplace installation requires a real KB entity, not only an npm package.
   const tarball = createTestTarball(
@@ -44,7 +46,7 @@ async function publishToRegistry(
     visibility,
   })
   return request.post(`${REGISTRY}/api/v1/packages/publish`, {
-    headers: { 'X-Author-Handle': REG_HANDLE },
+    headers: { 'X-Author-Handle': authorHandle },
     multipart: {
       tarball: { name: `${encodeURIComponent(pkgName)}-${TEST_VERSION}.tgz`, mimeType: 'application/octet-stream', buffer: tarball },
       meta,
@@ -76,15 +78,15 @@ function expectMarketplaceConfigured(status: number) {
 
 test('MI-01: install a newly published public Registry package', async () => {
   const publisher = await createRegistryIdentity()
-  const consumer = await createRegistryIdentity()
-  expect(consumer.namespaceId).not.toBe(publisher.namespaceId)
+  expect(publisher.namespaceId).not.toBe('kblabs-cloud')
+  const authorHandle = authorHandleForNamespace(publisher.namespaceId)
   const publisherRequest = await actorContext(publisher)
-  const consumerRequest = await actorContext(consumer)
+  const consumerRequest = await adminBearerContext()
   const pkgName = uniquePkg('e2e-mi-pub')
   const identity = testManifestIdentity(pkgName)
 
   try {
-    const published = await publishToRegistry(publisherRequest, pkgName, 'public')
+    const published = await publishToRegistry(publisherRequest, pkgName, 'public', authorHandle)
     expect(published.status(), await published.text()).toBe(201)
     const before = await listPackages(consumerRequest)
     expect(before.some(entry => entry.id === identity || entry.spec === identity || entry.name === pkgName)).toBe(false)
@@ -127,15 +129,15 @@ test('MI-01: install a newly published public Registry package', async () => {
 
 test('MI-02: deny a separate consumer access to a private Registry package', async () => {
   const publisher = await createRegistryIdentity()
-  const consumer = await createRegistryIdentity()
-  expect(consumer.namespaceId).not.toBe(publisher.namespaceId)
+  expect(publisher.namespaceId).not.toBe('kblabs-cloud')
+  const authorHandle = authorHandleForNamespace(publisher.namespaceId)
   const publisherRequest = await actorContext(publisher)
-  const consumerRequest = await actorContext(consumer)
+  const consumerRequest = await adminBearerContext()
   const pkgName = uniquePkg('e2e-mi-priv')
   const identity = testManifestIdentity(pkgName)
 
   try {
-    const published = await publishToRegistry(publisherRequest, pkgName, 'private')
+    const published = await publishToRegistry(publisherRequest, pkgName, 'private', authorHandle)
     expect(published.status(), await published.text()).toBe(201)
     expect((await listPackages(consumerRequest)).some(entry => entry.id === identity || entry.spec === identity || entry.name === identity)).toBe(false)
 
@@ -164,20 +166,20 @@ test('MI-02: deny a separate consumer access to a private Registry package', asy
 // case: S-340.1
 test('MI-03: a different consumer installs a private package with its share token', async () => {
   const publisher = await createRegistryIdentity()
-  const consumer = await createRegistryIdentity()
-  expect(consumer.namespaceId).not.toBe(publisher.namespaceId)
+  expect(publisher.namespaceId).not.toBe('kblabs-cloud')
+  const authorHandle = authorHandleForNamespace(publisher.namespaceId)
   const publisherRequest = await actorContext(publisher)
-  const consumerRequest = await actorContext(consumer)
+  const consumerRequest = await adminBearerContext()
   const pkgName = uniquePkg('e2e-mi-tok')
   const identity = testManifestIdentity(pkgName)
 
   try {
-    const published = await publishToRegistry(publisherRequest, pkgName, 'private')
+    const published = await publishToRegistry(publisherRequest, pkgName, 'private', authorHandle)
     expect(published.status(), await published.text()).toBe(201)
     expect((await listPackages(consumerRequest)).some(entry => entry.id === identity || entry.spec === identity || entry.name === identity)).toBe(false)
 
     const grant = await publisherRequest.post(
-      `${REGISTRY}/api/v1/packages/${REG_HANDLE}/${encodeURIComponent(pkgName)}/share/token`,
+      `${REGISTRY}/api/v1/packages/${authorHandle}/${encodeURIComponent(pkgName)}/share/token`,
       { data: { ttlDays: 1 } },
     )
     expect(grant.status()).toBe(201)

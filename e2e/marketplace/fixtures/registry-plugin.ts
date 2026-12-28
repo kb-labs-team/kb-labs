@@ -1,5 +1,6 @@
 import { request as playwrightRequest, expect, type APIRequestContext } from '@playwright/test'
 import { MARKETPLACE, REGISTRY } from '@kb-labs/e2e-shared/urls.js'
+import { getAdminAccessToken } from '@kb-labs/e2e-shared/auth.js'
 import { createRegistryIdentity } from '@kb-labs/e2e-marketplace-registry/fixtures/identity.js'
 import { createTestTarball, testManifestIdentity } from '@kb-labs/e2e-marketplace-registry/fixtures/create-test-tarball.js'
 
@@ -20,6 +21,25 @@ export type MarketplaceEntry = {
   source?: string
   marketplaceSource?: string
   enabled?: boolean
+}
+
+export function authorHandleForNamespace(namespaceId: string): string {
+  return 'e2e-mi-' + namespaceId.replace(/[^a-z0-9]/gi, '').toLowerCase().slice(-12)
+}
+
+export async function adminBearerContext(): Promise<APIRequestContext> {
+  const bootstrap = await playwrightRequest.newContext({
+    storageState: { cookies: [], origins: [] },
+  })
+  try {
+    const accessToken = await getAdminAccessToken(bootstrap)
+    return await playwrightRequest.newContext({
+      storageState: { cookies: [], origins: [] },
+      extraHTTPHeaders: { Authorization: `Bearer ${accessToken}` },
+    })
+  } finally {
+    await bootstrap.dispose()
+  }
 }
 
 export async function actorContext(actor: RegistryActor): Promise<APIRequestContext> {
@@ -48,6 +68,7 @@ export async function publishPluginToRegistry(
   version = TEST_VERSION,
   visibility: 'public' | 'private' = 'public',
   description = 'Marketplace E2E signed plugin fixture',
+  authorHandle = REG_HANDLE,
 ): Promise<void> {
   // Marketplace installation requires a real KB entity manifest, not only an npm package.
   const tarball = createTestTarball(
@@ -66,7 +87,7 @@ export async function publishPluginToRegistry(
     visibility,
   })
   const response = await request.post(`${REGISTRY}/api/v1/packages/publish`, {
-    headers: { 'X-Author-Handle': REG_HANDLE },
+    headers: { 'X-Author-Handle': authorHandle },
     multipart: {
       tarball: {
         name: `${encodeURIComponent(pkgName)}-${version}.tgz`,
@@ -120,6 +141,7 @@ export async function uninstallPlugin(request: APIRequestContext, identity: stri
 export interface PublishedRegistryPluginContext {
   publisherRequest: APIRequestContext
   consumerRequest: APIRequestContext
+  authorHandle: string
   pkgName: string
   identity: string
   version: string
@@ -130,17 +152,17 @@ export async function withPublishedRegistryPlugin(
   fn: (ctx: PublishedRegistryPluginContext) => Promise<void>,
 ): Promise<void> {
   const publisher = await createRegistryIdentity()
-  const consumer = await createRegistryIdentity()
-  expect(consumer.namespaceId).not.toBe(publisher.namespaceId)
+  expect(publisher.namespaceId).not.toBe('kblabs-cloud')
+  const authorHandle = authorHandleForNamespace(publisher.namespaceId)
   const publisherRequest = await actorContext(publisher)
-  const consumerRequest = await actorContext(consumer)
+  const consumerRequest = await adminBearerContext()
   const pkgName = uniquePkg(prefix)
   const identity = testManifestIdentity(pkgName)
 
   try {
-    await publishPluginToRegistry(publisherRequest, pkgName, TEST_VERSION, 'public')
+    await publishPluginToRegistry(publisherRequest, pkgName, TEST_VERSION, 'public', undefined, authorHandle)
     expect(findExact(await listPackages(consumerRequest), identity)).toBeUndefined()
-    await fn({ publisherRequest, consumerRequest, pkgName, identity, version: TEST_VERSION })
+    await fn({ publisherRequest, consumerRequest, authorHandle, pkgName, identity, version: TEST_VERSION })
   } finally {
     if (findExact(await listPackages(consumerRequest), identity)) {
       await uninstallPlugin(consumerRequest, identity)
