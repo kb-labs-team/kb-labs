@@ -489,3 +489,88 @@ func TestDoctorDefaultUsesFastValidationAndDeepWalksTrees(t *testing.T) {
 		t.Fatalf("doctor --deep should reject escaping symlink: code=%d raw=%s", code, raw)
 	}
 }
+
+// case: S-024.13
+func TestFastRollbackRejectsSymlinkedParentAndEscapingHostCommand(t *testing.T) {
+	inst := newInstallation(t)
+	platformRoot := platformRootForTest(t, inst.root)
+	active, err := receipt.Read(platformRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active.ID = "receipt-contain"
+	active.Plan.ServiceGraph.PlatformVersion = "1.0.0"
+	active.Plan.PlanHash = "plan-contain"
+	active.Plan.Host = updatePlan(t, inst.root, inst.port).Host
+	active.Plan.Host.Command = "bin/kb-host"
+	active.Verification.HostHealthURL = active.Plan.Host.HealthURL
+	if err := os.WriteFile(filepath.Join(platformRoot, contracts.GeneratedRuntimeConfigPath()), []byte(`{"v":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := receipt.Write(platformRoot, active); err != nil {
+		t.Fatal(err)
+	}
+	layout, err := versionroot.New(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirA, err := layout.Active()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapA, err := receipt.CreateSnapshot(dirA, layout.SnapshotsDir(), time.Unix(50, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Create a valid executable host command inside dirA.
+	hostBin := filepath.Join(dirA, "bin", "kb-host")
+	if err := os.MkdirAll(filepath.Dir(hostBin), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hostBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !candidateMatchesSnapshotAndArtifacts(layout.InstallRoot(), dirA, snapA, active) {
+		t.Fatal("expected clean intact tree to pass containment check")
+	}
+
+	// (a) Escaping relative Host.Command symlink must be rejected.
+	outside := t.TempDir()
+	outsideHost := filepath.Join(outside, "kb-host")
+	if err := os.WriteFile(outsideHost, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(hostBin)
+	if err := os.Symlink(outsideHost, hostBin); err != nil {
+		t.Fatal(err)
+	}
+	if candidateMatchesSnapshotAndArtifacts(layout.InstallRoot(), dirA, snapA, active) {
+		t.Fatal("expected escaping Host.Command symlink to be rejected")
+	}
+
+	// Restore real host command; now replace parent dir of a snapshot file with an escaping symlink.
+	_ = os.Remove(hostBin)
+	if err := os.WriteFile(hostBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dirA, contracts.GeneratedRuntimeConfigPath())
+	cfgParent := filepath.Dir(cfgPath)
+	outsideParent := filepath.Join(outside, "cfg-dir")
+	if err := os.MkdirAll(outsideParent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfgBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outsideParent, filepath.Base(cfgPath)), cfgBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.RemoveAll(cfgParent)
+	if err := os.Symlink(outsideParent, cfgParent); err != nil {
+		t.Fatal(err)
+	}
+	if candidateMatchesSnapshotAndArtifacts(layout.InstallRoot(), dirA, snapA, active) {
+		t.Fatal("expected symlinked parent dir for snapshot managed file to be rejected")
+	}
+}

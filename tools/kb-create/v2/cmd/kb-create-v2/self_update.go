@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kb-labs/clikit/diag"
+	"github.com/kb-labs/clikit/operationlock"
 	"github.com/kb-labs/create/v2/artifacts"
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
@@ -284,18 +285,35 @@ func selfUpdateLauncher(ctx context.Context, opts launcherSelfUpdateOptions) (la
 	if probe == nil {
 		probe = probeLauncherVersion
 	}
-	if installedVersion, probeErr := probe(realPath); probeErr == nil && installedVersion != "" && installedVersion != "dev" {
-		if installedSemver, parseErr := semrange.ParseVersion(installedVersion); parseErr == nil {
-			if semrange.AtLeast(targetSemver).Satisfies(installedSemver) {
-				return launcherUpdateResult{
-					Updated:     false,
-					FromVersion: installedVersion,
-					ToVersion:   opts.Asset.Version,
-					Path:        realPath,
-					Reason:      "already-up-to-date",
-				}, nil
-			}
-		}
+	installedVersion, probeErr := probe(realPath)
+	if probeErr != nil {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"Cannot verify the currently installed launcher version before self-update.",
+			"Ensure the existing launcher reports a valid semantic version or replace it manually, then retry `"+contracts.ShellCommand("kb-create", "update")+"`.", probeErr)
+	}
+	if installedVersion == "dev" {
+		return launcherUpdateResult{
+			Updated:     false,
+			FromVersion: installedVersion,
+			ToVersion:   opts.Asset.Version,
+			Path:        realPath,
+			Reason:      "dev-build",
+		}, nil
+	}
+	installedSemver, parseErr := semrange.ParseVersion(installedVersion)
+	if parseErr != nil {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"Cannot parse the currently installed launcher version before self-update.",
+			"Ensure the existing launcher reports a valid semantic version or replace it manually, then retry `"+contracts.ShellCommand("kb-create", "update")+"`.", parseErr)
+	}
+	if semrange.AtLeast(targetSemver).Satisfies(installedSemver) {
+		return launcherUpdateResult{
+			Updated:     false,
+			FromVersion: installedVersion,
+			ToVersion:   opts.Asset.Version,
+			Path:        realPath,
+			Reason:      "already-up-to-date",
+		}, nil
 	}
 
 	stagedFile, err := os.CreateTemp(installDir, ".kb-create-update-*.tmp")
@@ -377,10 +395,12 @@ func selfUpdateLauncher(ctx context.Context, opts launcherSelfUpdateOptions) (la
 		restoreErr := os.Rename(backupPath, realPath)
 		cleanupStage()
 		if restoreErr != nil {
-			return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeRollbackFailed,
-				"Updated kb-create binary failed verification and restoring the previous binary also failed.",
+			failure := contracts.NewDiag(contracts.CodeRollbackFailed,
+				"Updated kb-create binary failed verification and restoring the previous binary also failed; backup preserved at "+backupPath+".",
 				"Run `"+contracts.ShellCommand("mv", "--", backupPath, realPath)+"` to restore the previous binary manually.",
 				errors.Join(verifyErr, restoreErr))
+			failure.Meta = map[string]any{"snapshot": backupPath}
+			return launcherUpdateResult{}, failure
 		}
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
 			"Updated kb-create binary failed verification; the previous binary was restored.",
@@ -418,15 +438,14 @@ func acquireSelfUpdateLock(ctx context.Context, installDir, realPath string, tim
 	lockPath := filepath.Join(installDir, ".kb-create-self-update-"+hex.EncodeToString(sum[:6])+".lock")
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	payload := fmt.Sprintf("%d\n", os.Getpid())
 	for {
-		file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		lease, err := operationlock.Acquire(lockPath, "self-update")
 		if err == nil {
-			_, _ = file.WriteString(payload)
-			_ = file.Close()
-			return func() { _ = os.Remove(lockPath) }, nil
+			// Keep the lockfile inode in place; exclusivity comes from the kernel
+			// advisory lock, which is released automatically on exit or SIGKILL.
+			return lease.Release, nil
 		}
-		if !errors.Is(err, os.ErrExist) {
+		if !errors.Is(err, operationlock.ErrInProgress) {
 			return nil, err
 		}
 		timer := time.NewTimer(25 * time.Millisecond)

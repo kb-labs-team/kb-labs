@@ -104,8 +104,8 @@ func TestSelfUpdateLauncherSwapsAtomicallyAndPreservesSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if strings.Contains(e.Name(), ".tmp") || strings.Contains(e.Name(), ".lock") {
-			t.Fatalf("leftover temp/backup/lock file %q in %s", e.Name(), dir)
+		if strings.Contains(e.Name(), ".tmp") {
+			t.Fatalf("leftover temp/backup file %q in %s", e.Name(), dir)
 		}
 	}
 }
@@ -497,5 +497,114 @@ func TestUpdateAlreadyUpToDateStillReconcilesLauncher(t *testing.T) {
 	if failure2 != nil || !res2.OK || !res2.AlreadyUpToDate || res2.LauncherUpdate == nil || res2.LauncherUpdate.Updated || res2.LauncherUpdate.Error == "" {
 		t.Fatalf("expected preserved alreadyUpToDate with explicit launcher error, got res=%#v err=%v", res2, failure2)
 	}
+	// Verify CodeRollbackFailed returns nonzero diagnostic WITH preserved platform result, backup path, and recovery hint.
+	backupPath := filepath.Join(t.TempDir(), "kb-create.bak")
+	deps.SelfUpdate = func(_ context.Context, _ launcherSelfUpdateOptions) (launcherUpdateResult, *diag.Diag) {
+		rbDiag := contracts.NewDiag(contracts.CodeRollbackFailed,
+			"Updated kb-create binary failed verification and restoring the previous binary also failed; backup preserved at "+backupPath+".",
+			"Run `mv -- "+backupPath+" "+inst.launcher+"` to restore the previous binary manually.",
+			fmt.Errorf("restore failed"))
+		rbDiag.Meta = map[string]any{"snapshot": backupPath}
+		return launcherUpdateResult{}, rbDiag
+	}
+	res3, failure3 := executeUpdate(context.Background(), updateCommandInput{
+		Index:      indexPath,
+		Executable: inst.launcher,
+		Direct:     directRequest{PlatformRoot: inst.root, PlatformVersion: "1.0.0", ServiceProfile: "default"},
+	}, deps)
+	if failure3 == nil || failure3.Code != contracts.CodeRollbackFailed {
+		t.Fatalf("expected CodeRollbackFailed diagnostic, got res=%#v err=%#v", res3, failure3)
+	}
+	if !res3.OK || !res3.AlreadyUpToDate || res3.LauncherUpdate == nil || res3.LauncherUpdate.Reason != "rollback-failed" {
+		t.Fatalf("expected preserved platform result on CodeRollbackFailed, got %#v", res3)
+	}
+	if failure3.Meta["snapshot"] != backupPath || !strings.Contains(failure3.Hint, backupPath) {
+		t.Fatalf("expected backup path and recovery hint preserved, got meta=%#v hint=%q", failure3.Meta, failure3.Hint)
+	}
 	_ = time.Second
+}
+
+// case: S-214.14
+func TestSelfUpdateLauncherFailsClosedOnProbeErrorAndUnparseable(t *testing.T) {
+	_, priv := testLauncherKeyPair(t)
+	newBytes := []byte("#!/bin/sh\necho kb-create 2.2.0\n")
+	sum := fmt.Sprintf("%x", sha256.Sum256(newBytes))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(newBytes)
+	}))
+	defer server.Close()
+
+	indexData := []byte(`{"schema":"kb.create.release-index/v2"}`)
+	indexSig := []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, indexData)))
+
+	for _, tc := range []struct {
+		name  string
+		probe func(string) (string, error)
+	}{
+		{name: "probe error", probe: func(string) (string, error) { return "", fmt.Errorf("exec timed out") }},
+		{name: "unparseable version", probe: func(string) (string, error) { return "not-a-semver", nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "kb-create")
+			orig := []byte("#!/bin/sh\necho kb-create 2.1.0\n")
+			if err := os.WriteFile(bin, orig, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if _, failure := selfUpdateLauncher(context.Background(), launcherSelfUpdateOptions{
+				Executable: bin, CurrentVersion: "2.1.0",
+				Asset:          launcherAsset{Version: "2.2.0", URL: server.URL + "/bin", SHA256: sum},
+				IndexData:      indexData,
+				IndexSignature: indexSig,
+				Client:         server.Client(),
+				ProbeVersion:   tc.probe,
+			}); failure == nil {
+				t.Fatalf("%s: expected fail-closed refusal", tc.name)
+			}
+			if got, _ := os.ReadFile(bin); string(got) != string(orig) {
+				t.Fatalf("%s: binary was overwritten despite failed version probe: %q", tc.name, got)
+			}
+		})
+	}
+}
+
+// case: S-214.14
+func TestSelfUpdateLauncherStaleLockFileDoesNotBlock(t *testing.T) {
+	_, priv := testLauncherKeyPair(t)
+	newBytes := []byte("#!/bin/sh\necho kb-create 2.2.0\n")
+	sum := fmt.Sprintf("%x", sha256.Sum256(newBytes))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(newBytes)
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "kb-create")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho kb-create 2.1.0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realBin, err := filepath.EvalSymlinks(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256([]byte(filepath.Clean(realBin)))
+	staleLock := filepath.Join(filepath.Dir(realBin), ".kb-create-self-update-"+fmt.Sprintf("%x", hash[:6])+".lock")
+	// Simulate a lockfile left behind after SIGKILL (no live flock held).
+	if err := os.WriteFile(staleLock, []byte("999999 self-update\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	indexData := []byte(`{"schema":"kb.create.release-index/v2"}`)
+	indexSig := []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, indexData)))
+
+	res, failure := selfUpdateLauncher(context.Background(), launcherSelfUpdateOptions{
+		Executable: bin, CurrentVersion: "2.1.0",
+		Asset:          launcherAsset{Version: "2.2.0", URL: server.URL + "/bin", SHA256: sum},
+		IndexData:      indexData,
+		IndexSignature: indexSig,
+		Client:         server.Client(),
+		LockTimeout:    500 * time.Millisecond,
+	})
+	if failure != nil || !res.Updated {
+		t.Fatalf("stale lockfile blocked self-update: res=%#v err=%v", res, failure)
+	}
 }

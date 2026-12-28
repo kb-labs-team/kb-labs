@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -437,7 +438,7 @@ func findIntactRollbackRoot(layout versionroot.Layout, snapshot contracts.Snapsh
 		if clean == outgoingClean {
 			return "", false
 		}
-		if !candidateMatchesSnapshotAndArtifacts(clean, snapshot, targetReceipt) {
+		if !candidateMatchesSnapshotAndArtifacts(layout.InstallRoot(), clean, snapshot, targetReceipt) {
 			return "", false
 		}
 		return clean, true
@@ -476,14 +477,62 @@ func findIntactRollbackRoot(layout versionroot.Layout, snapshot contracts.Snapsh
 	return "", false
 }
 
-func candidateMatchesSnapshotAndArtifacts(dir string, snapshot contracts.Snapshot, targetReceipt contracts.InstallReceipt) bool {
-	contractPath := filepath.Join(dir, ".kb", "v2", "platform-layout.json")
-	info, err := os.Lstat(contractPath)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+func noSymlinkSegmentsWithin(baseDir, path string) bool {
+	baseClean := filepath.Clean(baseDir)
+	rel, err := filepath.Rel(baseClean, filepath.Clean(path))
+	if err != nil || rel == "." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
+		return false
+	}
+	cur := baseClean
+	for _, segment := range strings.Split(rel, string(filepath.Separator)) {
+		if segment == "" || segment == "." {
+			continue
+		}
+		cur = filepath.Join(cur, segment)
+		info, err := os.Lstat(cur)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func resolveContainedRegularFile(authorizedRoot, baseDir, path string, allowSymlinkParents, requireExec bool) (string, bool) {
+	if !allowSymlinkParents && !noSymlinkSegmentsWithin(baseDir, path) {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(authorizedRoot)
+	if err != nil {
+		return "", false
+	}
+	inside, err := contracts.PathWithin(resolvedRoot, resolved)
+	if err != nil || !inside {
+		return "", false
+	}
+	info, err := os.Lstat(resolved)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	if requireExec && info.Mode().Perm()&0o111 == 0 {
+		return "", false
+	}
+	return resolved, true
+}
+
+func candidateMatchesSnapshotAndArtifacts(installRoot, dir string, snapshot contracts.Snapshot, targetReceipt contracts.InstallReceipt) bool {
+	contractPath, ok := resolveContainedRegularFile(dir, dir, filepath.Join(dir, ".kb", "v2", "platform-layout.json"), false, false)
+	if !ok {
 		return false
 	}
 	contractData, err := os.ReadFile(contractPath)
 	if err != nil || !bytes.Equal(contractData, contracts.PlatformLayoutDocument()) {
+		return false
+	}
+	if _, ok := resolveContainedRegularFile(dir, dir, receipt.Path(dir), false, false); !ok {
 		return false
 	}
 	installed, err := receipt.Read(dir)
@@ -495,15 +544,15 @@ func candidateMatchesSnapshotAndArtifacts(dir string, snapshot contracts.Snapsho
 		installed.Plan.PlanHash != targetReceipt.Plan.PlanHash {
 		return false
 	}
-	// Every managed file captured in the snapshot must exist as a regular
-	// non-symlink file and match byte-for-byte before fast reuse is allowed.
+	// Every managed file captured in the snapshot must sit under non-symlink
+	// parent segments inside dir, resolve to a regular file, and match byte-for-byte.
 	for relative, want := range snapshot.Files {
 		path := filepath.Join(dir, filepath.FromSlash(relative))
-		fInfo, err := os.Lstat(path)
-		if err != nil || fInfo.Mode()&os.ModeSymlink != 0 || !fInfo.Mode().IsRegular() {
+		resolvedPath, ok := resolveContainedRegularFile(dir, dir, path, false, false)
+		if !ok {
 			return false
 		}
-		got, err := os.ReadFile(path)
+		got, err := os.ReadFile(resolvedPath)
 		if err != nil || !bytes.Equal(got, want) {
 			return false
 		}
@@ -515,25 +564,26 @@ func candidateMatchesSnapshotAndArtifacts(dir string, snapshot contracts.Snapsho
 	if targetReceipt.Verification.ConfigSHA256 != "" && check.ConfigSHA256 != targetReceipt.Verification.ConfigSHA256 {
 		return false
 	}
-	// Verify every declared installed artifact projection is present (O(N), no WalkDir).
+	// Verify every declared installed artifact projection stays strictly inside
+	// its authorized root (O(N), no WalkDir).
 	for _, artifact := range installed.Plan.Artifacts {
 		if artifact.IsBinary() {
 			binPath := filepath.Join(dir, ".kb", "v2", "bin", filepath.Base(artifact.Target))
-			if bInfo, err := os.Lstat(binPath); err != nil || bInfo.Mode()&os.ModeSymlink != 0 || !bInfo.Mode().IsRegular() {
+			if _, ok := resolveContainedRegularFile(dir, dir, binPath, false, true); !ok {
 				return false
 			}
 			continue
 		}
 		if artifact.Package != "" {
 			pkgJSON := filepath.Join(dir, "node_modules", filepath.FromSlash(artifact.Package), "package.json")
-			if _, err := os.Stat(pkgJSON); err != nil {
+			if _, ok := resolveContainedRegularFile(installRoot, dir, pkgJSON, true, false); !ok {
 				return false
 			}
 		}
 	}
 	if installed.Plan.Host != nil && installed.Plan.Host.Command != "" && !filepath.IsAbs(installed.Plan.Host.Command) {
 		hostCmd := filepath.Join(dir, filepath.FromSlash(installed.Plan.Host.Command))
-		if _, err := os.Stat(hostCmd); err != nil {
+		if _, ok := resolveContainedRegularFile(installRoot, dir, hostCmd, true, true); !ok {
 			return false
 		}
 	}

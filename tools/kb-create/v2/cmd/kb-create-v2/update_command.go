@@ -161,6 +161,11 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 					Reason:      "failed",
 					Error:       selfErr.Message,
 				}
+				if selfErr.Code == contracts.CodeRollbackFailed {
+					res.LauncherUpdate.Reason = "rollback-failed"
+					selfErr.Data = res
+					return res, selfErr
+				}
 			} else if updatedLauncher != nil {
 				res.LauncherUpdate = updatedLauncher
 			}
@@ -218,6 +223,11 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 				FromVersion: buildVersion,
 				Reason:      "failed",
 				Error:       selfErr.Message,
+			}
+			if selfErr.Code == contracts.CodeRollbackFailed {
+				result.LauncherUpdate.Reason = "rollback-failed"
+				selfErr.Data = result
+				return result, selfErr
 			}
 		} else if updatedLauncher != nil {
 			result.LauncherUpdate = updatedLauncher
