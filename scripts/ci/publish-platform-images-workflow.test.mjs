@@ -26,10 +26,10 @@ test('image matrix matches IMAGE_NAMES from generate-platform-image-manifest.mjs
   assert.deepEqual(matrixImages, [...IMAGE_NAMES]);
 });
 
-test('latest tag is only emitted on stable channel or published release', () => {
+test('latest tag is only emitted on stable channel when tag_latest is explicitly true', () => {
   const tagStep = workflow.jobs.images.steps.find((step) => step.id === 'tags');
   assert.ok(tagStep, 'expected Resolve image tags step');
-  assert.match(tagStep.run, /\[ "\$EVENT_NAME" = "release" \] \|\| \[ "\$IS_STABLE" = "true" \]/);
+  assert.match(tagStep.run, /\[ "\$IS_STABLE" = "true" \] && \[ "\$TAG_LATEST" = "true" \]/);
   assert.match(tagStep.run, /:latest/);
   const buildStep = workflow.jobs.images.steps.find((step) => step.id === 'build');
   assert.ok(buildStep, 'expected Build and push image step');
@@ -52,6 +52,7 @@ test('images record digest artifacts and manifest job emits, uploads, and attest
   assert.deepEqual(manifestJob.needs, ['prepare', 'images']);
   assert.deepEqual(manifestJob.permissions, {
     contents: 'write',
+    packages: 'read',
     'id-token': 'write',
     attestations: 'write',
   });
