@@ -1,6 +1,6 @@
 {
   "name": "@kb-labs/core-retry",
-  "version": "2.123.0",
+  "version": "2.124.0",
   "description": "Canonical failure classification and retry policy primitives",
   "type": "module",
   "main": "dist/index.js",

@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/workflow-studio",
   "description": "Domain-owned federated Visual Workflow Studio UI plugin for KB Labs Studio (ADR-0072).",
-  "version": "2.123.0",
+  "version": "2.124.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
