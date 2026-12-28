@@ -25,21 +25,19 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => {
   };
 });
 
-vi.mock('../../../src/core/reliability-sync.js', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    hasGitHubAuth: vi.fn(async () => true),
-  };
-});
-
 import settingsGetHandler from '../../../src/rest/handlers/settings-get-handler.js';
 
 const tempDirs: string[] = [];
+const originalGitHubToken = process.env.GITHUB_TOKEN;
 
 afterEach(() => {
   activeDb = undefined;
   activeConfig = undefined;
+  if (originalGitHubToken === undefined) {
+    delete process.env.GITHUB_TOKEN;
+  } else {
+    process.env.GITHUB_TOKEN = originalGitHubToken;
+  }
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true });
   }
@@ -57,6 +55,7 @@ describe('GET /settings handler (S-466.1)', () => {
   // case: S-466.1
   it('returns merged settings, readiness booleans, and read-only checks/flows summaries', async () => {
     const root = makeRoot();
+    process.env.GITHUB_TOKEN = 'test-token';
     activeDb = createInMemoryReleaseDb();
     activeConfig = {
       repository: 'acme/app',

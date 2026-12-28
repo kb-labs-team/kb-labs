@@ -284,7 +284,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
                       className={styles.suggestedAlert}
                       message={
                         <UISpace wrap>
-                          <UITypographyText type="secondary" style={{ fontSize: 12 }}>
+                          <UITypographyText type="secondary" className={styles.hintText}>
                             {t(
                               'plan.suggestedFromGit',
                               undefined,

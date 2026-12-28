@@ -7,7 +7,7 @@ import { createMockContext } from '@kb-labs/sdk/testing';
 
 let activeRepoRoot = '';
 let activeConfig: Record<string, unknown> | undefined;
-const discoverSpy = vi.fn();
+const originalGitHubToken = process.env.GITHUB_TOKEN;
 
 vi.mock('../../../src/shared/utils.js', () => ({
   findRepoRoot: vi.fn(async () => activeRepoRoot),
@@ -22,21 +22,18 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => {
   };
 });
 
-vi.mock('../../../src/core/reliability-sync.js', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    discoverGitHubWorkflows: (...args: unknown[]) => discoverSpy(...args),
-  };
-});
-
 import settingsDiscoverWorkflowsHandler from '../../../src/rest/handlers/settings-discover-workflows-handler.js';
 
 const tempDirs: string[] = [];
 
 afterEach(() => {
   activeConfig = undefined;
-  discoverSpy.mockReset();
+  vi.restoreAllMocks();
+  if (originalGitHubToken === undefined) {
+    delete process.env.GITHUB_TOKEN;
+  } else {
+    process.env.GITHUB_TOKEN = originalGitHubToken;
+  }
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true });
   }
@@ -54,21 +51,24 @@ describe('POST /settings/discover-workflows handler (S-466.1)', () => {
   // case: S-466.1
   it('discovers workflows for explicit or configured repository with suggestions', async () => {
     const root = makeRoot();
+    process.env.GITHUB_TOKEN = 'test-token';
     activeConfig = { repository: 'acme/from-config' };
-    discoverSpy.mockResolvedValue({
-      repo: 'acme/explicit',
-      workflows: [
-        {
-          id: 10,
-          name: 'Release Publish',
-          path: '.github/workflows/release-publish.yml',
-          state: 'active',
-          suggestedOperation: 'publish',
-          suggestedTrack: 'npm',
-          suggestedChannel: 'stable',
-        },
-      ],
-    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          total_count: 1,
+          workflows: [
+            {
+              id: 10,
+              name: 'Release Publish',
+              path: '.github/workflows/release-publish.yml',
+              state: 'active',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
 
     const ctx = createMockContext({ cwd: root });
     const res = await settingsDiscoverWorkflowsHandler.execute(
@@ -76,7 +76,8 @@ describe('POST /settings/discover-workflows handler (S-466.1)', () => {
       { body: { repo: 'acme/explicit' } } as never,
     );
 
-    expect(discoverSpy).toHaveBeenCalledWith({ repo: 'acme/explicit' });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/repos/acme/explicit/actions/workflows');
     expect(res.repo).toBe('acme/explicit');
     expect(res.workflows).toHaveLength(1);
     expect(res.workflows[0]?.suggestedOperation).toBe('publish');

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   UIButton,
   UIIcon,
@@ -18,6 +18,7 @@ import {
   resolveReliabilityHealthTone,
   type ReliabilityStatusDotTone,
 } from './components/reliability-logic';
+import './pages/ReleasePage.css';
 
 const PRIMARY_NAV_IDS = new Set([
   'release.overview',
@@ -31,34 +32,16 @@ const DESTINATION_ICONS: Record<string, string> = {
   'release.settings': 'SettingOutlined',
 };
 
-function toneColor(tone: ReliabilityStatusDotTone): string {
-  switch (tone) {
-    case 'success':
-      return 'var(--success)';
-    case 'warning':
-      return 'var(--warning)';
-    case 'error':
-      return 'var(--error)';
-    default:
-      return 'var(--text-tertiary)';
-  }
-}
-
 function HealthDot({ tone, label }: { tone: ReliabilityStatusDotTone; label: string }) {
-  return (
-    <span
-      role="img"
-      aria-label={label}
-      style={{
-        display: 'inline-block',
-        width: 7,
-        height: 7,
-        borderRadius: '50%',
-        background: toneColor(tone),
-        flexShrink: 0,
-      }}
-    />
-  );
+  const toneClass =
+    tone === 'success'
+      ? ' kb-rel-nav-dot--success'
+      : tone === 'warning'
+        ? ' kb-rel-nav-dot--warning'
+        : tone === 'error'
+          ? ' kb-rel-nav-dot--error'
+          : '';
+  return <span role="img" aria-label={label} className={`kb-rel-nav-dot${toneClass}`} />;
 }
 
 export default function NavigationPanel({ pathname, destinations, navigate }: StudioPanelProps) {
@@ -78,7 +61,6 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
     '/v1/plugins/release/versions/sync',
     'POST',
   );
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const visibleDestinations = React.useMemo(
     () => destinations.filter((dest) => PRIMARY_NAV_IDS.has(dest.id)),
@@ -136,39 +118,18 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
     if (!data || destId !== 'release.reliability' || !data.metrics || firstPassPct === '—') {
       return null;
     }
-    return (
-      <span
-        style={{
-          fontSize: 11,
-          fontVariantNumeric: 'tabular-nums',
-          color:
-            tone === 'error'
-              ? 'var(--error)'
-              : tone === 'warning'
-                ? 'var(--warning)'
-                : 'var(--text-tertiary)',
-          flexShrink: 0,
-        }}
-      >
-        {firstPassPct}
-      </span>
-    );
+    const metaToneClass =
+      tone === 'error'
+        ? ' kb-rel-nav-meta--error'
+        : tone === 'warning'
+          ? ' kb-rel-nav-meta--warning'
+          : '';
+    return <span className={`kb-rel-nav-meta${metaToneClass}`}>{firstPassPct}</span>;
   };
 
   return (
-    <nav
-      aria-label={t('nav.ariaLabel', undefined, 'Release navigation')}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        width: '100%',
-        height: '100%',
-        minHeight: 0,
-        boxSizing: 'border-box',
-        paddingTop: 2,
-      }}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 1, flex: 1 }}>
+    <nav aria-label={t('nav.ariaLabel', undefined, 'Release navigation')} className="kb-rel-nav">
+      <div className="kb-rel-nav-list">
         {visibleDestinations.map((dest) => {
           const isActive =
             pathname === dest.path ||
@@ -177,7 +138,6 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
                 pathname === '/p/release/' ||
                 pathname === '/p/release/versions' ||
                 pathname === '/p/release/prepare'));
-          const isHovered = hoveredId === dest.id;
           const iconName = DESTINATION_ICONS[dest.id] ?? 'RocketOutlined';
 
           return (
@@ -186,78 +146,20 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
               type="button"
               aria-current={isActive ? 'page' : undefined}
               onClick={() => navigate(dest.id)}
-              onMouseEnter={() => setHoveredId(dest.id)}
-              onMouseLeave={() => setHoveredId(null)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                width: '100%',
-                height: 32,
-                padding: '0 10px',
-                border: 0,
-                borderRadius: 6,
-                background: isActive ? 'var(--bg-tertiary)' : isHovered ? 'var(--bg-hover)' : 'transparent',
-                color: isActive || isHovered ? 'var(--text-primary)' : 'var(--text-secondary)',
-                fontSize: 13,
-                lineHeight: '20px',
-                fontWeight: isActive ? 500 : 400,
-                textAlign: 'left',
-                cursor: 'pointer',
-                transition: 'background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)',
-              }}
+              className={`kb-rel-nav-item${isActive ? ' kb-rel-nav-item--active' : ''}`}
             >
-              <UIIcon
-                name={iconName}
-                style={{
-                  fontSize: 15,
-                  width: 16,
-                  flexShrink: 0,
-                  color: isActive ? 'var(--text-primary)' : 'var(--text-tertiary)',
-                }}
-              />
-              <span
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {dest.label}
-              </span>
+              <UIIcon name={iconName} className="kb-rel-nav-icon" />
+              <span className="kb-rel-nav-label">{dest.label}</span>
               {renderMeta(dest.id)}
             </button>
           );
         })}
       </div>
 
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          borderTop: '1px solid var(--border-primary)',
-          padding: '8px 6px 2px',
-          marginTop: 8,
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            minWidth: 0,
-            fontSize: 12,
-            color: 'var(--text-secondary)',
-          }}
-        >
+      <div className="kb-rel-nav-footer">
+        <div className="kb-rel-nav-status">
           <HealthDot tone={tone} label={statusLabel} />
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {statusLabel}
-          </span>
+          <span className="kb-rel-nav-status-label">{statusLabel}</span>
         </div>
         <UIButton
           variant="text"
@@ -265,9 +167,9 @@ export default function NavigationPanel({ pathname, destinations, navigate }: St
           aria-label={t('nav.syncAria', undefined, 'Sync releases and reliability')}
           title={t('releases.sync', undefined, 'Sync')}
           disabled={syncAction.isPending}
-          icon={<UIIcon name="SyncOutlined" spin={syncAction.isPending} style={{ fontSize: 13 }} />}
+          icon={<UIIcon name="SyncOutlined" spin={syncAction.isPending} className="kb-rel-nav-sync-icon" />}
           onClick={() => void syncAction.run()}
-          style={{ width: 26, height: 26, padding: 0, flexShrink: 0, color: 'var(--text-tertiary)' }}
+          className="kb-rel-nav-sync-btn"
         />
       </div>
     </nav>

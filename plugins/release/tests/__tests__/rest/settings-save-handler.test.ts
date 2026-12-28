@@ -24,14 +24,6 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => {
   };
 });
 
-vi.mock('../../../src/core/reliability-sync.js', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    hasGitHubAuth: vi.fn(async () => false),
-  };
-});
-
 import settingsSaveHandler from '../../../src/rest/handlers/settings-save-handler.js';
 
 const tempDirs: string[] = [];

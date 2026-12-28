@@ -559,13 +559,13 @@ export function ReliabilityTab() {
               <div key={idx} className="kb-rel-taxonomy-row">
                 <div className="kb-rel-taxonomy-head">
                   <div className="kb-rel-skel-group" style={{ gap: 8 }}>
-                    <span className="kb-rel-skel" style={{ width: 8, height: 8, borderRadius: 2 }} />
+                    <span className="kb-rel-skel kb-rel-skel--square" style={{ width: 8, height: 8 }} />
                     <span className="kb-rel-skel" style={{ width: 124 - idx * 14, height: 13 }} />
                   </div>
                   <span className="kb-rel-skel" style={{ width: 48, height: 13 }} />
                 </div>
                 <div className="kb-rel-taxonomy-track">
-                  <span className="kb-rel-skel" style={{ width: barWidth, height: 6, borderRadius: 3 }} />
+                  <span className="kb-rel-skel kb-rel-skel--bar" style={{ width: barWidth, height: 6 }} />
                 </div>
               </div>
             ))}

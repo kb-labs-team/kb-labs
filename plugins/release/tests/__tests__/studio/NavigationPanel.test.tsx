@@ -82,7 +82,8 @@ describe('NavigationPanel (S-466.4)', () => {
     expect(html).toContain('aria-current="page"');
     expect(html).toContain('27%');
     expect(html).toContain('Degraded · 27%');
-    expect(html).toContain('var(--error)');
+    expect(html).toContain('kb-rel-nav-dot--error');
+    expect(html).toContain('kb-rel-nav-meta--error');
     expect(html).not.toContain('Healthy · 27%');
   });
 });

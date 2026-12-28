@@ -537,8 +537,8 @@ export function OverviewTab({
                   <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 52, height: 14 }} />
                 </div>
               </div>
-              <span className="kb-rel-skel" style={{ width: i === 1 ? '62%' : '46%', height: 24, marginTop: 2 }} />
-              <span className="kb-rel-skel" style={{ width: i === 2 ? '58%' : '50%', height: 12, marginTop: 2 }} />
+              <span className="kb-rel-skel kb-rel-skel--mt" style={{ width: i === 1 ? '62%' : '46%', height: 24 }} />
+              <span className="kb-rel-skel kb-rel-skel--mt" style={{ width: i === 2 ? '58%' : '50%', height: 12 }} />
             </div>
           ))}
         </section>
