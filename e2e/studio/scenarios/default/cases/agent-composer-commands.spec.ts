@@ -40,7 +40,11 @@ test('composer discovers commands without sending @S-364.35 @S-364.37', async ({
 test('narrow composer controls remain visible and do not overlap @S-364.37', async ({ page }) => {
   await page.setViewportSize({ width: 500, height: 740 });
   await openInstalledStudio(page, '/p/agent');
+  const navTrigger = page.getByTestId('studio-context-trigger');
+  await expect(navTrigger).toBeVisible();
+  await navTrigger.click();
   await page.getByRole('button', { name: 'New chat', exact: true }).click();
+  await expect(page.getByTestId('studio-context-drawer-body')).toBeHidden();
   const access = page.getByRole('button', { name: 'Tool access' });
   const model = page.getByRole('button', { name: 'Model settings' });
   const context = page.getByRole('button', { name: 'Workspace settings' });
