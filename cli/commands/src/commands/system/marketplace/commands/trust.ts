@@ -77,6 +77,11 @@ async function resolvePluginManifestPermissions(
   return undefined;
 }
 
+function createCliProjectRegistry() {
+  const kbHome = useEnv('KB_HOME');
+  return createProjectRegistry(kbHome ? { env: { ...process.env, KB_HOME: kbHome } } : undefined);
+}
+
 interface TrustFlags {
   json?: boolean;
   scope?: string;
@@ -146,7 +151,7 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
 
       if (scopeCtx.scope === 'project') {
         try {
-          const registry = createProjectRegistry();
+          const registry = createCliProjectRegistry();
           if (effectiveProjectId) {
             const projectContext = await resolveProjectExecutionContext(registry, effectiveProjectId);
             effectiveProjectRoot = projectContext.projectRoot;
@@ -243,11 +248,32 @@ export const trustRevoke = defineCommand<unknown, TrustInput, { revoked: boolean
         return validationError('Specify a package ID to revoke trust from', 'Usage: kb marketplace trust revoke <package-id>');
       }
       try {
+        let effectiveProjectId = flags['project-id'];
+        if (flags.scope === 'project') {
+          effectiveProjectId = flags['project-id'] ?? useEnv('KB_PROJECT_ID');
+          if (!effectiveProjectId) {
+            try {
+              const scopeCtx = await resolveCliScope(ctx.cwd, 'project');
+              if (scopeCtx.projectRoot) {
+                const matched = await findProjectContainingPath(createCliProjectRegistry(), scopeCtx.projectRoot);
+                effectiveProjectId = matched?.project.id;
+              }
+            } catch {
+              // Handled cleanly by the validationError below.
+            }
+          }
+          if (!effectiveProjectId) {
+            return validationError(
+              'Could not resolve a registered project ID for --scope project.',
+              'Run inside a registered project or pass --project-id <id>.',
+            );
+          }
+        }
         const res = await post<{ data?: { revoked?: boolean }; revoked?: boolean }>('/trust/revoke', {
           id: packageId,
           ...(flags.kind ? { kind: flags.kind } : {}),
           ...(flags.scope ? { scope: flags.scope } : {}),
-          ...(flags['project-id'] ? { projectId: flags['project-id'] } : {}),
+          ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
         });
         const revoked = Boolean(res.data?.revoked ?? res.revoked);
         if (!flags.json) {

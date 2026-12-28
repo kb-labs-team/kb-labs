@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createErrorEnvelope, resolveCliGatewayTarget } from '@kb-labs/core-platform';
@@ -484,5 +486,143 @@ describe('secured CLI auth ordering', () => {
       data: { project: expect.objectContaining({ path: expect.stringContaining('/registered-project') }) },
     });
     expect(mocks.hasUsablePlatformAuth).not.toHaveBeenCalled();
+  });
+
+  // case: S-433.4
+  it('dispatches marketplace trust grant --scope project from / using explicit --project-id and KB_PROJECT_ID', async () => {
+    isolatedHome = await mkdtemp(path.join(os.tmpdir(), 'kb-cli-explicit-project-grant-'));
+    const previousProjectId = process.env.KB_PROJECT_ID;
+    process.env.HOME = isolatedHome;
+    process.env.KB_HOME = path.join(isolatedHome, '.kb');
+    process.env.KB_PLATFORM_ROOT = isolatedHome;
+    delete process.env.KB_NET_OFFSET;
+    delete process.env.GATEWAY_PORT;
+    delete process.env.GATEWAY_HOST;
+    delete process.env.KB_PROJECT_ID;
+    await mkdir(process.env.KB_HOME, { recursive: true });
+
+    const targetProject = path.join(isolatedHome, 'remote-project');
+    await mkdir(targetProject, { recursive: true });
+    const projectRegistry = createProjectRegistry({ root: process.env.KB_HOME });
+    const registered = await projectRegistry.add(targetProject);
+
+    const seenRequests: string[] = [];
+    const seenPackagesQueries: string[] = [];
+    const seenGrantBodies: Array<Record<string, unknown>> = [];
+    const server = createServer((req, res) => {
+      seenRequests.push(`${req.method} ${req.url}`);
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      if (req.method === 'GET' && url.pathname === '/api/v1/marketplace/packages') {
+        seenPackagesQueries.push(url.search);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          entries: [{
+            id: '@kb-labs/commit',
+            version: '2.121.0',
+            primaryKind: 'plugin',
+            source: 'marketplace',
+            artifactSha256: 'd'.repeat(64),
+            resolvedPath: '.kb/marketplace/plugins/commit',
+          }],
+        }));
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === `/api/v1/projects/${registered.project.id}/rest/plugins/registry`) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          data: {
+            manifests: [{
+              pluginId: '@kb-labs/commit',
+              manifest: { permissions: { platform: { llm: true } } },
+            }],
+          },
+        }));
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/v1/marketplace/trust/grant') {
+        let raw = '';
+        req.on('data', (chunk) => { raw += String(chunk); });
+        req.on('end', () => {
+          seenGrantBodies.push(JSON.parse(raw) as Record<string, unknown>);
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, data: { grant: { id: '@kb-labs/commit', mode: 'pinned' } } }));
+        });
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: { code: 'KB_NOT_FOUND', message: 'Not found' } }));
+    });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+
+    try {
+      const address = server.address() as AddressInfo;
+      const gatewayUrl = `http://127.0.0.1:${address.port}`;
+      process.env.GATEWAY_HOST = '127.0.0.1';
+      process.env.GATEWAY_PORT = String(address.port);
+      process.env.KB_GATEWAY_URL = gatewayUrl;
+      const rawConfig = { gateway: { access: { mode: 'local' } } };
+      const loaded = await configFixture(isolatedHome, rawConfig, 'platform');
+      mocks.loadPlatformConfiguration.mockResolvedValue({ ...loaded, rawConfig, effectiveConfig: rawConfig });
+      mocks.resolveProjectConfig.mockResolvedValue({
+        ...loaded,
+        projectScope: 'required',
+        projectRoot: registered.project.path,
+        rawConfig,
+        effectiveConfig: rawConfig,
+      });
+      mocks.initializePlatform.mockResolvedValue({
+        platform: { logger: mocks.logger, getAdapter: () => undefined },
+        platformConfig: {},
+        rawConfig,
+        effectiveConfig: rawConfig,
+        platformRoot: isolatedHome,
+        projectRoot: registered.project.path,
+      });
+
+      const records: string[] = [];
+      const resultWriter = (value: unknown) => { records.push(typeof value === 'string' ? value : JSON.stringify(value)); };
+
+      const flagExitCode = await executeCli(
+        ['marketplace', 'trust', 'grant', '@kb-labs/commit', '--scope', 'project', '--project-id', registered.project.id, '--gateway-url', gatewayUrl, '--json'],
+        { cwd: '/', env: { ...process.env }, resultWriter },
+      );
+      expect(flagExitCode, JSON.stringify({ seenRequests, seenPackagesQueries, seenGrantBodies, records })).toBe(0);
+      expect(JSON.parse(records.at(-1)!)).toMatchObject({ ok: true, data: { grant: { id: '@kb-labs/commit', mode: 'pinned' } } });
+
+      const envExitCode = await executeCli(
+        ['marketplace', 'trust', 'grant', '@kb-labs/commit', '--scope', 'project', '--gateway-url', gatewayUrl, '--json'],
+        { cwd: '/', env: { ...process.env, KB_PROJECT_ID: registered.project.id }, resultWriter },
+      );
+      expect(envExitCode).toBe(0);
+      expect(JSON.parse(records.at(-1)!)).toMatchObject({ ok: true, data: { grant: { id: '@kb-labs/commit', mode: 'pinned' } } });
+
+      expect(mocks.resolveProjectConfig).toHaveBeenCalledTimes(2);
+      for (const call of mocks.resolveProjectConfig.mock.calls) {
+        expect(call[0]).toBe(registered.project.path);
+        expect(call[2]).toMatchObject({ projectId: registered.project.id });
+      }
+      expect(seenPackagesQueries).toHaveLength(2);
+      for (const query of seenPackagesQueries) {
+        const params = new URLSearchParams(query);
+        expect(params.get('scope')).toBe('project');
+        expect(params.get('projectRoot')).toBe(registered.project.path);
+      }
+      expect(seenGrantBodies).toHaveLength(2);
+      for (const body of seenGrantBodies) {
+        expect(body).toMatchObject({
+          id: '@kb-labs/commit',
+          scope: 'project',
+          projectId: registered.project.id,
+          projectRoot: registered.project.path,
+        });
+      }
+    } finally {
+      if (previousProjectId === undefined) { delete process.env.KB_PROJECT_ID; }
+      else { process.env.KB_PROJECT_ID = previousProjectId; }
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => { if (err) { reject(err); } else { resolve(); } });
+      });
+    }
   });
 });

@@ -23,7 +23,7 @@ vi.mock('@kb-labs/core-project-registry', () => ({
 
 import type { PluginCommandContextV3 } from '@kb-labs/sdk';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
-import { trustGrant } from '../commands/trust.js';
+import { trustGrant, trustRevoke } from '../commands/trust.js';
 
 function makeContext(): PluginCommandContextV3 {
   return {
@@ -208,5 +208,36 @@ describe('kb marketplace trust grant', () => {
       projectRoot: '/projects/remote',
       permissions: manifestPermissions,
     });
+  });
+
+  // case: S-433.4
+  it('resolves projectId symmetrically for trust revoke --scope project and fails closed without one', async () => {
+    gatewayApiFetch.mockResolvedValueOnce(new Response(JSON.stringify({
+      ok: true,
+      data: { revoked: true },
+    }), { status: 200 }));
+
+    const result = await trustRevoke.execute(
+      { ...makeContext(), cwd: '/' } as unknown as PluginCommandContextV3,
+      { argv: ['@kb-labs/commit'], flags: { scope: 'project', 'project-id': 'prj_remote', json: true } },
+    );
+
+    expect(result).toEqual({ revoked: true });
+    expect(JSON.parse(String(gatewayApiFetch.mock.calls[0]?.[1]?.body))).toMatchObject({
+      id: '@kb-labs/commit',
+      scope: 'project',
+      projectId: 'prj_remote',
+    });
+
+    const missing = await trustRevoke.execute(
+      { ...makeContext(), cwd: '/' } as unknown as PluginCommandContextV3,
+      { argv: ['@kb-labs/commit'], flags: { scope: 'project', json: true } },
+    );
+
+    expect(missing).toMatchObject({
+      ok: false,
+      error: { code: 'KB_RUNTIME_INPUT_INVALID' },
+    });
+    expect(gatewayApiFetch).toHaveBeenCalledTimes(1);
   });
 });

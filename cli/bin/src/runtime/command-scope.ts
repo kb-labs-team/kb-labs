@@ -32,14 +32,52 @@ export function resolveProjectScope(
   return 'required';
 }
 
+export function resolveExplicitProjectId(
+  route: RouteResult,
+  flags: Record<string, unknown> = {},
+  env: NodeJS.ProcessEnv = {},
+): string | undefined {
+  if (route.type !== 'system-cmd') {
+    return undefined;
+  }
+  const flagDefs = route.cmd.flags;
+  if (!findFlagDefinition(flagDefs, 'project-id')) {
+    return undefined;
+  }
+  const rawFlag = flags['project-id'];
+  if (typeof rawFlag === 'string' && rawFlag.trim().length > 0) {
+    return rawFlag.trim();
+  }
+  if (hasPlatformProjectScopeFlag(flagDefs) && flags.scope === 'project') {
+    const envProjectId = env.KB_PROJECT_ID?.trim();
+    if (envProjectId) {
+      return envProjectId;
+    }
+  }
+  return undefined;
+}
+
+function findFlagDefinition(
+  definitions: FlagDefinitionCollection | undefined,
+  name: string,
+): { name?: string; choices?: readonly string[] } | undefined {
+  return isFlagDefinitionArray(definitions)
+    ? definitions.find((flag) => flag.name === name)
+    : definitions?.[name];
+}
+
+function hasPlatformProjectScopeFlag(
+  definitions: FlagDefinitionCollection | undefined,
+): boolean {
+  const definition = findFlagDefinition(definitions, 'scope');
+  return Boolean(definition?.choices?.includes('platform') && definition?.choices?.includes('project'));
+}
+
 function declaredScope(
   definitions: FlagDefinitionCollection | undefined,
   flags: Record<string, unknown>,
 ): 'platform' | 'project' | undefined {
-  const definition = isFlagDefinitionArray(definitions)
-    ? definitions.find((flag) => flag.name === 'scope')
-    : definitions?.scope;
-  if (!definition?.choices?.includes('platform') || !definition.choices.includes('project')) {return undefined;}
+  if (!hasPlatformProjectScopeFlag(definitions)) {return undefined;}
   return flags.scope === 'platform' || flags.scope === 'project' ? flags.scope : undefined;
 }
 
