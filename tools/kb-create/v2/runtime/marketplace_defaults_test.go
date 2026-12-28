@@ -832,3 +832,141 @@ func TestRollbackBootstrapsMarketplaceAgainstStagedVersionRoot(t *testing.T) {
 		t.Fatalf("restored receipt Request.PlatformRoot = %q, want preserved installRoot %q", restored.Plan.Request.PlatformRoot, installRoot)
 	}
 }
+
+// case: S-343.3
+func TestUpdateDropsMissingLocalLinkWithAndWithoutBootstrapCandidates(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		withBootstrap bool
+	}{
+		{name: "with bootstrap candidate", withBootstrap: true},
+		{name: "without bootstrap candidate", withBootstrap: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			container := t.TempDir()
+			activeRoot := filepath.Join(container, "active")
+			stageRoot := filepath.Join(container, "stage")
+			liveLocal := filepath.Join(container, "live-local")
+			if err := os.MkdirAll(filepath.Join(activeRoot, ".kb"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(stageRoot, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(liveLocal, 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			pin := contracts.MarketplacePackagePin{
+				ID: "fs", Package: "@kb-labs/adapters-fs", Version: "2.0.0",
+				SHA256: strings.Repeat("a", 64), Integrity: "sha512-old",
+				Source: contracts.MarketplaceSourcePin{Kind: "npm", URL: "https://registry.npmjs.org"},
+			}
+			initialPlan := planIn(activeRoot, "initial")
+			initialPlan.Artifacts = []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: "2.0.0"}}
+			if _, err := Apply(context.Background(), initialPlan, Dependencies{Artifacts: &fakeInstaller{}, Clock: fixedClock{Time: time.Unix(1, 0)}}); err != nil {
+				t.Fatalf("seed active install: %v", err)
+			}
+			activeLock := marketplace.Lock{
+				Schema: marketplace.Schema,
+				Plugins: map[string]marketplace.Item{
+					"present": {Source: "local", Link: liveLocal, Enabled: true},
+					"missing": {Source: "local", Link: filepath.Join(container, "deleted-local"), Enabled: true},
+				},
+			}
+			data, err := json.Marshal(activeLock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(activeRoot, ".kb", "marketplace.lock"), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			preserved, err := marketplace.SnapshotPreservedEntries(activeRoot)
+			if err != nil {
+				t.Fatalf("SnapshotPreservedEntries: %v", err)
+			}
+			if len(preserved) != 1 || preserved[0].ID != "present" {
+				t.Fatalf("preserved = %#v, want only present", preserved)
+			}
+
+			nextPlan := planIn(stageRoot, "next")
+			nextPlan.Artifacts = []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb/platform", Version: "2.1.0"}}
+			deps := Dependencies{
+				Artifacts:                   &fakeInstaller{},
+				SnapshotSourceRoot:          activeRoot,
+				MarketplaceLockSourceRoot:   activeRoot,
+				MarketplacePreservedEntries: preserved,
+				Clock:                       fixedClock{Time: time.Unix(2, 0)},
+			}
+			if tc.withBootstrap {
+				nextPlan.MarketplaceDefaults = []contracts.MarketplacePackagePin{pin}
+				deps.MarketplaceBootstrap = marketplaceBootstrapFunc(func(_ context.Context, targetRoot string, pins []contracts.MarketplacePackagePin, gotPreserved []marketplace.PreservedEntry, _ []contracts.Artifact, _ []contracts.Artifact) ([]contracts.MarketplaceInstallRecord, error) {
+					lockBytes, readErr := os.ReadFile(filepath.Join(targetRoot, ".kb", "marketplace.lock"))
+					if readErr != nil {
+						return nil, readErr
+					}
+					var staged marketplace.Lock
+					if err := json.Unmarshal(lockBytes, &staged); err != nil {
+						return nil, err
+					}
+					if _, leaked := staged.Plugins["missing"]; leaked {
+						return nil, fmt.Errorf("missing local link leaked into staged lock before bootstrap: %#v", staged.Plugins)
+					}
+					if len(gotPreserved) != 1 || gotPreserved[0].ID != "present" {
+						return nil, fmt.Errorf("unexpected preserved entries: %#v", gotPreserved)
+					}
+					staged.Adapters = map[string]marketplace.Item{
+						pin.ID: {
+							Version: pin.Version, Package: pin.Package, Integrity: pin.Integrity,
+							ResolvedPath: "node_modules/" + pin.Package, Source: "marketplace",
+							MarketplaceSource: pin.Source.Kind, MarketplaceSourceURL: pin.Source.URL,
+							SignatureStatus: "unsigned", ArtifactSHA256: pin.SHA256,
+							ManagedBy: "release-default", Enabled: true,
+						},
+					}
+					pkgJSON := filepath.Join(targetRoot, "node_modules", filepath.FromSlash(pin.Package), "package.json")
+					if err := os.MkdirAll(filepath.Dir(pkgJSON), 0o700); err != nil {
+						return nil, err
+					}
+					if err := os.WriteFile(pkgJSON, []byte(fmt.Sprintf(`{"name":%q,"version":%q}`, pin.Package, pin.Version)), 0o600); err != nil {
+						return nil, err
+					}
+					out, err := json.Marshal(staged)
+					if err != nil {
+						return nil, err
+					}
+					if err := os.WriteFile(filepath.Join(targetRoot, ".kb", "marketplace.lock"), out, 0o600); err != nil {
+						return nil, err
+					}
+					return []contracts.MarketplaceInstallRecord{{
+						ID: pin.ID, Package: pin.Package, Spec: pin.Package + "@" + pin.Version,
+						Version: pin.Version, SHA256: pin.SHA256, Integrity: pin.Integrity,
+						PrimaryKind: "adapter", Source: pin.Source.Kind, SourceURL: pin.Source.URL,
+						SignatureStatus: "unsigned",
+					}}, nil
+				})
+			} else {
+				deps.MarketplacePreservedEntries = nil
+			}
+
+			if _, _, err := Update(context.Background(), nextPlan, deps); err != nil {
+				t.Fatalf("update failed: %v", err)
+			}
+			resultBytes, err := os.ReadFile(filepath.Join(stageRoot, ".kb", "marketplace.lock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result marketplace.Lock
+			if err := json.Unmarshal(resultBytes, &result); err != nil {
+				t.Fatal(err)
+			}
+			if _, stillThere := result.Plugins["missing"]; stillThere {
+				t.Fatalf("missing local link survived in resulting lock: %#v", result.Plugins)
+			}
+			if _, ok := result.Plugins["present"]; !ok {
+				t.Fatalf("live local link was dropped from resulting lock: %#v", result.Plugins)
+			}
+		})
+	}
+}

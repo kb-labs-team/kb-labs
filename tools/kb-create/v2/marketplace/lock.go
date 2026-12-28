@@ -147,6 +147,38 @@ func EnsureMarketplaceLock(platformRoot string) error {
 	return versionroot.AtomicWriteFile(filepath.Join(kbDir, "marketplace.lock"), append(data, '\n'), 0o600)
 }
 
+func localLinkExists(root, kind, id string, item Item, warn bool) bool {
+	localPath := item.Link
+	if localPath == "" {
+		localPath = item.ResolvedPath
+	}
+	if localPath == "" {
+		return true
+	}
+	candidate := localPath
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(root, filepath.FromSlash(localPath))
+	}
+	if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+		return true
+	}
+	// When root is a staged version directory inside <installRoot>/versions/<name>,
+	// check the active root targeted by <installRoot>/current as well.
+	if !filepath.IsAbs(localPath) && filepath.Base(filepath.Dir(root)) == "versions" {
+		installRoot := filepath.Dir(filepath.Dir(root))
+		if activeRoot, err := filepath.EvalSymlinks(filepath.Join(installRoot, "current")); err == nil {
+			activeCandidate := filepath.Join(activeRoot, filepath.FromSlash(localPath))
+			if info, statErr := os.Stat(activeCandidate); statErr == nil && info.IsDir() {
+				return true
+			}
+		}
+	}
+	if warn {
+		fmt.Fprintf(os.Stderr, "warning: skipping preserved local Marketplace %s %q because linked directory %q is missing or inaccessible\n", kind, id, candidate)
+	}
+	return false
+}
+
 func snapshotPreservedEntries(platformRoot string, requireInstalled bool) ([]PreservedEntry, error) {
 	lock, err := readLock(platformRoot)
 	if os.IsNotExist(err) {
@@ -167,20 +199,8 @@ func snapshotPreservedEntries(platformRoot string, requireInstalled bool) ([]Pre
 		if item.Source == "platform" {
 			return nil
 		}
-		if item.Source == "local" && requireInstalled {
-			localPath := item.Link
-			if localPath == "" {
-				localPath = item.ResolvedPath
-			}
-			if localPath != "" && !filepath.IsAbs(localPath) {
-				localPath = filepath.Join(platformRoot, filepath.FromSlash(localPath))
-			}
-			if localPath != "" {
-				if info, statErr := os.Stat(localPath); statErr != nil || !info.IsDir() {
-					fmt.Fprintf(os.Stderr, "warning: skipping preserved local Marketplace %s %q because linked directory %q is missing or inaccessible\n", kind, id, localPath)
-					return nil
-				}
-			}
+		if item.Source == "local" && requireInstalled && !localLinkExists(platformRoot, kind, id, item, true) {
+			return nil
 		}
 		if item.ManagedBy != "" && item.ManagedBy != "release-default" {
 			return fmt.Errorf("active Marketplace %s %q has an unsupported ownership marker", kind, id)
@@ -344,11 +364,17 @@ func WriteLock(platformRoot, existingRoot string, artifacts []contracts.Artifact
 	lock := Lock{Schema: Schema, Plugins: make(map[string]Item), Adapters: make(map[string]Item)}
 	if existing != nil {
 		for id, item := range existing.Plugins {
+			if item.Source == "local" && !stagedLockAvailable && !localLinkExists(existingRoot, "plugin", id, item, false) {
+				continue
+			}
 			if item.Source != "platform" && (stagedLockAvailable || item.ManagedBy != "release-default") {
 				lock.Plugins[id] = item
 			}
 		}
 		for id, item := range existing.Adapters {
+			if item.Source == "local" && !stagedLockAvailable && !localLinkExists(existingRoot, "adapter", id, item, false) {
+				continue
+			}
 			if item.Source != "platform" && (stagedLockAvailable || item.ManagedBy != "release-default") {
 				lock.Adapters[id] = item
 			}

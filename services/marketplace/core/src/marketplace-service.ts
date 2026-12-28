@@ -371,8 +371,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       for (const record of allPreservedRecords) {
         if (record.entry.source === 'local') {
           const rawLink = record.entry.link;
-          const resolvedLink = path.isAbsolute(rawLink) ? rawLink : path.resolve(scopeRoot, rawLink);
-          const exists = await fs.stat(resolvedLink).then(stat => stat.isDirectory(), () => false);
+          const exists = await resolvePreservedLocalLinkExists(scopeRoot, rawLink);
           if (!exists) {
             this.logger.warn(`Skipping preserved local Marketplace ${record.kind} "${record.id}": linked directory does not exist`, {
               id: record.id,
@@ -460,7 +459,10 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           try {
             await source.verifyArtifact(preservedResolved, pin.sha256, { offline: true });
             cachedVerified = true;
-          } catch {
+          } catch (error) {
+            if (!isOfflineArchiveCacheMiss(error)) {
+              throw error;
+            }
             cachedVerified = false;
           }
           const canMigrateLoopbackNpm = usedFallbackSource
@@ -500,6 +502,9 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           throw bootstrapInputError(`Configured Registry key does not match preserved provenance for ${pin.id}.`);
         }
         const verification = verifyResolvedArtifact(resolved, source, 'platform');
+        if (source.kind === 'registry' && verification.signatureStatus !== 'verified') {
+          throw bootstrapInputError(`Registry bootstrap package ${pin.id} must have a verified Ed25519 signature.`);
+        }
         if (pin.signatureStatus && pin.signatureStatus !== verification.signatureStatus) {
           throw bootstrapInputError(`Marketplace signature status changed for preserved entry ${pin.id}.`);
         }
@@ -1209,7 +1214,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           : source.sourceUrl || source.registrySourceUrl
             ? normalizeBootstrapSourceUrl(source.sourceUrl ?? source.registrySourceUrl!) : undefined,
         marketplaceSourceChannel: source.kind === 'registry' ? sourceChannel : undefined,
-        marketplaceSourceKeyFingerprint: source.kind === 'registry'
+        marketplaceSourceKeyFingerprint: source.kind === 'registry' && verification.signatureStatus === 'verified'
           ? keyFingerprint(source.verificationKey) : undefined,
         signatureStatus: verification.signatureStatus,
         enabled: bootstrap?.enabled,
@@ -3605,6 +3610,42 @@ function normalizeSourceUrl(value: string): string {
   } catch {
     return '';
   }
+}
+
+function isOfflineArchiveCacheMiss(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const code = 'code' in error ? (error as { code?: unknown }).code : undefined;
+  if (code === 'ENOENT') {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return /missing from the (?:offline|local) cache|offline cache miss|no such file or directory/i.test(message);
+}
+
+async function resolvePreservedLocalLinkExists(scopeRoot: string, rawLink: string): Promise<boolean> {
+  if (path.isAbsolute(rawLink)) {
+    return fs.stat(rawLink).then(stat => stat.isDirectory(), () => false);
+  }
+  const directCandidate = path.resolve(scopeRoot, rawLink);
+  if (await fs.stat(directCandidate).then(stat => stat.isDirectory(), () => false)) {
+    return true;
+  }
+  // When bootstrapping a staged version root (<installRoot>/versions/<name>),
+  // resolve relative local links against the active root (<installRoot>/current) as well.
+  const resolvedScope = path.resolve(scopeRoot);
+  if (path.basename(path.dirname(resolvedScope)) === 'versions') {
+    const installRoot = path.dirname(path.dirname(resolvedScope));
+    try {
+      const activeRoot = await fs.realpath(path.join(installRoot, 'current'));
+      const activeCandidate = path.resolve(activeRoot, rawLink);
+      return await fs.stat(activeCandidate).then(stat => stat.isDirectory(), () => false);
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 function isLoopbackBootstrapSourceUrl(value: string): boolean {

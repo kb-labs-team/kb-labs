@@ -535,6 +535,52 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     }))).rejects.toThrow(/integrity must be a valid sha256 or sha512 SRI value/);
   });
 
+  // case: S-343.3
+  it('preserves a relative local link that exists only under the active root in a versioned layout', async () => {
+    const relativeLink = './packages/active-only-local';
+    if (!isUserOwnedLinkPath(relativeLink)) { throw new Error('test local link should be valid'); }
+    temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-versioned-local-'));
+    const activeRoot = path.join(temporaryRoot, 'versions', '2.123.0');
+    const stageRoot = path.join(temporaryRoot, 'versions', '2.124.0');
+    mutationLockPath = path.join(temporaryRoot, 'state', 'marketplace.lock.guard');
+    await fs.mkdir(path.join(activeRoot, relativeLink), { recursive: true });
+    await fs.mkdir(stageRoot, { recursive: true });
+    await fs.mkdir(path.dirname(mutationLockPath), { recursive: true });
+    await fs.symlink(activeRoot, path.join(temporaryRoot, 'current'), 'dir');
+    await fs.writeFile(mutationLockPath, JSON.stringify({ schema: 'kb.marketplace.mutation-lock/v1', token: mutationToken, pid: process.pid }), { mode: 0o600 });
+
+    const source = new FixtureMarketplaceSource([], new Map());
+    const service = new MarketplaceService({
+      platformRoot: stageRoot,
+      sources: [source],
+      logger: new NoOpLogger(),
+      resolveSelectedAdapterSlot: async () => null,
+    });
+
+    await service.bootstrapAdapters({
+      schema: 'kb.marketplace.bootstrap/v1',
+      adapters: [],
+      preservedEntries: [{
+        id: 'active-only-local',
+        kind: 'adapter',
+        entry: { source: 'local', link: relativeLink, package: '@custom/active-only-local', enabled: true },
+      }],
+      sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.124.0', sha256: '1'.repeat(64) }],
+      platformRuntimeArtifacts: [],
+      platformRuntimeCacheRoot: path.join(path.dirname(mutationLockPath), 'cache'),
+      pnpm: { node: '/runtime/node', script: '/runtime/pnpm.cjs', corepackHome: '/runtime/corepack', offline: false, cacheDir: '/runtime/cache', storeDir: '/runtime/store' },
+      mutationLock: { path: mutationLockPath, token: mutationToken },
+    });
+
+    const lock = await readMarketplaceLock(stageRoot, new DiagnosticCollector(), 'platform');
+    expect(lock?.adapters?.['active-only-local']).toMatchObject({
+      source: 'local',
+      link: relativeLink,
+      package: '@custom/active-only-local',
+      enabled: true,
+    });
+  });
+
   it('serializes competing Marketplace writers across service instances', async () => {
     const pin = { id: 'filesystem-storage', package: 'filesystem-storage', version: '2.120.1', sha256, integrity };
     const { service, source, root } = await createService([pin]);
@@ -943,6 +989,45 @@ describe('MarketplaceService.bootstrapAdapters', () => {
         resolveSelectedAdapterSlot: async () => null,
       });
       await expect(badSigService.bootstrapAdapters(bootstrapReq)).rejects.toThrow();
+
+      // Unsigned third-party Registry release-default adapter must be rejected before installation.
+      const thirdPartyId = '@vendor/adapter-custom';
+      const thirdPartyPkg = '@vendor/adapter-custom';
+      const unsignedSource: MarketplaceSource = {
+        kind: 'registry',
+        sourceUrl: regUrl,
+        verificationKey: pubPem,
+        resolveIdentity: async (identity) => {
+          if (identity !== `${thirdPartyId}@${version}`) { return { status: 'not-found-unowned' }; }
+          return {
+            status: 'found',
+            package: {
+              id: thirdPartyPkg, canonicalIdentity: thirdPartyId,
+              version, integrity: regIntegrity, primaryKind: 'adapter',
+            },
+          };
+        },
+        verifyArtifact: async () => {},
+        verifyBootstrapStage: async () => {},
+        resolve: async () => { throw new Error('unused'); },
+        install: async () => { throw new Error('unsigned registry default must not install'); },
+        commitInstall: async () => {},
+        rollbackInstall: async () => {},
+        remove: async () => {},
+      };
+      const unsignedService = new MarketplaceService({
+        platformRoot: root,
+        sources: [unsignedSource],
+        logger: new NoOpLogger(),
+        resolveSelectedAdapterSlot: async () => null,
+      });
+      await expect(unsignedService.bootstrapAdapters({
+        ...bootstrapReq,
+        adapters: [{
+          id: thirdPartyId, package: thirdPartyPkg, version, sha256: regSha256, integrity: regIntegrity,
+          source: { kind: 'registry', url: regUrl },
+        }],
+      })).rejects.toThrow(/must have a verified Ed25519 signature/);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
@@ -998,5 +1083,26 @@ describe('MarketplaceService.bootstrapAdapters', () => {
         entry: { ...preservedEntry[0]!.entry, marketplaceSourceUrl: 'https://other-registry.example.test/npm' } as MarketplaceEntry,
       }],
     }))).rejects.toThrow(/missing from the local cache and the configured source URL differs/);
+
+    // Corrupt cached archive or I/O error must propagate without contacting replacement npm source.
+    const resolveSpy = vi.spyOn(source, 'resolveIdentity');
+    resolveSpy.mockClear();
+    source.verifyArtifact = async (_pkg, _expectedSha256, options) => {
+      if (options?.offline) { throw new Error('Verified Marketplace archive failed SHA-256 verification.'); }
+      return origVerify(_pkg, _expectedSha256);
+    };
+    await expect(service.bootstrapAdapters(request([], { preservedEntries: preservedEntry })))
+      .rejects.toThrow(/failed SHA-256 verification/);
+    expect(resolveSpy).not.toHaveBeenCalled();
+
+    source.verifyArtifact = async (_pkg, _expectedSha256, options) => {
+      if (options?.offline) {
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      }
+      return origVerify(_pkg, _expectedSha256);
+    };
+    await expect(service.bootstrapAdapters(request([], { preservedEntries: preservedEntry })))
+      .rejects.toThrow(/permission denied/);
+    expect(resolveSpy).not.toHaveBeenCalled();
   });
 });
