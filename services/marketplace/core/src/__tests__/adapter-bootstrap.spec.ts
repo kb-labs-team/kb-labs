@@ -1009,7 +1009,13 @@ describe('MarketplaceService.bootstrapAdapters', () => {
 
       const badSigService = new MarketplaceService({
         platformRoot: root,
-        sources: [makeSource({ algorithm: 'ed25519', value: Buffer.alloc(64, 1).toString('base64') })],
+        sources: [makeSource({
+          algorithm: 'ed25519',
+          value: Buffer.alloc(64, 1).toString('base64'),
+          signer: 'kb-labs-platform',
+          signedAt: '2026-12-28T00:00:00.000Z',
+          verifiedChecks: ['integrity'],
+        })],
         logger: new NoOpLogger(),
         resolveSelectedAdapterSlot: async () => null,
       });
