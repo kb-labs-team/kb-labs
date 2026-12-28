@@ -6,15 +6,14 @@ import { promisify } from 'node:util'
 import { resolve } from 'node:path'
 import { GATEWAY, REGISTRY, REST } from '@kb-labs/e2e-shared/urls.js'
 import { csrfHeadersFromContext, loginAdmin } from '@kb-labs/e2e-shared/auth.js'
-import { createRegistryIdentity } from '@kb-labs/e2e-marketplace-registry/fixtures/identity.js'
 import { createTestAdapterTarball } from '@kb-labs/e2e-marketplace-registry/fixtures/create-test-tarball.js'
+import { adminBearerContext } from '../../../fixtures/registry-plugin.js'
 
-const REGISTRY_HANDLE = 'e2e-mi-author'
+const REGISTRY_HANDLE = 'e2e-mi-official-adapter'
 const WORKSPACE_ROOT = resolve(process.cwd(), '../..')
 const PLATFORM_SCOPE = '/api/v1/marketplace/packages?scope=platform'
 const runFile = promisify(execFile)
 
-type RegistryActor = Awaited<ReturnType<typeof createRegistryIdentity>>
 type MarketplaceEntry = {
   id: string
   version: string
@@ -41,7 +40,6 @@ function makeAdapterTarball(packageName: string, version: string, manifestId: st
 
 async function publishAdapter(
   publisher: APIRequestContext,
-  actor: RegistryActor,
   packageName: string,
   canonicalIdentity: string,
   version: string,
@@ -49,7 +47,7 @@ async function publishAdapter(
 ): Promise<void> {
   const tarball = makeAdapterTarball(packageName, version, manifestId)
   const response = await publisher.post(`${REGISTRY}/api/v1/packages/publish`, {
-    headers: { Authorization: `Bearer ${actor.accessToken}`, 'X-Author-Handle': REGISTRY_HANDLE },
+    headers: { 'X-Author-Handle': REGISTRY_HANDLE },
     multipart: {
       tarball: {
         name: `${packageName}-${version}.tgz`,
@@ -111,9 +109,8 @@ async function platformConfig(admin: APIRequestContext) {
 
 test('MI-05 @S-338.1 @S-338.2 @S-338.3 @S-338.7 @S-338.8: install an exact signed Registry adapter and preserve it on identity mismatch', async () => {
   test.setTimeout(180_000)
-  const publisherActor = await createRegistryIdentity()
-  const publisher = await playwrightRequest.newContext()
-  const admin = await playwrightRequest.newContext()
+  const publisher = await adminBearerContext()
+  const admin = await playwrightRequest.newContext({ storageState: { cookies: [], origins: [] } })
 
   const suffix = randomUUID().replaceAll('-', '').slice(0, 12)
   const packageName = `e2e-adapter-${suffix}`
@@ -126,8 +123,8 @@ test('MI-05 @S-338.1 @S-338.2 @S-338.3 @S-338.7 @S-338.8: install an exact signe
     await loginAdmin(admin)
     const adminCsrfHeaders = await csrfHeadersFromContext(admin)
     await createProjectRoot(projectRoot)
-    await publishAdapter(publisher, publisherActor, packageName, canonicalIdentity, goodVersion)
-    await publishAdapter(publisher, publisherActor, packageName, canonicalIdentity, badVersion, '@kb-labs/adapters-wrong-e2e-id')
+    await publishAdapter(publisher, packageName, canonicalIdentity, goodVersion)
+    await publishAdapter(publisher, packageName, canonicalIdentity, badVersion, '@kb-labs/adapters-wrong-e2e-id')
 
     const catalogUrl = `${GATEWAY}/api/v1/marketplace/registry/catalog/packages`
     const listingResponse = await admin.get(`${catalogUrl}?q=${encodeURIComponent(packageName)}`)

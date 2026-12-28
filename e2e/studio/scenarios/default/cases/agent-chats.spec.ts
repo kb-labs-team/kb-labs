@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { connectToInstalledStudio, openInstalledStudio, readStudioRegistry } from '../../installed-studio';
 import { unwrapGatewaySuccess } from '@kb-labs/e2e-shared/auth.js';
+import { buildStudioMutationHeaders } from '@kb-labs/e2e-shared/studio-guards.js';
 import { projectServicePath } from '@kb-labs/plugin-contracts/project-service-path';
 import { GATEWAY } from '@kb-labs/e2e-shared/urls.js';
 import { randomUUID } from 'node:crypto';
@@ -16,7 +17,10 @@ async function createChat(page: Page, label: string, project = process.env.KB_ST
   await connectToInstalledStudio(page.request);
   const name = label + ' ' + randomUUID().slice(0, 8);
   const path = project ? projectServicePath(project, 'rest', 'plugins/agents/sessions') : '/api/v1/plugins/agents/sessions';
-  const response = await page.request.post(GATEWAY + path, { data: { name, agentId: 'orchestrator' } });
+  const response = await page.request.post(GATEWAY + path, {
+    headers: await buildStudioMutationHeaders(page, GATEWAY),
+    data: { name, agentId: 'orchestrator' },
+  });
   expect(response.ok(), 'Create an empty chat in the selected project').toBe(true);
   const { session } = unwrapGatewaySuccess<{ session: { id: string } }>(await response.json());
   expect(session.id).toBeTruthy();
