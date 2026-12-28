@@ -190,6 +190,15 @@ jobs:
         with:
           ref: ${{ inputs.commit_sha }}
           fetch-depth: 0
+      - name: Verify Ed25519 signing key pair before building binaries
+        if: inputs.flow == 'platform'
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          RELEASE_INDEX_SIGNING_KEY: ${{ secrets.RELEASE_INDEX_SIGNING_KEY }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          node tools/release/sign-and-seal-candidate-index.mjs verify-keypair --channel "$CHANNEL"
       - name: Build selected release flow
         env:
           MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
@@ -206,6 +215,18 @@ jobs:
           gate-policy: ${{ needs.resolve-gate-policy.outputs.policy }}
           gate-result: ${{ needs.journey-gate.result == 'success' && 'passed' || 'skipped' }}
           gate-run-id: ${{ needs.journey-gate.result == 'success' && github.run_id || '' }}
+
+      - name: Sign release index and re-seal candidate bundle
+        if: inputs.flow == 'platform'
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          RELEASE_INDEX_SIGNING_KEY: ${{ secrets.RELEASE_INDEX_SIGNING_KEY }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          node tools/release/sign-and-seal-candidate-index.mjs sign-and-seal \
+            --bundle-dir .kb/release/bundle \
+            --channel "$CHANNEL"
 
       - name: Upload same-run Marketplace candidate artifact
         id: upload-marketplace-candidate
@@ -378,6 +399,7 @@ jobs:
         env:
           RELEASE_PREFLIGHT_COVERAGE: hosted-only
           RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Runs verified candidate artifacts in a network-disabled container.
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
           RC_CANDIDATE_ID: ${{ inputs.candidate_id }}
           RC_COMMIT: ${{ inputs.commit_sha }}
           RC_RUN_ID: ${{ github.run_id }}

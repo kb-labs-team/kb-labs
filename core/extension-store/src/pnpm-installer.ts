@@ -54,7 +54,10 @@ export class PnpmInstaller implements PackageInstaller {
     await fs.mkdir(casDir, { recursive: true });
     const preparedArtifact = await prepareVerifiedTarball(projectDir, name, spec, options.expectedIntegrity, options.artifactHeaders);
     const installSpec = preparedArtifact.spec;
-    await writeSyntheticProject(projectDir, name, installSpec);
+    await writeSyntheticProject(projectDir, name, version, installSpec, {
+      requestedSpec: spec,
+      verified: Boolean(options.expectedIntegrity),
+    });
     const platformRoot = options.platformRoot ?? this.platformRoot;
     const platformKbDir = platformRoot ? path.join(platformRoot, '.kb') : undefined;
     const syntheticKbDir = path.join(projectDir, '.kb');
@@ -277,7 +280,45 @@ async function rejectPlatformRuntimeDependencies(tarballPath: string, name: stri
   }
 }
 
-async function writeSyntheticProject(projectDir: string, name: string, spec: string): Promise<void> {
+const EXACT_SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const BASE_MINIMUM_RELEASE_AGE_EXCLUDE = ['fastq@1.20.5'] as const;
+
+function formatYamlSequenceItem(value: string): string {
+  // Scoped npm package names start with '@', which is reserved at the start of
+  // an unquoted YAML 1.2 plain scalar. Quote safely whenever special chars appear.
+  if (/^[A-Za-z0-9._/-]+@[A-Za-z0-9.+-]+$/.test(value)) {
+    return value;
+  }
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+function buildMinimumReleaseAgeExclude(
+  name: string,
+  version: string,
+  options: { requestedSpec: string; verified: boolean },
+): string[] {
+  const entries: string[] = [...BASE_MINIMUM_RELEASE_AGE_EXCLUDE];
+  const isPinnedExactRequest =
+    EXACT_SEMVER_RE.test(version) &&
+    !/[\r\n]/.test(name) &&
+    name.length > 0 &&
+    (options.verified || options.requestedSpec === version);
+  if (isPinnedExactRequest) {
+    const exactEntry = `${name}@${version}`;
+    if (!entries.includes(exactEntry)) {
+      entries.push(exactEntry);
+    }
+  }
+  return entries;
+}
+
+async function writeSyntheticProject(
+  projectDir: string,
+  name: string,
+  version: string,
+  spec: string,
+  options: { requestedSpec: string; verified: boolean },
+): Promise<void> {
   const pkg = {
     name: 'kb-store-entry',
     private: true,
@@ -288,9 +329,10 @@ async function writeSyntheticProject(projectDir: string, name: string, spec: str
   await fs.writeFile(path.join(projectDir, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`, 'utf-8');
   // autoInstallPeers: false — a store entry never resolves platform peers itself;
   // the host wires them at runtime with a resolve hook (ADR-0048 D5).
-  // Exclude fastq@1.20.5 (GitHub Actions OIDC SLSA v1 attested, 2026-12-14T20:01Z)
-  // so pnpm's trustPolicy: no-downgrade does not select fastq@1.20.4 (manual publish,
-  // no provenance, 2026-12-14T15:24Z) during the minimumReleaseAge window.
+  // Preserve minimumReleaseAge: 10080 for transitive/unpinned packages while
+  // excluding fastq@1.20.5 (GitHub Actions OIDC SLSA v1 attested, 2026-12-14T20:01Z)
+  // and the exact requested/verified pkg@version being installed.
+  const excluded = buildMinimumReleaseAgeExclude(name, version, options);
   await fs.writeFile(
     path.join(projectDir, 'pnpm-workspace.yaml'),
     [
@@ -301,7 +343,7 @@ async function writeSyntheticProject(projectDir: string, name: string, spec: str
       'trustPolicy: no-downgrade',
       'allowBuilds: {}',
       'minimumReleaseAgeExclude:',
-      '  - fastq@1.20.5',
+      ...excluded.map((entry) => `  - ${formatYamlSequenceItem(entry)}`),
       '',
     ].join('\n'),
     'utf-8',

@@ -83,6 +83,7 @@ it('uses the release-pinned Corepack pnpm when no standalone pnpm is on PATH', a
       'allowBuilds: {}',
       'minimumReleaseAgeExclude:',
       '  - fastq@1.20.5',
+      "  - '@kb-labs/demo@1.2.3'",
       '',
     ].join('\n'),
   );
@@ -499,4 +500,51 @@ it('rejects an extension tarball with a scoped runtime dependency before pnpm', 
   const projectDir = path.join(dir, 'project');
   await expect(new PnpmInstaller({ pnpmPath }).install({ name: '@kb-labs/demo', version: '1.2.3', spec: 'https://registry.example.test/demo.tgz', expectedIntegrity: `sha512-${crypto.createHash('sha512').update(bytes).digest('base64')}`, projectDir, casDir: path.join(dir, 'store') })).rejects.toMatchObject({ code: 'KB_PLUGIN_INSTALL_FAILED' });
   await expect(fs.access(path.join(projectDir, 'observed-spec.txt'))).rejects.toThrow();
+});
+
+it('excludes only the exact requested/verified pkg@version from minimumReleaseAge while keeping 10080 for unpinned specs', async () => {
+  const { dir, pnpmPath } = await createInstallerFixture();
+  const { parse: parseYaml } = await import('yaml');
+
+  // Verified tarball install with exact version -> excluded in pnpm-workspace.yaml (valid YAML).
+  const packageDir = path.join(dir, 'package');
+  await fs.mkdir(packageDir, { recursive: true });
+  await fs.writeFile(path.join(packageDir, 'package.json'), JSON.stringify({ name: '@kb-labs/fresh', version: '2.123.0' }));
+  const archive = path.join(dir, 'fresh.tgz');
+  execFileSync('tar', ['-czf', archive, '-C', dir, 'package']);
+  const tarball = await fs.readFile(archive);
+  const expectedIntegrity = `sha512-${crypto.createHash('sha512').update(tarball).digest('base64')}`;
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(tarball)));
+
+  const verifiedProject = path.join(dir, 'verified-project');
+  await new PnpmInstaller({ pnpmPath }).install({
+    name: '@kb-labs/fresh',
+    version: '2.123.0',
+    spec: 'https://registry.example.test/fresh-2.123.0.tgz',
+    expectedIntegrity,
+    projectDir: verifiedProject,
+    casDir: path.join(dir, 'store'),
+  });
+  const verifiedYaml = parseYaml(await fs.readFile(path.join(verifiedProject, 'pnpm-workspace.yaml'), 'utf8')) as {
+    minimumReleaseAge: number;
+    minimumReleaseAgeExclude: string[];
+  };
+  expect(verifiedYaml.minimumReleaseAge).toBe(10080);
+  expect(verifiedYaml.minimumReleaseAgeExclude).toEqual(['fastq@1.20.5', '@kb-labs/fresh@2.123.0']);
+
+  // Unpinned range spec without verification -> NOT excluded.
+  const unpinnedProject = path.join(dir, 'unpinned-project');
+  await new PnpmInstaller({ pnpmPath }).install({
+    name: '@kb-labs/unpinned',
+    version: 'latest',
+    spec: '^1.0.0',
+    projectDir: unpinnedProject,
+    casDir: path.join(dir, 'store'),
+  });
+  const unpinnedYaml = parseYaml(await fs.readFile(path.join(unpinnedProject, 'pnpm-workspace.yaml'), 'utf8')) as {
+    minimumReleaseAge: number;
+    minimumReleaseAgeExclude: string[];
+  };
+  expect(unpinnedYaml.minimumReleaseAge).toBe(10080);
+  expect(unpinnedYaml.minimumReleaseAgeExclude).toEqual(['fastq@1.20.5']);
 });

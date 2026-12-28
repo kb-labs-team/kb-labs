@@ -341,7 +341,7 @@ jobs:
       - name: Publish GitHub Release notes
         id: release
         phase: deliver
-        if: ${{ inputs.channel == 'stable' }}
+        if: ${{ inputs.channel == 'stable' && inputs.waitAndPromote == true }}
         uses: plugin:@kb-labs/github/publish-release
         with:
           owner: "${{ steps.plan.outputs.owner }}"

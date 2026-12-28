@@ -390,6 +390,8 @@ export function validateReleaseTrainManifest(manifest) {
   } else {
     if (!isNonEmptyString(manifest.platform.candidateId)) {
       errors.push('platform.candidateId must be a non-empty string');
+    } else if (manifest.state !== 'dry-run' && manifest.platform.candidateId === 'unverified-manual') {
+      errors.push('platform.candidateId cannot be "unverified-manual" outside dry-run state');
     }
     if (!isNonEmptyString(manifest.platform.runId)) {
       errors.push('platform.runId must be a non-empty string');
@@ -402,6 +404,12 @@ export function validateReleaseTrainManifest(manifest) {
       !SHA256_HEX.test(manifest.platform.releaseIndexSha256)
     ) {
       errors.push('platform.releaseIndexSha256 must be a 64-character hex SHA-256 digest');
+    } else if (
+      manifest.state !== 'dry-run' &&
+      isNonEmptyString(manifest.planSha256) &&
+      manifest.platform.releaseIndexSha256.toLowerCase() === manifest.planSha256.toLowerCase()
+    ) {
+      errors.push('platform.releaseIndexSha256 must hash release-index.json bytes and must not equal planSha256');
     }
   }
 

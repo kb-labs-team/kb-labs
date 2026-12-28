@@ -235,10 +235,25 @@ echo ""
 
 TMP_BIN="$(mktemp)"
 TMP_SUM="$(mktemp)"
+TMP_INDEX="$(mktemp)"
+TMP_SIG="$(mktemp)"
+TMP_SOURCE="$(mktemp)"
 cleanup() {
-  rm -f "$TMP_BIN" "$TMP_SUM"
+  rm -f "$TMP_BIN" "$TMP_SUM" "$TMP_INDEX" "$TMP_SIG" "$TMP_SOURCE"
 }
 trap cleanup EXIT
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    err "Neither sha256sum nor shasum found for checksum verification."
+    install_troubleshoot_hint
+    exit 1
+  fi
+}
 
 info "Downloading ${BINARY_FILE}..."
 curl_download_with_fallback "$BINARY_REL_PATH" "$TMP_BIN" || {
@@ -259,15 +274,7 @@ if [ -z "$EXPECTED" ]; then
   exit 1
 fi
 
-if command -v sha256sum >/dev/null 2>&1; then
-  ACTUAL="$(sha256sum "$TMP_BIN" | awk '{print $1}')"
-elif command -v shasum >/dev/null 2>&1; then
-  ACTUAL="$(shasum -a 256 "$TMP_BIN" | awk '{print $1}')"
-else
-  err "Neither sha256sum nor shasum found for checksum verification."
-  install_troubleshoot_hint
-  exit 1
-fi
+ACTUAL="$(sha256_file "$TMP_BIN")"
 
 if [ "$EXPECTED" != "$ACTUAL" ]; then
   err "Checksum mismatch for ${BINARY_FILE}."
@@ -277,59 +284,89 @@ if [ "$EXPECTED" != "$ACTUAL" ]; then
   exit 1
 fi
 
-chmod +x "$TMP_BIN"
-mkdir -p "$(dirname "$DEST")"
-mv "$TMP_BIN" "$DEST"
-mkdir -p "$(dirname "$INDEX_DEST")"
-
-# The launcher resolves installs from this signed index, never by talking to
-# npm directly. It ships next to the binary on the same immutable per-version
-# GitHub Release, verified with the same checksums.txt as the binary above —
-# not every candidate is required to publish one (release-index.json is
-# platform-flow only), so a missing file is a soft skip, not a fatal error.
+# Stage and verify release-index.json and optional detached signature BEFORE
+# replacing $DEST or any cached launcher state. Never leave a working launcher
+# replaced by one whose release index is missing, incomplete, or mismatched.
 INDEX_REL_PATH="${RESOLVED_VERSION}/release-index.json"
-TMP_INDEX="$(mktemp)"
-if curl_download_with_fallback "$INDEX_REL_PATH" "$TMP_INDEX" 2>/dev/null; then
-  EXPECTED_INDEX="$(grep '  release-index.json$' "$TMP_SUM" | awk '{print $1}' | head -n 1)"
-  if [ -n "$EXPECTED_INDEX" ]; then
-    if command -v sha256sum >/dev/null 2>&1; then
-      ACTUAL_INDEX="$(sha256sum "$TMP_INDEX" | awk '{print $1}')"
-    else
-      ACTUAL_INDEX="$(shasum -a 256 "$TMP_INDEX" | awk '{print $1}')"
-    fi
-    if [ "$EXPECTED_INDEX" != "$ACTUAL_INDEX" ]; then
-      err "Checksum mismatch for release-index.json."
-      err "Expected: $EXPECTED_INDEX"
-      err "Actual:   $ACTUAL_INDEX"
-      rm -f "$TMP_INDEX"
+info "Downloading release-index.json..."
+if ! curl_download_with_fallback "$INDEX_REL_PATH" "$TMP_INDEX"; then
+  err "Failed to download release-index.json for ${RESOLVED_VERSION}."
+  install_troubleshoot_hint
+  exit 1
+fi
+
+EXPECTED_INDEX="$(grep '  release-index.json$' "$TMP_SUM" | awk '{print $1}' | head -n 1)"
+if [ -z "$EXPECTED_INDEX" ]; then
+  err "Checksum for release-index.json not found in checksums.txt."
+  install_troubleshoot_hint
+  exit 1
+fi
+
+ACTUAL_INDEX="$(sha256_file "$TMP_INDEX")"
+if [ "$EXPECTED_INDEX" != "$ACTUAL_INDEX" ]; then
+  err "Checksum mismatch for release-index.json."
+  err "Expected: $EXPECTED_INDEX"
+  err "Actual:   $ACTUAL_INDEX"
+  exit 1
+fi
+
+EXPECTED_SIG="$(grep '  release-index.json.sig$' "$TMP_SUM" | awk '{print $1}' | head -n 1)"
+SIG_SAVED=0
+if curl_download_with_fallback "${INDEX_REL_PATH}.sig" "$TMP_SIG"; then
+  if [ -n "$EXPECTED_SIG" ]; then
+    ACTUAL_SIG="$(sha256_file "$TMP_SIG")"
+    if [ "$EXPECTED_SIG" != "$ACTUAL_SIG" ]; then
+      err "Checksum mismatch for release-index.json.sig."
+      err "Expected: $EXPECTED_SIG"
+      err "Actual:   $ACTUAL_SIG"
       exit 1
     fi
-    mkdir -p "$(dirname "$INDEX_DEST")"
-    # Download detached Ed25519 signature when published (or fail closed when
-    # KB_CREATE_RELEASE_INDEX_PUBLIC_KEY requires verification).
-    TMP_SIG="$(mktemp)"
-    if curl_download_with_fallback "${INDEX_REL_PATH}.sig" "$TMP_SIG"; then
-      mv "$TMP_SIG" "$INDEX_DEST.sig"
-    else
-      rm -f "$TMP_SIG"
-      if [ -n "${KB_CREATE_RELEASE_INDEX_PUBLIC_KEY:-}" ]; then
-        rm -f "$TMP_INDEX"
-        err "Missing release-index.json.sig required by KB_CREATE_RELEASE_INDEX_PUBLIC_KEY"
-        exit 1
-      fi
-      warn "release-index.json.sig not yet published; falling back to SHA-256 checksum verification only."
-    fi
-    mv "$TMP_INDEX" "$INDEX_DEST"
-    (umask 077; printf '%s\n' "$ACTIVE_DOWNLOAD_BASE_URL" > "$(dirname "$INDEX_DEST")/binary-source")
-    chmod 600 "$(dirname "$INDEX_DEST")/binary-source"
-  else
-    rm -f "$TMP_INDEX"
-    INDEX_DEST=""
   fi
+  SIG_SAVED=1
+elif [ -n "${KB_CREATE_RELEASE_INDEX_PUBLIC_KEY:-}" ]; then
+  err "Missing release-index.json.sig required by KB_CREATE_RELEASE_INDEX_PUBLIC_KEY"
+  exit 1
+elif [ -n "$EXPECTED_SIG" ]; then
+  err "Missing release-index.json.sig listed in checksums.txt."
+  install_troubleshoot_hint
+  exit 1
 else
-  rm -f "$TMP_INDEX"
-  INDEX_DEST=""
+  warn "release-index.json.sig not published; continuing with SHA-256 checksum verification only."
 fi
+
+chmod +x "$TMP_BIN"
+chmod 600 "$TMP_SOURCE"
+printf '%s\n' "$ACTIVE_DOWNLOAD_BASE_URL" > "$TMP_SOURCE"
+
+# Commit staged artifacts only after every download and integrity check passes.
+mkdir -p "$(dirname "$DEST")" "$(dirname "$INDEX_DEST")"
+STAGED_BIN="$(mktemp "$(dirname "$DEST")/.kb-create.tmp.XXXXXX")"
+STAGED_INDEX="$(mktemp "$(dirname "$INDEX_DEST")/.release-index.tmp.XXXXXX")"
+STAGED_SOURCE="$(mktemp "$(dirname "$INDEX_DEST")/.binary-source.tmp.XXXXXX")"
+STAGED_SIG=""
+if [ "$SIG_SAVED" -eq 1 ]; then
+  STAGED_SIG="$(mktemp "$(dirname "$INDEX_DEST")/.release-index.sig.tmp.XXXXXX")"
+fi
+cleanup() {
+  rm -f "$TMP_BIN" "$TMP_SUM" "$TMP_INDEX" "$TMP_SIG" "$TMP_SOURCE" \
+    "$STAGED_BIN" "$STAGED_INDEX" "$STAGED_SOURCE" ${STAGED_SIG:+"$STAGED_SIG"}
+}
+trap cleanup EXIT
+
+cat "$TMP_BIN" > "$STAGED_BIN"
+chmod +x "$STAGED_BIN"
+cat "$TMP_INDEX" > "$STAGED_INDEX"
+cat "$TMP_SOURCE" > "$STAGED_SOURCE"
+chmod 600 "$STAGED_SOURCE"
+if [ "$SIG_SAVED" -eq 1 ]; then
+  cat "$TMP_SIG" > "$STAGED_SIG"
+  mv "$STAGED_SIG" "${INDEX_DEST}.sig"
+else
+  rm -f "${INDEX_DEST}.sig"
+fi
+mv "$STAGED_INDEX" "$INDEX_DEST"
+mv "$STAGED_SOURCE" "$(dirname "$INDEX_DEST")/binary-source"
+mv "$STAGED_BIN" "$DEST"
 
 ensure_path() {
   # Already in current shell's PATH? Nothing to do.
@@ -388,8 +425,10 @@ else
   ok "Version: latest"
 fi
 ok "Installation completed in ${ELAPSED}s"
-if [ -n "$INDEX_DEST" ]; then
-  ok "Release index checksum checked and signature saved to $INDEX_DEST"
+if [ "$SIG_SAVED" -eq 1 ]; then
+  ok "Release index checksum verified and signature saved to ${INDEX_DEST}.sig"
+else
+  ok "Release index checksum verified (no signature published) and saved to $INDEX_DEST"
 fi
 echo ""
 if [ -z "${KB_INSTALL_NO_LAUNCH:-}" ] && [ -t 1 ] && [ -r /dev/tty ]; then
