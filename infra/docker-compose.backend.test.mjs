@@ -1,4 +1,3 @@
-// case: S-381.8
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -29,6 +28,7 @@ function renderComposeConfig() {
   return JSON.parse(stdout);
 }
 
+// case: S-381.8
 test('docker-compose.backend.yml passes GATEWAY_BOOTSTRAP_ADMIN_PASSWORD to kb-gateway and not kb-marketplace-registry', () => {
   const config = renderComposeConfig();
   assert.equal(

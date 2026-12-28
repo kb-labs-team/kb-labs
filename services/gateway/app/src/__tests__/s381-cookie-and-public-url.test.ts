@@ -1,4 +1,3 @@
-// case: S-381.8
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -38,6 +37,7 @@ import { PlatformAuditStore } from '@kb-labs/core-platform';
 
 const JWT = { secret: 'test-secret-at-least-32-chars-long!' };
 
+// case: S-381.8
 describe('S-381.8 cookieSecure default and gatewayUrl alignment', () => {
   const originalPublicUrl = process.env.GATEWAY_PUBLIC_URL;
   let root: string;
