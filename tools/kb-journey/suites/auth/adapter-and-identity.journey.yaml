@@ -13,7 +13,7 @@ cases:
   - S-399.12
   - S-399.13
 vars:
-  baseUrl: "http://127.0.0.1:5050"
+  baseUrl: "http://127.0.0.1:4000"
   controlUrl: "${{ env.KB_JOURNEY_CONTROL_URL }}"
   ownerEmail: "owner@kb-labs.local"
   ownerPasswordEnv: KB_JOURNEY_OWNER_PASSWORD

@@ -844,6 +844,127 @@ func TestManagedHostRebindsLoopbackMarketplaceSources(t *testing.T) {
 	}
 }
 
+func TestManagedHostDropsDefaultProdRegistryOnlyForCandidateLoopbackSnapshots(t *testing.T) {
+	t.Run("drops default api.kblabs.ru registry ahead of loopback npm source", func(t *testing.T) {
+		src := t.TempDir()
+		versionDir := filepath.Join(src, "versions", "1.0.0")
+		genPath := filepath.Join(versionDir, contracts.GeneratedRuntimeConfigPath())
+		if err := os.MkdirAll(filepath.Dir(genPath), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		origGen := `{
+  "marketplace": {
+    "sources": [
+      { "kind": "registry", "url": "https://api.kblabs.ru/api/v1/registry", "signingPublicKey": "ed25519:prod" },
+      { "kind": "npm", "url": "http://127.0.0.1:38888" }
+    ]
+  }
+}
+`
+		if err := os.WriteFile(genPath, []byte(origGen), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join("versions", "1.0.0"), filepath.Join(src, "current")); err != nil {
+			t.Fatal(err)
+		}
+
+		targetRegistry := "http://127.0.0.1:42979"
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			SnapshotDir: src,
+			Env: map[string]string{
+				"KB_TEST_REGISTRY_URL": targetRegistry,
+			},
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		raw, err := os.ReadFile(filepath.Join(mh.PlatformRoot, "current", contracts.GeneratedRuntimeConfigPath()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Marketplace struct {
+				Sources []struct {
+					Kind string `json:"kind"`
+					URL  string `json:"url"`
+				} `json:"sources"`
+			} `json:"marketplace"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Marketplace.Sources) != 1 || doc.Marketplace.Sources[0].Kind != "npm" || doc.Marketplace.Sources[0].URL != targetRegistry {
+			t.Fatalf("cloned marketplace.sources = %+v, want single npm source %q", doc.Marketplace.Sources, targetRegistry)
+		}
+
+		srcAfter, err := os.ReadFile(genPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(srcAfter), `"https://api.kblabs.ru/api/v1/registry"`) {
+			t.Fatalf("source snapshot marketplace.sources was mutated: %s", string(srcAfter))
+		}
+	})
+
+	t.Run("preserves default api.kblabs.ru registry when no loopback npm source exists", func(t *testing.T) {
+		src := t.TempDir()
+		versionDir := filepath.Join(src, "versions", "1.0.0")
+		genPath := filepath.Join(versionDir, contracts.GeneratedRuntimeConfigPath())
+		if err := os.MkdirAll(filepath.Dir(genPath), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		origGen := `{
+  "marketplace": {
+    "sources": [
+      { "kind": "registry", "url": "https://api.kblabs.ru/api/v1/registry", "signingPublicKey": "ed25519:prod" },
+      { "kind": "npm", "url": "https://registry.npmjs.org" }
+    ]
+  }
+}
+`
+		if err := os.WriteFile(genPath, []byte(origGen), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join("versions", "1.0.0"), filepath.Join(src, "current")); err != nil {
+			t.Fatal(err)
+		}
+
+		mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+			SnapshotDir: src,
+			Env: map[string]string{
+				"KB_TEST_REGISTRY_URL": "http://127.0.0.1:42979",
+			},
+		})
+		if err != nil {
+			t.Fatalf("ProvisionManagedHost: %v", err)
+		}
+		defer func() { _ = mh.Close(context.Background()) }()
+
+		raw, err := os.ReadFile(filepath.Join(mh.PlatformRoot, "current", contracts.GeneratedRuntimeConfigPath()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Marketplace struct {
+				Sources []struct {
+					Kind string `json:"kind"`
+					URL  string `json:"url"`
+				} `json:"sources"`
+			} `json:"marketplace"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Marketplace.Sources) != 2 ||
+			doc.Marketplace.Sources[0].URL != "https://api.kblabs.ru/api/v1/registry" ||
+			doc.Marketplace.Sources[1].URL != "https://registry.npmjs.org" {
+			t.Fatalf("cloned marketplace.sources = %+v, want untouched production defaults", doc.Marketplace.Sources)
+		}
+	})
+}
+
 func TestManagedHostReceiptIdentityRebindAndEphemeralSecrets(t *testing.T) {
 	isHex64 := func(s string) bool {
 		if len(s) != 64 {

@@ -27,7 +27,11 @@ func TestActivitySuiteExecution(t *testing.T) {
 set -eu
 STATE="` + stateDir + `"
 case "$1 $2" in
-  "activity publish")
+  "activity create")
+    case "$4" in
+      *'"source":"release"'*) ;;
+      *) echo '{"ok":false,"error":{"code":"KB_ACTIVITY_INVALID_INPUT","message":"missing source"}}' >&2; exit 1 ;;
+    esac
     case "$4" in
       *'"parentId"'*) echo '{"ok":true,"data":{"id":"act-child-1"}}' ;;
       *) echo '{"ok":true,"data":{"id":"act-root-1"}}' ;;

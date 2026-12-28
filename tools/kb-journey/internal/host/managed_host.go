@@ -957,8 +957,13 @@ func rebindClonedGatewayConfigFile(cfgPath, baseURL string, port int) error {
 // rebindClonedMarketplaceSources updates loopback npm/registry URLs in a
 // disposable snapshot clone's marketplace.sources to registryURL so isolated
 // shards reach the shard-local candidate registry instead of a dead ephemeral
-// port baked during base snapshot creation. Non-loopback URLs (including
-// pinned host aliases and public registries) are left untouched.
+// port baked during base snapshot creation. When both registryURL and an
+// existing npm source are loopback HTTP URLs (candidate snapshot mode), the
+// default production Registry source (api.kblabs.ru) retained by kb-create is
+// dropped so runtime resolves candidate plugins from the local test fixture
+// instead of failing with KB_MARKETPLACE_TRANSPORT_FAILED. Non-loopback npm
+// URLs (including pinned host aliases and public registries) and non-candidate
+// configs without a loopback npm source are left untouched.
 func rebindClonedMarketplaceSources(platformRoot, activePlatformRoot, registryURL string) error {
 	parsedTarget, err := url.Parse(strings.TrimSpace(registryURL))
 	if err != nil || (parsedTarget.Scheme != "http" && parsedTarget.Scheme != "https") || parsedTarget.Host == "" {
@@ -1011,30 +1016,54 @@ func rebindClonedMarketplaceConfigFile(cfgPath, targetBase string) error {
 	if !ok {
 		return nil
 	}
-	changed := false
+	targetIsLoopback := isLoopbackHTTPURL(targetBase)
+	hasLoopbackNpm := false
 	for _, item := range sources {
 		src, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
 		kind, _ := src["kind"].(string)
-		if kind != "npm" && kind != "registry" {
+		rawURL, _ := src["url"].(string)
+		if kind == "npm" && isLoopbackHTTPURL(rawURL) {
+			hasLoopbackNpm = true
+			break
+		}
+	}
+	dropDefaultProdRegistry := targetIsLoopback && hasLoopbackNpm
+	updated := make([]any, 0, len(sources))
+	changed := false
+	for _, item := range sources {
+		src, ok := item.(map[string]any)
+		if !ok {
+			updated = append(updated, item)
 			continue
 		}
+		kind, _ := src["kind"].(string)
 		rawURL, _ := src["url"].(string)
+		if dropDefaultProdRegistry && kind == "registry" && isDefaultProductionRegistryURL(rawURL) {
+			changed = true
+			continue
+		}
+		if kind != "npm" && kind != "registry" {
+			updated = append(updated, item)
+			continue
+		}
 		if !isLoopbackHTTPURL(rawURL) {
+			updated = append(updated, item)
 			continue
 		}
 		trimmed := strings.TrimRight(strings.TrimSpace(rawURL), "/")
-		if trimmed == targetBase {
-			continue
+		if trimmed != targetBase {
+			src["url"] = targetBase
+			changed = true
 		}
-		src["url"] = targetBase
-		changed = true
+		updated = append(updated, item)
 	}
 	if !changed {
 		return nil
 	}
+	marketplaceCfg["sources"] = updated
 	encoded, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", cfgPath, err)
@@ -1044,6 +1073,14 @@ func rebindClonedMarketplaceConfigFile(cfgPath, targetBase string) error {
 		return fmt.Errorf("replace %s: %w", cfgPath, err)
 	}
 	return nil
+}
+
+func isDefaultProductionRegistryURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), "api.kblabs.ru")
 }
 
 func isLoopbackHTTPURL(raw string) bool {

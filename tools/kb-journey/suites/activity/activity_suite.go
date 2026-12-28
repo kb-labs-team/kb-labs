@@ -55,7 +55,8 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 
 	suite.Step("start activity root in project A and read from second CLI process", []string{"S-353.1"}, func(ctx *cases.Context) error {
 		reqKey := randomRequestKey()
-		created, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "publish", map[string]any{
+		created, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+			"source":     "release",
 			"title":      "Prepare release",
 			"requestKey": reqKey,
 		})
@@ -64,7 +65,7 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		}
 		rootID := stringField(created, "id")
 		if rootID == "" {
-			return errors.New("activity publish returned no root id")
+			return errors.New("activity create returned no root id")
 		}
 		read, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "read", map[string]any{"id": rootID})
 		if err != nil {
@@ -84,7 +85,8 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 			return errors.New("S-353.2 requires activityRootId from S-353.1")
 		}
 		dupKey := randomRequestKey()
-		first, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "publish", map[string]any{
+		first, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+			"source":     "release",
 			"parentId":   rootID,
 			"title":      "Child 1",
 			"requestKey": dupKey,
@@ -92,7 +94,8 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if err != nil {
 			return err
 		}
-		replay, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "publish", map[string]any{
+		replay, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+			"source":     "release",
 			"parentId":   rootID,
 			"title":      "Child 1",
 			"requestKey": dupKey,

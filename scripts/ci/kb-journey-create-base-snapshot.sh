@@ -383,6 +383,35 @@ elif [[ -f "$CANDIDATE_ROOT/release-index.json" && -d "$CANDIDATE_ROOT/npm" ]]; 
     --binary-source "http://127.0.0.1:${BIN_PORT}"
 
   test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
+  # Release-candidate bundles pack all candidate plugins into the local npm
+  # fixture (RC_PACKAGES). kb-create retains platform-release.jsonc's official
+  # Registry source ahead of --marketplace-npm-url, so rewrite only this
+  # disposable snapshot's Marketplace sources to the local candidate npm URL.
+  node -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const [root, rawRegistryUrl] = process.argv.slice(1);
+    const registryUrl = rawRegistryUrl.replace(/\/+$/, "");
+    const generatedCfg = path.join(root, "current", ".kb", "generated", "platform.json");
+    if (!fs.existsSync(generatedCfg)) {
+      throw new Error(`Expected generated runtime config at ${generatedCfg}`);
+    }
+    const candidates = [
+      generatedCfg,
+      path.join(root, "state", "kb.config.json"),
+    ];
+    for (const file of candidates) {
+      if (!fs.existsSync(file)) continue;
+      const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (!doc || typeof doc !== "object" || Array.isArray(doc)) continue;
+      const marketplace = (doc.marketplace && typeof doc.marketplace === "object" && !Array.isArray(doc.marketplace))
+        ? doc.marketplace
+        : {};
+      marketplace.sources = [{ kind: "npm", url: registryUrl }];
+      doc.marketplace = marketplace;
+      fs.writeFileSync(file, JSON.stringify(doc, null, 2) + "\n", { mode: 0o600 });
+    }
+  ' "$INSTALLED_ROOT" "$CANDIDATE_REGISTRY_URL"
   if [[ -n "${CANDIDATE_REG_TAR:-}" ]]; then
     echo "Packaging compact candidate registry bundle into ${CANDIDATE_REG_TAR}"
     reg_stage="$SNAP_WORK/candidate-registry-stage"

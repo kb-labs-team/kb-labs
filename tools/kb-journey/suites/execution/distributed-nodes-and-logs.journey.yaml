@@ -11,7 +11,7 @@ cases:
   - S-425.3
   - S-425.4
 vars:
-  baseUrl: "http://127.0.0.1:5050"
+  baseUrl: "http://127.0.0.1:4000"
   studioUrl: "${{ env.KB_JOURNEY_STUDIO_URL }}"
   controlUrl: "${{ env.KB_JOURNEY_CONTROL_URL }}"
   kbBin: "${{ env.KB_JOURNEY_KB_BIN }}"
