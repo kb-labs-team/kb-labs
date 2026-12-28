@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,6 +76,15 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if stringField(rec, "id") != rootID {
 			return fmt.Errorf("second CLI process could not read activity root %q", rootID)
 		}
+		if stringField(rec, "source") != "release" {
+			return fmt.Errorf("expected persisted root source %q, got %q", "release", stringField(rec, "source"))
+		}
+		if stringField(rec, "status") != "running" {
+			return fmt.Errorf("expected persisted root status %q, got %q", "running", stringField(rec, "status"))
+		}
+		if stringField(rec, "startedAt") == "" {
+			return fmt.Errorf("expected persisted root %q to include non-empty startedAt", rootID)
+		}
 		ctx.Provide("activityRootId", rootID)
 		return nil
 	})
@@ -84,29 +94,86 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if err != nil || rootID == "" {
 			return errors.New("S-353.2 requires activityRootId from S-353.1")
 		}
-		dupKey := randomRequestKey()
-		first, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
-			"source":     "release",
-			"parentId":   rootID,
-			"title":      "Child 1",
-			"requestKey": dupKey,
-		})
-		if err != nil {
-			return err
+		const childCount = 10
+		seenIDs := make(map[string]bool, childCount)
+		var firstChildID string
+		var firstChildVersion int
+		var replayKey string
+		var replayTitle string
+		for i := 1; i <= childCount; i++ {
+			reqKey := randomRequestKey()
+			title := fmt.Sprintf("Child %d", i)
+			child, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
+				"source":     "release",
+				"parentId":   rootID,
+				"title":      title,
+				"requestKey": reqKey,
+			})
+			if err != nil {
+				return err
+			}
+			childID := stringField(child, "id")
+			if childID == "" {
+				return fmt.Errorf("child %d create returned no id", i)
+			}
+			if seenIDs[childID] {
+				return fmt.Errorf("child %d create returned duplicate id %q", i, childID)
+			}
+			if gotParent := stringField(child, "parentId"); gotParent != rootID {
+				return fmt.Errorf("child %q parentId = %q, want %q", childID, gotParent, rootID)
+			}
+			version := intField(child, "version")
+			if version < 1 {
+				return fmt.Errorf("child %q returned invalid version %d", childID, version)
+			}
+			seenIDs[childID] = true
+			if i == 1 {
+				firstChildID = childID
+				firstChildVersion = version
+				replayKey = reqKey
+				replayTitle = title
+			}
 		}
 		replay, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
 			"source":     "release",
 			"parentId":   rootID,
-			"title":      "Child 1",
-			"requestKey": dupKey,
+			"title":      replayTitle,
+			"requestKey": replayKey,
 		})
 		if err != nil {
 			return err
 		}
-		if stringField(first, "id") == "" || stringField(first, "id") != stringField(replay, "id") {
-			return fmt.Errorf("duplicate requestKey created distinct children (%q vs %q)", stringField(first, "id"), stringField(replay, "id"))
+		if stringField(replay, "id") != firstChildID {
+			return fmt.Errorf("duplicate requestKey created distinct child (%q vs %q)", firstChildID, stringField(replay, "id"))
 		}
-		ctx.Provide("activityChildId", stringField(first, "id"))
+		childrenResp, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "children", map[string]any{
+			"parentId": rootID,
+			"pageSize": 20,
+		})
+		if err != nil {
+			return err
+		}
+		records, _ := childrenResp["records"].([]any)
+		treeIDs := make(map[string]bool, len(records))
+		for _, item := range records {
+			rec, _ := item.(map[string]any)
+			id := stringField(rec, "id")
+			if id == "" {
+				continue
+			}
+			if stringField(rec, "parentId") != rootID {
+				return fmt.Errorf("tree child %q has parentId %q, want %q", id, stringField(rec, "parentId"), rootID)
+			}
+			treeIDs[id] = true
+		}
+		if len(treeIDs) != childCount {
+			return fmt.Errorf("expected %d distinct children under root %q, got %d", childCount, rootID, len(treeIDs))
+		}
+		if count := intField(childrenResp, "count"); count != childCount {
+			return fmt.Errorf("expected activity children count %d, got %d", childCount, count)
+		}
+		ctx.Provide("activityChildId", firstChildID)
+		ctx.Provide("activityChildVersion", strconv.Itoa(firstChildVersion))
 		return nil
 	})
 
@@ -133,9 +200,16 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if childID == "" {
 			return errors.New("S-353.4 requires activityChildId")
 		}
+		versionStr, _ := ctx.MustRequireString("activityChildVersion")
+		expectedVersion, err := strconv.Atoi(strings.TrimSpace(versionStr))
+		if err != nil || expectedVersion < 1 {
+			return fmt.Errorf("S-353.4 requires valid activityChildVersion, got %q", versionStr)
+		}
 		updated, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "update", map[string]any{
-			"id":     childID,
-			"status": "completed",
+			"id":              childID,
+			"expectedVersion": expectedVersion,
+			"patch":           map[string]any{"status": "completed"},
+			"requestKey":      randomRequestKey(),
 		})
 		if err != nil {
 			return err
@@ -143,17 +217,23 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if stringField(updated, "status") != "completed" {
 			return fmt.Errorf("expected child %q status completed, got %q", childID, stringField(updated, "status"))
 		}
+		if gotVersion := intField(updated, "version"); gotVersion != expectedVersion+1 {
+			return fmt.Errorf("expected child %q version %d after update, got %d", childID, expectedVersion+1, gotVersion)
+		}
 		return nil
 	})
 
 	suite.Step("read bounded snapshot cursor and catch up after transitions", []string{"S-356.1"}, func(ctx *cases.Context) error {
-		snap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{"limit": 10})
+		snap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "snapshot", map[string]any{
+			"view":     "live",
+			"pageSize": 10,
+		})
 		if err != nil {
 			return err
 		}
 		cursor := stringField(snap, "cursor")
 		if cursor == "" {
-			return errors.New("activity changes snapshot omitted cursor")
+			return errors.New("activity snapshot omitted cursor")
 		}
 		ctx.Provide("activityCursor", cursor)
 		return nil
@@ -166,14 +246,14 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		}
 		page1, err := callProjectMCP(ctx, resolved, resolved.ProjectID, "tools/call", map[string]any{
 			"name":      "kb-labs__activity_changes",
-			"arguments": map[string]any{"cursor": cursor, "limit": 2},
+			"arguments": map[string]any{"cursor": cursor, "pageSize": 2},
 		})
 		if err != nil {
 			return err
 		}
 		replay1, err := callProjectMCP(ctx, resolved, resolved.ProjectID, "tools/call", map[string]any{
 			"name":      "kb-labs__activity_changes",
-			"arguments": map[string]any{"cursor": cursor, "limit": 2},
+			"arguments": map[string]any{"cursor": cursor, "pageSize": 2},
 		})
 		if err != nil {
 			return err
@@ -185,17 +265,30 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("watch filtered snapshot cursor while paging updates", []string{"S-356.6"}, func(ctx *cases.Context) error {
-		snap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{
-			"status": "running",
-			"limit":  5,
+		snap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "snapshot", map[string]any{
+			"view":     "live",
+			"filters":  map[string]any{"status": "running"},
+			"pageSize": 5,
 		})
 		if err != nil {
 			return err
 		}
-		if _, ok := snap["items"]; !ok {
-			if _, ok2 := snap["records"]; !ok2 {
-				return errors.New("filtered activity snapshot omitted items/records")
-			}
+		if _, ok := snap["records"]; !ok {
+			return errors.New("filtered activity snapshot omitted records")
+		}
+		cursor := stringField(snap, "cursor")
+		if cursor == "" {
+			return errors.New("filtered activity snapshot omitted cursor")
+		}
+		changes, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{
+			"cursor":   cursor,
+			"pageSize": 5,
+		})
+		if err != nil {
+			return err
+		}
+		if _, ok := changes["transitions"]; !ok {
+			return errors.New("activity changes response omitted transitions")
 		}
 		return nil
 	})
@@ -345,24 +438,37 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("match campaign history and standalone event between CLI and MCP", []string{"S-354.6"}, func(ctx *cases.Context) error {
-		if _, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{"limit": 10}); err != nil {
+		cursor, _ := ctx.MustRequireString("activityCursor")
+		if cursor == "" {
+			snap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "snapshot", map[string]any{"view": "history", "pageSize": 10})
+			if err != nil {
+				return err
+			}
+			cursor = stringField(snap, "cursor")
+		}
+		if _, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{"cursor": cursor, "pageSize": 10}); err != nil {
 			return err
 		}
 		_, err := callProjectMCP(ctx, resolved, resolved.ProjectID, "tools/call", map[string]any{
 			"name":      "kb-labs__activity_changes",
-			"arguments": map[string]any{"limit": 10},
+			"arguments": map[string]any{"cursor": cursor, "pageSize": 10},
 		})
 		return err
 	})
 
 	suite.Step("verify approval inbox parity across CLI and MCP", []string{"S-355.1"}, func(ctx *cases.Context) error {
-		cliSnap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{"status": "waiting"})
+		cliSnap, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "snapshot", map[string]any{
+			"view":     "inbox",
+			"filters":  map[string]any{"status": "waiting"},
+			"pageSize": 10,
+		})
 		if err != nil {
 			return err
 		}
+		cursor := stringField(cliSnap, "cursor")
 		mcpResp, err := callProjectMCP(ctx, resolved, resolved.ProjectID, "tools/call", map[string]any{
 			"name":      "kb-labs__activity_changes",
-			"arguments": map[string]any{"status": "waiting"},
+			"arguments": map[string]any{"cursor": cursor, "pageSize": 10},
 		})
 		if err != nil {
 			return err
@@ -453,7 +559,7 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if unauthRes.exitCode == 0 || !strings.Contains(unauthRes.stdout+unauthRes.stderr, `"code"`) {
 			return errors.New("expected unauthorized cross-source activity update to fail with typed error code")
 		}
-		_, err = callActivityCLI(ctx, resolved, resolved.ProjectDir, "changes", map[string]any{"limit": 5})
+		_, err = callActivityCLI(ctx, resolved, resolved.ProjectDir, "snapshot", map[string]any{"view": "live", "pageSize": 5})
 		return err
 	})
 
@@ -668,6 +774,20 @@ func requireSuccessData(res cliResult, label string) (map[string]any, error) {
 func stringField(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return strings.TrimSpace(v)
+}
+
+func intField(m map[string]any, key string) int {
+	switch v := m[key].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case json.Number:
+		n, _ := v.Int64()
+		return int(n)
+	default:
+		return 0
+	}
 }
 
 func randomRequestKey() string {

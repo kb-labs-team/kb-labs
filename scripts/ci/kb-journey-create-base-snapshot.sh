@@ -384,34 +384,23 @@ elif [[ -f "$CANDIDATE_ROOT/release-index.json" && -d "$CANDIDATE_ROOT/npm" ]]; 
 
   test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
   # Release-candidate bundles pack all candidate plugins into the local npm
-  # fixture (RC_PACKAGES). kb-create retains platform-release.jsonc's official
-  # Registry source ahead of --marketplace-npm-url, so rewrite only this
-  # disposable snapshot's Marketplace sources to the local candidate npm URL.
+  # fixture (RC_PACKAGES). Leave marketplace.sources intact in the base snapshot
+  # so Registry-dependent journeys (e.g. S-431.5) keep their trusted Registry
+  # source; write an explicit provenance marker so candidate npm-only shards
+  # opt into dropping the canonical production Registry on their disposable clone.
   node -e '
     const fs = require("node:fs");
     const path = require("node:path");
-    const [root, rawRegistryUrl] = process.argv.slice(1);
-    const registryUrl = rawRegistryUrl.replace(/\/+$/, "");
-    const generatedCfg = path.join(root, "current", ".kb", "generated", "platform.json");
-    if (!fs.existsSync(generatedCfg)) {
-      throw new Error(`Expected generated runtime config at ${generatedCfg}`);
-    }
-    const candidates = [
-      generatedCfg,
-      path.join(root, "state", "kb.config.json"),
-    ];
-    for (const file of candidates) {
-      if (!fs.existsSync(file)) continue;
-      const doc = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (!doc || typeof doc !== "object" || Array.isArray(doc)) continue;
-      const marketplace = (doc.marketplace && typeof doc.marketplace === "object" && !Array.isArray(doc.marketplace))
-        ? doc.marketplace
-        : {};
-      marketplace.sources = [{ kind: "npm", url: registryUrl }];
-      doc.marketplace = marketplace;
-      fs.writeFileSync(file, JSON.stringify(doc, null, 2) + "\n", { mode: 0o600 });
-    }
-  ' "$INSTALLED_ROOT" "$CANDIDATE_REGISTRY_URL"
+    const [root] = process.argv.slice(1);
+    const stateDir = path.join(root, "state");
+    fs.mkdirSync(stateDir, { recursive: true });
+    const markerPath = path.join(stateDir, "journey-candidate-snapshot.json");
+    fs.writeFileSync(
+      markerPath,
+      JSON.stringify({ schema: "kb.journey-candidate-snapshot/v1", npmCandidateOnly: true }, null, 2) + "\n",
+      { mode: 0o600 },
+    );
+  ' "$INSTALLED_ROOT"
   if [[ -n "${CANDIDATE_REG_TAR:-}" ]]; then
     echo "Packaging compact candidate registry bundle into ${CANDIDATE_REG_TAR}"
     reg_stage="$SNAP_WORK/candidate-registry-stage"

@@ -7,7 +7,30 @@ describe('analytics plugin discovery', () => {
   it('declares a read-only report for CLI, MCP, REST and Studio', () => {
     expect(manifest.id).toBe('@kb-labs/analytics');
     expect(manifest.rest.basePath).toBe('/v1/plugins/analytics');
-    expect(manifest.rest.routes).toEqual(expect.arrayContaining([{ method: 'GET', path: '/report', description: expect.any(String), handler: expect.any(String) }]));
+    const reportRoute = manifest.rest.routes.find(route => route.method === 'GET' && route.path === '/report');
+    expect(reportRoute).toEqual(expect.objectContaining({
+      method: 'GET',
+      path: '/report',
+      description: expect.any(String),
+      handler: expect.any(String),
+      permissions: expect.objectContaining({
+        platform: {
+          analyticsRead: {
+            types: [
+              'llm.completion.completed',
+              'llm.chatWithTools.completed',
+              'llm.stream.completed',
+              'embeddings.embed.completed',
+              'embeddings.embedBatch.completed',
+            ],
+          },
+        },
+        quotas: { timeoutMs: 30000, memoryMb: 256 },
+      }),
+    }));
+    expect(reportRoute?.permissions?.platform?.analyticsRead).not.toHaveProperty('projectStats');
+    expect(reportRoute?.permissions?.platform?.analyticsRead).not.toHaveProperty('projectEvents');
+    expect(reportRoute?.permissions?.platform?.analyticsRead).not.toHaveProperty('payload');
     expect(manifest.studio.pages).toMatchObject([
       { route: '/p/analytics/overview', entry: './OverviewPage' },
       { route: '/p/analytics/events', entry: './EventsPage' },

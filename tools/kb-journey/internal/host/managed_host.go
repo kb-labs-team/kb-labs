@@ -100,6 +100,13 @@ type ManagedHostConfig struct {
 	// Ports optionally provides pre-allocated distinct loopback TCP ports.
 	Ports []int
 
+	// AllowCandidateNpmOnly permits dropping the canonical production Registry
+	// source (https://api.kblabs.ru/api/v1/registry) when rebinding a cloned
+	// candidate snapshot that explicitly carries the candidate provenance marker
+	// (state/journey-candidate-snapshot.json) alongside a loopback npm source and
+	// loopback KB_TEST_REGISTRY_URL. Registry-dependent journeys leave this false.
+	AllowCandidateNpmOnly bool
+
 	// Env overlays extra environment variables onto the isolated host env.
 	Env map[string]string
 
@@ -320,7 +327,7 @@ func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedH
 			return nil, fmt.Errorf("rebind cloned gateway URL: %w", err)
 		}
 		if regURL := firstNonEmpty(cfg.Env["KB_TEST_REGISTRY_URL"], os.Getenv("KB_TEST_REGISTRY_URL")); regURL != "" {
-			if err := rebindClonedMarketplaceSources(platformRoot, activePlatformRoot, regURL); err != nil {
+			if err := rebindClonedMarketplaceSources(platformRoot, activePlatformRoot, regURL, cfg.AllowCandidateNpmOnly); err != nil {
 				cleanupOnErr()
 				return nil, fmt.Errorf("rebind cloned marketplace sources: %w", err)
 			}
@@ -954,17 +961,43 @@ func rebindClonedGatewayConfigFile(cfgPath, baseURL string, port int) error {
 	return nil
 }
 
+const (
+	// CandidateSnapshotMarkerFile is written under the snapshot's shared state
+	// directory by kb-journey-create-base-snapshot.sh for release-candidate npm
+	// fixture bundles.
+	CandidateSnapshotMarkerFile = "journey-candidate-snapshot.json"
+	// CandidateSnapshotMarkerSchema identifies the candidate provenance marker.
+	CandidateSnapshotMarkerSchema = "kb.journey-candidate-snapshot/v1"
+)
+
+type candidateSnapshotMarker struct {
+	Schema           string `json:"schema"`
+	NpmCandidateOnly bool   `json:"npmCandidateOnly"`
+}
+
+func hasCandidateSnapshotMarker(sharedStateDir string) bool {
+	markerPath := filepath.Join(sharedStateDir, CandidateSnapshotMarkerFile)
+	raw, err := os.ReadFile(markerPath)
+	if err != nil {
+		return false
+	}
+	var marker candidateSnapshotMarker
+	if err := json.Unmarshal(raw, &marker); err != nil {
+		return false
+	}
+	return marker.Schema == CandidateSnapshotMarkerSchema && marker.NpmCandidateOnly
+}
+
 // rebindClonedMarketplaceSources updates loopback npm/registry URLs in a
 // disposable snapshot clone's marketplace.sources to registryURL so isolated
 // shards reach the shard-local candidate registry instead of a dead ephemeral
-// port baked during base snapshot creation. When both registryURL and an
-// existing npm source are loopback HTTP URLs (candidate snapshot mode), the
-// default production Registry source (api.kblabs.ru) retained by kb-create is
-// dropped so runtime resolves candidate plugins from the local test fixture
-// instead of failing with KB_MARKETPLACE_TRANSPORT_FAILED. Non-loopback npm
-// URLs (including pinned host aliases and public registries) and non-candidate
-// configs without a loopback npm source are left untouched.
-func rebindClonedMarketplaceSources(platformRoot, activePlatformRoot, registryURL string) error {
+// port baked during base snapshot creation. Only when allowCandidateNpmOnly is
+// true, the snapshot carries the explicit candidate provenance marker, and both
+// registryURL and an existing npm source are loopback HTTP URLs is the
+// canonical production Registry (https://api.kblabs.ru/api/v1/registry) dropped.
+// Non-loopback npm URLs, custom Registry endpoints, Registry-dependent journeys,
+// and non-candidate snapshots are left untouched.
+func rebindClonedMarketplaceSources(platformRoot, activePlatformRoot, registryURL string, allowCandidateNpmOnly bool) error {
 	parsedTarget, err := url.Parse(strings.TrimSpace(registryURL))
 	if err != nil || (parsedTarget.Scheme != "http" && parsedTarget.Scheme != "https") || parsedTarget.Host == "" {
 		return fmt.Errorf("invalid KB_TEST_REGISTRY_URL %q", registryURL)
@@ -974,6 +1007,7 @@ func rebindClonedMarketplaceSources(platformRoot, activePlatformRoot, registryUR
 	if layout, err := versionroot.ForPlatformPath(platformRoot); err == nil {
 		sharedStateDir = layout.SharedStateDir()
 	}
+	dropCanonicalProdRegistry := allowCandidateNpmOnly && hasCandidateSnapshotMarker(sharedStateDir)
 	candidates := []string{
 		filepath.Join(activePlatformRoot, contracts.GeneratedRuntimeConfigPath()),
 		filepath.Join(sharedStateDir, "kb.config.jsonc"),
@@ -986,14 +1020,14 @@ func rebindClonedMarketplaceSources(platformRoot, activePlatformRoot, registryUR
 			continue
 		}
 		seen[cleaned] = true
-		if err := rebindClonedMarketplaceConfigFile(cleaned, targetBase); err != nil {
+		if err := rebindClonedMarketplaceConfigFile(cleaned, targetBase, dropCanonicalProdRegistry); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func rebindClonedMarketplaceConfigFile(cfgPath, targetBase string) error {
+func rebindClonedMarketplaceConfigFile(cfgPath, targetBase string, allowDropCanonicalProdRegistry bool) error {
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -1030,7 +1064,7 @@ func rebindClonedMarketplaceConfigFile(cfgPath, targetBase string) error {
 			break
 		}
 	}
-	dropDefaultProdRegistry := targetIsLoopback && hasLoopbackNpm
+	dropDefaultProdRegistry := allowDropCanonicalProdRegistry && targetIsLoopback && hasLoopbackNpm
 	updated := make([]any, 0, len(sources))
 	changed := false
 	for _, item := range sources {
@@ -1077,10 +1111,19 @@ func rebindClonedMarketplaceConfigFile(cfgPath, targetBase string) error {
 
 func isDefaultProductionRegistryURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+	if err != nil || u.Scheme != "https" {
 		return false
 	}
-	return strings.EqualFold(u.Hostname(), "api.kblabs.ru")
+	if !strings.EqualFold(u.Hostname(), "api.kblabs.ru") {
+		return false
+	}
+	if port := u.Port(); port != "" && port != "443" {
+		return false
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	return strings.TrimRight(u.Path, "/") == "/api/v1/registry"
 }
 
 func isLoopbackHTTPURL(raw string) bool {
