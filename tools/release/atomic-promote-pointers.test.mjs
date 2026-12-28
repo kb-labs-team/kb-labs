@@ -173,6 +173,14 @@ test('verifyRing0Report enforces distinct previousVersion, matching rollbackElap
   assert.equal(verifyRing0Report(makePassingRing0Report(target, { previousVersion: target.version }), expect).valid, false);
   assert.equal(verifyRing0Report(makePassingRing0Report(target, { previousVersion: `v${target.version}` }), expect).valid, false);
   assert.equal(verifyRing0Report(makePassingRing0Report(target, { previousVersion: 'not-semver' }), expect).valid, false);
+  // Equal SemVer precedence (+build metadata) and invalid numeric prerelease leading zero MUST fail even when observations match!
+  for (const previousVersion of [`${target.version}+build.1`, `${target.version}-rc.01`]) {
+    const r = makePassingRing0Report(target, { previousVersion });
+    for (const s of r.steps) {
+      if (s.observedVersion === '1.7.0') s.observedVersion = previousVersion;
+    }
+    assert.equal(verifyRing0Report(r, expect).valid, false, `expected ${previousVersion} to be rejected`);
+  }
   // Contradictory offline_rollback.elapsedMs vs report.rollbackElapsedMs MUST fail!
   const contradictoryTiming = makePassingRing0Report(target);
   contradictoryTiming.steps.find((s) => s.step === 'offline_rollback').elapsedMs = 123;

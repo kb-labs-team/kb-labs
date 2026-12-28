@@ -206,18 +206,22 @@ export function verifyRing0Report(report, {
     );
   }
 
-  // Unconditionally require valid canonical SemVer, distinct previousVersion and targetVersion + all 4 transitions.
-  const SEMVER_CANONICAL = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+  // Unconditionally require valid strict SemVer 2.0.0, distinct precedence for previousVersion and targetVersion + all 4 transitions.
+  const SEMVER_STRICT = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
   const normPrev = typeof report.previousVersion === 'string' ? report.previousVersion.trim().replace(/^v/, '') : '';
   const normTarget = typeof report.targetVersion === 'string' ? report.targetVersion.trim().replace(/^v/, '') : '';
-  if (!normPrev || !SEMVER_CANONICAL.test(normPrev)) {
-    errors.push(`Ring 0 previousVersion must be valid SemVer, got ${JSON.stringify(report.previousVersion)}`);
+  const prevMatch = SEMVER_STRICT.exec(normPrev);
+  const targetMatch = SEMVER_STRICT.exec(normTarget);
+  if (!prevMatch) {
+    errors.push(`Ring 0 previousVersion must be strict SemVer 2.0.0, got ${JSON.stringify(report.previousVersion)}`);
   }
-  if (!normTarget || !SEMVER_CANONICAL.test(normTarget)) {
-    errors.push(`Ring 0 targetVersion must be valid SemVer, got ${JSON.stringify(report.targetVersion)}`);
+  if (!targetMatch) {
+    errors.push(`Ring 0 targetVersion must be strict SemVer 2.0.0, got ${JSON.stringify(report.targetVersion)}`);
   }
-  if (normPrev && normTarget && normPrev === normTarget) {
-    errors.push(`Ring 0 previousVersion and targetVersion must differ after normalization (both are ${normTarget})`);
+  const prevPrecedence = prevMatch ? normPrev.split('+')[0] : '';
+  const targetPrecedence = targetMatch ? normTarget.split('+')[0] : '';
+  if (prevPrecedence && targetPrecedence && prevPrecedence === targetPrecedence) {
+    errors.push(`Ring 0 previousVersion and targetVersion must have distinct SemVer precedence (both are ${targetPrecedence})`);
   }
   const prevCheck = byName.get('verify_previous_version');
   const targetCheck = byName.get('verify_target_version');
