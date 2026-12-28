@@ -394,7 +394,7 @@ func selfUpdateLauncher(ctx context.Context, opts launcherSelfUpdateOptions) (la
 		cleanupStage()
 		if restoreErr != nil {
 			failure := contracts.NewDiag(contracts.CodeRollbackFailed,
-				"Updated kb-create binary failed verification and restoring the previous binary also failed; backup preserved at "+backupPath+".",
+				fmt.Sprintf("Updated launcher binary failed verification and restoring the previous binary also failed; backup preserved at %s.", backupPath),
 				"Run `"+contracts.ShellCommand("mv", "--", backupPath, realPath)+"` to restore the previous binary manually.",
 				errors.Join(verifyErr, restoreErr))
 			failure.Meta = map[string]any{"snapshot": backupPath}
