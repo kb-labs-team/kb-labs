@@ -42,7 +42,7 @@ type Lock struct {
 
 type Item struct {
 	Version                         string                     `json:"version"`
-	Integrity                       string                     `json:"integrity"`
+	Integrity                       string                     `json:"integrity,omitempty"`
 	TreeIntegrity                   string                     `json:"treeIntegrity,omitempty"`
 	ResolvedPath                    string                     `json:"resolvedPath,omitempty"`
 	Package                         string                     `json:"package,omitempty"`
@@ -147,6 +147,27 @@ func EnsureMarketplaceLock(platformRoot string) error {
 	return versionroot.AtomicWriteFile(filepath.Join(kbDir, "marketplace.lock"), append(data, '\n'), 0o600)
 }
 
+func localLinkExists(root, kind, id string, item Item, warn bool) bool {
+	localPath := item.Link
+	if localPath == "" {
+		localPath = item.ResolvedPath
+	}
+	if localPath == "" {
+		return true
+	}
+	candidate := localPath
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(root, filepath.FromSlash(localPath))
+	}
+	if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+		return true
+	}
+	if warn {
+		fmt.Fprintf(os.Stderr, "warning: skipping preserved local Marketplace %s %q because linked directory %q is missing or inaccessible\n", kind, id, candidate)
+	}
+	return false
+}
+
 func snapshotPreservedEntries(platformRoot string, requireInstalled bool) ([]PreservedEntry, error) {
 	lock, err := readLock(platformRoot)
 	if os.IsNotExist(err) {
@@ -165,6 +186,9 @@ func snapshotPreservedEntries(platformRoot string, requireInstalled bool) ([]Pre
 	var preserved []PreservedEntry
 	appendEntry := func(kind, id string, item Item) error {
 		if item.Source == "platform" {
+			return nil
+		}
+		if item.Source == "local" && requireInstalled && !localLinkExists(platformRoot, kind, id, item, true) {
 			return nil
 		}
 		if item.ManagedBy != "" && item.ManagedBy != "release-default" {
@@ -329,11 +353,17 @@ func WriteLock(platformRoot, existingRoot string, artifacts []contracts.Artifact
 	lock := Lock{Schema: Schema, Plugins: make(map[string]Item), Adapters: make(map[string]Item)}
 	if existing != nil {
 		for id, item := range existing.Plugins {
+			if item.Source == "local" && !stagedLockAvailable && !localLinkExists(existingRoot, "plugin", id, item, false) {
+				continue
+			}
 			if item.Source != "platform" && (stagedLockAvailable || item.ManagedBy != "release-default") {
 				lock.Plugins[id] = item
 			}
 		}
 		for id, item := range existing.Adapters {
+			if item.Source == "local" && !stagedLockAvailable && !localLinkExists(existingRoot, "adapter", id, item, false) {
+				continue
+			}
 			if item.Source != "platform" && (stagedLockAvailable || item.ManagedBy != "release-default") {
 				lock.Adapters[id] = item
 			}
