@@ -3639,6 +3639,8 @@
       "structuredDetailFields": [
         "version",
         "attemptedRoot",
+        "attemptedVersion",
+        "attemptedError",
         "recoveryRoot",
         "recoveryStage",
         "runningVersion",

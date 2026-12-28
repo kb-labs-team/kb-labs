@@ -1046,12 +1046,17 @@ func RootConflict(platformRoot string, pid int) *diag.Diag {
 	return hostError(contracts.CodeHostAlreadyRunning, "The KB Labs host for platform root "+platformRoot+" is already running (pid "+pidText+").", "Stop that platform first with `"+command+"`.", nil, meta)
 }
 
-var listenerOwnerTimeout = 2 * time.Second
+var (
+	listenerOwnerTimeout   = 2 * time.Second
+	listenerOwnerWaitDelay = 500 * time.Millisecond
+)
 
 func listenerOwner(port string) portOwner {
 	ctx, cancel := context.WithTimeout(context.Background(), listenerOwnerTimeout)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "lsof", "-nP", "-iTCP:"+port, "-sTCP:LISTEN", "-Fp", "-Fc").Output()
+	cmd := exec.CommandContext(ctx, "lsof", "-nP", "-iTCP:"+port, "-sTCP:LISTEN", "-Fp", "-Fc")
+	cmd.WaitDelay = listenerOwnerWaitDelay
+	output, err := cmd.Output()
 	var owner portOwner
 	if err == nil {
 		for _, line := range strings.Split(string(output), "\n") {

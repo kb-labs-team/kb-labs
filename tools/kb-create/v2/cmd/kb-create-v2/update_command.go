@@ -71,7 +71,7 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 		ScenarioID: input.ScenarioID, Answers: input.Answers, Resume: input.Resume, Executable: input.Executable, Arguments: input.Arguments})
 	if failure != nil {
 		if failure.Code == contracts.CodeLauncherTooOld {
-			if isOfflineUpdateInput(input) {
+			if resolved.Offline || isOfflineUpdateInput(input) {
 				if failure.Hint == "" {
 					failure.Hint = "This update is offline, so kb-create could not self-update. Run online or replace the kb-create binary manually, then retry."
 				} else {
@@ -79,7 +79,8 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 				}
 				return updateCommandResult{}, failure
 			}
-			updatedLauncher, selfErr := maybeSelfUpdateLauncherFromIndex(ctx, input, commandDeps, "")
+			selectedPlatform, _ := failure.Meta["platform"].(string)
+			updatedLauncher, selfErr := maybeSelfUpdateLauncherFromResolved(ctx, input, commandDeps, resolved, selectedPlatform)
 			if selfErr != nil {
 				return updateCommandResult{}, selfErr
 			}
@@ -149,8 +150,22 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 			return updateCommandResult{}, contracts.NewDiag(contracts.CodeApplyFailed,
 				"the project registration state could not be read", "check platform-root permissions, then rerun `"+contracts.ShellCommand("kb-create", "update", "--platform-root", platformRoot)+"`", noticeErr)
 		}
-		return updateCommandResult{OK: true, Operation: "update", Receipt: active, HostRestarted: false, AlreadyUpToDate: true,
-			ProjectRegistrationNotice: registrationNotice}, nil
+		res := updateCommandResult{OK: true, Operation: "update", Receipt: active, HostRestarted: false, AlreadyUpToDate: true,
+			ProjectRegistrationNotice: registrationNotice}
+		if !resolved.Offline && plan.Request.Source != contracts.SourceOffline {
+			updatedLauncher, selfErr := maybeSelfUpdateLauncherFromResolved(ctx, input, commandDeps, resolved, plan.ServiceGraph.PlatformVersion)
+			if selfErr != nil {
+				res.LauncherUpdate = &launcherUpdateResult{
+					Updated:     false,
+					FromVersion: buildVersion,
+					Reason:      "failed",
+					Error:       selfErr.Message,
+				}
+			} else if updatedLauncher != nil {
+				res.LauncherUpdate = updatedLauncher
+			}
+		}
+		return res, nil
 	}
 	plan, failure = planUpdateWithMarketplaceLock(activeRoot, plan, resolved.Catalog, input.RetryCommand)
 	if failure != nil {
@@ -193,12 +208,18 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 		return updateCommandResult{}, failure
 	}
 	result.UpdateSummary = &updateSummary
-	if plan.Request.Source != contracts.SourceOffline {
-		updatedLauncher, selfErr := maybeSelfUpdateLauncherFromCatalog(ctx, input, commandDeps, resolved.Catalog, plan.ServiceGraph.PlatformVersion, plan.BinarySource)
+	if !resolved.Offline && plan.Request.Source != contracts.SourceOffline {
+		updatedLauncher, selfErr := maybeSelfUpdateLauncherFromResolved(ctx, input, commandDeps, resolved, plan.ServiceGraph.PlatformVersion)
 		if selfErr != nil {
-			return updateCommandResult{}, selfErr
-		}
-		if updatedLauncher != nil {
+			// The platform update is already committed and activated; never
+			// discard the committed result or imply that it rolled back.
+			result.LauncherUpdate = &launcherUpdateResult{
+				Updated:     false,
+				FromVersion: buildVersion,
+				Reason:      "failed",
+				Error:       selfErr.Message,
+			}
+		} else if updatedLauncher != nil {
 			result.LauncherUpdate = updatedLauncher
 		}
 	}
@@ -224,27 +245,19 @@ func isOfflineUpdateInput(input updateCommandInput) bool {
 	return false
 }
 
-func maybeSelfUpdateLauncherFromIndex(ctx context.Context, input updateCommandInput, deps commandDependencies, platformVersion string) (*launcherUpdateResult, *diag.Diag) {
-	if input.Index == "" {
-		return nil, nil
-	}
-	source, err := catalog.LoadReleaseIndex(input.Index, input.Index != "")
-	if err != nil {
-		return nil, nil
-	}
-	binarySource, _ := selectBinarySource(input.Direct.BinarySource)
-	return maybeSelfUpdateLauncherFromCatalog(ctx, input, deps, source, platformVersion, binarySource)
-}
-
-func maybeSelfUpdateLauncherFromCatalog(ctx context.Context, input updateCommandInput, deps commandDependencies, source catalog.Catalog, platformVersion, binarySource string) (*launcherUpdateResult, *diag.Diag) {
-	asset, needsUpdate := resolveLauncherBinaryUpdate(source, platformVersion, buildVersion, runtime.GOOS, runtime.GOARCH)
+func maybeSelfUpdateLauncherFromResolved(ctx context.Context, input updateCommandInput, deps commandDependencies, resolved resolvedPlan, platformVersion string) (*launcherUpdateResult, *diag.Diag) {
+	asset, needsUpdate := resolveLauncherBinaryUpdate(resolved.Catalog, platformVersion, buildVersion, runtime.GOOS, runtime.GOARCH)
 	if !needsUpdate {
 		return nil, nil
 	}
-	var indexData, indexSig []byte
-	if input.Index != "" {
-		indexData, _ = os.ReadFile(input.Index)
-		indexSig, _ = os.ReadFile(input.Index + ".sig")
+	indexData, indexSig := resolved.IndexData, resolved.IndexSignature
+	if len(indexData) == 0 && resolved.IndexPath != "" {
+		indexData, _ = os.ReadFile(resolved.IndexPath)
+		indexSig, _ = os.ReadFile(resolved.IndexPath + ".sig")
+	}
+	binarySource := resolved.BinarySource
+	if binarySource == "" {
+		binarySource, _ = selectBinarySource(input.Direct.BinarySource)
 	}
 	opts := launcherSelfUpdateOptions{
 		Executable:      input.Executable,

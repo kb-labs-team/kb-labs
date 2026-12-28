@@ -267,6 +267,13 @@ func renderUpdate(value any) string {
 		if result.AlreadyUpToDate {
 			message = "Platform is already up to date."
 		}
+		if result.LauncherUpdate != nil {
+			if result.LauncherUpdate.Updated {
+				message += fmt.Sprintf("\nLauncher updated: %s -> %s", result.LauncherUpdate.FromVersion, result.LauncherUpdate.ToVersion)
+			} else if result.LauncherUpdate.Error != "" {
+				message += "\nLauncher update failed (platform state unchanged): " + result.LauncherUpdate.Error
+			}
+		}
 		if result.PendingRestart != nil {
 			message += "\n" + renderPendingRestart(result.PendingRestart)
 		}

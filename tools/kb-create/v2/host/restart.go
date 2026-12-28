@@ -2,7 +2,9 @@ package host
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/kb-labs/clikit/diag"
@@ -34,11 +36,21 @@ func RestartWithRecovery(ctx context.Context, root string, previous *ProcessRunn
 		if layoutErr != nil {
 			return RestartOutcome{Stopped: stopped, Info: info, Runner: active}, layoutErr
 		}
+		installed, readErr := receipt.Read(layout.PlatformRoot())
+		if readErr != nil {
+			// Fail safe: never prune snapshots when the active receipt cannot be read.
+			return RestartOutcome{Stopped: stopped, Info: info, Runner: active}, nil
+		}
 		var protected []string
-		if installed, readErr := receipt.Read(root); readErr == nil && installed.SnapshotID != "" {
+		if installed.SnapshotID != "" {
 			protected = append(protected, installed.SnapshotID)
 		}
-		if updateMeta, metaErr := layout.UpdateMetadata(); metaErr == nil && updateMeta.SnapshotID != "" {
+		updateMeta, metaErr := layout.UpdateMetadata()
+		if metaErr != nil && !errors.Is(metaErr, os.ErrNotExist) {
+			// Fail safe: skip destructive pruning when update recovery metadata is unreadable.
+			return RestartOutcome{Stopped: stopped, Info: info, Runner: active}, nil
+		}
+		if metaErr == nil && updateMeta.SnapshotID != "" {
 			protected = append(protected, updateMeta.SnapshotID)
 		}
 		if pruneErr := receipt.PruneSnapshotsProtecting(layout.SnapshotsDir(), contracts.SnapshotRetention(), protected...); pruneErr != nil {
@@ -77,15 +89,17 @@ func RestartWithRecovery(ctx context.Context, root string, previous *ProcessRunn
 		message,
 		"Run `"+contracts.ShellCommand("kb-create", "status", "--platform-root", root)+"` to confirm the restored version is healthy.", err)
 	meta := map[string]any{
-		"attemptedRoot":   filepath.Clean(active.TreeRoot),
-		"recoveryRoot":    filepath.Clean(failedRoot),
-		"recoveryStage":   "restored-last-healthy",
-		"version":         restored.Identity.PlatformVersion,
-		"runningVersion":  restored.Identity.PlatformVersion,
-		"snapshotId":      metadata.SnapshotID,
-		"restoredHealthy": true,
-		"nextCommand":     contracts.ShellCommand("kb-create", "status", "--platform-root", root),
-		"failureReason":   fmt.Sprintf("version %s failed to start: %s", attemptedVersion, err.Error()),
+		"attemptedRoot":    filepath.Clean(active.TreeRoot),
+		"attemptedVersion": attemptedVersion,
+		"attemptedError":   err.Error(),
+		"recoveryRoot":     filepath.Clean(failedRoot),
+		"recoveryStage":    "restored-last-healthy",
+		"version":          restored.Identity.PlatformVersion,
+		"runningVersion":   restored.Identity.PlatformVersion,
+		"snapshotId":       metadata.SnapshotID,
+		"restoredHealthy":  true,
+		"nextCommand":      contracts.ShellCommand("kb-create", "status", "--platform-root", root),
+		"failureReason":    fmt.Sprintf("version %s failed to start: %s", attemptedVersion, err.Error()),
 	}
 	if metadata.LogPath != "" {
 		meta["logPath"] = filepath.Join(layout.InstallRoot(), metadata.LogPath)
@@ -119,6 +133,12 @@ func recoveryFailure(root, attemptedRoot, stage, recoveryRoot, snapshotID string
 		"nextCommand":     next,
 		"failureReason":   reason,
 		"restoredHealthy": restoredHealthy,
+	}
+	if attemptedVersion != "" {
+		meta["attemptedVersion"] = attemptedVersion
+	}
+	if attemptedErr != nil {
+		meta["attemptedError"] = attemptedErr.Error()
 	}
 	failure.Meta = meta
 	return failure

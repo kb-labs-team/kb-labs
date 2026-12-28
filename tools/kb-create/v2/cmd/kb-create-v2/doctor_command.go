@@ -193,7 +193,13 @@ func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperation
 				}
 			}
 		}
-		if layoutErr := layout.Validate(); layoutErr != nil {
+		var layoutErr error
+		if in.Deep {
+			layoutErr = layout.Validate()
+		} else {
+			layoutErr = layout.ValidateFast()
+		}
+		if layoutErr != nil {
 			return nil, unsupportedPlatformLayout(root, layoutErr)
 		}
 		versions, retentionErr := layout.Retained(runningRoot)

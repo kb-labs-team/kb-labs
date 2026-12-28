@@ -45,9 +45,14 @@ type planInput struct {
 }
 
 type resolvedPlan struct {
-	Catalog catalog.Catalog
-	Plan    contracts.ResolvedInstallPlan
-	State   host.State
+	Catalog        catalog.Catalog
+	Plan           contracts.ResolvedInstallPlan
+	State          host.State
+	IndexPath      string
+	IndexData      []byte
+	IndexSignature []byte
+	BinarySource   string
+	Offline        bool
 }
 
 func savedReleaseIndex(home string) string {
@@ -527,6 +532,16 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			source = refreshed
 		}
 	}
+	indexData, _ := os.ReadFile(input.Index)
+	indexSignature, _ := os.ReadFile(input.Index + ".sig")
+	partialResolved := resolvedPlan{
+		Catalog:        source,
+		IndexPath:      input.Index,
+		IndexData:      indexData,
+		IndexSignature: indexSignature,
+		BinarySource:   binarySource,
+		Offline:        effectiveOffline,
+	}
 	registrySource := input.Direct.Registry
 	marketplaceNpmFromPackageRegistry := input.Direct.Registry != ""
 	marketplaceNpmURL := ""
@@ -784,7 +799,7 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 				setRequestRetryHint(response.Error, input, field)
 			}
 		}
-		return resolvedPlan{}, response.Error
+		return partialResolved, response.Error
 	}
 	if err := validateConfigValues(response.Plan.Request, response.Plan.Artifacts); err != nil {
 		return resolvedPlan{}, failure(contracts.CodeInputRequired, "install config contains an unsafe value", "use typed Marketplace source settings and the manifest-declared secret environment reference", err)
@@ -877,7 +892,16 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 			return resolvedPlan{}, failure("KB_INSTALL_SCENARIO_INVALID", "scenario answers could not be saved", "check platform-root permissions, then retry the validated request", err)
 		}
 	}
-	return resolvedPlan{Catalog: source, Plan: *response.Plan, State: state}, nil
+	return resolvedPlan{
+		Catalog:        source,
+		Plan:           *response.Plan,
+		State:          state,
+		IndexPath:      input.Index,
+		IndexData:      indexData,
+		IndexSignature: indexSignature,
+		BinarySource:   binarySource,
+		Offline:        effectiveOffline,
+	}, nil
 }
 
 func gatewayAddressClaimConflict(gatewayURL, platformRoot, operation string) (*diag.Diag, error) {

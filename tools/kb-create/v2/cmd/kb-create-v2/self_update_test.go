@@ -16,10 +16,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
+	"github.com/kb-labs/create/v2/gateway"
+	"github.com/kb-labs/create/v2/receipt"
+	"github.com/kb-labs/create/v2/secrets"
 )
 
 func testLauncherKeyPair(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
@@ -100,8 +104,8 @@ func TestSelfUpdateLauncherSwapsAtomicallyAndPreservesSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if strings.Contains(e.Name(), ".tmp") {
-			t.Fatalf("leftover temp/backup file %q in %s", e.Name(), dir)
+		if strings.Contains(e.Name(), ".tmp") || strings.Contains(e.Name(), ".lock") {
+			t.Fatalf("leftover temp/backup/lock file %q in %s", e.Name(), dir)
 		}
 	}
 }
@@ -153,18 +157,19 @@ func TestSelfUpdateLauncherRefusesTamperedSignatureAndChecksum(t *testing.T) {
 }
 
 // case: S-214.14
-func TestSelfUpdateLauncherRollsBackOnVerifyFailure(t *testing.T) {
+func TestSelfUpdateLauncherDefaultVerifierRollsBackBrokenBinary(t *testing.T) {
 	_, priv := testLauncherKeyPair(t)
-	newBytes := []byte("broken-launcher")
-	sum := fmt.Sprintf("%x", sha256.Sum256(newBytes))
+	// Wrong version emitted by swapped binary triggers mandatory production verifier rollback.
+	badBytes := []byte("#!/bin/sh\necho kb-create 9.9.9\n")
+	sum := fmt.Sprintf("%x", sha256.Sum256(badBytes))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(newBytes)
+		_, _ = w.Write(badBytes)
 	}))
 	defer server.Close()
 
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "kb-create")
-	orig := []byte("known-good-launcher")
+	orig := []byte("#!/bin/sh\necho kb-create 2.1.0\n")
 	if err := os.WriteFile(bin, orig, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -176,13 +181,48 @@ func TestSelfUpdateLauncherRollsBackOnVerifyFailure(t *testing.T) {
 		IndexData:      indexData,
 		IndexSignature: indexSig,
 		Client:         server.Client(),
-		Verify:         func(string) error { return fmt.Errorf("smoke check failed") },
+		// Intentionally leave Verify nil to exercise mandatory production post-swap check.
 	})
 	if failure == nil || !strings.Contains(failure.Message, "previous binary was restored") {
-		t.Fatalf("expected rollback diagnostic, got %#v", failure)
+		t.Fatalf("expected production verifier rollback diagnostic, got %#v", failure)
 	}
 	if got, _ := os.ReadFile(bin); string(got) != string(orig) {
 		t.Fatalf("expected original binary restored, got %q", got)
+	}
+}
+
+// case: S-214.14
+func TestSelfUpdateLauncherRefusesConcurrentDowngrade(t *testing.T) {
+	_, priv := testLauncherKeyPair(t)
+	candidateBytes := []byte("#!/bin/sh\necho kb-create 2.2.0\n")
+	sum := fmt.Sprintf("%x", sha256.Sum256(candidateBytes))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(candidateBytes)
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "kb-create")
+	// Simulate another concurrent update having already installed 2.5.0 on disk
+	// while this process still believes buildVersion is 2.1.0.
+	newerOnDisk := []byte("#!/bin/sh\necho kb-create 2.5.0\n")
+	if err := os.WriteFile(bin, newerOnDisk, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	indexData := []byte(`{"schema":"kb.create.release-index/v2"}`)
+	indexSig := []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, indexData)))
+	res, failure := selfUpdateLauncher(context.Background(), launcherSelfUpdateOptions{
+		Executable: bin, CurrentVersion: "2.1.0",
+		Asset:          launcherAsset{Version: "2.2.0", URL: server.URL + "/bin", SHA256: sum},
+		IndexData:      indexData,
+		IndexSignature: indexSig,
+		Client:         server.Client(),
+	})
+	if failure != nil || res.Updated || res.Reason != "already-up-to-date" || res.FromVersion != "2.5.0" {
+		t.Fatalf("expected stale candidate refused without downgrade, got res=%#v err=%v", res, failure)
+	}
+	if got, _ := os.ReadFile(bin); string(got) != string(newerOnDisk) {
+		t.Fatalf("newer launcher on disk was overwritten: %q", got)
 	}
 }
 
@@ -232,33 +272,34 @@ func TestSelfUpdateLauncherRefusesReadOnlyDirectory(t *testing.T) {
 }
 
 // case: S-214.14
-func TestSelfUpdateLauncherOfflineAndNoDowngrade(t *testing.T) {
-	t.Setenv("KB_CREATE_RELEASE_INDEX_PUBLIC_KEY", "")
-	var hits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		_, _ = w.Write([]byte("new"))
-	}))
-	defer server.Close()
-
-	res, failure := selfUpdateLauncher(context.Background(), launcherSelfUpdateOptions{
-		Executable: "/nonexistent/kb-create", CurrentVersion: "2.1.0", Offline: true,
-		Asset:  launcherAsset{Version: "2.2.0", URL: server.URL + "/bin", SHA256: strings.Repeat("a", 64)},
-		Client: server.Client(),
-	})
-	if failure != nil || res.Updated || res.Reason != "offline" || hits.Load() != 0 {
-		t.Fatalf("offline self-update = %#v err=%v hits=%d", res, failure, hits.Load())
-	}
-
+func TestResolveLauncherBinaryUpdateStrictPlatformAndVersion(t *testing.T) {
 	source := catalog.Catalog{
-		Platforms: []catalog.PlatformBundle{{
-			Version: "2.2.0",
-			Binaries: []catalog.Binary{{
-				ID: "kb-create", Version: "2.2.0", OS: runtime.GOOS, Arch: runtime.GOARCH,
-				URL: server.URL + "/bin", SHA256: strings.Repeat("a", 64),
-			}},
-		}},
+		Platforms: []catalog.PlatformBundle{
+			{
+				Version: "2.2.0",
+				Binaries: []catalog.Binary{{
+					ID: "kb-create", Version: "2.2.0", OS: runtime.GOOS, Arch: runtime.GOARCH,
+					URL: "https://example.invalid/2.2.0/kb-create", SHA256: strings.Repeat("a", 64),
+				}},
+			},
+			{
+				Version:            "2.3.0",
+				MinLauncherVersion: "2.3.0",
+				Binaries: []catalog.Binary{{
+					ID: "kb-create", Version: "2.2.5", OS: runtime.GOOS, Arch: runtime.GOARCH,
+					URL: "https://example.invalid/2.3.0/kb-create", SHA256: strings.Repeat("b", 64),
+				}},
+			},
+			{
+				Version: "2.4.0",
+				Binaries: []catalog.Binary{{
+					ID: "kb-create", OS: runtime.GOOS, Arch: runtime.GOARCH,
+					URL: "https://example.invalid/2.4.0/kb-create", SHA256: strings.Repeat("c", 64),
+				}},
+			},
+		},
 	}
+	// Never downgrade or self-update dev.
 	if _, ok := resolveLauncherBinaryUpdate(source, "2.2.0", "2.5.0", runtime.GOOS, runtime.GOARCH); ok {
 		t.Fatal("expected newer launcher 2.5.0 never to downgrade to 2.2.0")
 	}
@@ -268,6 +309,21 @@ func TestSelfUpdateLauncherOfflineAndNoDowngrade(t *testing.T) {
 	if _, ok := resolveLauncherBinaryUpdate(source, "2.2.0", "dev", runtime.GOOS, runtime.GOARCH); ok {
 		t.Fatal("expected dev launcher not to trigger self-update")
 	}
+	// Never fall back to another platform when explicit platform is missing or empty.
+	if _, ok := resolveLauncherBinaryUpdate(source, "", "2.1.0", runtime.GOOS, runtime.GOARCH); ok {
+		t.Fatal("expected empty platform version not to fall back to first platform")
+	}
+	if _, ok := resolveLauncherBinaryUpdate(source, "9.9.9", "2.1.0", runtime.GOOS, runtime.GOARCH); ok {
+		t.Fatal("expected unknown explicit platform not to fall back to another platform")
+	}
+	// Refuse incompatible candidate binary (< platform.minLauncherVersion).
+	if _, ok := resolveLauncherBinaryUpdate(source, "2.3.0", "2.1.0", runtime.GOOS, runtime.GOARCH); ok {
+		t.Fatal("expected incompatible launcher 2.2.5 < minLauncherVersion 2.3.0 to be rejected")
+	}
+	// Refuse binary with no authoritative version metadata (never guess from platform.Version).
+	if _, ok := resolveLauncherBinaryUpdate(source, "2.4.0", "2.1.0", runtime.GOOS, runtime.GOARCH); ok {
+		t.Fatal("expected binary lacking authoritative version metadata to be rejected")
+	}
 	asset, ok := resolveLauncherBinaryUpdate(source, "2.2.0", "2.1.0", runtime.GOOS, runtime.GOARCH)
 	if !ok || asset.Version != "2.2.0" {
 		t.Fatalf("expected upgrade 2.1.0 -> 2.2.0, got ok=%v asset=%#v", ok, asset)
@@ -275,10 +331,15 @@ func TestSelfUpdateLauncherOfflineAndNoDowngrade(t *testing.T) {
 }
 
 // case: S-214.14
-func TestUpdateOfflineAndOnlineWhenLauncherTooOld(t *testing.T) {
+func TestBareUpdateWithoutIndexFlagRecoversFromMinLauncherVersionAndSignedDefaultIndex(t *testing.T) {
 	previousVersion := buildVersion
 	t.Cleanup(func() { buildVersion = previousVersion })
 	buildVersion = "2.1.0"
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+	_, priv := testLauncherKeyPair(t)
 
 	cat := testReleaseCatalog(t, "2.2.0")
 	cat.Platforms[0].MinLauncherVersion = "2.2.0"
@@ -294,26 +355,48 @@ func TestUpdateOfflineAndOnlineWhenLauncherTooOld(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	indexPath := filepath.Join(t.TempDir(), "release-index.json")
-	if err := os.WriteFile(indexPath, indexBytes, 0o600); err != nil {
+	defaultIndexPath := savedReleaseIndex(home)
+	if err := os.MkdirAll(filepath.Dir(defaultIndexPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
+	if err := os.WriteFile(defaultIndexPath, indexBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sig := []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, indexBytes)))
+	if err := os.WriteFile(defaultIndexPath+".sig", sig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Ensure gateway data dir exists cleanly.
+	_ = gateway.DataDir(home)
+
+	var gotSigLen int
 	var selfUpdateCalls atomic.Int32
 	deps := commandDependencies{
 		NodeCheck: func() error { return nil },
 		SelfUpdate: func(_ context.Context, opts launcherSelfUpdateOptions) (launcherUpdateResult, *diag.Diag) {
 			selfUpdateCalls.Add(1)
+			gotSigLen = len(opts.IndexSignature)
 			return launcherUpdateResult{Updated: true, FromVersion: opts.CurrentVersion, ToVersion: opts.Asset.Version, Path: "/tmp/kb-create"}, nil
 		},
 	}
 
-	// Offline: zero self-update attempts, clear offline hint.
+	root := t.TempDir()
+	// Bare update: Index is intentionally empty!
+	_, onlineErr := executeUpdate(context.Background(), updateCommandInput{
+		Direct:       directRequest{PlatformRoot: root, PlatformVersion: "2.2.0"},
+		RetryCommand: "kb-create update",
+	}, deps)
+	if onlineErr == nil || onlineErr.Code != contracts.CodeLauncherTooOld {
+		t.Fatalf("expected KB_INSTALL_LAUNCHER_TOO_OLD after self-update prompt to rerun, got %#v", onlineErr)
+	}
+	if selfUpdateCalls.Load() != 1 || gotSigLen == 0 || onlineErr.Meta["launcherUpdated"] != true {
+		t.Fatalf("bare update self-update failed: calls=%d sigLen=%d meta=%#v", selfUpdateCalls.Load(), gotSigLen, onlineErr.Meta)
+	}
+
+	// Offline bare update: zero self-update calls, clear offline hint.
+	selfUpdateCalls.Store(0)
 	_, offlineErr := executeUpdate(context.Background(), updateCommandInput{
-		Index: indexPath,
-		Direct: directRequest{
-			PlatformRoot: root, PlatformVersion: "2.2.0", Offline: true,
-		},
+		Direct:       directRequest{PlatformRoot: root, PlatformVersion: "2.2.0", Offline: true},
 		RetryCommand: "kb-create update --offline",
 	}, deps)
 	if offlineErr == nil || offlineErr.Code != contracts.CodeLauncherTooOld {
@@ -322,19 +405,97 @@ func TestUpdateOfflineAndOnlineWhenLauncherTooOld(t *testing.T) {
 	if !strings.Contains(strings.ToLower(offlineErr.Hint), "offline") || selfUpdateCalls.Load() != 0 {
 		t.Fatalf("offline error hint=%q calls=%d", offlineErr.Hint, selfUpdateCalls.Load())
 	}
+}
 
-	// Online: triggers self-update and reports launcherUpdated=true.
-	_, onlineErr := executeUpdate(context.Background(), updateCommandInput{
-		Index: indexPath,
-		Direct: directRequest{
-			PlatformRoot: root, PlatformVersion: "2.2.0",
+// case: S-214.14
+func TestUpdateAlreadyUpToDateStillReconcilesLauncher(t *testing.T) {
+	previousVersion := buildVersion
+	t.Cleanup(func() { buildVersion = previousVersion })
+	buildVersion = "2.1.0"
+
+	inst := newInstallation(t)
+	platformRoot := platformRootForTest(t, inst.root)
+	cat := testReleaseCatalog(t, "1.0.0")
+	cat.Platforms[0].Config = append(cat.Platforms[0].Config, contracts.ConfigRequirement{
+		ID: "platform.adapterOptions", Path: "/platform/adapterOptions", Default: `{"serviceTransport":{"services":{}}}`,
+	})
+	replaced := false
+	for i := range cat.Platforms[0].Binaries {
+		b := &cat.Platforms[0].Binaries[i]
+		if b.ID == "kb-create" && b.OS == runtime.GOOS && b.Arch == runtime.GOARCH {
+			b.Version = "2.2.0"
+			b.URL = "https://example.invalid/v2.2.0-binaries/kb-create"
+			b.SHA256 = strings.Repeat("d", 64)
+			b.Filename = "kb-create"
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		cat.Platforms[0].Binaries = append(cat.Platforms[0].Binaries, catalog.Binary{
+			ID: "kb-create", Version: "2.2.0", OS: runtime.GOOS, Arch: runtime.GOARCH,
+			URL: "https://example.invalid/v2.2.0-binaries/kb-create", SHA256: strings.Repeat("d", 64), Filename: "kb-create",
+		})
+	}
+	sealed, err := sealTestCatalog(t, cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexBytes, err := json.Marshal(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexPath := filepath.Join(t.TempDir(), "release-index.json")
+	if err := os.WriteFile(indexPath, indexBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	active, err := receipt.Read(platformRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active.Plan.ServiceGraph.PlatformVersion = "1.0.0"
+	active.Plan.Host = nil
+	active.Plan.Request.PlatformRoot = inst.root
+	active.Plan.Request.Platform = contracts.VersionSelector{Version: "1.0.0"}
+	active.Plan.Request.ServiceProfile = "default"
+	active.Plan.PlatformChannel = "stable"
+	active.Plan.Artifacts = []contracts.Artifact{{ID: "platform", Kind: "platform", Package: "@kb-labs/platform", Version: "1.0.0", SHA256: strings.Repeat("1", 64), ResolvedFrom: "registry"}}
+	if err := receipt.Write(platformRoot, active); err != nil {
+		t.Fatal(err)
+	}
+	store := secrets.Store{PlatformRoot: platformRoot}
+	_ = store.Put("installation.id", active.InstallationID)
+
+	var calls atomic.Int32
+	deps := commandDependencies{
+		NodeCheck: func() error { return nil },
+		SelfUpdate: func(_ context.Context, opts launcherSelfUpdateOptions) (launcherUpdateResult, *diag.Diag) {
+			calls.Add(1)
+			return launcherUpdateResult{Updated: true, FromVersion: opts.CurrentVersion, ToVersion: opts.Asset.Version, Path: inst.launcher}, nil
 		},
-		RetryCommand: "kb-create update",
+	}
+	res, failure := executeUpdate(context.Background(), updateCommandInput{
+		Index:      indexPath,
+		Executable: inst.launcher,
+		Direct:     directRequest{PlatformRoot: inst.root, PlatformVersion: "1.0.0", ServiceProfile: "default"},
 	}, deps)
-	if onlineErr == nil || onlineErr.Code != contracts.CodeLauncherTooOld {
-		t.Fatalf("expected KB_INSTALL_LAUNCHER_TOO_OLD after self-update prompt to rerun, got %#v", onlineErr)
+	if failure != nil {
+		t.Fatalf("executeUpdate already-up-to-date failed: %v", failure)
 	}
-	if selfUpdateCalls.Load() != 1 || onlineErr.Meta["launcherUpdated"] != true || onlineErr.Meta["launcherToVersion"] != "2.2.0" {
-		t.Fatalf("online self-update metadata mismatch: calls=%d meta=%#v", selfUpdateCalls.Load(), onlineErr.Meta)
+	if !res.OK || !res.AlreadyUpToDate || calls.Load() != 1 || res.LauncherUpdate == nil || !res.LauncherUpdate.Updated || res.LauncherUpdate.ToVersion != "2.2.0" {
+		t.Fatalf("expected alreadyUpToDate with launcher update, got res=%#v calls=%d", res, calls.Load())
 	}
+	// Verify launcher failure on already-up-to-date preserves AlreadyUpToDate=true and surfaces Error.
+	deps.SelfUpdate = func(_ context.Context, _ launcherSelfUpdateOptions) (launcherUpdateResult, *diag.Diag) {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed, "directory read-only", "fix perms", nil)
+	}
+	res2, failure2 := executeUpdate(context.Background(), updateCommandInput{
+		Index:      indexPath,
+		Executable: inst.launcher,
+		Direct:     directRequest{PlatformRoot: inst.root, PlatformVersion: "1.0.0", ServiceProfile: "default"},
+	}, deps)
+	if failure2 != nil || !res2.OK || !res2.AlreadyUpToDate || res2.LauncherUpdate == nil || res2.LauncherUpdate.Updated || res2.LauncherUpdate.Error == "" {
+		t.Fatalf("expected preserved alreadyUpToDate with explicit launcher error, got res=%#v err=%v", res2, failure2)
+	}
+	_ = time.Second
 }

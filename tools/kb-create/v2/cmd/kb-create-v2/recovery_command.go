@@ -333,7 +333,7 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 	operation := swap.Operation{Name: "rollback", PreviousVersion: outgoing.Plan.ServiceGraph.PlatformVersion,
 		Change: func(ctx context.Context, _ bool) (_ string, changeErr error) {
 			if input.Artifacts == nil {
-				if intactRoot, ok := findIntactRollbackRoot(layout, targetReceipt, outgoingRoot); ok {
+				if intactRoot, ok := findIntactRollbackRoot(layout, snapshot, targetReceipt, outgoingRoot); ok {
 					fmt.Fprintf(transcript, "Fast offline rollback: reusing intact version root %s\n", intactRoot)
 					if err := shim.EnsureVersionTarget(platformRoot, intactRoot); err != nil {
 						return "", err
@@ -427,61 +427,117 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 	return recoveryMutationResult{Snapshot: recovery, WasRunning: result.WasRunning, LogPath: transcript.Path()}, nil
 }
 
-func findIntactRollbackRoot(layout versionroot.Layout, targetReceipt contracts.InstallReceipt, outgoingRoot string) (string, bool) {
+func findIntactRollbackRoot(layout versionroot.Layout, snapshot contracts.Snapshot, targetReceipt contracts.InstallReceipt, outgoingRoot string) (string, bool) {
 	if targetReceipt.ID == "" || targetReceipt.InstallationID == "" || targetReceipt.Plan.PlanHash == "" {
 		return "", false
 	}
 	outgoingClean := filepath.Clean(outgoingRoot)
-	var candidates []string
-	if lastHealthy, err := layout.LastHealthyRoot(); err == nil && lastHealthy != "" {
-		candidates = append(candidates, lastHealthy)
+	checkCandidate := func(candidate string) (string, bool) {
+		clean := filepath.Clean(candidate)
+		if clean == outgoingClean {
+			return "", false
+		}
+		if !candidateMatchesSnapshotAndArtifacts(clean, snapshot, targetReceipt) {
+			return "", false
+		}
+		return clean, true
 	}
-	if recoveryRoot, err := layout.RecoveryRoot(); err == nil && recoveryRoot != "" {
-		candidates = append(candidates, recoveryRoot)
+	// Lazy bounded evaluation: check recorded metadata roots first without any
+	// recursive ValidateStructure walk, returning as soon as one verifies cleanly.
+	seen := make(map[string]struct{})
+	if metadataRoots, err := layout.CandidateRecoveryRoots(); err == nil {
+		for _, candidate := range metadataRoots {
+			clean := filepath.Clean(candidate)
+			if _, already := seen[clean]; already {
+				continue
+			}
+			seen[clean] = struct{}{}
+			if resolved, ok := checkCandidate(clean); ok {
+				return resolved, true
+			}
+		}
 	}
 	entries, err := os.ReadDir(layout.VersionsDir())
 	if err == nil {
 		for _, entry := range entries {
-			if !entry.IsDir() || len(entry.Name()) > 0 && entry.Name()[0] == '.' {
+			if !entry.IsDir() || (len(entry.Name()) > 0 && entry.Name()[0] == '.') {
 				continue
 			}
-			candidates = append(candidates, filepath.Join(layout.VersionsDir(), entry.Name()))
+			clean := filepath.Clean(filepath.Join(layout.VersionsDir(), entry.Name()))
+			if _, already := seen[clean]; already {
+				continue
+			}
+			seen[clean] = struct{}{}
+			if resolved, ok := checkCandidate(clean); ok {
+				return resolved, true
+			}
 		}
-	}
-	seen := make(map[string]struct{}, len(candidates))
-	for _, candidate := range candidates {
-		clean := filepath.Clean(candidate)
-		if clean == outgoingClean {
-			continue
-		}
-		if _, already := seen[clean]; already {
-			continue
-		}
-		seen[clean] = struct{}{}
-		contractPath := filepath.Join(clean, ".kb", "v2", "platform-layout.json")
-		contractData, err := os.ReadFile(contractPath)
-		if err != nil || !bytes.Equal(contractData, contracts.PlatformLayoutDocument()) {
-			continue
-		}
-		installed, err := receipt.Read(clean)
-		if err != nil {
-			continue
-		}
-		if installed.InstallationID != targetReceipt.InstallationID ||
-			installed.ID != targetReceipt.ID ||
-			installed.Plan.PlanHash != targetReceipt.Plan.PlanHash {
-			continue
-		}
-		check, err := verify.RunWithConfigRoot(installed.Plan, time.Now().UTC(), clean)
-		if err != nil {
-			continue
-		}
-		if targetReceipt.Verification.ConfigSHA256 != "" && check.ConfigSHA256 != targetReceipt.Verification.ConfigSHA256 {
-			continue
-		}
-		return clean, true
 	}
 	return "", false
+}
+
+func candidateMatchesSnapshotAndArtifacts(dir string, snapshot contracts.Snapshot, targetReceipt contracts.InstallReceipt) bool {
+	contractPath := filepath.Join(dir, ".kb", "v2", "platform-layout.json")
+	info, err := os.Lstat(contractPath)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return false
+	}
+	contractData, err := os.ReadFile(contractPath)
+	if err != nil || !bytes.Equal(contractData, contracts.PlatformLayoutDocument()) {
+		return false
+	}
+	installed, err := receipt.Read(dir)
+	if err != nil {
+		return false
+	}
+	if installed.InstallationID != targetReceipt.InstallationID ||
+		installed.ID != targetReceipt.ID ||
+		installed.Plan.PlanHash != targetReceipt.Plan.PlanHash {
+		return false
+	}
+	// Every managed file captured in the snapshot must exist as a regular
+	// non-symlink file and match byte-for-byte before fast reuse is allowed.
+	for relative, want := range snapshot.Files {
+		path := filepath.Join(dir, filepath.FromSlash(relative))
+		fInfo, err := os.Lstat(path)
+		if err != nil || fInfo.Mode()&os.ModeSymlink != 0 || !fInfo.Mode().IsRegular() {
+			return false
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, want) {
+			return false
+		}
+	}
+	check, err := verify.RunWithConfigRoot(installed.Plan, time.Now().UTC(), dir)
+	if err != nil {
+		return false
+	}
+	if targetReceipt.Verification.ConfigSHA256 != "" && check.ConfigSHA256 != targetReceipt.Verification.ConfigSHA256 {
+		return false
+	}
+	// Verify every declared installed artifact projection is present (O(N), no WalkDir).
+	for _, artifact := range installed.Plan.Artifacts {
+		if artifact.IsBinary() {
+			binPath := filepath.Join(dir, ".kb", "v2", "bin", filepath.Base(artifact.Target))
+			if bInfo, err := os.Lstat(binPath); err != nil || bInfo.Mode()&os.ModeSymlink != 0 || !bInfo.Mode().IsRegular() {
+				return false
+			}
+			continue
+		}
+		if artifact.Package != "" {
+			pkgJSON := filepath.Join(dir, "node_modules", filepath.FromSlash(artifact.Package), "package.json")
+			if _, err := os.Stat(pkgJSON); err != nil {
+				return false
+			}
+		}
+	}
+	if installed.Plan.Host != nil && installed.Plan.Host.Command != "" && !filepath.IsAbs(installed.Plan.Host.Command) {
+		hostCmd := filepath.Join(dir, filepath.FromSlash(installed.Plan.Host.Command))
+		if _, err := os.Stat(hostCmd); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 type recoveryMutationResult struct {

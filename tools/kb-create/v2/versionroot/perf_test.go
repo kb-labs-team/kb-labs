@@ -40,3 +40,28 @@ func TestValidateFastSkipsDeepNodeModulesAndStoreWalk(t *testing.T) {
 		t.Fatal("Validate must still detect escaping symlink inside node_modules")
 	}
 }
+
+// case: S-025.13
+func TestValidateStructureFastRejectsSymlinkedCriticalIdentityFiles(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "install")
+	layout, _ := initialLayout(t, root, "1.0.0")
+
+	outside := t.TempDir()
+	fakeMeta := filepath.Join(outside, "layout.json")
+	origMeta, err := os.ReadFile(layout.metadataPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fakeMeta, origMeta, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(layout.metadataPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(fakeMeta, layout.metadataPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.ValidateStructureFast(); err == nil {
+		t.Fatal("ValidateStructureFast must reject symlinked critical metadata file")
+	}
+}

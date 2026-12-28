@@ -9,9 +9,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/create/v2/artifacts"
@@ -27,6 +30,7 @@ type launcherUpdateResult struct {
 	Path        string `json:"path,omitempty"`
 	SHA256      string `json:"sha256,omitempty"`
 	Reason      string `json:"reason,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 type launcherAsset struct {
@@ -47,10 +51,22 @@ type launcherSelfUpdateOptions struct {
 	IndexData       []byte
 	IndexSignature  []byte
 	Client          *http.Client
+	LockTimeout     time.Duration
 	SwapHook        func(stagedPath, realPath string) error
 	Verify          func(realPath string) error
+	ProbeVersion    func(realPath string) (string, error)
 }
 
+var (
+	defaultLauncherVerifyTimeout = 5 * time.Second
+	defaultLauncherLockTimeout   = 10 * time.Second
+	launcherVersionPattern       = regexp.MustCompile(`\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\b`)
+)
+
+// resolveLauncherBinaryUpdate selects the authoritative kb-create launcher
+// binary for the explicitly selected platform bundle and OS/arch. It refuses
+// to guess a platform or launcher version, refuses to downgrade, and requires
+// the selected launcher version to satisfy platform.MinLauncherVersion.
 func resolveLauncherBinaryUpdate(source catalog.Catalog, platformVersion, currentVersion, goos, goarch string) (launcherAsset, bool) {
 	if currentVersion == "" || currentVersion == "dev" {
 		return launcherAsset{}, false
@@ -65,29 +81,17 @@ func resolveLauncherBinaryUpdate(source catalog.Catalog, platformVersion, curren
 	if err != nil {
 		return launcherAsset{}, false
 	}
+	if platformVersion == "" {
+		return launcherAsset{}, false
+	}
 	var platform catalog.PlatformBundle
 	foundPlatform := false
 	for _, candidate := range source.Platforms {
-		if platformVersion != "" && candidate.Version == platformVersion {
+		if candidate.Version == platformVersion {
 			platform = candidate
 			foundPlatform = true
 			break
 		}
-	}
-	if !foundPlatform && platformVersion == "" {
-		if stable := source.Channels[contracts.ChannelStable]; stable != "" {
-			for _, candidate := range source.Platforms {
-				if candidate.Version == stable {
-					platform = candidate
-					foundPlatform = true
-					break
-				}
-			}
-		}
-	}
-	if !foundPlatform && len(source.Platforms) > 0 {
-		platform = source.Platforms[0]
-		foundPlatform = true
 	}
 	if !foundPlatform {
 		return launcherAsset{}, false
@@ -103,24 +107,32 @@ func resolveLauncherBinaryUpdate(source catalog.Catalog, platformVersion, curren
 	if matched == nil || matched.URL == "" || matched.SHA256 == "" {
 		return launcherAsset{}, false
 	}
-	targetVersion := matched.Version
+	targetVersion := strings.TrimSpace(matched.Version)
 	if targetVersion == "" && source.Compatibility != nil {
 		suffix := ":" + goos + "/" + goarch
 		for _, label := range source.Compatibility.Labels {
 			if label.Kind == "binary" && label.ArtifactID == "kb-create" && strings.HasSuffix(label.ID, suffix) && label.Version != "" {
-				if matchesPlatformLabel(label, platform.Version) {
-					targetVersion = label.Version
+				if requiresPlatformLabel(label, platform.Version) {
+					targetVersion = strings.TrimSpace(label.Version)
 					break
 				}
 			}
 		}
 	}
+	// Require authoritative launcher version metadata; never guess from platform.Version.
 	if targetVersion == "" {
-		targetVersion = platform.Version
+		return launcherAsset{}, false
 	}
 	targetSemver, err := semrange.ParseVersion(targetVersion)
 	if err != nil {
 		return launcherAsset{}, false
+	}
+	// Ensure candidate launcher satisfies the selected platform's minLauncherVersion.
+	if platform.MinLauncherVersion != "" {
+		minSemver, minErr := semrange.ParseVersion(platform.MinLauncherVersion)
+		if minErr != nil || !semrange.AtLeast(minSemver).Satisfies(targetSemver) {
+			return launcherAsset{}, false
+		}
 	}
 	// Never downgrade an equal or already-newer launcher.
 	if semrange.AtLeast(targetSemver).Satisfies(currentSemver) {
@@ -135,9 +147,9 @@ func resolveLauncherBinaryUpdate(source catalog.Catalog, platformVersion, curren
 	}, true
 }
 
-func matchesPlatformLabel(label catalog.CompatibilityLabel, platformVersion string) bool {
-	if len(label.Requires) == 0 || platformVersion == "" {
-		return true
+func requiresPlatformLabel(label catalog.CompatibilityLabel, platformVersion string) bool {
+	if platformVersion == "" || len(label.Requires) == 0 {
+		return false
 	}
 	want := "platform@" + platformVersion
 	for _, req := range label.Requires {
@@ -148,7 +160,10 @@ func matchesPlatformLabel(label catalog.CompatibilityLabel, platformVersion stri
 	return false
 }
 
-func selfUpdateLauncher(_ context.Context, opts launcherSelfUpdateOptions) (launcherUpdateResult, *diag.Diag) {
+func selfUpdateLauncher(ctx context.Context, opts launcherSelfUpdateOptions) (launcherUpdateResult, *diag.Diag) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if opts.Offline {
 		return launcherUpdateResult{
 			Updated:     false,
@@ -160,25 +175,31 @@ func selfUpdateLauncher(_ context.Context, opts launcherSelfUpdateOptions) (laun
 	if opts.Executable == "" {
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
 			"The running kb-create executable path could not be determined for self-update.",
-			"Download the updated kb-create launcher manually and retry `kb-create update`.", nil)
+			"Download the updated kb-create launcher manually and retry `"+contracts.ShellCommand("kb-create", "update")+"`.", nil)
 	}
 	expectedSHA := strings.ToLower(strings.TrimSpace(opts.Asset.SHA256))
 	if len(expectedSHA) != sha256.Size*2 {
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid,
 			"The release index launcher entry is missing a valid SHA-256 digest.",
-			"Use a verified release index and retry `kb-create update`.",
+			"Use a verified release index and retry `"+contracts.ShellCommand("kb-create", "update")+"`.",
 			fmt.Errorf("invalid launcher sha256 %q", opts.Asset.SHA256))
 	}
 	if _, err := hex.DecodeString(expectedSHA); err != nil {
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid,
 			"The release index launcher entry has a malformed SHA-256 digest.",
-			"Use a verified release index and retry `kb-create update`.", err)
+			"Use a verified release index and retry `"+contracts.ShellCommand("kb-create", "update")+"`.", err)
+	}
+	targetSemver, err := semrange.ParseVersion(opts.Asset.Version)
+	if err != nil {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid,
+			"The release index launcher entry has an invalid semantic version.",
+			"Use a verified release index and retry `"+contracts.ShellCommand("kb-create", "update")+"`.", err)
 	}
 	if catalog.HasTrustedReleaseIndexKey() || len(opts.IndexSignature) > 0 {
 		if len(opts.IndexSignature) == 0 || len(opts.IndexData) == 0 {
 			return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeReleaseIndexInvalid,
 				"Launcher self-update requires a verified Ed25519 release-index signature.",
-				"Ensure release-index.json.sig is present beside the release index and retry `kb-create update`.",
+				"Ensure release-index.json.sig is present beside the release index and retry `"+contracts.ShellCommand("kb-create", "update")+"`.",
 				fmt.Errorf("missing release-index.json.sig for launcher self-update"))
 		}
 		if err := catalog.VerifyIndexSignature(opts.IndexData, opts.IndexSignature); err != nil {
@@ -233,22 +254,55 @@ func selfUpdateLauncher(_ context.Context, opts launcherSelfUpdateOptions) (laun
 	if opts.Asset.SizeBytes > 0 && int64(len(data)) != opts.Asset.SizeBytes {
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeApplyFailed,
 			fmt.Sprintf("Downloaded kb-create %s size mismatch: expected %d bytes, got %d bytes.", opts.Asset.Version, opts.Asset.SizeBytes, len(data)),
-			"Retry `kb-create update` or download the launcher binary manually.",
+			"Retry `"+contracts.ShellCommand("kb-create", "update")+"` or download the launcher binary manually.",
 			fmt.Errorf("size mismatch: expected %d, got %d", opts.Asset.SizeBytes, len(data)))
 	}
 	actualSum := fmt.Sprintf("%x", sha256.Sum256(data))
 	if actualSum != expectedSHA {
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeApplyFailed,
 			fmt.Sprintf("Downloaded kb-create %s checksum mismatch: expected %s, got %s.", opts.Asset.Version, expectedSHA, actualSum),
-			"Refusing to replace the launcher binary; retry `kb-create update` from a trusted mirror.",
+			"Refusing to replace the launcher binary; retry `"+contracts.ShellCommand("kb-create", "update")+"` from a trusted mirror.",
 			fmt.Errorf("checksum mismatch: expected %s, got %s", expectedSHA, actualSum))
+	}
+
+	// Acquire an executable-scoped advisory lock and re-check the installed
+	// executable's actual version before replacing it so concurrent updates
+	// can never downgrade a newer launcher.
+	lockTimeout := opts.LockTimeout
+	if lockTimeout <= 0 {
+		lockTimeout = defaultLauncherLockTimeout
+	}
+	releaseLock, err := acquireSelfUpdateLock(ctx, installDir, realPath, lockTimeout)
+	if err != nil {
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationInProgress,
+			"Another launcher self-update is already in progress for this executable.",
+			"Wait for the concurrent update to finish, then retry `"+contracts.ShellCommand("kb-create", "update")+"`.", err)
+	}
+	defer releaseLock()
+
+	probe := opts.ProbeVersion
+	if probe == nil {
+		probe = probeLauncherVersion
+	}
+	if installedVersion, probeErr := probe(realPath); probeErr == nil && installedVersion != "" && installedVersion != "dev" {
+		if installedSemver, parseErr := semrange.ParseVersion(installedVersion); parseErr == nil {
+			if semrange.AtLeast(targetSemver).Satisfies(installedSemver) {
+				return launcherUpdateResult{
+					Updated:     false,
+					FromVersion: installedVersion,
+					ToVersion:   opts.Asset.Version,
+					Path:        realPath,
+					Reason:      "already-up-to-date",
+				}, nil
+			}
+		}
 	}
 
 	stagedFile, err := os.CreateTemp(installDir, ".kb-create-update-*.tmp")
 	if err != nil {
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
 			fmt.Sprintf("Cannot create self-update staging file in %s.", installDir),
-			"Check permissions and free disk space in "+installDir+" and retry.", err)
+			"Check permissions and free disk space, then retry `"+contracts.ShellCommand("kb-create", "update")+"`.", err)
 	}
 	stagedPath := stagedFile.Name()
 	cleanupStage := func() { _ = os.Remove(stagedPath) }
@@ -257,27 +311,27 @@ func selfUpdateLauncher(_ context.Context, opts launcherSelfUpdateOptions) (laun
 		cleanupStage()
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
 			"Cannot set executable permissions on staged kb-create binary.",
-			"Check permissions on "+installDir+" and retry.", err)
+			"Check directory permissions and retry `"+contracts.ShellCommand("kb-create", "update")+"`.", err)
 	}
 	if _, err := stagedFile.Write(data); err != nil {
 		_ = stagedFile.Close()
 		cleanupStage()
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
 			"Failed to write staged kb-create binary.",
-			"Check free disk space in "+installDir+" and retry.", err)
+			"Check free disk space and retry `"+contracts.ShellCommand("kb-create", "update")+"`.", err)
 	}
 	if err := stagedFile.Sync(); err != nil {
 		_ = stagedFile.Close()
 		cleanupStage()
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
 			"Failed to sync staged kb-create binary.",
-			"Check filesystem health and retry.", err)
+			"Check filesystem health and retry `"+contracts.ShellCommand("kb-create", "update")+"`.", err)
 	}
 	if err := stagedFile.Close(); err != nil {
 		cleanupStage()
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
 			"Failed to close staged kb-create binary.",
-			"Check filesystem health and retry.", err)
+			"Check filesystem health and retry `"+contracts.ShellCommand("kb-create", "update")+"`.", err)
 	}
 
 	backupPath, err := copyExecutableBackup(realPath, installDir)
@@ -285,11 +339,11 @@ func selfUpdateLauncher(_ context.Context, opts launcherSelfUpdateOptions) (laun
 		cleanupStage()
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
 			"Failed to back up the existing kb-create binary before self-update.",
-			"Check permissions and free disk space in "+installDir+" and retry.", err)
+			"Check permissions and free disk space, then retry `"+contracts.ShellCommand("kb-create", "update")+"`.", err)
 	}
 	cleanupBackup := func() { _ = os.Remove(backupPath) }
 
-	swapErr := error(nil)
+	var swapErr error
 	if opts.SwapHook != nil {
 		swapErr = opts.SwapHook(stagedPath, realPath)
 	} else {
@@ -300,23 +354,37 @@ func selfUpdateLauncher(_ context.Context, opts launcherSelfUpdateOptions) (laun
 		cleanupBackup()
 		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
 			"Failed to swap the updated kb-create binary into place; the existing binary was left intact.",
-			"Check executable permissions and retry `kb-create update`.", swapErr)
+			"Check executable permissions and retry `"+contracts.ShellCommand("kb-create", "update")+"`.", swapErr)
 	}
 
-	if opts.Verify != nil {
-		if verifyErr := opts.Verify(realPath); verifyErr != nil {
-			restoreErr := os.Rename(backupPath, realPath)
-			cleanupStage()
-			if restoreErr != nil {
-				return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeRollbackFailed,
-					"Updated kb-create binary failed verification and restoring the previous binary also failed.",
-					"Run `"+contracts.ShellCommand("mv", "--", backupPath, realPath)+"` to restore the previous binary manually.",
-					errors.Join(verifyErr, restoreErr))
+	// Post-swap verification is mandatory: default probes the swapped binary's
+	// --version with a bounded timeout and WaitDelay, rolling back the backup on failure.
+	verifyFn := opts.Verify
+	if verifyFn == nil {
+		expectedVersion := opts.Asset.Version
+		verifyFn = func(path string) error {
+			reported, err := probeLauncherVersion(path)
+			if err != nil {
+				return fmt.Errorf("post-swap version check failed: %w", err)
 			}
-			return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
-				"Updated kb-create binary failed verification; the previous binary was restored.",
-				"Retry `kb-create update` or download the launcher binary manually.", verifyErr)
+			if reported != expectedVersion {
+				return fmt.Errorf("post-swap binary reported version %q, expected %q", reported, expectedVersion)
+			}
+			return nil
 		}
+	}
+	if verifyErr := verifyFn(realPath); verifyErr != nil {
+		restoreErr := os.Rename(backupPath, realPath)
+		cleanupStage()
+		if restoreErr != nil {
+			return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeRollbackFailed,
+				"Updated kb-create binary failed verification and restoring the previous binary also failed.",
+				"Run `"+contracts.ShellCommand("mv", "--", backupPath, realPath)+"` to restore the previous binary manually.",
+				errors.Join(verifyErr, restoreErr))
+		}
+		return launcherUpdateResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"Updated kb-create binary failed verification; the previous binary was restored.",
+			"Retry `"+contracts.ShellCommand("kb-create", "update")+"` or download the launcher binary manually.", verifyErr)
 	}
 
 	cleanupBackup()
@@ -327,6 +395,51 @@ func selfUpdateLauncher(_ context.Context, opts launcherSelfUpdateOptions) (laun
 		Path:        realPath,
 		SHA256:      actualSum,
 	}, nil
+}
+
+func probeLauncherVersion(path string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultLauncherVerifyTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.WaitDelay = 500 * time.Millisecond
+	output, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	match := launcherVersionPattern.FindString(string(output))
+	if match == "" {
+		return "", fmt.Errorf("could not parse version from %q", strings.TrimSpace(string(output)))
+	}
+	return match, nil
+}
+
+func acquireSelfUpdateLock(ctx context.Context, installDir, realPath string, timeout time.Duration) (func(), error) {
+	sum := sha256.Sum256([]byte(realPath))
+	lockPath := filepath.Join(installDir, ".kb-create-self-update-"+hex.EncodeToString(sum[:6])+".lock")
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	payload := fmt.Sprintf("%d\n", os.Getpid())
+	for {
+		file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, _ = file.WriteString(payload)
+			_ = file.Close()
+			return func() { _ = os.Remove(lockPath) }, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, err
+		}
+		timer := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-deadline.C:
+			timer.Stop()
+			return nil, fmt.Errorf("timed out waiting for self-update lock %s", lockPath)
+		case <-timer.C:
+		}
+	}
 }
 
 func probeDirWritable(dir string) error {

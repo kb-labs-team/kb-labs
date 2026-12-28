@@ -209,8 +209,8 @@ func TestRestartRecoveryAndSwapReportTruthfulOutcomes(t *testing.T) {
 	if !errors.As(restartErr, &diagErr) || diagErr.Code != contracts.CodeUpdateHostNotHealthy {
 		t.Fatalf("expected KB_UPDATE_HOST_NOT_HEALTHY, got %#v", restartErr)
 	}
-	if diagErr.Meta["restoredHealthy"] != true || !strings.Contains(fmt.Sprint(diagErr.Meta["failureReason"]), "2.0.0") || !strings.Contains(fmt.Sprint(diagErr.Meta["failureReason"]), "target v2 crashed immediately") {
-		t.Fatalf("recovery meta missing truthful fields: %#v", diagErr.Meta)
+	if diagErr.Meta["restoredHealthy"] != true || diagErr.Meta["attemptedVersion"] != "2.0.0" || diagErr.Meta["attemptedError"] != "target v2 crashed immediately" {
+		t.Fatalf("recovery meta missing structured attemptedVersion/attemptedError: %#v", diagErr.Meta)
 	}
 	if strings.Contains(diagErr.Message, "snapshot  was restored") {
 		t.Fatalf("empty snapshot produced malformed message: %q", diagErr.Message)
@@ -342,9 +342,24 @@ func TestRollbackFastOfflineReusesIntactVersionRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found, ok := findIntactRollbackRoot(layout, active, outgoing)
+	found, ok := findIntactRollbackRoot(layout, snapA, active, outgoing)
 	if !ok || filepath.Clean(found) != filepath.Clean(dirA) {
 		t.Fatalf("findIntactRollbackRoot = (%q, %v), want (%q, true)", found, ok, dirA)
+	}
+	// Tampering with a managed file recorded in snapA must disqualify fast reuse
+	// so rollback falls back to snapshot restoration instead of reusing a broken tree.
+	if err := os.WriteFile(filepath.Join(dirA, contracts.GeneratedRuntimeConfigPath()), []byte(`{"version":"tampered"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findIntactRollbackRoot(layout, snapA, active, outgoing); ok {
+		t.Fatal("findIntactRollbackRoot must reject a retained tree whose managed file differs from the snapshot")
+	}
+	if err := os.WriteFile(filepath.Join(dirA, contracts.GeneratedRuntimeConfigPath()), []byte(`{"version":"1.0.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	found, ok = findIntactRollbackRoot(layout, snapA, active, outgoing)
+	if !ok || filepath.Clean(found) != filepath.Clean(dirA) {
+		t.Fatalf("restored tree should pass findIntactRollbackRoot, got (%q, %v)", found, ok)
 	}
 	activation, err := layout.ActivateExistingRollback(found, outgoing, versionroot.UpdateMetadata{SnapshotID: "rb-snap"})
 	if err != nil {
@@ -356,5 +371,121 @@ func TestRollbackFastOfflineReusesIntactVersionRoot(t *testing.T) {
 	after, err := layout.Active()
 	if err != nil || filepath.Clean(after) != filepath.Clean(dirA) {
 		t.Fatalf("active after fast rollback = %q err=%v, want %q", after, err, dirA)
+	}
+}
+
+// case: S-024.12
+func TestRestartRetentionProtectsActiveReceiptAndMetadataAndFailsSafe(t *testing.T) {
+	inst := newInstallation(t)
+	platformRoot := platformRootForTest(t, inst.root)
+	layout, err := versionroot.New(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := receipt.Read(platformRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapReceipt, err := receipt.CreateSnapshot(platformRoot, layout.SnapshotsDir(), time.Unix(10, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapMeta, err := receipt.CreateSnapshot(platformRoot, layout.SnapshotsDir(), time.Unix(20, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = receipt.CreateSnapshot(platformRoot, layout.SnapshotsDir(), time.Unix(30, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = receipt.CreateSnapshot(platformRoot, layout.SnapshotsDir(), time.Unix(40, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	active.SnapshotID = snapReceipt.ID
+	if err := receipt.Write(platformRoot, active); err != nil {
+		t.Fatal(err)
+	}
+	metaPath := filepath.Join(layout.InstallerStateDir(), "update-operation.json")
+	if err := os.MkdirAll(filepath.Dir(metaPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(metaPath, []byte(fmt.Sprintf(`{"snapshotId":%q}`, snapMeta.ID)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prev, err := host.NewRunner(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// First corrupt update-operation.json and verify pruning fails safe (deletes nothing).
+	savedMeta, _ := os.ReadFile(metaPath)
+	if err := os.WriteFile(metaPath, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outcome, restartErr := host.RestartWithRecovery(context.Background(), inst.root, prev,
+		func(ctx context.Context, current *host.ProcessRunner) (host.Info, error) { return current.Start(ctx) })
+	if outcome.Runner != nil {
+		_, _ = outcome.Runner.Stop(context.Background())
+	}
+	if restartErr != nil {
+		t.Fatalf("healthy restart with corrupt update metadata failed: %v", restartErr)
+	}
+	if items, err := receipt.ListSnapshots(layout.SnapshotsDir()); err != nil || len(items) != 4 {
+		t.Fatalf("expected fail-safe skip pruning (all 4 retained), got %d err=%v", len(items), err)
+	}
+	// Restore valid update-operation.json with snapMeta distinct from active.SnapshotID (snapReceipt).
+	if err := os.WriteFile(metaPath, savedMeta, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prev2, err := host.NewRunner(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome2, restartErr2 := host.RestartWithRecovery(context.Background(), inst.root, prev2,
+		func(ctx context.Context, current *host.ProcessRunner) (host.Info, error) { return current.Start(ctx) })
+	if outcome2.Runner != nil {
+		t.Cleanup(func() { _, _ = outcome2.Runner.Stop(context.Background()) })
+	}
+	if restartErr2 != nil {
+		t.Fatalf("healthy restart failed: %v", restartErr2)
+	}
+	if _, err := receipt.ReadSnapshot(layout.SnapshotsDir(), snapReceipt.ID); err != nil {
+		t.Fatalf("active receipt snapshotId %s was pruned: %v", snapReceipt.ID, err)
+	}
+	if _, err := receipt.ReadSnapshot(layout.SnapshotsDir(), snapMeta.ID); err != nil {
+		t.Fatalf("update metadata snapshotId %s was pruned: %v", snapMeta.ID, err)
+	}
+}
+
+// case: S-025.13
+func TestDoctorDefaultUsesFastValidationAndDeepWalksTrees(t *testing.T) {
+	inst := newInstallation(t)
+	layout, err := versionroot.New(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, err := layout.Active()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	escape := filepath.Join(outside, "escape.js")
+	if err := os.WriteFile(escape, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deepDir := filepath.Join(active, "node_modules", "@kb-labs", "dep")
+	if err := os.MkdirAll(deepDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(escape, filepath.Join(deepDir, "bad.js")); err != nil {
+		t.Fatal(err)
+	}
+	// Default doctor uses fast validation (does not walk node_modules/).
+	if _, code, raw := inst.run("doctor", "--json"); code != 0 {
+		t.Fatalf("default doctor should skip deep node_modules walk: code=%d raw=%s", code, raw)
+	}
+	// doctor --deep runs exhaustive Validate() and catches the escaping symlink.
+	if payload, code, raw := inst.run("doctor", "--deep", "--json"); code == 0 || errorCode(payload) != contracts.CodeInstallLayoutUnsupported {
+		t.Fatalf("doctor --deep should reject escaping symlink: code=%d raw=%s", code, raw)
 	}
 }

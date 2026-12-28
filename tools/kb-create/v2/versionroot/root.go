@@ -1844,7 +1844,64 @@ func (l Layout) validateStructureCore() error {
 	return l.validateContractStatePaths()
 }
 
+func requireRealDirIfExists(path string) error {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("critical directory %s cannot be a symbolic link", path)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("critical directory %s is not a directory", path)
+	}
+	return nil
+}
+
+func requireRegularFileWithin(baseDir, path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("critical file %s cannot be a symbolic link", path)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("critical file %s is not a regular file", path)
+	}
+	inside, err := contracts.PathWithin(baseDir, path)
+	if err != nil {
+		return err
+	}
+	if !inside {
+		return fmt.Errorf("critical file %s escapes %s", path, baseDir)
+	}
+	return nil
+}
+
 func (l Layout) validateStructureIdentity() error {
+	if err := requireRealDirIfExists(l.InstallerStateDir()); err != nil {
+		return fmt.Errorf("validate installer state directory: %w", err)
+	}
+	if err := requireRealDirIfExists(l.SharedStateDir()); err != nil {
+		return fmt.Errorf("validate shared state directory: %w", err)
+	}
+	if err := requireRegularFileWithin(l.InstallerStateDir(), l.metadataPath()); err != nil {
+		return fmt.Errorf("validate installation metadata file: %w", err)
+	}
+	if err := requireRegularFileWithin(l.Root, l.ownershipPath()); err != nil {
+		return fmt.Errorf("validate installation ownership file: %w", err)
+	}
+	if _, statErr := os.Lstat(l.updateMetadataPath()); statErr == nil {
+		if err := requireRegularFileWithin(l.InstallerStateDir(), l.updateMetadataPath()); err != nil {
+			return fmt.Errorf("validate update recovery metadata file: %w", err)
+		}
+	} else if !os.IsNotExist(statErr) {
+		return fmt.Errorf("stat update recovery metadata file: %w", statErr)
+	}
 	metadata, err := l.readMetadata()
 	if err != nil {
 		return fmt.Errorf("read installation identity: %w", err)
@@ -1868,9 +1925,20 @@ func (l Layout) validateStructureIdentity() error {
 		return fmt.Errorf("active version root is outside the installation container: %w", err)
 	}
 	contract := filepath.Join(active, ".kb", "v2", "platform-layout.json")
+	if err := requireRegularFileWithin(active, contract); err != nil {
+		return fmt.Errorf("platform layout contract is missing, symlinked, or outside active root: %w", err)
+	}
 	data, err := os.ReadFile(contract)
 	if err != nil || !bytes.Equal(data, contracts.PlatformLayoutDocument()) {
 		return fmt.Errorf("platform layout contract is missing or does not match this launcher")
+	}
+	activeReceiptPath := receipt.Path(active)
+	if _, statErr := os.Lstat(activeReceiptPath); statErr == nil {
+		if err := requireRegularFileWithin(active, activeReceiptPath); err != nil {
+			return fmt.Errorf("active receipt file is invalid or symlinked: %w", err)
+		}
+	} else if !os.IsNotExist(statErr) {
+		return fmt.Errorf("stat active receipt file: %w", statErr)
 	}
 	return nil
 }
@@ -1958,6 +2026,25 @@ func (l Layout) writeMetadata(metadata Metadata) error {
 		return err
 	}
 	return syncDirectory(filepath.Dir(l.metadataPath()))
+}
+
+// CandidateRecoveryRoots returns recorded recovery root paths from metadata
+// without performing a recursive ValidateStructure filesystem walk.
+func (l Layout) CandidateRecoveryRoots() ([]string, error) {
+	metadata, err := l.readMetadata()
+	if err != nil {
+		return nil, err
+	}
+	var candidates []string
+	for _, raw := range []string{metadata.LastHealthyRoot, metadata.RecoveryRoot} {
+		if raw == "" {
+			continue
+		}
+		if resolved, resolveErr := l.resolveVersionPath(raw); resolveErr == nil {
+			candidates = append(candidates, resolved)
+		}
+	}
+	return candidates, nil
 }
 
 func (l Layout) RecoveryRoot() (string, error) {
