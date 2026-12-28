@@ -915,6 +915,16 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
     },
   }, async (request, reply) => {
     if (!requireMarketplaceReadIdentity(request.headers, reply)) { return; }
+    const validatedPlanScope = await resolveValidatedProjectScope(server, request.body);
+    if (!validatedPlanScope.ok) {
+      return reply.code(409).send({
+        ok: false,
+        error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
+          details: { packageId: request.body.canonicalId },
+          message: validatedPlanScope.message,
+        }),
+      });
+    }
     let currentPermissionsInput = request.body.currentPermissions;
     let nextPermissionsInput = request.body.nextPermissions;
     let resolvedDigest: string | undefined = request.body.targetDigest;
@@ -959,16 +969,6 @@ export function registerTrustAndSourcesRoutes(server: FastifyInstance): void {
     }
 
     if (currentPermissionsInput === undefined) {
-      const validatedPlanScope = await resolveValidatedProjectScope(server, request.body);
-      if (!validatedPlanScope.ok) {
-        return reply.code(409).send({
-          ok: false,
-          error: createErrorEnvelope('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED', {
-            details: { packageId: request.body.canonicalId },
-            message: validatedPlanScope.message,
-          }),
-        });
-      }
       const scopeCtx = request.body.scope === 'project'
         ? { scope: 'project' as const, ...(validatedPlanScope.projectRoot ? { projectRoot: validatedPlanScope.projectRoot } : {}) }
         : { scope: 'platform' as const };

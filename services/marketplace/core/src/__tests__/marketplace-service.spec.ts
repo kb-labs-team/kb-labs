@@ -2331,6 +2331,24 @@ describe('MarketplaceService', () => {
         resolvedPath: 'sync-adapters/unbuilt-distinct',
         enabled: false,
       });
+
+      // A malformed local plugin lock entry (no primaryKind) must NOT be misclassified as an adapter on AdapterManifestLoadError.
+      const brokenPluginDir = path.join(tmpDir, 'plugins', 'broken-plugin');
+      await fs.mkdir(brokenPluginDir, { recursive: true });
+      await fs.writeFile(path.join(brokenPluginDir, 'package.json'), '{not valid json');
+      await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          '@kb-labs/broken-plugin': {
+            source: 'local',
+            link: './plugins/broken-plugin',
+            enabled: true,
+          },
+        },
+        adapters: {},
+      }));
+      const adaptersOnly = await service.list({ scope: 'platform' }, { kind: 'adapter' });
+      expect(adaptersOnly.find((entry) => entry.id === '@kb-labs/broken-plugin')).toBeUndefined();
     });
   });
 

@@ -2167,7 +2167,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       return (await this.detectKind(packageRoot)) ?? fallbackKind ?? null;
     } catch (error) {
       if (error instanceof AdapterManifestLoadError) {
-        return fallbackKind ?? 'adapter';
+        // An adapter reader failure alone does not prove a plugin lock entry is an adapter.
+        return fallbackKind ?? null;
       }
       throw error;
     }

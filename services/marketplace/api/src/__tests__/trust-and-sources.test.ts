@@ -393,7 +393,7 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
 
   // case: S-433.6
   it('computes authoritative permission diff and fingerprint including **/* wildcards', async () => {
-    const app = await buildApp();
+    const app = await buildApp(undefined, async (pid) => (pid === 'proj-a' ? root : undefined));
     try {
       const plan = await app.inject({
         method: 'POST',
@@ -1953,21 +1953,40 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
           expect(unregWithRootRes.statusCode).toBe(409);
           expect(unregWithRootRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
 
-          // /packages/plan MUST also reject mismatched projectId and projectRoot with 409.
-          const planMismatch = await regApp.inject({
-            method: 'POST',
-            url: '/api/v1/marketplace/packages/plan',
-            headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
-            payload: {
+          // /packages/plan MUST also reject mismatched or unregistered projectId even when currentPermissions is supplied.
+          for (const planPayload of [
+            {
               canonicalId: '@acme/reg-plugin',
               scope: 'project',
               projectId: 'prj_0123456789abcdef',
               projectRoot: otherProjectDir,
               source: 'local',
             },
-          });
-          expect(planMismatch.statusCode).toBe(409);
-          expect(planMismatch.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+            {
+              canonicalId: '@acme/reg-plugin',
+              scope: 'project',
+              projectId: 'prj_0123456789abcdef',
+              projectRoot: otherProjectDir,
+              source: 'local',
+              currentPermissions: [],
+            },
+            {
+              canonicalId: '@acme/reg-plugin',
+              scope: 'project',
+              projectId: 'prj_deadbeefdeadbeef',
+              source: 'local',
+              currentPermissions: [],
+            },
+          ]) {
+            const planRes = await regApp.inject({
+              method: 'POST',
+              url: '/api/v1/marketplace/packages/plan',
+              headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
+              payload: planPayload,
+            });
+            expect(planRes.statusCode).toBe(409);
+            expect(planRes.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+          }
         } finally {
           await regApp.close();
         }

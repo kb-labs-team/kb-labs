@@ -137,8 +137,33 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
 
       try {
         const mode = flags['dev-path'] ? 'live-dev-path' : 'pinned';
+        let effectiveProjectId = flags['project-id'] ?? useEnv('KB_PROJECT_ID');
+        let effectiveProjectRoot = scopeCtx.projectRoot;
+        if (scopeCtx.scope === 'project') {
+          const registry = createProjectRegistry();
+          if (effectiveProjectId) {
+            try {
+              const projectContext = await resolveProjectExecutionContext(registry, effectiveProjectId);
+              effectiveProjectRoot = projectContext.projectRoot;
+            } catch {
+              // Let the Marketplace API fail closed with 409 if the explicit projectId is unregistered.
+            }
+          } else if (effectiveProjectRoot) {
+            try {
+              const matched = await findProjectContainingPath(registry, effectiveProjectRoot);
+              if (matched) {
+                effectiveProjectId = matched.project.id;
+                effectiveProjectRoot = matched.project.path;
+              }
+            } catch {
+              // Continue with scopeCtx.projectRoot when registry is unavailable.
+            }
+          }
+        }
         const query: Record<string, string> = { scope: scopeCtx.scope };
-        if (scopeCtx.projectRoot) { query.projectRoot = scopeCtx.projectRoot; }
+        if (scopeCtx.scope === 'project' && effectiveProjectRoot) {
+          query.projectRoot = effectiveProjectRoot;
+        }
         const list = await get<{
           entries?: Array<{
             id: string;
@@ -171,29 +196,6 @@ export const trustGrant = defineCommand<unknown, TrustInput, { grant: unknown }>
             `Live dev path trust for "${packageId}" requires a linked local path.`,
             'Link the package with `kb marketplace link` or pass --path <dir>.',
           );
-        }
-        let effectiveProjectId = flags['project-id'] ?? useEnv('KB_PROJECT_ID');
-        let effectiveProjectRoot = scopeCtx.projectRoot;
-        if (scopeCtx.scope === 'project') {
-          const registry = createProjectRegistry();
-          if (effectiveProjectId) {
-            try {
-              const projectContext = await resolveProjectExecutionContext(registry, effectiveProjectId);
-              effectiveProjectRoot = projectContext.projectRoot;
-            } catch {
-              // Let the Marketplace API fail closed with 409 if the explicit projectId is unregistered.
-            }
-          } else if (effectiveProjectRoot) {
-            try {
-              const matched = await findProjectContainingPath(registry, effectiveProjectRoot);
-              if (matched) {
-                effectiveProjectId = matched.project.id;
-                effectiveProjectRoot = matched.project.path;
-              }
-            } catch {
-              // Continue with scopeCtx.projectRoot when registry is unavailable.
-            }
-          }
         }
         const resolvedKind = flags.kind ?? installed?.primaryKind ?? 'plugin';
         const resolvedPermissions = resolvedKind === 'plugin'
