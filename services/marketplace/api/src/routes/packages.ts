@@ -31,6 +31,7 @@ import {
   type AdapterManifest,
 } from '@kb-labs/core-platform';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
+import { readManifestCache } from '@kb-labs/marketplace-core';
 import type { InstallResultEntry, RegistryCatalogPackage, RegistryCatalogSummary, ScopeContext } from '@kb-labs/marketplace-contracts';
 import { RegistryCatalogClientError } from '@kb-labs/marketplace-npm';
 import {
@@ -188,6 +189,18 @@ export async function lookupCatalogPackageForSpec(
   }
 }
 
+async function readContainedJsonSafe(
+  resolvedRoot: string,
+  relativePath: string,
+): Promise<Record<string, unknown> | null> {
+  const target = path.resolve(resolvedRoot, relativePath);
+  const realFile = await fs.realpath(target).catch(() => null);
+  if (!realFile || (realFile !== resolvedRoot && !realFile.startsWith(resolvedRoot + path.sep))) {
+    return null;
+  }
+  return readJsonSafe(realFile);
+}
+
 export async function resolveAuthoritativeInstalledPermissions(
   marketplace: FastifyInstance['marketplace'],
   ctx: ScopeContext,
@@ -195,6 +208,7 @@ export async function resolveAuthoritativeInstalledPermissions(
   catalogPkg?: RegistryCatalogPackage | null,
 ): Promise<unknown> {
   const svc = marketplace as unknown as {
+    getPlatformRoot?: () => string;
     getEntry?: (scopeCtx: ScopeContext, id: string) => Promise<Record<string, unknown> | null>;
     list?: (scopeCtx: ScopeContext) => Promise<Array<Record<string, unknown>>>;
   };
@@ -209,14 +223,48 @@ export async function resolveAuthoritativeInstalledPermissions(
     // Package is not installed in this scope — never trust caller-supplied currentPermissions.
     return [];
   }
-  if (typeof entry.resolvedPath === 'string' && entry.resolvedPath.length > 0) {
-    const resolvedPath = entry.resolvedPath;
-    const resolvedRoot = await fs.realpath(resolvedPath).catch(() => path.resolve(resolvedPath));
-    const manifestJson = await readJsonSafe(path.join(resolvedRoot, 'manifest.json'));
-    if (manifestJson && 'permissions' in manifestJson && manifestJson.permissions !== undefined) {
-      return manifestJson.permissions;
+  const platformRoot = typeof svc.getPlatformRoot === 'function' ? svc.getPlatformRoot() : process.cwd();
+  const scopeRoot = ctx.scope === 'project' && ctx.projectRoot
+    ? path.resolve(ctx.projectRoot)
+    : path.resolve(platformRoot);
+  const rawPackagePath = typeof entry.link === 'string' && entry.link.length > 0
+    ? entry.link
+    : (typeof entry.resolvedPath === 'string' && entry.resolvedPath.length > 0 ? entry.resolvedPath : undefined);
+  if (rawPackagePath) {
+    const candidateRoot = path.isAbsolute(rawPackagePath)
+      ? rawPackagePath
+      : path.resolve(scopeRoot, rawPackagePath);
+    const resolvedRoot = await fs.realpath(candidateRoot).catch(() => candidateRoot);
+    const pkgJson = await readContainedJsonSafe(resolvedRoot, 'package.json');
+    let declaredJsonPath: string | undefined;
+    if (pkgJson) {
+      const kb = pkgJson.kb && typeof pkgJson.kb === 'object' ? (pkgJson.kb as Record<string, unknown>) : undefined;
+      const kbLabs = pkgJson.kbLabs && typeof pkgJson.kbLabs === 'object' ? (pkgJson.kbLabs as Record<string, unknown>) : undefined;
+      const rawManifest = typeof kb?.manifest === 'string'
+        ? kb.manifest
+        : (typeof kbLabs?.manifest === 'string' ? kbLabs.manifest : undefined);
+      if (rawManifest && rawManifest.trim().length > 0) {
+        declaredJsonPath = rawManifest.trim().replace(/\.(?:c|m)?js$/i, '.json');
+      }
     }
-    const pkgJson = await readJsonSafe(path.join(resolvedRoot, 'package.json'));
+    const manifestCandidates = Array.from(new Set([
+      ...(declaredJsonPath ? [declaredJsonPath] : []),
+      path.join('dist', 'manifest.json'),
+      'kb.plugin.json',
+      'manifest.json',
+      'kb.adapter.json',
+    ]));
+    for (const relPath of manifestCandidates) {
+      const manifestJson = await readContainedJsonSafe(resolvedRoot, relPath);
+      if (manifestJson) {
+        if ('permissions' in manifestJson && manifestJson.permissions !== undefined) {
+          return manifestJson.permissions;
+        }
+        if ('schema' in manifestJson || 'id' in manifestJson) {
+          return [];
+        }
+      }
+    }
     if (pkgJson) {
       const kbLabs = pkgJson.kbLabs && typeof pkgJson.kbLabs === 'object' ? (pkgJson.kbLabs as Record<string, unknown>) : undefined;
       if (kbLabs && kbLabs.permissions !== undefined) {
@@ -230,6 +278,11 @@ export async function resolveAuthoritativeInstalledPermissions(
         return pkgJson.permissions;
       }
     }
+  }
+  const cache = await readManifestCache(scopeRoot, ctx.scope).catch(() => null);
+  const cachedManifest = cache?.entries?.[canonicalId]?.manifest;
+  if (cachedManifest) {
+    return cachedManifest.permissions ?? [];
   }
   if (typeof entry.version === 'string' && catalogPkg) {
     const installedVer = catalogPkg.versions.find((v) => v.version === entry.version);

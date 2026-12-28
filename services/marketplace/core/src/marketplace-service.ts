@@ -68,7 +68,7 @@ import type {
 } from '@kb-labs/marketplace-contracts';
 import { readManifestCache, setCacheEntry, removeCacheEntry } from './manifest-cache.js';
 import { PluginStrategy } from './strategies/plugin-strategy.js';
-import { AdapterStrategy } from './strategies/adapter-strategy.js';
+import { AdapterStrategy, AdapterManifestLoadError } from './strategies/adapter-strategy.js';
 import { resolveScopeRoot, resolveQueryRoots, type ServiceRoots } from './scope.js';
 import { isLocalInstallSpec, prepareLocalPackageInstall } from './local-package.js';
 
@@ -1262,7 +1262,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
       // Run pre-uninstall hook
       const packageRoot = await this.resolveEntryPath(scopeRoot, id, entry);
-      const kind = packageRoot ? await this.detectKind(packageRoot) : null;
+      const fallbackKind: EntityKind | undefined = entry.primaryKind ?? (lock?.adapters && id in lock.adapters ? 'adapter' : undefined);
+      const kind = packageRoot ? await this.detectKindForExistingEntry(packageRoot, fallbackKind) : (fallbackKind ?? null);
       const strategy = kind ? this.strategies.get(kind) : undefined;
       if (strategy?.beforeUninstall) {
         await strategy.beforeUninstall(id, this, ctx);
@@ -1667,7 +1668,14 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         perScope.push({ scope, entries: [] });
         continue;
       }
-      const entries = [...Object.entries(lock.plugins), ...Object.entries(lock.adapters ?? {})].map(([id, entry]) => ({ ...entry, id }));
+      const entries: MarketplaceEntryWithId[] = [
+        ...Object.entries(lock.plugins).map(([id, entry]) => ({ ...entry, id })),
+        ...Object.entries(lock.adapters ?? {}).map(([id, entry]) => ({
+          ...entry,
+          id,
+          primaryKind: entry.primaryKind ?? ('adapter' as const),
+        })),
+      ];
       perScope.push({ scope, entries });
     }
 
@@ -1676,9 +1684,11 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     for (const entry of merged.entries) {
       const entryScopeRoot = resolveScopeRoot(this.roots, { scope: entry.scope, projectRoot: ctx.projectRoot });
       const packageRoot = await this.resolveEntryPath(entryScopeRoot, entry.id, entry);
-      const detectedKind = packageRoot && (filter?.kind || entry.primaryKind === 'adapter' || !entry.primaryKind)
-        ? await this.detectKind(packageRoot)
-        : null;
+      const detectedKind = entry.primaryKind === 'adapter'
+        ? 'adapter'
+        : packageRoot && (filter?.kind || !entry.primaryKind)
+          ? await this.detectKindForExistingEntry(packageRoot, entry.primaryKind)
+          : (entry.primaryKind ?? null);
       if (filter?.kind && (!packageRoot || detectedKind !== filter.kind)) {
         continue;
       }
@@ -1881,9 +1891,18 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       }
     }
 
-    const primaryKind = scope === 'project'
-      ? await this.strategies.get('plugin')?.detectKind(pkgDir) ?? null
-      : await this.detectKind(pkgDir);
+    let primaryKind: EntityKind | null;
+    try {
+      primaryKind = scope === 'project'
+        ? await this.strategies.get('plugin')?.detectKind(pkgDir) ?? null
+        : await this.detectKind(pkgDir);
+    } catch (error) {
+      if (error instanceof AdapterManifestLoadError) {
+        skipped.push({ id: pkgName, reason: 'adapter manifest could not be loaded' });
+        return;
+      }
+      throw error;
+    }
     // Not a KB Labs entity — skip silently during scan (unlike install/link,
     // scanning node_modules legitimately encounters many non-entity packages).
     if (primaryKind === null) { return; }
@@ -2101,6 +2120,20 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       if (kind) { return kind; }
     }
     return null;
+  }
+
+  private async detectKindForExistingEntry(
+    packageRoot: string,
+    fallbackKind?: EntityKind,
+  ): Promise<EntityKind | null> {
+    try {
+      return (await this.detectKind(packageRoot)) ?? fallbackKind ?? null;
+    } catch (error) {
+      if (error instanceof AdapterManifestLoadError) {
+        return 'adapter';
+      }
+      throw error;
+    }
   }
 
   /**

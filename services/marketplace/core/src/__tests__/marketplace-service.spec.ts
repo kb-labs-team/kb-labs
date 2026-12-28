@@ -1978,6 +1978,100 @@ describe('MarketplaceService', () => {
       const missing = await service.getEntry({ scope: "platform" }, '@kb-labs/ghost');
       expect(missing).toBeNull();
     });
+
+    // case: S-220.13
+    it('lists plugins and adapters without throwing KB_ADAPTER_MANIFEST_LOAD when a lock adapter is unbuilt, allows uninstalling an unassigned broken adapter, and skips unbuilt adapters during workspace sync', async () => {
+      await createPluginDir(tmpDir, 'listed-plugin', '@kb-labs/listed-plugin');
+      await createAdapterDir(tmpDir, 'built-adapter', '@kb-labs/built-adapter');
+
+      const unbuiltDir = path.join(tmpDir, 'packages', 'unbuilt-adapter');
+      await fs.mkdir(unbuiltDir, { recursive: true });
+      await fs.writeFile(path.join(unbuiltDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/unbuilt-adapter',
+        version: '1.0.0',
+        description: 'Unbuilt adapter',
+        kb: { adapter: { manifest: './dist/manifest.js' } },
+      }));
+
+      await fs.mkdir(path.join(tmpDir, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(tmpDir, '.kb', 'marketplace.lock'), JSON.stringify({
+        schema: 'kb.marketplace/3',
+        plugins: {
+          '@kb-labs/listed-plugin': {
+            link: './packages/listed-plugin',
+            enabled: true,
+            source: 'local',
+          },
+        },
+        adapters: {
+          '@kb-labs/built-adapter': {
+            source: 'platform',
+            version: '1.0.0',
+            integrity: 'sha256-built',
+            resolvedPath: './packages/built-adapter',
+            enabled: true,
+          },
+          '@kb-labs/unbuilt-adapter': {
+            source: 'platform',
+            version: '1.0.0',
+            integrity: 'sha256-unbuilt',
+            resolvedPath: './packages/unbuilt-adapter',
+            enabled: true,
+          },
+        },
+      }));
+
+      const service = makeMarketplaceService({ platformRoot: tmpDir, source: createMockSource(new Map()) });
+
+      const plugins = await service.list({ scope: 'platform' }, { kind: 'plugin' });
+      expect(plugins.map(entry => entry.id)).toEqual(['@kb-labs/listed-plugin']);
+
+      const adapters = await service.list({ scope: 'platform' }, { kind: 'adapter' });
+      expect(adapters.map(entry => entry.id).sort()).toEqual(['@kb-labs/built-adapter', '@kb-labs/unbuilt-adapter']);
+      expect(adapters.find(entry => entry.id === '@kb-labs/unbuilt-adapter')).toMatchObject({
+        primaryKind: 'adapter',
+        description: 'Unbuilt adapter',
+      });
+
+      const all = await service.list({ scope: 'platform' });
+      expect(all.map(entry => entry.id).sort()).toEqual([
+        '@kb-labs/built-adapter',
+        '@kb-labs/listed-plugin',
+        '@kb-labs/unbuilt-adapter',
+      ]);
+
+      // Selected adapter slot protection must still block uninstalling an unbuilt adapter.
+      const protectedService = makeMarketplaceService({
+        platformRoot: tmpDir,
+        source: createMockSource(new Map()),
+        resolveSelectedAdapterSlot: async (packageId) => packageId === '@kb-labs/unbuilt-adapter' ? 'cache' : null,
+      });
+      await expect(protectedService.uninstall({ scope: 'platform' }, ['@kb-labs/unbuilt-adapter']))
+        .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_ADAPTER_SELECTED' } });
+
+      // Unassigned broken/unbuilt adapter can be uninstalled cleanly.
+      await service.uninstall({ scope: 'platform' }, ['@kb-labs/unbuilt-adapter']);
+      const lockAfterUninstall = await readMarketplaceLock(tmpDir, new DiagnosticCollector(), 'platform');
+      expect(lockAfterUninstall?.adapters?.['@kb-labs/unbuilt-adapter']).toBeUndefined();
+      expect(lockAfterUninstall?.adapters?.['@kb-labs/built-adapter']).toBeDefined();
+
+      // Workspace sync skips unbuilt adapters without aborting sibling valid packages.
+      const unbuiltScanDir = path.join(tmpDir, 'packages', 'unbuilt-scan-adapter');
+      await fs.mkdir(unbuiltScanDir, { recursive: true });
+      await fs.writeFile(path.join(unbuiltScanDir, 'package.json'), JSON.stringify({
+        name: '@kb-labs/unbuilt-scan-adapter',
+        version: '1.0.0',
+        kb: { adapter: { manifest: './dist/manifest.js' } },
+      }));
+      await createPluginDir(tmpDir, 'sibling-plugin', '@kb-labs/sibling-plugin');
+
+      const syncResult = await service.sync({ scope: 'platform' }, { include: ['packages/*'] });
+      expect(syncResult.added.map(item => item.id)).toContain('@kb-labs/sibling-plugin');
+      expect(syncResult.skipped).toContainEqual({
+        id: '@kb-labs/unbuilt-scan-adapter',
+        reason: 'adapter manifest could not be loaded',
+      });
+    });
   });
 
   // ── doctor ───────────────────────────────────────────────────────────

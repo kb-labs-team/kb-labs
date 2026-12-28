@@ -462,6 +462,35 @@ describe('S-421 & S-425 — Studio execution residency, nodes admin, and plugin 
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     })));
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/v1/plugins/plan')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          currentPermissions?: string[];
+          nextPermissions?: string[];
+        };
+        const currentPermissions = body.currentPermissions ?? [];
+        const nextPermissions = body.nextPermissions ?? [];
+        expect(currentPermissions).toEqual(['fs.read: /workspace/**']);
+        const prevSet = new Set(currentPermissions);
+        const addedPermissions = nextPermissions.filter((perm) => !prevSet.has(perm));
+        return new Response(JSON.stringify({
+          ok: true,
+          data: {
+            currentPermissions,
+            nextPermissions,
+            addedPermissions,
+            removedPermissions: [],
+            permissionsFingerprint: 'fp-demo-2',
+            requiresApproval: addedPermissions.length > 0,
+          },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ ok: true, data: {} }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }));
     const installPlugin = vi.fn().mockResolvedValue({});
     const sources = {
       projects: { listProjects: vi.fn().mockResolvedValue([{ id: 'project-a', name: 'Project A' }]) },
@@ -494,7 +523,10 @@ describe('S-421 & S-425 — Studio execution residency, nodes admin, and plugin 
           ],
         }),
       },
-      marketplaceInventory: { listPlatformAdapters: vi.fn().mockResolvedValue([]) },
+      marketplaceInventory: {
+        listPlatformAdapters: vi.fn().mockResolvedValue([]),
+        listPlatformPlugins: vi.fn().mockResolvedValue([]),
+      },
       marketplaceRegistry: {
         getPackage: vi.fn().mockResolvedValue({
           name: 'demo',

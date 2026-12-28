@@ -38,6 +38,11 @@ export type PluginEnableChoice = (typeof PLUGIN_ENABLE_CHOICES)[number];
 const PROPOSALS_COLLECTION = "host_plugin_enable_proposals_v1";
 const MAX_RESOLVED_CACHE = 200;
 
+function isMissingCollectionError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return /no such table|collection.*does not exist/i.test(msg);
+}
+
 interface StoredProposalDocument extends BaseDocument {
   readonly proposalId: string;
   readonly projectId: string;
@@ -506,6 +511,10 @@ export class PluginEnableProposalService {
           this.rehydrated = true;
         })
         .catch((error: unknown) => {
+          if (isMissingCollectionError(error)) {
+            this.rehydrated = true;
+            return;
+          }
           this.rehydratePromise = undefined;
           this.options.logger?.warn("Failed to rehydrate pending plugin-enable proposals", {
             error: error instanceof Error ? error.message : String(error),

@@ -946,4 +946,130 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
       await app.close();
     }
   });
+
+  // case: S-433.4
+  it('resolves authoritative permissions from linked dist/manifest.json and marketplace manifest cache on /trust/grant', async () => {
+    const linkedDir = path.join(root, 'plugins', 'agents');
+    mkdirSync(path.join(linkedDir, 'dist'), { recursive: true });
+    const linkedPermissions = {
+      fs: { read: ['src/**'], write: ['.kb/**'] },
+      platform: { llm: true },
+    };
+    writeFileSync(path.join(linkedDir, 'package.json'), JSON.stringify({
+      name: '@kb-labs/agents',
+      version: '2.123.0',
+      kb: { manifest: './dist/manifest.js' },
+    }));
+    writeFileSync(path.join(linkedDir, 'dist', 'manifest.json'), JSON.stringify({
+      schema: 'kb.plugin/3',
+      id: '@kb-labs/agents',
+      version: '2.123.0',
+      permissions: linkedPermissions,
+    }));
+
+    const cachedPermissions = { network: { fetch: ['https://api.example.com/*'] } };
+    mkdirSync(path.join(root, '.kb'), { recursive: true });
+    writeFileSync(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+      schema: 'kb.marketplace/3',
+      plugins: {
+        '@kb-labs/agents': {
+          link: './plugins/agents',
+          enabled: true,
+          source: 'local',
+          version: '2.123.0',
+        },
+        '@acme/cached-plugin': {
+          source: 'marketplace',
+          marketplaceSource: 'npm',
+          signatureStatus: 'unsigned',
+          package: '@acme/cached-plugin',
+          version: '1.2.0',
+          integrity: 'sha256-YWJj',
+          artifactSha256: 'f'.repeat(64),
+          enabled: true,
+        },
+      },
+    }));
+    writeFileSync(path.join(root, '.kb', 'marketplace.manifests.json'), JSON.stringify({
+      schema: 'kb.marketplace.manifests/1',
+      entries: {
+        '@acme/cached-plugin': {
+          manifestType: 'plugin',
+          integrity: 'sha256-cached',
+          cachedAt: '2026-12-28T00:00:00.000Z',
+          manifest: {
+            schema: 'kb.plugin/3',
+            id: '@acme/cached-plugin',
+            version: '1.2.0',
+            permissions: cachedPermissions,
+          },
+        },
+      },
+    }));
+
+    const app = await buildApp();
+    try {
+      const granted = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/agents',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '2.123.0',
+          resolvedPath: './plugins/agents',
+          source: 'local',
+          permissions: linkedPermissions,
+          isLinked: true,
+        },
+      });
+      expect(granted.statusCode).toBe(200);
+      expect(granted.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(linkedPermissions),
+      );
+
+      const forged = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@kb-labs/agents',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'live-dev-path',
+          version: '2.123.0',
+          resolvedPath: './plugins/agents',
+          source: 'local',
+          permissions: { fs: { read: ['src/**'] } },
+          isLinked: true,
+        },
+      });
+      expect(forged.statusCode).toBe(409);
+      expect(forged.json().error.code).toBe('KB_MARKETPLACE_PERMISSION_APPROVAL_REQUIRED');
+
+      const cachedGrant = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/trust/grant',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_TRUST]),
+        payload: {
+          id: '@acme/cached-plugin',
+          kind: 'plugin',
+          scope: 'platform',
+          mode: 'pinned',
+          version: '1.2.0',
+          artifactSha256: 'f'.repeat(64),
+          source: 'marketplace',
+          permissions: cachedPermissions,
+        },
+      });
+      expect(cachedGrant.statusCode).toBe(200);
+      expect(cachedGrant.json().data.grant.permissionsFingerprint).toBe(
+        computePermissionsFingerprint(cachedPermissions),
+      );
+    } finally {
+      await app.close();
+    }
+  });
 });

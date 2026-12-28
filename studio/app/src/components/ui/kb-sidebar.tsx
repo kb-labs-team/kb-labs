@@ -218,6 +218,7 @@ export function KBSidebar({
   const [sectionOverride, setSectionOverride] = React.useState<{ key: string; url?: string }>();
   const [filterQuery, setFilterQuery] = React.useState('');
   const [openActionsKey, setOpenActionsKey] = React.useState<string>();
+  const [suppressedRailTooltipKey, setSuppressedRailTooltipKey] = React.useState<string>();
   const hostBridge = useHostBridge();
   const { t } = useLocale();
   const userName = userNameProp ?? t('shell.user', undefined, 'User');
@@ -348,12 +349,24 @@ export function KBSidebar({
       ? `${item.label} — ${item.attentionLabel}`
       : item.label;
     return (
-      <UITooltip key={item.key} title={tooltipTitle} placement="right" trigger={['hover', 'focus']}>
+      <UITooltip
+        key={item.key}
+        title={tooltipTitle}
+        placement="right"
+        trigger={['hover']}
+        open={suppressedRailTooltipKey === item.key ? false : undefined}
+      >
         <UIButton variant="text" htmlType="button" role="menuitem" aria-label={item.label}
           aria-current={containsItem(item, activeRailKey) ? 'page' : undefined}
           aria-description={item.attentionLabel}
           className={[styles.railButton, containsItem(item, activeRailKey) && styles.railButtonActive].filter(Boolean).join(' ')}
-          onClick={() => selectRail(item)}>
+          onClick={() => {
+            setSuppressedRailTooltipKey(item.key);
+            selectRail(item);
+          }}
+          onMouseLeave={() => {
+            setSuppressedRailTooltipKey((prev) => (prev === item.key ? undefined : prev));
+          }}>
           <RailIcon item={item} />
           {item.attentionLabel && <span className={styles.attentionIndicator} aria-hidden="true" />}
         </UIButton>
@@ -647,7 +660,7 @@ export function KBSidebar({
           <div className={styles.rail}>
             <div className={styles.projectHeader}>
               {projectSelector ? projectSelector(true) : (
-                <UITooltip title="KB Labs Studio" placement="right" trigger={['hover', 'focus']}>
+                <UITooltip title="KB Labs Studio" placement="right" trigger={['hover']}>
                   <button
                     type="button"
                     className={styles.brandButton}
@@ -666,7 +679,7 @@ export function KBSidebar({
                 </UITooltip>
               )}
             </div>
-            {collapsed && <UITooltip title={t('shell.expandPanel', undefined, 'Expand sidebar')} placement="right" trigger={['hover', 'focus']}>
+            {collapsed && <UITooltip title={t('shell.expandPanel', undefined, 'Expand sidebar')} placement="right" trigger={['hover']}>
               <UIButton variant="text" htmlType="button" className={styles.railButton} aria-label={t('shell.expandPanel', undefined, 'Expand sidebar')} onClick={() => setCollapsed(false)}>
                 <UIIcon name="panel-left-open" size="base" />
               </UIButton>

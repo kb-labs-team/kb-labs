@@ -5,6 +5,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActivityService, type ActivityContext, type ActivityInteraction } from "@kb-labs/core-platform";
 import { InMemoryDocumentDatabase } from "@kb-labs/core-platform/inmemory";
+import { NoOpLogger } from "@kb-labs/core-platform/noop";
 import { createProjectRegistry, type IProjectRegistry } from "@kb-labs/core-project-registry";
 import type { AuthContext } from "@kb-labs/gateway-contracts";
 import type { MarketplaceClient } from "../marketplace-client.js";
@@ -580,6 +581,73 @@ describe("Plugin-enable proposals & Activity Center approval (S-416)", () => {
     expect(r1.action).toBe("approved");
     expect(r2.action).toBe("approved");
     expect(r2.alreadyResolved).toBe(true);
+    expect(marketplace.setEnabled).toHaveBeenCalledTimes(1);
+  });
+
+  // case: S-416.2
+  it("treats missing SQLite proposals table as empty during rehydrate without warning spam and persists subsequent proposals", async () => {
+    const docs = new InMemoryDocumentDatabase();
+    const activity = new ActivityService(docs);
+    let tableCreated = false;
+    const origFind = docs.find.bind(docs);
+    const origUpdateOne = docs.updateOne.bind(docs);
+    const findSpy = vi.spyOn(docs, "find").mockImplementation(async (collection, filter, options) => {
+      if (collection === "host_plugin_enable_proposals_v1" && !tableCreated) {
+        throw new Error("no such table: doc_host_plugin_enable_proposals_v1");
+      }
+      return origFind(collection, filter, options);
+    });
+    const updateOneSpy = vi.spyOn(docs, "updateOne").mockImplementation(async (collection, filter, update, options) => {
+      if (collection === "host_plugin_enable_proposals_v1" && options?.upsert) {
+        tableCreated = true;
+      }
+      return origUpdateOne(collection, filter, update, options);
+    });
+    const logger = new NoOpLogger();
+    const warnSpy = vi.spyOn(logger, "warn");
+    const marketplace = stubMarketplace([
+      {
+        id: "@kb-labs/commit",
+        version: "2.3.1",
+        source: "local",
+        primaryKind: "plugin",
+        provides: ["plugin"],
+        enabled: false,
+        scope: "project",
+      },
+    ]);
+    const service = createPluginEnableProposalService({
+      activity,
+      marketplace: marketplace as unknown as MarketplaceClient,
+      getCatalogManifests: () => [sampleManifest],
+      docs,
+      logger,
+    });
+
+    await service.reconcilePendingAnswers(projectId);
+    await service.reconcilePendingAnswers(projectId);
+
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(findSpy).toHaveBeenCalledTimes(1);
+
+    const proposal = await service.proposePluginEnable({
+      projectId,
+      projectRoot: projectDir,
+      packageId: "@kb-labs/commit",
+      tenantId: TENANT_ID,
+      requestedByActorId: "agent-pat-1",
+    });
+    expect(tableCreated).toBe(true);
+    expect(updateOneSpy).toHaveBeenCalled();
+
+    const { human } = contexts();
+    const approved = await service.handlePluginEnableInteractionAnswer({
+      interactionId: proposal.interactionId,
+      answer: "approve",
+      actor: human,
+      expectedVersion: proposal.interactionVersion,
+    });
+    expect(approved.action).toBe("approved");
     expect(marketplace.setEnabled).toHaveBeenCalledTimes(1);
   });
 });
