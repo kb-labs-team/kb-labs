@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/cli-commands",
   "description": "Command implementations for KB Labs CLI",
-  "version": "2.123.0",
+  "version": "2.124.0",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",

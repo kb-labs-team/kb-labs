@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/core-extension-store",
   "description": "Shared per-machine store of installed plugin/adapter versions (ADR-0048)",
-  "version": "2.123.0",
+  "version": "2.124.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/ops",
   "description": "Config-driven VPS, container, S3 backup, and endpoint monitoring plugin for KB Labs (Studio UI + Agent CLI/MCP).",
-  "version": "2.123.0",
+  "version": "2.124.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

@@ -1,7 +1,7 @@
 {
   "name": "@kb-labs/marketplace-contracts",
   "description": "Shared types and interfaces for KB Labs marketplace",
-  "version": "2.123.0",
+  "version": "2.124.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
