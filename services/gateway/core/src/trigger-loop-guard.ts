@@ -15,7 +15,9 @@ export const DEFAULT_MAX_CAS_RETRIES = 16;
 
 export type TriggerLoopGuardReason =
   | 'self_loop'
+  | 'causation_cycle'
   | 'causation_depth_exceeded'
+  | 'max_causation_depth'
   | 'cooldown_active'
   | 'rate_limit_exceeded';
 
@@ -119,12 +121,39 @@ export class TriggerLoopGuard {
     const deliveryId =
       input.deliveryId !== undefined ? assertNonEmpty(input.deliveryId, 'deliveryId') : undefined;
 
-    if (!input.allowSelfLoop && isDirectSelfLoop(input.event, subscriptionId)) {
-      return { allowed: false, reason: 'self_loop' };
-    }
+    // Prefer trusted server-stamped lineage over any payload fields so untrusted
+    // event.data cannot spoof origin or reset causation depth.
+    const lineage = input.event.lineage;
+    if (lineage) {
+      if (
+        !input.allowSelfLoop &&
+        (lineage.subscriptionPath.includes(subscriptionId) ||
+          lineage.originatingSubscriptionId === subscriptionId ||
+          input.event.source === `subscription:${subscriptionId}` ||
+          input.event.causationId === `sub:${subscriptionId}`)
+      ) {
+        return { allowed: false, reason: 'causation_cycle' };
+      }
 
-    if ((input.event.causationDepth ?? 0) >= maxCausationDepth) {
-      return { allowed: false, reason: 'causation_depth_exceeded' };
+      if (lineage.causationDepth >= maxCausationDepth) {
+        return { allowed: false, reason: 'max_causation_depth' };
+      }
+    } else {
+      if (!input.allowSelfLoop && isDirectSelfLoop(input.event, subscriptionId)) {
+        return { allowed: false, reason: 'self_loop' };
+      }
+
+      // Treat missing lineage conservatively for subscription-originated events:
+      // omitting causationDepth cannot reset depth back to 0.
+      const conservativeDepth =
+        input.event.causationDepth !== undefined
+          ? input.event.causationDepth
+          : input.event.source.startsWith('subscription:')
+            ? 1
+            : 0;
+      if (conservativeDepth >= maxCausationDepth) {
+        return { allowed: false, reason: 'causation_depth_exceeded' };
+      }
     }
 
     const guardKey = buildGuardKey(tenantId, projectId, subscriptionId);

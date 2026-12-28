@@ -211,7 +211,16 @@
     "endpoints.colCertificate": "Сертификат",
     "endpoints.colExpires": "Истекает",
     "endpoints.colDaysRemaining": "Осталось дней",
-    "endpoints.daysLeftAria": "{days, plural, one {Остался # день} few {Осталось # дня} many {Осталось # дней} other {Осталось # дня}}"
+    "endpoints.daysLeftAria": "{days, plural, one {Остался # день} few {Осталось # дня} many {Осталось # дней} other {Осталось # дня}}",
+
+    "events.incidentOpened.title": "Инцидент открыт",
+    "events.incidentOpened.description": "Новая аномалия инфраструктуры или эндпоинта превысила порог срабатывания.",
+    "events.incidentEscalated.title": "Инцидент эскалирован",
+    "events.incidentEscalated.description": "Открытый инцидент перешёл на более высокий уровень критичности.",
+    "events.incidentResolved.title": "Инцидент закрыт",
+    "events.incidentResolved.description": "Ранее открытый инцидент восстановился и вернулся в норму.",
+    "events.checkPassed.title": "Проверка пройдена",
+    "events.checkPassed.description": "Плановая проверка хоста, бэкапа или HTTPS-эндпоинта завершилась успешно."
   },
   "errors": {
     "OPS_SSH_UNREACHABLE": {

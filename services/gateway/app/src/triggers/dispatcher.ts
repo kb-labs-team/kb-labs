@@ -44,7 +44,7 @@ export interface TriggerSubscription extends SubscriptionRecord {
   readonly maxCausationDepth?: number;
   readonly idempotencyKeyTemplate?: string;
   readonly concurrencyGroupTemplate?: string;
-  readonly inputMap?: Record<string, string>;
+  readonly inputMap?: Record<string, unknown>;
   readonly trustedRef?: string;
   readonly sourceRef?: string;
   readonly createdAt?: number;
@@ -411,7 +411,7 @@ export function renderTemplate(
  * Preserves the original JSON value type when an entry is a single `{{path}}` expression.
  */
 export function renderTriggerInputs(
-  inputMap: Record<string, string> | undefined,
+  inputMap: Record<string, unknown> | undefined,
   event: PlatformEvent,
   subscription: TriggerSubscription,
 ): Record<string, unknown> {
@@ -427,6 +427,10 @@ export function renderTriggerInputs(
   const out: Record<string, unknown> = {};
   for (const [key, expr] of Object.entries(inputMap)) {
     if (FORBIDDEN_KEYS.has(key)) {
+      continue;
+    }
+    if (typeof expr !== 'string') {
+      out[key] = expr;
       continue;
     }
     const singlePlaceholder = expr.match(/^\{\{\s*([^}]+?)\s*\}\}$/);

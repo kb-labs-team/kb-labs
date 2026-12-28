@@ -10,7 +10,7 @@
  */
 
 import * as React from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   UIAlert,
   UIButton,
@@ -23,6 +23,7 @@ import {
   UIPageHeader,
   UISelect,
   UISkeleton,
+  UIStatusMark,
   UISwitch,
   UITabs,
   UITag,
@@ -50,6 +51,11 @@ import {
 } from '@/modules/admin/humanize-config';
 import { packageDisplayName } from '../model/marketplace-catalog';
 import { resolveEffectivePluginSettingsMeta } from '../utils/plugin-settings-navigation';
+import {
+  fetchDependentTriggers,
+  manifestDeclaresEvents,
+  type DependentTriggersResult,
+} from '../api/dependent-triggers';
 import styles from './plugin-settings-page.module.css';
 
 interface JsonSchemaProperty {
@@ -631,6 +637,117 @@ function ScopeSettingsEditor({
   );
 }
 
+function PluginAutomationsSection({
+  projectId,
+  pluginId,
+}: {
+  projectId: string;
+  pluginId: string;
+}) {
+  const { locale, t } = useLocale();
+  const isRu = locale.startsWith('ru');
+  const sources = useDataSources();
+  const [dependent, setDependent] = React.useState<DependentTriggersResult | null>(null);
+  const [manifestHasEvents, setManifestHasEvents] = React.useState(false);
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+    setDependent(null);
+    void fetchDependentTriggers(projectId, pluginId, controller.signal).then((result) => {
+      if (!controller.signal.aborted) {
+        setDependent(result);
+      }
+    });
+    const pluginsSource = sources?.plugins;
+    if (pluginsSource && typeof pluginsSource.getPlugins === 'function') {
+      void pluginsSource
+        .getPlugins()
+        .then((res) => {
+          if (controller.signal.aborted) {
+            return;
+          }
+          const matched = res?.manifests?.find((entry) => entry.pluginId === pluginId);
+          setManifestHasEvents(manifestDeclaresEvents(matched?.manifest));
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setManifestHasEvents(false);
+          }
+        });
+    } else {
+      setManifestHasEvents(false);
+    }
+    return () => {
+      controller.abort();
+    };
+  }, [projectId, pluginId, sources]);
+
+  const triggers = dependent?.triggers ?? [];
+  const shouldRender = manifestHasEvents || Boolean(dependent?.hasEvents) || triggers.length > 0;
+  if (!shouldRender) {
+    return null;
+  }
+
+  const connectHref = `/p/workflows/triggers?source=plugin:${encodeURIComponent(pluginId)}&create=1`;
+
+  return (
+    <section className={styles.section} aria-labelledby="plugin-automations-heading">
+      <div className={styles.automationsHeader}>
+        <h2 id="plugin-automations-heading" className={styles.sectionTitle}>
+          {t('plugins.settings.automationsTitle', undefined, isRu ? 'Автоматизации' : 'Automations')}
+        </h2>
+        <Link to={connectHref} className={styles.connectWorkflowLink}>
+          {t(
+            'plugins.settings.connectWorkflow',
+            undefined,
+            isRu ? '+ Подключить workflow' : '+ Connect workflow',
+          )}
+        </Link>
+      </div>
+      <div className={styles.sectionCard}>
+        {triggers.length === 0 ? (
+          <div className={styles.automationsEmpty}>
+            {t(
+              'plugins.settings.automationsEmpty',
+              undefined,
+              isRu
+                ? 'Этот плагин публикует события. Подключите workflow, чтобы реагировать на них автоматически.'
+                : 'This plugin publishes domain events. Connect a workflow to react automatically.',
+            )}
+          </div>
+        ) : (
+          triggers.map((trigger) => {
+            const isActive = trigger.enabled && trigger.status !== 'paused' && trigger.status !== 'disabled';
+            return (
+              <div key={trigger.subscriptionId} className={styles.row}>
+                <div className={styles.rowInfo}>
+                  <div className={styles.labelLine}>
+                    <span className={styles.fieldLabel}>{trigger.name}</span>
+                    <UIStatusMark
+                      tone={isActive ? 'success' : 'default'}
+                      label={
+                        isActive
+                          ? t('plugins.settings.triggerActive', undefined, isRu ? 'Активен' : 'Active')
+                          : t('plugins.settings.triggerPaused', undefined, isRu ? 'На паузе' : 'Paused')
+                      }
+                    />
+                  </div>
+                  {(trigger.event || trigger.workflowRef) && (
+                    <div className={styles.automationMeta}>
+                      {trigger.event && <span className={styles.automationEvent}>{trigger.event}</span>}
+                      {trigger.workflowRef && <span>→ {trigger.workflowRef}</span>}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function PluginSettingsPage() {
   useShellBack({ to: '/marketplace' });
   const { locale, t } = useLocale();
@@ -749,6 +866,7 @@ export function PluginSettingsPage() {
         tabs={tabsNode}
       />
       <ScopeSettingsEditor projectId={projectId} pluginId={pluginId} scope={effectiveScope} />
+      <PluginAutomationsSection projectId={projectId} pluginId={pluginId} />
     </UIPage>
   );
 }

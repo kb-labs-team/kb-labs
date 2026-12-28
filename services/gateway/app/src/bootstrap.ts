@@ -167,6 +167,8 @@ export interface GatewayEmbedOptions {
   resolveProjectResidency?: DistributedExecutionServerOptions['resolveProjectResidency'];
   /** Optional project root lookup used for fail-closed project plugin trust verification. */
   resolveProjectRoot?: DistributedExecutionServerOptions['resolveProjectRoot'];
+  /** Optional project-scoped plugin manifests supplying `exports.events` declarations. */
+  projectEventManifests?: DistributedExecutionServerOptions['projectEventManifests'];
   /** Optional host-attested container isolation flag for untrusted execution. */
   containerIsolationVerified?: DistributedExecutionServerOptions['containerIsolationVerified'];
   /** Optional override for control-plane `workspace: 'none'` execution. */
@@ -1083,6 +1085,7 @@ export async function startGateway(
     Boolean(previewDomain) ||
     Boolean(options.resolveProjectResidency) ||
     Boolean(options.resolveProjectRoot) ||
+    Boolean(options.projectEventManifests) ||
     Boolean(options.controlPlaneExecutor)
       ? {
           ...(leaseQueue ? { leaseQueue } : {}),
@@ -1097,6 +1100,9 @@ export async function startGateway(
             : {}),
           ...(options.resolveProjectRoot
             ? { resolveProjectRoot: options.resolveProjectRoot }
+            : {}),
+          ...(options.projectEventManifests
+            ? { projectEventManifests: options.projectEventManifests }
             : {}),
           ...(options.containerIsolationVerified !== undefined
             ? { containerIsolationVerified: options.containerIsolationVerified }

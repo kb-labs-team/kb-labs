@@ -32,6 +32,9 @@ export async function getOpsDb(): Promise<IDocumentDatabase> {
       docs.ensureCollection(COLLECTIONS.incidents, {
         indexes: [{ path: 'entityId' }, { path: 'status' }, { path: 'openedAt' }],
       }),
+      docs.ensureCollection(COLLECTIONS.eventOutbox, {
+        indexes: [{ path: 'requestKey', unique: true }, { path: ['status', 'createdAt'] }],
+      }),
     ]);
     lastDbRef = docs;
     ensured = true;

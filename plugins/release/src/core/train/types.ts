@@ -14,6 +14,7 @@ import type {
   ReleaseTrainCheckpoint,
   ReleaseTrainManifest,
   ReleaseTrainRollbackReceipt,
+  RollbackConfirmationStatus,
   TrackExecutionResult,
   TrainChannel,
   TrainChangelogOutput,
@@ -33,6 +34,7 @@ export type {
   ReleaseTrainCheckpoint,
   ReleaseTrainManifest,
   ReleaseTrainRollbackReceipt,
+  RollbackConfirmationStatus,
   TrackExecutionResult,
   TrainChannel,
   TrainChangelogOutput,
@@ -149,12 +151,21 @@ export type PointerRestorer = (
   plan: ReleaseTrainManifest,
 ) => Promise<{ restored: boolean }>;
 
+export type ReleaseDomainEventPublisher = (event: {
+  type: 'release.rolled_back';
+  version: 1;
+  requestKey: string;
+  subject?: string;
+  data: Record<string, unknown>;
+}) => Promise<unknown>;
+
 export interface RollbackReleaseTrainInput {
   plan: ReleaseTrainManifest;
   approval?: ReleaseTrainApproval;
   reason: string;
   requestedBy: string;
   pointerRestorer?: PointerRestorer;
+  domainEventPublisher?: ReleaseDomainEventPublisher;
   repoRoot?: string;
   logger?: ILogger;
   now?: Date;

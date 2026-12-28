@@ -13,6 +13,7 @@ import type {
   ReleaseTrainCheckpoint,
   ReleaseTrainManifest,
   ReleaseTrainRollbackReceipt,
+  RollbackConfirmationStatus,
   TrackExecutionResult,
   TrainDryRunOutput,
   TrainEvidenceItem,
@@ -414,6 +415,28 @@ export async function resumeReleaseTrain(
 }
 
 /**
+ * Classify whether rollback pointer restoration was actually confirmed.
+ * Returns `'confirmed'` only when at least one pointer was targeted and every
+ * pointer returned `restored === true`.
+ */
+export function classifyRollbackConfirmation(
+  restoredPointers: ReleaseTrainRollbackReceipt['restoredPointers'],
+): RollbackConfirmationStatus {
+  const entries = Object.values(restoredPointers);
+  if (entries.length === 0) {
+    return 'unconfirmed';
+  }
+  const confirmedCount = entries.filter((entry) => entry.restored === true).length;
+  if (confirmedCount === entries.length) {
+    return 'confirmed';
+  }
+  if (confirmedCount > 0) {
+    return 'partial';
+  }
+  return 'unconfirmed';
+}
+
+/**
  * Record a structured rollback receipt restoring previous channel pointers
  * without mutating, unpublishing, or deleting any immutable published version.
  */
@@ -422,14 +445,14 @@ export async function rollbackReleaseTrain(
 ): Promise<ReleaseTrainRollbackReceipt> {
   verifyApprovalBinding(input.plan, input.approval);
 
-  const { plan, reason, requestedBy, pointerRestorer, repoRoot, logger, now } = input;
+  const { plan, reason, requestedBy, pointerRestorer, domainEventPublisher, repoRoot, logger, now } = input;
   const restoredPointers: ReleaseTrainRollbackReceipt['restoredPointers'] = {};
 
   for (const [pointerKey, previousValue] of Object.entries(plan.previousPointers)) {
-    let restored = true;
+    let restored = false;
     if (pointerRestorer) {
       const outcome = await pointerRestorer(pointerKey, previousValue, plan);
-      restored = outcome.restored;
+      restored = outcome.restored === true;
     }
     restoredPointers[pointerKey] = {
       previous: plan.version,
@@ -437,6 +460,8 @@ export async function rollbackReleaseTrain(
       restored,
     };
   }
+
+  const confirmationStatus = classifyRollbackConfirmation(restoredPointers);
 
   // Immutable versions across every track are explicitly preserved — never deleted.
   const preservedImmutableVersions: ReleaseTrainRollbackReceipt['preservedImmutableVersions'] = [
@@ -466,12 +491,14 @@ export async function rollbackReleaseTrain(
     },
   ];
 
+  const redactedReason = redactCredentialText(reason);
   const receipt = createRollbackReceipt({
     trainId: plan.trainId,
     planSha256: plan.planSha256,
-    reason: redactCredentialText(reason),
+    reason: redactedReason,
     requestedBy,
     restoredPointers,
+    confirmationStatus,
     preservedImmutableVersions,
     now,
   });
@@ -486,9 +513,31 @@ export async function rollbackReleaseTrain(
     saveTrainManifest(repoRoot, updatedManifest);
   }
 
+  if (domainEventPublisher && confirmationStatus === 'confirmed') {
+    const toVersion =
+      plan.previousPointers['platform.latest'] ??
+      Object.values(restoredPointers)[0]?.restoredTo ??
+      '';
+    await domainEventPublisher({
+      type: 'release.rolled_back',
+      version: 1,
+      requestKey: receipt.receiptId,
+      subject: plan.trainId,
+      data: {
+        trainId: plan.trainId,
+        receiptId: receipt.receiptId,
+        channel: plan.channel,
+        fromVersion: plan.version,
+        toVersion,
+        reason: redactedReason,
+      },
+    });
+  }
+
   logger?.info?.('Release train rollback receipt recorded', {
     trainId: plan.trainId,
     receiptId: receipt.receiptId,
+    confirmationStatus,
     restoredPointerCount: Object.keys(restoredPointers).length,
     preservedVersionsCount: preservedImmutableVersions.length,
   });

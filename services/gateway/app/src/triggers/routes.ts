@@ -15,19 +15,28 @@ import {
   type AuthContext,
   type DeliveryRecord,
   type DeliveryStatus,
+  type EventSchemaDiff,
   type PlatformEvent,
   type SubscriptionConcurrencyPolicy,
+  type SubscriptionEventContract,
   type SubscriptionRecord,
   type YamlTriggerSpec,
 } from '@kb-labs/gateway-contracts';
 import {
   applyYamlTriggerImport,
+  computeEventSchemaDigest,
+  diffPluginEventSchemas,
   planYamlTriggerImport,
   SubscriptionConflictError,
   type CorrelationRollupStore,
   type SubscriptionStore,
 } from '@kb-labs/gateway-core';
 import { sendAuthError } from '../auth/error-response.js';
+import {
+  resolveAuthorizedPluginEventDeclaration,
+  validatePayloadAgainstJsonSchema,
+  type ProjectEventManifest,
+} from '../events/catalog.js';
 import {
   computeTriggerConcurrencyGroup,
   computeTriggerIdempotencyKey,
@@ -60,7 +69,13 @@ export interface CreateSubscriptionInput {
   readonly ttlMs?: number;
   readonly idempotencyKeyTemplate?: string;
   readonly concurrencyGroupTemplate?: string;
-  readonly inputMap?: Record<string, string>;
+  readonly inputMap?: Record<string, unknown>;
+  readonly eventContract?: SubscriptionEventContract;
+  readonly sourceUnavailable?: boolean;
+  readonly schemaReviewRequired?: boolean;
+  readonly schemaDiffSummary?: EventSchemaDiff;
+  readonly permissionsUpdated?: boolean;
+  readonly producerIdentity?: string;
   readonly trustedRef?: string;
   readonly sourceRef?: string;
   readonly pausedAt?: number;
@@ -88,7 +103,13 @@ export interface UpdateSubscriptionInput {
   readonly ttlMs?: number;
   readonly idempotencyKeyTemplate?: string;
   readonly concurrencyGroupTemplate?: string;
-  readonly inputMap?: Record<string, string>;
+  readonly inputMap?: Record<string, unknown>;
+  readonly eventContract?: SubscriptionEventContract;
+  readonly sourceUnavailable?: boolean;
+  readonly schemaReviewRequired?: boolean;
+  readonly schemaDiffSummary?: EventSchemaDiff;
+  readonly permissionsUpdated?: boolean;
+  readonly producerIdentity?: string;
   readonly trustedRef?: string;
   readonly sourceRef?: string;
   readonly pausedAt?: number;
@@ -199,6 +220,10 @@ export interface RegisterTriggerRoutesOptions {
   readonly automationGrants?: IAutomationGrantUpserter;
   readonly auditLog?: ITriggerAuditLog;
   readonly correlationRollup?: CorrelationRollupStore;
+  readonly projectEventManifests?: (
+    projectId: string,
+    tenantId: string,
+  ) => Promise<readonly ProjectEventManifest[]> | readonly ProjectEventManifest[];
   readonly resolveAllowedProjectIds?: (
     auth: AuthContext,
     correlationId: string,
@@ -1034,7 +1059,22 @@ export function registerTriggerRoutes(
           ...(asNonEmptyString(body.concurrencyGroupTemplate)
             ? { concurrencyGroupTemplate: asNonEmptyString(body.concurrencyGroupTemplate) }
             : {}),
-          ...(asStringMap(body.inputMap) ? { inputMap: asStringMap(body.inputMap) } : {}),
+          ...(isRecord(body.inputMap) ? { inputMap: body.inputMap } : {}),
+          ...(isRecord(body.eventContract) &&
+          typeof body.eventContract.version === 'number' &&
+          typeof body.eventContract.schemaDigest === 'string' &&
+          typeof body.eventContract.producerIdentity === 'string'
+            ? {
+                eventContract: {
+                  version: body.eventContract.version,
+                  schemaDigest: body.eventContract.schemaDigest,
+                  producerIdentity: body.eventContract.producerIdentity,
+                },
+              }
+            : {}),
+          ...(asNonEmptyString(body.producerIdentity)
+            ? { producerIdentity: asNonEmptyString(body.producerIdentity) }
+            : {}),
           ...(asNonEmptyString(body.trustedRef) ? { trustedRef: asNonEmptyString(body.trustedRef) } : {}),
           ...(asNonEmptyString(body.sourceRef) ? { sourceRef: asNonEmptyString(body.sourceRef) } : {}),
           createdBy: auth.userId,
@@ -1225,7 +1265,31 @@ export function registerTriggerRoutes(
         ...(asNonEmptyString(body.concurrencyGroupTemplate)
           ? { concurrencyGroupTemplate: asNonEmptyString(body.concurrencyGroupTemplate) }
           : {}),
-        ...(asStringMap(body.inputMap) ? { inputMap: asStringMap(body.inputMap) } : {}),
+        ...(isRecord(body.inputMap) ? { inputMap: body.inputMap } : {}),
+        ...(isRecord(body.eventContract) &&
+        typeof body.eventContract.version === 'number' &&
+        typeof body.eventContract.schemaDigest === 'string' &&
+        typeof body.eventContract.producerIdentity === 'string'
+          ? {
+              eventContract: {
+                version: body.eventContract.version,
+                schemaDigest: body.eventContract.schemaDigest,
+                producerIdentity: body.eventContract.producerIdentity,
+              },
+            }
+          : {}),
+        ...(typeof body.sourceUnavailable === 'boolean'
+          ? { sourceUnavailable: body.sourceUnavailable }
+          : {}),
+        ...(typeof body.schemaReviewRequired === 'boolean'
+          ? { schemaReviewRequired: body.schemaReviewRequired }
+          : {}),
+        ...(typeof body.permissionsUpdated === 'boolean'
+          ? { permissionsUpdated: body.permissionsUpdated }
+          : {}),
+        ...(asNonEmptyString(body.producerIdentity)
+          ? { producerIdentity: asNonEmptyString(body.producerIdentity) }
+          : {}),
         ...(asNonEmptyString(body.trustedRef) ? { trustedRef: asNonEmptyString(body.trustedRef) } : {}),
         ...(asNonEmptyString(body.sourceRef) ? { sourceRef: asNonEmptyString(body.sourceRef) } : {}),
         updatedAt: ts,
@@ -1485,18 +1549,59 @@ export function registerTriggerRoutes(
       };
 
       const matched = evaluateEventMatch(subscription, event);
-      const inputs = renderTriggerInputs(subscription.inputMap, event, subscription);
+      const renderedInputs = renderTriggerInputs(subscription.inputMap, event, subscription);
       const idempotencyKey = computeTriggerIdempotencyKey(subscription, event, {
         deliveryId: 'dlv_dry_run',
       });
       const concurrencyGroup = computeTriggerConcurrencyGroup(subscription, event);
 
+      let schemaValid = true;
+      const diagnostics: string[] = [];
+      let reason: string | undefined;
+
+      if (subscription.source.startsWith('plugin:') && options.projectEventManifests) {
+        const pluginId = subscription.source.slice('plugin:'.length);
+        const manifests = await options.projectEventManifests(projectId, auth.namespaceId);
+        const manifest = manifests.find((m) => m.id === pluginId);
+        const targetVersion =
+          subscription.eventContract?.version ??
+          (typeof rawEvent.schemaVersion === 'number' ? rawEvent.schemaVersion : 1);
+        const resolved = manifest
+          ? resolveAuthorizedPluginEventDeclaration(manifest, event.type, targetVersion)
+          : null;
+        if (resolved) {
+          const schemaCheck = validatePayloadAgainstJsonSchema(event.data, resolved.schema);
+          if (!schemaCheck.valid) {
+            schemaValid = false;
+            reason = schemaCheck.code;
+            for (const issue of schemaCheck.issues) {
+              diagnostics.push(`${issue.path}: ${issue.message}`);
+            }
+          }
+        }
+      }
+
+      if (!matched && !reason) {
+        reason = 'event_match_failed';
+        diagnostics.push('Sample event did not satisfy subscription source, event type, or match filter.');
+      }
+
+      const grant = automationGrants?.getGrant
+        ? await automationGrants.getGrant(auth.namespaceId, subscription.grantId)
+        : null;
+      const requiredPermissions = grant ? [...grant.allowedPermissions] : [];
+
       return reply.code(200).send({
         ok: true,
         dryRun: true,
+        schemaValid,
         matched,
-        inputs,
-        mappedInputs: inputs,
+        ...(reason !== undefined ? { reason } : {}),
+        inputs: renderedInputs,
+        mappedInputs: renderedInputs,
+        renderedInputs,
+        diagnostics,
+        requiredPermissions,
         idempotencyKey,
         ...(concurrencyGroup !== undefined ? { concurrencyGroup } : {}),
         runsCreated: 0,
@@ -2375,4 +2480,172 @@ export function registerTriggerRoutes(
     });
     return reply.code(200).send({ ok: true, rollup });
   });
+
+  // ── GET /api/v1/projects/:projectId/plugins/:pluginId/dependent-triggers ──
+
+  app.get<{
+    Params: { projectId: string; pluginId: string };
+  }>(
+    '/api/v1/projects/:projectId/plugins/:pluginId/dependent-triggers',
+    { config: { authScope: 'project' } },
+    async (request, reply) => {
+      const { projectId, pluginId } = request.params;
+      const auth = requireAuth(request, reply, projectId);
+      if (!auth) {
+        return;
+      }
+
+      const targetSource = `plugin:${pluginId}`;
+      const subs = await subscriptions.list({
+        tenantId: auth.namespaceId,
+        projectId,
+        includeDeleted: false,
+      });
+      const dependent = subs.filter((sub) => sub.source === targetSource);
+
+      return reply.code(200).send({
+        ok: true,
+        data: {
+          pluginId,
+          count: dependent.length,
+          triggers: dependent.map((sub) => ({
+            subscriptionId: sub.subscriptionId,
+            ...(sub.name !== undefined ? { name: sub.name } : {}),
+            event: sub.event,
+            workflowRef: sub.workflowRef,
+            enabled: sub.enabled,
+            sourceUnavailable: Boolean(sub.sourceUnavailable),
+            schemaReviewRequired: Boolean(sub.schemaReviewRequired),
+          })),
+        },
+      });
+    },
+  );
+
+  // ── POST /api/v1/projects/:projectId/plugins/:pluginId/source-lifecycle ───
+
+  app.post<{
+    Params: { projectId: string; pluginId: string };
+  }>(
+    '/api/v1/projects/:projectId/plugins/:pluginId/source-lifecycle',
+    { config: { authScope: 'project' } },
+    async (request, reply) => {
+      const { projectId, pluginId } = request.params;
+      const auth = requireOperatorMutation(
+        request,
+        reply,
+        projectId,
+        securedMode,
+        'manage plugin event source lifecycle',
+      );
+      if (!auth) {
+        return;
+      }
+
+      if (!isRecord(request.body)) {
+        return sendBadRequest(reply, 'Request body must be a JSON object.');
+      }
+      const action = request.body.action;
+      if (action !== 'disable' && action !== 'uninstall' && action !== 'upgrade') {
+        return sendBadRequest(reply, 'action must be "disable", "uninstall", or "upgrade".');
+      }
+
+      const targetSource = `plugin:${pluginId}`;
+      const subs = await subscriptions.list({
+        tenantId: auth.namespaceId,
+        projectId,
+        includeDeleted: false,
+      });
+      const matching = subs.filter((sub) => sub.source === targetSource);
+      const ts = now();
+
+      if (action === 'disable' || action === 'uninstall') {
+        const affectedSubscriptionIds: string[] = [];
+        let expiredDeliveries = 0;
+
+        for (const sub of matching) {
+          await subscriptions.update(sub.subscriptionId, {
+            sourceUnavailable: true,
+            enabled: false,
+            pausedAt: ts,
+            updatedAt: ts,
+            updatedBy: auth.userId,
+          });
+          affectedSubscriptionIds.push(sub.subscriptionId);
+
+          if (eventInbox.expirePendingDeliveriesForSubscription) {
+            const expired = await eventInbox.expirePendingDeliveriesForSubscription(
+              projectId,
+              sub.subscriptionId,
+              'source_unavailable',
+              ts,
+            );
+            expiredDeliveries += Array.isArray(expired) ? expired.length : expired;
+          }
+        }
+
+        return reply.code(200).send({
+          ok: true,
+          data: {
+            pluginId,
+            action,
+            affectedSubscriptionIds,
+            expiredDeliveries,
+          },
+        });
+      }
+
+      // action === 'upgrade'
+      const oldSchemas = isRecord(request.body.oldSchemas) ? request.body.oldSchemas : {};
+      const newSchemas = isRecord(request.body.newSchemas) ? request.body.newSchemas : {};
+      const compatibleUpdated: string[] = [];
+      const reviewRequired: Array<{ subscriptionId: string; diff: EventSchemaDiff }> = [];
+
+      for (const sub of matching) {
+        const version = sub.eventContract?.version ?? 1;
+        const versionedKey = `${sub.event}@${version}`;
+        const rawOld = oldSchemas[versionedKey] ?? oldSchemas[sub.event];
+        const rawNew = newSchemas[versionedKey] ?? newSchemas[sub.event];
+        if (!isRecord(rawOld) || !isRecord(rawNew)) {
+          continue;
+        }
+
+        const diff = diffPluginEventSchemas(rawOld, rawNew);
+        if (diff.compatible) {
+          const nextDigest = computeEventSchemaDigest(rawNew);
+          await subscriptions.update(sub.subscriptionId, {
+            eventContract: {
+              version,
+              schemaDigest: nextDigest,
+              producerIdentity: sub.producerIdentity ?? targetSource,
+            },
+            schemaReviewRequired: false,
+            updatedAt: ts,
+            updatedBy: auth.userId,
+          });
+          compatibleUpdated.push(sub.subscriptionId);
+        } else {
+          await subscriptions.update(sub.subscriptionId, {
+            schemaReviewRequired: true,
+            schemaDiffSummary: diff,
+            enabled: false,
+            pausedAt: ts,
+            updatedAt: ts,
+            updatedBy: auth.userId,
+          });
+          reviewRequired.push({ subscriptionId: sub.subscriptionId, diff });
+        }
+      }
+
+      return reply.code(200).send({
+        ok: true,
+        data: {
+          pluginId,
+          action,
+          compatibleUpdated,
+          reviewRequired,
+        },
+      });
+    },
+  );
 }

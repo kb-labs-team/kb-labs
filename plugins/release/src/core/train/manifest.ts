@@ -12,6 +12,7 @@ import {
   type ReleaseTrainApproval,
   type ReleaseTrainManifest,
   type ReleaseTrainRollbackReceipt,
+  type RollbackConfirmationStatus,
   type BreakingChangeEntry,
   type CompatibilityMatrix,
   type TrainChannel,
@@ -256,6 +257,7 @@ export function createRollbackReceipt(params: {
   reason: string;
   requestedBy: string;
   restoredPointers: ReleaseTrainRollbackReceipt['restoredPointers'];
+  confirmationStatus?: RollbackConfirmationStatus;
   preservedImmutableVersions: ReleaseTrainRollbackReceipt['preservedImmutableVersions'];
   now?: Date;
 }): ReleaseTrainRollbackReceipt {
@@ -270,6 +272,7 @@ export function createRollbackReceipt(params: {
     requestedBy: params.requestedBy,
     rolledBackAt,
     restoredPointers: params.restoredPointers,
+    ...(params.confirmationStatus ? { confirmationStatus: params.confirmationStatus } : {}),
     preservedImmutableVersions: params.preservedImmutableVersions,
     state: 'rolled-back',
   };
