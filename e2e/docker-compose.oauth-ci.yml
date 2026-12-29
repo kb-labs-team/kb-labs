@@ -41,6 +41,9 @@ services:
       # Trust the test CA so server-to-server discovery/token/JWKS to the
       # https idp-stub validates (NEVER disable TLS verification).
       NODE_EXTRA_CA_CERTS: "/certs/ca.crt"
+      # Override the install receipt's loopback gatewayUrl so OAuth redirect_uri
+      # uses the TLS studio origin matching IDP_ALLOWED_REDIRECT_PREFIXES.
+      GATEWAY_PUBLIC_URL: "https://kb-cloud.kblabs.ru"
     volumes:
       - ../e2e/oidc-idp/certs:/certs:ro
     depends_on:

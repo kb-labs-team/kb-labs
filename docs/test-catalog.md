@@ -12836,7 +12836,7 @@
   - refuses update when registry latest is lower than the installed version
   - updates the pin when registry latest is higher than the installed version
   - keeps Registry provenance when updating a Registry plugin
-  - returns VERSION_NOT_HIGHER for unsigned Registry same-version updates when no signing key is configured
+  - returns VERSION_NOT_HIGHER for unsigned third-party Registry same-version updates and still requires provenance for official namespaces
   - does not fall back when the pinned Registry leaves the ordered source list
   - refuses Registry updates that resolve to a different canonical plugin identity
   - warns for unknown requested packages and leaves existing pins unchanged
