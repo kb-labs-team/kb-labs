@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BaseDocument, PluginContextV3 } from '@kb-labs/sdk';
@@ -54,6 +54,46 @@ describe('S-423.1 DB-backed resumable sessions and managed process sleep leases'
     rmSync(nodeBDir, { recursive: true, force: true });
   });
 
+  // case: S-367.11
+  it.each([undefined, '_platform', '_default'])('isolates local CLI histories with project scope %s', async (projectId) => {
+    const { ctx, cleanup } = createTestContext({ cwd: nodeADir, host: 'cli', platform: { documentDatabase: db } });
+    try {
+      const local = { ...ctx, projectId, tenantId: 'local' } as PluginContextV3;
+      const sessionId = 'local-session';
+      const first = createProjectSessionManager(local, nodeADir);
+      const second = createProjectSessionManager(local, nodeBDir);
+      await first.createSession({ sessionId, mode: 'execute', task: 'First', agentId: 'agent' });
+      await first.createUserTurn(sessionId, 'First', 'shared');
+      expect(await second.loadSession(sessionId)).toBeNull();
+      expect(await second.getTurns(sessionId)).toEqual([]);
+      expect((await second.listSessions()).sessions).toEqual([]);
+      await second.createSession({ sessionId, mode: 'execute', task: 'Second', agentId: 'agent' });
+      const next = await second.createUserTurn(sessionId, 'Second', 'shared');
+      expect(next.sequence).toBe(1);
+      expect(JSON.stringify(await first.getTurns(sessionId))).not.toContain('Second');
+
+      const alias = join(nodeBDir, 'alias');
+      symlinkSync(nodeADir, alias, 'dir');
+      const reopened = createProjectSessionManager(local, alias);
+      expect((await reopened.loadSession(sessionId))?.task).toBe('First');
+      expect((await reopened.createUserTurn(sessionId, 'Continue', 'next')).sequence).toBe(2);
+      expect(await second.getTurns(sessionId)).toEqual([next]);
+    } finally { await cleanup(); }
+  });
+
+  // case: S-367.11
+  it.each([undefined, '_platform', '_default'])('isolates local managed processes with project scope %s', async (projectId) => {
+    const a = new ManagedProcessStore(nodeADir, { documentDatabase: db, projectId });
+    const b = new ManagedProcessStore(nodeBDir, { documentDatabase: db, projectId });
+    const same = { sessionId: 'same', processId: 'shared' };
+    const first = await a.startProcess({ ...same, command: 'first' });
+    expect(await b.listProcesses('same')).toEqual([]);
+    expect(await b.markExited('shared')).toBeNull();
+    const second = await b.startProcess({ ...same, command: 'second' });
+    expect(await a.listProcesses('same')).toEqual([first]);
+    expect(await b.listProcesses('same')).toEqual([second]);
+  });
+
   // case: S-423.1
   it('declares owned document collections for sessions, turns, managed processes, and tool approvals', () => {
     const docPerm = manifest.permissions.platform?.database?.document;
@@ -70,7 +110,7 @@ describe('S-423.1 DB-backed resumable sessions and managed process sleep leases'
 
   // case: S-423.1
   it('persists confirmed sessions and turns to IDocumentDatabase and hydrates on a fresh node', async () => {
-    const nodeA = new SessionManager(nodeADir, 'tenant-1', { documentDatabase: db });
+    const nodeA = new SessionManager(nodeADir, 'tenant-1', { documentDatabase: db, projectId: 'resumable' });
     const created = await nodeA.createSession({
       sessionId: 'sess-db-1',
       mode: 'execute',
@@ -104,7 +144,7 @@ describe('S-423.1 DB-backed resumable sessions and managed process sleep leases'
     // Fresh node has no local session files
     expect(existsSync(join(nodeBDir, '.kb', 'agents', 'sessions', created.id))).toBe(false);
 
-    const nodeB = new SessionManager(nodeBDir, 'tenant-1');
+    const nodeB = new SessionManager(nodeBDir, 'tenant-1', {projectId: 'resumable'});
     nodeB.setDocumentDatabase(db);
 
     const hydratedSession = await nodeB.loadSession(created.id);
@@ -125,7 +165,7 @@ describe('S-423.1 DB-backed resumable sessions and managed process sleep leases'
     // Tenant isolation prevents cross-tenant hydration
     const otherTenantDir = mkdtempSync(join(tmpdir(), 'kb-agents-other-tenant-'));
     try {
-      const otherTenant = new SessionManager(otherTenantDir, 'tenant-2', { documentDatabase: db });
+      const otherTenant = new SessionManager(otherTenantDir, 'tenant-2', { documentDatabase: db, projectId: 'resumable' });
       expect(await otherTenant.loadSession(created.id)).toBeNull();
       expect(await otherTenant.getTurns(created.id)).toEqual([]);
     } finally {
@@ -150,7 +190,7 @@ describe('S-423.1 DB-backed resumable sessions and managed process sleep leases'
 
   // case: S-423.1
   it('tracks managed background processes and sleep-prevention leases across nodes via IDocumentDatabase', async () => {
-    const storeA = new ManagedProcessStore(nodeADir, { documentDatabase: db, tenantId: 'tenant-1' });
+    const storeA = new ManagedProcessStore(nodeADir, { documentDatabase: db, tenantId: 'tenant-1', projectId: 'resumable' });
     const t0 = Date.parse('2026-12-25T10:00:00.000Z');
     const started = await storeA.startProcess({
       processId: 'proc-dev-1',
@@ -164,7 +204,7 @@ describe('S-423.1 DB-backed resumable sessions and managed process sleep leases'
     expect(started.leaseExpiresAt).toBe('2026-12-25T10:01:00.000Z');
 
     // Fresh node observes running process and active lease from DB
-    const storeB = new ManagedProcessStore(nodeBDir, { documentDatabase: db, tenantId: 'tenant-1' });
+    const storeB = new ManagedProcessStore(nodeBDir, { documentDatabase: db, tenantId: 'tenant-1', projectId: 'resumable' });
     expect(await storeB.hasActiveSleepLease(t0 + 30_000)).toBe(true);
     expect(await storeB.hasActiveSleepLease(t0 + 60_000)).toBe(false);
 

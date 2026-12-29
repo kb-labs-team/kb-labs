@@ -6,6 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { BaseDocument, IDocumentDatabase, PluginContextV3 } from '@kb-labs/sdk';
+import { DEFAULT_PROJECT_KEY, projectStorageKey } from '../project-storage-key.js';
 import { sessionDirectory } from './session-directory.js';
 import type { AgentSession, AgentSessionInfo, AgentMode, AgentEvent, Turn, TurnDelta, FileChangeSummary } from '../../contracts/index.js';
 import { SessionArtifactStore } from '../../store/index.js';
@@ -14,7 +15,7 @@ import { diffTurn } from './turn-diff.js';
 
 export const AGENT_SESSIONS_COLLECTION = 'agent_sessions';
 export const AGENT_TURNS_COLLECTION = 'agent_turns';
-export const DEFAULT_PROJECT_KEY = '_default';
+export { DEFAULT_PROJECT_KEY };
 
 export interface SessionManagerOptions {
   documentDatabase?: IDocumentDatabase;
@@ -208,6 +209,7 @@ export class SessionManager {
   private workingDir: string;
   private readonly tenantId?: string;
   private readonly projectId?: string;
+  private readonly projectKey: string;
   private readonly artifactStore: SessionArtifactStore;
   private documentDatabase?: IDocumentDatabase;
 
@@ -244,6 +246,7 @@ export class SessionManager {
     this.workingDir = workingDir;
     this.tenantId = tenantId;
     this.projectId = options?.projectId;
+    this.projectKey = projectStorageKey(workingDir, this.projectId);
     this.artifactStore = new SessionArtifactStore(workingDir);
     this.documentDatabase = options?.documentDatabase;
   }
@@ -259,12 +262,8 @@ export class SessionManager {
     return this.tenantId ?? 'local';
   }
 
-  private get projectKey(): string {
-    return this.projectId ?? DEFAULT_PROJECT_KEY;
-  }
-
   private stateKey(sessionId: string): string {
-    return `${this.tenantKey}:${this.projectKey}:${sessionId}`;
+    return JSON.stringify([this.tenantKey, this.projectKey, sessionId]);
   }
 
   private matchesScope(session: Pick<StoredSession, 'tenantId' | 'projectId'>): boolean {
