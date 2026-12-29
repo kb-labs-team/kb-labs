@@ -996,14 +996,18 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           throw this.registryUpdateConfigurationError(entry, id);
         }
         if (entry.signatureStatus === 'unsigned' && !entry.marketplaceSourceKeyFingerprint) {
-          const pinnedSource = this.sources.find(source => source.kind === 'registry' &&
-            normalizeSourceUrl(source.registrySourceUrl ?? '') === entry.marketplaceSourceUrl);
-          if (!pinnedSource) { throw this.registryUpdateConfigurationError(entry, id); }
-          if (pinnedSource.verificationKey) {
+          if (
+            isOfficialNamespaceValue(id)
+            || isOfficialNamespaceValue(entry.package)
+            || isOfficialNamespaceValue(entry.marketplaceSignatureSubject)
+          ) {
             throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_PROVENANCE_REQUIRED', {
               details: { package: id, scope: ctx.scope },
             }));
           }
+          const pinnedSource = this.sources.find(source => source.kind === 'registry' &&
+            normalizeSourceUrl(source.registrySourceUrl ?? '') === entry.marketplaceSourceUrl);
+          if (!pinnedSource) { throw this.registryUpdateConfigurationError(entry, id); }
           candidateSources = [pinnedSource];
         } else {
           if (!entry.marketplaceSourceKeyFingerprint) {

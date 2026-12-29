@@ -147,6 +147,47 @@ func TestWrapRetryAfterDelayDropAndRedaction(t *testing.T) {
 	}
 }
 
+func TestWrapDelayedDropCancellation(t *testing.T) {
+	fe := NewFaultEngine()
+	fe.SetRules([]FaultRule{{Name: "slow-drop", DelayMs: 2000, Drop: true, Once: true}})
+	journal := NewEventJournal()
+
+	handler := Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("upstream handler must not run on delayed drop")
+		w.WriteHeader(http.StatusOK)
+	}), fe, journal)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodPost, "/slow-drop", strings.NewReader("payload")).WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	done := make(chan struct{})
+	var panicked any
+	go func() {
+		defer func() {
+			panicked = recover()
+			close(done)
+		}()
+		handler.ServeHTTP(rec, req)
+	}()
+
+	time.Sleep(25 * time.Millisecond)
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(1 * time.Second):
+		t.Fatal("handler did not exit promptly after context cancellation")
+	}
+	if panicked != nil {
+		t.Fatalf("expected clean return on cancelled delayed drop, got panic: %v", panicked)
+	}
+	events := journal.List(EventFilter{})
+	if len(events) != 1 || events[0].FaultApplied != "slow-drop" || events[0].Status != 0 {
+		t.Fatalf("expected 1 slow-drop event with status 0, got %+v", events)
+	}
+}
+
 func TestEventJournalBoundsAndTruncation(t *testing.T) {
 	j := NewEventJournal()
 	for i := range MaxEvents + 25 {

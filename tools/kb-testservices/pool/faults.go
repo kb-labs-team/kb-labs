@@ -3,6 +3,7 @@ package pool
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"maps"
@@ -137,19 +138,27 @@ func faultLabel(rule FaultRule) string {
 	return "fault"
 }
 
+func waitFaultDelay(ctx context.Context, delayMs int) error {
+	if delayMs <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(time.Duration(delayMs) * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 // ApplyFault applies a matched FaultRule to the HTTP response.
 // Returns (handled=true) if the rule terminated the response (status/body/retry-after/drop/cancel).
 // If only DelayMs (and optional headers) were configured, ApplyFault returns (handled=false)
 // so the caller can proceed to the wrapped handler.
 func ApplyFault(w http.ResponseWriter, r *http.Request, rule FaultRule) (status int, body string, dropped bool, handled bool, err error) {
-	if rule.DelayMs > 0 {
-		timer := time.NewTimer(time.Duration(rule.DelayMs) * time.Millisecond)
-		select {
-		case <-r.Context().Done():
-			timer.Stop()
-			return 0, "", true, true, r.Context().Err()
-		case <-timer.C:
-		}
+	if delayErr := waitFaultDelay(r.Context(), rule.DelayMs); delayErr != nil {
+		return 0, "", true, true, delayErr
 	}
 
 	if rule.Drop {
@@ -303,6 +312,32 @@ func WrapDynamic(handler http.Handler, faults *FaultEngine, journal *EventJourna
 		if faults != nil {
 			if rule, ok := faults.Match(r); ok {
 				faultApplied = faultLabel(rule)
+				if rule.Drop {
+					delayErr := waitFaultDelay(r.Context(), rule.DelayMs)
+					if journal != nil {
+						secrets := getSecrets()
+						journal.Record(RecordedEvent{
+							Method:       r.Method,
+							Path:         redactPath(r.URL.Path, secrets),
+							Query:        redactSecrets(r.URL.RawQuery, secrets),
+							Status:       0,
+							DurationMs:   time.Since(start).Milliseconds(),
+							FaultApplied: faultApplied,
+							Headers:      redactHeaders(r.Header, secrets),
+							RequestBody:  redactBody(reqBody, secrets),
+							ResponseBody: "",
+							Truncated:    reqTrunc,
+						})
+					}
+					if delayErr != nil {
+						return
+					}
+					_, _, _, _, err := ApplyFault(rec, r, FaultRule{Drop: true})
+					if errors.Is(err, http.ErrAbortHandler) {
+						panic(http.ErrAbortHandler)
+					}
+					return
+				}
 				status, body, _, handled, err := ApplyFault(rec, r, rule)
 				if handled {
 					respBody := body

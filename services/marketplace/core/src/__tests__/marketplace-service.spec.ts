@@ -1194,7 +1194,7 @@ describe('MarketplaceService', () => {
     });
 
     // case: S-220.7
-    it('returns VERSION_NOT_HIGHER for unsigned Registry same-version updates when no signing key is configured', async () => {
+    it('returns VERSION_NOT_HIGHER for unsigned third-party Registry same-version updates and still requires provenance for official namespaces', async () => {
       const packageId = '@e2e/unsigned-registry-plugin';
       const projectRoot = path.join(tmpDir, 'unsigned-registry-update-project');
       const { dir, integrity } = await createPluginDir(projectRoot, 'unsigned-registry-plugin', packageId, '1.0.0');
@@ -1218,10 +1218,62 @@ describe('MarketplaceService', () => {
       await expect(service.update({ scope: 'project', projectRoot }, [packageId]))
         .rejects.toMatchObject({ code: 'VERSION_NOT_HIGHER', installedVersion: '1.0.0', requestedVersion: '1.0.0' });
 
-      // Once a signing key is configured on the source, updating an unsigned lock entry must require provenance.
-      const signedRegistry = asMarketplaceSource(createMockSource(new Map([[packageId, info]])), 'registry');
-      const signedService = makeMarketplaceService({ platformRoot: tmpDir, sources: [signedRegistry] });
-      await expect(signedService.update({ scope: 'project', projectRoot }, [packageId]))
+      // A registry configured with a verificationKey for official packages still serves
+      // unsigned third-party packages; same-version updates must report VERSION_NOT_HIGHER.
+      const keyedBase = asMarketplaceSource(createMockSource(new Map([[packageId, info]])), 'registry');
+      const keyedUnsignedThirdPartyRegistry: MarketplaceSource = {
+        ...keyedBase,
+        registrySourceUrl: 'https://registry.example.test',
+        async resolveIdentity(identity) {
+          const resolved = await baseSource.resolve(identity);
+          return { status: 'found', package: resolved };
+        },
+      };
+      const keyedService = makeMarketplaceService({ platformRoot: tmpDir, sources: [keyedUnsignedThirdPartyRegistry] });
+      await expect(keyedService.update({ scope: 'project', projectRoot }, [packageId]))
+        .rejects.toMatchObject({ code: 'VERSION_NOT_HIGHER', installedVersion: '1.0.0', requestedVersion: '1.0.0' });
+
+      // A 1.0.0 -> 1.1.0 unsigned third-party update through a keyed registry must succeed
+      // while preserving canonical identity, registry URL/channel, and unsigned/untrusted state.
+      const { dir: dirV2, integrity: integrityV2 } = await createPluginDir(projectRoot, 'unsigned-registry-plugin-v2', packageId, '1.1.0');
+      const { withShareToken: _withShareTokenV2, ...baseSourceV2 } = createMockSource(new Map([[packageId, { dir: dirV2, version: '1.1.0', integrity: integrityV2 }]]));
+      const keyedUnsignedV2Registry: MarketplaceSource = {
+        ...keyedBase,
+        registrySourceUrl: 'https://registry.example.test',
+        async resolve(identity) {
+          return baseSourceV2.resolve(identity);
+        },
+        async resolveIdentity(identity) {
+          const resolved = await baseSourceV2.resolve(identity);
+          return { status: 'found', package: resolved };
+        },
+      };
+      const keyedServiceV2 = makeMarketplaceService({ platformRoot: tmpDir, sources: [keyedUnsignedV2Registry] });
+      await keyedServiceV2.update({ scope: 'project', projectRoot }, [packageId]);
+      const updatedLock = await readMarketplaceLock(projectRoot, new DiagnosticCollector(), 'project');
+      const updatedEntry = updatedLock?.plugins[packageId];
+      expect(updatedEntry).toMatchObject({
+        package: packageId,
+        version: '1.1.0',
+        integrity: integrityV2,
+        source: 'marketplace',
+        marketplaceSource: 'registry',
+        marketplaceSourceUrl: 'https://registry.example.test',
+        marketplaceSourceChannel: 'ordered',
+        signatureStatus: 'unsigned',
+        trust: 'untrusted',
+      });
+      expect(updatedEntry?.marketplaceSourceKeyFingerprint).toBeUndefined();
+
+      // Official namespaces with an unsigned lock entry and no key fingerprint must still fail closed.
+      const lockPath = path.join(projectRoot, '.kb', 'marketplace.lock');
+      const lock = JSON.parse(await fs.readFile(lockPath, 'utf8')) as { plugins: Record<string, Record<string, unknown>> };
+      const officialId = '@kb-labs/unsigned-official-plugin';
+      const entry = lock.plugins[packageId]!;
+      delete lock.plugins[packageId];
+      lock.plugins[officialId] = { ...entry, package: officialId };
+      await fs.writeFile(lockPath, JSON.stringify(lock, null, 2));
+      await expect(keyedServiceV2.update({ scope: 'project', projectRoot }, [officialId]))
         .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_PROVENANCE_REQUIRED' } });
     });
 
