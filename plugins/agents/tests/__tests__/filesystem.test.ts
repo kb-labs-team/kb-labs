@@ -90,6 +90,7 @@ describe('fs_read', () => {
     expect(result.errorDetails?.code).toBe('NOT_A_FILE');
   });
 
+  // case: S-474.27
   it('returns FILE_TOO_LARGE for oversized files', async () => {
     mockExists.mockReturnValue(true);
     mockStat.mockReturnValue(statStub({ isDirectory: false, size: 600_000 }));
@@ -99,7 +100,8 @@ describe('fs_read', () => {
 
     expect(result.success).toBe(false);
     expect(result.errorDetails?.code).toBe('FILE_TOO_LARGE');
-    expect(result.errorDetails?.retryable).toBe(true);
+    expect(result.errorDetails?.retryable).toBe(false);
+    expect(result.error).toContain('grep_search');
   });
 
   it('reads file and returns content', async () => {
@@ -165,8 +167,8 @@ describe('fs_write', () => {
     expect(result.error).toContain('CONTENT_TOO_LARGE');
   });
 
-  it('write succeeds even without prior read (no edit protection on fs_write)', async () => {
-    // fs_write has no read-before-write protection — that lives in fs_patch
+  // case: S-474.40
+  it('creates a new file without a prior read', async () => {
     mockExists.mockReturnValue(false);
     mockStat.mockReturnValue(statStub({ isDirectory: false }));
     const filesRead = new Set<string>(); // empty

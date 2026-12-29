@@ -78,6 +78,12 @@ export class ToolCatalog {
         tool.definition.function.description].join(' ').toLowerCase();
       return terms.every(term => text.includes(term));
     });
+    if (!matches.length && terms.length > 1) {
+      // A model may mix exact tool names with prose or several alternatives.
+      const names = new Set(normalized.split(/[\s,]+/));
+      matches.push(...this.tools.filter(tool =>
+        names.has(tool.qualifiedName.toLowerCase()) || names.has(tool.shortName.toLowerCase())));
+    }
     if (!matches.length && deferred.length && normalized.includes('__')) { return { tools: [], totalMatches: 0 }; }
     if (!matches.length && deferred.length) {
       const words = (value: string) => value.toLowerCase().split(/[^\p{L}\p{N}]+/u)

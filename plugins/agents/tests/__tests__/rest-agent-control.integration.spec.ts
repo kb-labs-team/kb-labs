@@ -54,9 +54,15 @@ import approve from '../../src/rest/handlers/approve-session-plan-handler.js';
 import getPlan from '../../src/rest/handlers/get-session-plan-handler.js';
 import { enqueueHandler } from '../../src/rest/handlers/session-queue-handler.js';
 import type { SessionBroadcastPayload } from '../../src/rest/run-manager.js';
+import { RuntimeEngine } from '../../src/runtime/index.js';
 import { SessionManager } from '../../src/core/planning/session-manager.js';
 import { planRevision } from '../../src/rest/plan-revision.js';
 import cliRun from '../../src/cli/commands/run.js';
+
+function ledgerIds(dir: string, sessionId: string): string[] {
+  const file = join(new SessionManager(dir).getSessionDir(sessionId), 'run-ledger.jsonl');
+  return readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line).runId);
+}
 
 const roots: string[] = [];
 function root() {
@@ -171,11 +177,26 @@ describe('real REST agent control and session stream', () => {
       id: request.id, expectedVersion: 1, answer: 'decline', requestKey: 'answer',
     });
     await step(5, 'report', { answer: 'Checked' });
-    expect(await pending).not.toMatchObject({ ok: false });
+    // The operator declined the last operation. "Checked" alone is no recovery.
+    expect(await pending).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED', message: 'Checked' } });
     expect(provider.safety).toHaveBeenCalledTimes(2);
     expect(readFileSync(join(dir, 'package.json'), 'utf8')).not.toContain('unexpected');
   });
 
+  // case: S-370.103
+  it('keeps the public Studio ID for a direct session answer', async () => {
+    const dir = root();
+    const direct = vi.spyOn(RuntimeEngine.prototype, 'tryResolveDirectAnswer')
+      .mockResolvedValueOnce({ answer: 'Earlier result', filesRead: [], confidence: 1 });
+    try {
+      const started = await run.execute(context(dir) as unknown as Parameters<typeof run.execute>[0],
+        { body: { task: 'Recall the last result' } } as Parameters<typeof run.execute>[1]);
+      await vi.waitFor(() => expect(ledgerIds(dir, started.sessionId)).toEqual([started.runId]));
+      expect(provider.calls).toHaveLength(0);
+    } finally { direct.mockRestore(); }
+  });
+
+  // case: S-370.103
   // case: S-364.23
   it('finishes an ordinary answer without a confidence value or another provider call', async () => {
     const dir = root();
@@ -191,14 +212,16 @@ describe('real REST agent control and session stream', () => {
       await vi.waitFor(() => expect(events.some(event => event.kind === 'run:completed')).toBe(true));
       expect(events.find(event => event.kind === 'run:completed')).toMatchObject({ success: true });
       expect(provider.calls).toHaveLength(1);
+      expect(ledgerIds(dir, started.sessionId)).toEqual([started.runId]);
     } finally { unsubscribe(); }
   });
+  // case: S-370.103
   // case: S-372.1
   it('passes CLI reasoning effort through the real runner to the provider', async () => {
     const dir = root();
     writeFileSync(join(dir, 'value.txt'), 'original');
     const pending = cliRun.execute({ ...context(dir), host: 'cli' } as unknown as Parameters<typeof cliRun.execute>[0],
-      { task: 'Read value.txt', tier: 'medium', 'reasoning-effort': 'high', json: true });
+      { task: 'Read value.txt', tier: 'medium', 'reasoning-effort': 'high', sessionId: 'cli-id-check', json: true });
     await vi.waitFor(() => expect(provider.calls).toHaveLength(1));
     expect(provider.calls[0]!.options).toMatchObject({ reasoningEffort: 'high' });
     provider.calls[0]!.resolve(response('fs_read', { path: 'value.txt' }));
@@ -206,6 +229,13 @@ describe('real REST agent control and session stream', () => {
     expect(provider.calls[1]!.options).toMatchObject({ reasoningEffort: 'high' });
     provider.calls[1]!.resolve(response('report', { answer: 'Read value.txt.', confidence: 0.9 }));
     expect(await pending).not.toMatchObject({ ok: false });
+    const session = new SessionManager(dir).getSessionDir('cli-id-check');
+    const events = readFileSync(join(session, 'events.ndjson'), 'utf8').trim().split('\n');
+    const runId = JSON.parse(events[0]!).runId;
+    expect(runId).toBeTruthy();
+    expect(JSON.parse(readFileSync(join(session, 'context-snapshots.json'), 'utf8')))
+      .toEqual([expect.objectContaining({ runId }), expect.objectContaining({ runId })]);
+    expect(ledgerIds(dir, 'cli-id-check')).toEqual([runId]);
   });
   // case: S-365.1
   // case: S-365.3

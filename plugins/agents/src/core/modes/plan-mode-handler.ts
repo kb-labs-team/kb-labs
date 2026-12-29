@@ -550,7 +550,8 @@ You MUST call the \`report\` tool as your final action. Do NOT write the plan as
 
   private createSubRunner(config: AgentConfig, toolRegistry: ToolRegistry, planProfile?: ReturnType<typeof createPlanRuntimeProfile>): IAgentRunner {
     return new AgentSDK()
-      .registerRuntimeProfile(planProfile ?? createPlanRuntimeProfile())
+      // The nested runner executes the plan writer with this isolated SDK.
+      .registerRuntimeProfile({ ...(planProfile ?? createPlanRuntimeProfile()), mode: 'autonomous' })
       .register(createCoreToolPack(toolRegistry))
       .createRunner(config);
   }

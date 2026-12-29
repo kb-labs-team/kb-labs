@@ -245,7 +245,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         const parsed = this.parseJsonLine(trimmed);
         if (!parsed) {
           accumulatedText += trimmed + '\n';
-          emit('llm:stream', { content: trimmed + '\n', delta: trimmed + '\n' });
+          emit('llm:stream', { chunk: trimmed + '\n' });
           continue;
         }
         if (parsed.ignore) {
@@ -256,7 +256,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         }
         if (parsed.textDelta) {
           accumulatedText += parsed.textDelta;
-          emit('llm:stream', { content: parsed.textDelta, delta: parsed.textDelta });
+          emit('llm:stream', { chunk: parsed.textDelta });
         }
         if (parsed.toolStart) {
           emit('tool:start', { toolName: parsed.toolStart.name, input: parsed.toolStart.input });

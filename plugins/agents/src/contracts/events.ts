@@ -128,6 +128,7 @@ export interface AgentStartEvent extends AgentEventBase {
 export interface AgentEndEvent extends AgentEventBase {
   type: 'agent:end';
   data: {
+    changeVerification?: import('./types.js').TaskResult['changeVerification'];
     success: boolean;
     summary: string;
     iterations: number;

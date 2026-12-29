@@ -12,29 +12,44 @@
  */
 
 import type { ToolCallInput, ToolOutput, ToolExecCtx, ToolGuard, OutputProcessor, InputNormalizer, RunContext } from '../../sdk/index.js';
-import { collectProjectInstructions } from '../prompt/project-instructions.js';
+import { collectProjectInstructions, type ProjectInstruction } from '../prompt/project-instructions.js';
+import type { ToolRunScope } from '../../contracts/tool-pack.js';
 import type { ToolManager } from '../tools/tool-manager.js';
 
 export class ToolExecutor {
-  private readonly seenInstructions = new Set<string>();
+  private readonly scopes = new WeakMap<RunContext, ToolRunScope>();
+  private readonly projectInstructions = new Map<string, ProjectInstruction>();
+  private readonly deliveredInstructions = new WeakSet<ProjectInstruction>();
 
   constructor(
     private readonly toolManager: ToolManager,
     private readonly guards: ReadonlyArray<ToolGuard>,
     private readonly processors: ReadonlyArray<OutputProcessor>,
     private readonly normalizers: ReadonlyArray<InputNormalizer> = [],
-    private readonly workingDir?: string,
+    readonly workingDir?: string,
   ) {}
 
   getToolManager(): ToolManager {
     return this.toolManager;
   }
 
-  async execute(calls: ToolCallInput[], run: RunContext): Promise<ToolOutput[]> {
-    return Promise.all(calls.map((call) => this.executeSingle(call, run)));
+  getProjectInstructions(): ProjectInstruction[] {
+    return [...this.projectInstructions.values()];
   }
 
-  private async executeSingle(call: ToolCallInput, run: RunContext): Promise<ToolOutput> {
+  markProjectInstructionsDelivered(instructions: readonly ProjectInstruction[]): void {
+    for (const item of instructions) {
+      this.deliveredInstructions.add(item);
+    }
+  }
+
+  async execute(calls: ToolCallInput[], run: RunContext): Promise<ToolOutput[]> {
+    const scope = this.scopes.get(run) ?? { task: run.task, writeRevisions: new Map<string, string>() };
+    this.scopes.set(run, scope);
+    return Promise.all(calls.map(call => this.executeSingle(call, run, scope)));
+  }
+
+  private async executeSingle(call: ToolCallInput, run: RunContext, scope: ToolRunScope): Promise<ToolOutput> {
     let input = call.input;
 
     // ── 0. Input normalization ─────────────────────────────────────────────────
@@ -73,19 +88,18 @@ export class ToolExecutor {
     }
 
     if (this.workingDir && /^(fs_|mass_replace)/.test(call.name) && typeof input.path === 'string') {
-      const instructions = collectProjectInstructions(this.workingDir, input.path)
-        .filter(item => item.path !== 'AGENTS.md' && !this.seenInstructions.has(item.path));
-      if (instructions.length) {
-        for (const item of instructions) { this.seenInstructions.add(item.path); }
-        const fragments = instructions.map((item, index) =>
-          (index === 0 ? 'Read these applicable instructions before retrying the tool call: ' : '\n') +
-          `--- ${item.path} ---\n${item.content}`);
+      const pending: string[] = [];
+      for (const item of collectProjectInstructions(this.workingDir, input.path)) {
+        if (item.path === 'AGENTS.md') { continue; }
+        const previous = this.projectInstructions.get(item.path);
+        const current = previous?.content === item.content ? previous : item;
+        this.projectInstructions.set(item.path, current);
+        if (!this.deliveredInstructions.has(current)) { pending.push(current.path); }
+      }
+      if (pending.length > 0) {
         return {
           toolCallId: call.id, success: false,
-          output: fragments.join(''),
-          metadata: { instructionSections: instructions.map((item, index) => ({
-            name: item.path, characters: fragments[index]!.length,
-          })) },
+          output: `Paused for project rules. Retry ${call.name} after reviewing the supplied instructions in ${pending.join(', ')}. The operation has not run.`,
         };
       }
     }
@@ -97,7 +111,7 @@ export class ToolExecutor {
     let metadata: Record<string, unknown> | undefined;
 
     try {
-      const toolResult = await this.toolManager.execute(call.name, input);
+      const toolResult = await this.toolManager.execute(call.name, input, scope);
       success = toolResult.success;
       rawOutput = toolResult.output ?? toolResult.error ?? '';
       error = toolResult.error;

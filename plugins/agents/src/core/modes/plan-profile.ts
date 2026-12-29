@@ -128,7 +128,7 @@ export function createPlanRuntimeProfile(options?: {
     artifactWriters,
     completionPolicy: {
       requireReportTool: true,
-      requireValidatorsToPass: true,
+      requireValidatorsToPass: outputValidators.length > 0,
     },
   };
 }

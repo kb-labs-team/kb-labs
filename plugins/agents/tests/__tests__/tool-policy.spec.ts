@@ -278,3 +278,37 @@ describe('tool authority', () => {
     if (decision === 'expire') { expect(result.reason).toBe('Confirmation expired'); }
   });
 });
+
+// case: S-474.14
+it('explains unavailable shell confirmation without leaking input or changing the decision', async () => {
+  const { ConfirmationError } = await import('../../src/core/tools/tool-authority.js');
+  const shell = { name: 'shell_exec', readOnly: false, capability: 'shell', input: {command: 'private-input'} };
+  const denial = await authorizeTool(shell, 'ask', {
+    confirm: async () => { throw new ConfirmationError('unavailable for this run'); },
+  });
+  expect(denial.allowed).toBe(false);
+  expect(denial.reason).toContain('shell_exec did not run');
+  expect(denial.reason).toContain('permitted');
+  expect(denial.reason).not.toContain('private-input');
+  expect((await authorizeTool(shell, 'ask', {confirm: async () => false})).reason).toBe('Confirmation declined');
+});
+
+// case: S-474.15
+it('limits offline test permission to the scoped verifier and respects ask and hard denials', async () => {
+  const request = { name: 'verify_go', capability: 'verification', input: {}, readOnly: false, scopedVerification: true };
+  expect((await authorizeTool(request, 'auto')).allowed).toBe(true);
+  expect((await authorizeTool({ ...request, scopedVerification: false }, 'auto')).allowed).toBe(false);
+  expect((await authorizeTool({ ...request, hardDenied: true }, 'full')).allowed).toBe(false);
+  expect((await authorizeTool(request, 'ask', { confirm: async () => false })).allowed).toBe(false);
+  expect((await authorizeTool({ ...request, name: 'shell_exec', capability: 'shell' }, 'auto')).allowed).toBe(false);
+});
+
+// case: S-473.32
+it('uses the trusted scope of a fixed offline check and never a model-selected name or argument', async () => {
+  const request = { name: 'inspect_output', capability: 'verification', input: {}, readOnly: false, scopedVerification: true };
+  expect((await authorizeTool(request, 'auto')).allowed).toBe(true);
+  expect((await authorizeTool({...request, input: {target: 'other'}}, 'auto')).allowed).toBe(false);
+  expect((await authorizeTool({...request, isMcp: true}, 'auto')).allowed).toBe(false);
+  expect((await authorizeTool({...request, scopedVerification: false}, 'auto')).allowed).toBe(false);
+  expect((await authorizeTool(request, 'ask', {confirm: async () => false})).allowed).toBe(false);
+});

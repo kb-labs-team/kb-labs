@@ -85,6 +85,7 @@ export interface Turn {
     fileChanges?: FileChangeSummary[];
     /** Only true for successful edits in the registered project checkout. */
     projectRootChanges?: boolean;
+    changeVerification?: import('./types.js').TaskResult['changeVerification'];
     /**
      * Client-generated id echoed back on user turns, so the frontend can
      * reconcile its optimistic message by id instead of fuzzy text-matching.

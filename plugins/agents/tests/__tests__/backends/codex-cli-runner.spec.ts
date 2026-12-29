@@ -276,6 +276,7 @@ describe('S-413.4 CodexCliRunner (deterministic mock CLI)', () => {
   });
 
   // case: S-413.4
+  // case: S-473.29
   it('ignores lifecycle/warning/unknown JSON events without leaking raw JSON and separates commentary from final_answer', async () => {
     const dir = makeTempDir('kb-mock-events-');
     const binaryPath = makeMockCliScript(dir, `
@@ -319,7 +320,7 @@ describe('S-413.4 CodexCliRunner (deterministic mock CLI)', () => {
 
     const streamed = events
       .filter((e) => e.type === 'llm:stream')
-      .map((e) => String(e.data?.delta ?? ''))
+      .map((e) => String(e.data.chunk))
       .join('');
     expect(streamed).toBe('Checking package.json.\n@kb-labs/monorepo');
     expect(streamed).not.toContain('{"type":');

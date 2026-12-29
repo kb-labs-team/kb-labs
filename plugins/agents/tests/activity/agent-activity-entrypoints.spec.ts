@@ -94,7 +94,7 @@ describe('agent run Activity entrypoints', () => {
       harness.onEvent?.({
         type: 'progress:update',
         timestamp: '',
-        data: { progress: 50, message: 'private prompt' },
+        data: { phase: 'analyzing', progress: 50, message: 'private prompt' },
       });
       return {
         success: true,

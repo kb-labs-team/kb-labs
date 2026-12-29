@@ -5,7 +5,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as fs from 'node:fs';
-import { createFsWriteTool, createFsPatchTool } from '../../src/tools/tools/filesystem/filesystem.js';
+import { createFsReadTool, createFsWriteTool, createFsPatchTool } from '../../src/tools/tools/filesystem/filesystem.js';
 import type { ToolContext } from '../../src/tools/types.js';
 
 // ─── Mock node:fs ─────────────────────────────────────────────────────────────
@@ -63,12 +63,18 @@ describe('fs_write — changeSnapshot in metadata', () => {
     expect(snap['isOverwrite']).toBe(false);
   });
 
+  // case: S-474.40
   it('includes changeSnapshot with beforeContent for overwrite', async () => {
     mockExists.mockReturnValue(true); // existing file
     mockReadFile.mockReturnValue('old content');
 
-    const tool = createFsWriteTool(makeContext());
-    const result = await tool.executor({ path: 'src/existing.ts', content: 'new content' });
+    const context = makeContext();
+    const tool = createFsWriteTool(context);
+    const input = {path: 'src/existing.ts', content: 'new content'};
+    expect((await tool.executor(input)).success).toBe(false);
+    mockStat.mockReturnValue({size: 11, isDirectory: () => false} as fs.Stats);
+    expect((await createFsReadTool(context).executor({path: input.path})).success).toBe(true);
+    const result = await tool.executor({...input, overwrite: true});
 
     expect(result.success).toBe(true);
     const snap = (result.metadata as Record<string, unknown>)?.['changeSnapshot'] as Record<string, unknown>;

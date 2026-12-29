@@ -52,7 +52,7 @@ describe('runner model routing', () => {
     const kpis = vi.spyOn(prototype, 'emitRunKpis').mockResolvedValue(undefined);
     try {
       await internal.spawnChildAgent({ task: 'child', tier: 'medium' }, new AbortController().signal, 'child');
-      expect(execute).toHaveBeenCalledWith('child', 'medium');
+      expect(execute).toHaveBeenCalledWith('child', 'medium', undefined);
       await expect(internal.spawnChildAgent({ task: 'child', tier: 'large' }, new AbortController().signal, 'child-2'))
         .rejects.toThrow(/limit/);
     } finally { execute.mockRestore(); kpis.mockRestore(); }
@@ -76,5 +76,48 @@ describe('runner model routing', () => {
     const outcome = await runner.execute('task');
     expect(outcome.success).toBe(false);
     expect(outcome.summary).toMatch(/reasoning effort.*unavailable/i);
+  });
+});
+
+describe('delegated memory isolation', () => {
+  // case: S-370.57
+  it('uses independent child session storage while retaining parent correlation and tool scope', async () => {
+    const onEvent = vi.fn();
+    const runner = new SDKAgentRunner({
+      ...config, sessionId: 'parent-session', sessionStorageDir: '/tmp/parent-storage',
+      allowedTools: ['fs_read'], maxTier: 'medium', onEvent,
+    }, new AgentSDK());
+    const prototype = internals(SDKAgentRunner.prototype);
+    const captured: AgentConfig[] = [];
+    const execute = vi.spyOn(prototype, 'executeWithTier').mockImplementation(async function (this: SDKAgentRunner) {
+      captured.push((this as unknown as { config: AgentConfig }).config);
+      return { ...result(false), reportOutcome: 'completed' as const };
+    });
+    const kpis = vi.spyOn(prototype, 'emitRunKpis').mockResolvedValue(undefined);
+    try {
+      const first = await internals(runner).spawnChildAgent(
+        { task: 'first', allowedTools: ['fs_read', 'fs_write'] }, new AbortController().signal, 'child-1',
+      );
+      await internals(runner).spawnChildAgent(
+        { task: 'second', allowedTools: ['fs_read'] }, new AbortController().signal, 'child-2',
+      );
+      expect(first).toMatchObject({ success: true, summary: 'result' });
+      expect(captured).toHaveLength(2);
+      expect(captured[0]!.sessionId).toBeTruthy();
+      expect(captured[0]!.sessionId).not.toBe('parent-session');
+      expect(captured[1]!.sessionId).not.toBe(captured[0]!.sessionId);
+      expect(captured[0]).toMatchObject({
+        sessionStorageDir: '/tmp/parent-storage', parentAgentId: expect.any(String),
+        agentId: 'child-1', allowedTools: ['fs_read'],
+      });
+      captured[0]!.onEvent?.({
+        type: 'agent:start', timestamp: '2026-12-28T00:00:00Z',
+        sessionId: captured[0]!.sessionId, agentId: 'child-1',
+        data: { task: 'first', tier: 'small', maxIterations: 5, toolCount: 1 },
+      });
+      expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
+        sessionId: 'parent-session', agentId: 'child-1',
+      }));
+    } finally { execute.mockRestore(); kpis.mockRestore(); }
   });
 });

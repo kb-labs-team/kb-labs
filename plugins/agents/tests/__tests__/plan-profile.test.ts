@@ -15,6 +15,16 @@ describe('createPlanRuntimeProfile', () => {
     );
   });
 
+  // case: S-473.26
+  it('requires plan review only when producing a final plan', () => {
+    const research = createPlanRuntimeProfile();
+    expect(research.outputValidators).toHaveLength(0);
+    expect(research.completionPolicy?.requireValidatorsToPass).toBeFalsy();
+    const final = createPlanRuntimeProfile({ task: 'Review the migration plan' });
+    expect(final.outputValidators).toHaveLength(1);
+    expect(final.completionPolicy?.requireValidatorsToPass).toBe(true);
+  });
+
   it('provides a blocking validator for incomplete plans', async () => {
     const profile = createPlanRuntimeProfile({ task: 'Verify runtime profile architecture' });
     const validator = profile.outputValidators?.[0];

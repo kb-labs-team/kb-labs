@@ -1,3 +1,4 @@
+import type { ToolRunScope } from '../../../contracts/tool-pack.js';
 /**
  * Filesystem tools for agent operations
  *
@@ -9,13 +10,14 @@
  */
 
 import * as fs from 'node:fs';
+import { sourceDeclaration } from '../../../shared/source-declaration.js';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import type { Tool, ToolContext } from '../../types.js';
 import { toolError } from '../shared/tool-error.js';
 import { pluginSourceBatch } from './plugin-source-batch.js';
 import { FILESYSTEM_CONFIG } from '../../config.js';
-import { normalizeOffsetLimit, validatePath, suggestDirectory } from '../../utils.js';
+import { fileRevision, normalizeOffsetLimit, recordFileWrite, revisionKey, validatePath, suggestDirectory } from '../../utils.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Constants (sourced from centralized config)
@@ -28,6 +30,106 @@ const MAX_WRITE_SIZE = FILESYSTEM_CONFIG.maxWriteSize;
 const DEFAULT_LIST_LIMIT = FILESYSTEM_CONFIG.defaultListLimit;
 const MAX_LIST_LIMIT = FILESYSTEM_CONFIG.maxListLimit;
 const MAX_OUTPUT_CHARS = FILESYSTEM_CONFIG.maxOutputChars;
+const MAX_MATCH_LOCATIONS = 8;
+
+function textRows(content: string): string[] {
+  const rows = content.split('\n');
+  if (rows.at(-1) === '') {rows.pop();}
+  return rows;
+}
+
+function endOfFile(content: string): string {
+  const ending = !content ? 'empty' : content.endsWith('\r\n') ? 'CRLF'
+    : content.endsWith('\n') ? 'LF' : 'no final newline';
+  return `end of file (${ending})`;
+}
+
+// A short navigation hint only. Never resolve a read or authorize an edit by similarity.
+function declarationHint(lines: readonly string[], anchor: string): string {
+  const target = sourceDeclaration.exec(anchor.trim())?.[1]?.toLowerCase();
+  const fallback = 'Use grep_search for a shorter term and read the matching offset.';
+  if (!target || target.length < 4) {return fallback;}
+  const choices: {name: string; offset: number; score: number}[] = [];
+  for (const [index, line] of lines.entries()) {
+    const name = sourceDeclaration.exec(line)?.[1];
+    if (!name || name.length < 4) {continue;}
+    const key = name.toLowerCase();
+    if (!key.includes(target) && !target.includes(key)) {continue;}
+    choices.push({name, offset: index + 1, score: Math.abs(key.length - target.length)});
+  }
+  const hints = choices.sort((a, b) => a.score - b.score).slice(0, 3)
+    .map(item => item.name + ' (offset=' + item.offset + ')');
+  return hints.length ? 'Possible declarations in this file: ' + hints.join(', ') +
+    '. Retry fs_read with the selected offset instead of anchor.' : fallback;
+}
+
+function matchStartLines(content: string, match: string): number[] {
+  const lines: number[] = [];
+  let offset = 0;
+  let line = 1;
+  while (lines.length < MAX_MATCH_LOCATIONS) {
+    const index = content.indexOf(match, offset);
+    if (index < 0) { break; }
+    line += content.slice(offset, index).split('\n').length - 1;
+    lines.push(line);
+    offset = index + match.length;
+    line += match.split('\n').length - 1;
+  }
+  return lines;
+}
+
+// Diagnostic only. Compare complete lines and reject overlapping alternatives.
+function whitespaceRange(content: string, match: string): {offset: number; limit: number} | undefined {
+  if (match.length > 8000 || match.trim().length < 8) {return undefined;}
+  const lines = match.split(/\r?\n/);
+  if (lines.at(-1) === '') {lines.pop();}
+  if (lines.length > 64) {return undefined;}
+  const normalize = (items: string[]) => '\n' + items.map(line => line.trim()).join('\n') + '\n';
+  const haystack = normalize(content.split(/\r?\n/));
+  const needle = normalize(lines);
+  const start = haystack.indexOf(needle);
+  if (start < 0 || haystack.indexOf(needle, start + 1) >= 0) {return undefined;}
+  return {offset: haystack.slice(0, start).split('\n').length, limit: lines.length};
+}
+
+function whitespaceHint(content: string, match: string, offset: number): string {
+  const actual = content.split('\n');
+  const requested = match.split('\n');
+  const describe = (space: string) => space.length > 24 ? space.length + ' characters' : JSON.stringify(space);
+  for (const [index, wanted] of requested.entries()) {
+    const row = offset - 1 + index;
+    const raw = actual[row];
+    if (raw === undefined || (index === requested.length - 1 && !wanted)) {break;}
+    const crlf = row < actual.length - 1 && raw.endsWith('\r');
+    const text = crlf ? raw.slice(0, -1) : raw;
+    if (index === requested.length - 1 ? text === wanted : raw === wanted) {continue;}
+    const leading = text.slice(0, text.length - text.trimStart().length);
+    const trailing = text.slice(Math.max(leading.length, text.trimEnd().length));
+    if (/[^ \t]/.test(leading + trailing)) {return '';}
+    const ending = crlf ? 'CRLF' : row < actual.length - 1 ? 'LF' : 'EOF';
+    return ` Line ${row + 1}: leading=${describe(leading)}, trailing=${describe(trailing)}, ending=${ending}.`;
+  }
+  return '';
+}
+
+function uniqueAnchorLine(content: string, match: string): number | undefined {
+  const fileLines = content.split(/\r?\n/);
+  const candidates = new Set(match.split(/\r?\n/).filter(line => line.trim().length >= 8));
+  const locations: number[] = [];
+  const counts = new Map<string, number>();
+  const positions = new Map<string, number>();
+  fileLines.forEach((line, index) => {
+    if (candidates.has(line)) {
+      counts.set(line, (counts.get(line) ?? 0) + 1);
+      positions.set(line, index + 1);
+    }
+  });
+  for (const [line, count] of counts) {
+    const position = positions.get(line);
+    if (count === 1 && position !== undefined) { locations.push(position); }
+  }
+  return locations.length === 1 ? locations[0] : undefined;
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Output trimming
@@ -83,7 +185,7 @@ export function createFsReadTool(context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'fs_read',
-        description: `Read file contents. By default reads the entire file (up to ${MAX_LINES_PER_READ} lines). For very large files, use offset+limit to read specific sections. Prefer reading the whole file when possible — partial reads waste iterations.`,
+        description: `Read source. For long files start at a known declaration with anchor or use offset and limit (start with 20–40 lines) around search hits. Follow the continuation only if more lines are needed. Reuse earlier reads of unchanged code.`,
         parameters: {
           type: 'object',
           properties: {
@@ -91,13 +193,17 @@ export function createFsReadTool(context: ToolContext): Tool {
               type: 'string',
               description: 'File path relative to working directory',
             },
+            anchor: {
+              type: 'string',
+              description: 'Start at the unique line containing this literal substring, e.g. a function signature. Use instead of offset. Defaults to 32 lines.',
+            },
             offset: {
               type: 'number',
               description: 'Line number to start from (1-indexed, default: 1)',
             },
             limit: {
               type: 'number',
-              description: `Number of lines to read (default: all, max: ${MAX_LINES_PER_READ}). Only use for very large files — prefer reading the whole file.`,
+              description: `Number of lines, up to ${MAX_LINES_PER_READ}. Output is also capped at 8000 characters.`,
             },
           },
           required: ['path'],
@@ -105,9 +211,26 @@ export function createFsReadTool(context: ToolContext): Tool {
       },
     },
     executor: async (input: Record<string, unknown>) => {
-      const filePath = input.path as string;
-      const offset = Math.max(1, (input.offset as number) || 1);
-      const requestedLimit = (input.limit as number) || DEFAULT_LINES;
+      if (typeof input.path !== 'string') {
+        return toolError({
+          code: 'INVALID_ARGUMENT',
+          message: 'path must be a string.',
+          retryable: true,
+          hint: 'Provide a string file path relative to the working directory.',
+        });
+      }
+      const filePath = input.path;
+      const anchor = input.anchor;
+      if (anchor !== undefined && (typeof anchor !== 'string' || !anchor.trim() ||
+          /[\r\n]/.test(anchor) || anchor.length > 512 || input.offset !== undefined)) {
+        return toolError({
+          code: 'INVALID_ARGUMENT', retryable: true,
+          message: 'Use a nonempty literal anchor on a single line (up to 512 characters) without offset.',
+          hint: 'Supply either anchor or offset, with an optional line limit.',
+        });
+      }
+      let offset = Math.max(1, (input.offset as number) || 1);
+      const requestedLimit = (input.limit as number) || (anchor === undefined ? DEFAULT_LINES : 32);
       const limit = Math.min(requestedLimit, MAX_LINES_PER_READ);
 
       // Validate path
@@ -152,78 +275,99 @@ export function createFsReadTool(context: ToolContext): Tool {
         return toolError({
           code: 'FILE_TOO_LARGE',
           message: `"${filePath}" is ${formatSize(stats.size)}, exceeds limit ${formatSize(MAX_FILE_SIZE)}.`,
-          retryable: true,
-          hint: `Use fs_read(path="${filePath}", offset=<line>, limit=<small number>).`,
+          retryable: false,
+          hint: 'A line limit cannot lower the file size. Use grep_search with a specific pattern and filePattern, or request a smaller file.',
           details: { filePath, size: stats.size, maxSize: MAX_FILE_SIZE },
         });
       }
 
       // Read file
       const content = fs.readFileSync(fullPath, 'utf-8');
-      const allLines = content.split('\n');
+      const allLines = textRows(content);
       const totalLines = allLines.length;
 
+      if (typeof anchor === 'string') {
+        const hits: number[] = [];
+        for (const [index, line] of allLines.entries()) {
+          if (line.includes(anchor)) { hits.push(index + 1); }
+          if (hits.length >= MAX_MATCH_LOCATIONS) { break; }
+        }
+        if (hits.length !== 1) {
+          return toolError({
+            code: 'INVALID_ARGUMENT', retryable: true,
+            message: hits.length ? `Anchor matches multiple lines including ${hits.join(', ')}.` : 'Literal anchor not found.',
+            hint: hits.length ? 'Use a more specific anchor or select one line with offset.' : declarationHint(allLines, anchor),
+          });
+        }
+        offset = hits[0]!;
+      }
+
       // Validate offset
-      if (offset > totalLines) {
+      if (offset > Math.max(1, totalLines)) {
         return toolError({
           code: 'OFFSET_OUT_OF_RANGE',
           message: `Requested offset ${offset} but file has ${totalLines} lines.`,
           retryable: true,
-          hint: `Use offset between 1 and ${totalLines}.`,
+          hint: totalLines ? `Use offset between 1 and ${totalLines}.` : 'Read the empty file without offset.',
           details: { filePath, offset, totalLines },
         });
       }
 
-      // Extract requested lines (convert to 0-indexed)
+      // Keep the entire response within the context filter's 8,000-character limit.
+      // Count the header and continuation hint as well as numbered lines.
+      const readOutputLimit = Math.min(MAX_OUTPUT_CHARS, 8000);
       const startIndex = offset - 1;
-      const endIndex = Math.min(startIndex + limit, totalLines);
-      const selectedLines = allLines.slice(startIndex, endIndex);
+      const requestedEnd = Math.min(startIndex + limit, totalLines);
+      const makeHeader = (end: number): string => {
+        if (!totalLines) {return `File: ${filePath}\nLines: 0\n${endOfFile(content)}`;}
+        const status = end === totalLines ? endOfFile(content)
+          : end < requestedEnd || requestedLimit > MAX_LINES_PER_READ
+            ? `Output capped. Continue at offset=${end + 1} if needed.`
+            : `Range complete. Optional offset=${end + 1}.`;
+        return `File: ${filePath}\nLines: ${offset}-${end} of ${totalLines}\n${status}`;
+      };
+      const numberedLines: string[] = [];
+      let bodyLength = 0;
+      let endIndex = startIndex;
+      for (let index = startIndex; index < requestedEnd; index++) {
+        const line = `${String(index + 1).padStart(5, ' ')}→${allLines[index]}`;
+        const candidateLength = bodyLength + 1 + line.length;
+        if (makeHeader(index + 1).length + candidateLength > readOutputLimit) { break; }
+        numberedLines.push(line);
+        bodyLength = candidateLength;
+        endIndex = index + 1;
+      }
 
-      // Format output with line numbers
-      const numberedLines = selectedLines.map((line, i) => {
-        const lineNum = (startIndex + i + 1).toString().padStart(5, ' ');
-        return `${lineNum}→${line}`;
-      });
-
-      // Build metadata header
+      let output: string;
+      if (endIndex === startIndex && requestedEnd > startIndex) {
+        // A single line cannot fit. Preview it and explicitly allow skipping it.
+        const header = `File: ${filePath}\nLine ${offset} is too long to display in full (truncated preview).\n`;
+        const hint = offset < totalLines
+          ? `\nContinue with fs_read(path="${filePath}", offset=${offset + 1}).`
+          : '\nThis is the last line.';
+        const prefix = `${String(offset).padStart(5, ' ')}→`;
+        output = header + prefix + allLines[startIndex]!.slice(0, Math.max(0, readOutputLimit - header.length - prefix.length - hint.length)) + hint;
+      } else {
+        output = makeHeader(endIndex) + numberedLines.map(line => `\n${line}`).join('');
+      }
       const hasMore = endIndex < totalLines;
-      const linesRemaining = totalLines - endIndex;
-
-      const warnings = [];
-      if (requestedLimit > MAX_LINES_PER_READ) {
-        warnings.push(`⚠️ Limit capped at ${MAX_LINES_PER_READ} (you requested ${requestedLimit})`);
-      }
-      if (hasMore) {
-        warnings.push(`⚠️ PARTIAL READ: ${linesRemaining} lines unread. Next chunk: fs_read(path="${filePath}", offset=${endIndex + 1})`);
-      }
-
-      const header = [
-        `File: ${filePath}`,
-        `Lines: ${offset}-${endIndex} of ${totalLines}`,
-        hasMore ? `(${Math.round(((endIndex - offset + 1) / totalLines) * 100)}% read so far — ${linesRemaining} lines remain)` : '(end of file ✓)',
-        ...warnings,
-        '─'.repeat(60),
-      ].filter(Boolean).join('\n');
-
-      const rawOutput = `${header}\n${numberedLines.join('\n')}`;
-      const continuationHint = hasMore
-        ? `Next chunk: fs_read(path="${filePath}", offset=${endIndex + 1})`
-        : '';
 
       // Register this file as read so fs_patch / fs_edit can edit it.
       // We update context directly here — this is the single authoritative place
       // to mark a file as "seen", regardless of whether the read was partial or full.
       const hash = computeHash(content);
       context.filesRead?.add(filePath);
-      context.filesReadHash?.set(filePath, hash);
+      const key = revisionKey(context.workingDir, filePath);
+      (context.filesReadHash ??= new Map()).set(key, hash);
+      (context.readRevisions ??= new Map()).set(key, fileRevision(stats));
 
       return {
         success: true,
-        output: trimOutput(rawOutput, MAX_OUTPUT_CHARS, continuationHint),
+        output,
         metadata: {
           filePath,
           totalLines,
-          readFrom: offset,
+          readFrom: totalLines ? offset : 0,
           readTo: endIndex,
           hasMore,
           fileSize: stats.size,
@@ -241,7 +385,7 @@ export function createFsReadTool(context: ToolContext): Tool {
 /**
  * Write content to a file
  */
-function writePluginSources(context: ToolContext, batch: NonNullable<ReturnType<typeof pluginSourceBatch>>) {
+function writePluginSources(context: ToolContext, batch: NonNullable<ReturnType<typeof pluginSourceBatch>>, runScope?: ToolRunScope) {
   if ('error' in batch) {
     return toolError({ code: 'INVALID_SOURCE_BATCH', message: batch.error, retryable: false });
   }
@@ -270,8 +414,7 @@ function writePluginSources(context: ToolContext, batch: NonNullable<ReturnType<
         filePath,
         changeSnapshot: { operation: 'write' as const, beforeContent, afterContent: content, isOverwrite: beforeContent !== undefined },
       });
-      context.filesRead?.add(filePath);
-      (context.filesReadHash ??= new Map()).set(filePath, computeHash(content));
+      recordFileWrite(context, filePath, target, computeHash(content), runScope);
     }
   } catch {
     const completed = changeSnapshots.map(entry => entry.filePath);
@@ -294,7 +437,7 @@ export function createFsWriteTool(context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'fs_write',
-        description: `Write a new file or completely rewrite an existing one. Creates parent directories if needed. IMPORTANT: Prefer fs_replace for modifying existing files — it only sends the diff. Only use fs_write to create NEW files or for complete rewrites where the entire content changes. If you're modifying an existing file, use fs_replace instead.`,
+        description: `Create a new file, including parent directories. Never appends. For existing files prefer fs_replace or a new sibling test file. A full rewrite requires a current read and overwrite=true.`,
         parameters: {
           type: 'object',
           properties: {
@@ -304,7 +447,19 @@ export function createFsWriteTool(context: ToolContext): Tool {
             },
             content: {
               type: 'string',
-              description: 'Content to write to the file',
+              description: 'Complete file contents, never a fragment to append.',
+            },
+            overwrite: {
+              type: 'boolean',
+              description: 'Set only when intentionally replacing all existing contents after a current read.',
+            },
+            expectedPreviousBytes: {
+              type: 'integer',
+              description: 'Only for intentional large reductions of a whole file. For fragments use fs_replace.',
+            },
+            confirmClear: {
+              type: 'boolean',
+              description: 'Set only for an explicitly requested empty or whitespace-only replacement.',
             },
             additionalFiles: {
               type: 'array',
@@ -322,11 +477,18 @@ export function createFsWriteTool(context: ToolContext): Tool {
         },
       },
     },
-    executor: async (input: Record<string, unknown>) => {
+    executor: async (input: Record<string, unknown>, runScope?: ToolRunScope) => {
       const batch = pluginSourceBatch(context.workingDir, input);
-      if (batch) { return writePluginSources(context, batch); }
+      if (batch) { return writePluginSources(context, batch, runScope); }
       const filePath = input.path as string;
-      const content = input.content as string;
+      const content = input.content;
+      if (typeof content !== 'string') {
+        return toolError({
+          code: 'INVALID_ARGUMENT', retryable: true,
+          message: 'File content must be a string. Nothing was written.',
+          hint: 'Supply the complete file content or use fs_replace for a targeted edit.',
+        });
+      }
 
       // Validate path (block writes to internal agent state under .kb/agents/)
       const pathValidation = validatePath(context.workingDir, filePath, { blockInternalKbState: true });
@@ -349,13 +511,47 @@ export function createFsWriteTool(context: ToolContext): Tool {
           success: false,
           error: `CONTENT_TOO_LARGE: Content is ${formatSize(contentSize)}, exceeds limit of ${formatSize(MAX_WRITE_SIZE)}.
 
-HOW TO FIX: Split the content into smaller files, or write in chunks.`,
+HOW TO FIX: Split the content into smaller files or use fs_replace for a targeted edit.`,
         };
       }
 
       // Check if overwriting existing file
       const isOverwrite = fs.existsSync(fullPath);
       const beforeContent = isOverwrite ? fs.readFileSync(fullPath, 'utf-8') : undefined;
+
+      if (beforeContent !== undefined && beforeContent !== content) {
+        if (input.overwrite !== true) {
+          return toolError({
+            code: 'FILE_ALREADY_EXISTS', retryable: true,
+            message: 'File already exists. Nothing was written. fs_write replaces the entire file.',
+            hint: 'Use fs_replace to insert at an exact anchor or create a new sibling file. For an intentional complete rewrite, fs_read first and supply overwrite=true with the full file.',
+          });
+        }
+        const previous = context.filesReadHash?.get(revisionKey(context.workingDir, filePath));
+        if (!previous || previous !== computeHash(beforeContent)) {
+          return toolError({
+            code: previous ? 'FILE_CHANGED_SINCE_READ' : 'FILE_NOT_READ', retryable: true,
+            message: previous ? 'File changed since the last read. Nothing was written.' : 'A full rewrite requires a current read.',
+            hint: 'Call fs_read, preserve unrelated changes and use fs_replace for a partial edit.',
+          });
+        }
+        if (input.confirmClear !== true && !content.trim() && beforeContent.trim()) {
+          return toolError({
+            code: 'INVALID_ARGUMENT', retryable: true,
+            message: 'An empty replacement would clear the existing file. Nothing was written.',
+            hint: 'Use fs_replace for a partial edit. Only if the user requested clearing this file, supply overwrite=true and confirmClear=true.',
+          });
+        }
+        const previousBytes = Buffer.byteLength(beforeContent, 'utf8');
+        if (previousBytes >= 1024 && contentSize * 2 < previousBytes && content.trim() &&
+            input.expectedPreviousBytes !== previousBytes) {
+          return toolError({
+            code: 'INVALID_ARGUMENT', retryable: true,
+            message: `Full replacement would shrink the file from ${previousBytes} to ${contentSize} bytes. Nothing was written.`,
+            hint: 'Use fs_replace to insert a fragment at an exact anchor or create a sibling file. Only for an intentional full rewrite removing most content, supply expectedPreviousBytes with the previous byte count.',
+          });
+        }
+      }
 
       // Create parent directories if needed
       const dir = path.dirname(fullPath);
@@ -364,14 +560,24 @@ HOW TO FIX: Split the content into smaller files, or write in chunks.`,
       }
 
       // Write file
-      fs.writeFileSync(fullPath, content, 'utf-8');
+      if (beforeContent !== content) {
+        try {
+          fs.writeFileSync(fullPath, content, {encoding: 'utf-8', flag: isOverwrite ? 'w' : 'wx'});
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { throw error; }
+          return toolError({
+            code: 'FILE_ALREADY_EXISTS', retryable: true,
+            message: 'File appeared during creation. Nothing was written.',
+            hint: 'Call fs_read to inspect it and use fs_replace for partial edits.',
+          });
+        }
+      }
 
       // Update read state so subsequent edits don't require a separate read
       const writeHash = computeHash(content);
-      context.filesRead?.add(filePath);
-      (context.filesReadHash ??= new Map()).set(filePath, writeHash);
+      recordFileWrite(context, filePath, fullPath, writeHash, runScope);
 
-      const lineCount = content.split('\n').length;
+      const lineCount = textRows(content).length;
 
       return {
         success: true,
@@ -436,7 +642,7 @@ export function createFsPatchTool(context: ToolContext): Tool {
         },
       },
     },
-    executor: async (input: Record<string, unknown>) => {
+    executor: async (input: Record<string, unknown>, runScope?: ToolRunScope) => {
       const filePath = input.path as string;
       const startLine = input.startLine as number;
       const endLine = input.endLine as number;
@@ -481,7 +687,7 @@ export function createFsPatchTool(context: ToolContext): Tool {
       // PROTECTION 2: File must not have changed since read
       // ═══════════════════════════════════════════════════════════════════════
       if (context.filesReadHash) {
-        const savedHash = context.filesReadHash.get(filePath);
+        const savedHash = context.filesReadHash.get(revisionKey(context.workingDir, filePath));
         const currentHash = computeHash(currentContent);
 
         if (savedHash && savedHash !== currentHash) {
@@ -529,7 +735,11 @@ export function createFsPatchTool(context: ToolContext): Tool {
       // Calculate line changes
       const removedCount = endLine - startLine + 1;
       const addedCount = newLines.length;
-      const netChange = addedCount - removedCount;
+      // The final split segment preserves the terminator during the splice.
+      // Only logical rows belong in the totals shown to the model.
+      const totalLinesBefore = textRows(currentContent).length;
+      const totalLinesAfter = textRows(patchedContent).length;
+      const netChange = totalLinesAfter - totalLinesBefore;
 
       // Write updated content
       fs.writeFileSync(fullPath, patchedContent, 'utf-8');
@@ -537,8 +747,7 @@ export function createFsPatchTool(context: ToolContext): Tool {
       // Update read state so subsequent edits don't require re-read.
       // Mirrors Claude Code pattern: readFileState.set() after every edit.
       const patchedHash = computeHash(patchedContent);
-      context.filesRead?.add(filePath);
-      context.filesReadHash?.set(filePath, patchedHash);
+      recordFileWrite(context, filePath, fullPath, patchedHash, runScope);
 
       let action: string;
       if (addedCount === 0) {
@@ -555,7 +764,7 @@ export function createFsPatchTool(context: ToolContext): Tool {
         success: true,
         output: `${action} in ${filePath}
 Lines ${startLine}-${endLine} → ${addedCount} new line(s)
-File now has ${beforeLines.length + newLines.length + afterLines.length} lines (was ${totalLines})`,
+File now has ${totalLinesAfter} lines (was ${totalLinesBefore}), ${endOfFile(patchedContent)}`,
         metadata: {
           filePath,
           startLine,
@@ -563,8 +772,8 @@ File now has ${beforeLines.length + newLines.length + afterLines.length} lines (
           linesRemoved: removedCount,
           linesAdded: addedCount,
           netChange,
-          totalLinesBefore: totalLines,
-          totalLinesAfter: beforeLines.length + newLines.length + afterLines.length,
+          totalLinesBefore,
+          totalLinesAfter,
           // Consumed by ChangeTrackingMiddleware
           changeSnapshot: {
             operation: 'patch' as const,
@@ -621,7 +830,7 @@ export function createFsReplaceTool(context: ToolContext): Tool {
         },
       },
     },
-    executor: async (input: Record<string, unknown>) => {
+    executor: async (input: Record<string, unknown>, runScope?: ToolRunScope) => {
       const filePath = input.path as string;
       const match = input.match as string;
       const replacement = input.replacement as string;
@@ -667,7 +876,7 @@ export function createFsReplaceTool(context: ToolContext): Tool {
 
       // ── Validate: file not modified since read ──
       if (context.filesReadHash) {
-        const savedHash = context.filesReadHash.get(filePath);
+        const savedHash = context.filesReadHash.get(revisionKey(context.workingDir, filePath));
         const currentHash = computeHash(currentContent);
         if (savedHash && savedHash !== currentHash) {
           return toolError({
@@ -693,44 +902,70 @@ export function createFsReplaceTool(context: ToolContext): Tool {
 
       // ── Validate: match exists in file ──
       if (!currentContent.includes(match)) {
+        const range = whitespaceRange(currentContent, match);
+        if (range) {
+          return toolError({
+            code: 'MATCH_NOT_FOUND',
+            message: 'A single block matches after ignoring outer whitespace and line endings. No edit was made.' +
+              whitespaceHint(currentContent, match, range.offset),
+            retryable: true,
+            hint: `Call fs_read(path="${filePath}", offset=${range.offset}, limit=${range.limit}) and copy the exact text without line numbers.`,
+            details: { filePath, matchLength: match.length, ...range },
+          });
+        }
+        const anchorLine = uniqueAnchorLine(currentContent, match);
         return toolError({
           code: 'MATCH_NOT_FOUND',
           message: 'The match text was not found in the file.',
           retryable: true,
-          hint: `Call fs_read(path="${filePath}") to see the current file content, then copy the exact text you want to replace.`,
-          details: { filePath, matchLength: match.length },
+          hint: anchorLine === undefined
+            ? `Call fs_read(path="${filePath}") to see the current file content, then copy the exact text you want to replace.`
+            : `A unique complete line from the match occurs at line ${anchorLine}. Call fs_read(path="${filePath}", offset=${anchorLine}) with a small limit to inspect the surrounding text before retrying.`,
+          details: { filePath, matchLength: match.length, ...(anchorLine === undefined ? {} : { anchorLine }) },
         });
       }
 
       // ── Validate: uniqueness (unless replace_all) ──
       const occurrences = currentContent.split(match).length - 1;
       if (occurrences > 1 && !replaceAll) {
+        const startLines = matchStartLines(currentContent, match);
         return toolError({
           code: 'AMBIGUOUS_MATCH',
-          message: `Found ${occurrences} occurrences of the match text, but replace_all is false.`,
+          message: `Found ${occurrences} occurrences of the match text, but replace_all is false. Start lines ${startLines.join(', ')}${occurrences > startLines.length ? ' (first locations shown)' : ''}.`,
           retryable: true,
-          hint: `Include more surrounding context in the match text to make it unique (only 1 occurrence), or set replace_all=true to replace all ${occurrences} occurrences.`,
-          details: { filePath, occurrences },
+          hint: `Read a small range around the intended line and include more surrounding context to make the match unique, or set replace_all=true to replace all ${occurrences} occurrences.`,
+          details: { filePath, occurrences, startLines },
         });
       }
 
       // ── Apply replacement ──
       const updatedContent = replaceAll
-        ? currentContent.replaceAll(match, replacement)
-        : currentContent.replace(match, replacement);
+        ? currentContent.replaceAll(match, () => replacement)
+        : currentContent.replace(match, () => replacement);
 
       // ── Write file ──
       fs.writeFileSync(fullPath, updatedContent, 'utf-8');
+      if (fs.readFileSync(fullPath, 'utf-8') !== updatedContent) {
+        return toolError({
+          code: 'FILE_CHANGED_SINCE_READ',
+          message: 'File contents differ from the requested edit after writing.',
+          retryable: true,
+          hint: 'Read the current file before deciding whether another edit is necessary.',
+          details: { filePath },
+        });
+      }
+      const firstChangedLine = currentContent.slice(0, currentContent.indexOf(match)).split('\n').length;
 
       // ── Update read state for chained edits ──
       const newHash = computeHash(updatedContent);
-      context.filesRead?.add(filePath);
-      context.filesReadHash?.set(filePath, newHash);
+      recordFileWrite(context, filePath, fullPath, newHash, runScope);
 
       // ── Calculate diff stats ──
-      const matchLines = match.split('\n').length;
-      const replacementLines = replacement.split('\n').length;
-      const netChange = replacementLines - matchLines;
+      const matchLines = textRows(match).length;
+      const replacementLines = textRows(replacement).length;
+      const totalLinesBefore = textRows(currentContent).length;
+      const totalLinesAfter = textRows(updatedContent).length;
+      const netChange = totalLinesAfter - totalLinesBefore;
 
       const action = replaceAll
         ? `Replaced ${occurrences} occurrence(s)`
@@ -739,15 +974,16 @@ export function createFsReplaceTool(context: ToolContext): Tool {
       return {
         success: true,
         output: `${action} in ${filePath}
-Match: ${matchLines} line(s) → Replacement: ${replacementLines} line(s) (${netChange >= 0 ? '+' : ''}${netChange})
-File now has ${updatedContent.split('\n').length} lines`,
+Read-back matched the requested edit. First replacement starts at line ${firstChangedLine}.
+File now has ${totalLinesAfter} lines (was ${totalLinesBefore}), ${endOfFile(updatedContent)}`,
         metadata: {
           filePath,
           occurrences: replaceAll ? occurrences : 1,
           matchLines,
           replacementLines,
           netChange,
-          totalLinesAfter: updatedContent.split('\n').length,
+          totalLinesBefore,
+          totalLinesAfter,
           changeSnapshot: {
             operation: 'patch' as const,
             linesAdded: replacementLines * (replaceAll ? occurrences : 1),

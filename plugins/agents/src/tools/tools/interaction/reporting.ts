@@ -1,18 +1,29 @@
+import type { ToolRunScope } from '../../../contracts/tool-pack.js';
 /**
  * Reporting tools - for sub-agents to communicate with parent agent
  */
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { validatePath } from '../../utils.js';
-import { FILESYSTEM_CONFIG } from '../../config.js';
-import { computeHash } from '../filesystem/filesystem.js';
 import {
   REPORT_OUTCOMES,
   type ClaimVerificationResult,
   type KernelState,
 } from '../../../contracts/index.js';
+import { fileRevision, revisionKey, validatePath } from '../../utils.js';
 import type { Tool, ToolContext, ToolResponseRequirements } from '../../types.js';
+
+// Consult only paths authorized by a previous tool, never a path guessed
+// from prose. A receipt proves freshness, not the correctness of the result.
+function currentRevision(context: ToolContext, file: string, revisions?: ReadonlyMap<string, string>): boolean {
+  const key = revisionKey(context.workingDir, file);
+  const observed = revisions?.get(key);
+  if (!observed) { return false; }
+  try {
+    const current = validatePath(context.workingDir, key);
+    return current.valid && fileRevision(fs.statSync(current.resolved)) === observed;
+  } catch { return false; }
+}
 
 function hasPendingCorrectionCommit(kernel: KernelState | null | undefined): boolean {
   if (!kernel) {
@@ -24,145 +35,66 @@ function hasPendingCorrectionCommit(kernel: KernelState | null | undefined): boo
   );
 }
 
-async function resolveResponseRequirements(
+function verifyEvidence(
   context: ToolContext,
-  answer: string,
   kernel: KernelState | null | undefined,
-): Promise<ToolResponseRequirements | null> {
-  if (!context.responseRequirementsResolver) {
-    return null;
-  }
-  try {
-    return await context.responseRequirementsResolver({
-      task: context.currentTask,
-      answer,
-      kernel: kernel ?? null,
-    });
-  } catch {
-    return null;
-  }
-}
-
-// The write tool remembers the exact bytes it produced. This evidence is
-// local to this run and never substitutes for an explicitly required read.
-function matchesCurrentFiles(context: ToolContext, answer: string): boolean {
-  if (!context.filesReadHash?.size || /RuntimeEngine|projectKernelPrompt|compactKernelState|line \d+/i.test(answer)) {
-    return false;
-  }
-  const paths = new Set(answer.match(/[\w./-]+\.(?:[cm]?[jt]sx?|json|css|scss|md)\b/g) ?? []);
-  if (!paths.size || paths.size > 6) { return false; }
-  for (const file of paths) {
-    const saved = context.filesReadHash.get(file);
-    if (!saved) { return false; }
-    try {
-      const target = validatePath(context.workingDir, file, { blockInternalKbState: true });
-      if (!target.valid) { return false; }
-      const stat = fs.statSync(target.resolved);
-      if (!stat.isFile() || stat.size > FILESYSTEM_CONFIG.maxWriteSize ||
-          computeHash(fs.readFileSync(target.resolved, 'utf8')) !== saved) { return false; }
-    } catch { return false; }
-  }
-  return true;
-}
-
-function deterministicVerification(
-  context: ToolContext,
-  answer: string,
-  kernel: KernelState | null | undefined,
-  responseRequirements?: ToolResponseRequirements | null,
+  policy: ToolResponseRequirements | null | undefined,
+  input: Record<string, unknown>,
+  scope?: ToolRunScope,
 ): ClaimVerificationResult {
   const evidence = kernel?.memory.evidence ?? [];
-  const shellRecall = /shell command|previous shell command|used in this session|latest shell command/i.test(answer);
-  const fileLikeClaims = /RuntimeEngine|projectKernelPrompt|compactKernelState|plugins\/|packages\/|\.ts\b|line \d+/i.test(answer);
-  const hasFileEvidence = evidence.some((item) => item.toolName === 'fs_read');
-  const hasShellEvidence = evidence.some((item) => item.toolName === 'shell_exec');
-  const requirements = responseRequirements?.requirements;
-
-  if (shellRecall && hasShellEvidence) {
-    return {
-      verdict: 'allow',
-      rationale: 'Shell recall answer is grounded in stored shell_exec evidence.',
-      requirements: {
-        allowsMemoryOnlyRecall: true,
-        needsDirectToolEvidence: false,
-        needsFileBackedClaims: false,
-        allowsInference: false,
-        maxUnsupportedClaims: 0,
-      },
-      supportedClaims: ['Session shell recall supported by shell_exec evidence.'],
-      unsupportedClaims: [],
-    };
-  }
-
-  if (fileLikeClaims && !hasFileEvidence && !matchesCurrentFiles(context, answer)) {
-    return {
-      verdict: 'block',
-      rationale: 'Read the referenced files with fs_read to report project state. For proposed steps only, use outcome=guidance.',
-      requirements: {
-        allowsMemoryOnlyRecall: false,
-        needsDirectToolEvidence: true,
-        needsFileBackedClaims: true,
-        allowsInference: false,
-        maxUnsupportedClaims: 0,
-      },
-      supportedClaims: [],
-      unsupportedClaims: ['Answer makes file/code claims without fs_read evidence.'],
-    };
-  }
-
-  return {
-    verdict: 'allow',
-    rationale: 'No unsupported claims were detected by deterministic fallback.',
-    requirements: requirements ?? {
-      allowsMemoryOnlyRecall: true,
-      needsDirectToolEvidence: false,
-      needsFileBackedClaims: false,
-      allowsInference: true,
-      maxUnsupportedClaims: 1,
-    },
-    supportedClaims: [],
-    unsupportedClaims: [],
+  const requirements = policy?.requirements ?? {
+    allowsMemoryOnlyRecall: true,
+    // Legacy session tools with no selector cannot assert an ungrounded result.
+    needsDirectToolEvidence: Boolean(kernel),
+    needsFileBackedClaims: false,
+    allowsInference: true,
+    maxUnsupportedClaims: 0,
   };
-}
-
-function verifyEvidenceBackedRecall(
-  answer: string,
-  kernel: KernelState | null | undefined,
-  responseRequirements: ToolResponseRequirements | null,
-): ClaimVerificationResult | null {
-  if (!responseRequirements?.requirements.allowsMemoryOnlyRecall) {
-    return null;
+  const unsupportedClaims: string[] = [];
+  const outputs = input.outputFiles;
+  const hasOutputs = Array.isArray(outputs) && outputs.length > 0 && outputs.every(file =>
+    typeof file === 'string' && currentRevision(context, file, scope?.writeRevisions ?? context.writeRevisions));
+  if (outputs !== undefined && !hasOutputs) {
+    unsupportedClaims.push('Each output file must be a current write from this run.');
   }
-
-  const evidence = kernel?.memory.evidence ?? [];
-  const fileEvidence = evidence
-    .filter((item) => item.toolName === 'fs_read' && item.toolInputSummary)
-    .map((item) => item.toolInputSummary as string);
-  const mentionedFiles = extractMentionedFilePaths(answer);
-
-  if (mentionedFiles.length > 0 && mentionedFiles.every((filePath) => fileEvidence.includes(filePath))) {
-    return {
-      verdict: 'allow',
-      rationale: 'Answer is a direct recall of file evidence already recorded in the session.',
-      requirements: responseRequirements.requirements,
-      supportedClaims: mentionedFiles.map((filePath) => `Read evidence exists for ${filePath}.`),
-      unsupportedClaims: [],
-    };
+  const standalone = !scope && !context.currentTask && !kernel?.currentTask;
+  const claimsWork = input.outcome === 'completed' || (standalone && !input.outcome);
+  if (claimsWork && !hasOutputs && !evidence.length) {
+    unsupportedClaims.push('Provide evidence for completed work or use guidance for proposed steps.');
   }
-
-  return null;
-}
-
-function extractMentionedFilePaths(answer: string): string[] {
-  const matches = answer.match(/plugins\/[^\s`*]+|packages\/[^\s`*]+/g) ?? [];
-  return [...new Set(matches)];
+  if (requirements.needsFileBackedClaims || requirements.requiredFiles?.length) {
+    const normalize = (file: string) => path.resolve(context.workingDir, file);
+    const revisions = new Map(Array.from(context.filesReadHash ?? [], ([file, hash]) => [normalize(file), hash]));
+    const reads = new Set<string>();
+    for (const record of evidence) {
+      if (record.toolName !== 'fs_read' || !record.toolInputSummary) { continue; }
+      const file = normalize(record.toolInputSummary);
+      if (!requirements.allowsMemoryOnlyRecall && context.filesReadHash &&
+          (!revisions.has(file) || revisions.get(file) !== record.artifact?.contentHash)) { continue; }
+      if (requirements.allowsMemoryOnlyRecall || !context.readRevisions || currentRevision(context, file, context.readRevisions)) { reads.add(file); }
+    }
+    const missing = requirements.requiredFiles?.filter(file => !reads.has(normalize(file)));
+    if (missing?.length) {
+      unsupportedClaims.push('Read the current version of: ' + missing.join(', '));
+    } else if (!reads.size) {
+      unsupportedClaims.push('Read the relevant project sources before reporting.');
+    }
+  } else if (requirements.needsDirectToolEvidence && !evidence.length) {
+    unsupportedClaims.push('Required tool evidence is missing.');
+  }
+  return {
+    verdict: unsupportedClaims.length ? 'block' : 'allow',
+    rationale: unsupportedClaims.join(' ') || 'The declared evidence requirements are satisfied.',
+    requirements, supportedClaims: [], unsupportedClaims,
+  };
 }
 
 /**
  * Ask parent agent for help when stuck or uncertain.
  * Sub-agents use this to escalate to the main agent for guidance.
  */
-export function createAskParentTool(_context: ToolContext): Tool {
+export const createAskParentTool: (context: ToolContext) => Tool = () => {
   return {
     definition: {
       type: 'function' as const,
@@ -207,7 +139,7 @@ export function createAskParentTool(_context: ToolContext): Tool {
       };
     },
   };
-}
+};
 
 /**
  * Report findings and exit. Used by agents to provide synthesized answer
@@ -219,18 +151,35 @@ export function createReportTool(context: ToolContext): Tool {
       type: 'function' as const,
       function: {
         name: 'report',
-        description: `Report your answer and exit. Cite evidence for observed results. Use outcome=guidance for advice about future steps.`,
+        description: `End the run with the final answer. For implementation tasks finish all feasible edits and checks first. Use progress text alongside an action for interim updates.`,
         parameters: {
           type: 'object' as const,
           properties: {
             answer: {
               type: 'string' as const,
-              description: 'Concise, complete answer to the user.',
+              description: 'Final answer in the requested format. Include details and references only when compatible with the request.',
+            },
+            outputFiles: {
+              type: 'array', items: { type: 'string' }, minItems: 1,
+              description: 'Paths claimed as outputs of local file edits in this run. Omit for advice or inspection.',
+            },
+            alternativeTool: {
+              type: 'string' as const,
+              description: 'Only for an approved equivalent route to the same operation and inputs. Omit if unresolved.',
+            },
+            blocker: {
+              type: 'string' as const,
+              description: 'Only an external constraint such as missing permission or required input. Omit for outstanding work you can still perform.',
+            },
+            status: {
+              type: 'string' as const,
+              enum: ['complete', 'incomplete'],
+              description: 'Continue working on a repairable failure. Use incomplete for unfinished work only when progress is blocked or a limit is imminent. Identify what remains unverified. After a denial, report incomplete unless the same operation succeeded with permission. Never work around a refusal.',
             },
             outcome: {
               type: 'string' as const,
               enum: [...REPORT_OUTCOMES],
-              description: 'Use guidance for proposed steps only. Use completed only for verified work. Report blocked or failed when applicable.',
+              description: 'Use guidance for advice, completed for verified delegated work, blocked or failed otherwise.',
             },
             confidence: {
               type: 'number' as const,
@@ -241,7 +190,7 @@ export function createReportTool(context: ToolContext): Tool {
         },
       },
     },
-    executor: async (input: Record<string, unknown>) => {
+    executor: async (input: Record<string, unknown>, scope?: ToolRunScope) => {
       const answer = input.answer as string;
       const confidence = typeof input.confidence === 'number' ? input.confidence : undefined;
 
@@ -276,35 +225,25 @@ export function createReportTool(context: ToolContext): Tool {
         };
       }
 
-      const requirements = await resolveResponseRequirements(context, answer, kernel);
-      const required = requirements?.requirements;
-      const evidence = kernel?.memory.evidence ?? [];
-      if (required && ((required.needsDirectToolEvidence && evidence.length === 0)
-        || (required.needsFileBackedClaims && !evidence.some(item => item.toolName === 'fs_read')))) {
-        return {
-          success: false,
-          output: 'BLOCKED: Required tool or file evidence is missing. Read the relevant sources before reporting.',
-          metadata: { code: 'INSUFFICIENT_EVIDENCE' },
-        };
-      }
-      // Proposed paths are not observations about files in the checkout.
-      // Only a permissive task policy can accept advice in place of a result.
-      if (input.outcome === 'guidance') {
-        if (!required?.allowsInference || required.needsFileBackedClaims || required.needsDirectToolEvidence) {
-          return {
-            success: false,
-            output: 'This task requires evidence. Inspect the requested sources before reporting results.',
-            metadata: { code: 'INSUFFICIENT_EVIDENCE' },
-          };
+      let policy: ToolResponseRequirements | null | undefined;
+      try {
+        policy = await context.responseRequirementsResolver?.({
+          task: scope?.task ?? context.currentTask, answer, kernel: kernel ?? null,
+        });
+        if (context.responseRequirementsResolver && !policy?.requirements) {
+          throw new Error('Missing evidence requirements');
         }
+      } catch {
         return {
-          success: true,
-          output: '',
-          metadata: { answer, confidence, outcome: 'guidance', earlyExit: true },
+          success: false, output: 'BLOCKED: Cannot determine the evidence required for this report.',
+          metadata: { code: 'EVIDENCE_POLICY_UNAVAILABLE' },
         };
       }
-      const verification = verifyEvidenceBackedRecall(answer, kernel, requirements)
-        ?? deterministicVerification(context, answer, kernel, requirements);
+      if (input.outcome === 'guidance' && !policy?.requirements.allowsInference) {
+        return { success: false, output: 'The current task requires observed results.',
+          metadata: { code: 'INSUFFICIENT_EVIDENCE' } };
+      }
+      const verification = verifyEvidence(context, kernel, policy, input, scope);
       if (verification.verdict === 'block') {
         return {
           success: false,
@@ -332,7 +271,7 @@ export function createReportTool(context: ToolContext): Tool {
  * Reflection tool - agent reflects on progress and decides whether to continue.
  * Auto-triggers report when confidence is high and shouldContinue is false.
  */
-export function createReflectOnProgressTool(_context: ToolContext): Tool {
+export const createReflectOnProgressTool: (context: ToolContext) => Tool = () => {
   return {
     definition: {
       type: 'function' as const,
@@ -415,4 +354,4 @@ export function createReflectOnProgressTool(_context: ToolContext): Tool {
       };
     },
   };
-}
+};

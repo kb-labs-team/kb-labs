@@ -1,3 +1,4 @@
+import type { ToolRunScope } from '../contracts/tool-pack.js';
 /**
  * Tool types and interfaces
  */
@@ -21,7 +22,7 @@ import type { IWorkspaceProvider } from './workspace-provider.js';
 /**
  * Tool executor function
  */
-export type ToolExecutor = (input: Record<string, unknown>) => Promise<ToolResult> | ToolResult;
+export type ToolExecutor = (input: Record<string, unknown>, scope?: ToolRunScope) => Promise<ToolResult> | ToolResult;
 
 /**
  * Tool registration
@@ -103,6 +104,10 @@ export interface ToolContext {
   filesRead?: Set<string>;
   /** File content hashes from when files were read (for change detection) */
   filesReadHash?: Map<string, string>;
+  /** Only file reads establish evidence. Writes must not refresh these revisions. */
+  readRevisions?: Map<string, string>;
+  /** Only local writes in this run can substantiate declared output paths. */
+  writeRevisions?: Map<string, string>;
   /** Agent ID for attribution */
   agentId?: string;
   /** Archive memory for cold storage recall (Tier 2) */

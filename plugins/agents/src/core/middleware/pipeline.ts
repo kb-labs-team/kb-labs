@@ -111,12 +111,17 @@ export class MiddlewarePipeline {
     }
   }
 
-  /** Merges patches from all middlewares in order (last wins per field) */
+  /** Applies patches in order so each middleware sees the current call context. */
   async beforeLLMCall(ctx: LLMCtx): Promise<LLMCallPatch> {
     let patch: LLMCallPatch = {};
     for (const m of this.getActive(this.asc)) {
       if (!m.beforeLLMCall) {continue;}
-      const current = { ...ctx, messages: patch.messages ?? ctx.messages, tools: patch.tools ?? ctx.tools };
+      const current: LLMCtx = {
+        ...ctx,
+        messages: patch.messages ?? ctx.messages,
+        tools: patch.tools ?? ctx.tools,
+        temperature: patch.temperature ?? ctx.temperature,
+      };
       const { value } = await this.runHook(m, 'beforeLLMCall', () => m.beforeLLMCall!(current), undefined);
       if (value) {patch = { ...patch, ...value };}
     }

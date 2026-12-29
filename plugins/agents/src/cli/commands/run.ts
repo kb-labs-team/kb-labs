@@ -4,26 +4,20 @@
  * Uses event-driven UI rendering instead of simple loaders.
  */
 
-import { defineCommand, useActivity, useAnalytics, useCache, useConfig, type CommandResult, type PluginCommandContextV3 } from '@kb-labs/sdk';
+import { DEFAULT_RUN_SETTINGS, openRunTools, type RunTools } from '../../run-tools.js';
+import { defineCommand, useActivity, useAnalytics, useConfig, type CommandResult, type PluginCommandContextV3 } from '@kb-labs/sdk';
 import {
   SessionManager,
   PlanDocumentService,
   SpecModeHandler,
   bootstrapAgentSDK,
   createProjectSessionManager,
-  createSessionMemoryBridge,
-  createCoreToolPack,
 } from '../../core/index.js';
 import type { PluginContextV3 } from '@kb-labs/sdk';
-import { AgentSDK } from '../../sdk/index.js';
-import { createDefaultResponseRequirementsSelector } from '../../runtime/index.js';
 import { IncrementalTraceWriter } from '../../tracing/index.js';
-import { createToolRegistry } from '../../tools/index.js';
-import type { AgentConfig, ModeConfig, AgentMode, AgentEvent, AgentsPluginConfig, KernelState, DetailedTraceEntry } from '../../contracts/index.js';
+import type { AgentConfig, ModeConfig, AgentMode, AgentEvent, AgentsPluginConfig, DetailedTraceEntry } from '../../contracts/index.js';
 import type { TaskPlan } from '../../contracts/index.js';
 import { promises as fs } from 'node:fs';
-import { projectToolApprovals } from '../../core/tools/project-tool-approvals.js';
-import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
 import { createAgentActivityPublisher } from '../../activity/agent-activity.js';
 import { validateEffort } from '../../rest/model-capabilities.js';
 import { approvePlan, approvedExecutionTask, isApprovedRevision, readPlanSpec } from '../../rest/plan-revision.js';
@@ -43,6 +37,7 @@ type RunInput = {
   detailed?: boolean;
   sessionId?: string;
   tier?: 'small' | 'medium' | 'large';
+  'verify-go'?: string;
   'reasoning-effort'?: 'default' | 'low' | 'medium' | 'high';
   escalate?: boolean;
   mode?: AgentMode;
@@ -95,15 +90,15 @@ export default defineCommand({
       let { task, mode = 'execute' } = flags;
       const {
         workingDir = ctx.cwd || process.cwd(),
-        maxIterations = 200,
-        temperature = 0.1,
+        maxIterations = DEFAULT_RUN_SETTINGS.maxIterations,
+        temperature = DEFAULT_RUN_SETTINGS.temperature,
         verbose: verboseRaw = true,
         quiet: quietRaw = false,
         detailed: detailedRaw = false,
         sessionId,
         tier = 'medium',
         'reasoning-effort': requestedEffort = 'default',
-        'tool-policy': toolPolicy = 'auto',
+        'tool-policy': toolPolicy = DEFAULT_RUN_SETTINGS.toolPolicy,
         complexity,
         files,
         trace,
@@ -145,6 +140,7 @@ export default defineCommand({
         ? timeoutSeconds
         : undefined;
 
+      const deadlineMs = timeoutSecs === undefined ? undefined : Date.now() + timeoutSecs * 1000;
       const abortController = timeoutSecs !== undefined ? new AbortController() : undefined;
       let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 
@@ -245,6 +241,13 @@ export default defineCommand({
         }
       }
 
+      const verifyGoSpec = flags['verify-go'];
+      if (verifyGoSpec !== undefined && (mode !== 'execute' || typeof verifyGoSpec !== 'string' || !verifyGoSpec.trim())) {
+        return { ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID',
+          message: 'Go verification requires execute mode and a package selection.',
+          hint: 'Use --mode=execute --verify-go=tools/app:./internal/api.' } };
+      }
+
       // Build mode config
       let modeConfig: ModeConfig | undefined;
       if (mode !== 'execute') {
@@ -278,6 +281,7 @@ export default defineCommand({
         });
       }
 
+      let runTools: RunTools | undefined;
       let activityPublisher: ReturnType<typeof createAgentActivityPublisher> | undefined;
       try {
         const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -324,36 +328,8 @@ export default defineCommand({
         // Persist user turn first so timeline ordering is deterministic.
         await sessionManager.createUserTurn(effectiveSessionId, executionTask, runId);
 
-        // Create shared file tracking (for edit protection)
-        const filesRead = new Set<string>();
-        const filesReadHash = new Map<string, string>();
-        const sessionMemory = createSessionMemoryBridge(workingDir, effectiveSessionId);
-        const responseRequirementsSelector = createDefaultResponseRequirementsSelector();
-
-        // Create tool registry
-        const toolRegistry = createToolRegistry({
-          workingDir,
-          tenantId: ctx.tenantId,
-          projectId: ctx.projectId,
-          documentDatabase: ctx.platform?.documentDatabase,
-          currentTask: task,
-          sessionId: effectiveSessionId,
-          verbose: false, // Disable tool registry verbose - we have event renderer
-          cache: useCache(),
-          filesRead,
-          filesReadHash,
-          sessionMemory,
-          responseRequirementsResolver: async ({ task: activeTask, kernel }: {
-            task?: string;
-            answer: string;
-            kernel: KernelState | null;
-          }) =>
-            responseRequirementsSelector.select({
-              state: kernel,
-              messages: [],
-              task: activeTask ?? task,
-            }),
-        });
+        runTools = await openRunTools(ctx, { workingDir, task, sessionId: effectiveSessionId, runId });
+        const toolRegistry = runTools.registry;
         const agentsConfig = await useConfig<AgentsPluginConfig>();
         const effectiveBudget = typeof budgetOverride === 'number' && budgetOverride > 0
           ? { ...(agentsConfig?.tokenBudget ?? {}), enabled: true, maxTokens: budgetOverride }
@@ -472,8 +448,8 @@ export default defineCommand({
         };
 
         // Create agent config with event callback
-        const approvals = projectToolApprovals(ctx);
         const config: AgentConfig = {
+          runId,
           workingDir,
           tenantId: ctx.tenantId,
           projectId: ctx.projectId,
@@ -485,12 +461,15 @@ export default defineCommand({
           reasoningEffort,
           analytics,
           tokenBudget: effectiveBudget,
-          toolPolicy: {
-            mode: toolPolicy,
-            isApproved: approvals.allows,
-            confirm: createToolConfirmation(activity, () => activityPublisher!.getRootId(), {
-              projectId: ctx.projectId ?? workingDir, runId, approvals, projectRoot: ctx.cwd,
-            }, (interaction, pending) => {
+          verification: verifyGoSpec ? {
+            selection: verifyGoSpec,
+            open: async (root, selection, signal) => {
+              const { openGoVerification } = await import('../../core/tools/go-verification.js');
+              return openGoVerification(root, selection, signal);
+            },
+          } : undefined,
+          deadlineMs,
+          toolPolicy: runTools.policy(toolPolicy, activity, () => activityPublisher!.getRootId(), (interaction, pending) => {
               compositeEventCallback({
                 type: 'tool:confirmation', runId, sessionId: effectiveSessionId,
                 timestamp: new Date().toISOString(), data: { interaction, pending },
@@ -498,8 +477,7 @@ export default defineCommand({
               if (pending && !jsonOutput && !quiet) {
                 ctx.ui?.info?.(`${interaction.prompt} Answer in Studio → Activity within 60 seconds.`);
               }
-            }),
-          },
+          }),
           mode: modeConfig,
           onEvent: compositeEventCallback,
           debug,
@@ -512,20 +490,21 @@ export default defineCommand({
         }
 
         // Create and execute agent via SDK
-        const sdk = new AgentSDK();
-        sdk.register(createCoreToolPack(toolRegistry));
-        const runner = sdk.createRunner(config);
+        const runner = runTools.createRunner(config);
         await activityPublisher.start(effectiveSessionId);
         let result = await runner.execute(executionTask);
+        clearTimeout_();
+        // SDK cancellation may resolve with an ordinary result instead of rejecting.
+        if (abortController?.signal.aborted) {
+          result = { ...result, success: false, summary: abortController.signal.reason instanceof Error
+            ? abortController.signal.reason.message : `Agent execution timed out after ${timeoutSecs}s` };
+        }
         if (claimedPlanPath) {
           const claimed = JSON.parse(await fs.readFile(claimedPlanPath, 'utf8')) as TaskPlan;
           await fs.writeFile(claimedPlanPath, JSON.stringify({
             ...claimed, status: result.success ? 'completed' : 'failed', updatedAt: new Date().toISOString(),
           }, null, 2), 'utf8');
         }
-
-        // Execution finished — cancel the timer immediately so it doesn't fire.
-        clearTimeout_();
 
         // Flush pending session writes (ensures agent:end is persisted before exit)
         await pendingSessionWrite;
@@ -569,12 +548,14 @@ export default defineCommand({
             data: {
               success: result.success,
               summary: result.summary,
+              ...(result.changeVerification ? { changeVerification: result.changeVerification } : {}),
               iterations: result.iterations,
               tokensUsed: result.tokensUsed,
               durationMs: 0,
               filesCreated: result.filesCreated,
               filesModified: result.filesModified,
-              stopReason: result.success ? 'report_complete' : 'unknown',
+              stopReason: typeof result.metrics?.stopReasonCode === 'string'
+                ? result.metrics.stopReasonCode : result.success ? 'report_complete' : 'unknown',
             },
             metadata: baseMetadata,
           } as AgentEvent);
@@ -638,9 +619,7 @@ export default defineCommand({
                 ...config,
                 mode: { mode: 'execute' },
               };
-              const executeSdk = new AgentSDK();
-              executeSdk.register(createCoreToolPack(toolRegistry));
-              const executeRunner = executeSdk.createRunner(executeConfig);
+              const executeRunner = runTools.createRunner(executeConfig);
               const approvedTask = approvedExecutionTask(approvedPlan, approvedPlan.approvalRevision, currentSpec as TaskSpec | undefined);
               await fs.writeFile(sessionPlanPath, JSON.stringify({ ...approvedPlan, status: 'in_progress' }, null, 2), 'utf-8');
               result = await executeRunner.execute(approvedTask);
@@ -659,6 +638,7 @@ export default defineCommand({
         // Event renderer already showed the result via agent:end event
         // Just return the structured result
 
+        abortController?.signal.throwIfAborted();
         await activityPublisher.finish(result.success);
         const runSucceeded = result.success;
         const structuredResult = runSucceeded
@@ -666,6 +646,7 @@ export default defineCommand({
             sessionId: effectiveSessionId,
             success: runSucceeded,
             summary: result.summary,
+            ...(result.changeVerification ? { changeVerification: result.changeVerification } : {}),
             filesCreated: result.filesCreated,
             filesModified: result.filesModified,
             filesRead: result.filesRead,
@@ -698,6 +679,8 @@ export default defineCommand({
 
         }
         return { ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED', message: errorMessage, hint: 'Check agent logs with `kb agent logs --session-id <id>`, then rerun `kb agent run --task "<task>"`.' } };
+      } finally {
+        await runTools?.dispose();
       }
     },
   },

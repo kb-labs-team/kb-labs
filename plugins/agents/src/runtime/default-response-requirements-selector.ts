@@ -40,17 +40,24 @@ function deterministicRequirements(task: string): RuntimeResponseRequirements {
     };
   }
 
-  const codeExplanationSignal = /(how .*work|explain|architecture|responsibilit|continuity|rollup|claim verification|risk|summary of .*src\/|inspect .*src\/)/i.test(text);
-  if (codeExplanationSignal) {
+  // Scope strict file checks to explicit source questions. A general question
+  // about risk, architecture or an example needs no access to the project.
+  // Only a direct object of a source question creates a hard obligation.
+  // An arbitrary path in a multi-step task may be an example or a starting hint.
+  const source = /^(?:please\s+)?(?:explain|inspect|describe|how does|what does|summari[sz]e|объясни|разбери|как работает|опиши)\s+(?:(?:the\s+)?(file|файл)\s+)?([`"']?)([\p{L}\p{N}_.@/-]+\.[\p{L}][\p{L}\p{N}]*)\2(?=\s|[,:;!?]|\.(?:\s|$)|$)/iu.exec(task.trim());
+  const file = source?.[3];
+  const files = file && (file.includes('/') || source?.[1] || source?.[2]) ? [file] : [];
+  if (files.length) {
     return {
       requirements: {
         allowsMemoryOnlyRecall: false,
         needsDirectToolEvidence: true,
         needsFileBackedClaims: true,
+        requiredFiles: files,
         allowsInference: false,
         maxUnsupportedClaims: 0,
       },
-      rationale: 'Task looks like code or architecture explanation and requires file-backed evidence.',
+      rationale: 'The question identifies project sources to inspect.',
     };
   }
 

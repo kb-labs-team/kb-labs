@@ -236,8 +236,9 @@ export function createEventRenderer(options: {
           ? color.accent(box.vertical) + ' ' + color.secondary(box.vertical) + ' '
           : '';
 
+        const check = event.data.changeVerification;
         const status = event.data.success
-          ? color.success(`${symbols.success} Success`)
+          ? check?.status === 'unverified' ? color.warning('Changes unverified') : color.success(`${symbols.success} Success`)
           : color.error(`${symbols.error} Failed`);
 
         console.log(linePrefix + color.primary(box.vertical));
@@ -246,6 +247,9 @@ export function createEventRenderer(options: {
           color.primary
         ));
 
+        if (check && check.status !== 'unverified') {
+          console.log(linePrefix + renderBoxLine(`${check.tool} · ${check.status}`, color.primary));
+        }
         // Show the result summary - this is what the agent produced!
         if (event.data.summary) {
           console.log(linePrefix + color.primary(box.vertical));

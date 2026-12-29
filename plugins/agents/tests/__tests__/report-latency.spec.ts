@@ -107,3 +107,15 @@ it('distinguishes guidance from workspace claims without waiving evidence requir
   }) }).executor;
   expect(await inspect(advice)).toMatchObject({ success: false, metadata: { code: 'INSUFFICIENT_EVIDENCE' } });
 });
+
+// case: S-473.30
+it('does not infer work from the vocabulary of a scoped answer', async () => {
+  const report = createReportTool({ workingDir: '/tmp', currentTask: 'Show an example',
+    responseRequirementsResolver: async () => ({ requirements: ordinaryRequirements, rationale: 'General advice' }),
+  }).executor;
+  for (const answer of ['Done', 'An example in lib/実験.rb', 'packages/a.ts']) {
+    expect(await report({ answer })).toMatchObject({ success: true });
+    expect(await report({ answer, outcome: 'completed' })).toMatchObject({ success: false });
+    expect(await report({ answer, outputFiles: ['not-written'] })).toMatchObject({ success: false });
+  }
+});

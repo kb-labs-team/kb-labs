@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { redactToolSecrets } from '../contracts/tool-secrets.js';
 import { SecretRedactionGuard } from '../core/guards/secret-redaction-guard.js';
+import { makeRunCtx } from '../sdk/testing.js';
 import type { ToolExecCtx } from '../sdk/index.js';
 
 const KBL_PAT = 'kbl_pat_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234';
@@ -24,10 +25,9 @@ function createDummyCtx(): ToolExecCtx {
     iteration: 1,
     abortSignal: new AbortController().signal,
     requestId: 'req-1',
-    run: {
-      runId: 'run-1',
+    run: makeRunCtx({
       requestId: 'req-1',
-    } as unknown as ToolExecCtx['run'],
+    }),
   };
 }
 
@@ -68,7 +68,8 @@ describe('S-384.4 agent tool secret redaction', () => {
     const res = guard.validateOutput('shell', `token: ${KBL_PAT}`, createDummyCtx());
 
     expect(res.ok).toBe(false);
-    if (!res.ok && res.action === 'sanitize') {
+    if (!res.ok) {
+      if (res.action !== 'sanitize') { throw new Error('Expected sanitized output'); }
       expect(res.sanitized).not.toContain(KBL_PAT);
       expect(res.sanitized).toContain('[REDACTED:kbl-token]');
     }

@@ -91,7 +91,13 @@ function mergeRuntimeProfiles(profiles: RuntimeProfile[]): RuntimeProfile {
         ...(merged.toolCapabilityResolvers ?? []),
         ...(profile.toolCapabilityResolvers ?? []),
       ],
-      completionPolicy: profile.completionPolicy ?? merged.completionPolicy,
+      completionPolicy: {
+        ...merged.completionPolicy,
+        ...profile.completionPolicy,
+        // A separate extension may add delivery options, never waive a required check.
+        requireValidatorsToPass: merged.completionPolicy?.requireValidatorsToPass
+          || profile.completionPolicy?.requireValidatorsToPass,
+      },
       promptContextSelectors: [
         ...(merged.promptContextSelectors ?? []),
         ...(profile.promptContextSelectors ?? []),

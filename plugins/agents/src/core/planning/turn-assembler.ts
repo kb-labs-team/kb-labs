@@ -212,6 +212,7 @@ export class TurnAssembler {
       steps: [],
       metadata: {
         agentId: event.agentId ?? 'unknown',
+        runId: event.runId,
         model: event.metadata?.modelRouting as Turn['metadata']['model'],
         agentName: undefined,
         taskId: event.taskId,
@@ -242,6 +243,7 @@ export class TurnAssembler {
       steps: [],
       metadata: {
         agentId: event.agentId ?? 'unknown',
+        runId: event.runId,
         model: event.metadata?.modelRouting as Turn['metadata']['model'],
         agentName: undefined,
         taskId: event.taskId,
@@ -492,18 +494,24 @@ export class TurnAssembler {
       }
 
       case 'agent:end': {
+        if (event.data.changeVerification) { turn.metadata.changeVerification = event.data.changeVerification; }
+        const incomplete = !event.data.success && event.data.stopReason === 'report_incomplete';
         if (event.data.success === false && !turn.error) {
           if (event.data.stopReason === 'abort_signal') {
             turn.status = 'cancelled';
             return true;
           }
-          this.recordFailure(turn, event.timestamp, event.data.summary || 'Agent failed');
-          return true;
+          if (turn.status === 'streaming') { turn.status = 'failed'; }
+          if (!incomplete) {
+            this.recordFailure(turn, event.timestamp, event.data.summary || 'Agent failed');
+            return true;
+          }
         }
-        // The successful final answer is authoritative when streamed text
+        if (incomplete) { turn.status = 'failed'; }
+        // The final answer is authoritative when streamed text
         // included intermediate commentary.
         const summary = (event.data?.summary as string | undefined)?.trim();
-        if (event.data.success && summary) {
+        if ((event.data.success || incomplete) && summary) {
           const text = [...turn.steps].reverse().find((step): step is TextStep => step.type === 'text');
           if (text && text.purpose !== 'progress') {
             if (text.content !== summary) {

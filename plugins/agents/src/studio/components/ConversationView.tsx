@@ -120,6 +120,7 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, t, local
     || (step.type === 'subagent' && step.status === 'running'));
   const textActivity = lastActivity?.type === 'text' ? `${lastActivity.id}:${lastActivity.content.length}` : '';
   const fileChanges = turn.metadata?.fileChanges;
+  const check = turn.metadata?.changeVerification;
   const runId = turn.metadata?.runId;
   const showFileChanges = !isStreaming && fileChanges && fileChanges.length > 0 && !!sessionId && !!runId;
   const sectionStyle: React.CSSProperties = {
@@ -165,6 +166,17 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, t, local
           {answer && <div className={styles.turnSection} style={sectionStyle}><LiveMarkdown content={answer} streaming={isStreaming} /></div>}
           {isStreaming && !turn.metadata?.toolConfirmations?.length && <ThinkingRow token={token} t={t} activity={textActivity} startedAt={turn.startedAt}
             lastActivity={lastActivity} pendingActivity={pendingActivity} completedActions={completedActions} />}
+          {!isStreaming && check && (
+            <UITypographyText type={check.status === 'failed' ? 'danger' : 'secondary'}>
+              {check.status === 'unverified'
+                ? t('conversation.changesUnverified', undefined, 'Changes saved without an independent check.')
+                : check.tool + ' · ' + (check.status === 'passed'
+                  ? t('conversation.checkPassed', undefined, 'Check passed')
+                  : check.status === 'failed'
+                    ? t('conversation.checkFailed', undefined, 'Check failed')
+                    : t('conversation.checkPending', undefined, 'Final changes still need a check'))}
+            </UITypographyText>
+          )}
           {showFileChanges && <FileChangesBlock sessionId={sessionId!} runId={runId!}
             turnId={turn.id} fileChanges={fileChanges!} token={token} t={t} />}
         </>

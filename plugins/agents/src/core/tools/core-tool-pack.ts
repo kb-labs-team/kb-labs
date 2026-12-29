@@ -1,3 +1,4 @@
+import type { ToolRunScope } from '../../contracts/tool-pack.js';
 /**
  * CoreToolPack — wraps the existing tool registry into a ToolPack.
  *
@@ -25,7 +26,7 @@ export interface LegacyToolRegistry {
     type: 'function';
     function: { name: string; description: string; parameters: Record<string, unknown> };
   }>;
-  execute(name: string, input: Record<string, unknown>): Promise<ToolResult>;
+  execute(name: string, input: Record<string, unknown>, scope?: ToolRunScope): Promise<ToolResult>;
   getToolNames(): string[];
 }
 
@@ -130,7 +131,7 @@ export function createCoreToolPack(registry: LegacyToolRegistry): ToolPack {
       readOnly: READ_ONLY_TOOLS.has(name),
       concurrencySafe: CONCURRENT_SAFE_TOOLS.has(name),
       capability: TOOL_CAPABILITIES[name] ?? 'general',
-      execute: (input: Record<string, unknown>) => registry.execute(name, input),
+      execute: registry.execute.bind(registry, name),
     };
   });
 

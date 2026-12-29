@@ -1,7 +1,9 @@
+import type { ToolRunScope } from '../contracts/tool-pack.js';
 /**
  * Shared utilities for agent tool implementations.
  */
 
+import type { ToolContext } from './types.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -296,4 +298,27 @@ export function suggestDirectory(workingDir: string, requestedDir: string): stri
   }
 
   return null;
+}
+
+/** One revision per workspace path, even when callers change the spelling. */
+export function revisionKey(root: string, file: string): string {
+  return path.relative(root, path.resolve(root, file));
+}
+
+/** A cheap invalidation signal for previously authorized reads, not proof of content. */
+export function fileRevision(stats: fs.Stats): string {
+  return [stats.dev, stats.ino, stats.size, stats.mtimeMs, stats.ctimeMs].join(':');
+}
+
+/** A write permits the next edit, but never satisfies an inspection. */
+export function recordFileWrite(context: ToolContext, file: string, target: string, hash: string, scope?: ToolRunScope): void {
+  const key = revisionKey(context.workingDir, file);
+  context.filesRead?.add(file);
+  (context.filesReadHash ??= new Map()).set(key, hash);
+  context.readRevisions?.delete(key);
+  const receipts = scope?.writeRevisions ?? (context.writeRevisions ??= new Map());
+  receipts.delete(key);
+  // A concurrent removal invalidates the receipt, not the completed write.
+  try { receipts.set(key, fileRevision(fs.statSync(target))); }
+  catch { /* No verifiable output. */ }
 }

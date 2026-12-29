@@ -14,6 +14,19 @@ export interface McpToolIdentity {
   readonly mcpOperation?: 'search' | 'call' | 'direct';
 }
 
+/** Invocation state for the built-in tools. Never part of model or MCP arguments. */
+export interface ToolRunScope {
+  readonly task: string;
+  readonly writeRevisions: Map<string, string>;
+}
+
+export type ToolVerificationResult = Pick<ToolResult, 'success' | 'output' | 'metadata'>;
+
+/** Verification declared by the registered tool and evaluated against its execution result. */
+export interface ToolVerificationRole {
+  hasEvidence(result: ToolVerificationResult): boolean;
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 // ToolPack
 // ═══════════════════════════════════════════════════════════════════════
@@ -60,6 +73,9 @@ export interface ToolPack {
  */
 export interface PackedTool {
   readonly mcpOperation?: McpToolIdentity['mcpOperation'];
+  readonly verification?: ToolVerificationRole;
+  /** Advisory for discovery only. Authorization and concurrency use readOnly. */
+  readonly readOnlyHint?: boolean;
   /** Names and descriptions discoverable through this tool without direct execution. */
   readonly deferredTools?: ReadonlyArray<{ name: string; description: string }>;
   /** The OpenAI-compatible function definition */
@@ -76,7 +92,7 @@ export interface PackedTool {
   /** Capability category */
   readonly capability?: string;
   /** Execute the tool */
-  execute(input: Record<string, unknown>): Promise<ToolResult>;
+  execute(input: Record<string, unknown>, scope?: ToolRunScope): Promise<ToolResult>;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -135,6 +151,9 @@ export interface ToolFilter {
  * Produced by ToolManager.register() and used by ToolManager.execute().
  */
 export interface ResolvedTool extends McpToolIdentity {
+  readonly verification?: ToolVerificationRole;
+  /** Advisory for discovery only. Authorization and concurrency use readOnly. */
+  readonly readOnlyHint?: boolean;
   readonly deferredTools?: ReadonlyArray<{ name: string; description: string }>;
   /** Fully qualified name (may include namespace prefix) */
   readonly qualifiedName: string;
@@ -154,5 +173,5 @@ export interface ResolvedTool extends McpToolIdentity {
   /** Capability category */
   readonly capability?: string;
   /** Execute the tool */
-  execute(input: Record<string, unknown>): Promise<ToolResult>;
+  execute(input: Record<string, unknown>, scope?: ToolRunScope): Promise<ToolResult>;
 }

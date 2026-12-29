@@ -343,6 +343,8 @@ export interface AgentConfig {
     mode: import('../core/tools/tool-authority.js').ToolPolicyMode;
     accessProfile?: import('../core/tools/access-profile.js').ThreadAccessProfileId;
     isApproved?: import('../core/tools/tool-authority.js').ToolAuthorityServices['isApproved'];
+    /** Advisory availability at request construction. Never authorizes a call. */
+    canConfirm?: () => Promise<boolean>;
     confirm?: import('../core/tools/tool-authority.js').ToolAuthorityServices['confirm'];
   };
   /** Tool filter for sub-agents: only these tools will be registered in child's ToolContext. */
@@ -351,6 +353,10 @@ export interface AgentConfig {
   eagerToolNames?: readonly string[];
   /** Active caller RBAC permission context (`ManifestV3.rbac`), inherited by delegated agents. */
   rbac?: import('../core/tools/tool-manager.js').ToolRbacContext;
+  /** Trusted host selection for the top-level execute run. */
+  verification?: import('../core/tools/verification-profile.js').VerificationRequest;
+  /** Absolute deadline of the caller-owned cancellation timer. */
+  deadlineMs?: number;
 }
 
 export const REPORT_OUTCOMES = ['completed', 'blocked', 'failed', 'guidance'] as const;
@@ -391,6 +397,8 @@ export interface TaskResult {
   // Verification (Anti-Hallucination)
   // ═══════════════════════════════════════════════════════════════════════
 
+  /** Evidence from the selected check for the final file revision. */
+  changeVerification?: { status: 'unverified' } | { status: 'pending' | 'passed' | 'failed'; tool: string };
   /** Verification result from cross-tier verifier */
   verification?: import('./verification.js').VerificationResult;
   /** Quality metrics from verification */

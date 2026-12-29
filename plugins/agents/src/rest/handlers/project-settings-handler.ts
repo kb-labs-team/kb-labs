@@ -98,8 +98,9 @@ export const saveMcpServerHandler = defineHandler({
     assertProjectPluginsWrite(ctx);
     const config = body(input).config as McpServerConfig;
     if (!config || typeof config !== 'object') { throw new Error('Provide server configuration.'); }
-    assertSafeMcpTarget(config, { securedMode: isSecuredMode(ctx) });
-    return { server: await new ProjectMcpService(ctx.cwd).save(config) };
+    const service = new ProjectMcpService(ctx.cwd);
+    service.assertTarget(config, isSecuredMode(ctx));
+    return { server: await service.save(config) };
   },
 });
 export const removeMcpServerHandler = defineHandler({
@@ -120,13 +121,13 @@ export const testMcpServerHandler = defineHandler({
     if (data.config) {
       const config = data.config as McpServerConfig;
       if (typeof config !== 'object') { throw new Error('Provide server configuration.'); }
-      assertSafeMcpTarget(config, { securedMode });
+      service.assertTarget(config, securedMode);
       return { discovery: await service.testConfig(config, { securedMode }) };
     }
     const id = stringValue(data.id, 'id');
     const saved = (await service.list()).find(server => server.id === id);
     if (saved) {
-      assertSafeMcpTarget(saved, { securedMode });
+      service.assertTarget(saved, securedMode);
     }
     return { discovery: await service.test(id, { securedMode }) };
   },
@@ -145,7 +146,7 @@ export const approveMcpProposalHandler = defineHandler({
     const service = new ProjectMcpService(ctx.cwd);
     const proposal = (await service.proposals()).find(item => item.id === id);
     if (proposal?.config) {
-      assertSafeMcpTarget(proposal.config, { securedMode: isSecuredMode(ctx) });
+      service.assertTarget(proposal.config, isSecuredMode(ctx));
     }
     return { proposal: await service.approve(id) };
   },

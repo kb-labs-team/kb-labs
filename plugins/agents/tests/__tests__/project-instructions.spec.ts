@@ -41,3 +41,16 @@ describe('checkout instructions', () => {
     expect(readProjectSkill(root, '../example')).toBeNull();
   });
 });
+
+// case: S-474.29
+it('explains automatic instruction delivery without losing the root rules', async () => {
+  const {SystemPromptBuilder} = await import('../../src/core/prompt/system-prompt-builder.js');
+  const root = fixture();
+  writeFileSync(join(root, 'AGENTS.md'), 'Use the local test runner.');
+  const prompt = await new SystemPromptBuilder().build({
+    workingDir: root, responseMode: 'auto', isSubAgent: false, currentTask: 'Update the nested record',
+  });
+  expect(prompt).toContain('Use the local test runner.');
+  expect(prompt).toContain('pause for new directory rules');
+  expect(prompt).toContain('compatible parent rules');
+});

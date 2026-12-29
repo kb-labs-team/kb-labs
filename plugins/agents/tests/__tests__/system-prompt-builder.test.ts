@@ -20,10 +20,34 @@ describe('SystemPromptBuilder', () => {
   // Clear cache between tests to avoid stale static prompt
   beforeEach(() => clearSystemPromptCache());
 
+  // case: S-370.101
+  it('distinguishes independent reads from dependent checks and approvals', async () => {
+    const prompt = await builder.build(makeInput());
+    expect(prompt).toContain('matching project skill before broad exploration');
+    expect(prompt).toContain('independent reads with known inputs together');
+    expect(prompt).toContain('use their results to choose any dependent checks');
+    expect(prompt).toContain('Do not mix reads with writes or approvals');
+  });
+
+  // case: S-374.14
+  it('only recommends active project tools and keeps the static prefix independent of selection', async () => {
+    const sections = await builder.buildWithSources(makeInput({
+      projectReadTools: ['project_preview'],
+    }));
+    const plain = await builder.buildWithSources(makeInput());
+    expect(sections[0]).toEqual(plain[0]);
+    expect(sections.map(s => s.text).join(' ')).toContain('project_preview');
+    expect(sections.map(s => s.text).join(' ')).not.toContain('Preview the requested project output.');
+    expect(plain.map(s => s.text).join(' ')).not.toContain('project_preview');
+  });
+
+  // case: S-370.92
   it('builds a prompt containing core rules', async () => {
     const prompt = await builder.build(makeInput());
     expect(prompt).toContain('Core rules');
-    expect(prompt).toContain('NEVER answer from memory');
+    expect(prompt).not.toContain('NEVER answer from memory');
+    expect(prompt).toContain('use its history, corrections and summaries');
+    expect(prompt).toContain('For claims about project state, check files or tools');
   });
 
   // case: S-472.1
@@ -36,7 +60,7 @@ describe('SystemPromptBuilder', () => {
   // case: S-472.2
   it('encourages efficient evidence gathering while retaining verification', async () => {
     const prompt = await builder.build(makeInput());
-    expect(prompt).toContain('Batch independent tool calls');
+    expect(prompt).toContain('independent reads with known inputs together');
     expect(prompt).toContain('Reuse current evidence');
     expect(prompt).toContain('Verify relevant changes');
   });
@@ -45,7 +69,7 @@ describe('SystemPromptBuilder', () => {
   it('distinguishes defaults from observed project state', async () => {
     const prompt = await builder.build(makeInput());
     expect(prompt).toContain('For general advice, a relevant guide can suffice');
-    expect(prompt).toContain('inspect the project for claims about its current state');
+    expect(prompt).toContain('For claims about project state, check files or tools');
   });
 
   it('excludes delegation section for sub-agents', async () => {

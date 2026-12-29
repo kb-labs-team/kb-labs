@@ -4,14 +4,14 @@
  * Design:
  *   - order = 8 (after Observability=5, before Budget=10)
  *   - failPolicy = 'fail-open': tracking errors never break execution
- *   - Intercepts afterToolExec for fs_write / fs_patch / fs_delete
+ *   - Intercepts afterToolExec for fs_write / fs_patch / fs_replace / fs_delete
  *   - Tools must include before/after content in result.metadata (see filesystem.ts)
  *   - Persists FileChange snapshots via ChangeStore
  *   - Writes FileChangeSummary[] to RunContext.meta('changes', 'summaries') per run
  *   - SDKAgentRunner reads meta at end to populate TaskResult.fileChanges
  *
  * Data flow:
- *   fs_write/fs_patch/fs_delete
+ *   fs_write/fs_patch/fs_replace/fs_delete
  *     → result.metadata.changeSnapshot: { operation, beforeContent?, afterContent, ...opMeta }
  *       or result.metadata.changeSnapshots for a multi-file write
  *     → ChangeTrackingMiddleware.afterToolExec
@@ -19,10 +19,9 @@
  *     → meta('changes', 'summaries') += FileChangeSummary
  */
 
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { ChangeStore, toSummary } from '../../../history/index.js';
 import type { FileChangeSummary, StorageConfig } from '../../../history/index.js';
+import { rollbackChanges } from '../../../history/rollback.js';
 import type { RunContext, ToolExecCtx, ToolOutput } from '../../../sdk/index.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -30,7 +29,7 @@ import type { RunContext, ToolExecCtx, ToolOutput } from '../../../sdk/index.js'
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface ChangeSnapshot {
-  operation: 'write' | 'patch' | 'delete';
+  operation: 'write' | 'patch' | 'replace' | 'delete';
   /** File content before the operation (undefined = new file) */
   beforeContent?: string;
   /** File content after the operation */
@@ -129,7 +128,7 @@ export class ChangeTrackingMiddleware {
       agentId: this.agentId,
       runId,
       filePath,
-      operation: snap.operation,
+      operation: snap.operation === 'replace' ? 'patch' : snap.operation,
       beforeContent: snap.beforeContent,
       afterContent: snap.afterContent,
       metadata: {
@@ -147,43 +146,7 @@ export class ChangeTrackingMiddleware {
 
   /** Rollback all changes captured in the current run — useful for undo-run */
   async rollbackRun(sessionId: string, workingDir: string): Promise<{ rolledBack: number; errors: string[] }> {
-    const changes = await this.store.listRun(sessionId, this.runId);
-    // Process in reverse chronological order
-    const ordered = [...changes].sort(
-      (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
-    );
-
-    let rolledBack = 0;
-    const errors: string[] = [];
-
-    for (const change of ordered) {
-      const fullPath = path.join(workingDir, change.filePath);
-      try {
-        if (change.operation === 'delete') {
-          // Restore deleted file
-          if (change.before) {
-            await fs.promises.mkdir(path.dirname(fullPath), { recursive: true });
-            await fs.promises.writeFile(fullPath, change.before.content, 'utf-8');
-            rolledBack++;
-          }
-        } else if (change.before) {
-          // Restore previous content
-          await fs.promises.mkdir(path.dirname(fullPath), { recursive: true });
-          await fs.promises.writeFile(fullPath, change.before.content, 'utf-8');
-          rolledBack++;
-        } else {
-          // New file created by agent — delete it
-          await fs.promises.unlink(fullPath).catch((e: NodeJS.ErrnoException) => {
-            if (e.code !== 'ENOENT') {throw e;}
-          });
-          rolledBack++;
-        }
-      } catch (e) {
-        errors.push(`${change.filePath}: ${String(e)}`);
-      }
-    }
-
-    return { rolledBack, errors };
+    return rollbackChanges(workingDir, await this.store.listRun(sessionId, this.runId));
   }
 
   /** Expose store for external queries (CLI, REST handlers) */

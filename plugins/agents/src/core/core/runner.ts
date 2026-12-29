@@ -46,18 +46,20 @@ import {
   useLogger,
   type LLMMessage,
 } from '@kb-labs/sdk';
-import { AGENT_ANALYTICS_EVENTS, publicAssistantText } from '../../contracts/index.js';
+import { AGENT_ANALYTICS_EVENTS } from '../../contracts/index.js';
 import type { AgentConfig, LLMTier, TaskResult, SpawnAgentRequest, SpawnAgentResult, SubAgentPreset } from '../../contracts/index.js';
-import type { Turn } from '../../contracts/index.js';
-import type { AgentSDK, IAgentRunner } from '../../sdk/index.js';
-import { RuntimeEngine, type RunCompletionResult } from '../../runtime/index.js';
+import { beforeValidation, settleRun } from '../execution/settle-run.js';
+import type { AgentSDK, IAgentRunner, LoopOutput } from '../../sdk/index.js';
+import { RuntimeEngine, resolveRuntimeProfile, resolveRuntimeMode } from '../../runtime/index.js';
 import { SessionArtifactStore } from '../../store/index.js';
 import { LinearExecutionLoop } from '../execution/linear-execution-loop.js';
 import { createDefaultRunEvaluator } from '../execution/default-run-evaluator.js';
 import { MiddlewarePipeline } from '../middleware/pipeline.js';
 import { ToolManager, resolveRequiredToolRbacPermission } from '../tools/tool-manager.js';
+import { runPlanTool } from '../tools/run-plan.js';
+import type { VerificationProfile } from '../tools/verification-profile.js';
 import { createCoreToolPack } from '../tools/core-tool-pack.js';
-import { authorizeTool, hasGrantedToolScope } from '../tools/tool-authority.js';
+import { authorizeTool, hasGrantedToolScope, mayRunWithoutConfirmation } from '../tools/tool-authority.js';
 import { assessToolRisk } from '../tools/tool-policy-runtime.js';
 import { collectProjectInstructions, listProjectSkills } from '../prompt/project-instructions.js';
 import { SUB_AGENT_PRESETS } from '../../tools/config.js';
@@ -65,6 +67,7 @@ import { SystemPromptBuilder } from '../prompt/system-prompt-builder.js';
 
 import { createRunContext } from './run-context.js';
 import { ToolExecutor } from './tool-executor.js';
+import { isToolPermittedByAccessProfile } from '../tools/access-profile.js';
 import { RunToolLoading } from './run-tool-loading.js';
 import { LoopContextImpl } from './loop-context.js';
 import { ObservabilityMiddleware } from '../middleware/builtin/observability-middleware.js';
@@ -80,7 +83,7 @@ import { PendingOperations } from '../tools/pending-operations.js';
 import { ToolInputNormalizer } from '../tools/tool-input-normalizer.js';
 import { createAsyncTaskToolPack } from '../tools/async-task-pack.js';
 import { SessionManager } from '../planning/session-manager.js';
-import { ContextHistory, DEFAULT_CONTEXT_SETTINGS, shouldAutoCompact } from '../planning/context-history.js';
+import { automaticCompactionPrefix, automaticSummaryTurns, retainPreFallbackAnswer, conversationTurnText, CONVERSATION_SUMMARY_HEADER, replayTokens, ContextHistory, DEFAULT_CONTEXT_SETTINGS, shouldAutoCompact } from '../planning/context-history.js';
 import { summarizeContext } from '../planning/context-summary.js';
 import { RunMetricsEmitter, getKpiBaselineKey } from '../analytics/index.js';
 import type { RunKpiPayload } from '../analytics/index.js';
@@ -116,15 +119,18 @@ type QualityGateResult = {
   reasons: string[];
 }
 
-function validationFailure(completion: RunCompletionResult): string | undefined {
-  if (!completion.blockedByPolicy) { return; }
-  const reason = completion.validationResults.find(result => result.verdict === 'block')?.rationale;
-  return 'Final output failed runtime profile validation: ' + (reason ?? 'blocked by completion policy');
-};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SDKAgentRunner
 // ─────────────────────────────────────────────────────────────────────────────
+
+async function lacksConfirmationChannel(policy: AgentConfig['toolPolicy']): Promise<boolean> {
+  if (policy?.mode !== 'ask') { return false; }
+  if (!policy.confirm) { return true; }
+  if (!policy.canConfirm) { return false; }
+  try { return !await policy.canConfirm(); }
+  catch { return true; }
+}
 
 export class SDKAgentRunner implements IAgentRunner {
   readonly agentId: string;
@@ -157,12 +163,41 @@ export class SDKAgentRunner implements IAgentRunner {
   async execute(task: string): Promise<TaskResult> {
     const mode = this.config.mode?.mode ?? 'execute';
 
+    const runtimeProfile = resolveRuntimeProfile(this.sdk, resolveRuntimeMode(mode));
+    if (runtimeProfile.completionPolicy?.requireValidatorsToPass) {
+      if (!this.config.sessionId) {
+        return this.failResult('Required validation needs a session runtime.', 0);
+      }
+      if (!runtimeProfile.outputValidators?.length) {
+        return this.failResult('Required validation needs a registered output validator.', 0);
+      }
+    }
+
     // Non-execute modes delegate to ModeHandler — each handler owns its lifecycle.
     if (mode !== 'execute') {
       return this.runWithModeHandler(task);
     }
 
-    return this.runExecuteMode(task);
+    let profile: VerificationProfile | undefined;
+    const request = this.config.verification;
+    if (request && !this.config.parentAgentId) {
+      try {
+        profile = await request.open(this.config.workingDir, request.selection, this.abortController.signal);
+        const checker = profile.pack.tools.find(tool => tool.definition.function.name === profile?.name);
+        if (!checker?.verification || profile.pack.source === 'mcp') {
+          await profile.close();
+          return this.failResult('Required verification has no trusted evidence rule.', 0);
+        }
+      } catch (error) {
+        const reason = error instanceof Error && !('code' in error) ? error.message : 'Check the selected verification scope.';
+        return this.failResult('Cannot initialize verification. ' + reason, 0);
+      }
+    }
+    try {
+      return await this.runExecuteMode(task, profile);
+    } finally {
+      await profile?.close();
+    }
   }
 
   requestStop(): void {
@@ -175,7 +210,7 @@ export class SDKAgentRunner implements IAgentRunner {
 
   // ── Execute mode: tier escalation loop ─────────────────────────────────────
 
-  private async runExecuteMode(task: string): Promise<TaskResult> {
+  private async runExecuteMode(task: string, profile?: VerificationProfile): Promise<TaskResult> {
     this.priorTierTokens = 0;
     this.priorTierIterations = 0;
     this.runMetricsEmitter.reset();
@@ -193,7 +228,7 @@ export class SDKAgentRunner implements IAgentRunner {
     const filesCreated = new Set<string>();
 
     while (true) {
-      const result = await this.executeWithTier(task, currentTier);
+      const result = await this.executeWithTier(task, currentTier, profile);
       tiersUsed += 1;
       aggregateDurationMs += result._metrics.durationMs;
       aggregateToolCalls += result._metrics.toolCallsTotal;
@@ -279,6 +314,7 @@ export class SDKAgentRunner implements IAgentRunner {
   private async executeWithTier(
     task: string,
     tier: LLMTier,
+    profile?: VerificationProfile,
   ): Promise<TierResult> {
     const logger = useLogger();
     const tierStartedAt = Date.now();
@@ -318,7 +354,8 @@ export class SDKAgentRunner implements IAgentRunner {
       ...(this.config.rbac ? { rbac: this.config.rbac } : {}),
       authorize: async (tool, input) => {
         if (tool.shortName === 'report') { await runtimeEngine?.waitForEvidence(); }
-        return this.authorizeToolCall(tool.shortName, tool.readOnly, tool.capability, input, false, tool.source === 'mcp');
+        return this.authorizeToolCall(tool.shortName, tool.readOnly, tool.capability, input, false,
+          tool.source === 'mcp', profile?.isolated === true && tool.packId === profile.pack.id && tool.shortName === profile.name);
       },
       onAudit: (toolName, packId, input) => {
         logger?.debug?.(`[audit] pack=${packId} tool=${toolName} input=${JSON.stringify(input)}`);
@@ -328,6 +365,13 @@ export class SDKAgentRunner implements IAgentRunner {
     for (const pack of this.sdk.packs) {
       toolManager.register(pack);
     }
+
+    const offerPlan = !this.config.parentAgentId && !toolManager.hasTool('update_plan');
+    if (offerPlan) {
+      toolManager.register({id: 'run-plan', namespace: 'run-plan', version: '1.0.0', priority: 100,
+        conflictPolicy: 'error', tools: [runPlanTool]});
+    }
+    if (profile) { toolManager.register(profile.pack); }
 
     // Register async task tools (only for parent agents that can spawn sub-agents)
     const taskMw = new TaskMiddleware({
@@ -365,6 +409,14 @@ export class SDKAgentRunner implements IAgentRunner {
       toolManager.applyAllowlist(this.config.allowedTools);
     }
 
+    if (profile && toolManager.getTool(profile.name)?.packId !== profile.pack.id) {
+      await toolManager.disposeAll();
+      return this.withMetrics(
+        this.failResult('Required verification is unavailable in this run.', 0),
+        { durationMs: Date.now() - tierStartedAt, toolCallsTotal: 0, toolSuccessCount: 0, toolErrorCount: 0 },
+      );
+    }
+
     // ── 3. ToolExecutor (normalizers + guards + processors) ───────────────────
     const coreNormalizer = new ToolInputNormalizer({
       workingDir: this.config.workingDir,
@@ -384,6 +436,12 @@ export class SDKAgentRunner implements IAgentRunner {
 
     // ObservabilityMiddleware — events + file tracking (order=5)
     const runtimeAwareOnEvent: AgentConfig['onEvent'] = (event) => {
+      const activeProfile = runtimeEngine?.getActiveProfile();
+      if (activeProfile?.completionPolicy?.requireValidatorsToPass || activeProfile?.resultMappers?.length) {
+        const safe = beforeValidation(event);
+        if (!safe) { return; }
+        event = safe;
+      }
       if (this.config.parentAgentId && !event.metadata?.modelRouting) {
         event = { ...event, metadata: { ...event.metadata, modelRouting: {
           tier, effort: this.config.reasoningEffort ?? 'default',
@@ -401,6 +459,7 @@ export class SDKAgentRunner implements IAgentRunner {
       this.config.parentAgentId,
       this.config.sessionId,
       runtimeAwareOnEvent,
+      () => this.totalTokens,
     );
 
     // BudgetMiddleware — token enforcement (order=10)
@@ -421,8 +480,9 @@ export class SDKAgentRunner implements IAgentRunner {
     );
 
     // ContextFilterMiddleware — sliding window + output truncation + compaction (order=15)
+    const onTokensConsumed = (delta: number) => { this.totalTokens += delta; };
     const contextFilterMw = new ContextFilterMiddleware({
-      maxOutputLength: 8000,
+      onTokensConsumed,
       slidingWindowSize: 10,
       enableCompaction: true,
       compactionThreshold: Math.min(DEFAULT_CONTEXT_SETTINGS.threshold,
@@ -431,6 +491,7 @@ export class SDKAgentRunner implements IAgentRunner {
 
     // FactSheetMiddleware — structured working memory (order=20)
     const factSheetMw = new FactSheetMiddleware({
+      onTokensConsumed,
       persistDir: this.config.sessionId
         ? `${this.config.sessionStorageDir ?? this.config.workingDir}/.kb/memory/sessions/${this.config.sessionId}`
         : undefined,
@@ -502,11 +563,27 @@ export class SDKAgentRunner implements IAgentRunner {
 
     // ── 8. RunContext ──────────────────────────────────────────────────────
     const requestId = randomUUID();
+    // Keep the public run identity across tier attempts and direct answers.
+    const runId = this.config.runId ?? requestId;
+    const noChannel = await lacksConfirmationChannel(this.config.toolPolicy);
     const toolLoading = new RunToolLoading(toolManager, [
       ...(this.config.toolPolicy?.accessProfile === 'dev' && this.config.mode?.mode !== 'plan' && !this.config.parentAgentId
         ? ['fs_write', 'fs_patch', 'fs_replace'] : []),
+      ...(profile ? [profile.name] : []),
+      ...(offerPlan && profile?.changedOnly ? ['update_plan'] : []),
       ...(this.config.eagerToolNames ?? []), ...(this.config.parentAgentId ? ['ask_parent'] : []),
-    ]);
+    ], (this.config.mode?.mode ?? 'execute') === 'execute' && !this.config.parentAgentId,
+    tool => {
+      const access = { name: tool.shortName, capability: tool.capability, readOnly: tool.readOnly, isMcp: tool.source === 'mcp' };
+      const decision = isToolPermittedByAccessProfile(this.config.toolPolicy?.accessProfile ?? 'all', access);
+      if (!decision.allowed) { return decision.reason ?? 'Blocked by thread access profile'; }
+      if (noChannel && !mayRunWithoutConfirmation({
+        ...access, withinGrantedScope: access.isMcp || hasGrantedToolScope(tool.shortName, tool.capability),
+      }, Boolean(this.config.toolPolicy?.isApproved))) {
+        return 'Tool policy: This operation requires confirmation. No confirmation channel is available.';
+      }
+      return undefined;
+    });
     const tools = toolLoading.getTools();
 
     const { run, messages } = createRunContext({
@@ -517,6 +594,8 @@ export class SDKAgentRunner implements IAgentRunner {
       requestId,
     });
     (run as { task: string }).task = task;
+    if (profile) { run.meta.set('verification', 'guidance', profile.guidance); }
+    if (profile?.changedOnly) { run.meta.set('verification', 'changedOnly', true); }
 
     // ── 10. System prompt (memory + workspace discovery) ──────────────────────
     const workspaceDiscovery = await discoverWorkspace(this.config.workingDir).catch(() => null);
@@ -527,38 +606,71 @@ export class SDKAgentRunner implements IAgentRunner {
       await runtimeEngine.loadOrCreateKernel({
         sessionId: this.config.sessionId,
         workingDir: this.config.workingDir,
-        mode: this.config.mode?.mode,
+        mode: this.config.mode?.mode ?? 'execute',
         task,
       });
     }
-    const directAnswer = runtimeEngine
-      ? await runtimeEngine.tryResolveDirectAnswer([])
-      : null;
-    if (runtimeEngine && directAnswer && this.config.sessionId) {
-      const completion = await runtimeEngine.completeRun({
+    const finish = async (output: LoopOutput): Promise<TierResult> => {
+      // Read file tracking from run.meta (populated by ObservabilityMiddleware)
+      const filesRead = run.meta.get<string[]>('files', 'read') ?? [];
+      const filesModified = run.meta.get<string[]>('files', 'modified') ?? [];
+      const filesCreated = run.meta.get<string[]>('files', 'created') ?? [];
+
+      // Read file change summaries from run.meta (populated by ChangeTrackingMiddleware)
+      const fileChanges = getFileChangeSummaries(run);
+
+      const initial: TaskResult = {
+        success: output.success,
+        changeVerification: profile
+          ? { tool: profile.name, status: run.meta.get<'pending' | 'passed' | 'failed'>('verification', 'status') ?? 'pending' }
+          : filesModified.length || filesCreated.length || fileChanges.length ? { status: 'unverified' } : undefined,
+        summary: output.answer,
+        filesCreated,
+        filesModified,
+        filesRead,
+        iterations: Math.max(1, run.iteration),
+        tokensUsed: this.totalTokens,
         sessionId: this.config.sessionId,
-        mode: this.config.mode?.mode,
-        summary: directAnswer.answer,
-        filesRead: directAnswer.filesRead,
-      });
-      const blocked = validationFailure(completion);
-      await toolManager.disposeAll();
-      const directResult: TaskResult = {
-        success: !blocked,
-        summary: blocked ?? directAnswer.answer,
-        filesCreated: [],
-        filesModified: [],
-        filesRead: directAnswer.filesRead,
-        iterations: 1,
-        tokensUsed: 0,
-        sessionId: this.config.sessionId,
+        fileChanges: fileChanges.length > 0 ? fileChanges : undefined,
+        metrics: {
+          stopReasonCode: output.reasonCode,
+          repeatNoEvidenceCount: run.meta.get<number>('loop', 'repeatNoEvidenceCount') ?? 0,
+          repeatNoEvidenceRate:
+            run.iteration > 0
+              ? (run.meta.get<number>('loop', 'repeatNoEvidenceCount') ?? 0) / run.iteration
+              : 0,
+          convergenceRecommendation: run.meta.get<string>('evaluation', 'lastRecommendation') ?? 'continue',
+          convergenceReadinessScore: run.meta.get<number>('evaluation', 'lastReadinessScore') ?? 0,
+          convergenceEvidenceGain: run.meta.get<number>('evaluation', 'lastEvidenceGain') ?? 0,
+        },
       };
-      return this.withMetrics(directResult, {
-        durationMs: Date.now() - tierStartedAt,
-        toolCallsTotal: 0,
-        toolSuccessCount: 0,
-        toolErrorCount: 0,
+
+      initial.reportOutcome = REPORT_OUTCOMES.find(value => value === output.metadata?.['outcome']);
+      const unresolved = pending.error();
+      if (initial.success && unresolved) {
+        initial.success = false;
+        initial.summary = unresolved;
+        initial.error = unresolved;
+      }
+      const result = await settleRun(runtimeEngine, initial, this.config, task, runId, run.abortSignal, { ...output.metadata });
+      run.meta.set('agent', 'finalAnswer', result.summary);
+      run.meta.set('agent', 'success', result.success);
+      run.meta.set('agent', 'iterations', result.iterations);
+      if (result.changeVerification) { run.meta.set('agent', 'changeVerification', result.changeVerification); }
+      await pipeline.onStop(run, String(result.metrics?.stopReasonCode ?? output.reasonCode));
+      if (result.success) { await pipeline.onComplete(run); }
+      await toolManager.disposeAll();
+      return this.withMetrics({ ...result, tokensUsed: this.totalTokens }, {
+        durationMs: runDurationMs || (Date.now() - tierStartedAt),
+        toolCallsTotal, toolSuccessCount, toolErrorCount,
       });
+    };
+
+    const directAnswer = !profile && runtimeEngine ? await runtimeEngine.tryResolveDirectAnswer([]) : null;
+    if (directAnswer) {
+      await pipeline.onStart(run);
+      run.meta.set('files', 'read', directAnswer.filesRead);
+      return finish({ answer: directAnswer.answer, success: true, reasonCode: 'no_tool_calls' });
     }
     const continuityEnabled = !!this.config.sessionId;
     const traceArtifactsContext = continuityEnabled && this.config.sessionId && sessionManager
@@ -567,8 +679,10 @@ export class SDKAgentRunner implements IAgentRunner {
     const sessionFactsHint = this.config.sessionId && sessionManager && this.shouldInjectSessionFacts(task)
       ? await this.getSessionFactsHint(sessionManager, this.config.sessionId)
       : '';
+    const historyMessages = continuityEnabled ? await this.loadConversationMessages() : [];
+    const currentRequest: LLMMessage = { role: 'user', content: task };
     const runtimePromptContext = runtimeEngine
-      ? await runtimeEngine.projectPrompt([])
+      ? await runtimeEngine.projectPrompt([...historyMessages, currentRequest])
       : '';
 
     const promptBuilder = new SystemPromptBuilder();
@@ -585,6 +699,9 @@ export class SDKAgentRunner implements IAgentRunner {
     } catch { /* Observability is best effort. */ }
 
     const systemSections = await promptBuilder.buildWithSources({
+      projectReadTools: toolManager.getTools().flatMap(tool =>
+        tool.readOnlyHint && tools.some(t => t.name === tool.qualifiedName)
+          ? [tool.qualifiedName] : []),
       workingDir: this.config.workingDir,
       sessionRootDir: this.config.sessionStorageDir,
       responseMode: this.config.responseMode ?? 'auto',
@@ -592,10 +709,14 @@ export class SDKAgentRunner implements IAgentRunner {
       sessionId: this.config.sessionId,
       currentTask: task,
       workspaceDiscovery: workspaceDiscovery ?? undefined,
-      archiveSummaryHint: [runtimePromptContext, sessionFactsHint, traceArtifactsContext]
-        .filter(Boolean)
-        .join('\n\n') || undefined,
     });
+    if (profile) {
+      systemSections.push({ kind: 'system', name: 'Required verification', text: profile.instructions });
+    }
+    if (noChannel) {
+      systemSections.push({ kind: 'system', name: 'Tool permissions',
+        text: 'No confirmation channel is available. Use permitted reads. Operations requiring new approval cannot run. If one is necessary, report incomplete and identify it.' });
+    }
     const groups = toolLoading.groups();
     if (groups.length) {
       systemSections.push({ kind: 'system', name: 'Available tool groups', text: `Available tool groups for tool_search: ${groups.join(', ')}.` });
@@ -605,13 +726,15 @@ export class SDKAgentRunner implements IAgentRunner {
     // ── 11. Initial messages: system + task ──────────────────────────────────
     messages.push({ role: 'system', content: systemPrompt });
 
-    const historyMessages = continuityEnabled ? await this.loadConversationMessages(task) : [];
-    messages.push(...historyMessages);
-
-    messages.push({ role: 'user', content: task });
+    messages.push(...promptBuilder.sessionMessages(historyMessages, currentRequest, [
+      runtimePromptContext, sessionFactsHint, traceArtifactsContext,
+    ]));
 
     // ── 12. Loop ──────────────────────────────────────────────────────────────
-    const loop = this.sdk.loop ?? new LinearExecutionLoop();
+    const loop = this.sdk.loop ?? new LinearExecutionLoop({
+      name: profile?.name, requiredInitially: Boolean(profile), resolve: name => toolManager.getTool(name),
+      operationIdentity: (name, input) => toolManager.operationIdentity(name, input),
+    });
 
     const loopCtx = new LoopContextImpl(
       run,
@@ -619,7 +742,7 @@ export class SDKAgentRunner implements IAgentRunner {
       llm,
       pipeline,
       toolExecutor,
-      (delta) => { this.totalTokens += delta; },
+      onTokensConsumed,
       async (activeRun, snapshot) => {
         const runtimeProfileEvaluators = runtimeEngine?.getActiveProfile()?.runEvaluators ?? [];
         const evaluators = [
@@ -683,6 +806,7 @@ export class SDKAgentRunner implements IAgentRunner {
     // ── 11. Handle escalation ─────────────────────────────────────────────────
     if (loopResult.outcome === 'escalate') {
       await pipeline.onStop(run, 'escalate');
+      await toolManager.disposeAll();
       return this.withMetrics({
         ...this.failResult(`Escalating to next tier: ${loopResult.reason}`, run.iteration),
         _escalated: true,
@@ -713,198 +837,91 @@ export class SDKAgentRunner implements IAgentRunner {
 
     const output = loopResult.result;
 
-    // Read file tracking from run.meta (populated by ObservabilityMiddleware)
-    const filesRead = run.meta.get<string[]>('files', 'read') ?? [];
-    const filesModified = run.meta.get<string[]>('files', 'modified') ?? [];
-    const filesCreated = run.meta.get<string[]>('files', 'created') ?? [];
-
-    // Read file change summaries from run.meta (populated by ChangeTrackingMiddleware)
-    const fileChanges = getFileChangeSummaries(run);
-
-    const completionMetadata = { ...(output.metadata ?? {}) } as Record<string, unknown>;
-    const runtimeProfileResultMappers = runtimeEngine?.getActiveProfile()?.resultMappers ?? [];
-
-    let taskResult: TaskResult = {
-      success: output.success,
-      reportOutcome: REPORT_OUTCOMES.find(value => value === completionMetadata['outcome']),
-      summary: output.answer,
-      filesCreated,
-      filesModified,
-      filesRead,
-      iterations: run.iteration,
-      tokensUsed: this.totalTokens,
-      sessionId: this.config.sessionId,
-      fileChanges: fileChanges.length > 0 ? fileChanges : undefined,
-      metrics: {
-        stopReasonCode: output.reasonCode,
-        repeatNoEvidenceCount: run.meta.get<number>('loop', 'repeatNoEvidenceCount') ?? 0,
-        repeatNoEvidenceRate:
-          run.iteration > 0
-            ? (run.meta.get<number>('loop', 'repeatNoEvidenceCount') ?? 0) / run.iteration
-            : 0,
-        convergenceRecommendation: run.meta.get<string>('evaluation', 'lastRecommendation') ?? 'continue',
-        convergenceReadinessScore: run.meta.get<number>('evaluation', 'lastReadinessScore') ?? 0,
-        convergenceEvidenceGain: run.meta.get<number>('evaluation', 'lastEvidenceGain') ?? 0,
-      },
-    };
-
-    // Validate before onStop publishes agent:end to the transcript and trace.
-    try {
-      for (const mapper of runtimeProfileResultMappers) {
-        const mapped = await mapper.map({
-          state: runtimeEngine?.getKernel() ?? null,
-          answer: taskResult.summary,
-          mode: this.config.mode?.mode === 'execute'
-            ? 'autonomous'
-            : 'assistant',
-          task,
-          sessionId: this.config.sessionId,
-          workingDir: this.config.workingDir,
-          metadata: completionMetadata,
-        });
-        if (!mapped) {
-          continue;
-        }
-        if (mapped.summary) {
-          taskResult.summary = mapped.summary;
-        }
-        if (mapped.taskResult) {
-          taskResult = {
-            ...taskResult,
-            ...mapped.taskResult,
-            success: taskResult.success && mapped.taskResult.success !== false,
-            metrics: {
-              ...(taskResult.metrics ?? {}),
-              ...((mapped.taskResult.metrics as Record<string, unknown> | undefined) ?? {}),
-            },
-          };
-        }
-        if (mapped.runtimeMetadata) {
-          Object.assign(completionMetadata, mapped.runtimeMetadata);
-        }
-      }
-
-      const unresolved = pending.error();
-      if (taskResult.success && unresolved) {
-        taskResult = { ...taskResult, success: false, summary: unresolved, error: unresolved };
-      }
-      if (runtimeEngine && this.config.sessionId) {
-        const completion = await runtimeEngine.completeRun({
-          sessionId: this.config.sessionId,
-          runId: requestId,
-          mode: this.config.mode?.mode,
-          summary: taskResult.summary,
-          filesRead,
-          filesModified,
-          filesCreated,
-          metadata: Object.keys(completionMetadata).length > 0 ? completionMetadata : undefined,
-        });
-        const blocked = validationFailure(completion);
-        taskResult = {
-          ...taskResult,
-          success: taskResult.success && !blocked,
-          summary: blocked ?? taskResult.summary,
-          metrics: {
-            ...(taskResult.metrics ?? {}),
-            runtimeCompletion: completion,
-          },
-        };
-      }
-    } catch {
-      taskResult = { ...taskResult, success: false, summary: 'Runtime validation failed. Retry the run.' };
-    }
-    run.meta.set('agent', 'finalAnswer', taskResult.summary);
-    try {
-      await pipeline.onStop(run, output.success && !taskResult.success ? 'validation_failed' : output.reasonCode);
-      if (taskResult.success) { await pipeline.onComplete(run); }
-    } finally {
-      await toolManager.disposeAll();
-    }
-
-    return this.withMetrics(taskResult, {
-      durationMs: runDurationMs || (Date.now() - tierStartedAt),
-      toolCallsTotal,
-      toolSuccessCount,
-      toolErrorCount,
-    });
+    return finish(output);
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
-  private extractTurnText(turn: Turn, role: 'user' | 'assistant'): string | undefined {
-    if (role === 'assistant') { return publicAssistantText(turn); }
-    const parts = turn.steps
-      .filter((step): step is Extract<Turn['steps'][number], { type: 'text' }> =>
-        step.type === 'text' && step.role === role
-      )
-      .map((step) => step.content?.trim())
-      .filter((value): value is string => Boolean(value));
-    if (parts.length === 0) {
-      return undefined;
-    }
-    return parts.join('\n\n');
-  }
-
-  private async loadConversationMessages(currentTask: string): Promise<LLMMessage[]> {
-    if (!this.config.sessionId || this.config.parentAgentId) {
+  private async loadConversationMessages(): Promise<LLMMessage[]> {
+    const { sessionId } = this.config;
+    if (!sessionId || this.config.parentAgentId) {
       return [];
     }
     try {
-      const manager = new SessionManager(this.config.sessionStorageDir ?? this.config.workingDir);
-      const turns = await manager.getTurns(this.config.sessionId);
       const root = this.config.sessionStorageDir ?? this.config.workingDir;
-      let context = await ContextHistory.read(root, this.config.sessionId).catch(error => {
+      const manager = new SessionManager(root);
+      let turns = await manager.getTurns(sessionId);
+      let context = await ContextHistory.read(root, sessionId).catch(error => {
         useLogger()?.warn?.(`Could not read conversation summary: ${String(error)}`);
         return {} as Awaited<ReturnType<typeof ContextHistory.read>>;
       });
       const settings = context.settings ?? DEFAULT_CONTEXT_SETTINGS;
-      if (shouldAutoCompact(turns, context.summary, settings)) {
-        const eligible = [...turns].sort((a, b) => a.sequence - b.sequence).slice(0, -4);
-        const last = eligible[eligible.length - 1];
-        if (last && last.sequence > (context.summary?.throughSequence ?? 0)) {
-          try {
-            const proposal = await ContextHistory.propose(root, this.config.sessionId, eligible, 'Automatic compaction',
-              (items, instructions, previous) => summarizeContext(root, this.config.sessionId!, items, instructions, this.config.runId, previous?.text));
-            await ContextHistory.decide(root, this.config.sessionId, proposal.proposalId, true, turns);
-            context = await ContextHistory.read(root, this.config.sessionId);
+      if (!context.proposal && shouldAutoCompact(turns, context.summary, settings)) {
+        let pendingProposalId: string | undefined;
+        try {
+          const eligible = automaticCompactionPrefix(turns);
+          const before = replayTokens(eligible, context.summary?.throughSequence ?? 0) +
+            (context.summary ? Math.ceil(context.summary.text.length / 4) : 0);
+          const target = Math.min(3200, Math.max(100, before * 2));
+          const proposal = await ContextHistory.propose(root, sessionId, eligible,
+            `Automatic compaction. Target ${target} characters. Use concise notes. Avoid repeating boilerplate or archived file data.`,
+            async (items, instructions, previous) => {
+              const summary = await summarizeContext(root, sessionId, automaticSummaryTurns(items), instructions, this.config.runId, previous?.text,
+                delta => { this.totalTokens += delta; });
+              return retainPreFallbackAnswer(summary, items, eligible, previous);
+            });
+          pendingProposalId = proposal.proposalId;
+          turns = await manager.getTurns(sessionId);
+          const after = proposal.afterTokens + (context.summary ? 0 : Math.ceil(CONVERSATION_SUMMARY_HEADER.length / 4));
+          const applied = await ContextHistory.decide(root, sessionId, pendingProposalId, after < before, turns);
+          pendingProposalId = undefined;
+          context = await ContextHistory.read(root, sessionId);
+          if (applied) {
             this.config.onEvent?.({
               type: 'status:change', timestamp: new Date().toISOString(), agentId: this.agentId,
               data: { status: 'thinking', message: 'Conversation compacted automatically' },
             });
-          } catch (error) {
-            useLogger()?.warn?.(`Automatic compaction failed: ${String(error)}`);
           }
+        } catch (error) {
+          useLogger()?.warn?.(`Automatic compaction failed: ${String(error)}`);
+          if (pendingProposalId) {
+            await ContextHistory.decide(root, sessionId, pendingProposalId, false, []).catch(cleanupError => {
+              useLogger()?.warn?.(`Could not discard automatic compaction proposal: ${String(cleanupError)}`);
+            });
+          }
+          turns = await manager.getTurns(sessionId).catch(() => turns);
+          context = await ContextHistory.read(root, sessionId).catch(() => context);
         }
       }
       const sorted = [...turns].filter(turn => turn.sequence > (context.summary?.throughSequence ?? 0))
         .sort((a, b) => a.sequence - b.sequence);
       const messages: LLMMessage[] = [];
-      if (context.summary) { messages.push({ role: 'system', content: 'Conversation summary:\n' + context.summary.text }); }
+      if (context.summary) {
+        // A generated summary describes past user context. It must not
+        // outrank the corrections in the live history that follows.
+        messages.push({
+          role: 'user',
+          metadata: {contextKind: 'conversation-summary'},
+          content: CONVERSATION_SUMMARY_HEADER + context.summary.text,
+        });
+      }
 
       for (const turn of sorted) {
         if (turn.type === 'user') {
-          const text = this.extractTurnText(turn, 'user');
+          // CLI and REST persist this request before the run. Identical earlier requests are distinct.
+          if (this.config.runId && turn.id === `turn-${this.config.runId}-user`) { continue; }
+          const text = conversationTurnText(turn);
           if (text) {
             messages.push({ role: 'user', content: text });
           }
           continue;
         }
         if (turn.type === 'assistant') {
-          const text = this.extractTurnText(turn, 'assistant');
+          const text = conversationTurnText(turn);
           if (text) {
             messages.push({ role: 'assistant', content: text });
           }
         }
-      }
-
-      // If CLI already pre-created a user turn for current task, avoid duplicate.
-      while (messages.length > 0) {
-        const tail = messages[messages.length - 1];
-        if (tail?.role === 'user' && tail.content.trim() === currentTask.trim()) {
-          messages.pop();
-          continue;
-        }
-        break;
       }
 
       return messages;
@@ -938,7 +955,14 @@ export class SDKAgentRunner implements IAgentRunner {
 
     const childConfig: AgentConfig = {
       ...this.config,
+      // A delegated run owns its kernel, handoff and working memory.
+      sessionId: this.config.sessionId ? randomUUID() : undefined,
+      // Keep streamed child events correlated with the caller's session.
+      onEvent: this.config.sessionId && this.config.onEvent
+        ? event => this.config.onEvent?.({ ...event, sessionId: this.config.sessionId })
+        : this.config.onEvent,
       eagerToolNames: undefined,
+      verification: undefined,
       agentId: id,
       parentAgentId: this.agentId,
       maxIterations: Math.min(request.maxIterations ?? this.config.maxIterations, this.config.maxIterations),
@@ -1001,9 +1025,9 @@ export class SDKAgentRunner implements IAgentRunner {
 
   private async authorizeToolCall(
     name: string, readOnly: boolean, capability: string | undefined, input: Record<string, unknown>, hardDenied = false,
-    approvedMcpScope = false,
+    approvedMcpScope = false, scopedVerification = false,
   ) {
-    const decision = await authorizeTool({ name, readOnly, capability, input, hardDenied,
+    const decision = await authorizeTool({ name, readOnly, capability, input, hardDenied, scopedVerification,
       workingDir: this.config.workingDir,
       withinGrantedScope: approvedMcpScope || hasGrantedToolScope(name, capability),
       accessProfile: this.config.toolPolicy?.accessProfile,
@@ -1316,6 +1340,10 @@ export class SDKAgentRunner implements IAgentRunner {
       score = Math.max(score, 0.35);
     }
 
+    if (result.changeVerification && result.changeVerification.status !== 'passed') {
+      reasons.push('changes_unverified');
+      return { status: result.success ? 'partial' : 'fail', score, reasons };
+    }
     if (score >= 0.55 && result.success) {
       return { status: 'pass', score, reasons };
     }

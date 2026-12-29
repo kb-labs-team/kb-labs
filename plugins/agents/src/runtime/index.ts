@@ -1,3 +1,4 @@
+import { redactToolSecrets } from '../contracts/tool-secrets.js';
 import type {
   AgentEvent,
   AgentMode,
@@ -298,6 +299,7 @@ export class RuntimeEngine {
   }
 
   async completeRun(input: {
+    signal?: AbortSignal;
     sessionId: string;
     runId?: string;
     mode?: AgentMode;
@@ -325,12 +327,14 @@ export class RuntimeEngine {
         }),
       ),
     );
+    input.signal?.throwIfAborted();
     const normalizedValidationResults = validationResults.filter(
       (result): result is NonNullable<typeof result> => Boolean(result),
     );
     const blockedByPolicy =
       (this.activeProfile?.completionPolicy?.requireValidatorsToPass ?? false)
-      && normalizedValidationResults.some((result) => result.verdict === 'block');
+      && (validationResults.length === 0
+        || validationResults.some(result => result?.verdict !== 'allow' && result?.verdict !== 'warn'));
     if (blockedByPolicy) {
       return {
         persisted: false,
@@ -425,7 +429,7 @@ export class RuntimeEngine {
         return result;
       }
     }
-    return best ?? await createDefaultTurnInterpreter().interpret(input);
+    return best ?? createDefaultTurnInterpreter().interpret(input);
   }
 
   private async selectPromptContext(
@@ -771,6 +775,21 @@ function shouldPromoteToolEvidence(
 
 const MAX_EVIDENCE_SUMMARY_CHARS = 240;
 
+/** A small, quoted observation of what the agent actually saw. Never reopen
+ * the file or place untrusted text in instructions. Redact before truncation. */
+function observedRead(file: string, output: string): string {
+  if (/(?:^|[/\\])(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.ssh|\.aws|credentials?|secrets?)(?:[/\\.]|$)|\.(?:pem|p12|pfx|key)$/i.test(file)) { return ''; }
+  const lines = output.split('\n').flatMap(line => {
+    const visible = /^\s*\d+→(.*)$/.exec(line)?.[1];
+    return visible ? [visible] : [];
+  });
+  const text = lines.join('\n');
+  if (!text || /(?:pass(?:word|wd|phrase)|secret|token|authorization|api[_-]?key|private[_ -]?key|bearer\s+|:\/\/[^\s/]+@)/i.test(text)) { return ''; }
+  const redacted = redactToolSecrets(text);
+  if (redacted !== text || redacted.includes('[REDACTED')) { return ''; }
+  return ' Historical data: ' + JSON.stringify(truncateEvidenceSummary(text, MAX_EVIDENCE_SUMMARY_CHARS));
+}
+
 function buildKernelEvidenceSummary(
   toolName: string,
   summary: string,
@@ -785,7 +804,9 @@ function buildKernelEvidenceSummary(
     const totalLines = typeof metadata?.totalLines === 'number' ? metadata.totalLines : undefined;
     const range = readFrom && readTo ? ` lines ${readFrom}-${readTo}` : '';
     const total = totalLines ? ` of ${totalLines}` : '';
-    return truncateEvidenceSummary(`Read ${filePath ?? 'file'}${range}${total}.`, MAX_EVIDENCE_SUMMARY_CHARS);
+    const source = `Read ${filePath ?? 'file'}${range}${total}.`;
+    const excerpt = filePath && readFrom && readTo ? observedRead(filePath, summary) : '';
+    return truncateEvidenceSummary(source + excerpt, MAX_EVIDENCE_SUMMARY_CHARS);
   }
 
   if (toolName === 'grep_search') {

@@ -2,7 +2,7 @@
  * agent:rollback — Rollback file changes made by agents.
  *
  * Uses the ChangeStore export from @kb-labs/agents/history.
- * All rollback logic is in ChangeTrackingMiddleware.rollbackRun() or handled here via ChangeStore.
+ * Rollback validates the recorded state before restoring each snapshot.
  *
  * Usage:
  *   pnpm kb agent:rollback --run-id={id} --session-id={id}
@@ -15,8 +15,7 @@ import { defineCommand, useLogger , type CommandResult} from '@kb-labs/sdk';
 import type { PluginCommandContextV3 } from '@kb-labs/sdk';
 import { ChangeStore } from '../../history/index.js';
 import type { FileChange } from '../../history/index.js';
-import { promises as fsp } from 'node:fs';
-import path from 'node:path';
+import { rollbackChanges } from '../../history/rollback.js';
 
 type RollbackInput = {
   'run-id'?: string;
@@ -48,7 +47,7 @@ export default defineCommand({
         return output(ctx, asJson, { success: false, error: 'Missing --session-id' }, false);
       }
 
-      const workingDir = process.cwd();
+      const workingDir = ctx.cwd || process.cwd();
       const store = new ChangeStore(workingDir);
 
       try {
@@ -69,13 +68,8 @@ export default defineCommand({
           return output(ctx, asJson, { success: true, rolledBack: 0, message: 'No changes to rollback' }, true);
         }
 
-        // Process in reverse chronological order
-        const ordered = [...changes].sort(
-          (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
-        );
-
         if (dryRun) {
-          const preview = ordered.map((c) => ({
+          const preview = [...changes].reverse().map((c) => ({
             filePath: c.filePath,
             operation: c.operation,
             action: !c.before ? 'delete (was new file)' : 'restore to before state',
@@ -83,28 +77,7 @@ export default defineCommand({
           return output(ctx, asJson, { success: true, dryRun: true, wouldRollback: preview }, true);
         }
 
-        let rolledBack = 0;
-        const errors: string[] = [];
-
-        for (const change of ordered) {
-          const fullPath = path.join(workingDir, change.filePath);
-          try {
-            if (!change.before) {
-              // File was created by agent — delete it
-              await fsp.unlink(fullPath).catch((e: NodeJS.ErrnoException) => {
-                if (e.code !== 'ENOENT') {throw e;}
-              });
-            } else {
-              // Restore to before state
-              await fsp.mkdir(path.dirname(fullPath), { recursive: true });
-              await fsp.writeFile(fullPath, change.before.content, 'utf-8');
-            }
-            rolledBack++;
-          } catch (e) {
-            errors.push(`${change.filePath}: ${String(e)}`);
-          }
-        }
-
+        const { rolledBack, errors } = await rollbackChanges(workingDir, changes);
         return output(ctx, asJson, { success: errors.length === 0, rolledBack, errors }, errors.length === 0);
       } catch (e) {
         logger.error('agent:rollback error', e instanceof Error ? e : undefined);
@@ -127,12 +100,12 @@ function output(ctx: PluginCommandContextV3, asJson: boolean, data: unknown, suc
         }
       } else {
         ctx.ui.write(`✅ Rolled back ${d['rolledBack']} change(s)\n`);
-        for (const e of (d['errors'] as string[]) ?? []) {
-          ctx.ui.write(`  ⚠️  ${e}\n`);
-        }
       }
     } else {
-      ctx.ui.write(`❌ ${d['error']}\n`);
+      ctx.ui.write(`❌ ${d['error'] ?? 'Rollback did not complete.'}\n`);
+      for (const e of (d['errors'] as string[]) ?? []) {
+        ctx.ui.write(`  ⚠️  ${e}\n`);
+      }
     }
   }
   return success

@@ -246,6 +246,7 @@ describe('ToolManager', () => {
   });
 
   describe('permissions', () => {
+    // case: S-473.9
     it('blocks denied commands', async () => {
       const mgr = new ToolManager();
       mgr.register(makePack({
@@ -259,6 +260,7 @@ describe('ToolManager', () => {
 
       const result = await mgr.execute('shell_exec', { command: 'rm -rf /' });
       expect(result.success).toBe(false);
+      expect(result.metadata?.policyDenied).toBe(true);
       expect(result.errorDetails?.code).toBe('PERMISSION_DENIED');
     });
 

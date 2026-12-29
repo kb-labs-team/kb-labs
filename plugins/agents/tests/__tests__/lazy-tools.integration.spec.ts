@@ -103,3 +103,16 @@ describe('lazy tool requests', () => {
     expect(second.loading.getTools().map(tool => tool.name)).not.toContain('fs_write');
   });
 });
+
+// case: S-474.59
+it('distinguishes existing schemas from activation without granting execution', async () => {
+  const {manager, loading, writes} = setup(undefined, true);
+  const search = async (query: string) => JSON.parse(String((await manager.execute('tool_search', {query})).output));
+  expect((await search('fs_read')).hint).toContain('already');
+  expect((await search('fs_write')).hint).toBeUndefined();
+  const active = loading.getTools();
+  expect((await search('fs_write')).hint).toContain('already');
+  expect(loading.getTools()).toEqual(active);
+  expect((await manager.execute('fs_write', {})).success).toBe(false);
+  expect(writes()).toBe(0);
+});

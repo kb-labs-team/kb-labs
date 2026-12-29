@@ -4,39 +4,24 @@
  * Starts a new agent run via Orchestrator
  */
 
+import { getAgentWorkspace, materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
+import { DEFAULT_RUN_SETTINGS, openRunTools, type RunTools } from '../../run-tools.js';
+import { PluginError, defineHandler, rethrowForRest, useActivity, useAnalytics, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
+import { SessionManager, bootstrapAgentSDK } from '../../core/index.js';
+import { createCoreToolPack, createProjectSessionManager } from '../../core/index.js';
 import { projectToolApprovals } from '../../core/tools/project-tool-approvals.js';
-import {
-  ThreadAccessProfileStore,
-  intersectAccessProfiles,
-  isThreadAccessProfileId,
-  isToolPermittedByAccessProfile,
-  resolveEffectiveThreadProfile,
-  wouldWidenAccessProfile,
-  type ThreadAccessProfileId,
-} from '../../core/tools/access-profile.js';
-import {
-  assertCliBackendPermitted,
-  createCliBackendRunner,
-  getBackendCapabilities,
-  isAgentBackendId,
-  type AgentBackendId,
-  type VendorSessionBinding,
-} from '../../backends/index.js';
-import { isSecuredMode } from './operator-gate.js';
+import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
 import { skillPromptSections } from '../../core/prompt/skill-prompt.js';
 import { effectiveInstructions } from '../../workspace/project-settings.js';
-import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
-import { getAgentWorkspace, materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
-import { PluginError, defineHandler, rethrowForRest, useActivity, useAnalytics, useCache, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { SessionManager, createProjectSessionManager, createCoreToolPack, bootstrapAgentSDK, createSessionMemoryBridge } from '../../core/index.js';
-import { createDefaultResponseRequirementsSelector } from '../../runtime/index.js';
+import { ThreadAccessProfileStore, intersectAccessProfiles, isThreadAccessProfileId, resolveEffectiveThreadProfile, wouldWidenAccessProfile, type ThreadAccessProfileId } from '../../core/tools/access-profile.js';
+import { createCliBackendRunner, assertCliBackendPermitted, getBackendCapabilities, isAgentBackendId, type AgentBackendId, type VendorSessionBinding } from '../../backends/index.js';
+import { isSecuredMode } from './operator-gate.js';
 import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js';
 
 // Register SDKAgentRunner as the RunnerFactory (idempotent — runs once per process)
 bootstrapAgentSDK();
-import { AgentSDK } from '../../sdk/index.js';
-import { createToolRegistry, validatePath } from '../../tools/index.js';
-import type { RunRequest, RunResponse, AgentsPluginConfig, KernelState } from '../../contracts/index.js';
+import { validatePath } from '../../tools/index.js';
+import type { RunRequest, RunResponse, AgentsPluginConfig } from '../../contracts/index.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import {
@@ -52,8 +37,6 @@ import { validateEffort } from '../model-capabilities.js';
 import { agentSessionNotFound } from './session-errors.js';
 import { createProjectThreadService, type ThreadDelivery } from '../../tools/tools/threads/thread-service.js';
 import { createAgentActivityPublisher } from '../../activity/agent-activity.js';
-import { ProjectMcpService } from '../../mcp/project-service.js';
-import type { MCPToolPack } from '../../mcp/client/mcp-tool-pack.js';
 import { publishSession, sessionScope, sessionTransport } from '../session-transport.js';
 import { SessionEventPublisher } from '../session-event-publisher.js';
 
@@ -165,7 +148,7 @@ const runHandler = defineHandler({
   ): Promise<RunResponse> {
     let reservedSession: string | undefined;
     let handedOff = false;
-    let mcpPacks: MCPToolPack[] = [];
+    let runTools: RunTools | undefined;
     const release = () => {
       if (reservedSession) { RunManager.releaseSession(ctx.cwd, reservedSession); reservedSession = undefined; }
     };
@@ -392,12 +375,7 @@ const runHandler = defineHandler({
     // Filesystem tools resolve target paths through symlinks. Use the same
     // canonical root for their containment checks.
     workingDir = await fs.promises.realpath(workingDir);
-    const sessionMemory = createSessionMemoryBridge(sessionStorageDir, sessionId);
-    const responseRequirementsSelector = createDefaultResponseRequirementsSelector();
     const projectRoot = await fs.promises.realpath(ctx.cwd);
-    // Project MCP processes can act on the project checkout. Isolated runs
-    // cannot grant that broader scope.
-    const mcp = workingDir === projectRoot ? new ProjectMcpService(projectRoot) : undefined;
     const policy = policyMode;
     // Sending to another thread executes in its project checkout. An isolated
     // checkout or read-only profile cannot grant that broader scope to the target.
@@ -408,57 +386,8 @@ const runHandler = defineHandler({
           dispatchThreadMessage(ctx, target, delivery, policy, effectiveAccessProfile),
       } : {}),
     });
-    const rawHeaders =
-      ctx.hostContext &&
-      typeof ctx.hostContext === 'object' &&
-      'headers' in ctx.hostContext &&
-      ctx.hostContext.headers &&
-      typeof ctx.hostContext.headers === 'object'
-        ? ctx.hostContext.headers
-        : undefined;
-    const forwardedAuthHeaders: Record<string, string> = {};
-    if (rawHeaders) {
-      for (const [key, value] of Object.entries(rawHeaders)) {
-        const lower = key.toLowerCase();
-        if (
-          (lower === 'authorization' || lower === 'cookie' || lower === 'x-csrf-token') &&
-          typeof value === 'string' &&
-          value.trim()
-        ) {
-          forwardedAuthHeaders[lower] = value;
-        }
-      }
-    }
-    const pluginEnableEndpoint = {
-      projectId: ctx.projectId,
-      ...(process.env.KB_GATEWAY_URL ? { gatewayUrl: process.env.KB_GATEWAY_URL } : {}),
-      ...(Object.keys(forwardedAuthHeaders).length > 0 ? { headers: forwardedAuthHeaders } : {}),
-    };
-    const toolRegistry = createToolRegistry({
-      sessionRootDir: projectRoot,
-      workingDir,
-      securedMode,
-      tenantId: ctx.tenantId,
-      projectId: ctx.projectId,
-      documentDatabase: ctx.platform?.documentDatabase,
-      threads,
-      mcp,
-      pluginEnableEndpoint,
-      currentTask: body.task,
-      sessionId,
-      verbose: body.verbose,
-      cache: useCache(),
-      sessionMemory,
-      responseRequirementsResolver: async ({ task, kernel }: {
-        task?: string;
-        answer: string;
-        kernel: KernelState | null;
-      }) =>
-        responseRequirementsSelector.select({
-          state: kernel,
-          messages: [],
-          task: task ?? body.task,
-        }),
+    runTools = await openRunTools(ctx, {
+      workingDir, sessionStorageDir, sessionId, task: body.task, runId, threads, verbose: body.verbose, accessProfile: effectiveAccessProfile,
     });
 
     const finalSessionId = sessionId; // Capture for closure
@@ -535,7 +464,7 @@ const runHandler = defineHandler({
         systemInstructions,
         ...(interactive ? {
           interactive: {
-            tools: createCoreToolPack(toolRegistry).tools,
+            tools: createCoreToolPack(runTools.registry).tools,
             isApproved: approvals.allows,
             confirm,
             history: isNewSession ? undefined : (await sessionManager.getProjection(finalSessionId)).turns
@@ -555,28 +484,8 @@ const runHandler = defineHandler({
       });
     } else {
       // Create agent with event broadcasting and session persistence
-      const sdk = new AgentSDK().register(createCoreToolPack(toolRegistry));
-      mcpPacks = mcp ? await mcp.activePacks({
-        securedMode,
-        allowedToolFilter: (_serverId, toolName) =>
-          isToolPermittedByAccessProfile(effectiveAccessProfile, {
-            name: toolName,
-            readOnly: false,
-            capability: 'mcp',
-            isMcp: true,
-          }).allowed,
-      }) : [];
-      for (const pack of mcpPacks) {
-        // The request owns these connections across tier attempts. The runner
-        // disposes its own packs at the end of each attempt.
-        sdk.register({
-          id: pack.id, namespace: pack.namespace, version: pack.version,
-          priority: pack.priority, conflictPolicy: pack.conflictPolicy,
-          source: pack.source, mcpServerId: pack.mcpServerId, permissions: pack.permissions,
-          capabilities: pack.capabilities, tools: pack.tools,
-        });
-      }
-      agent = sdk.createRunner({
+
+      agent = runTools.createRunner({
         sessionId: finalSessionId,
         runId,
         workingDir,
@@ -584,8 +493,8 @@ const runHandler = defineHandler({
         projectId: ctx.projectId,
         documentDatabase: ctx.platform?.documentDatabase,
         sessionStorageDir,
-        maxIterations: 50,
-        temperature: 0.1,
+        maxIterations: DEFAULT_RUN_SETTINGS.maxIterations,
+        temperature: DEFAULT_RUN_SETTINGS.temperature,
         tier: initial.tier,
         maxTier: body.maxTier,
         enableEscalation: body.enableEscalation,
@@ -593,15 +502,11 @@ const runHandler = defineHandler({
         reasoningEffort: settings.effort === 'default' ? undefined : settings.effort,
         mode: body.mode === 'plan' ? { mode: 'plan', context: { mode: 'plan', task: body.task } } : undefined,
         tokenBudget: agentsConfig?.tokenBudget,
-        ...(securedMode && ctx.caller?.authenticated
-          ? { rbac: { permissions: ctx.caller.permissions } }
-          : {}),
-        toolPolicy: {
-          mode: policyMode,
-          accessProfile: effectiveAccessProfile,
-          isApproved: approvals.allows,
-          confirm,
-        },
+        ...(securedMode && ctx.caller?.authenticated ? { rbac: { permissions: ctx.caller.permissions } } : {}),
+        toolPolicy: { ...runTools.policy(policy, activity, () => activityPublisher.getRootId(), (interaction, pending) => eventPublisher.publish({
+          type: 'tool:confirmation', runId, sessionId: finalSessionId,
+          timestamp: new Date().toISOString(), data: { interaction, pending },
+        })), accessProfile: effectiveAccessProfile },
         onEvent: publishAgentEvent,
       });
     }
@@ -628,7 +533,7 @@ const runHandler = defineHandler({
           saved.executionOptions = {
             workspace: isolatedWorkspace ? { mode: 'worktree', sourceRef: isolatedWorkspace.baseCommit } : undefined,
             workingDir: isolatedWorkspace ? undefined : body.workingDir,
-            toolPolicy: body.toolPolicy ?? { mode: 'auto' },
+            toolPolicy: body.toolPolicy ?? { mode: policy },
             tier: settings.tier,
             effort: settings.effort,
           };
@@ -746,10 +651,12 @@ const runHandler = defineHandler({
         ctx.platform.logger.error(`[run-handler] Run ${runId} failed: ${errorMsg}`);
       } finally {
         untrack();
-        await Promise.allSettled(mcpPacks.map(pack => pack.dispose()));
+        await runTools?.dispose();
         release();
       }
     })();
+
+    ctx.waitUntil?.(completion);
 
     ctx.waitUntil?.(completion);
 
@@ -766,7 +673,7 @@ const runHandler = defineHandler({
       userTurn,
     };
     } catch (err) {
-      if (!handedOff) { await Promise.allSettled(mcpPacks.map(pack => pack.dispose())); }
+      if (!handedOff) { await runTools?.dispose(); }
       releaseOnFailure();
       rethrowForRest(err);
     }

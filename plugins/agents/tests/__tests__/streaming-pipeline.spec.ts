@@ -105,11 +105,11 @@ describe('streaming pipeline', () => {
       async *stream() { throw new Error('Unexpected stream'); },
       async chatWithTools(messages) {
         expect(messages[0]?.content).toBe('sent');
-        return { content: 'Done' };
+        return { content: 'Done', model: 'test', usage: { promptTokens: 1, completionTokens: 1 } };
       },
     };
     await pipeline.onStart(run);
-    const context = new LoopContextImpl(run, [{ role: 'user', content: 'discarded' }], llm, pipeline, new ToolExecutor(), () => {}, async () => null);
+    const context = new LoopContextImpl(run, [{ role: 'user', content: 'discarded' }], llm, pipeline, new ToolExecutor(new ToolManager(), [], []), () => {}, async () => null);
     await context.callLLM();
     expect(seen).toEqual([[{ role: 'user', content: 'sent' }]]);
   });
@@ -167,3 +167,53 @@ describe('streaming pipeline', () => {
   });
 
 });
+
+// case: S-365.7
+it.each(['resume', 'eof', 'persistent', 'partial', 'cancel', 'deadline', 'permission'])(
+  'bounds provider recovery before committing an assistant turn (%s)', async mode => {
+    const controller = new AbortController();
+    const run: RunContext = {
+      task: 'Continue', tier: 'small', messages: [], tools: [],
+      iteration: 2, maxIterations: 5, aborted: false, abortSignal: controller.signal,
+      requestId: 'continued', meta: new ContextMetaImpl(), eventBus: createEventBus(), debug: false,
+      deadlineMs: Date.now() + (mode === 'deadline' ? 10 : 8000),
+    };
+    const seen: string[] = [];
+    const chunks: string[] = [];
+    run.eventBus.on('llm:stream', event => {chunks.push(event.chunk);});
+    const llm: ILLM = {
+      async complete() {throw new Error('Unexpected completion');},
+      async *stream() {throw new Error('Unexpected stream');},
+      async chatWithTools(messages, options) {
+        seen.push(JSON.stringify(messages));
+        if (mode === 'cancel') {controller.abort();}
+        if (mode === 'partial') {options.onTextDelta?.('sent');}
+        if (mode === 'permission') {throw new Error('permission denied');}
+        if (seen.length === 1 || mode === 'persistent') {
+          throw new Error(mode === 'eof' ? 'VibeProxy stream ended before message_stop.' :
+            'stream error: stream disconnected before completion: stream closed before response.completed');
+        }
+        options.onTextDelta?.('done');
+        return {content: 'done', model: 'test', usage: {promptTokens: 7, completionTokens: 1}, toolCalls: []};
+      },
+    };
+    const history: LLMMessage[] = [
+      {role: 'assistant', content: '', toolCalls: [{id: 'edit', name: 'fs_write', input: {path: 'x'}}]},
+      {role: 'tool', toolCallId: 'edit', content: 'saved'},
+    ];
+    const consumed: number[] = [];
+    const ctx = new LoopContextImpl(run, history, llm, new MiddlewarePipeline([], {featureFlags: DEFAULT_FEATURE_FLAGS}),
+      new ToolExecutor(new ToolManager(), [], []), n => consumed.push(n), async () => null);
+    if (mode === 'resume' || mode === 'eof') {
+      expect((await ctx.callLLM()).content).toBe('done');
+      expect(seen).toEqual([seen[0], seen[0]]);
+      expect(chunks).toEqual(['done']);
+      expect(consumed).toEqual([8]);
+      expect(history.map(m => m.content)).toEqual(['', 'saved', 'done']);
+    } else {
+      await expect(ctx.callLLM()).rejects.toThrow();
+      expect(seen).toHaveLength(mode === 'persistent' ? 2 : 1);
+      expect(history).toHaveLength(2);
+      expect(chunks).toEqual(mode === 'partial' ? ['sent'] : []);
+    }
+  });

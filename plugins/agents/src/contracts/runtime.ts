@@ -124,6 +124,8 @@ export interface EvidenceRequirements {
   allowsMemoryOnlyRecall: boolean;
   needsDirectToolEvidence: boolean;
   needsFileBackedClaims: boolean;
+  /** Explicit project sources that must each have an observed read. */
+  requiredFiles?: readonly string[];
   allowsInference: boolean;
   maxUnsupportedClaims: number;
 }

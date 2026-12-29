@@ -88,29 +88,31 @@ describe('one operation for related plugin source files', () => {
     }
   });
 
-  // case: S-369.17
+  // case: S-369.17, S-473.30
   it('reports the exact verified writes once without granting inspection or unrelated evidence', async () => {
     const { workingDir } = project();
     const context: ToolContext = { workingDir };
     const report = createReportTool(context).executor;
     const write = createFsWriteTool(context).executor;
     const answer = 'Wrote ' + page.path + ' and ' + test.path;
-    expect((await report({ answer })).success).toBe(false);
+    const claim = { answer, outputFiles: [page.path, test.path] };
+    expect((await report(claim)).success).toBe(false);
     expect((await write(input)).success).toBe(true);
-    expect((await report({ answer })).success).toBe(true);
-    expect((await report({ answer: answer + ' and other.ts' })).success).toBe(false);
-    expect((await report({ answer: answer + ' and ' + src + 'other.ts' })).success).toBe(false);
+    expect((await report({ answer })).success).toBe(false);
+    expect((await report(claim)).success).toBe(true);
+    expect((await report({ answer: answer + ' and other.ts', outputFiles: [...claim.outputFiles, 'other.ts'] })).success).toBe(false);
+    expect((await report({ answer: answer + ' and ' + src + 'other.ts', outputFiles: [...claim.outputFiles, src + 'other.ts'] })).success).toBe(false);
     context.responseRequirementsResolver = async () => ({
       requirements: { allowsMemoryOnlyRecall: false, needsDirectToolEvidence: true,
         needsFileBackedClaims: true, allowsInference: false, maxUnsupportedClaims: 0 },
       rationale: 'Explicit source inspection',
     });
-    expect((await report({ answer })).success).toBe(false);
+    expect((await report(claim)).success).toBe(false);
     delete context.responseRequirementsResolver;
     writeFileSync(join(workingDir, test.path), 'external edit');
-    expect((await report({ answer })).success).toBe(false);
+    expect((await report(claim)).success).toBe(false);
     rmSync(join(workingDir, test.path));
-    expect((await report({ answer })).success).toBe(false);
+    expect((await report(claim)).success).toBe(false);
   });
 
   // case: S-369.17

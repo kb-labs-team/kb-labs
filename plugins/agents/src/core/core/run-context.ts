@@ -131,6 +131,8 @@ export function createRunContext(options: CreateRunContextOptions): {
     /* debug        */ (config as { debug?: boolean }).debug ?? false,
   );
 
+  impl.deadlineMs = config.deadlineMs;
+
   // Wire abort so impl.aborted is kept in sync
   abortController.signal.addEventListener('abort', () => {
     impl.aborted = true;

@@ -314,8 +314,6 @@ export function createGrepSearchTool(context: ToolContext): Tool {
           return { success: true, output: dirError };
         }
 
-        const windowSize = Math.min(2000, Math.max(500, offset + limit));
-
         const buildArgs = (literal: boolean): string[] => {
           const args: string[] = ['-rIn', literal ? '-F' : '-E'];
           args.push(...buildGrepExcludes(excludes));
@@ -343,7 +341,7 @@ export function createGrepSearchTool(context: ToolContext): Tool {
 
         if (initial.exitCode > 1) {
           // exit code 2 = grep error (e.g. invalid regex)
-          const looksLikeInvalidRegex = /(unbalanced|parentheses|invalid regular expression|regular expression)/i.test(initial.stderr);
+          const looksLikeInvalidRegex = mode !== 'literal' && /unbalanced|parentheses|regular expression|^grep:\s+unmatched\b/im.test(initial.stderr);
           if (looksLikeInvalidRegex && mode === 'auto') {
             // auto mode: fall back to literal
             usedLiteralFallback = true;
@@ -361,9 +359,11 @@ export function createGrepSearchTool(context: ToolContext): Tool {
           } else {
             return toolError({
               code: 'SEARCH_FAILED',
-              message: `Grep search failed: ${initial.stderr}`,
+              message: looksLikeInvalidRegex ? `Invalid regular expression: ${initial.stderr}` : `Grep search failed: ${initial.stderr}`,
               retryable: true,
-              hint: 'Try mode="literal" for special characters, or narrow directory.',
+              hint: looksLikeInvalidRegex
+                ? 'Correct the pattern and retry with mode="regex", or use mode="literal" to search the exact text.'
+                : 'Try mode="literal" for special characters, or narrow directory.',
               details: { directory, pattern, filePattern, mode },
             });
           }
@@ -372,46 +372,69 @@ export function createGrepSearchTool(context: ToolContext): Tool {
           output = initial.stdout;
         }
 
-        const lines = output.split('\n').filter(Boolean).slice(0, windowSize);
+        const lines = output.split('\n').filter(Boolean);
+        const fallbackNotice = usedLiteralFallback
+          ? 'Invalid regular expression. Used literal fallback to search the exact text. Correct the pattern and retry with mode="regex".\n'
+          : '';
 
         if (lines.length === 0) {
+          const location = directory === '.' ? 'project root' : directory;
+          if (usedLiteralFallback) {
+            return {
+              success: true,
+              output: `${fallbackNotice}No literal matches found for "${pattern}" in ${location}.`,
+              metadata: { totalMatches: 0, offset, limit, hasMore: false, nextOffset: null, modeUsed: 'literal' },
+            };
+          }
           return {
             success: true,
-            output: `No matches found for "${pattern}" in ${directory === '.' ? 'project root' : directory}.${filePattern ? '' : ' Try adding filePattern (e.g. "*.ts") to narrow the search.'}`,
+            output: `No matches found for "${pattern}" in ${location}.${filePattern ? '' : ' Try adding filePattern (e.g. "*.ts") to narrow the search.'}`,
           };
         }
 
-        const page = paginate(lines, offset, limit);
-        const excludeNote = `[Excluded: ${DEFAULT_EXCLUDES.join(', ')}${extra && extra.length > 0 ? ` + ${extra.join(', ')}` : ''}]`;
-        const resultText = [
-          `Found ${lines.length} match(es) for "${pattern}" in "${directory}"${filePattern ? ` (${filePattern})` : ''}${usedLiteralFallback ? ' (literal fallback)' : ''} (showing ${page.page.length}, offset=${offset}, limit=${limit})`,
-          excludeNote,
-          '',
-          ...page.page.map(line => {
-            const match = line.match(/^(.+?):(\d+):(.+)$/);
-            if (match) {
-              const [, filePath, lineNum, content] = match;
-              const relPath = path.relative(context.workingDir, filePath!);
-              return `  ${relPath}:${lineNum}\n    ${content!.trim()}`;
-            }
-            return `  ${line}`;
-          }),
-          page.hasMore ? '' : '',
-        ].filter(s => s !== undefined).join('\n');
-
-        const continuationHint = page.hasMore
-          ? `Next page: grep_search(pattern="${pattern}", directory="${directory}", offset=${page.nextOffset}, limit=${limit})`
-          : '';
-
+        const page = lines.slice(offset, offset + limit);
+        const grouped = page.length > 10;
+        const scope = `"${pattern}" in "${directory}"${filePattern ? ` (${filePattern})` : ''}`;
+        const header = [
+          `${fallbackNotice}Found ${lines.length} match(es) for ${scope.slice(0, 400)}`,
+          `[Excluded: ${excludes.join(', ').slice(0, 400)}]`,
+        ].join('\n');
+        // Reserve space for the actual cursor. Trimming a formatted page after
+        // pagination skips every row between the cut and the nominal next page.
+        const available = MAX_OUTPUT_CHARS - header.length - 200;
+        let body = '';
+        let lastFile: string | undefined;
+        let shown = 0;
+        for (const line of page) {
+          const match = line.match(/^(.+?):(\d+):(.*)$/);
+          let row = `  ${line}\n`;
+          if (match) {
+            const file = path.relative(context.workingDir, match[1]!);
+            const content = match[3]!.trim();
+            row = grouped
+              ? `${file === lastFile ? '' : file + '\n'}  ${match[2]}: ${content}\n`
+              : `  ${file}:${match[2]}\n    ${content}\n`;
+            lastFile = file;
+          }
+          if (body.length + row.length > available) {
+            if (shown) {break;}
+            row = row.slice(0, available - 40) + '… [long match shortened]\n';
+          }
+          body += row;
+          shown++;
+        }
+        const hasMore = offset + shown < lines.length;
+        const nextOffset = hasMore ? offset + shown : null;
+        const continuation = hasMore ? `Next page: grep_search with identical filters and offset=${nextOffset}` : '';
         return {
           success: true,
-          output: trimOutput(resultText, MAX_OUTPUT_CHARS, continuationHint),
+          output: `${header}\n(showing ${shown}, offset=${offset}, limit=${limit})\n\n${body}${continuation}`,
           metadata: {
             totalMatches: lines.length,
             offset,
             limit,
-            hasMore: page.hasMore,
-            nextOffset: page.nextOffset,
+            hasMore,
+            nextOffset,
             modeUsed: usedLiteralFallback ? 'literal' : mode === 'auto' ? 'regex' : mode,
           },
         };

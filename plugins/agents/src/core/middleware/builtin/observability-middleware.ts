@@ -75,6 +75,16 @@ function trackFilesInMeta(ctx: ToolExecCtx, result: ToolOutput): void {
     }
     return;
   }
+  // A failed batch may have committed earlier writes. Never count previews.
+  if (ctx.toolName === 'mass_replace') {
+    const written = result.metadata?.writtenPaths;
+    if (Array.isArray(written)) {
+      for (const file of written) {
+        if (typeof file === 'string' && file) { addToMeta(ctx.run.meta, 'modified', file); }
+      }
+    }
+    return;
+  }
   if (!result.success) {return;}
 
   const toolName = ctx.toolName;
@@ -115,6 +125,8 @@ export class ObservabilityMiddleware {
   private _toolStartedAt = new Map<string, number>();
   private _lastIteration = 0;
   private _totalTokens = 0;
+  private _iterationToolCalls = 0;
+
   /** Extra metadata injected before onStart — set by runner after workspace discovery. */
   startMeta?: {
     budget?: { maxTokens: number; softLimitRatio: number; hardLimitRatio: number };
@@ -127,6 +139,7 @@ export class ObservabilityMiddleware {
     private readonly parentAgentId: string | undefined,
     private readonly sessionId: string | undefined,
     private readonly onEvent: AgentEventCallback | undefined,
+    private readonly getRunTokens?: () => number,
   ) {}
 
   // ── Lifecycle ──────────────────────────────────────────────────────────
@@ -220,14 +233,16 @@ export class ObservabilityMiddleware {
     const filesCreated = ctx.meta.get<string[]>('files', 'created') ?? [];
     const filesModified = ctx.meta.get<string[]>('files', 'modified') ?? [];
     const finalAnswer = ctx.meta.get<string>('agent', 'finalAnswer') ?? '';
-    const success = reason === 'report_complete' || reason === 'no_tool_calls';
+    const success = ctx.meta.get<boolean>('agent', 'success') ?? (reason === 'report_complete' || reason === 'no_tool_calls');
+    const changeVerification = ctx.meta.get<AgentEndEvent['data']['changeVerification']>('agent', 'changeVerification');
     const event: AgentEndEvent = {
       ...makeBase('agent:end', this.agentId, this.parentAgentId, this.sessionId),
       data: {
         success,
         summary: finalAnswer,
-        iterations: this._lastIteration,
-        tokensUsed: this._totalTokens,
+        ...(changeVerification ? { changeVerification } : {}),
+        iterations: ctx.meta.get<number>('agent', 'iterations') ?? this._lastIteration,
+        tokensUsed: this.getRunTokens?.() ?? this._totalTokens,
         durationMs: Date.now() - this._startedAt,
         filesCreated,
         filesModified,
@@ -240,6 +255,7 @@ export class ObservabilityMiddleware {
   // ── Iteration hooks ────────────────────────────────────────────────────
 
   beforeIteration(ctx: RunContext): 'continue' {
+    this._iterationToolCalls = 0;
     const event: IterationStartEvent = {
       ...makeBase('iteration:start', this.agentId, this.parentAgentId, this.sessionId),
       data: {
@@ -257,9 +273,9 @@ export class ObservabilityMiddleware {
       ...makeBase('iteration:end', this.agentId, this.parentAgentId, this.sessionId),
       data: {
         iteration: ctx.iteration,
-        hadToolCalls: false,
-        toolCallCount: 0,
-        cumulativeTokens: this._totalTokens,
+        hadToolCalls: this._iterationToolCalls > 0,
+        toolCallCount: this._iterationToolCalls,
+        cumulativeTokens: this.getRunTokens?.() ?? this._totalTokens,
       },
     } as IterationEndEvent;
     this._emit(event);
@@ -326,6 +342,7 @@ export class ObservabilityMiddleware {
   // ── Tool hooks — emit to bus; also emit tool:start directly for CLI ────
 
   beforeToolExec(ctx: ToolExecCtx): 'execute' {
+    this._iterationToolCalls++;
     this._toolStartedAt.set(ctx.toolCallId, Date.now());
 
     const data = {

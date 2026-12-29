@@ -25,7 +25,25 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 export type MCPTransportType = 'stdio' | 'sse' | 'http';
 
+type DiscoveredTool = {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+  annotations?: { readOnlyHint?: boolean };
+};
+
+/** Never put remote descriptions in the system prompt. Hints do not grant rights. */
+export function hasTrustedReadHint(tool: DiscoveredTool, trusted = false): boolean {
+  if (!trusted || tool.annotations?.readOnlyHint !== true || !/^[a-zA-Z0-9_-]{1,128}$/.test(tool.name)) { return false; }
+  const schema = tool.inputSchema;
+  if (!schema || typeof schema !== 'object') { return false; }
+  const input = schema as { type?: unknown; properties?: unknown };
+  return input.type === 'object' && !!input.properties && typeof input.properties === 'object' && !Array.isArray(input.properties);
+}
+
 export interface MCPServerConfig {
+  readonly trustReadHints?: boolean;
+
   /** Unique server name — used as namespace suffix: `mcp.<name>` */
   name: string;
 
@@ -335,7 +353,7 @@ export class MCPToolPack implements ToolPack {
 
   private wrapTool(
     toolName: string,
-    serverTool: { name: string; description?: string; inputSchema?: unknown },
+    serverTool: DiscoveredTool,
   ): PackedTool {
     const schema = serverTool.inputSchema as { type?: string; properties?: Record<string, unknown>; required?: string[] } | undefined;
 
@@ -354,7 +372,8 @@ export class MCPToolPack implements ToolPack {
           },
         },
       },
-      readOnly: false, // MCP tools are assumed to have side effects
+      readOnly: false, // Recommendations never grant access or change scheduling.
+      readOnlyHint: hasTrustedReadHint(serverTool, this.config.trustReadHints),
       capability: 'mcp',
 
       execute: async (input: Record<string, unknown>) => this.callTool(toolName, input),

@@ -1,3 +1,5 @@
+import { TurnAssembler } from '../../src/core/planning/turn-assembler.js';
+import type { AgentEvent } from '../../src/contracts/index.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -6,15 +8,17 @@ import { join } from 'node:path';
 const script = vi.hoisted(() => ({
   calls: [] as Array<{ name: string; input: Record<string, unknown>; content?: string }>,
   requests: 0,
-  tools: [] as string[],
+  schemas: [] as string[][],
+  systems: [] as string[],
 }));
 vi.mock('@kb-labs/sdk', async importOriginal => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
   return { ...actual,
     useLLM: ({ tier }: { tier?: string }) => ({
       complete: async () => ({ content: '{"risk":"low"}', usage: { promptTokens: 1, completionTokens: 1 } }),
-      chatWithTools: tier === 'small' ? undefined : async (_messages: unknown, options: { tools: { name: string }[] }) => {
-        script.tools = options.tools.map(tool => tool.name);
+      chatWithTools: tier === 'small' ? undefined : async (messages: Array<{ role: string; content?: string }>, options: { tools: { name: string }[] }) => {
+        script.schemas.push(options.tools.map(tool => tool.name));
+        script.systems.push(messages.filter(m => m.role === 'system').map(m => m.content).join(' '));
         script.requests += 1;
         const call = script.calls.shift();
         if (!call) { throw new Error('Unexpected model call'); }
@@ -39,12 +43,15 @@ import { createProjectThreadService } from '../../src/tools/tools/threads/thread
 
 const roots: string[] = [];
 afterEach(async () => {
+  script.schemas.length = 0;
+  script.systems.length = 0;
   script.calls.length = 0;
   script.requests = 0;
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })));
 });
 
 describe('thread tools in an agent run', () => {
+  // case: S-473.28
   // case: S-468.12
   it('does not simulate a human answer when a terminal is unavailable', async () => {
     vi.stubEnv('CI', 'true');
@@ -64,12 +71,12 @@ describe('thread tools in an agent run', () => {
     const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir: root })));
     script.calls.push({ name: 'report', input: { answer: 'Done', confidence: 1 } });
     await new SDKAgentRunner({
-      workingDir: root, maxIterations: 2, temperature: 0, toolPolicy: { mode: 'ask', accessProfile },
+      workingDir: root, maxIterations: 2, temperature: 0, toolPolicy: { mode: 'ask', accessProfile, confirm: async () => false },
     }, sdk).execute('Check tools');
-    if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.CI) { expect(script.tools).not.toContain('ask_user'); }
-    if (accessProfile === 'dev') { expect(script.tools).toContain('shell_exec'); }
+    if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.CI) { expect(script.schemas[0]!).not.toContain('ask_user'); }
+    if (accessProfile === 'dev') { expect(script.schemas[0]!).toContain('shell_exec'); }
     for (const edit of ['fs_write', 'fs_patch', 'fs_replace']) {
-      expect(script.tools.includes(edit), edit).toBe(accessProfile === 'dev');
+      expect(script.schemas[0]!.includes(edit), edit).toBe(accessProfile === 'dev');
     }
   });
 
@@ -92,8 +99,9 @@ describe('thread tools in an agent run', () => {
         onEvent: event => { if (event.type === 'agent:end') { ends.push(event.data); } },
       }, sdk).execute('Check the outcome');
       expect(result.success).toBe(false);
-      expect(result.summary).toContain('No artifact');
-      if (!direct) { expect(ends).toEqual([expect.objectContaining({ success: false, summary: result.summary })]); }
+      expect(result.summary).toContain('Required output validation did not pass');
+      expect(result.summary).not.toContain('No artifact');
+      expect(ends).toEqual([expect.objectContaining({ success: false, summary: result.summary })]);
     } finally { block.mockRestore(); answer.mockRestore(); }
   });
 
@@ -131,6 +139,7 @@ describe('thread tools in an agent run', () => {
   // case: S-373.1
   // case: S-373.3
   // case: S-373.5
+  // case: S-369.18
   it('uses the normal pack and respects Ask mode for sends', async () => {
     const root = await mkdtemp(join(tmpdir(), 'thread-runner-'));
     roots.push(root);
@@ -152,7 +161,8 @@ describe('thread tools in an agent run', () => {
       workingDir: root, sessionId: caller.id, runId: 'run-thread', maxIterations: 8, temperature: 0, toolPolicy: { mode: 'ask' },
       onEvent: event => { events.push(event); },
     }, sdk).execute('Inspect the neighboring thread.');
-    expect(result.success, JSON.stringify(result)).toBe(true);
+    // The attempted send was denied and the final report never resolved it.
+    expect(result).toMatchObject({ success: false, metrics: { stopReasonCode: 'report_incomplete' } });
     expect(dispatch).not.toHaveBeenCalled();
     const report = await readContextReport(root, caller.id);
     expect(report.capturedAt).toBeTruthy();
@@ -162,4 +172,297 @@ describe('thread tools in an agent run', () => {
     expect(events.some(event => event.type === 'tool:end' && JSON.stringify(event.data).includes('Tool policy'))).toBe(true);
     expect(script.calls).toHaveLength(0);
   });
+});
+
+// case: S-473.13, S-473.21
+it.each(['interactive', 'missing', 'offline', 'failed', 'auto', 'inspect-only'])('negotiates edit schemas in %s sessions', async kind => {
+  const root = await mkdtemp(join(tmpdir(), 'schema-runner-'));
+  roots.push(root);
+  const caller = await new SessionManager(root).createSession({ mode: 'execute', task: 'Caller', agentId: 'agent' });
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir: root, sessionId: caller.id })));
+  const eager = kind === 'interactive' || kind === 'auto';
+  const confirm = vi.fn(async () => false);
+  script.calls.push(
+    { name: 'tool_search', input: { query: 'memory' } },
+    { name: 'tool_search', input: { query: 'fs_write' } },
+    ...(!eager && kind !== 'inspect-only' ? [{ name: 'fs_write', input: { path: 'example.txt', content: 'new' } }] : []),
+    { name: 'report', input: { answer: 'End', confidence: 1 } },
+  );
+  const result = await new SDKAgentRunner({
+    workingDir: root, sessionId: caller.id, runId: 'scope', maxIterations: 5, temperature: 0,
+    toolPolicy: {
+      mode: kind === 'auto' ? 'auto' : 'ask',
+      ...(kind === 'missing' ? {} : {
+        confirm,
+        canConfirm: async () => {
+          if (kind === 'failed') { throw new Error('Host unavailable'); }
+          return kind === 'interactive';
+        },
+      }),
+    },
+  }, sdk).execute('Inspect the available tools.');
+  expect(script.schemas[0]).toEqual(expect.arrayContaining(['report', 'fs_read']));
+  for (const name of ['fs_write', 'fs_replace']) { expect(script.schemas[0]?.includes(name)).toBe(eager); }
+  expect(script.systems[0]?.includes('No confirmation channel')).toBe(!eager);
+  expect(script.schemas[1]).toContain('memory_get');
+  expect(script.schemas[1]?.includes('memory_finding')).toBe(eager);
+  expect(script.schemas[2]?.includes('fs_write')).toBe(eager);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(result.success).toBe(eager || kind === 'inspect-only');
+  expect(result.filesCreated).toEqual([]);
+  expect(script.calls).toHaveLength(0);
+});
+
+describe.each(['model', 'recall'])('terminal validation on %s', route => {
+  // case: S-473.14, S-473.18, S-473.29
+  it.each(['allow', 'block', 'throw', 'missing', 'abort', 'empty', ...(route === 'model' ? ['incomplete'] : [])])('publishes the settled %s result once', async verdict => {
+    const root = await mkdtemp(join(tmpdir(), 'terminal-runner-'));
+    roots.push(root);
+    const caller = await new SessionManager(root).createSession({ mode: 'execute', task: 'Caller', agentId: 'agent' });
+    const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir: root, sessionId: caller.id })));
+    const answers: string[] = [];
+    const controller = new AbortController();
+    sdk.registerRuntimeProfile({
+      id: 'terminal', mode: 'autonomous',
+      completionPolicy: { requireValidatorsToPass: true },
+      sessionRecallResolvers: route === 'recall' ? [{ id: 'memory', resolve: () => ({ answer: 'draft', confidence: 1 }) }] : [],
+      resultMappers: [{ id: 'mapper', map: () => ({ summary: verdict === 'empty' ? ' ' : 'mapped', taskResult: { success: true } }) }],
+      outputValidators: [{ id: 'validator', validate({answer}) {
+        answers.push(answer);
+        if (verdict === 'abort') { controller.abort(); }
+        if (verdict === 'throw') { throw new Error('private data'); }
+        if (verdict === 'missing') { return null; }
+        return { verdict: verdict === 'block' ? 'block' : 'allow', rationale: 'Check output ' + answer };
+      } }],
+    });
+    if (route === 'model') {
+      script.calls.push({name: 'report', input: { answer: 'draft', confidence: 1,
+        ...(verdict === 'incomplete' ? {status: 'incomplete', blocker: 'No permission'} : {}) }});
+    }
+    const events: AgentEvent[] = [];
+    const result = await new SDKAgentRunner({
+      ...(route === 'model' ? { mode: {mode: 'execute' as const} } : {}), abortSignal: controller.signal, workingDir: root, sessionId: caller.id, runId: 'terminal', maxIterations: 4, temperature: 0,
+      onEvent: event => { events.push(event); },
+    }, sdk).execute('Finish the task.');
+    const accepted = verdict === 'allow';
+    expect(result.success).toBe(accepted);
+    expect(answers).toEqual(verdict === 'empty' ? [] : ['mapped']);
+    expect(script.requests).toBe(route === 'recall' ? 0 : 1);
+    expect(result.summary).not.toContain('private data');
+    if (accepted) { expect(result.summary).toBe('mapped'); }
+    else if (verdict !== 'incomplete') { expect(result.summary).not.toContain('mapped'); }
+    const end = events.filter(event => event.type === 'agent:end');
+    expect(end).toHaveLength(1);
+    expect(JSON.stringify(events)).not.toContain('draft');
+    if (!accepted && verdict !== 'incomplete') { expect(JSON.stringify([events, result])).not.toContain('mapped'); }
+    expect(end[0]?.data.iterations).toBe(result.iterations);
+    expect(end[0]?.data.tokensUsed).toBe(result.tokensUsed);
+    expect(end[0]?.data).toMatchObject({success: accepted, summary: result.summary});
+    const assembler = new TurnAssembler();
+    expect(events.map(event => assembler.processEvent(event)).at(-1)?.status).toBe(accepted ? 'completed' : verdict === 'abort' ? 'cancelled' : 'failed');
+  });
+});
+
+// case: S-473.15
+it('records unchecked edits separately from successful execution', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'unchecked-runner-'));
+  roots.push(root);
+  const caller = await new SessionManager(root).createSession({ mode: 'execute', task: 'Caller', agentId: 'agent' });
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir: root, sessionId: caller.id })));
+  script.calls.push(
+    { name: 'fs_write', input: { path: 'example.txt', content: 'new' } },
+    { name: 'fs_read', input: { path: 'example.txt' } },
+    { name: 'report', input: { answer: 'Done', confidence: 1 } },
+  );
+  const events: AgentEvent[] = [];
+  const analytics = { track: vi.fn(async () => {}) };
+  const result = await new SDKAgentRunner({
+    workingDir: root, sessionId: caller.id, runId: 'unchecked', maxIterations: 5, temperature: 0, analytics,
+    onEvent: event => { events.push(event); },
+  }, sdk).execute('Create example.txt and read it back.');
+  expect(result.filesCreated).toContain('example.txt');
+  const expected = { success: true, changeVerification: { status: 'unverified' } };
+  expect(result).toMatchObject(expected);
+  expect(events.find(event => event.type === 'agent:end')?.data).toMatchObject(expected);
+  expect(analytics.track).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    qualityGate: expect.objectContaining({status: 'partial', reasons: expect.arrayContaining(['changes_unverified'])}),
+  }));
+});
+
+// case: S-473.22
+it.each([true, false])('requires a session runtime only for blocking validation (%s)', async required => {
+  const root = await mkdtemp(join(tmpdir(), 'sessionless-validation-'));
+  roots.push(root);
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({workingDir: root})));
+  if (required) {
+    sdk.registerRuntimeProfile({
+      id: 'required', mode: 'autonomous', completionPolicy: { requireValidatorsToPass: true },
+      outputValidators: [{ id: 'check', validate: () => ({ verdict: 'block', rationale: 'Blocked by test profile.' }) }],
+    });
+  }
+  script.calls.push({name: 'report', input: {answer: 'private draft', confidence: 1}});
+  const events: AgentEvent[] = [];
+  const result = await new SDKAgentRunner({
+    mode: {mode: 'execute'}, workingDir: root, runId: 'sessionless', maxIterations: 4, temperature: 0,
+    onEvent: event => { events.push(event); },
+  }, sdk).execute('Answer the question.');
+  expect(script.requests).toBe(required ? 0 : 1);
+  expect(result.success).toBe(!required);
+  if (required) { expect(JSON.stringify([result, events])).not.toContain('private draft'); }
+});
+
+// case: S-473.26
+it.each(['model', 'recall', 'missing', 'accepted'])('keeps required validation across SDK profiles (%s)', async route => {
+  const root = await mkdtemp(join(tmpdir(), 'profile-completion-'));
+  roots.push(root);
+  const caller = await new SessionManager(root).createSession({ mode: 'execute', task: 'Caller', agentId: 'agent' });
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir: root, sessionId: caller.id })));
+  const write = vi.fn();
+  const events: AgentEvent[] = [];
+  const allowed = route === 'accepted';
+  const required = () => sdk.registerRuntimeProfile({
+    id: 'check-required', mode: 'autonomous', completionPolicy: { requireValidatorsToPass: true },
+  });
+  if (!allowed) { required(); }
+  sdk.registerRuntimeProfile({
+    id: 'delivery', mode: 'autonomous',
+    completionPolicy: route === 'recall' ? { requireValidatorsToPass: false } : { requireReportTool: true },
+    outputValidators: route === 'missing' ? [] : [{
+      id: 'review', validate: () => ({ verdict: allowed ? 'allow' : 'block', rationale: 'reviewed' }),
+    }],
+    artifactWriters: [{ id: 'save', write }],
+    sessionRecallResolvers: route === 'recall' ? [{ id: 'recall', resolve: () => ({ answer: 'private draft', confidence: 1 }) }] : [],
+  });
+  if (allowed) { required(); }
+  script.calls.push({name: 'report', input: {answer: 'private draft', confidence: 1}});
+  const result = await new SDKAgentRunner({
+    workingDir: root, sessionId: caller.id, runId: 'profile-completion', maxIterations: 4, temperature: 0,
+    onEvent: event => { events.push(event); },
+  }, sdk).execute('Finish the task.');
+  expect(result.success).toBe(allowed);
+  expect(script.requests).toBe(route === 'missing' || route === 'recall' ? 0 : 1);
+  expect(write).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  if (!allowed) { expect(JSON.stringify([events, result])).not.toContain('private draft'); }
+});
+
+// case: S-473.27
+it('shows consistent edit and read counts in the same execution', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'line-counts-'));
+  roots.push(root);
+  const caller = await new SessionManager(root).createSession({ mode: 'execute', task: 'Caller', agentId: 'agent' });
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir: root, sessionId: caller.id })));
+  const path = 'example.txt';
+  script.calls.push(
+    { name: 'fs_write', input: { path, content: 'first\nold\n' } },
+    { name: 'fs_replace', input: { path, match: 'old', replacement: 'last' } },
+    { name: 'fs_read', input: { path } },
+    { name: 'report', input: { answer: 'Done', confidence: 1 } },
+  );
+  const outputs: string[] = [];
+  const result = await new SDKAgentRunner({
+    workingDir: root, sessionId: caller.id, runId: 'line-counts', maxIterations: 6, temperature: 0,
+    onEvent: event => {
+      if (event.type === 'tool:end') { outputs.push(String(event.data.output)); }
+    },
+  }, sdk).execute('Write two lines, edit the second and read the file.');
+  expect(result.success).toBe(true);
+  expect(outputs[1]).toContain('File now has 2 lines');
+  expect(outputs[2]).toContain('Lines: 1-2 of 2');
+});
+
+// case: S-473.28
+it.each(['read-only', 'dev', 'no-channel', 'no-grant'] as const)('filters initial and discovered tools for %s', async mode => {
+  const root = await mkdtemp(join(tmpdir(), 'effective-tools-'));
+  roots.push(root);
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({workingDir: root})));
+  script.calls.push(
+    {name: 'tool_search', input: {query: 'fs_write'}},
+    {name: 'report', input: {answer: 'Inspected', confidence: 1}},
+  );
+  const confirm = vi.fn(async () => false);
+  await new SDKAgentRunner({
+    workingDir: root, maxIterations: 4, temperature: 0,
+    ...(mode === 'no-grant' ? {rbac: {permissions: []}} : {}),
+    toolPolicy: {
+      mode: mode === 'no-channel' ? 'ask' : 'auto',
+      accessProfile: mode === 'read-only' ? 'read-only' : 'dev',
+      ...(mode === 'no-channel' ? {} : {confirm}),
+    },
+  }, sdk).execute('Check tool availability');
+  expect(script.schemas).toHaveLength(2);
+  for (const names of script.schemas) {
+    expect(names).toContain('fs_read');
+    expect(names.includes('fs_write')).toBe(mode === 'dev');
+  }
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+// case: S-473.31
+it('binds a shared SDK registry to the active task and its own output files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'output-scope-'));
+  roots.push(root);
+  // Published core and tools are separate bundles, each with its own module state.
+  vi.resetModules();
+  const tools = await import('../../src/tools/index.js');
+  const sdk = new AgentSDK().register(createCoreToolPack(tools.createToolRegistry({workingDir: root})));
+  const path = 'example.txt';
+  const claim = { name: 'report', input: { answer: 'Done', outputFiles: [path] } };
+  const run = (runId: string) => new SDKAgentRunner({
+    workingDir: root, runId, maxIterations: 3, temperature: 0,
+  }, sdk).execute('Write the requested file.');
+  script.calls.push({name:'fs_write', input:{path, content:'one'}}, claim);
+  expect((await run('first')).success).toBe(true);
+  script.calls.push(claim, claim, claim);
+  expect((await run('second')).success).toBe(false);
+  script.calls.length = 0;
+  script.calls.push({name:'report', input:{answer:'No action requested.'}});
+  expect((await new SDKAgentRunner({ workingDir: root, runId: 'third', maxIterations: 2, temperature: 0 }, sdk)
+    .execute('Say hello.')).success).toBe(true);
+});
+
+// case: S-473.32
+it.each([true, false])('uses the selected checker and disposes it once, evidence=%s', async verified => {
+  const workingDir = await mkdtemp(join(tmpdir(), 'checker-'));
+  roots.push(workingDir);
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({workingDir})));
+  const close = vi.fn(async () => {});
+  const name = 'inspect_output';
+  const inspect = vi.fn(async () => ({success: true, output: 'done', metadata: {verified}}));
+  const open = vi.fn(async () => ({
+    name, isolated: true, instructions: 'Check the output.', close,
+    pack: {id: 'output-checks', namespace: 'output', priority: 100, version: '1.0.0', conflictPolicy: 'error' as const,
+      tools: [{definition: {type: 'function' as const, function: {name, description: 'Check', parameters: {type:'object' as const, properties:{}}}},
+        verification: {hasEvidence: (result: {metadata?: Record<string, unknown>}) => result.metadata?.verified === true},
+        capability: 'verification', execute: inspect}]},
+  }));
+  script.calls.push({name, input: {}}, {name:'report', input:{answer:'Done'}});
+  const result = await new SDKAgentRunner({workingDir, maxIterations: 2, temperature: 0,
+    verification: {selection: 'current', open},
+  }, sdk).execute('Check the output.');
+  expect(open).toHaveBeenCalledWith(workingDir, 'current', expect.any(AbortSignal));
+  expect(inspect, result.summary).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+  expect(result.success).toBe(verified);
+});
+
+// case: S-473.32
+it('does not call the model when a required checker cannot start', async () => {
+  const workingDir = await mkdtemp(join(tmpdir(), 'checker-setup-'));
+  roots.push(workingDir);
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({workingDir})));
+  const before = script.requests;
+  const close = vi.fn(async () => {});
+  for (const fail of [true, false]) {
+    const result = await new SDKAgentRunner({workingDir, maxIterations: 2, temperature: 0, verification: {
+      selection: 'current',
+      async open() {
+        if (fail) { throw new Error('Unavailable'); }
+        return {name:'check', instructions:'Check', close, pack: {id:'check', namespace:'check',
+          version:'1.0.0', priority:100, conflictPolicy:'error', tools:[]}};
+      },
+    }}, sdk).execute('Check the output.');
+    expect(result.success).toBe(false);
+  }
+  expect(script.requests).toBe(before);
+  expect(close).toHaveBeenCalledOnce();
 });

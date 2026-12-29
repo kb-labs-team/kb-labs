@@ -1,3 +1,4 @@
+import type { ToolRunScope } from '../../contracts/tool-pack.js';
 /**
  * ToolManager — single enforcement layer for tool registration and execution.
  *
@@ -210,8 +211,10 @@ export class ToolManager {
       readOnly: tool.readOnly ?? false,
       concurrencySafe: tool.concurrencySafe ?? false,
       capability: tool.capability,
+      verification: tool.verification,
+      readOnlyHint: tool.readOnlyHint,
       deferredTools: tool.deferredTools,
-      execute: (input) => tool.execute(input),
+      execute: (input, scope) => scope ? tool.execute(input, scope) : tool.execute(input),
     };
   }
 
@@ -271,6 +274,22 @@ export class ToolManager {
     return [...this.packs.keys()];
   }
 
+  /** Only the registered pack can identify a direct and a catalog route
+   * as the same operation. Arguments supplied to an unrelated tool carry
+   * no authority, even when they have the shape of an MCP request. */
+  operationIdentity(name: string, input: Record<string, unknown>): readonly unknown[] {
+    const tool = this.resolvedTools.get(name);
+    if (tool?.source === 'mcp' && tool.mcpServerId) {
+      const server = ['mcp', tool.packId, tool.mcpServerId];
+      if (tool.mcpOperation === 'direct') { return [...server, tool.shortName, input]; }
+      if (tool.mcpOperation === 'call' && typeof input.name === 'string' &&
+          input.arguments && typeof input.arguments === 'object' && !Array.isArray(input.arguments)) {
+        return [...server, input.name, input.arguments];
+      }
+    }
+    return ['tool', name, input];
+  }
+
   // ── Execution ──────────────────────────────────────────────────
 
   /**
@@ -280,7 +299,7 @@ export class ToolManager {
    * 3. Audit trail (if enabled)
    * 4. Delegate to pack executor
    */
-  async execute(name: string, input: Record<string, unknown>): Promise<ToolResult> {
+  async execute(name: string, input: Record<string, unknown>, scope?: ToolRunScope): Promise<ToolResult> {
     const tool = this.resolvedTools.get(name);
     if (!tool) {
       return {
@@ -300,7 +319,7 @@ export class ToolManager {
     // Permission check
     const permissionError = this.checkPermissions(pack, name, input);
     if (permissionError) {
-      return permissionError;
+      return { ...permissionError, metadata: { policyDenied: true } };
     }
 
     // audit: F-PL-02 — enforce declared Tier-2 RBAC permissions when RBAC context is active.
@@ -311,9 +330,11 @@ export class ToolManager {
 
     if (this.options.authorize) {
       const decision = await this.options.authorize(tool, input);
-      if (!decision.allowed) { return { success: false, error: 'Tool policy: ' + decision.reason }; }
+      if (!decision.allowed) {
+        return { success: false, error: 'Tool policy: ' + decision.reason, metadata: { policyDenied: true } };
+      }
       const recheck = this.checkPermissions(pack, name, input);
-      if (recheck) { return recheck; }
+      if (recheck) { return { ...recheck, metadata: { policyDenied: true } }; }
       const rbacRecheck = this.checkRbacPermissions(tool);
       if (rbacRecheck) { return rbacRecheck; }
     }
@@ -324,7 +345,20 @@ export class ToolManager {
     }
 
     // Delegate
-    return tool.execute(input);
+    const result = scope && tool.packId === 'core' && tool.source !== 'mcp'
+      ? await tool.execute(input, scope)
+      : await tool.execute(input);
+    if (!result.success && tool.source === 'mcp' && tool.mcpOperation !== 'search') {
+      return { ...result, metadata: { ...result.metadata, mcpFailed: true } };
+    }
+    return tool.mcpOperation === 'search'
+      ? { ...result, metadata: { ...result.metadata, discoveryOnly: true } }
+      : result;
+  }
+
+  /** Use the same caller policy before advertising a schema and at dispatch. */
+  discoveryDenial(tool: ResolvedTool): string | undefined {
+    return this.checkRbacPermissions(tool)?.error;
   }
 
   private checkRbacPermissions(tool: ResolvedTool): ToolResult | null {

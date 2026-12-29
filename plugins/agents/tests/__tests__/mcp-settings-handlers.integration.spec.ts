@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deriveProjectId, resolveRuntimeStatePath, type PluginContextV3 } from '@kb-labs/sdk';
 import { ProjectMcpService } from '../../src/mcp/project-service.js';
 import { resolveBuiltinMcpEndpoint } from '../../src/mcp/builtin-endpoint.js';
@@ -27,6 +27,7 @@ const servers: Server[] = [];
 const previousHome = process.env.KB_HOME;
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   if (previousHome === undefined) { delete process.env.KB_HOME; }
   else { process.env.KB_HOME = previousHome; }
   while (servers.length > 0) {
@@ -113,6 +114,66 @@ async function startHttpMcpServer(toolNames: string[]) {
 }
 
 describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', () => {
+  // case: S-374.11
+  it('refuses redirects on the first pinned HTTP request', async () => {
+    const { service } = await fixture();
+    const paths: string[] = [];
+    const gateway = createServer((req, res) => {
+      paths.push(req.url ?? '');
+      if (req.url === '/elsewhere') { res.writeHead(404).end(); return; }
+      res.writeHead(307, { location: '/elsewhere' }).end();
+    });
+    gateway.listen(0, '127.0.0.1');
+    await once(gateway, 'listening');
+    servers.push(gateway);
+    const address = gateway.address();
+    if (!address || typeof address === 'string') { throw new Error('Failed to bind gateway'); }
+    vi.stubEnv('KB_GATEWAY_URL', `http://127.0.0.1:${address.port}`);
+    const builtin = service.builtinEndpoint()!;
+    await expect(service.testConfig({ ...builtin, enabled: true, allowedTools: [] }, { securedMode: true }))
+      .rejects.toThrow('MCP connection failed');
+    expect(paths).toEqual([new URL(builtin.url).pathname]);
+  });
+  // case: S-374.11
+  it('pins the approved builtin to the host gateway and project under loopback restrictions', async () => {
+    const { ctx, service } = await fixture();
+    const host = await startHttpMcpServer(['kb-labs__logs_summary', 'other']);
+    vi.stubEnv('KB_GATEWAY_URL', new URL(host.url).origin);
+    vi.stubEnv('KB_SECURED_MODE', 'true');
+    const operator = { ...ctx, hostContext: { ...ctx.hostContext, canApprove: true } };
+    const permissions = new Set<string>();
+    const human: PluginContextV3 = { ...operator, caller: {
+      authenticated: true, principalId: 'operator', principalType: 'user', tenantId: 'test',
+      permissions, hasPermission: id => permissions.has(id),
+      requirePermission(id) {
+        if (!permissions.has(id)) { throw new Error('Missing permission ' + id); }
+      },
+    } };
+    const builtin = service.builtinEndpoint()!;
+    const config = { ...builtin, enabled: true, allowedTools: ['kb-labs__logs_summary'], headerRefs: {} };
+    await expect(saveMcpServerHandler.execute(ctx, { body: { config } })).rejects.toThrow();
+    await expect(saveMcpServerHandler.execute(operator, { body: { config } })).rejects.toThrow();
+    await expect(saveMcpServerHandler.execute(human, { body: { config } })).rejects.toThrow('plugins:write');
+    permissions.add('plugins:write');
+    for (const change of [
+      { id: 'custom' }, { url: host.url }, { url: builtin.url + '?query=1' },
+      { url: builtin.url.replace(/projects\/[^/]+/, 'projects/another') },
+      { headerRefs: { Authorization: '${KB_MCP_TOKEN}' } }, { transport: 'sse' },
+    ]) {
+      await expect(saveMcpServerHandler.execute(human, { body: { config: { ...config, ...change } } })).rejects.toThrow();
+    }
+    await saveMcpServerHandler.execute(human, { body: { config } });
+    const result = await testMcpServerHandler.execute(human, { body: { id: config.id } });
+    expect(result.discovery.tools.map(tool => tool.name)).toEqual(['kb-labs__logs_summary', 'other']);
+    const packs = await service.activePacks();
+    try {
+      expect(packs.flatMap(pack => pack.tools.map(tool => tool.definition.function.name))).toEqual(config.allowedTools);
+      expect(await packs[0]!.tools[0]!.execute({})).toMatchObject({ success: true });
+      expect(host.calls).toEqual([{ name: 'kb-labs__logs_summary', args: {} }]);
+      await service.remove(config.id);
+      expect(await packs[0]!.tools[0]!.execute({})).toMatchObject({ success: false });
+    } finally { await Promise.all(packs.map(pack => pack.dispose())); }
+  });
   // case: S-374.6
   it('handles >32-tool HTTP catalogs with bounded search, no execution on search, allowlist enforcement, and small direct catalogs', async () => {
     const { projectRoot, ctx, service } = await fixture();
