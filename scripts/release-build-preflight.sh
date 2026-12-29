@@ -200,13 +200,24 @@ fi
 run_step node ./cli/bin/dist/bin.js release build run --flow "$flow" --json
 run_step node ./cli/bin/dist/bin.js release artifact create --flow "$flow" --out-dir .kb/release/artifacts --json
 if [[ "$flow" == platform ]]; then
+  marketplace_source_args=()
+  if [[ "$channel" == canary ]]; then
+    canary_registry="$(node --input-type=module -e '
+      import { platformFlowPolicies } from "./plugins/release/src/core/platform-flow-policy.mjs";
+      process.stdout.write(platformFlowPolicies.platform.deliveryTargets.canary.registry ?? "");
+    ')"
+    if [[ -n "$canary_registry" ]]; then
+      marketplace_source_args=(--marketplace-source-url "$canary_registry")
+    fi
+  fi
   run_step node tools/kb-create/scripts/stage-marketplace-candidate.mjs \
     --artifacts-dir "$marketplace_artifacts_dir" \
     --platform-artifacts-dir .kb/release/artifacts \
     --candidate-id "$marketplace_candidate_id" \
     --commit-sha "$commit_sha" \
     --run-id "$marketplace_run_id" \
-    --platform-version "$marketplace_platform_version"
+    --platform-version "$marketplace_platform_version" \
+    ${marketplace_source_args[@]+"${marketplace_source_args[@]}"}
   if [[ ! -f "$marketplace_artifacts_dir/marketplace-release-manifest.json" || ! -f "$marketplace_artifacts_dir/manifest.json" ]]; then
     printf 'Platform release requires a verified Marketplace candidate artifact at %s.\n' "$marketplace_artifacts_dir" >&2
     exit 1
