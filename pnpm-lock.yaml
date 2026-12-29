@@ -4690,6 +4690,9 @@ importers:
       '@kb-labs/plugin-runtime':
         specifier: workspace:*
         version: link:../../../core/plugin-runtime
+      '@kb-labs/scaffold':
+        specifier: workspace:*
+        version: link:../../../cli/scaffold/entry
       '@kb-labs/shared-daemon':
         specifier: workspace:*
         version: link:../../../shared/daemon

@@ -32,6 +32,7 @@ import {
   type CallToolResult,
 } from '@modelcontextprotocol/sdk/types.js';
 import { can, type Policy, type Identity } from '@kb-labs/core-policy';
+import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import { ACTIVITY_OPERATIONS, ActivityError, activityErrorEnvelope, activityPermissionForOperation, PlatformAuditStore, isErrorCode, type ICache, type ILogger, type IServiceTransport } from '@kb-labs/core-platform';
 import type { PlatformContainer } from '@kb-labs/core-runtime';
 import { normalizeServiceCommandInput } from '@kb-labs/plugin-contracts';
@@ -81,6 +82,8 @@ import {
   isTriggerProposeToolName,
   listTriggerProposeTools,
 } from './mcp/trigger-propose.js';
+import { SCAFFOLD_PREVIEW_TOOL, executeScaffoldPreview } from './mcp/scaffold-preview.js';
+import { LOG_SUMMARY_TOOL, projectLogSummary } from './mcp/log-summary.js';
 
 /** Built-in diagnostic tool: always visible to authenticated callers, never
  * derived from a plugin manifest — reports which plugin commands failed to
@@ -169,7 +172,9 @@ export class McpDaemonServer {
     this.registry = this.opts.catalog;
     this.serviceTools = buildServiceTools(this.opts.serviceManifests ?? []);
     validateServiceOperations(this.opts.serviceManifests ?? [], this.opts.serviceOperations ?? []);
-    assertNoMcpToolCollisions(this.registry.snapshot(), this.serviceTools);
+    assertNoMcpToolCollisions(this.registry.snapshot(), [
+      ...this.serviceTools, { name: SCAFFOLD_PREVIEW_TOOL.name, serviceId: 'mcp' }, { name: LOG_SUMMARY_TOOL.name, serviceId: 'mcp' },
+    ]);
 
     // Structural manifest validation runs ONCE here, independent of any
     // identity's permissions — so broken manifests are visible in logs and
@@ -331,6 +336,11 @@ export class McpDaemonServer {
       });
 
       const effectiveProjectId = this.opts.projectId ?? authCtx?.projectId;
+      // Match the REST logs operator gate and bind the scope to the hosting project.
+      const logsAllowed = this.opts.projectId && (!authCtx?.projectId || authCtx.projectId === this.opts.projectId)
+        && authCtx?.source !== 'host-runner' && authCtx?.source !== 'platform-app'
+        && permissionSetAllows(callerPermissions, PERMISSIONS.USERS_READ)
+        && permits?.('read', LOG_SUMMARY_TOOL.name);
       const identityCacheKey =
         authCtx || effectiveAuthMode === 'local'
           ? buildMcpIdentityCacheKey({
@@ -394,9 +404,10 @@ export class McpDaemonServer {
             description: t.description,
             inputSchema: t.inputSchema as { type: 'object' },
           })),
-          ...this.serviceTools
-            .filter((t) => serviceToolAllowed(t))
-            .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema as { type: 'object' } })),
+          ...this.serviceTools.filter(serviceToolAllowed).map(t => ({
+            name: t.name, description: t.description, inputSchema: t.inputSchema as { type: 'object' },
+            ...(t.route.method === 'GET' ? { annotations: { readOnlyHint: true } } : {}),
+          })),
           ...(activityContext ? ACTIVITY_OPERATIONS.filter(activityAllowed).map(operation => ({
             name: `kb-labs__${operation.replaceAll('.', '_')}`,
             description: `Run ${operation} in the selected project.`,
@@ -407,15 +418,27 @@ export class McpDaemonServer {
           ...listPluginProposeEnableTools(Boolean(permits)),
           ...listMcpProposeServerTools(Boolean(permits)),
           ...listTriggerProposeTools(Boolean(permits)),
+          ...(logsAllowed ? [LOG_SUMMARY_TOOL] : []),
           // Authenticated callers only — mirrors the visibility gate above.
           ...(permits ? [DIAGNOSTICS_TOOL] : []),
+          ...(permits?.('read', SCAFFOLD_PREVIEW_TOOL.name) ? [SCAFFOLD_PREVIEW_TOOL] : []),
         ],
       }));
 
       mcp.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
         let result: CallToolResult;
         try {
-          if (params.name === DIAGNOSTICS_TOOL.name) {
+          if (params.name === SCAFFOLD_PREVIEW_TOOL.name) {
+            if (!permits) {
+              result = mcpToolError({ code: 'KB_AUTH_REQUIRED', details: {
+                gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? '<url>',
+              } });
+            } else if (!permits('read', SCAFFOLD_PREVIEW_TOOL.name)) {
+              result = mcpToolError({ code: 'KB_AUTH_FORBIDDEN', details: { permission: 'read' } });
+            } else {
+              result = await executeScaffoldPreview((params.arguments ?? {}) as Record<string, unknown>, reqLogger);
+            }
+          } else if (params.name === DIAGNOSTICS_TOOL.name) {
             if (!permits) {
               result = mcpToolError({ code: 'KB_AUTH_REQUIRED', details: {
                 gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? '<url>',
@@ -429,6 +452,11 @@ export class McpDaemonServer {
                 ? invalidMcpToolArguments(validationError)
                 : mcpToolSuccess(renderManifestDiagnostics(this.collector.getManifestDiagnostics()));
             }
+          } else if (params.name === LOG_SUMMARY_TOOL.name) {
+            result = logsAllowed && this.opts.projectId
+              ? await projectLogSummary(params.arguments ?? {}, this.resolvePlatform(callerDescriptor.tenantId).logs,
+                this.opts.projectId, callerDescriptor.tenantId, effectiveAuthMode === 'local')
+              : mcpToolError({ code: 'KB_AUTH_FORBIDDEN', details: { permission: PERMISSIONS.USERS_READ } });
           } else if (isAuthTokenToolName(params.name)) {
             result = await executeAuthTokenToolCall({
               name: params.name,

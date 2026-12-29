@@ -7,6 +7,7 @@
  * environments, or workspace provisioning — that's the platform's responsibility.
  */
 
+import { continuesAfterFailure } from "./step-failure.js";
 import { WorkflowJobClaims } from "./workflow-job-claims.js";
 import type { JobQueueEntry, WorkflowEngine } from "@kb-labs/workflow-engine";
 import type { WorkflowService } from "@kb-labs/workflow-engine";
@@ -1260,7 +1261,7 @@ export async function createWorkflowWorker(
           ? job.steps.findIndex((step) => step.id === job.retryIntent?.failedStepId) : -1;
         for (const step of job.steps) {
           if (retryStepIndex >= 0 && step.index < retryStepIndex) { continue; }
-          if (step.status === 'failed' && step.continueOnError && step.spec.uses !== 'builtin:workspace-patch') { continue; }
+          if (step.status === 'failed' && continuesAfterFailure(step.spec.uses, step.continueOnError)) { continue; }
           if (step.status === "success") {
             continue; // Skip already completed steps
           }
@@ -2195,7 +2196,7 @@ export async function createWorkflowWorker(
               errorCode: result.error?.code,
             });
 
-            if (step.continueOnError && step.spec.uses !== 'builtin:workspace-patch') {
+            if (continuesAfterFailure(step.spec.uses, step.continueOnError)) {
               safeStepLogger.warn(
                 "[step] continueOnError=true — continuing despite failure",
                 {

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type APIRequestContext } from '@playwright/test';
 import { GATEWAY } from '@kb-labs/e2e-shared/urls.js';
 import { connectToInstalledStudio, openInstalledStudio, readStudioRegistry } from '../../installed-studio';
 
@@ -132,4 +132,115 @@ test('live agents MCP test endpoint preserves allowlist contract without secret 
     };
     expect((verifyBody.data ?? verifyBody).servers ?? []).toEqual(servers);
   }
+});
+
+test('built-in MCP discovers a project log summary and returns bounded metadata @S-374.15 @S-374.11 @S-374.13', async ({ request }) => {
+  const projectId = requireActiveProjectId();
+  await connectToInstalledStudio(request);
+  const servers = await request.get(mcpServersUrl(projectId));
+  expect(servers.status()).toBe(200);
+  const body = await servers.json();
+  const { builtin } = body.data ?? body;
+  expect(builtin.url).toContain(`/api/v1/projects/${encodeURIComponent(projectId)}/mcp`);
+  const testUrl = `${GATEWAY.replace(/\/+$/, '')}/api/v1/platform/mcp/test`;
+  const result = await request.post(testUrl, { data: {
+    scope: 'project', projectId, config: { ...builtin, enabled: false, allowedTools: [] },
+  } });
+  expect(result.status()).toBe(200);
+  const discovery = await result.json();
+  const name = 'kb-labs__logs_summary';
+  expect((discovery.data ?? discovery).discovery.tools).toContainEqual(expect.objectContaining({ name }));
+
+  const now = Date.now();
+  const args = { from: new Date(now - 60_000).toISOString(), to: new Date(now).toISOString() };
+  const response = await request.post(`${GATEWAY.replace(/\/+$/, '')}/api/v1/projects/${encodeURIComponent(projectId)}/mcp`, {
+    headers: { accept: 'application/json, text/event-stream' },
+    data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+  });
+  expect(response.status()).toBe(200);
+  const raw = await response.text();
+  const message = raw.split(/\r?\n/).find(line => line.startsWith('data:'));
+  const payload = JSON.parse(message ? message.slice(5) : raw);
+  expect(payload.result.structuredContent).toMatchObject({
+    ok: true, data: { ...args, complete: expect.any(Boolean), errorSources: expect.any(Array), counts: { warn: expect.any(Number), error: expect.any(Number) } },
+  });
+  expect(payload.result.structuredContent.data.example ?? {}).not.toHaveProperty('message');
+});
+
+test('scaffold preview returns a dry run and actual Studio wiring @S-003.13', async ({ request }) => {
+  await connectToInstalledStudio(request);
+  const response = await request.post(`${GATEWAY.replace(/\/+$/, '')}/api/v1/projects/${encodeURIComponent(requireActiveProjectId())}/mcp`, {
+    headers: { accept: 'application/json, text/event-stream' },
+    data: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: {
+      name: 'kb-labs__scaffold_preview', arguments: { name: 'approvals', blocks: ['base', 'cli', 'studio'] },
+    } },
+  });
+  expect(response.status()).toBe(200);
+  const raw = await response.text();
+  const message = raw.split(/\r?\n/).find(line => line.startsWith('data:'));
+  expect(JSON.parse(message ? message.slice(5) : raw).result.structuredContent).toMatchObject({
+    ok: true, data: {
+      command: expect.stringContaining('--dry-run'),
+      files: expect.arrayContaining(['src/studio/pages/OverviewPage.tsx']),
+      cliCommands: expect.arrayContaining(['approvals ping']),
+      studioPages: [expect.objectContaining({ route: '/p/approvals', entry: './OverviewPage' })],
+    },
+  });
+});
+
+async function workflowDefinition(request: APIRequestContext, id: string) {
+  await connectToInstalledStudio(request);
+  const response = await request.post(`${GATEWAY.replace(/\/+$/, '')}/api/v1/projects/${encodeURIComponent(requireActiveProjectId())}/mcp`, {
+    headers: { accept: 'application/json, text/event-stream' },
+    data: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: {
+      name: 'workflow__workflow_defs_view', arguments: { id, json: true },
+    } },
+  });
+  expect(response.status()).toBe(200);
+  const raw = await response.text();
+  const message = raw.split(/\r?\n/).find(line => line.startsWith('data:'));
+  const envelope = JSON.parse(message ? message.slice(5) : raw).result.structuredContent;
+  expect(envelope.ok).toBe(true);
+  const definition = JSON.parse(envelope.data);
+  return definition;
+}
+
+test('dependent workflow hides commands and stops on workspace patch failure @S-045.14', async ({ request }) => {
+  const id = process.env.KB_STUDIO_PATCH_WORKFLOW_ID;
+  test.skip(!id, 'Requires the check → test fixture with optional lint and a workspace patch requesting continuation');
+  const definition = await workflowDefinition(request, id!);
+  expect(definition).toMatchObject({ ok: true, data: { id, execution: {
+    implementation: {
+      worker: 'services/workflow/daemon/src/worker.ts',
+      coordinator: 'services/workflow/engine/src/run-coordinator.ts',
+    },
+    truncated: false,
+  } } });
+  expect(definition.data.execution.jobs).toEqual([
+    { id: 'check', runsOn: 'local', needs: [], steps: [
+      { name: 'lint', uses: 'builtin:shell', continueOnError: true },
+      { name: 'patch', uses: 'builtin:workspace-patch', continueOnError: false },
+    ] },
+    { id: 'test', runsOn: 'local', needs: ['check'], steps: [
+      { name: 'test', uses: 'builtin:shell', continueOnError: false },
+    ] },
+  ]);
+});
+
+test('healthcheck exposes the effective failure policy through project MCP @S-045.15', async ({ request }) => {
+  test.skip(process.env.KB_STUDIO_WORKFLOW_ID !== 'healthcheck', 'Requires the standard healthcheck fixture');
+  const definition = await workflowDefinition(request, 'healthcheck');
+  expect(definition).toMatchObject({ ok: true, data: { id: 'healthcheck', execution: {
+    implementation: {
+      worker: 'services/workflow/daemon/src/worker.ts',
+      coordinator: 'services/workflow/engine/src/run-coordinator.ts',
+    },
+    truncated: false,
+  } } });
+  expect(definition.data.execution.jobs).toEqual([{
+    id: 'check', runsOn: 'local', needs: [],
+    steps: ['Install dependencies', 'Build', 'Lint', 'Test'].map(name => ({
+      name, uses: 'builtin:shell', continueOnError: name === 'Lint',
+    })),
+  }]);
 });

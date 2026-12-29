@@ -1,3 +1,4 @@
+import { summarizeWorkflowExecution } from './workflow-execution-summary';
 import { permissionSetAllows, type InitiatingPrincipalRef } from '@kb-labs/core-contracts';
 import type { ILogger } from '@kb-labs/core-platform';
 import { GatewayAuthError } from '@kb-labs/gateway-auth';
@@ -315,7 +316,9 @@ export class WorkflowHostService {
     if (!workflow) {
       return null;
     }
-    return this.mapWorkflowInfo(workflow);
+    const info = this.mapWorkflowInfo(workflow);
+    const execution = summarizeWorkflowExecution(workflow.input);
+    return execution ? { ...info, execution } : info;
   }
 
   async runWorkflow(

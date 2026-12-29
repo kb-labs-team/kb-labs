@@ -1,8 +1,8 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NoOpLogger, UnavailableLogReader } from '@kb-labs/core-platform/noop';
 import { createInMemoryDocumentDatabase, InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import { openCatalog } from '@kb-labs/core-registry';
 import type { PlatformContainer } from '@kb-labs/core-runtime';
@@ -11,11 +11,11 @@ import { McpDaemonServer } from '../server.js';
 
 interface McpToolsListPayload {
   result?: {
-    tools?: Array<{ name: string }>;
+    tools?: Array<{ name: string; annotations?: { readOnlyHint?: boolean } }>;
   };
 }
 
-async function listTools(port: number, id: number): Promise<string[]> {
+async function listCatalog(port: number, id: number) {
   const response = await fetch(`http://127.0.0.1:${port}/api/v1/mcp`, {
     method: 'POST',
     headers: {
@@ -29,7 +29,11 @@ async function listTools(port: number, id: number): Promise<string[]> {
   const eventData = body.split(/\r?\n/).filter(line => line.startsWith('data:'))
     .map(line => line.slice(5).trim()).filter(Boolean).at(-1);
   const payload = JSON.parse(eventData ?? body) as McpToolsListPayload;
-  return (payload.result?.tools ?? []).map(tool => tool.name);
+  return payload.result?.tools ?? [];
+}
+
+async function listTools(port: number, id: number): Promise<string[]> {
+  return (await listCatalog(port, id)).map(tool => tool.name);
 }
 
 describe('project-scoped MCP tool catalog isolation', () => {
@@ -44,7 +48,7 @@ describe('project-scoped MCP tool catalog isolation', () => {
   async function startProjectMcp(
     projectRoot: string,
     plugins: Array<{ id: string; dir: string; command: string }>,
-    overrides: { authMode?: 'local' | 'secured'; gatewayUrl?: string } = {},
+    overrides: { authMode?: 'local' | 'secured'; gatewayUrl?: string; projectId?: string; logs?: UnavailableLogReader; localSimulatePermissions?: string[] } = {},
   ) {
     await writeFile(join(projectRoot, 'pnpm-workspace.yaml'), 'packages:\n  - "plugins/*"\n');
     for (const plugin of plugins) {
@@ -78,8 +82,11 @@ describe('project-scoped MCP tool catalog isolation', () => {
       platform: {
         analytics: { track: async () => undefined },
         documentDatabase: createInMemoryDocumentDatabase(),
+        logs: overrides.logs,
       } as unknown as PlatformContainer,
       projectRoot,
+      projectId: overrides.projectId,
+      localSimulatePermissions: overrides.localSimulatePermissions,
       policy: { schemaVersion: '1.0', default: 'allow', rules: [] } satisfies Policy,
       authMode: overrides.authMode ?? 'local',
       ...(overrides.gatewayUrl ? { gatewayUrl: overrides.gatewayUrl } : {}),
@@ -94,6 +101,62 @@ describe('project-scoped MCP tool catalog isolation', () => {
     });
     return Number(new URL(address).port);
   }
+
+  // case: S-374.15, S-374.13, S-473.20
+  it('only summarizes scoped events, checks grants on direct calls and rejects invalid intervals', async () => {
+    const logs = new UnavailableLogReader();
+    const from = '2026-12-28T20:00:00.000Z';
+    const to = '2026-12-28T20:26:00.000Z';
+    const record = { level: 'warn' as const, source: 'runner', timestamp: Date.parse(from), message: 'private message', fields: { projectId: 'A', tenantId: 'local' } };
+    const query = vi.spyOn(logs, 'query').mockResolvedValue({
+      source: 'persistence', total: 5, hasMore: false, logs: [
+        { ...record, id: '1' },
+        { ...record, id: '2', fields: { projectId: 'B', tenantId: 'local' } },
+        { ...record, id: '3', fields: { projectId: 'A', tenantId: 'other' } },
+        { ...record, id: '4', fields: {} },
+        { ...record, id: '5', level: 'error' },
+      ],
+    });
+    const port = await startProjectMcp(await mkdtemp(join(tmpdir(), 'kb-mcp-log-')), [], { projectId: 'A', logs });
+    const name = 'kb-labs__logs_summary';
+    const catalog = await listCatalog(port, 1);
+    for (const read of [name, 'kb-labs__scaffold_preview']) {
+      expect(catalog.find(tool => tool.name === read)?.annotations?.readOnlyHint).toBe(true);
+    }
+    async function call(target: number, args: Record<string, unknown>) {
+      const response = await fetch(`http://127.0.0.1:${target}/api/v1/mcp`, {
+        method: 'POST',
+        headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }),
+      });
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      expect(body).not.toContain('private message');
+      const data = body.split(/\r?\n/).find(line => line.startsWith('data:'));
+      return JSON.parse(data ? data.slice(5) : body).result.structuredContent;
+    }
+    expect(await call(port, { from, to })).toMatchObject({
+      ok: true, data: { from, to, complete: true, counts: { warn: 1, error: 1 },
+        warningSources: [{ source: 'runner', count: 1 }], errorSources: [{ source: 'runner', count: 1 }], example: { at: from, source: 'runner' } },
+    });
+    for (const invalid of [{ from: to, to: from }, { from: 'invalid', to }, { from, to, projectId: 'B' }]) {
+      expect(await call(port, invalid)).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_MCP_INVALID_ARGUMENTS' } });
+    }
+    const denied = await startProjectMcp(await mkdtemp(join(tmpdir(), 'kb-mcp-denied-')), [],
+      { projectId: 'A', logs, localSimulatePermissions: [] });
+    expect(await listTools(denied, 3)).not.toContain(name);
+    expect(await call(denied, { from, to })).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
+    expect(query).toHaveBeenCalledTimes(1);
+    query.mockResolvedValueOnce({ source: 'persistence', total: 1400, hasMore: true, logs: [{ ...record, id: '6' }] });
+    expect(await call(port, { from, to })).toMatchObject({ ok: true, data: { complete: false, counts: { warn: 1 } } });
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(await call(port, { from, to, source: 'other' })).toMatchObject({
+      ok: true, data: { counts: { warn: 0, error: 0 }, errorSources: [] },
+    });
+    expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ level: 'warn', source: 'other' }), { limit: 1000 });
+    query.mockRejectedValueOnce(new Error('log reader offline'));
+    expect(await call(port, { from, to })).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_LOGS_UNAVAILABLE' } });
+  });
 
   // case: S-196.8
   it('builds each MCP tool catalog solely for its owning project without cross-project leakage across interleaved calls', async () => {
