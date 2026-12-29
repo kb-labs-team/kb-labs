@@ -35,7 +35,6 @@ import {
   createDefaultRepositoryDiagnosticsProvider,
 } from './default-repository-diagnostics.js';
 import { createDefaultResponseRequirementsSelector } from './default-response-requirements-selector.js';
-import { createDefaultSessionRecallResolver } from './default-session-recall-resolver.js';
 import { createDefaultToolCapabilityResolver } from './default-tool-capability-resolver.js';
 import { resolveRuntimeProfile, resolveRuntimeMode } from './profiles.js';
 import type { RuntimeResponseRequirements } from './response-requirements.js';
@@ -153,14 +152,16 @@ export class RuntimeEngine {
     if (!this.kernel) {
       return null;
     }
-    const task = getCurrentTaskForMessages(this.kernel, messages);
-    const toolRecords = await this.store.loadToolRecords(this.kernel.sessionId, 300);
-    const requirements = await this.selectResponseRequirements(this.kernel, messages);
+    // Only host extensions may replace a turn. Historical evidence is not
+    // sufficient to decide whether the latest request has been fulfilled.
     const resolvers = [
       ...(this.activeProfile?.sessionRecallResolvers ?? []),
       ...this.sdk.sessionRecallResolvers,
-      createDefaultSessionRecallResolver(),
     ];
+    if (!resolvers.length) { return null; }
+    const task = getCurrentTaskForMessages(this.kernel, messages);
+    const toolRecords = await this.store.loadToolRecords(this.kernel.sessionId, 300);
+    const requirements = await this.selectResponseRequirements(this.kernel, messages);
     for (const resolver of resolvers) {
       const resolution = await resolver.resolve({
         state: this.kernel,

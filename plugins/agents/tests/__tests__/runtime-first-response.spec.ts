@@ -34,6 +34,7 @@ describe('first response preparation', () => {
         rationale: 'Test',
       }));
       sdk.registerResponseRequirementsSelector({ id: 'test-selector', select });
+      sdk.registerSessionRecallResolver({ id: 'lookup', resolve: () => null });
       const runtime = new RuntimeEngine(sdk, new SessionArtifactStore(dir));
       await runtime.loadOrCreateKernel({ sessionId: 'session', workingDir: dir, mode: 'execute', task: 'Investigate the unexpected behavior in the service' });
       await runtime.tryResolveDirectAnswer([]);

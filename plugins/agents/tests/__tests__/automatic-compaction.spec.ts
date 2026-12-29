@@ -58,7 +58,7 @@ it('clears a stale automatic proposal and uses the corrected history before retr
     return 'Stale summary';
   }).mockResolvedValueOnce('Current summary');
 
-  expect(await runner['loadConversationMessages']()).toEqual([
+  expect((await runner['loadConversationMessages']()).messages).toEqual([
     { role: 'user', metadata: {contextKind: 'conversation-summary'}, content: 'Earlier conversation summary. Historical context only. Later corrections and current file evidence take precedence.\nApplied summary' },
     { role: 'user', content: 'corrected decision' },
     { role: 'user', content: 'follow-up' },
@@ -70,7 +70,7 @@ it('clears a stale automatic proposal and uses the corrected history before retr
   expect((await ContextHistory.read(root, id)).proposal).toBeUndefined();
   expect(onEvent).not.toHaveBeenCalled();
 
-  expect(await runner['loadConversationMessages']()).toEqual([
+  expect((await runner['loadConversationMessages']()).messages).toEqual([
     { role: 'user', metadata: {contextKind: 'conversation-summary'}, content: 'Earlier conversation summary. Historical context only. Later corrections and current file evidence take precedence.\nCurrent summary' },
     { role: 'user', content: 'extra information' },
     { role: 'user', content: 'previous request' },
@@ -102,7 +102,7 @@ it('preserves a concurrent manual proposal when automatic approval fails', async
     }
   });
 
-  const messages = await runner['loadConversationMessages']();
+  const {messages} = await runner['loadConversationMessages']();
   expect(messages.at(0)).toEqual({ role: 'user', metadata: {contextKind: 'conversation-summary'}, content: 'Earlier conversation summary. Historical context only. Later corrections and current file evidence take precedence.\nConcurrent applied summary' });
   expect(messages).toContainEqual({ role: 'user', content: 'corrected decision' });
   expect(manualProposalId).toBeTruthy();
@@ -110,7 +110,7 @@ it('preserves a concurrent manual proposal when automatic approval fails', async
     summary: updatedSummary,
     proposal: { proposalId: manualProposalId, text: 'Manual proposal' },
   });
-  expect(await runner['loadConversationMessages']()).toEqual(messages);
+  expect((await runner['loadConversationMessages']()).messages).toEqual(messages);
   expect(vi.mocked(summarizeContext)).toHaveBeenCalledTimes(1);
 });
 
@@ -121,7 +121,7 @@ it('declines automatic expansion of the public history with and without a previo
     if (!prior) {await rm(join(root, '.kb/agents/sessions', id, 'context.json'));}
     await ContextHistory.settings(root, id, {autoCompaction: true, threshold: 1});
     vi.mocked(summarizeContext).mockResolvedValueOnce('oversized '.repeat(100));
-    const messages = await runner['loadConversationMessages']();
+    const {messages} = await runner['loadConversationMessages']();
     expect(messages.some(m => m.content === 'old decision')).toBe(true);
     const state = await ContextHistory.read(root, id);
     expect(state.summary).toEqual(prior ? summary : undefined);
@@ -147,7 +147,7 @@ it.each([true, false])('keeps only previously visible observations before a fall
   for (const i of [7, 8]) {await manager.storeTurnSnapshot(id, userTurn(i, 'later'));}
   await ContextHistory.copySummary(root, id, {throughSequence: 2, text: visible ? 'Seen prior-value' : 'Details omitted'});
   vi.mocked(summarizeContext).mockResolvedValue('Fallback returned alternate-value.');
-  const result = await runner['loadConversationMessages']();
+  const {messages: result} = await runner['loadConversationMessages']();
   const recap = result[0]!.content;
   expect(recap).toContain('alternate-value');
   expect(recap.includes('prior-value')).toBe(visible);
@@ -201,8 +201,21 @@ it('orders the last two public observations across fallback despite ambiguous re
   await manager.storeTurnSnapshot(id, observation(6, 'third', true));
   for (const i of [7, 8, 9, 10]) {await manager.storeTurnSnapshot(id, userTurn(i, 'later'));}
   vi.mocked(summarizeContext).mockResolvedValue('Prior value oldest. Other observations third and second.');
-  const result = await runner['loadConversationMessages']();
+  const {messages: result} = await runner['loadConversationMessages']();
   const recap = result[0]!.content;
   expect(recap).toMatch(/Immediately before fallback .*4.*"second".*Fallback .*6.*"third"/s);
   expect(recap).not.toContain('raw-file');
+});
+
+// case: S-370.105
+it('counts prior completed turns from the active history snapshot, including the summarized prefix', async () => {
+  const {root, id, manager, runner} = await setup();
+  await ContextHistory.settings(root, id, {autoCompaction: false, threshold: 1000});
+  await manager.storeTurnSnapshot(id, {...userTurn(3, ''), type: 'assistant', status: 'failed'});
+  await manager.storeTurnSnapshot(id, {...userTurn(4, ''), type: 'assistant'});
+  await manager.storeTurnSnapshot(id, {...userTurn(5, ''), type: 'assistant', status: 'failed'});
+  const reads = vi.spyOn(SessionManager.prototype, 'getTurns');
+  const history = await runner['loadConversationMessages']();
+  expect(history).toMatchObject({ counts: { user: 2, assistant: 1 } });
+  expect(reads).toHaveBeenCalledOnce();
 });

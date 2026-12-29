@@ -314,7 +314,8 @@ describe('RuntimeEngine', () => {
     expect(prompt).toContain('shell_exec');
   });
 
-  it('can resolve direct file recall from persisted tool evidence without rereading files', async () => {
+  // case: S-370.104
+  it('makes file evidence available for recall without generating a terminal answer from tool history', async () => {
     const workingDir = await createTempDir();
     const sdk = new AgentSDK();
     sdk.registerTurnInterpreter({
@@ -382,9 +383,12 @@ describe('RuntimeEngine', () => {
       task: 'Which files did you inspect, exactly?',
     });
 
-    const directAnswer = await runtime.tryResolveDirectAnswer([]);
-    expect(directAnswer?.answer).toContain('plugins/kb-labs-agents/packages/agent-runtime/src/index.ts');
-    expect(directAnswer?.filesRead).toEqual(['plugins/kb-labs-agents/packages/agent-runtime/src/index.ts']);
+    const messages = [{ role: 'user' as const, content: 'Which files did you inspect, exactly?' }];
+    expect(await runtime.tryResolveDirectAnswer(messages)).toBeNull();
+    expect(await runtime.projectPrompt(messages)).toContain('plugins/kb-labs-agents/packages/agent-runtime/src/index.ts');
+    for (const content of ['Какие файлы ты читал и что нужно исправить?', 'What commands should we run next?']) {
+      expect(await runtime.tryResolveDirectAnswer([{role: 'user', content}])).toBeNull();
+    }
   });
 
   it('supports custom session recall resolvers via the SDK extension surface', async () => {

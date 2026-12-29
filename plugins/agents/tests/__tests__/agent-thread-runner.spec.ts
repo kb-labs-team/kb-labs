@@ -551,3 +551,31 @@ it.each(['current', 'unwritten', 'failed', 'missing', 'ambiguous'])('settles an 
     expect(result.changeVerification).toEqual({status: 'unverified'});
   }
 });
+
+// case: S-370.104
+it('continues a mixed request after earlier reads instead of settling on file recall', async () => {
+  const workingDir = await mkdtemp(join(tmpdir(), 'recall-task-'));
+  roots.push(workingDir);
+  const { id: sessionId } = await new SessionManager(workingDir).createSession({
+    mode: 'execute', task: 'Read a note', agentId: 'agent',
+  });
+  const run = (runId: string, task: string) => {
+    const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({workingDir, sessionId})));
+    return new SDKAgentRunner({workingDir, sessionId, runId, maxIterations: 6, temperature: 0}, sdk).execute(task);
+  };
+  const path = 'notes.txt';
+  const {writeFile, readFile} = await import('node:fs/promises');
+  await writeFile(join(workingDir,path), 'Draft');
+  script.calls.push(
+    {name: 'fs_read', input: {path}},
+    {name: 'report', input: {answer: 'Read notes.txt', confidence: 1}},
+  );
+  expect((await run('read-note', 'Read notes.txt.')).success).toBe(true);
+  script.calls.push(
+    {name: 'fs_replace', input: {path,match: 'Draft',replacement: 'Ready'}},
+    {name: 'report', input: {answer: 'Read notes.txt and updated it.', confidence: 1}},
+  );
+  const result = await run('change-note', 'Which files did you inspect? Also replace Draft with Ready in notes.txt.');
+  expect(await readFile(join(workingDir,path),'utf8'), result.summary).toBe('Ready');
+  expect(result.success).toBe(true);
+});

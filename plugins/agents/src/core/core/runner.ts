@@ -677,10 +677,9 @@ export class SDKAgentRunner implements IAgentRunner {
     const traceArtifactsContext = continuityEnabled && this.config.sessionId && sessionManager
       ? await sessionManager.getTraceArtifactsContext(this.config.sessionId).catch(() => '')
       : '';
-    const sessionFactsHint = this.config.sessionId && sessionManager && this.shouldInjectSessionFacts(task)
-      ? await this.getSessionFactsHint(sessionManager, this.config.sessionId)
-      : '';
-    const historyMessages = continuityEnabled ? await this.loadConversationMessages() : [];
+    const {messages: historyMessages, counts} = await this.loadConversationMessages();
+    const sessionFactsHint = counts && (counts.user || counts.assistant)
+      ? `Prior completed turns (user ${counts.user}, assistant ${counts.assistant}).` : '';
     const currentRequest: LLMMessage = { role: 'user', content: task };
     const runtimePromptContext = runtimeEngine
       ? await runtimeEngine.projectPrompt([...historyMessages, currentRequest])
@@ -843,10 +842,10 @@ export class SDKAgentRunner implements IAgentRunner {
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
-  private async loadConversationMessages(): Promise<LLMMessage[]> {
+  private async loadConversationMessages(): Promise<{ messages: LLMMessage[]; counts?: {user: number; assistant: number} }> {
     const { sessionId } = this.config;
     if (!sessionId || this.config.parentAgentId) {
-      return [];
+      return {messages: []};
     }
     try {
       const root = this.config.sessionStorageDir ?? this.config.workingDir;
@@ -925,9 +924,14 @@ export class SDKAgentRunner implements IAgentRunner {
         }
       }
 
-      return messages;
+      const counts = {user: 0, assistant: 0};
+      for (const turn of turns) {
+        if (turn.status !== 'completed' || (this.config.runId && turn.id === `turn-${this.config.runId}-user`)) { continue; }
+        if (turn.type === 'user' || turn.type === 'assistant') { counts[turn.type]++; }
+      }
+      return {messages, counts};
     } catch {
-      return [];
+      return {messages: []};
     }
   }
 
@@ -1238,38 +1242,6 @@ export class SDKAgentRunner implements IAgentRunner {
       error: message,
       sessionId: this.config.sessionId,
     };
-  }
-
-  private async getSessionFactsHint(sessionManager: SessionManager, sessionId: string): Promise<string> {
-    const turns = await sessionManager.getTurns(sessionId).catch(() => []);
-    if (turns.length === 0) {
-      return '';
-    }
-    const completedUserTurns = turns.filter((t) => t.type === 'user' && t.status === 'completed').length;
-    const completedAssistantTurns = turns.filter((t) => t.type === 'assistant' && t.status === 'completed').length;
-    const lines = [
-      '# Session Facts',
-      `Completed user turns in this session: ${completedUserTurns}`,
-      `Completed assistant turns in this session: ${completedAssistantTurns}`,
-    ];
-    lines.push('For meta-session questions (previous message/count in this session), prefer these facts before file search.');
-    return lines.join('\n');
-  }
-
-  private shouldInjectSessionFacts(task: string): boolean {
-    const lower = task.toLowerCase();
-    const hints = [
-      'предыдущ',
-      'сообщен',
-      'в этом бенче',
-      'в этой сессии',
-      'previous',
-      'message',
-      'session',
-      'in this bench',
-      'in this session',
-    ];
-    return hints.some((h) => lower.includes(h));
   }
 
   private deriveDriftDomains(result: TaskResult): string[] {
