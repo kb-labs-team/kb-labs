@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { UIButton, UIModal, UIAlert, UIMessage, UISkeleton } from '@kb-labs/studio-ui-kit';
+import { UIButton, UIModal, UIAlert, UIMessage, UISkeletonKeyValue } from '@kb-labs/studio-ui-kit';
 import { useProjects } from '@kb-labs/studio-data-client';
 import { KBError } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
@@ -371,7 +371,7 @@ export function MarketplaceInstallDialog({ request, previousPermissions, onClose
         <MarketplaceInstallReview request={{ ...request, permissions: displayedNextPermissions }} projectName={projectName} projectId={projectId} />
         <div className={styles.noticeStack}>
           {needsPlan && planState.status === 'loading' && (
-            <UISkeleton active lines={2} />
+            <UISkeletonKeyValue rows={3} bordered={false} />
           )}
           {needsPlan && planState.status === 'error' && (
             <UIAlert

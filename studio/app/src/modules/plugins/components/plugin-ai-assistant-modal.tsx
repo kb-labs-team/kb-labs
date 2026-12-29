@@ -129,7 +129,7 @@ function PluginAssistantConversation({
             <div className={styles.actions}>
               <span className={styles.shortcut}>Ctrl / ⌘ + Enter</span>
               <UIButton variant="primary" disabled={!draft.trim() || loading} loading={loading}
-                icon={<UIIcon name="arrow-right" size="sm" />} onClick={() => void ask()}>
+                icon={<UIIcon name="sparkles" size="sm" />} onClick={() => void ask()}>
                 {t('plugins.ai.ask', undefined, 'Ask')}
               </UIButton>
             </div>

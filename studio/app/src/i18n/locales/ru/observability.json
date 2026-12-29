@@ -138,7 +138,9 @@
     "emptyLiveDescription": "Ожидание новых записей логов по активным фильтрам.",
     "showingRange": "Показано {start}-{end} из {total} записей",
     "totalLogs": "Всего {total} записей",
-    "groupLabel": "{key} ({count} записей)"
+    "groupLabel": "{key} ({count} записей)",
+    "loading": "Загрузка логов…",
+    "loadingDetails": "Загрузка деталей лога…"
   },
   "logDetail": {
     "backToLogs": "Назад к логам",
@@ -175,7 +177,8 @@
     "secondsAgo": "{count} с назад",
     "minutesAgo": "{count} мин назад",
     "hoursAgo": "{count} ч назад",
-    "daysAgo": "{count} дн назад"
+    "daysAgo": "{count} дн назад",
+    "loading": "Загрузка деталей лога…"
   },
   "metrics": {
     "title": "Метрики",
@@ -254,10 +257,10 @@
     "colErrors": "Ошибки",
     "colErrorRate": "Доля ошибок",
     "colAvgLatency": "Средн. задержка",
-    "logsArrow": "Логи →",
+    "logsArrow": "Логи",
     "topOperations": "Топ операций и маршрутов",
     "mergedRestGateway": "Объединённые REST и шлюз",
-    "viewErrorLogs": "Логи ошибок →",
+    "viewErrorLogs": "Логи ошибок",
     "noOperations": "Операции ещё не зафиксированы.",
     "colOperation": "Операция",
     "colSource": "Источник",
@@ -289,7 +292,8 @@
     "durationDaysHours": "{days} д {hours} ч",
     "durationHoursMinutes": "{hours} ч {minutes} мин",
     "durationMinutes": "{minutes} мин",
-    "msValue": "{value} мс"
+    "msValue": "{value} мс",
+    "loading": "Загрузка метрик…"
   },
   "stateBroker": {
     "title": "State Broker",
@@ -313,7 +317,8 @@
     "colHitRate": "Доля попаданий",
     "colSize": "Размер",
     "mobileEntries": "{count} записей",
-    "mobileHitsMisses": " · {hits} попаданий · {misses} промахов"
+    "mobileHitsMisses": " · {hits} попаданий · {misses} промахов",
+    "loading": "Загрузка статистики State Broker…"
   },
   "systemEvents": {
     "title": "Системные события",
@@ -348,6 +353,7 @@
     "flagPartial": "частичный",
     "checksumUpdated": " (обновлён)",
     "emptyDisconnected": "События не поступают, пока соединение разорвано.",
-    "listening": "Ожидание событий состояния и реестра…"
+    "listening": "Ожидание событий состояния и реестра…",
+    "loading": "Подключение к потоку событий…"
   }
 }

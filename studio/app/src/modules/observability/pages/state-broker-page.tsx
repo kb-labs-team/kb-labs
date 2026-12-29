@@ -5,15 +5,15 @@ import {
   UICard,
   UIErrorState,
   UIIcon,
+  UIMetricStrip,
   UIPage,
   UIPageHeader,
-  UISkeleton,
+  UISkeletonDashboard,
   UITable,
 } from '@kb-labs/studio-ui-kit';
 import { useStateBrokerStats } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import type { NamespaceStats } from '@kb-labs/studio-data-client';
-import { AnalyticsSummaryStrip } from '../components/analytics-summary-strip';
 import styles from './state-broker-page.module.css';
 import {
   cacheToneColor,
@@ -79,7 +79,12 @@ export function StateBrokerPage() {
           title={t('observability.stateBroker.title', undefined, 'State Broker')}
           description={t('observability.stateBroker.description', undefined, 'In-memory cache statistics')}
         />
-        <UISkeleton active lines={7} />
+        <UISkeletonDashboard
+          metrics={4}
+          chart={false}
+          tableRows={5}
+          label={t('observability.stateBroker.loading', undefined, 'Loading State Broker stats…')}
+        />
       </UIPage>
     );
   }
@@ -178,7 +183,7 @@ export function StateBrokerPage() {
       />
 
       <div className={styles.stack}>
-        <AnalyticsSummaryStrip
+        <UIMetricStrip
           metrics={[
             {
               label: t('observability.stateBroker.hitRate', undefined, 'Hit rate'),

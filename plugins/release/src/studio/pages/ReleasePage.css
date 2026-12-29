@@ -780,6 +780,9 @@
 }
 
 .kb-rel-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12px;
   color: var(--link);
   text-decoration: none;
@@ -1042,64 +1045,6 @@
   padding: 8px 0 4px;
 }
 
-/* ── Shape-matched loading skeletons (zero generic line blocks) ────────────── */
-
-@keyframes kb-rel-shimmer {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
-.kb-rel-skel {
-  display: block;
-  border-radius: 6px;
-  background: linear-gradient(
-    90deg,
-    var(--bg-tertiary) 25%,
-    var(--bg-hover) 50%,
-    var(--bg-tertiary) 75%
-  );
-  background-size: 200% 100%;
-  animation: kb-rel-shimmer 1.6s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .kb-rel-skel {
-    animation: none;
-    background: var(--bg-tertiary);
-  }
-}
-
-.kb-rel-skel--pill {
-  border-radius: 999px;
-}
-
-.kb-rel-skel--circle {
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.kb-rel-skel--input {
-  height: 32px;
-  border-radius: 6px;
-  border: 1px solid var(--border-hairline);
-}
-
-.kb-rel-skel--mt {
-  margin-top: 2px;
-}
-
-.kb-rel-skel--square {
-  border-radius: 2px;
-}
-
-.kb-rel-skel--bar {
-  border-radius: 3px;
-}
-
 /* ── Navigation panel ──────────────────────────────────────────────────────── */
 
 .kb-rel-nav {
@@ -1240,30 +1185,4 @@
 
 .kb-rel-nav-sync-icon {
   font-size: 13px;
-}
-
-.kb-rel-skel-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 15px 20px;
-  border-bottom: 1px solid var(--border-hairline);
-}
-
-.kb-rel-skel-row:last-child {
-  border-bottom: none;
-}
-
-.kb-rel-skel-group {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.kb-rel-skel-field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }

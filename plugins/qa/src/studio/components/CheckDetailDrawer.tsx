@@ -8,12 +8,13 @@ import {
   UIDrawer,
   UITable,
   UITag,
+  type UITagVariant,
   UIInput,
   UISpace,
   UITypographyText,
   UIAlert,
   UIEmptyState,
-  UISkeleton,
+  UISkeletonDetail,
   UIIcon,
   UIAccordion,
   useData,
@@ -28,10 +29,10 @@ interface CheckDetailDrawerProps {
   onClose: () => void;
 }
 
-const SEVERITY_CONFIG: Record<string, { color: string; iconName: string }> = {
-  error:   { color: 'error',   iconName: 'CloseCircleOutlined' },
-  warning: { color: 'warning', iconName: 'WarningOutlined' },
-  info:    { color: 'default', iconName: 'InfoCircleOutlined' },
+const SEVERITY_CONFIG: Record<string, { variant: UITagVariant; iconName: string }> = {
+  error:   { variant: 'error',   iconName: 'CloseCircleOutlined' },
+  warning: { variant: 'warning', iconName: 'WarningOutlined' },
+  info:    { variant: 'neutral', iconName: 'InfoCircleOutlined' },
 };
 
 interface FlatIssue extends DevkitCheckIssue {
@@ -106,7 +107,7 @@ export function CheckDetailDrawer({ open, onClose }: CheckDetailDrawerProps) {
       render: (severity: string) => {
         const cfg = SEVERITY_CONFIG[severity];
         return cfg
-          ? <UITag color={cfg.color} icon={<UIIcon name={cfg.iconName} />}>{severityLabel(severity)}</UITag>
+          ? <UITag variant={cfg.variant} icon={<UIIcon name={cfg.iconName} />}>{severityLabel(severity)}</UITag>
           : <UITag>{severityLabel(severity)}</UITag>;
       },
     },
@@ -179,8 +180,8 @@ export function CheckDetailDrawer({ open, onClose }: CheckDetailDrawerProps) {
       title={
         <UISpace>
           <span>{t('checkDrawer.title', undefined, 'Check Issues')}</span>
-          {errorCount > 0 && <UITag color="error">{t('common.errorsCount', { count: errorCount }, `${errorCount} errors`)}</UITag>}
-          {warningCount > 0 && <UITag color="warning">{t('common.warningsCount', { count: warningCount }, `${warningCount} warnings`)}</UITag>}
+          {errorCount > 0 && <UITag variant="error">{t('common.errorsCount', { count: errorCount }, `${errorCount} errors`)}</UITag>}
+          {warningCount > 0 && <UITag variant="warning">{t('common.warningsCount', { count: warningCount }, `${warningCount} warnings`)}</UITag>}
         </UISpace>
       }
       placement="right"
@@ -191,7 +192,7 @@ export function CheckDetailDrawer({ open, onClose }: CheckDetailDrawerProps) {
       height="88dvh"
     >
       {isLoading && (
-        <UISkeleton active lines={5} />
+        <UISkeletonDetail variant="drawer" />
       )}
 
       {!isLoading && !latestCheck && (

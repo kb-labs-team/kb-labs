@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { UIButton, UIIcon, UIInput, UISkeleton, usePluginI18n, type StudioPanelProps } from '@kb-labs/sdk/studio';
+import { UIButton, UIIcon, UIInput, UISkeletonList, usePluginI18n, type StudioPanelProps } from '@kb-labs/sdk/studio';
 import type { ArchitectureNode } from '../../contracts/index.js';
 import {
   API,
@@ -139,7 +139,7 @@ export default function NavigationPanel({ projectId, destinations, search, navig
   if (isLoading) {
     return (
       <div className="kb-viewer-panel">
-        <UISkeleton active lines={6} />
+        <UISkeletonList rows={8} secondaryLine={false} trailing="none" bordered={false} compact />
       </div>
     );
   }

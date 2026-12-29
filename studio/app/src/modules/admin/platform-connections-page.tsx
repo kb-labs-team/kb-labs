@@ -12,7 +12,8 @@ import {
   UIPage,
   UIPageHeader,
   UISelect,
-  UISkeleton,
+  UISkeletonList,
+  UISkeletonTable,
   UIStatusMark,
   UITabs,
   UITag,
@@ -505,11 +506,12 @@ export function PlatformConnectionsPage() {
       {revealedBanner}
 
       {loading ? (
-        <div className={styles.panel}>
-          <div className={styles.emptyWrap}>
-            <UISkeleton active lines={3} />
-          </div>
-        </div>
+        <UISkeletonList
+          rows={3}
+          avatar="square"
+          trailing="badge"
+          label={t('admin.connections.loading', undefined, 'Loading connections…')}
+        />
       ) : connections.length === 0 ? (
         <>
           <section className={styles.presetSection} aria-label={t('admin.connections.presetsAria', undefined, 'Provider presets')}>
@@ -690,11 +692,11 @@ export function PlatformConnectionsPage() {
       )}
 
       {deliveriesLoading ? (
-        <div className={styles.panel}>
-          <div className={styles.emptyWrap}>
-            <UISkeleton active lines={3} />
-          </div>
-        </div>
+        <UISkeletonTable
+          columns={['120px', '1fr', '90px', '110px']}
+          rows={4}
+          label={t('admin.connections.loadingDeliveries', undefined, 'Loading deliveries…')}
+        />
       ) : !selectedConnectionId ? (
         <div className={styles.panel}>
           <div className={styles.emptyWrap}>

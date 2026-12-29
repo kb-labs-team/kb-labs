@@ -10,7 +10,7 @@ import {
   useSetProjectPluginEnabled,
   type MarketplaceInstalledPackage,
 } from '@kb-labs/studio-data-client';
-import { UIAlert, UIButton, UIConfirmModal, UIIcon, useUIMessage } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UIConfirmModal, UIIcon, UISkeletonList, useUIMessage } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
 import { useDataSources } from '@/providers/data-sources-provider';
@@ -41,23 +41,6 @@ import { runMarketplaceOperation } from './marketplace-operation';
 import { MarketplaceRemovalDialog, type MarketplaceRemovalRequest } from './marketplace-removal-dialog';
 import { fetchDependentTriggers, type DependentTriggersResult } from '../api/dependent-triggers';
 import styles from './marketplace.module.css';
-
-function RowSkeletonList({ count = 3, ariaLabel }: { count?: number; ariaLabel: string }) {
-  return (
-    <div className={styles.skeletonWrap} role="status" aria-label={ariaLabel}>
-      {Array.from({ length: count }).map((_, index) => (
-        <div key={index} className={styles.skeletonRow} aria-hidden>
-          <span className={styles.skeletonMark} />
-          <div className={styles.skeletonBody}>
-            <span className={`${styles.skeletonLine} ${styles.skeletonLineShort}`} />
-            <span className={`${styles.skeletonLine} ${styles.skeletonLineMid}`} />
-          </div>
-          <span className={styles.skeletonAction} />
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function matches(query: string, ...values: string[]) {
   const trimmed = query.trim().toLowerCase();
@@ -285,7 +268,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
         <div className={styles.sectionHeader}>
           <h2>{t('plugins.installed.projectPluginsTitle', undefined, 'Project plugins')}</h2>
         </div>
-        <RowSkeletonList count={3} ariaLabel={t('plugins.installed.pluginsLoading', undefined, 'Loading plugins…')} />
+        <UISkeletonList rows={3} avatar="square" trailing="action" label={t('plugins.installed.pluginsLoading', undefined, 'Loading plugins…')} />
       </section>
     );
   }
@@ -346,7 +329,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
             </div>
           </div>
           {projectInventory.isLoading ? (
-            <RowSkeletonList count={2} ariaLabel={t('plugins.installed.pluginsLoading', undefined, 'Loading plugins…')} />
+            <UISkeletonList rows={2} avatar="square" trailing="action" label={t('plugins.installed.pluginsLoading', undefined, 'Loading plugins…')} />
           ) : projectInventoryFailed ? (
             <p className={styles.empty}>
               {t('plugins.installed.sectionLoadError', undefined, 'Unable to load this section.')}
@@ -375,7 +358,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
           </div>
         </div>
         {platformInventory.isLoading ? (
-          <RowSkeletonList count={2} ariaLabel={t('plugins.installed.pluginsLoading', undefined, 'Loading plugins…')} />
+          <UISkeletonList rows={2} avatar="square" trailing="action" label={t('plugins.installed.pluginsLoading', undefined, 'Loading plugins…')} />
         ) : platformInventoryFailed ? (
           <p className={styles.empty}>
             {t('plugins.installed.sectionLoadError', undefined, 'Unable to load this section.')}
@@ -506,12 +489,13 @@ function InstalledAdapters({ query, returnTo }: { query: string; returnTo: strin
         </div>
         {canViewPlatform && (
           <Link className={styles.sectionLink} to={PLATFORM_ADMIN_PATHS.ADAPTERS}>
-            {t('plugins.adapters.manageSlots', undefined, 'Manage slots')} <UIIcon name="arrow-right" size="xs" />
+            <UIIcon name="sliders-horizontal" size="xs" />
+            <span>{t('plugins.adapters.manageSlots', undefined, 'Manage slots')}</span>
           </Link>
         )}
       </div>
       {inventory.isLoading ? (
-        <RowSkeletonList count={3} ariaLabel={t('plugins.installed.adaptersLoading', undefined, 'Loading adapters…')} />
+        <UISkeletonList rows={3} avatar="square" trailing="action" label={t('plugins.installed.adaptersLoading', undefined, 'Loading adapters…')} />
       ) : inventory.isError ? (
         <EmptyState
           kind="unavailable"
@@ -593,7 +577,8 @@ function InstalledMcpServers({ query, returnTo }: { query: string; returnTo: str
         </div>
         {canViewPlatform && (
           <Link className={styles.sectionLink} to={PLATFORM_ADMIN_PATHS.MCP}>
-            {t('plugins.installed.manageMcp', undefined, 'Manage MCP')} <UIIcon name="arrow-right" size="xs" />
+            <UIIcon name="plug" size="xs" />
+            <span>{t('plugins.installed.manageMcp', undefined, 'Manage MCP')}</span>
           </Link>
         )}
       </div>

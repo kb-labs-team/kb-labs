@@ -5,7 +5,7 @@ import {
   UIIcon,
   UIPage,
   UIPageHeader,
-  UISkeleton,
+  UISkeletonTable,
   UIStack,
   UITable,
   useData,
@@ -60,7 +60,7 @@ export default function EndpointsPage() {
         }
       />
       {isLoading ? (
-        <UISkeleton active lines={5} />
+        <UISkeletonTable columns={['2fr', '120px', '120px', '100px']} rows={5} />
       ) : error || !data ? (
         <UIAlert
           variant="error"

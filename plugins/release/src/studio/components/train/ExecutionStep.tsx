@@ -16,7 +16,7 @@ import {
   UIInput,
   UIKeyValueList,
   UIMetricStrip,
-  UISkeleton,
+  UISkeletonList,
   UISpace,
   UIStatusBadge,
   UITable,
@@ -175,7 +175,7 @@ export function ExecutionStep({
   }
 
   if (statusLoading && !status && !plan) {
-    return <UICard><UISkeleton active lines={6} /></UICard>;
+    return <UICard><UISkeletonList rows={5} trailing="badge" bordered={false} /></UICard>;
   }
 
   const effectiveState = status?.state ?? lastRun?.state ?? plan?.state ?? 'planned';

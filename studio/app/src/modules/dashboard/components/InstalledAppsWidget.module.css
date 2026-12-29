@@ -122,7 +122,7 @@
 .footerLink {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   font-size: 12px;
   font-weight: 500;
   line-height: 18px;

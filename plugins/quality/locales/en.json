@@ -124,6 +124,8 @@
     "history.delta.score": "Score",
     "history.delta.violations": "Violations",
     "history.delta.tsIgnore": "Ts-ignore",
+    "history.delta.increased": "increased by",
+    "history.delta.decreased": "decreased by",
     "history.title": "Snapshot History ({count})",
     "history.saveSnapshot": "Save Snapshot",
     "history.emptyTitle": "No snapshots yet",

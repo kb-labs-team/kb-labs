@@ -14,7 +14,7 @@ import {
   UIKeyValueList,
   UIMarkdownViewer,
   UISegmented,
-  UISkeleton,
+  UISkeletonDetail,
   UISpace,
   UITag,
   UITypographyText,
@@ -196,7 +196,7 @@ export function ChangelogCompatStep({
           )}
 
           {generating && !activeChangelog ? (
-            <UISkeleton active lines={8} />
+            <UISkeletonDetail variant="document" />
           ) : activeChangelog ? (
             <div>
               <div className={styles.previewHeader}>

@@ -4,16 +4,16 @@ import {
   UIButton,
   UICard,
   UIErrorState,
+  UIMetricStrip,
   UIPage,
   UIPageHeader,
-  UISkeleton,
+  UISkeletonList,
   UIStatusMark,
   UITimeline,
 } from '@kb-labs/studio-ui-kit';
 import { useSystemEvents } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import type { RegistryEvent, HealthEvent } from '@kb-labs/studio-data-client';
-import { AnalyticsSummaryStrip } from '../components/analytics-summary-strip';
 import styles from './system-events-page.module.css';
 
 function formatTime(timestamp: string): string {
@@ -157,7 +157,7 @@ export function SystemEventsPage() {
           />
         )}
 
-        <AnalyticsSummaryStrip metrics={summaryMetrics} />
+        <UIMetricStrip metrics={summaryMetrics} />
 
         <UICard
           title={t('observability.systemEvents.liveEventFeed', undefined, 'Live event feed')}
@@ -278,7 +278,13 @@ export function SystemEventsPage() {
               {t('observability.systemEvents.listening', undefined, 'Listening for health and registry events…')}
             </div>
           ) : (
-            <UISkeleton active lines={4} />
+            <UISkeletonList
+              rows={5}
+              trailing="meta"
+              bordered={false}
+              compact
+              label={t('observability.systemEvents.loading', undefined, 'Connecting to event stream…')}
+            />
           )}
         </UICard>
       </div>

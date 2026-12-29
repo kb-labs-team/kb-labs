@@ -32,6 +32,7 @@ vi.mock('@kb-labs/sdk/studio', () => ({
       { type: 'button', 'data-variant': variant, 'data-size': size, onClick },
       children,
     ),
+  UIIcon: ({ name }: { name: string }) => React.createElement('span', { 'data-icon': name }),
   UIPage: ({ width, children }: { width?: string; children?: React.ReactNode }) =>
     React.createElement('main', { 'data-width': width }, children),
   UIPageHeader: ({

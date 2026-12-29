@@ -7,6 +7,7 @@ import * as React from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   UIButton,
+  UIIcon,
   UIPage,
   UIPageHeader,
   UISelect,
@@ -74,8 +75,11 @@ function PreparePage() {
                 options={scopeOptions}
               />
             )}
-            <UIButton onClick={() => navigate('/p/release')}>
-              ← {t('page.prepare.backToReleases', undefined, 'Releases')}
+            <UIButton
+              icon={<UIIcon name="arrow-left" size="sm" />}
+              onClick={() => navigate('/p/release')}
+            >
+              {t('page.prepare.backToReleases', undefined, 'Releases')}
             </UIButton>
           </div>
         }

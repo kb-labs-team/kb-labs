@@ -72,6 +72,7 @@ vi.mock('@kb-labs/sdk/studio', () => ({
   UISelect: ({ placeholder }: { placeholder?: string }) =>
     React.createElement('span', { 'data-ui': 'select' }, placeholder),
   UISkeleton: () => React.createElement('div', { 'data-ui': 'skeleton' }),
+  UISkeletonDashboard: () => React.createElement('div', { 'data-ui': 'skeleton' }),
   UIStatusMark: ({ ariaLabel }: { ariaLabel?: string }) =>
     React.createElement('span', { 'data-ui': 'status-mark' }, ariaLabel),
   UITable: ({ dataSource }: { dataSource: Array<{ key: string; operation: string; track: string }> }) =>

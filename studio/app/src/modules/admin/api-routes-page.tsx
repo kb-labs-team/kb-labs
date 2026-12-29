@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useLocale } from '@kb-labs/studio-hooks';
 import type { RouteInfo } from '@kb-labs/studio-data-client';
 import {
-  UIAccordion, UIAlert, UIButton, UIEmptyState, UIInput, UIPage, UIPageHeader, UISegmented, UISelect, UISkeleton, UITypographyText,
+  UIAccordion, UIAlert, UIButton, UIEmptyState, UIIcon, UIInput, UIPage, UIPageHeader, UISegmented, UISelect, UISkeletonTable, UITypographyText,
 } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { filterApiRoutes, groupApiRoutes, type ApiRouteGroup } from './platform-view-data';
@@ -67,12 +67,26 @@ export function ApiRoutesPage() {
         title={t('admin.apiRoutes.title', undefined, 'API routes')}
         description={t('admin.apiRoutes.description', undefined, 'Browse the documented routes for this installation.')}
         actions={(
-          <a href="/openapi-merged.json" target="_blank" rel="noreferrer" className={styles.openApiLink}>
-            OpenAPI JSON ↗
-          </a>
+          <UIButton
+            variant="default"
+            size="sm"
+            icon={<UIIcon name="external-link" size="xs" />}
+            href="/openapi-merged.json"
+            target="_blank"
+            rel="noreferrer"
+          >
+            OpenAPI JSON
+          </UIButton>
         )}
       />
-      {routes.isLoading ? <UISkeleton active lines={6} /> : routes.isError ? (
+      {routes.isLoading ? (
+        <UISkeletonTable
+          columns={['84px', '1fr']}
+          rows={8}
+          showHeader={false}
+          label={t('admin.apiRoutes.loading', undefined, 'Loading API routes…')}
+        />
+      ) : routes.isError ? (
         <UIAlert variant="error" showIcon message={t('admin.apiRoutes.loadError', undefined, 'Failed to load API routes')} />
       ) : (
         <section className={styles.section}>

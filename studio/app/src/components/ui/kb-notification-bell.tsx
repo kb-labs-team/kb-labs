@@ -227,10 +227,11 @@ export function KBNotificationBell({
       <div className={styles.panelFooter}>
         <UIButton
           variant="link"
-          size="small"
+          size="sm"
+          icon={<UIIcon name="scroll-text" size="xs" />}
           onClick={handleViewAllLogs}
         >
-          {t('shell.viewAllLogs', undefined, 'View all logs →')}
+          {t('shell.viewAllLogs', undefined, 'View all logs')}
         </UIButton>
       </div>
     </div>

@@ -3,7 +3,7 @@
  */
 
 import { useState } from 'react';
-import { useData, useMutateData, useNotification, usePluginI18n, useTheme, useAsyncAction, UICard, UIButton, UIEmptyState, UISkeleton, UIAlert, UITag, UIBadge, UIIcon, UITypographyText, UIDiffViewer } from '@kb-labs/sdk/studio';
+import { useData, useMutateData, useNotification, usePluginI18n, useTheme, useAsyncAction, UICard, UIButton, UICopyButton, UIEmptyState, UISkeletonDetail, UISkeletonList, UIAlert, UITag, type UITagVariant, UIBadge, UIIcon, UITypographyText, UIDiffViewer } from '@kb-labs/sdk/studio';
 import styles from './CommitFilesTab.module.css';
 
 const Text = UITypographyText;
@@ -21,7 +21,7 @@ interface StatusGroup {
   key: string;
   label: string;
   color: string;
-  tagColor: string;
+  tagVariant: UITagVariant;
   iconName: string;
   files: FileEntry[];
 }
@@ -71,7 +71,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
 
   // Guards
   if (!scope) {return <UIEmptyState description={t('files.selectScope', undefined, 'Select a scope to continue')} />;}
-  if (isLoading) {return <UICard><UISkeleton active lines={5} /></UICard>;}
+  if (isLoading) {return <UICard><UISkeletonList rows={5} trailing="badge" bordered={false} compact /></UICard>;}
 
   const rawFiles = gitStatus?.rows ?? gitStatus?.summaries ?? [];
   const files: FileEntry[] = rawFiles
@@ -93,11 +93,12 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
     (grouped[f.status] ??= []).push(f);
   }
 
-  const groups: StatusGroup[] = [
-    { key: 'staged', label: t('files.group.staged', undefined, 'Staged'), color: semantic.success, tagColor: 'green', iconName: 'CheckCircleOutlined', files: grouped['staged'] ?? [] },
-    { key: 'modified', label: t('files.group.modified', undefined, 'Modified'), color: semantic.warning, tagColor: 'orange', iconName: 'EditOutlined', files: grouped['modified'] ?? [] },
-    { key: 'untracked', label: t('files.group.untracked', undefined, 'Untracked'), color: semantic.disabled, tagColor: 'default', iconName: 'PlusOutlined', files: grouped['untracked'] ?? [] },
-  ].filter((g) => g.files.length > 0);
+  const allGroups: StatusGroup[] = [
+    { key: 'staged', label: t('files.group.staged', undefined, 'Staged'), color: semantic.success, tagVariant: 'success', iconName: 'CheckCircleOutlined', files: grouped['staged'] ?? [] },
+    { key: 'modified', label: t('files.group.modified', undefined, 'Modified'), color: semantic.warning, tagVariant: 'warning', iconName: 'EditOutlined', files: grouped['modified'] ?? [] },
+    { key: 'untracked', label: t('files.group.untracked', undefined, 'Untracked'), color: semantic.disabled, tagVariant: 'neutral', iconName: 'PlusOutlined', files: grouped['untracked'] ?? [] },
+  ];
+  const groups = allGroups.filter((g) => g.files.length > 0);
 
   const toggle = <T,>(set: Set<T>, item: T) => {
     const next = new Set(set);
@@ -121,7 +122,7 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
             <span className={styles.dotSeparator} style={{ color: semantic.textTertiary }}>&middot;</span>
             <div className={styles.tagGroup}>
               {groups.map((g) => (
-                <UITag key={g.key} color={g.tagColor} className={styles.zeroMargin}>{g.label}: {g.files.length}</UITag>
+                <UITag key={g.key} variant={g.tagVariant} className={styles.zeroMargin}>{g.label}: {g.files.length}</UITag>
               ))}
             </div>
           </div>
@@ -179,13 +180,12 @@ export function CommitFilesTab({ scope }: CommitFilesTabProps) {
                     <UIIcon name="FileOutlined" className={styles.fileIcon} style={{ color: semantic.disabled }} />
                     <Text className={styles.filePath} ellipsis>{file.path}</Text>
                     <div className={styles.fileActions} onClick={(e) => e.stopPropagation()}>
-                      <UIButton
+                      <UICopyButton
+                        value={file.path}
+                        size="sm"
                         variant="text"
-                        size="small"
                         aria-label={t('files.copyPathAria', { file: file.path }, 'Copy path {file}')}
-                        title={t('files.copyPath', undefined, 'Copy path')}
-                        icon={<UIIcon name="CopyOutlined" />}
-                        onClick={() => { navigator.clipboard.writeText(file.path); notify.success(t('files.copied', undefined, 'Copied')); }}
+                        tooltip={t('files.copyPath', undefined, 'Copy path')}
                       />
                       <UIButton
                         variant="text"
@@ -243,7 +243,7 @@ function FileDiff({
     '/v1/plugins/commit/diff', { params: { scope, file }, enabled: !!scope && !!file },
   );
 
-  if (isLoading) {return <div className={styles.diffContainer}><UISkeleton active lines={8} /></div>;}
+  if (isLoading) {return <div className={styles.diffContainer}><UISkeletonDetail variant="code" /></div>;}
   if (!diffData?.diff) {return <div className={styles.diffContainer}><Text type="secondary">{t('files.noDiff', undefined, 'No changes to display')}</Text></div>;}
 
   const isNew = status === 'untracked' || status === 'added';

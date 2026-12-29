@@ -91,19 +91,24 @@
 .actionLink {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-control, var(--border-primary));
+  border-radius: var(--radius-md, 6px);
+  background: var(--bg-tertiary);
   font-size: 13px;
   font-weight: 500;
   line-height: 20px;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color var(--motion-fast) var(--ease-out);
+  transition: border-color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
 }
 
 .actionLink:hover {
-  color: var(--text-primary);
+  border-color: var(--text-secondary);
+  background: var(--bg-hover, var(--bg-tertiary));
 }
 
 .healthBar {
@@ -176,19 +181,22 @@
 .healthLink {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: var(--radius-md, 6px);
   font-size: 12px;
   font-weight: 500;
   line-height: 18px;
-  color: var(--link, var(--text-secondary));
+  color: var(--text-secondary);
   text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: opacity var(--motion-fast) var(--ease-out);
+  transition: color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
 }
 
 .healthLink:hover {
-  opacity: 0.8;
+  color: var(--text-primary);
+  background: var(--bg-hover, var(--bg-tertiary));
 }
 
 @media (max-width: 767px) {

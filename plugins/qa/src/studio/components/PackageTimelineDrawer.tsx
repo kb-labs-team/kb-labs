@@ -7,11 +7,10 @@ import {
   UIDrawer,
   UITable,
   UITag,
+  type UITagVariant,
+  UIMetricStrip,
   UITypographyText,
-  UIStatistic,
-  UIRow,
-  UICol,
-  UISkeleton,
+  UISkeletonDetail,
   UIAlert,
   UISpace,
   UIIcon,
@@ -28,10 +27,10 @@ interface PackageTimelineDrawerProps {
   onClose: () => void;
 }
 
-const TASK_STATUS_TAG: Record<string, { color: string; iconName: string }> = {
-  passed: { color: 'success', iconName: 'CheckCircleOutlined' },
-  failed: { color: 'error', iconName: 'CloseCircleOutlined' },
-  cached: { color: 'default', iconName: 'ThunderboltOutlined' },
+const TASK_STATUS_TAG: Record<string, { variant: UITagVariant; iconName: string }> = {
+  passed: { variant: 'success', iconName: 'CheckCircleOutlined' },
+  failed: { variant: 'error', iconName: 'CloseCircleOutlined' },
+  cached: { variant: 'neutral', iconName: 'ThunderboltOutlined' },
 };
 
 export function PackageTimelineDrawer({ open, packageName, onClose }: PackageTimelineDrawerProps) {
@@ -64,7 +63,7 @@ export function PackageTimelineDrawer({ open, packageName, onClose }: PackageTim
         <UISpace>
           <span>{t('timeline.title', { packageName }, `Timeline: ${packageName}`)}</span>
           {data && data.flakyScore > 0.3 && (
-            <UITag color="warning" icon={<UIIcon name="WarningOutlined" />}>
+            <UITag variant="warning" icon={<UIIcon name="WarningOutlined" />}>
               {t('timeline.flaky', undefined, 'Flaky')}
             </UITag>
           )}
@@ -78,7 +77,7 @@ export function PackageTimelineDrawer({ open, packageName, onClose }: PackageTim
       height="88dvh"
     >
       {isLoading && (
-        <UISkeleton active lines={5} />
+        <UISkeletonDetail variant="drawer" />
       )}
 
       {!isLoading && !data && (
@@ -90,44 +89,26 @@ export function PackageTimelineDrawer({ open, packageName, onClose }: PackageTim
 
       {!isLoading && data && (
         <div>
-          <UIRow gutter={[12, 12]} style={{ marginBottom: token.marginLG }}>
-            <UICol xs={12} sm={8}>
-              <UIStatistic
-                title={t('timeline.currentStreak', undefined, 'Current Streak')}
-                value={data.currentStreak.count}
-                prefix={
-                  data.currentStreak.status === 'failing'
-                    ? <UIIcon name="FireOutlined" />
-                    : <UIIcon name="CheckCircleOutlined" />
-                }
-                suffix={streakStatusLabel(data.currentStreak.status)}
-                valueStyle={{
-                  fontSize: token.fontSize,
-                  color: data.currentStreak.status === 'failing' ? token.colorError : token.colorSuccess,
-                }}
-              />
-            </UICol>
-            <UICol xs={12} sm={8}>
-              <UIStatistic
-                title={t('timeline.flakyScore', undefined, 'Flaky Score')}
-                value={Math.round(data.flakyScore * 100)}
-                suffix="%"
-                valueStyle={{
-                  fontSize: token.fontSize,
-                  color: data.flakyScore > 0.3 ? token.colorWarning : token.colorSuccess,
-                }}
-              />
-            </UICol>
-            <UICol xs={24} sm={8}>
-              {data.firstFailure && (
-                <UIStatistic
-                  title={t('timeline.firstFailure', undefined, 'First Failure')}
-                  value={new Date(data.firstFailure).toLocaleDateString(locale)}
-                  valueStyle={{ fontSize: token.fontSize }}
-                />
-              )}
-            </UICol>
-          </UIRow>
+          <div style={{ marginBottom: token.marginLG }}>
+          <UIMetricStrip
+            metrics={[
+              {
+                label: t('timeline.currentStreak', undefined, 'Current Streak'),
+                value: `${data.currentStreak.count} ${streakStatusLabel(data.currentStreak.status)}`,
+                tone: data.currentStreak.status === 'failing' ? 'error' : 'success',
+              },
+              {
+                label: t('timeline.flakyScore', undefined, 'Flaky Score'),
+                value: `${Math.round(data.flakyScore * 100)}%`,
+                tone: data.flakyScore > 0.3 ? 'warning' : 'success',
+              },
+              ...(data.firstFailure ? [{
+                label: t('timeline.firstFailure', undefined, 'First Failure'),
+                value: new Date(data.firstFailure).toLocaleDateString(locale),
+              }] : []),
+            ]}
+          />
+          </div>
 
           {data.flakyTasks.length > 0 && (
             <UIAlert
@@ -138,7 +119,7 @@ export function PackageTimelineDrawer({ open, packageName, onClose }: PackageTim
               description={
                 <UISpace>
                   {data.flakyTasks.map((task) => (
-                    <UITag key={task} color="warning">{task}</UITag>
+                    <UITag key={task} variant="warning">{task}</UITag>
                   ))}
                 </UISpace>
               }
@@ -189,7 +170,7 @@ export function PackageTimelineDrawer({ open, packageName, onClose }: PackageTim
                 render: (status: keyof typeof TASK_STATUS_TAG) => {
                   const cfg = TASK_STATUS_TAG[status];
                   return cfg
-                    ? <UITag color={cfg.color} icon={<UIIcon name={cfg.iconName} />}>{statusLabel(status)}</UITag>
+                    ? <UITag variant={cfg.variant} icon={<UIIcon name={cfg.iconName} />}>{statusLabel(status)}</UITag>
                     : <UITag>{statusLabel(status)}</UITag>;
                 },
                 filters: [

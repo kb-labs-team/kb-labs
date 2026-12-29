@@ -10,7 +10,8 @@ import {
   UIPage,
   UIPageHeader,
   UISegmented,
-  UISkeleton,
+  UISkeletonDetail,
+  UISkeletonTable,
   UIStack,
   UITable,
   UIText,
@@ -115,7 +116,7 @@ export default function ContainersPage() {
         }
       />
       {isLoading ? (
-        <UISkeleton active lines={6} />
+        <UISkeletonTable columns={['2fr', '120px', '120px', '100px']} rows={6} />
       ) : error || !data ? (
         <UIAlert
           variant="error"
@@ -403,7 +404,7 @@ export default function ContainersPage() {
             </UIFlex>
           </UIFlex>
           {logs.isLoading ? (
-            <UISkeleton active lines={8} />
+            <UISkeletonDetail variant="code" />
           ) : logs.error ? (
             <UIAlert
               variant="error"

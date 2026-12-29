@@ -40,7 +40,7 @@
     "withheld": "Скрыто",
     "withheldParamsTitle": "Скрытые параметры ({count})",
     "withheldParamsDesc": "Чувствительные пути и внутренние настройки подключения скрыты в режиме просмотра. Управлять активными провайдерами можно на странице адаптеров.",
-    "configureAdaptersLink": "Открыть адаптеры →",
+    "configureAdaptersLink": "Открыть адаптеры",
     "noOptions": "Параметры адаптеров не настроены.",
     "provider": "Провайдер",
     "configure": "Настроить",
@@ -130,7 +130,9 @@
     },
     "adapterNotInstalledTitle": "Этот пакет адаптера ещё не установлен на платформе.",
     "adapterNotInstalledDesc": "Установите его из Маркетплейса (раздел «Адаптеры») и обновите страницу для настройки.",
-    "openMarketplaceAdapters": "Открыть Маркетплейс → Адаптеры"
+    "openMarketplaceAdapters": "Открыть Маркетплейс → Адаптеры",
+    "noProviderSelected": "Провайдер не выбран.",
+    "installAdapterFromMarketplace": "Установить адаптер из Маркетплейса"
   },
   "apiRoutes": {
     "title": "API-маршруты",
@@ -146,7 +148,8 @@
     "routeCount": "{count} маршрутов",
     "empty": "API-маршруты недоступны.",
     "noMatchesTitle": "Совпадающие маршруты не найдены",
-    "noMatchesDescription": "Измените или сбросьте фильтры пути и метода."
+    "noMatchesDescription": "Измените или сбросьте фильтры пути и метода.",
+    "loading": "Загрузка маршрутов API…"
   },
   "invites": {
     "title": "Приглашения",
@@ -613,7 +616,9 @@
     "allowedDomainsHint": "Оставьте пустым, чтобы разрешить любые HTTPS-домены, прошедшие SSRF-проверку. Поддерживаются точные домены и маски *.example.com.",
     "saveDomains": "Сохранить",
     "reservedIdsToggle": "Занятые общие ID серверов ({count})",
-    "transportStdio": "Локальный процесс (stdio)"
+    "transportStdio": "Локальный процесс (stdio)",
+    "loading": "Загрузка серверов MCP…",
+    "loadingProposals": "Загрузка запросов…"
   },
   "nodes": {
     "title": "Выполнение и ноды",
@@ -681,14 +686,15 @@
       "emptyDescription": "По текущим фильтрам нет событий жизненного цикла или выполнения для этой ноды.",
       "emptyScanWindow": "В проверенном окне совпадений нет. Продолжите поиск в более старых логах.",
       "rbacRedacted": "Содержимое скрыто политикой доступа к проекту или плагину.",
-      "openProjectLogs": "Открыть логи {project} →",
+      "openProjectLogs": "Открыть логи {project}",
       "openProjectLogsMenu": "Открыть логи проекта",
       "noAccessibleProjectsTooltip": "Доступных логов проектов для этой ноды пока нет. Здесь отображаются события жизненного цикла платформы.",
       "openExecutionLogs": "Открыть выполнение в логах",
       "detailsToggle": "Детали",
       "rawJsonTitle": "JSON записи лога",
       "loadMore": "Загрузить ещё",
-      "scanOlder": "Искать в более старых логах"
+      "scanOlder": "Искать в более старых логах",
+      "loading": "Загрузка логов узла…"
     },
     "drainAction": "Вывести",
     "drainingHint": "Выводится…",
@@ -832,6 +838,8 @@
     "repoBindingLabel": "Привязка к репозиториям",
     "repoBindingHint": "Необязательно. Заполняется автоматически после первого ping от GitHub.",
     "repoBindingPlaceholder": "org/repo",
-    "signatureInfo": "Проверка подписи: {authType}. Секрет будет показан один раз после создания."
+    "signatureInfo": "Проверка подписи: {authType}. Секрет будет показан один раз после создания.",
+    "loading": "Загрузка подключений…",
+    "loadingDeliveries": "Загрузка доставок…"
   }
 }

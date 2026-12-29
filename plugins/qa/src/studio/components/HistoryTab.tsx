@@ -3,7 +3,7 @@
  */
 
 import * as React from 'react';
-import { UITable, UITag, UISkeleton, UIAlert, UISpace, UIIcon, UIFlex, useData, useTheme, usePluginI18n, type UITableColumn } from '@kb-labs/sdk/studio';
+import { UITable, UITag, UISkeletonTable, UIAlert, UISpace, UIIcon, UIFlex, useData, useTheme, usePluginI18n, type UITableColumn } from '@kb-labs/sdk/studio';
 import type { QAHistoryResponse, RunSnapshot } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
 import styles from './HistoryTab.module.css';
@@ -20,20 +20,20 @@ function renderTaskColumn(
   const passed = results.filter(r => r.OK && !r.Cached).length;
   if (failed > 0) {
     return (
-      <UITag color="error" style={{ fontVariantNumeric: 'tabular-nums' }}>
+      <UITag variant="error" style={{ fontVariantNumeric: 'tabular-nums' }}>
         {passed}/{results.length}
       </UITag>
     );
   }
   if (cached > 0) {
     return (
-      <UITag color="default" style={{ fontVariantNumeric: 'tabular-nums' }}>
+      <UITag variant="neutral" style={{ fontVariantNumeric: 'tabular-nums' }}>
         {t('common.cachedCount', { count: cached }, `${cached} cached`)}
       </UITag>
     );
   }
   return (
-    <UITag color="success" style={{ fontVariantNumeric: 'tabular-nums' }}>
+    <UITag variant="success" style={{ fontVariantNumeric: 'tabular-nums' }}>
       {passed}/{results.length}
     </UITag>
   );
@@ -45,7 +45,7 @@ export function HistoryTab() {
   const { data, isLoading } = useData<QAHistoryResponse>(`${QA_BASE_PATH}${QA_ROUTES.HISTORY}`);
 
   if (isLoading) {
-    return <UISkeleton active lines={6} />;
+    return <UISkeletonTable columns={['2fr', '110px', '120px', '110px']} rows={5} />;
   }
 
   if (!data || !data.snapshots || data.snapshots.length === 0) {
@@ -197,7 +197,7 @@ export function HistoryTab() {
                   <strong>{t('history.taskFailures', { task, count: pkgs.length }, `${task} failures (${pkgs.length}):`)}</strong>
                   <UIFlex wrap="wrap" gap={1} style={{ marginTop: token.marginXXS }}>
                     {pkgs.map((pkg) => (
-                      <UITag key={pkg} color="error" style={{ fontSize: token.fontSizeSM }}>{pkg}</UITag>
+                      <UITag key={pkg} variant="error" style={{ fontSize: token.fontSizeSM }}>{pkg}</UITag>
                     ))}
                   </UIFlex>
                 </div>

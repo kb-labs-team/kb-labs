@@ -32,6 +32,8 @@ export interface UIEmptyStateProps {
   className?: string;
   /** Additional styles */
   style?: React.CSSProperties;
+  /** Compact layout for inset panels and dashboard widgets */
+  compact?: boolean;
   /** Ant Design image prop (e.g. Empty.PRESENTED_IMAGE_SIMPLE) */
   image?: React.ReactNode;
 }
@@ -64,6 +66,7 @@ export function UIEmptyState({
   children,
   useDefaultImage,
   image,
+  compact = false,
   className,
   style: customStyle,
 }: UIEmptyStateProps) {
@@ -85,33 +88,45 @@ export function UIEmptyState({
   }
 
   const style: React.CSSProperties = {
-    padding: spacing[8],
+    padding: compact ? spacing[5] : spacing[8],
     textAlign: 'center',
     ...customStyle,
   };
 
   return (
     <UIBox className={className} style={style}>
-      <UIFlex direction="column" align="center" gap={3}>
+      <UIFlex direction="column" align="center" gap={compact ? 2 : 3}>
         {icon && (
-          <UIBox style={{ fontSize: '48px', color: token.colorTextSecondary }}>
+          <UIBox
+            style={{
+              width: compact ? 36 : 44,
+              height: compact ? 36 : 44,
+              borderRadius: 'var(--radius-lg, 10px)',
+              background: 'var(--bg-tertiary)',
+              color: compact ? 'var(--text-tertiary)' : token.colorTextSecondary,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: compact ? 16 : 20,
+            }}
+          >
             {icon}
           </UIBox>
         )}
 
         {title && (
-          <UIText size="lg" weight="semibold">
+          <UIText size={compact ? 'base' : 'lg'} weight="semibold">
             {title}
           </UIText>
         )}
 
         {description && (
-          <UIText size="base" color="secondary">
+          <UIText size={compact ? 'sm' : 'base'} color="secondary">
             {description}
           </UIText>
         )}
 
-        {content && <UIBox mt={2}>{content}</UIBox>}
+        {content && <UIBox mt={compact ? 1 : 2}>{content}</UIBox>}
       </UIFlex>
     </UIBox>
   );

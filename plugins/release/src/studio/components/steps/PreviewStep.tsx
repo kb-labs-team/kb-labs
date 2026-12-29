@@ -9,7 +9,7 @@ import {
   UITypographyText,
   UITitle,
   UITag,
-  UISkeleton,
+  UISkeletonDetail,
   UIEmptyState,
   UITable,
   UIProgress,
@@ -97,7 +97,7 @@ export function PreviewStep({ selectedScope, onPreviewReady }: PreviewStepProps)
   if (isLoading) {
     return (
       <UICard>
-        <UISkeleton active lines={5} />
+        <UISkeletonDetail variant="document" />
       </UICard>
     );
   }

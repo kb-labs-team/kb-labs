@@ -3,7 +3,7 @@ import {
   UIEmptyState,
   UIErrorState,
   UIButton,
-  UISkeleton,
+  UISkeletonTable,
   UISwitch,
   UITable,
   UITag,
@@ -124,7 +124,7 @@ export function InstalledProjectPlugins() {
           description={t('plugins.installed.pluginsSelectProjectDesc', undefined, 'Choose a registered project to see and manage its installed plugins.')}
         />
       ) : isLoading ? (
-        <UISkeleton active lines={4} />
+        <UISkeletonTable columns={['2fr', '120px', '100px', '90px']} rows={4} />
       ) : isError ? (
         <UIErrorState
           layout="panel"

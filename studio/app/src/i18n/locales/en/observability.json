@@ -138,7 +138,9 @@
     "emptyLiveDescription": "Waiting for new log records matching the active filters.",
     "showingRange": "Showing {start}-{end} of {total} logs",
     "totalLogs": "Total {total} logs",
-    "groupLabel": "{key} ({count} logs)"
+    "groupLabel": "{key} ({count} logs)",
+    "loading": "Loading logs…",
+    "loadingDetails": "Loading log details…"
   },
   "logDetail": {
     "backToLogs": "Back to Logs",
@@ -175,7 +177,8 @@
     "secondsAgo": "{count}s ago",
     "minutesAgo": "{count}m ago",
     "hoursAgo": "{count}h ago",
-    "daysAgo": "{count}d ago"
+    "daysAgo": "{count}d ago",
+    "loading": "Loading log details…"
   },
   "metrics": {
     "title": "Metrics",
@@ -254,10 +257,10 @@
     "colErrors": "Errors",
     "colErrorRate": "Error rate",
     "colAvgLatency": "Avg latency",
-    "logsArrow": "Logs →",
+    "logsArrow": "Logs",
     "topOperations": "Top Operations & Routes",
     "mergedRestGateway": "Merged REST & Gateway",
-    "viewErrorLogs": "View error logs →",
+    "viewErrorLogs": "View error logs",
     "noOperations": "No operations recorded yet.",
     "colOperation": "Operation",
     "colSource": "Source",
@@ -289,7 +292,8 @@
     "durationDaysHours": "{days}d {hours}h",
     "durationHoursMinutes": "{hours}h {minutes}m",
     "durationMinutes": "{minutes}m",
-    "msValue": "{value} ms"
+    "msValue": "{value} ms",
+    "loading": "Loading metrics…"
   },
   "stateBroker": {
     "title": "State Broker",
@@ -313,7 +317,8 @@
     "colHitRate": "Hit rate",
     "colSize": "Size",
     "mobileEntries": "{count} entries",
-    "mobileHitsMisses": " · {hits} hits · {misses} misses"
+    "mobileHitsMisses": " · {hits} hits · {misses} misses",
+    "loading": "Loading State Broker stats…"
   },
   "systemEvents": {
     "title": "System Events",
@@ -348,6 +353,7 @@
     "flagPartial": "partial",
     "checksumUpdated": " (updated)",
     "emptyDisconnected": "No events received while disconnected.",
-    "listening": "Listening for health and registry events…"
+    "listening": "Listening for health and registry events…",
+    "loading": "Connecting to event stream…"
   }
 }

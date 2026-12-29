@@ -4,7 +4,7 @@
 
 import * as React from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { UIButton, UICard, UIResult, useTheme, useMutateData, usePluginI18n } from '@kb-labs/sdk/studio';
+import { UIButton, UICard, UIIcon, UIResult, useTheme, useMutateData, usePluginI18n } from '@kb-labs/sdk/studio';
 import { PlanStep } from './steps/PlanStep';
 import { ChangelogStep } from './steps/ChangelogStep';
 import { PreviewStep } from './steps/PreviewStep';
@@ -127,7 +127,7 @@ export function ReleaseStepper({ selectedScope, selectedScopePath }: ReleaseStep
             const clickable = isDone;
             return (
               <React.Fragment key={step.key}>
-                {index > 0 && <span style={{ color: token.colorTextQuaternary }}>›</span>}
+                {index > 0 && <UIIcon name="chevron-right" size="xs" color="tertiary" />}
                 <span
                   onClick={clickable ? () => setCurrentStep(index) : undefined}
                   style={{

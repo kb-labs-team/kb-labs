@@ -112,8 +112,8 @@
     "settings.tabCommands": "Command permissions",
     "settings.platformMcpTitle": "Platform MCP & external agents",
     "settings.platformMcpDescription": "MCP servers and external agent connections are managed at the platform level.",
-    "settings.openPlatformMcp": "MCP servers →",
-    "settings.openConnectExternal": "Connect external agent →",
+    "settings.openPlatformMcp": "MCP servers",
+    "settings.openConnectExternal": "Connect external agent",
     "settings.skillsHint": "Enabled skills appear in the composer after typing $.",
     "settings.skillsEmpty": "No project skills yet",
     "settings.skillsEmptyBefore": "Add reusable instructions in ",
@@ -473,7 +473,12 @@
     "workspace.profileReadOnly": "Read-only",
     "workspace.profileAllHint": "All tools allowed by your selected tool policy.",
     "workspace.profileDevHint": "Standard development tools; MCP configuration changes are blocked.",
-    "workspace.profileReadOnlyHint": "Read, search, and report only. Mutations and thread sending are blocked."
+    "workspace.profileReadOnlyHint": "Read, search, and report only. Mutations and thread sending are blocked.",
+
+    "todo.status.completed": "Completed",
+    "todo.status.inProgress": "In progress",
+    "todo.status.blocked": "Blocked",
+    "todo.status.pending": "Pending"
   },
   "errors": {}
 }

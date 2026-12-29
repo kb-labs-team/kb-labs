@@ -7,7 +7,7 @@ import {
   UIProgress,
   UITag,
   UIAlert,
-  UISkeleton,
+  UISkeletonDashboard,
   UIIcon,
   usePluginI18n,
 } from '@kb-labs/sdk/studio';
@@ -37,8 +37,12 @@ function deltaLabel(value: number, invert = false): React.ReactNode {
   if (value === 0) return null;
   const positive = invert ? value < 0 : value > 0;
   const color = positive ? 'var(--success-text)' : 'var(--error-text)';
-  const arrow = value > 0 ? '▲' : '▼';
-  return <span className={styles.delta} style={{ color }}>{arrow} {Math.abs(value)}</span>;
+  return (
+    <span className={styles.delta} style={{ color, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+      <UIIcon name={value > 0 ? 'arrow-up' : 'arrow-down'} size="xs" />
+      <span>{Math.abs(value)}</span>
+    </span>
+  );
 }
 
 const DIMENSIONS: Array<{ key: keyof DimensionScores; labelKey: string; fallback: string; icon: string }> = [
@@ -56,7 +60,7 @@ export function OverviewTab() {
   const { data: historyData, isLoading: historyLoading } = useData<HistoryResponse>('/v1/plugins/quality/history');
 
   if (statsLoading || healthLoading || historyLoading) {
-    return <UISkeleton active lines={8} className={styles.loadingSkeleton} />;
+    return <UISkeletonDashboard metrics={4} chart={false} tableRows={5} className={styles.loadingSkeleton} />;
   }
 
   const delta = historyData?.delta;

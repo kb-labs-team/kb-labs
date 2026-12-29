@@ -3,7 +3,7 @@ import { Link, useInRouterContext } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UIButton, UIDrawer, UIDropdown, UIEmptyState, UIIcon, UIInput, UIModal,
-  UIPage, UIPageHeader, UISkeleton, UIStatusBadge, UITable, UITimestamp,
+  UIPage, UIPageHeader, UISkeletonTable, UIStatusBadge, UITable, UITimestamp,
   formatErrorMessage, useAsyncAction, type UITableColumn,
   UITooltip,
 } from '@kb-labs/studio-ui-kit';
@@ -193,7 +193,7 @@ export function ProjectsPage() {
       {error && <div role="alert" className={styles.error}>{describe(error, t('projects.page.requestFailed', undefined, 'Project request failed. Please try again.'))}
         <UIButton variant="text" onClick={() => void refetch()}>{t('projects.page.retry', undefined, 'Retry')}</UIButton>
       </div>}
-      {isLoading ? <UISkeleton active lines={5} /> : projects?.length ? (
+      {isLoading ? <UISkeletonTable columns={['2fr', '2fr', '110px', '110px']} rows={5} /> : projects?.length ? (
         <UITable<ProjectEntry>
           ariaLabel={t('projects.page.tableAria', undefined, 'Registered projects')}
           columns={columns}

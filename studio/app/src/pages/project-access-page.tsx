@@ -29,7 +29,7 @@ import {
   UIPageHeader,
   UISegmented,
   UISelect,
-  UISkeleton,
+  UISkeletonTable,
   UISpace,
   UITable,
   UITag,
@@ -392,7 +392,7 @@ function ProjectAccessContent() {
       )}
 
       {loading ? (
-        <UISkeleton active lines={6} />
+        <UISkeletonTable columns={['2fr', '140px', '120px', '100px']} rows={5} />
       ) : (
         <>
           {/* Visibility section (S-401.2, S-401.5) */}

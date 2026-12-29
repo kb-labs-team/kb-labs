@@ -12,7 +12,7 @@ import {
   UIEmptyState,
   UIErrorState,
   UIInput,
-  UISkeleton,
+  UISkeletonDetail,
   UITabs,
   UITag,
   UITooltip,
@@ -307,7 +307,10 @@ export function LogInspectorDrawer({
       )}
     />
   ) : relatedLoading ? (
-    <UISkeleton active lines={5} />
+    <UISkeletonDetail
+      variant="drawer"
+      label={t('observability.logs.loadingDetails', undefined, 'Loading log details…')}
+    />
   ) : relatedError ? (
     <UIErrorState
       layout="panel"

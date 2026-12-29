@@ -60,15 +60,15 @@ export function TrustTierBadge({ tier }: { tier: TrustTier }) {
   const { t } = useLocale();
   switch (tier) {
     case 'official':
-      return <UITag color="blue">{t('plugins.trust.tierOfficial', undefined, 'Official')}</UITag>;
+      return <UITag variant="info">{t('plugins.trust.tierOfficial', undefined, 'Official')}</UITag>;
     case 'verified-org':
-      return <UITag color="cyan">{t('plugins.trust.tierVerifiedOrg', undefined, 'Verified Org')}</UITag>;
+      return <UITag variant="info">{t('plugins.trust.tierVerifiedOrg', undefined, 'Verified Org')}</UITag>;
     case 'community':
-      return <UITag color="default">{t('plugins.trust.tierCommunity', undefined, 'Community')}</UITag>;
+      return <UITag variant="neutral">{t('plugins.trust.tierCommunity', undefined, 'Community')}</UITag>;
     case 'trusted-local':
-      return <UITag color="green">{t('plugins.trust.tierTrustedLocal', undefined, 'Trusted (local)')}</UITag>;
+      return <UITag variant="success">{t('plugins.trust.tierTrustedLocal', undefined, 'Trusted (local)')}</UITag>;
     default:
-      return <UITag color="orange">{t('plugins.trust.tierUntrusted', undefined, 'Untrusted')}</UITag>;
+      return <UITag variant="warning">{t('plugins.trust.tierUntrusted', undefined, 'Untrusted')}</UITag>;
   }
 }
 

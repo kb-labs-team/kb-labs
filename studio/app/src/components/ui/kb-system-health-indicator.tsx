@@ -150,10 +150,16 @@ export function KBSystemHealthIndicator({
                   : t('shell.systemHealth.redisDisabled', undefined, 'Redis: disabled')}
               </div>
               {health.redisEnabled && (
-                <div className={health.redisHealthy ? styles.successMeta : styles.errorMeta}>
-                  {health.redisHealthy
-                    ? t('shell.systemHealth.redisHealthy', undefined, 'healthy ✓')
-                    : t('shell.systemHealth.redisUnhealthy', undefined, 'unhealthy ✗')}
+                <div
+                  className={health.redisHealthy ? styles.successMeta : styles.errorMeta}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                >
+                  <UIIcon name={health.redisHealthy ? 'check-circle' : 'x-circle'} size="xs" />
+                  <span>
+                    {health.redisHealthy
+                      ? t('shell.systemHealth.redisHealthy', undefined, 'healthy')
+                      : t('shell.systemHealth.redisUnhealthy', undefined, 'unhealthy')}
+                  </span>
                 </div>
               )}
             </div>
@@ -167,11 +173,11 @@ export function KBSystemHealthIndicator({
     return (
       <UIButton
         variant="text"
-        size="small"
+        size="sm"
         icon={<UISpinIndicator size="small" tone="inherit" />}
         className={styles.loadingButton}
       >
-        {t('shell.systemHealth.loading', undefined, 'Loading...')}
+        {t('shell.systemHealth.loading', undefined, 'Loading…')}
       </UIButton>
     );
   }

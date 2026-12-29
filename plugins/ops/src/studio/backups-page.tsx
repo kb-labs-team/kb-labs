@@ -8,7 +8,7 @@ import {
   UIPage,
   UIPageHeader,
   UIProgress,
-  UISkeleton,
+  UISkeletonTable,
   UIStack,
   UITable,
   UITag,
@@ -58,7 +58,7 @@ export default function BackupsPage() {
         }
       />
       {isLoading ? (
-        <UISkeleton active lines={6} />
+        <UISkeletonTable columns={['2fr', '120px', '120px', '100px']} rows={5} />
       ) : error || !data ? (
         <UIAlert
           variant="error"

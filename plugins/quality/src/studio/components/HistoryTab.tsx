@@ -6,7 +6,7 @@ import {
   UITable,
   UITag,
   UIAlert,
-  UISkeleton,
+  UISkeletonDashboard,
   UISpace,
   UIIcon,
   UIButton,
@@ -21,12 +21,20 @@ function gradeVariant(grade?: string): UITagVariant {
   return ({ A: 'success', B: 'info', C: 'warning', D: 'error', F: 'error' } as Record<string, UITagVariant>)[grade ?? ''] ?? 'default';
 }
 
-function deltaCell(value: number, lowerIsBetter = true): React.ReactNode {
+function deltaCell(value: number, t: ReturnType<typeof usePluginI18n>['t'], lowerIsBetter = true): React.ReactNode {
   if (value === 0) return <span style={{ color: 'var(--text-secondary)' }}>—</span>;
   const good = lowerIsBetter ? value < 0 : value > 0;
   const color = good ? 'var(--success-text)' : 'var(--error-text)';
-  const arrow = value > 0 ? '▲' : '▼';
-  return <span style={{ color }}>{arrow} {Math.abs(value)}</span>;
+  const directionLabel = value > 0
+    ? t('history.delta.increased', undefined, 'increased by')
+    : t('history.delta.decreased', undefined, 'decreased by');
+  return (
+    <span style={{ color, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+      <UIIcon name={value > 0 ? 'arrow-up' : 'arrow-down'} size="xs" />
+      <span className={styles.srOnly}>{directionLabel} </span>
+      <span>{Math.abs(value)}</span>
+    </span>
+  );
 }
 
 export function HistoryTab() {
@@ -97,7 +105,7 @@ export function HistoryTab() {
   }
 
   if (isLoading) {
-    return <UISkeleton active lines={8} className={styles.loadingSkeleton} />;
+    return <UISkeletonDashboard metrics={3} chart tableRows={5} className={styles.loadingSkeleton} />;
   }
 
   const snapshots = data?.snapshots ?? [];
@@ -114,13 +122,13 @@ export function HistoryTab() {
             </span>
           ) : (
             <div className={styles.deltaRow}>
-              <div><span className={styles.deltaLabel}>{t('history.delta.score', undefined, 'Score')} </span>{deltaCell(delta.score, false)}</div>
-              <div><span className={styles.deltaLabel}>{t('history.delta.violations', undefined, 'Violations')} </span>{deltaCell(delta.layeringViolations)}</div>
-              <div><span className={styles.deltaLabel}>{t('metrics.anyCount', undefined, 'Any count')} </span>{deltaCell(delta.anyCount)}</div>
-              <div><span className={styles.deltaLabel}>{t('history.delta.tsIgnore', undefined, 'Ts-ignore')} </span>{deltaCell(delta.tsIgnoreCount)}</div>
-              <div><span className={styles.deltaLabel}>{t('metrics.unusedFiles', undefined, 'Unused files')} </span>{deltaCell(delta.unusedFiles)}</div>
-              <div><span className={styles.deltaLabel}>{t('metrics.unusedDeps', undefined, 'Unused deps')} </span>{deltaCell(delta.unusedDeps)}</div>
-              <div><span className={styles.deltaLabel}>{t('metrics.avgInstability', undefined, 'Avg instability')} </span>{deltaCell(parseFloat(delta.avgInstability.toFixed(2)))}</div>
+              <div><span className={styles.deltaLabel}>{t('history.delta.score', undefined, 'Score')} </span>{deltaCell(delta.score, t, false)}</div>
+              <div><span className={styles.deltaLabel}>{t('history.delta.violations', undefined, 'Violations')} </span>{deltaCell(delta.layeringViolations, t)}</div>
+              <div><span className={styles.deltaLabel}>{t('metrics.anyCount', undefined, 'Any count')} </span>{deltaCell(delta.anyCount, t)}</div>
+              <div><span className={styles.deltaLabel}>{t('history.delta.tsIgnore', undefined, 'Ts-ignore')} </span>{deltaCell(delta.tsIgnoreCount, t)}</div>
+              <div><span className={styles.deltaLabel}>{t('metrics.unusedFiles', undefined, 'Unused files')} </span>{deltaCell(delta.unusedFiles, t)}</div>
+              <div><span className={styles.deltaLabel}>{t('metrics.unusedDeps', undefined, 'Unused deps')} </span>{deltaCell(delta.unusedDeps, t)}</div>
+              <div><span className={styles.deltaLabel}>{t('metrics.avgInstability', undefined, 'Avg instability')} </span>{deltaCell(parseFloat(delta.avgInstability.toFixed(2)), t)}</div>
             </div>
           )}
         </UICard>

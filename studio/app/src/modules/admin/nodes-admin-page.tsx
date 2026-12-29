@@ -19,7 +19,7 @@ import {
   UIPageHeader,
   UISegmented,
   UISelect,
-  UISkeleton,
+  UISkeletonTable,
   UIStatusBadge,
   UITable,
   UITag,
@@ -746,9 +746,11 @@ export function NodesAdminPage({ projects: explicitProjects }: NodesAdminPagePro
         )}
 
         {loading ? (
-          <div role="status" aria-label={t('admin.nodes.loading', undefined, 'Loading execution nodes…')}>
-            <UISkeleton active lines={5} />
-          </div>
+          <UISkeletonTable
+            columns={['2fr', '110px', '120px', '120px', '90px']}
+            rows={5}
+            label={t('admin.nodes.loading', undefined, 'Loading execution nodes…')}
+          />
         ) : error ? (
           <UIErrorState
             layout="panel"
@@ -1046,8 +1048,8 @@ export function NodesAdminPage({ projects: explicitProjects }: NodesAdminPagePro
 
           <div className={styles.onboardingFooter}>
             <a className={styles.docsLink} href={onboarding.docsUrl}>
+              <UIIcon name="book" size="sm" />
               <span>{t('admin.nodes.onboarding.docsLink', undefined, 'Execution nodes documentation')}</span>
-              <UIIcon name="arrow-right" size="sm" />
             </a>
           </div>
         </div>

@@ -9,8 +9,8 @@ import {
   useMutateData,
   useData,
   usePluginI18n,
-  UISpin,
-  UISkeleton,
+  UISkeletonDetail,
+  UISkeletonList,
   UIModalConfirm,
   UIPopover,
   UITooltip,
@@ -57,7 +57,7 @@ export function ConversationView({ turns, isLoading, isError, onRetry, sessionId
 
   if (isLoading) {
     return (
-      <UISkeleton active lines={5} className={styles.loadingSkeleton} />
+      <UISkeletonList rows={4} avatar="circle" trailing="none" bordered={false} className={styles.loadingSkeleton} />
     );
   }
 
@@ -525,7 +525,7 @@ function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreami
           </p>
         )}
 
-        {todoList != null && <TodoView todoList={todoList} token={token} />}
+        {todoList != null && <TodoView todoList={todoList} token={token} t={t} />}
 
         {isError && step.error && (
           <p className={styles.stepError} style={{ color: token.colorError }}>{step.error}</p>
@@ -848,7 +848,7 @@ function FileChangeRow({ change, sessionId, turnId, onDismiss, token, t }: FileC
       </div>
       {open && (
         <div className={styles.fileChangeDiff}>
-          {diffLoading && <UISpin size="small" />}
+          {diffLoading && <UISkeletonDetail variant="code" />}
           {diffData?.diff && <DiffView diff={diffData.diff} token={token} />}
           {diffError && <span className={styles.diffError} style={{ color: token.colorError }}>{t('conversation.diffLoadError', undefined, 'Failed to load diff')} <UIButton size="small" onClick={() => void refetchDiff()}>{t('conversation.retryDiff', undefined, 'Retry diff')}</UIButton></span>}
         </div>
@@ -871,25 +871,35 @@ interface TodoListData {
   items: TodoItemData[];
 }
 
-const TODO_STATUS_ICON: Record<string, string> = {
-  completed: '✓',
-  'in-progress': '●',
-  blocked: '✕',
-  pending: '○',
+const TODO_STATUS_ICON: Record<string, { name: string; color: 'success' | 'error' | 'tertiary' | 'inherit'; spin?: boolean }> = {
+  completed: { name: 'check-circle', color: 'success' },
+  'in-progress': { name: 'loader', color: 'inherit', spin: true },
+  blocked: { name: 'x-circle', color: 'error' },
+  pending: { name: 'circle', color: 'tertiary' },
 };
 
-function TodoView({ todoList, token }: { todoList?: TodoListData; token: Token }) {
+function TodoView({ todoList, token, t }: { todoList?: TodoListData; token: Token; t: TranslateFn }) {
   if (!todoList?.items?.length) { return null; }
   const completed = todoList.items.filter((i) => i.status === 'completed').length;
+  const todoStatusLabels: Record<TodoItemData['status'], string> = {
+    completed: t('todo.status.completed', undefined, 'Completed'),
+    'in-progress': t('todo.status.inProgress', undefined, 'In progress'),
+    blocked: t('todo.status.blocked', undefined, 'Blocked'),
+    pending: t('todo.status.pending', undefined, 'Pending'),
+  };
   return (
     <div className={styles.todoBox} style={{ background: token.colorFillTertiary, borderRadius: token.borderRadius }}>
       <div className={styles.todoCount} style={{ color: token.colorTextTertiary }}>
         {completed}/{todoList.items.length}
       </div>
-      <UIList size="small" split={false} dataSource={todoList.items} rowKey="id" renderItem={(item) => (
+      <UIList size="small" split={false} dataSource={todoList.items} rowKey="id" renderItem={(item) => {
+          const spec = TODO_STATUS_ICON[item.status] ?? { name: 'circle', color: 'tertiary' as const };
+          const statusLabel = todoStatusLabels[item.status] ?? item.status;
+          return (
           <UIListItem className={styles.todoItem}>
             <span className={styles.todoBullet}>
-              {TODO_STATUS_ICON[item.status] ?? '○'}
+              <UIIcon name={spec.name} size="xs" color={spec.color} spin={spec.spin} />
+              <span className={styles.srOnly}>{statusLabel}: </span>
             </span>
             {item.status === 'completed' ? (
               <UITypographyText type="success" className={styles.todoTextDone}>{item.description}</UITypographyText>
@@ -902,7 +912,8 @@ function TodoView({ todoList, token }: { todoList?: TodoListData; token: Token }
               <UITypographyText type="secondary" className={styles.todoPriority}>{item.priority}</UITypographyText>
             )}
           </UIListItem>
-        )} />
+          );
+        }} />
     </div>
   );
 }

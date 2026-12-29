@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { UICard } from '../../core/UICard';
-import { UISkeleton } from '../../feedback/UISkeleton';
+import { UISkeletonChart } from '../../feedback/UISkeleton';
 import { UIEmptyState } from '../../feedback/UIEmptyState';
 import { UISegmented } from '../../navigation/UISegmented';
 
@@ -83,7 +83,7 @@ export function UIChartCard({
     >
       <div style={{ minHeight: height, display: 'flex', flexDirection: 'column', justifyContent: empty || loading ? 'center' : 'stretch' }}>
         {loading ? (
-          <UISkeleton active lines={5} />
+          <UISkeletonChart height={height} label={`Loading ${title}`} />
         ) : empty ? (
           <UIEmptyState title={emptyTitle} description={emptyDescription} />
         ) : (
