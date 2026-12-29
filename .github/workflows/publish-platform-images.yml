@@ -47,10 +47,10 @@ on:
         required: false
         default: true
       tag_latest:
-        description: Also tag pushed images as :latest (defaults to true on stable/release runs)
+        description: Also tag pushed images as :latest (defaults to false; :latest advances via atomic promotion after Ring 0)
         type: boolean
         required: false
-        default: true
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -88,14 +88,17 @@ on:
         required: false
         default: true
       tag_latest:
-        description: Also tag pushed images as :latest (defaults to true on stable/release runs)
+        description: Also tag pushed images as :latest (defaults to false; :latest advances via atomic promotion after Ring 0)
         type: boolean
         required: false
-        default: true
+        default: false
     outputs:
       manifest_artifact:
         description: Name of the uploaded platform images manifest artifact
         value: ${{ jobs.manifest.outputs.manifest_artifact }}
+      pinned_compose_artifact:
+        description: Name of the artifact containing docker-compose.pinned.yml
+        value: ${{ jobs.manifest.outputs.pinned_compose_artifact }}
       manifest_sha256:
         description: SHA-256 hex digest of platform-images.json
         value: ${{ jobs.manifest.outputs.manifest_sha256 }}
@@ -157,7 +160,7 @@ jobs:
             channel="stable"
             is_stable="true"
             push_images="true"
-            tag_latest="true"
+            tag_latest="false"
           else
             version="$INPUT_VERSION"
             ref="${INPUT_REF:-$DEFAULT_SHA}"
@@ -176,10 +179,10 @@ jobs:
             else
               push_images="true"
             fi
-            if [ "$INPUT_TAG_LATEST" = "false" ]; then
-              tag_latest="false"
-            else
+            if [ "$INPUT_TAG_LATEST" = "true" ]; then
               tag_latest="true"
+            else
+              tag_latest="false"
             fi
           fi
 
@@ -324,6 +327,9 @@ jobs:
           set -euo pipefail
           tar -xf .kb/platform-deploy-artifacts.tar -C .kb
           rm -f .kb/platform-deploy-artifacts.tar
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
       - name: Login to GHCR
         if: needs.prepare.outputs.push_images == 'true'
@@ -336,16 +342,16 @@ jobs:
         id: tags
         env:
           IMAGE_NAME: ${{ matrix.image }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           {
             echo "tags<<EOF"
             echo "ghcr.io/kb-labs-team/${IMAGE_NAME}:${IMAGE_TAG}"
-            if [ "$EVENT_NAME" = "release" ] || [ "$IS_STABLE" = "true" ]; then
-              if [ "$TAG_LATEST" = "true" ]; then
-                echo "ghcr.io/kb-labs-team/${IMAGE_NAME}:latest"
-              fi
+            # :latest is NEVER advanced automatically on release/staging events;
+            # it moves via atomic-promote-pointers.mjs after Ring 0 passes (or
+            # only when a caller explicitly passes tag_latest=true on stable).
+            if [ "$IS_STABLE" = "true" ] && [ "$TAG_LATEST" = "true" ]; then
+              echo "ghcr.io/kb-labs-team/${IMAGE_NAME}:latest"
             fi
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
@@ -363,8 +369,25 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/release/smoke-test-platform-image.sh "$IMAGE_NAME" "kb-smoke/${IMAGE_NAME}:verify"
+      - name: Guard immutable version tag against conflicting revision
+        id: guard
+        if: needs.prepare.outputs.push_images == 'true'
+        env:
+          IMAGE_NAME: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          out="$(node tools/release/ghcr-digest-guard.mjs check-tag \
+            --image "ghcr.io/kb-labs-team/${IMAGE_NAME}" \
+            --tag "$IMAGE_TAG" \
+            --expected-revision "$SOURCE_COMMIT")"
+          echo "$out"
+          status="$(node -e 'const r = JSON.parse(process.argv[1]); console.log(r.status);' "$out")"
+          existing_digest="$(node -e 'const r = JSON.parse(process.argv[1]); console.log(r.existingDigest ?? "");' "$out")"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "existing_digest=$existing_digest" >> "$GITHUB_OUTPUT"
       - name: Build and push image
         id: build
+        if: needs.prepare.outputs.push_images != 'true' || steps.guard.outputs.status != 'match-revision'
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
         with:
           context: .
@@ -384,15 +407,17 @@ jobs:
         if: needs.prepare.outputs.push_images == 'true'
         env:
           IMAGE_NAME: ${{ matrix.image }}
-          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          PUSHED_DIGEST: ${{ steps.build.outputs.digest }}
+          EXISTING_DIGEST: ${{ steps.guard.outputs.existing_digest }}
         run: |
           set -euo pipefail
+          IMAGE_DIGEST="${PUSHED_DIGEST:-$EXISTING_DIGEST}"
           if ! [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
             echo "Missing or invalid image digest for $IMAGE_NAME: $IMAGE_DIGEST" >&2
             exit 1
           fi
           mkdir -p .kb/image-digests
-          node <<'EOF'
+          IMAGE_DIGEST="$IMAGE_DIGEST" node <<'EOF'
           const fs = require("node:fs");
           const payload = { image: process.env.IMAGE_NAME, digest: process.env.IMAGE_DIGEST };
           fs.writeFileSync(`.kb/image-digests/${payload.image}.json`, `${JSON.stringify(payload, null, 2)}\n`);
@@ -412,14 +437,16 @@ jobs:
       needs.prepare.result == 'success' &&
       needs.images.result == 'success' &&
       needs.prepare.outputs.push_images == 'true' &&
-      needs.prepare.outputs.has_candidate_metadata == 'true'
+      (needs.prepare.outputs.has_candidate_metadata == 'true' || github.event_name == 'release')
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: read
       id-token: write
       attestations: write
     outputs:
       manifest_artifact: platform-images-manifest
+      pinned_compose_artifact: platform-images-manifest
       manifest_sha256: ${{ steps.generate.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -437,6 +464,7 @@ jobs:
           path: .kb/image-digests
       - name: Generate platform image manifest
         id: generate
+        if: needs.prepare.outputs.has_candidate_metadata == 'true'
         env:
           REPOSITORY: ${{ github.repository }}
           COMMIT: ${{ needs.prepare.outputs.commit }}
@@ -457,6 +485,33 @@ jobs:
             --out platform-images.json \
             --sha256-out platform-images.sha256
           echo "sha256=$(tr -d '[:space:]' < platform-images.sha256)" >> "$GITHUB_OUTPUT"
+      - name: Login to GHCR for digest verification
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Render and verify digest-pinned Compose override and GHCR digests
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          HAS_CANDIDATE_METADATA: ${{ needs.prepare.outputs.has_candidate_metadata }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_CANDIDATE_METADATA" = "true" ]; then
+            node tools/release/ghcr-digest-guard.mjs render-compose \
+              --manifest platform-images.json \
+              --out docker-compose.pinned.yml
+          else
+            node tools/release/ghcr-digest-guard.mjs render-compose \
+              --digests-dir .kb/image-digests \
+              --out docker-compose.pinned.yml
+          fi
+          node tools/release/ghcr-digest-guard.mjs validate-compose \
+            --file docker-compose.pinned.yml
+          node tools/release/ghcr-digest-guard.mjs check-manifest \
+            --compose docker-compose.pinned.yml \
+            --tag "$VERSION" \
+            --require-exists
       - name: Upload platform images manifest
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -464,8 +519,11 @@ jobs:
           path: |
             platform-images.json
             platform-images.sha256
+            docker-compose.pinned.yml
+          if-no-files-found: warn
           retention-days: 30
       - name: Attest platform images manifest provenance
+        if: needs.prepare.outputs.has_candidate_metadata == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: platform-images.json
@@ -473,7 +531,14 @@ jobs:
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$RELEASE_TAG" platform-images.json platform-images.sha256 --clobber
+          HAS_CANDIDATE_METADATA: ${{ needs.prepare.outputs.has_candidate_metadata }}
+        run: |
+          set -euo pipefail
+          files=(docker-compose.pinned.yml)
+          if [ "$HAS_CANDIDATE_METADATA" = "true" ]; then
+            files+=(platform-images.json platform-images.sha256)
+          fi
+          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
 
   preview_manifest:
     name: Emit preview image manifest
