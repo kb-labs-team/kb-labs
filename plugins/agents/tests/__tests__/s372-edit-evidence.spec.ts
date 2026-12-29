@@ -7,6 +7,7 @@ import { DEFAULT_FEATURE_FLAGS } from '../../src/contracts/control.js';
 import { createEventBus } from '../../src/core/execution/event-bus-impl.js';
 import { ContextFilterMiddleware } from '../../src/core/middleware/builtin/context-filter-middleware.js';
 import { FactSheetMiddleware } from '../../src/core/middleware/builtin/factsheet-middleware.js';
+import { SystemPromptBuilder } from '../../src/core/prompt/system-prompt-builder.js';
 import { MiddlewarePipeline } from '../../src/core/middleware/pipeline.js';
 import { makeLLMCtx, makeRunCtx, makeToolExecCtx } from '../../src/sdk/testing.js';
 import {
@@ -74,7 +75,9 @@ it('retains successful edits after recap drops the tool exchanges', async () => 
     expect(system).toContain('fs_write "settings.ts" — created, 3 lines');
     expect(system).toContain('fs_patch "settings.ts" — lines 3–3, 1 removed, 2 added');
     expect(system).toContain('fs_replace "settings.ts" — 1 replacement(s), first change at line 3');
-    expect(system).toMatch(/inspect the current files.*read-back.*run relevant checks/i);
+    expect(system).not.toContain('Before reporting, inspect');
+    const instructions = await new SystemPromptBuilder().build({workingDir, responseMode: 'auto', isSubAgent: false});
+    expect(instructions).toMatch(/read-back confirms only the text written.*re-read only.*run relevant tests/i);
     for (const value of [secret, 'missing.ts', existing]) {
       expect(system).not.toContain(value);
     }

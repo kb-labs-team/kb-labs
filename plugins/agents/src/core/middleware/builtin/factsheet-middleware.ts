@@ -276,7 +276,7 @@ export class FactSheetMiddleware implements AgentMiddleware {
         sections.push(overlap > 0 ? ['# Additional file edits', ...entries].join('\n') : [
           '# File edits recorded in this run',
           ...entries,
-          'Before reporting, inspect the current files using permitted read-back or narrow ranges and run relevant checks. Reuse green checks until the next edit.',
+          'After edits, run relevant checks. Reuse passing results until the next edit.',
         ].join('\n'));
       }
     }
