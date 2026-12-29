@@ -1,6 +1,16 @@
+<% if (it.mode === 'standalone') { %>
+import nodeConfig from '@kb-labs/devkit/tsup/node';
+
+// Keep the public preset's manifest emitter and declaration entry points.
+export default {
+  ...nodeConfig,
+  entry: ['src/index.ts', 'src/manifest.ts', 'src/**/*.ts', '!src/**/*.test.ts'<%= it.blocks.includes('studio') ? ", '!src/studio/**'" : '' %>],
+  dts: { resolve: true, entry: nodeConfig.entry },
+};
+<% } else { %>
 import { createPluginConfig } from '@kb-labs/devkit/tsup/plugin';
 
 export default createPluginConfig({
-  entry: ['src/index.ts', 'src/manifest.ts', 'src/**/*.ts', '!src/**/*.test.ts'<%= it.blocks.includes('studio') ? ", '!src/studio/**'" : '' %>],<% if (it.mode === 'standalone') { %>
-  dts: { resolve: true },<% } %>
+  entry: ['src/index.ts', 'src/manifest.ts', 'src/**/*.ts', '!src/**/*.test.ts'<%= it.blocks.includes('studio') ? ", '!src/studio/**'" : '' %>],
 });
+<% } %>

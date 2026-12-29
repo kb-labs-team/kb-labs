@@ -6,7 +6,7 @@
  * `services/marketplace/api`'s own tests).
  */
 
-import { mkdtemp, mkdir, readFile, rm, realpath, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -97,6 +97,28 @@ describe("createPluginsRoutes", () => {
   }
 
   // S-182.13
+  // case: S-468.12
+  it("local review reads inert manifest data without linking or following outside paths", async () => {
+    const marketplace = stubMarketplace({linkPackage: vi.fn()});
+    const instance = await setup(marketplace);
+    const dir = join(projectDir, ".kb/plugins/demo");
+    const id = "@acme/demo";
+    await mkdir(join(dir, "dist/widgets"), {recursive:true});
+    await writeFile(join(dir, "package.json"), JSON.stringify({name:id,version:"1.0.0"}));
+    const review = (slug: string) => instance.inject({method:"GET",url:"/api/v1/plugins/local-review",query:{projectId,slug}});
+    expect((await review("demo")).statusCode).toBe(404);
+    const started = Date.now();
+    const permissions = {fs:{read:["src/**"]}};
+    await writeFile(join(dir,"dist/manifest.json"), JSON.stringify({schema:"kb.plugin/3",id,version:"1.0.0",permissions,studio:{pages:[{route:"/p/demo"}]}}));
+    await writeFile(join(dir,"dist/widgets/remoteEntry.js"),"throw Error('never import')");
+    expect((await review("demo")).json().data).toMatchObject({id,permissions,route:"/p/demo",linked:false});
+    expect((await review("demo")).json().data.builtAt).toBeGreaterThanOrEqual(started - 1);
+    expect((await review("../demo")).statusCode).toBe(400);
+    await symlink(dir,join(projectDir,".kb/plugins/alias"));
+    expect((await review("alias")).statusCode).toBe(404);
+    expect(marketplace.linkPackage).not.toHaveBeenCalled();
+  });
+
   it("reads a shared checkout as platform inventory without promoting mutations", async () => {
     const marketplace = stubMarketplace({
       listPackages: vi.fn().mockResolvedValue({

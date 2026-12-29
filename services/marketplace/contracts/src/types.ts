@@ -3,8 +3,7 @@
  * Shared types for the KB Labs marketplace ecosystem.
  */
 
-import type { ManifestV3 } from '@kb-labs/plugin-contracts';
-import type { MarketplaceLockEntry, MarketplaceResolvedIdentity, MarketplaceIdentityResolution, MarketplaceEntry, MarketplaceAdapterEntry } from '@kb-labs/plugin-contracts';
+import type { ManifestV3, MarketplaceLockEntry, MarketplaceResolvedIdentity, MarketplaceIdentityResolution, MarketplaceEntry, MarketplaceAdapterEntry } from '@kb-labs/plugin-contracts';
 import type { EntityKind, EntitySignature } from '@kb-labs/plugin-contracts';
 
 // ---------------------------------------------------------------------------
@@ -351,6 +350,8 @@ export type MarketplaceEntryWithId = MarketplaceLockEntry & {
  */
 export type ScopedMarketplaceEntry = MarketplaceEntryWithId & {
   scope: MarketplaceScope;
+  /** Declared permissions from the cached plugin manifest for review. */
+  permissions?: ManifestV3['permissions'];
   /**
    * Whether execution still requires explicit trust approval under S-433.
    * Derived from the same policy as runtime enforcement without mutating

@@ -58,6 +58,25 @@ describe('local plugin DX and unified versioning (S-406)', () => {
     });
   }
 
+  // case: S-432.8
+  it('lists the linked project plugin permissions for review in its own scope', async () => {
+    const projectRoot = path.join(rootDir, 'project');
+    await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+    const permissions = { fs: { read: ['src/**'] } };
+    const manifest = { schema: 'kb.plugin/3', id: '@acme/local-demo', version: '0.1.0', permissions };
+    await fs.writeFile(path.join(externalDir, 'dist', 'manifest.json'), JSON.stringify(manifest));
+    await fs.writeFile(path.join(externalDir, 'dist', 'manifest.js'), `export const manifest = ${JSON.stringify(manifest)};\n`);
+    const service = makeService(true);
+    await service.link({ scope: 'project', projectRoot }, externalDir, undefined, { external: true });
+    const entries = await service.list({ scope: 'project', projectRoot });
+    expect(entries[0]).toMatchObject({ id: '@acme/local-demo', permissions });
+    expect(await service.list({ scope: 'platform' })).toEqual([]);
+    await writeLocalPlugin(externalDir, '@acme/local-demo', '2.122.0', '0.2.0');
+    const changed = await service.list({ scope: 'project', projectRoot });
+    expect(changed[0]?.integrity).not.toBe(entries[0]?.integrity);
+    expect(changed[0]?.permissions).toBeUndefined();
+  });
+
   // case: S-406.1
   it('installs a local directory and .tgz tarball directly in local topology', async () => {
     const service = makeService(true);

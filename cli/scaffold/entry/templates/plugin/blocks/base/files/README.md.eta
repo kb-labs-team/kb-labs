@@ -61,6 +61,18 @@ kb <%= it.name %> hello --who=World   # same, explicit
 
 ---
 
+## Verify changes
+
+From the plugin directory, run the complete local check before linking or handing off changes.
+
+```bash
+npm run verify
+```
+
+This type-checks, runs tests with one worker, and builds the plugin and any Studio remote.
+
+---
+
 ## Configuration
 
 ```jsonc
@@ -138,9 +150,14 @@ src/
 **Getting started**
 
 ```bash
+<% if (it.mode === 'standalone') { %>
+npm install
+npm run verify
+<% } else { %>
 pnpm install
 pnpm build
 pnpm kb <%= it.name %> hello
+<% } %>
 ```
 
 **What to edit**

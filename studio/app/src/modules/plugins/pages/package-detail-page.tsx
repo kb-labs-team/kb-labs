@@ -276,11 +276,14 @@ export function PackageDetailPage() {
   useMarketplaceVisit(displayName || undefined, targetIdentity ? `${packageKind}:${targetIdentity}` : undefined, visitedIcon);
 
   const [computedPermFp, setComputedPermFp] = useState<string | null>(null);
-  const rawPermsKey = manifest ? (manifest.permissions === undefined ? '__undefined__' : JSON.stringify(manifest.permissions)) : '';
+  const reviewPermissions = installedEntry?.source === 'local'
+    ? installedEntry.permissions
+    : manifest ? (manifest.permissions ?? {}) : undefined;
+  const rawPermsKey = JSON.stringify(reviewPermissions) ?? '';
 
   useEffect(() => {
     let active = true;
-    if (!manifest || typeof globalThis.crypto?.subtle?.digest !== 'function') {
+    if (reviewPermissions === undefined || typeof globalThis.crypto?.subtle?.digest !== 'function') {
       setComputedPermFp(null);
       return;
     }
@@ -314,7 +317,7 @@ export function PackageDetailPage() {
       }
       return [];
     };
-    const canonical = manifest.permissions === undefined ? [] : [...new Set(normalize(manifest.permissions))].sort();
+    const canonical = [...new Set(normalize(reviewPermissions))].sort();
     const bytes = new TextEncoder().encode(JSON.stringify(canonical));
     void globalThis.crypto.subtle.digest('SHA-256', bytes).then((hash) => {
       if (!active) return;
@@ -850,7 +853,7 @@ export function PackageDetailPage() {
         const permissionsDrifted = Boolean(
           matchingGrant
           && matchingGrant.permissionsFingerprint
-          && (!manifest || !computedPermFp || matchingGrant.permissionsFingerprint !== computedPermFp),
+          && (reviewPermissions === undefined || !computedPermFp || matchingGrant.permissionsFingerprint !== computedPermFp),
         );
         const driftReason: 'version' | 'digest' | 'permissions' | 'source' | 'key' | undefined = !matchingGrant
           ? undefined
@@ -879,8 +882,8 @@ export function PackageDetailPage() {
               {...(resolvedPath ? { resolvedPath } : {})}
               isLinked={isLinkedEntry}
               isLocalTopology={isLocalTopology}
-              permissions={manifest?.permissions ? permissionLabels(manifest.permissions) : []}
-              rawPermissions={manifest?.permissions}
+              permissions={permissionLabels(reviewPermissions)}
+              rawPermissions={reviewPermissions}
               canManageTrust={getStudioAccess(auth).canManageMarketplaceTrust}
               onChanged={() => {
                 void queryClient.invalidateQueries({ queryKey: ['marketplace'] });

@@ -1731,6 +1731,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
     const merged = mergeScopedEntries(perScope);
     const enriched: ScopedMarketplaceEntry[] = [];
+    const manifests = new Map<MarketplaceScope, ReturnType<typeof readManifestCache>>();
     for (const entry of merged.entries) {
       const entryScopeRoot = resolveScopeRoot(this.roots, { scope: entry.scope, projectRoot: ctx.projectRoot });
       const packageRoot = await this.resolveEntryPath(entryScopeRoot, entry);
@@ -1770,6 +1771,18 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           ...(primaryKind ? { primaryKind } : {}),
           ...(provides ? { provides } : {}),
         };
+      }
+      if (entry.source === 'local' && packageRoot && next.primaryKind === 'plugin' && next.integrity) {
+        if (!manifests.has(entry.scope)) {
+          manifests.set(entry.scope, readManifestCache(entryScopeRoot, entry.scope));
+        }
+        const cache = await manifests.get(entry.scope);
+        const cached = cache?.entries?.[entry.id];
+        if (cached?.manifestType === 'plugin' && cached.integrity === next.integrity) {
+          // Distinguish a known empty declaration from missing or stale review data.
+          const permissions = cached.manifest.permissions ?? {};
+          next = { ...next, permissions: permissions as NonNullable<ScopedMarketplaceEntry['permissions']> };
+        }
       }
       const isAdapter = next.primaryKind === 'adapter' || filter?.kind === 'adapter' || detectedKind === 'adapter';
       if (isAdapter) {

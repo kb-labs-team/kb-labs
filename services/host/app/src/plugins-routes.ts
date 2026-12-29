@@ -21,6 +21,8 @@
  * round-trip badly as URL-encoded path segments.
  */
 
+import { resolve } from "node:path";
+import { readLocalPluginReview } from "./local-plugin-review.js";
 import { realpath, stat } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
@@ -657,6 +659,42 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
         return sendPluginError(request, reply, projectErrorEnvelope(error), error);
       }
     });
+
+    app.get<{ Querystring: { projectId?: string; slug?: string } }>(
+      "/api/v1/plugins/local-review", async (request, reply) => {
+        if (authEnabled || process.env.KB_SECURED_MODE === "true" || process.env.KB_TOPOLOGY === "secured") {
+          return sendEnvelope(reply, createErrorEnvelope("KB_AUTH_FORBIDDEN", { details: { permission: "local topology" } }));
+        }
+        const { projectId, slug } = request.query;
+        if (!requireProjectScope(reply, projectId, authEnabled)) {return reply;}
+        if (!slug || !/^[a-z0-9][a-z0-9-]{0,80}$/.test(slug)) {
+          return sendEnvelope(reply, invalidBody("slug", "expected a local plugin folder name"));
+        }
+        const authz = await authorizeProjectPlugins(request, reply, projectId, PERMISSIONS.PLUGINS_WRITE);
+        if (!authz.allowed) {return reply;}
+        try {
+          const projectRoot = await resolveProjectRoot(registry, projectId);
+          const shared = options.platformRoot && await realpath(options.platformRoot) === projectRoot;
+          const review = !shared && await readLocalPluginReview(projectRoot, slug);
+          if (!review) {
+            return sendEnvelope(reply, createErrorEnvelope("KB_RUNTIME_RESOURCE_NOT_FOUND", {
+              details: { route: "/api/v1/plugins/local-review" },
+              message: "No built local Studio plugin was found in the selected project.",
+            }));
+          }
+          const { entries } = await marketplace.listPackages({ scope: "project", projectRoot }, authz.auth);
+          const existing = entries.find(entry => entry.id === review.id);
+          if (existing && (existing.source !== "local" || !existing.link || !existing.enabled ||
+            resolve(projectRoot, existing.link) !== review.path)) {
+            return sendEnvelope(reply, invalidBody("slug", "another project package already uses this identity"));
+          }
+          reply.header("Cache-Control", "no-store");
+          return sendData(reply, { ...review, linked: Boolean(existing) });
+        } catch (error) {
+          return sendPluginError(request, reply, projectErrorEnvelope(error), error);
+        }
+      },
+    );
 
     app.post<{ Body: { projectId?: unknown; path?: unknown } }>("/api/v1/plugins/link", async (request, reply) => {
       if (process.env.KB_SECURED_MODE === "true" || process.env.KB_TOPOLOGY === "secured") {

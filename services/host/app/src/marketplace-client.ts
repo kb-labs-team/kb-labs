@@ -31,6 +31,7 @@ export interface MarketplaceAdapterMeta {
 }
 
 export interface MarketplacePackageEntry {
+  link?: string;
   id: string;
   version: string;
   source: string;

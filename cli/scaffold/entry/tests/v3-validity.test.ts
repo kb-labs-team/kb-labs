@@ -35,6 +35,38 @@ async function buildFor(blocks: string[]) {
 }
 
 describe('generated plugin manifest passes V3 validation', () => {
+  // case: S-003.12
+  it('uses the public node preset for standalone plugins while preserving manifest emission', async () => {
+    const entity = await loadEntity(templatesRoot, 'plugin');
+    for (const blocks of [['base', 'cli'], ['base', 'cli', 'studio']]) {
+      const { files } = await build({ entity, selectedBlockIds: blocks,
+        context: { ...baseCtx, mode: 'standalone', vars: { ...baseCtx.vars, mode: 'standalone' }, blocks } });
+      const config = files.find(f => f.path === 'tsup.config.ts')?.contents;
+      expect(config).toContain('@kb-labs/devkit/tsup/node');
+      expect(config).toContain('...nodeConfig');
+      expect(config).not.toContain('devkit/tsup/plugin');
+    }
+    const local = await buildFor(['base', 'cli']);
+    expect(local.files.find(f => f.path === 'tsup.config.ts')?.contents).toContain('devkit/tsup/plugin');
+  });
+
+  // case: S-003.2
+  it('resolves the greeting test import to the rendered source before building', async () => {
+    const { files } = await buildFor(['base', 'cli', 'studio']);
+    const test = files.find(file => file.path === 'src/core/tests/hello.test.ts');
+    const specifier = test?.contents.match(/import \{ hello \} from ['"]([^'"]+)['"]/)?.[1];
+    expect(specifier).toBeDefined();
+    const source = resolve(dirname(test!.path), specifier!.replace(/\.js$/, '.ts'));
+    expect(files.map(file => resolve(file.path))).toContain(source);
+  });
+
+  // case: S-003.2
+  it('ships CSS module types with the Studio block', async () => {
+    const { files } = await buildFor(['base', 'cli', 'studio']);
+    const types = files.find(file => file.path === 'src/studio/css.d.ts');
+    expect(types?.contents).toContain("declare module '*.module.css'");
+  });
+
   const combos: string[][] = [
     ['base'],
     ['base', 'cli'],

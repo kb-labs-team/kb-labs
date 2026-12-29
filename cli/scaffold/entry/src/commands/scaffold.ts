@@ -279,7 +279,12 @@ async function runDefault(
       },
       {
         header: 'Next steps',
-        items: entityArg === 'plugin' ? [
+        items: entityArg === 'plugin' && mode === 'standalone' ? [
+          `cd ${outRoot}`,
+          'If dependencies are missing, run npm install',
+          'npm run verify',
+          'After approval, connect in Studio or run kb marketplace link . --scope project',
+        ] : entityArg === 'plugin' ? [
           `cd ${outRoot}`,
           'pnpm install',
           'pnpm -w build',
