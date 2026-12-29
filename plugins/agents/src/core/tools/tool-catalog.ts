@@ -4,7 +4,7 @@ export const TOOL_SEARCH_DEFINITION: ToolDefinition = {
   type: 'function',
   function: {
     name: 'tool_search',
-    description: 'Call visible tools directly. Search only for missing tools by name or group. Use matches on the next request. For a via result inspect the schema with that search tool, then use its MCP call tool.',
+    description: 'Find available tools by name or group. Matching tools become available on the next request. If a result has a via field, use that search tool to inspect its schema before calling through the corresponding MCP call tool.',
     parameters: {
       type: 'object',
       properties: { query: { type: 'string', description: 'Tool name or group, such as filesystem, memory, or delegation.' } },

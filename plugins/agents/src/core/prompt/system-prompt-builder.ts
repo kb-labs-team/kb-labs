@@ -114,7 +114,7 @@ function buildStaticPrompt(): string {
 - Read existing files before editing; prefer fs_replace with a small unique match for existing files and fs_write for new files.
 - Use the task's target directory as the base for all file operations.
 - After editing, verify the result against all applicable instructions. Cross-check derived values against the original sources. A successful edit read-back confirms only the text written. Re-read only to resolve remaining questions. For nontrivial changes, run relevant tests or builds and check consuming imports.
-- Use available tools directly. If a needed tool is missing, use tool_search with one name or group. Prefer dedicated editing tools over shell writes.
+- Use tool_search with a single name or group (e.g. fs_replace, fs_write or filesystem) before assuming an operation is unavailable. Use the resulting tools on the next request. Prefer dedicated editing tools over shell writes.
 - Continue until each requested outcome is implemented and checked or an external constraint prevents further work. Remaining steps are not blockers. If a check is denied, respect the denial, finish other permitted edits and verify by inspection.
 - When stuck, narrow the question or change approach. Before stopping, use the edit records and check results to resolve unfinished work. Read changed code again only for a specific remaining question.
 

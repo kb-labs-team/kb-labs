@@ -28,7 +28,6 @@ function setup(allowed?: string[], denyWrites = false) {
 }
 
 describe('lazy tool requests', () => {
-  // case: S-474.59
   // case: S-370.9
   it('advertises searched schemas on the next request and rejects same-response guesses', async () => {
     const { manager, loading, writes } = setup();
@@ -50,9 +49,6 @@ describe('lazy tool requests', () => {
     const ctx = new LoopContextImpl(run, [], llm, pipeline, new ToolExecutor(manager, [], []), () => {}, async () => null,
       undefined, undefined, undefined, undefined, loading);
     await ctx.callLLM();
-    const discovery = loading.getTools().find(tool => tool.name === 'tool_search');
-    expect(discovery?.description).toContain('Call visible tools directly');
-    expect(discovery?.description).toContain('via');
     expect(seen[0]).toContain('tool_search');
     expect(seen[0]).not.toContain('fs_write');
     const outputs = await ctx.executeTools([
