@@ -26,8 +26,12 @@ import { PLATFORM_ADMIN_PATHS } from './platform-paths';
 import styles from './updates-page.module.css';
 
 function formatBytes(bytes: number | undefined): string | null {
-  if (!bytes || bytes <= 0) return null;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  if (!bytes || bytes <= 0) {
+    return null;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${Math.round(bytes / 1024)} KB`;
+  }
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
@@ -252,7 +256,9 @@ export function UpdatesPage({ onReloadAssets }: UpdatesPageProps = {}) {
   const downloadSize = formatBytes(available?.downloadBytes);
 
   const handleApply = async () => {
-    if (!available) return;
+    if (!available) {
+      return;
+    }
     setActionError(null);
     try {
       const result = await applyMutation.mutateAsync({
@@ -349,9 +355,9 @@ export function UpdatesPage({ onReloadAssets }: UpdatesPageProps = {}) {
         <UIAlert
           variant="warning"
           showIcon
+          className={styles.alertSpaced}
           message={data.lastError.message}
           description={data.lastError.hint}
-          style={{ marginBottom: 16 }}
         />
       )}
 
@@ -359,9 +365,9 @@ export function UpdatesPage({ onReloadAssets }: UpdatesPageProps = {}) {
         <UIAlert
           variant="error"
           showIcon
+          className={styles.alertSpaced}
           message={actionError.code ? `${actionError.code}: ${actionError.message}` : actionError.message}
           description={actionError.hint}
-          style={{ marginBottom: 16 }}
         />
       )}
 
@@ -482,6 +488,7 @@ export function UpdatesPage({ onReloadAssets }: UpdatesPageProps = {}) {
             <UIAlert
               variant="warning"
               showIcon
+              className={styles.alertSpacedSm}
               data-testid="updates-plugin-ops-blocked-alert"
               message={t(
                 'admin.updates.pluginOpsUnsupportedTitle',
@@ -493,7 +500,6 @@ export function UpdatesPage({ onReloadAssets }: UpdatesPageProps = {}) {
                 undefined,
                 'Coordinated plugin updates and automatic pausing are not enabled yet. Update or disable the listed plugins in Marketplace first.',
               )}
-              style={{ marginBottom: 12 }}
             />
           )}
 
@@ -667,7 +673,7 @@ export function UpdatesPage({ onReloadAssets }: UpdatesPageProps = {}) {
                 <div key={entry.version} className={styles.notesEntry}>
                   <span className={styles.versionMono}>{entry.version}</span>
                   {entry.breaking && (
-                    <span className={`${styles.pill} ${styles.pillWarning}`} style={{ marginLeft: 8 }}>
+                    <span className={`${styles.pill} ${styles.pillWarning} ${styles.pillInline}`}>
                       {t('admin.updates.badgeBreaking', undefined, 'Breaking')}
                     </span>
                   )}

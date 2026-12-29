@@ -102,6 +102,24 @@ test('Administration -> Updates executes real check API and renders cleanly acro
   // Verify real Marketplace boundary link exists
   await expect(page.getByRole('link', { name: /Open Marketplace|Открыть Маркетплейс/i })).toBeVisible();
 
+  // Verify real platform liveness beyond /health 200 (updates status, projects, marketplace).
+  const updatesApi = await page.request.get(`${gateway}/api/v1/admin/platform/updates`);
+  expect(updatesApi.status(), 'GET /api/v1/admin/platform/updates status').toBe(200);
+  const updatesPayload = (await updatesApi.json()) as {
+    ok?: boolean;
+    data?: { currentVersion?: string; deploymentMode?: string; channel?: string };
+  };
+  expect(updatesPayload.ok).toBe(true);
+  expect(typeof updatesPayload.data?.currentVersion).toBe('string');
+  expect(typeof updatesPayload.data?.deploymentMode).toBe('string');
+  expect(typeof updatesPayload.data?.channel).toBe('string');
+
+  const projectsApi = await page.request.get(`${gateway}/api/v1/projects`);
+  expect(projectsApi.status(), 'GET /api/v1/projects status').toBe(200);
+
+  const marketplaceApi = await page.request.get(`${gateway}/api/v1/marketplace/packages?scope=platform`);
+  expect(marketplaceApi.status(), 'GET /api/v1/marketplace/packages status').toBe(200);
+
   // Trigger real HTTP POST /api/v1/admin/platform/updates/check via Check now or Retry
   const checkBtn = page.getByRole('button', { name: /Check now|Проверить сейчас|Retry|Повторить/i }).first();
   if (await checkBtn.isVisible() && await checkBtn.isEnabled()) {

@@ -436,7 +436,7 @@
   padding: 12px 16px;
   border-bottom: 1px solid var(--border-primary);
   background: transparent;
-  transition: background-color 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
 }
 
 .pinnedRow:last-child {

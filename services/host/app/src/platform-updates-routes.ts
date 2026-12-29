@@ -30,7 +30,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import path from "node:path";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { PERMISSIONS } from "@kb-labs/core-contracts";
 import { createErrorEnvelope } from "@kb-labs/core-platform";
 import type { HostRoutes } from "@kb-labs/gateway-app";
@@ -199,12 +199,12 @@ export function compareSemver(aRaw: string, bRaw: string): number {
   if (!a || !b) {
     return aRaw.localeCompare(bRaw);
   }
-  if (a.major !== b.major) return a.major - b.major;
-  if (a.minor !== b.minor) return a.minor - b.minor;
-  if (a.patch !== b.patch) return a.patch - b.patch;
-  if (a.prerelease.length === 0 && b.prerelease.length === 0) return 0;
-  if (a.prerelease.length === 0) return 1;
-  if (b.prerelease.length === 0) return -1;
+  if (a.major !== b.major) {return a.major - b.major;}
+  if (a.minor !== b.minor) {return a.minor - b.minor;}
+  if (a.patch !== b.patch) {return a.patch - b.patch;}
+  if (a.prerelease.length === 0 && b.prerelease.length === 0) {return 0;}
+  if (a.prerelease.length === 0) {return 1;}
+  if (b.prerelease.length === 0) {return -1;}
   // Same X.Y.Z canary suffixes are ordered equal unless identical (S-023.22).
   if (a.prerelease[0] === "canary" && b.prerelease[0] === "canary") {
     return aRaw === bRaw ? 0 : 1;
@@ -213,12 +213,12 @@ export function compareSemver(aRaw: string, bRaw: string): number {
   for (let i = 0; i < len; i++) {
     const ap = a.prerelease[i];
     const bp = b.prerelease[i];
-    if (ap === undefined) return -1;
-    if (bp === undefined) return 1;
+    if (ap === undefined) {return -1;}
+    if (bp === undefined) {return 1;}
     const an = /^\d+$/.test(ap) ? Number(ap) : null;
     const bn = /^\d+$/.test(bp) ? Number(bp) : null;
     if (an !== null && bn !== null) {
-      if (an !== bn) return an - bn;
+      if (an !== bn) {return an - bn;}
     } else if (an !== null) {
       return -1;
     } else if (bn !== null) {
@@ -259,28 +259,28 @@ function matchesComparator(version: ParsedSemver, comparator: string): boolean {
   // Ignore prerelease tag when checking base compatibility range like ^2.0.0 against 2.1.0-canary.abc
   const baseVersion: ParsedSemver = { ...version, prerelease: [] };
   const cmp = (a: ParsedSemver, b: ParsedSemver) => {
-    if (a.major !== b.major) return a.major - b.major;
-    if (a.minor !== b.minor) return a.minor - b.minor;
+    if (a.major !== b.major) {return a.major - b.major;}
+    if (a.minor !== b.minor) {return a.minor - b.minor;}
     return a.patch - b.patch;
   };
   const diff = cmp(baseVersion, target);
 
-  if (op === ">=") return diff >= 0;
-  if (op === ">") return diff > 0;
-  if (op === "<=") return diff <= 0;
-  if (op === "<") return diff < 0;
+  if (op === ">=") {return diff >= 0;}
+  if (op === ">") {return diff > 0;}
+  if (op === "<=") {return diff <= 0;}
+  if (op === "<") {return diff < 0;}
   if (op === "^") {
-    if (diff < 0) return false;
-    if (target.major > 0) return baseVersion.major === target.major;
-    if (target.minor > 0) return baseVersion.major === 0 && baseVersion.minor === target.minor;
+    if (diff < 0) {return false;}
+    if (target.major > 0) {return baseVersion.major === target.major;}
+    if (target.minor > 0) {return baseVersion.major === 0 && baseVersion.minor === target.minor;}
     return baseVersion.major === 0 && baseVersion.minor === 0 && baseVersion.patch === target.patch;
   }
   if (op === "~") {
-    if (diff < 0) return false;
+    if (diff < 0) {return false;}
     return baseVersion.major === target.major && (minor === null || baseVersion.minor === target.minor);
   }
-  if (minor === null) return baseVersion.major === target.major;
-  if (patch === null) return baseVersion.major === target.major && baseVersion.minor === target.minor;
+  if (minor === null) {return baseVersion.major === target.major;}
+  if (patch === null) {return baseVersion.major === target.major && baseVersion.minor === target.minor;}
   return diff === 0;
 }
 
@@ -326,19 +326,19 @@ export function sanitizeReleaseNotesMarkdown(raw: string): string {
 }
 
 function isPrivateOrMetadataIp(address: string): boolean {
-  if (address === "169.254.169.254" || address.startsWith("169.254.")) return true;
-  if (address === "127.0.0.1" || address.startsWith("127.") || address === "::1") return true;
-  if (address.startsWith("10.")) return true;
-  if (address.startsWith("192.168.")) return true;
-  if (address.startsWith("0.")) return true;
+  if (address === "169.254.169.254" || address.startsWith("169.254.")) {return true;}
+  if (address === "127.0.0.1" || address.startsWith("127.") || address === "::1") {return true;}
+  if (address.startsWith("10.")) {return true;}
+  if (address.startsWith("192.168.")) {return true;}
+  if (address.startsWith("0.")) {return true;}
   const m172 = /^172\.(\d{1,3})\./.exec(address);
   if (m172) {
     const second = Number(m172[1]);
-    if (second >= 16 && second <= 31) return true;
+    if (second >= 16 && second <= 31) {return true;}
   }
   const lower = address.toLowerCase();
-  if (lower.startsWith("fe80:") || lower.startsWith("fc") || lower.startsWith("fd")) return true;
-  if (lower === "::") return true;
+  if (lower.startsWith("fe80:") || lower.startsWith("fc") || lower.startsWith("fd")) {return true;}
+  if (lower === "::") {return true;}
   return false;
 }
 
@@ -579,7 +579,7 @@ async function readResponseTextBounded(response: Response, maxBytes: number): Pr
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {break;}
       if (value) {
         total += value.byteLength;
         if (total > maxBytes) {
@@ -671,7 +671,7 @@ export function readMarketplaceV3InstalledPlugins(platformRoot: string): Install
     path.join(platformRoot, "..", "state", "marketplace.lock"),
   ];
   for (const lockPath of lockCandidates) {
-    if (!existsSync(lockPath)) continue;
+    if (!existsSync(lockPath)) {continue;}
     let parsed: unknown;
     try {
       parsed = JSON.parse(readFileSync(lockPath, "utf8"));
@@ -762,10 +762,10 @@ export async function readInstalledReceiptVersion(platformRoot: string): Promise
     path.join(platformRoot, "..", "..", "receipt.json"),
   ];
   for (const candidate of candidates) {
-    if (!existsSync(candidate)) continue;
+    if (!existsSync(candidate)) {continue;}
     try {
       const parsed: unknown = JSON.parse(await readFile(candidate, "utf8"));
-      if (!isRecord(parsed)) continue;
+      if (!isRecord(parsed)) {continue;}
       const plan = isRecord(parsed.plan) ? parsed.plan : undefined;
       const graph = plan && isRecord(plan.serviceGraph) ? plan.serviceGraph : undefined;
       const version =
@@ -992,7 +992,7 @@ export function createPlatformUpdatesRoutes(options: PlatformUpdatesRoutesOption
         launcherClient: options.launcherClient,
         getRbac: options.getRbac,
       });
-      if (!principal) return;
+      if (!principal) {return;}
       return sendData(reply, await buildStatusPayload(false));
     });
 
@@ -1005,7 +1005,7 @@ export function createPlatformUpdatesRoutes(options: PlatformUpdatesRoutesOption
         launcherClient: options.launcherClient,
         getRbac: options.getRbac,
       });
-      if (!principal) return;
+      if (!principal) {return;}
       return sendData(reply, await buildStatusPayload(true));
     });
 
@@ -1023,7 +1023,7 @@ export function createPlatformUpdatesRoutes(options: PlatformUpdatesRoutesOption
         },
         PERMISSIONS.PLATFORM_UPDATES_MANAGE,
       );
-      if (!principal) return;
+      if (!principal) {return;}
 
       const deploymentMode = await resolveDeploymentMode();
       if (deploymentMode !== "local-managed") {
@@ -1193,7 +1193,7 @@ export function createPlatformUpdatesRoutes(options: PlatformUpdatesRoutesOption
           },
           true,
         );
-        if (!principal) return;
+        if (!principal) {return;}
         const operationId = request.params.operationId.trim();
         if (!operationId) {
           return sendEnvelope(reply, invalidBody("operationId", "is required"));

@@ -134,13 +134,17 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(catalogBody));
     });
-    await new Promise<void>((resolve) => catalogServer.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => {
+      catalogServer.listen(0, '127.0.0.1', resolve);
+    });
     const addr = catalogServer.address() as { port: number };
     catalogUrl = `http://127.0.0.1:${addr.port}/release-index.json`;
   });
 
   afterAll(async () => {
-    await new Promise<void>((resolve) => catalogServer.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+      catalogServer.close(() => resolve());
+    });
   });
 
   // case: S-474.14
@@ -298,7 +302,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
       allowlistedMirrors: [new URL(catalogUrl).origin],
       getCurrentVersion: async () => ({ version: '2.124.0', channel: 'stable' }),
       fetchImpl: async () => {
-        if (shouldFail) throw new Error('network down');
+        if (shouldFail) {throw new Error('network down');}
         return new Response(JSON.stringify(catalogBody), { status: 200, headers: { 'content-type': 'application/json' } });
       },
     }));
@@ -743,7 +747,9 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
           }),
         );
       });
-      await new Promise<void>((resolve) => controlServer.listen(0, '127.0.0.1', resolve));
+      await new Promise<void>((resolve) => {
+        controlServer.listen(0, '127.0.0.1', resolve);
+      });
       try {
         const addr = controlServer.address() as { port: number };
         writeFileSync(
@@ -759,7 +765,9 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
         const status = await client.getStatus();
         expect(status?.launcher.version).toBe('2.125.0-canary.1');
       } finally {
-        await new Promise<void>((resolve) => controlServer.close(() => resolve()));
+        await new Promise<void>((resolve) => {
+          controlServer.close(() => resolve());
+        });
       }
       // Malformed Marketplace lock fails closed (throws and blocks apply with 409 KB_UPDATE_INCOMPATIBLE).
       const badLockRoot = mkdtempSync(path.join(tmpdir(), 'kb-bad-lock-'));

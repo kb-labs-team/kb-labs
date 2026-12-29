@@ -1,9 +1,8 @@
 import * as React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowUpCircle, RotateCw, X } from 'lucide-react';
 import { useLocale, useNativeAppUpdate } from '@kb-labs/studio-hooks';
 import { useHealthStatus, usePlatformUpdates, useReadyStatus } from '@kb-labs/studio-data-client';
-import { UIButton, UIModal } from '@kb-labs/studio-ui-kit';
+import { UIButton, UIIcon, UIModal } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '@/auth/auth-provider';
 import { getStudioAccess } from '@/auth/studio-access';
 import { useDataSources } from '@/providers/data-sources-provider';
@@ -71,17 +70,18 @@ export function UpdateBanner() {
         className={`${styles.strip} ${isError ? styles.stripError : styles.stripWarning}`}
       >
         <span className={styles.icon}>
-          {isPendingRestart ? <RotateCw size={14} /> : <AlertCircle size={14} />}
+          <UIIcon name={isPendingRestart ? 'sync' : 'warning'} size="sm" />
         </span>
         <span className={styles.message}>{message}</span>
         <span className={styles.spacer} />
-        <button
-          type="button"
+        <UIButton
+          variant="text"
+          size="sm"
           className={styles.actionBtn}
           onClick={() => navigate(PLATFORM_ADMIN_PATHS.UPDATES)}
         >
           {t('shell.updateBanner.openUpdates', undefined, 'Review & act')}
-        </button>
+        </UIButton>
       </div>
     );
   }
@@ -144,7 +144,7 @@ export function UpdateBanner() {
         className={styles.strip}
       >
         <span className={styles.icon}>
-          <ArrowUpCircle size={14} />
+          <UIIcon name="download" size="sm" />
         </span>
         <span className={styles.message}>
           {isNativeOnly
@@ -159,19 +159,19 @@ export function UpdateBanner() {
           </span>
         )}
         <span className={styles.spacer} />
-        <button type="button" className={styles.actionBtn} onClick={handlePrimaryClick}>
+        <UIButton variant="text" size="sm" className={styles.actionBtn} onClick={handlePrimaryClick}>
           {isNativeOnly
             ? t('shell.updateBanner.viewAndUpdateApp', undefined, 'What’s new / Update app')
             : t('shell.updateBanner.whatsNew', undefined, 'What’s new / Update')}
-        </button>
-        <button
-          type="button"
+        </UIButton>
+        <UIButton
+          variant="text"
+          size="sm"
           className={styles.dismissBtn}
+          icon={<UIIcon name="close" size="xs" />}
           aria-label={t('shell.updateBanner.dismiss', undefined, 'Dismiss update banner')}
           onClick={handleDismiss}
-        >
-          <X size={14} />
-        </button>
+        />
       </div>
 
       {nativeAvailable && (
@@ -215,7 +215,7 @@ export function UpdateBanner() {
             )}
           </p>
           {nativeAvailable.notes && (
-            <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', margin: '12px 0' }}>
+            <pre className={styles.notesPre}>
               {nativeAvailable.notes}
             </pre>
           )}

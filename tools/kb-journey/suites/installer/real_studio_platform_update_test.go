@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -144,13 +143,9 @@ func waitForJourneyRestartTerminal(t *testing.T, ctx context.Context, client *co
 // + real loopback HTTP Gateway /health?fresh=1 and /ready verification) end to end
 // for both verified upgrade success, binding conflicts, and verified rollback.
 //
-// Full live binary-backed install/upgrade flows additionally run when
-// KB_CREATE_BIN and sealed release indexes are supplied.
+// Full live binary-backed install/upgrade/liveness flows run in
+// TestRealStudioPlatformUpdateLiveLiveness below.
 func TestRealStudioPlatformUpdateControlFlow(t *testing.T) {
-	kbCreateBin := strings.TrimSpace(os.Getenv("KB_CREATE_BIN"))
-	indexV1 := strings.TrimSpace(os.Getenv("KB_RELEASE_INDEX_V1"))
-	indexV2 := strings.TrimSpace(os.Getenv("KB_RELEASE_INDEX_V2"))
-
 	// Real local HTTP release catalog server.
 	catalogSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -334,21 +329,6 @@ func TestRealStudioPlatformUpdateControlFlow(t *testing.T) {
 		t.Fatalf("expected durable rolledBack at 2.125.0, got %+v", updV3)
 	}
 
-	// Optional full live binary-backed flow when sealed release indexes are supplied.
-	if kbCreateBin == "" || indexV1 == "" || indexV2 == "" {
-		t.Log("live binary-backed phase skipped (set KB_CREATE_BIN, KB_RELEASE_INDEX_V1, KB_RELEASE_INDEX_V2 to execute full sealed install/update)")
-		return
-	}
-	absBin, absV1 := requireExecutableAndFile(t, kbCreateBin, indexV1)
-	absV2 := mustAbsExistingFile(t, "KB_RELEASE_INDEX_V2", indexV2)
-	iso := newIsolatedInstallerEnv(t, absV1)
-	t.Cleanup(func() { stopPlatformHostBestEffort(t, absBin, iso) })
-	_, code, raw := runKBCreateJSON(t, ctx, absBin, iso, "apply", "--index", absV1, "--platform-root", iso.platformRoot, "--gateway-url", iso.gatewayURL, "--components", "", "--json")
-	if code != 0 {
-		t.Fatalf("live V1 apply failed (%d): %s", code, raw)
-	}
-	_, code, raw = runKBCreateJSON(t, ctx, absBin, iso, "update", "--index", absV2, "--platform-root", iso.platformRoot, "--json")
-	if code != 0 {
-		t.Fatalf("live V1->V2 update failed (%d): %s", code, raw)
-	}
+	// Live binary-backed liveness verification lives in TestRealStudioPlatformUpdateLiveLiveness
+	// (real_studio_platform_update_live_test.go).
 }

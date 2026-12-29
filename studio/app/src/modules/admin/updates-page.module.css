@@ -185,6 +185,18 @@
   margin-top: 12px;
 }
 
+.alertSpaced {
+  margin-bottom: 16px;
+}
+
+.alertSpacedSm {
+  margin-bottom: 12px;
+}
+
+.pillInline {
+  margin-left: 8px;
+}
+
 @media (max-width: 767px) {
   .row {
     flex-direction: column;

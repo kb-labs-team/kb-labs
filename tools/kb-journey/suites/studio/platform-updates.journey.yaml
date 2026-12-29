@@ -1,0 +1,48 @@
+schema: kb.journey-spec/v1
+name: studio-platform-updates
+description: Live unmocked Playwright-bridged Studio journey verifying Administration -> Updates check API, responsive/theme/locale craft, post-check platform liveness, and pinned navigation reordering.
+cases:
+  - S-395.9
+  - S-474.1
+  - S-474.7
+  - S-474.15
+vars:
+  playwrightBin: playwright
+  studioE2ECwd: e2e/studio
+  baseUrl: "http://127.0.0.1:4000"
+  reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
+scenarios:
+  - id: studio-platform-updates-and-pinned-order
+    name: Verify platform updates UI, real check API, post-check platform liveness, and pinned nav ordering
+    cases:
+      - S-395.9
+      - S-474.1
+      - S-474.7
+      - S-474.15
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running Studio platform updates specs
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: platform-updates-spec
+        name: Run live Playwright platform updates and pinned-nav specs
+        cases:
+          - S-395.9
+          - S-474.1
+          - S-474.7
+          - S-474.15
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          env:
+            KB_STUDIO_PLATFORM_UPDATES_JOURNEY: "1"
+          args:
+            - scenarios/default/cases/platform-updates.spec.ts
+            - --grep
+            - '@S-(395\.9|474\.1|474\.7|474\.15)\b'

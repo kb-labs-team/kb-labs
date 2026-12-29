@@ -94,6 +94,12 @@
   background: var(--bg-tertiary);
 }
 
+.notesPre {
+  white-space: pre-wrap;
+  font-family: inherit;
+  margin: var(--space-3, 12px) 0;
+}
+
 @media (max-width: 767px) {
   .strip {
     padding: 8px 12px;
