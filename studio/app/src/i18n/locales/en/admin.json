@@ -879,6 +879,8 @@
     "updatesWithPlatform": "Updates with platform",
     "pluginOpsUnsupportedTitle": "Self-update unavailable for affected plugins",
     "pluginOpsUnsupportedDesc": "Coordinated plugin updates and automatic pausing are not enabled yet. Update or disable the listed plugins in Marketplace first.",
+    "moreBlockers": "Show {count} more blocking adapters",
+    "morePausable": "Show {count} more paused plugins",
     "compatibleCollapsed": "{count} extensions compatible",
     "devTitle": "Development source checkout",
     "devDesc": "Self-update and top update banners are disabled in development checkouts.",

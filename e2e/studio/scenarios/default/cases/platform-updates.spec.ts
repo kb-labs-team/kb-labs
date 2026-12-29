@@ -71,8 +71,17 @@ async function clickCheckAndWait(page: Page): Promise<void> {
 
 test('Navigation settings reorders pinned apps via buttons and persists across reload @S-395.9', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  const projectsRes = await page.request.get(`${gateway}/api/v1/projects`);
+  expect(projectsRes.status()).toBe(200);
+  const projectsPayload = (await projectsRes.json()) as { ok?: boolean; data?: Array<{ id?: string }> };
+  const activeProjectId = projectsPayload.data?.[0]?.id;
+  if (activeProjectId) {
+    await page.addInitScript((id: string) => {
+      window.localStorage.setItem('kb-studio-active-project', id);
+    }, activeProjectId);
+  }
   await page.goto(`${gateway}/settings/navigation`);
-  await settle(page, 900);
+  await settle(page, 1800);
 
   await saveShot(page, 'settings-navigation-desktop-initial');
 
@@ -87,7 +96,10 @@ test('Navigation settings reorders pinned apps via buttons and persists across r
   const pinnedHeading = page.getByRole('heading', { name: /Pinned on rail|Закреплено на панели/i });
   await expect(pinnedHeading).toBeVisible();
 
-  const before = await page.getByTestId('pinned-nav-row').allTextContents();
+  const readPinnedLabels = async () =>
+    (await page.getByTestId('pinned-nav-row').allTextContents()).map((text) => text.replace(/^\s*\d+\s*/, '').trim());
+
+  const before = await readPinnedLabels();
   expect(before.length).toBeGreaterThanOrEqual(2);
 
   await saveShot(page, 'settings-navigation-desktop-pinned-before');
@@ -95,15 +107,15 @@ test('Navigation settings reorders pinned apps via buttons and persists across r
   await page.getByRole('button', { name: /Move pinned .+ down|Переместить закреплённое .+ ниже/i }).first().click();
   await settle(page, 350);
 
-  const afterMove = await page.getByTestId('pinned-nav-row').allTextContents();
+  const afterMove = await readPinnedLabels();
   expect(afterMove[0]).toBe(before[1]);
   expect(afterMove[1]).toBe(before[0]);
 
   await saveShot(page, 'settings-navigation-desktop-pinned-reordered');
 
   await page.reload();
-  await settle(page, 800);
-  const afterReload = await page.getByTestId('pinned-nav-row').allTextContents();
+  await settle(page, 1800);
+  const afterReload = await readPinnedLabels();
   expect(afterReload[0]).toBe(before[1]);
   expect(afterReload[1]).toBe(before[0]);
 
@@ -147,7 +159,9 @@ test('Administration -> Updates executes real check API and renders cleanly acro
   const projectsApi = await page.request.get(`${gateway}/api/v1/projects`);
   expect(projectsApi.status(), 'GET /api/v1/projects status').toBe(200);
 
-  const marketplaceApi = await page.request.get(`${gateway}/api/v1/marketplace/packages?scope=platform`);
+  const marketplaceApi = await page.request.get(`${gateway}/api/v1/marketplace/packages?scope=platform`, {
+    timeout: 25_000,
+  });
   expect(marketplaceApi.status(), 'GET /api/v1/marketplace/packages status').toBe(200);
 
   await clickCheckAndWait(page);

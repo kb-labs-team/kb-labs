@@ -25,6 +25,9 @@ import { useDataSources } from '@/providers/data-sources-provider';
 import { PLATFORM_ADMIN_PATHS } from './platform-paths';
 import styles from './updates-page.module.css';
 
+const INLINE_COMPAT_LIMIT = 5;
+const INLINE_COMPAT_PREVIEW = 3;
+
 function formatBytes(bytes: number | undefined): string | null {
   if (!bytes || bytes <= 0) {
     return null;
@@ -504,82 +507,139 @@ export function UpdatesPage({ onReloadAssets }: UpdatesPageProps = {}) {
           )}
 
           {/* Compatibility preflight — 3 buckets */}
-          {preflight && (
-            <>
-              {preflight.blockingAdapters.map((item) => (
-                <div key={item.id} className={styles.row} data-testid="preflight-blocker-row">
-                  <div className={styles.rowLead}>
-                    <span className={styles.rowTitle}>
-                      <span className={`${styles.marker} ${styles.markerError}`} />
-                      {item.name} · {item.version}
-                    </span>
-                    <span className={styles.rowSub}>
-                      {t('admin.updates.blockerReason', { reason: item.reason }, 'Blocks update: {reason}')}
-                    </span>
-                  </div>
-                  <Link to={PLATFORM_ADMIN_PATHS.ADAPTERS}>
-                    {t('admin.updates.openAdapters', undefined, 'Open Adapters →')}
-                  </Link>
-                </div>
-              ))}
+          {preflight && (() => {
+            const visibleBlockers =
+              preflight.blockingAdapters.length > INLINE_COMPAT_LIMIT
+                ? preflight.blockingAdapters.slice(0, INLINE_COMPAT_PREVIEW)
+                : preflight.blockingAdapters;
+            const hiddenBlockers =
+              preflight.blockingAdapters.length > INLINE_COMPAT_LIMIT
+                ? preflight.blockingAdapters.slice(INLINE_COMPAT_PREVIEW)
+                : [];
+            const visiblePausable =
+              preflight.pausablePlugins.length > INLINE_COMPAT_LIMIT
+                ? preflight.pausablePlugins.slice(0, INLINE_COMPAT_PREVIEW)
+                : preflight.pausablePlugins;
+            const hiddenPausable =
+              preflight.pausablePlugins.length > INLINE_COMPAT_LIMIT
+                ? preflight.pausablePlugins.slice(INLINE_COMPAT_PREVIEW)
+                : [];
 
-              {preflight.pausablePlugins.map((item) => (
-                <div key={item.id} className={styles.row} data-testid="preflight-pause-row">
-                  <div className={styles.rowLead}>
-                    <span className={styles.rowTitle}>
-                      <span className={`${styles.marker} ${styles.markerWarning}`} />
-                      {item.name} · {item.version}
-                    </span>
-                    <span className={styles.rowSub}>
-                      {t('admin.updates.pauseDesc', undefined, 'Will be paused (data and settings preserved) until a compatible version is released.')}
-                    </span>
-                  </div>
-                  <span className={`${styles.pill} ${styles.pillWarning}`}>
-                    {t('admin.updates.willPause', undefined, 'Will pause')}
+            const renderBlockerRow = (item: typeof preflight.blockingAdapters[number]) => (
+              <div key={item.id} className={styles.row} data-testid="preflight-blocker-row">
+                <div className={styles.rowLead}>
+                  <span className={styles.rowTitle}>
+                    <span className={`${styles.marker} ${styles.markerError}`} />
+                    {item.name} · {item.version}
+                  </span>
+                  <span className={styles.rowSub}>
+                    {t('admin.updates.blockerReason', { reason: item.reason }, 'Blocks update: {reason}')}
                   </span>
                 </div>
-              ))}
+                <Link to={PLATFORM_ADMIN_PATHS.ADAPTERS}>
+                  {t('admin.updates.openAdapters', undefined, 'Open Adapters →')}
+                </Link>
+              </div>
+            );
 
-              {preflight.autoUpdatable.map((item) => (
-                <div key={item.id} className={styles.row} data-testid="preflight-auto-row">
-                  <div className={styles.rowLead}>
-                    <span className={styles.rowTitle}>
-                      <span className={styles.marker} />
-                      {item.name}
-                    </span>
-                    <span className={styles.rowSub}>
-                      {item.fromVersion} → {item.toVersion}
-                    </span>
-                  </div>
-                  <span className={styles.pill}>
-                    {t('admin.updates.updatesWithPlatform', undefined, 'Updates with platform')}
+            const renderPausableRow = (item: typeof preflight.pausablePlugins[number]) => (
+              <div key={item.id} className={styles.row} data-testid="preflight-pause-row">
+                <div className={styles.rowLead}>
+                  <span className={styles.rowTitle}>
+                    <span className={`${styles.marker} ${styles.markerWarning}`} />
+                    {item.name} · {item.version}
+                  </span>
+                  <span className={styles.rowSub}>
+                    {t('admin.updates.pauseDesc', undefined, 'Will be paused (data and settings preserved) until a compatible version is released.')}
                   </span>
                 </div>
-              ))}
+                <span className={`${styles.pill} ${styles.pillWarning}`}>
+                  {t('admin.updates.willPause', undefined, 'Will pause')}
+                </span>
+              </div>
+            );
 
-              {preflight.compatible.length > 0 && (
-                <div className={styles.row}>
-                  <UIAccordion
-                    items={[
-                      {
-                        key: 'compatible',
-                        label: t('admin.updates.compatibleCollapsed', { count: preflight.compatible.length }, '{count} extensions compatible'),
-                        children: (
-                          <div>
-                            {preflight.compatible.map((item) => (
-                              <div key={item.id} className={styles.rowSub}>
-                                {item.name} · {item.version}
-                              </div>
-                            ))}
-                          </div>
-                        ),
-                      },
-                    ]}
-                  />
-                </div>
-              )}
-            </>
-          )}
+            return (
+              <>
+                {visibleBlockers.map(renderBlockerRow)}
+                {hiddenBlockers.length > 0 && (
+                  <div className={styles.row}>
+                    <UIAccordion
+                      items={[
+                        {
+                          key: 'more-blockers',
+                          label: t(
+                            'admin.updates.moreBlockers',
+                            { count: hiddenBlockers.length },
+                            'Show {count} more blocking adapters',
+                          ),
+                          children: <div>{hiddenBlockers.map(renderBlockerRow)}</div>,
+                        },
+                      ]}
+                    />
+                  </div>
+                )}
+
+                {visiblePausable.map(renderPausableRow)}
+                {hiddenPausable.length > 0 && (
+                  <div className={styles.row}>
+                    <UIAccordion
+                      items={[
+                        {
+                          key: 'more-pausable',
+                          label: t(
+                            'admin.updates.morePausable',
+                            { count: hiddenPausable.length },
+                            'Show {count} more paused plugins',
+                          ),
+                          children: <div>{hiddenPausable.map(renderPausableRow)}</div>,
+                        },
+                      ]}
+                    />
+                  </div>
+                )}
+
+                {preflight.autoUpdatable.map((item) => (
+                  <div key={item.id} className={styles.row} data-testid="preflight-auto-row">
+                    <div className={styles.rowLead}>
+                      <span className={styles.rowTitle}>
+                        <span className={styles.marker} />
+                        {item.name}
+                      </span>
+                      <span className={styles.rowSub}>
+                        {item.fromVersion} → {item.toVersion}
+                      </span>
+                    </div>
+                    <span className={styles.pill}>
+                      {t('admin.updates.updatesWithPlatform', undefined, 'Updates with platform')}
+                    </span>
+                  </div>
+                ))}
+
+                {preflight.compatible.length > 0 && (
+                  <div className={styles.row}>
+                    <UIAccordion
+                      items={[
+                        {
+                          key: 'compatible',
+                          label: t('admin.updates.compatibleCollapsed', { count: preflight.compatible.length }, '{count} extensions compatible'),
+                          children: (
+                            <div>
+                              {preflight.compatible.map((item) => (
+                                <div key={item.id} className={styles.rowSub}>
+                                  {item.name} · {item.version}
+                                </div>
+                              ))}
+                            </div>
+                          ),
+                        },
+                      ]}
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       ) : !data.checkEnabled ? (
         <div className={styles.panel} data-testid="updates-disabled-card">

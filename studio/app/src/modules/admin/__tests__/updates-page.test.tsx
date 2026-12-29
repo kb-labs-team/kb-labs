@@ -363,4 +363,43 @@ describe('UpdatesPage (ADR-0073 / S-474)', () => {
     expect(screen.getByTestId('updates-disabled-card')).toBeTruthy();
     expect(screen.queryByTestId('updates-up-to-date-card')).toBeNull();
   });
+
+  // case: S-474.9
+  it('collapses overflow blocking adapters beyond 5 into an accordion showing 3 inline', () => {
+    mockStatus = {
+      currentVersion: '2.124.0',
+      channel: 'stable',
+      deploymentMode: 'container',
+      canSelfUpdate: false,
+      checkEnabled: true,
+      checkedAt: '2026-12-29T00:00:00Z',
+      lastSuccessfulCheckAt: '2026-12-29T00:00:00Z',
+      lastError: null,
+      availableUpdate: {
+        targetVersion: '3.0.0',
+        channel: 'stable',
+        catalogDigest: 'sha256:v3-many',
+        upgradeClass: 'breaking-migration',
+        releaseNotes: [{ version: '3.0.0', notes: 'Major release notes', breaking: true }],
+      },
+      preflight: {
+        compatible: [],
+        autoUpdatable: [],
+        pausablePlugins: [],
+        blockingAdapters: Array.from({ length: 8 }, (_, idx) => ({
+          id: `adapter-${idx + 1}`,
+          name: `Adapter ${idx + 1}`,
+          version: '2.124.0',
+          reason: 'no compatibility range declared for 3.0.0',
+        })),
+      },
+      pendingRestart: null,
+      activeOperation: null,
+    };
+    renderPage();
+    expect(screen.getAllByTestId('preflight-blocker-row')).toHaveLength(3);
+    const expandBtn = screen.getByRole('button', { name: /Show 5 more blocking adapters/i });
+    fireEvent.click(expandBtn);
+    expect(screen.getAllByTestId('preflight-blocker-row')).toHaveLength(8);
+  });
 });
