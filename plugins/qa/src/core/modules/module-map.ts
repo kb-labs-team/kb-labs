@@ -16,10 +16,17 @@ const AREA_TO_MODULE: Record<string, QAModuleDescriptor> = {
   install: { id: 'installer', label: 'Installer & Updates' },
   update: { id: 'installer', label: 'Installer & Updates' },
   upgrade: { id: 'installer', label: 'Installer & Updates' },
+  onboarding: { id: 'installer', label: 'Installer & Updates' },
+  demo: { id: 'installer', label: 'Installer & Updates' },
 
   cli: { id: 'cli', label: 'CLI & Launcher' },
   scaffold: { id: 'cli', label: 'CLI & Launcher' },
   devkit: { id: 'cli', label: 'CLI & Launcher' },
+  tooling: { id: 'cli', label: 'CLI & Launcher' },
+  'developer-experience': { id: 'cli', label: 'CLI & Launcher' },
+  'developer-tooling': { id: 'cli', label: 'CLI & Launcher' },
+  'developer-workspace': { id: 'cli', label: 'CLI & Launcher' },
+  developer: { id: 'cli', label: 'CLI & Launcher' },
 
   gateway: { id: 'gateway-auth', label: 'Gateway, Auth & RBAC' },
   auth: { id: 'gateway-auth', label: 'Gateway, Auth & RBAC' },
@@ -31,7 +38,9 @@ const AREA_TO_MODULE: Record<string, QAModuleDescriptor> = {
   runtime: { id: 'runtime-host', label: 'Host, Runtime & Sandbox' },
   sandbox: { id: 'runtime-host', label: 'Host, Runtime & Sandbox' },
   execution: { id: 'runtime-host', label: 'Host, Runtime & Sandbox' },
+  'plugin-execution': { id: 'runtime-host', label: 'Host, Runtime & Sandbox' },
   platform: { id: 'runtime-host', label: 'Host, Runtime & Sandbox' },
+  'platform-core': { id: 'runtime-host', label: 'Host, Runtime & Sandbox' },
   'rest-api': { id: 'runtime-host', label: 'Host, Runtime & Sandbox' },
   mcp: { id: 'runtime-host', label: 'Host, Runtime & Sandbox' },
 
@@ -60,6 +69,8 @@ const AREA_TO_MODULE: Record<string, QAModuleDescriptor> = {
   studio: { id: 'studio', label: 'Studio Shell & UI' },
   ui: { id: 'studio', label: 'Studio Shell & UI' },
   i18n: { id: 'studio', label: 'Studio Shell & UI' },
+  preview: { id: 'studio', label: 'Studio Shell & UI' },
+  'viewer-plugin': { id: 'studio', label: 'Studio Shell & UI' },
 
   adapters: { id: 'adapters', label: 'Adapters & Data' },
   storage: { id: 'adapters', label: 'Adapters & Data' },
@@ -72,6 +83,7 @@ const AREA_TO_MODULE: Record<string, QAModuleDescriptor> = {
   observability: { id: 'ops-deploy', label: 'Observability, Ops & Deploy' },
   logs: { id: 'ops-deploy', label: 'Observability, Ops & Deploy' },
   deploy: { id: 'ops-deploy', label: 'Observability, Ops & Deploy' },
+  deployment: { id: 'ops-deploy', label: 'Observability, Ops & Deploy' },
   analytics: { id: 'ops-deploy', label: 'Observability, Ops & Deploy' },
   steward: { id: 'ops-deploy', label: 'Observability, Ops & Deploy' },
 };
@@ -95,7 +107,41 @@ export function resolveModuleForArea(area: string): QAModuleDescriptor {
 }
 
 export function resolveModuleForPath(relPath: string): QAModuleDescriptor {
-  const normalized = relPath.replaceAll('\\', '/').replace(/^\.\//, '');
+  const normalized = relPath.trim().replaceAll('\\', '/').replace(/^\.\//, '');
+  const lower = normalized.toLowerCase();
+
+  // Surface IDs (cli:kb <domain> ..., plugin:@scope/<domain>, adapter:..., kb-create:..., rest:..., e2e:...)
+  if (lower.startsWith('kb-create:')) {
+    return AREA_TO_MODULE.installer!;
+  }
+  if (lower.startsWith('adapter:')) {
+    return AREA_TO_MODULE.adapters!;
+  }
+  if (lower.startsWith('cli:')) {
+    const tokens = lower.slice('cli:'.length).trim().split(/\s+/);
+    const domain = tokens[0] === 'kb' ? tokens[1] : tokens[0];
+    if (domain && AREA_TO_MODULE[domain]) {
+      return AREA_TO_MODULE[domain]!;
+    }
+    return AREA_TO_MODULE.cli!;
+  }
+  if (lower.startsWith('plugin:')) {
+    const slug = lower.slice('plugin:'.length).replace(/^@[^/]+\//, '').split(/[-/]/)[0];
+    if (slug && AREA_TO_MODULE[slug]) {
+      return AREA_TO_MODULE[slug]!;
+    }
+    return AREA_TO_MODULE.plugins!;
+  }
+  if (lower.startsWith('rest:') || lower.startsWith('http:')) {
+    if (lower.includes('/marketplace')) {return AREA_TO_MODULE.marketplace!;}
+    if (lower.includes('/workflow')) {return AREA_TO_MODULE.workflow!;}
+    if (lower.includes('/auth') || lower.includes('/rbac') || lower.includes('/tokens')) {return AREA_TO_MODULE.gateway!;}
+    if (lower.includes('/plugins/qa') || lower.includes('/plugins/quality')) {return AREA_TO_MODULE.qa!;}
+    if (lower.includes('/plugins/mind')) {return AREA_TO_MODULE.mind!;}
+    if (lower.includes('/studio')) {return AREA_TO_MODULE.studio!;}
+    return AREA_TO_MODULE.runtime!;
+  }
+
   if (normalized.startsWith('tools/kb-create')) {
     return AREA_TO_MODULE.installer!;
   }

@@ -40,7 +40,10 @@ import type {
   QAProposalsResponse,
 } from '../../contracts/index.js';
 import {
+  formatSurfaceTargetLabel,
+  isProposalReasonRedundantWithTitle,
   resolveDefaultProposalOption,
+  resolveLocalizedModuleLabel,
   resolveProposalStatusPresentation,
   resolveQaRestEndpoint,
   resolveTriggerPresentation,
@@ -269,12 +272,20 @@ export function ReviewView({
       };
     });
 
+    const displayTitle = stripRedundantTargetPrefix(
+      proposal.title,
+      proposal.stepId,
+      proposal.caseId,
+      proposal.surfaceId,
+    );
+    const showSeparateReason = !isProposalReasonRedundantWithTitle(displayTitle, proposal.reason);
+
     return (
       <div className={styles.detailStack}>
         <div className={styles.detailHeader}>
           <div className={styles.detailMetaLine}>
             <div className={styles.detailContext}>
-              <span>{proposal.module}</span>
+              <span>{resolveLocalizedModuleLabel(proposal.module, t)}</span>
               {proposal.caseId && (
                 <>
                   <span className={styles.dot} aria-hidden="true">·</span>
@@ -285,14 +296,14 @@ export function ReviewView({
                       onNavigateUrl({ tab: 'cases', case: proposal.caseId ?? null })
                     }
                   >
-                    {proposal.caseId}
+                    {proposal.stepId ?? proposal.caseId}
                   </UIButton>
                 </>
               )}
               {proposal.surfaceId && !proposal.caseId && (
                 <>
                   <span className={styles.dot} aria-hidden="true">·</span>
-                  <span>{proposal.surfaceId}</span>
+                  <span>{formatSurfaceTargetLabel(proposal.surfaceId)}</span>
                 </>
               )}
               <UITag variant={triggerPres.variant}>{triggerPres.label}</UITag>
@@ -305,7 +316,7 @@ export function ReviewView({
           </div>
 
           <h2 className={styles.detailTitle}>
-            {stripRedundantTargetPrefix(proposal.title, proposal.caseId ?? proposal.surfaceId)}
+            {displayTitle}
           </h2>
 
           <div className={styles.detailContext}>
@@ -323,12 +334,14 @@ export function ReviewView({
           </div>
         </div>
 
-        <div className={styles.reasonBlock}>
-          <span className={styles.sectionLabel}>
-            {t('review.reasonHeading', undefined, 'Rationale')}
-          </span>
-          <p className={styles.reasonText}>{proposal.reason}</p>
-        </div>
+        {showSeparateReason && (
+          <div className={styles.reasonBlock}>
+            <span className={styles.sectionLabel}>
+              {t('review.reasonHeading', undefined, 'Rationale')}
+            </span>
+            <p className={styles.reasonText}>{proposal.reason}</p>
+          </div>
+        )}
 
         {proposal.proposedDiff && (
           <div className={styles.diffBlock}>
@@ -527,7 +540,20 @@ export function ReviewView({
               const isSelected = activeProposal?.id === item.id;
               const triggerPres = resolveTriggerPresentation(item.trigger, t);
               const itemKeyProps = getItemProps(index);
-              const targetId = item.caseId ?? item.surfaceId ?? item.module;
+              const moduleLabel = resolveLocalizedModuleLabel(item.module, t);
+              const targetId =
+                item.stepId ??
+                item.caseId ??
+                (item.surfaceId ? formatSurfaceTargetLabel(item.surfaceId) : moduleLabel);
+              const strippedTitle = stripRedundantTargetPrefix(
+                item.title,
+                item.stepId,
+                item.caseId,
+                item.surfaceId,
+              );
+              const queueHeadline = isProposalReasonRedundantWithTitle(strippedTitle, targetId)
+                ? item.reason
+                : strippedTitle;
               return (
                 <button
                   key={item.id}
@@ -548,10 +574,10 @@ export function ReviewView({
                     <UITag variant={triggerPres.variant}>{triggerPres.label}</UITag>
                   </div>
                   <span className={styles.queueTitle}>
-                    {stripRedundantTargetPrefix(item.title, targetId)}
+                    {queueHeadline}
                   </span>
                   <div className={styles.queueSub}>
-                    <span>{item.module}</span>
+                    <span>{moduleLabel}</span>
                     <span className={styles.dot} aria-hidden="true">·</span>
                     <UITimestamp value={item.createdAt} mode="relative" />
                   </div>

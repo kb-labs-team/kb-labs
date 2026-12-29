@@ -11,7 +11,7 @@ function fixture(): string {
   temporaryDirectories.push(directory);
   return directory;
 }
-afterEach(() => { for (const directory of temporaryDirectories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
+afterEach(() => { for (const directory of temporaryDirectories.splice(0)) {rmSync(directory, { recursive: true, force: true });} });
 
 function caseDocument(id = 'S-010', extra = '', status = 'active', modes = '[local, secured]'): string {
   return `---\nid: ${id}\ntitle: Marketplace install\npersona: solo-developer\narea: marketplace\npriority: P0\nstatus: ${status}\nrelease: true\nmodes: ${modes}\nsurfaces: [cli, studio]\n${extra}---\n\n## Goal\nInstall a plugin.\n\n## Steps\n| # | Action | Expected |\n|---|---|---|\n| ${id}.1 | Run install | Plugin appears in the project |\n| ${id}.2 | Verify plugin | Plugin command works |\n`;
@@ -56,7 +56,7 @@ describe('QA case catalog diagnostics', () => {
       'missing required frontmatter field persona', 'duplicate step id S-010.1',
       'step id S-011.3 must use S-010.<number>', 'status must be active, planned, draft, or historical',
       'modes must contain local and/or secured',
-    ]) expect(diagnostics.some(item => item.message === expected)).toBe(true);
+    ]) {expect(diagnostics.some(item => item.message === expected)).toBe(true);}
     expect(diagnostics.every(item => item.file.endsWith('S-010.md') && item.line > 0)).toBe(true);
     writeFileSync(join(directory, 'S-010.md'), caseDocument('S-010', 'superseded_by: S-999\n', 'historical').replace(/\n## Steps[\s\S]*$/, '\n'));
     const unknownTarget = parseQACatalog(directory).diagnostics;

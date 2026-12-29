@@ -257,6 +257,56 @@ export function resolveCategoryPresentation(
   }
 }
 
+const CANONICAL_MODULES: ReadonlyArray<{ id: string; enLabel: string }> = [
+  { id: 'qa', enLabel: 'QA & Verification' },
+  { id: 'installer', enLabel: 'Installer & Updates' },
+  { id: 'cli', enLabel: 'CLI & Launcher' },
+  { id: 'gateway-auth', enLabel: 'Gateway, Auth & RBAC' },
+  { id: 'runtime-host', enLabel: 'Host, Runtime & Sandbox' },
+  { id: 'marketplace', enLabel: 'Marketplace & Registry' },
+  { id: 'plugins-config', enLabel: 'Plugins & Configuration' },
+  { id: 'workflows', enLabel: 'Workflows & Automation' },
+  { id: 'agents-delivery', enLabel: 'Agents, Commit & Review' },
+  { id: 'mind', enLabel: 'Mind & Knowledge' },
+  { id: 'studio', enLabel: 'Studio Shell & UI' },
+  { id: 'adapters', enLabel: 'Adapters & Data' },
+  { id: 'ops-deploy', enLabel: 'Observability, Ops & Deploy' },
+  { id: 'platform', enLabel: 'Host, Runtime & Sandbox' },
+  { id: 'general', enLabel: 'General' },
+];
+
+const MODULE_BY_ID = new Map(CANONICAL_MODULES.map((m) => [m.id, m]));
+const MODULE_BY_LABEL_LOWER = new Map(
+  CANONICAL_MODULES.map((m) => [m.enLabel.toLowerCase(), m]),
+);
+
+export function resolveLocalizedModuleLabel(
+  moduleIdOrLabel: string | undefined | null,
+  t: TranslateFn,
+): string {
+  const raw = moduleIdOrLabel?.trim() ?? '';
+  if (!raw) {
+    return t('module.general', undefined, 'General');
+  }
+  const byId = MODULE_BY_ID.get(raw.toLowerCase());
+  if (byId) {
+    return t(`module.${byId.id}`, undefined, byId.enLabel);
+  }
+  const byLabel = MODULE_BY_LABEL_LOWER.get(raw.toLowerCase());
+  if (byLabel) {
+    return t(`module.${byLabel.id}`, undefined, byLabel.enLabel);
+  }
+  return raw;
+}
+
+export function formatSurfaceTargetLabel(surfaceId?: string | null): string {
+  const trimmed = surfaceId?.trim() ?? '';
+  if (!trimmed) {
+    return '';
+  }
+  return trimmed.replace(/^(?:cli|rest|http|plugin|adapter|kb-create|e2e):/i, '').trim() || trimmed;
+}
+
 export function resolveSurfaceKindLabel(kind: QASurfaceKind, t: TranslateFn): string {
   switch (kind) {
     case 'cli':
@@ -392,18 +442,71 @@ export function formatRunIdentifier(runId: string): string {
 
 export function stripRedundantTargetPrefix(
   title: string,
-  targetId?: string | null,
+  ...targetIds: Array<string | null | undefined>
 ): string {
-  const trimmedTitle = title.trim();
-  const trimmedTarget = targetId?.trim();
-  if (!trimmedTitle || !trimmedTarget) {
-    return trimmedTitle;
+  let current = title.trim();
+  if (!current) {
+    return current;
   }
-  const escaped = trimmedTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const stripped = trimmedTitle
-    .replace(new RegExp(`^${escaped}\\s*(?:[—–:-]|·)\\s*`, 'i'), '')
-    .trim();
-  return stripped.length > 0 ? stripped : trimmedTitle;
+  current = current.replace(/^Unmapped\s+/i, '').trim();
+
+  const candidates = new Set<string>();
+  let hasCaseOrStepTarget = false;
+  for (const raw of targetIds) {
+    const t = raw?.trim();
+    if (!t) {
+      continue;
+    }
+    candidates.add(t);
+    const cleaned = formatSurfaceTargetLabel(t);
+    if (cleaned) {
+      candidates.add(cleaned);
+    }
+    if (/^S-\d+/i.test(t)) {
+      hasCaseOrStepTarget = true;
+    }
+  }
+
+  for (const candidate of candidates) {
+    const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const stripped = current
+      .replace(new RegExp(`^${escaped}\\s*(?:[—–:-]|·)\\s*`, 'i'), '')
+      .trim();
+    if (stripped.length > 0 && stripped !== current) {
+      current = stripped;
+    }
+  }
+
+  if (hasCaseOrStepTarget) {
+    const strippedCaseOrStep = current
+      .replace(/^S-\d+(?:\.\d+)?\s*(?:[—–:-]|·)\s*/i, '')
+      .trim();
+    if (strippedCaseOrStep.length > 0) {
+      current = strippedCaseOrStep;
+    }
+  }
+
+  return current;
+}
+
+function normalizeComparableCopy(text: string): string {
+  return text
+    .replace(/\s+/g, ' ')
+    .replace(/[.!?;:…]+$/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+export function isProposalReasonRedundantWithTitle(
+  displayTitle: string,
+  reason: string,
+): boolean {
+  const normTitle = normalizeComparableCopy(displayTitle);
+  const normReason = normalizeComparableCopy(reason);
+  if (!normTitle || !normReason) {
+    return false;
+  }
+  return normTitle === normReason;
 }
 
 export interface SettingsWirePayload {

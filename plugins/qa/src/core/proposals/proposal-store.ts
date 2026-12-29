@@ -380,6 +380,33 @@ function isMachineActorId(actorId: string | undefined): boolean {
   );
 }
 
+function truncateAtWordBoundary(text: string, maxLength: number): string {
+  const collapsed = text.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= maxLength) {
+    return collapsed;
+  }
+  const slice = collapsed.slice(0, maxLength);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(maxLength * 0.55) ? slice.slice(0, lastSpace) : slice;
+  return `${cut.replace(/[.,;:—–-]+$/, '').trim()}…`;
+}
+
+function summarizeProposalHeadline(reason: string, maxLength = 140): string {
+  const firstLine = reason.split(/\r?\n/).find((line) => line.trim().length > 0) ?? reason;
+  const collapsed = firstLine.replace(/\s+/g, ' ').trim();
+  const sentenceBreak = collapsed.search(/[.!?]\s+/);
+  const lead =
+    sentenceBreak > 16 ? collapsed.slice(0, sentenceBreak).trim() : collapsed.replace(/\.$/, '');
+  return truncateAtWordBoundary(lead, maxLength);
+}
+
+function cleanSurfaceLabel(surfaceId: string): string {
+  return surfaceId
+    .trim()
+    .replace(/^(?:cli|rest|http|plugin|adapter|kb-create|e2e):/i, '')
+    .trim();
+}
+
 function buildProposalActivityPrompt(options: {
   targetLabel: string;
   reason: string;
@@ -391,7 +418,7 @@ function buildProposalActivityPrompt(options: {
         .slice(0, 8)
         .join('\n')
     : '';
-  const parts = [`${options.targetLabel} — ${options.reason.slice(0, 280)}`];
+  const parts = [`${options.targetLabel} — ${truncateAtWordBoundary(options.reason, 280)}`];
   if (diffLines) {
     parts.push(diffLines.slice(0, 360));
   }
@@ -988,8 +1015,8 @@ export async function createQAProposal(options: {
     const title =
       input.title?.trim() ||
       (input.caseId
-        ? `${input.stepId ?? input.caseId} — ${reason.slice(0, 96)}`
-        : `Unmapped ${input.surfaceId} — ${reason.slice(0, 80)}`);
+        ? summarizeProposalHeadline(reason, 140)
+        : cleanSurfaceLabel(input.surfaceId ?? targetKey));
     const moduleLabel =
       options.moduleLabel ??
       (input.surfaceId ? resolveModuleForPath(input.surfaceId).label : 'QA & Verification');

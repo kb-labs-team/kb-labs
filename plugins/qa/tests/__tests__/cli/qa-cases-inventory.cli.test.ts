@@ -7,7 +7,7 @@ import command from '../../../src/cli/commands/qa-cases-inventory.js';
 
 const dirs: string[] = [];
 
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { for (const dir of dirs.splice(0)) {rmSync(dir, { recursive: true, force: true });} });
 
 describe('qa:cases-inventory', () => {
   // case: S-328.1

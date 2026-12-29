@@ -45,6 +45,7 @@ import type {
 } from '../../contracts/index.js';
 import {
   resolveCategoryPresentation,
+  resolveLocalizedModuleLabel,
   resolveStepProfileTone,
   resolveSurfaceKindLabel,
   resolveVerificationPresentation,
@@ -243,7 +244,7 @@ export function CasesView({
       }
       return createProposalMutation.mutateAsync({
         surfaceId: activeSurface.id,
-        title: `${activeSurface.label} (${activeSurface.module})`,
+        title: activeSurface.label,
         trigger: 'unmapped_surface',
         reason: surfaceReason.trim(),
       });
@@ -280,7 +281,7 @@ export function CasesView({
     return [
       { label: t('cases.filter.allModules', undefined, 'All modules'), value: '' },
       ...rawModules.map((mod) => ({
-        label: `${mod.label} (${mod.count})`,
+        label: `${resolveLocalizedModuleLabel(mod.id || mod.label, t)} (${mod.count})`,
         value: mod.id,
       })),
     ];
@@ -344,7 +345,7 @@ export function CasesView({
             </span>
           </div>
           <div className={styles.caseSub}>
-            <span>{record.module}</span>
+            <span>{resolveLocalizedModuleLabel(record.module, t)}</span>
             <span className={styles.dot} aria-hidden="true">·</span>
             <span>{record.priority}</span>
             <span className={styles.dot} aria-hidden="true">·</span>
@@ -424,7 +425,7 @@ export function CasesView({
       key: 'module',
       title: t('cases.unmapped.col.module', undefined, 'Module'),
       width: 160,
-      render: (_val, record) => <span>{record.module}</span>,
+      render: (_val, record) => <span>{resolveLocalizedModuleLabel(record.module, t)}</span>,
     },
     {
       key: 'sourcePath',
@@ -639,7 +640,7 @@ export function CasesView({
                       <UITag variant="default">{resolveSurfaceKindLabel(record.kind, t)}</UITag>
                     </div>
                     <div className={styles.mobileMeta}>
-                      <span>{record.module}</span>
+                      <span>{resolveLocalizedModuleLabel(record.module, t)}</span>
                       <span className={styles.dot} aria-hidden="true">·</span>
                       <span className={styles.sourcePath}>{record.sourcePath}</span>
                     </div>
@@ -683,7 +684,7 @@ export function CasesView({
                     </div>
                     <div className={styles.mobileTitle}>{record.title}</div>
                     <div className={styles.mobileMeta}>
-                      <span>{record.module}</span>
+                      <span>{resolveLocalizedModuleLabel(record.module, t)}</span>
                       <span className={styles.dot} aria-hidden="true">·</span>
                       <span>{cat.label}</span>
                       <span className={styles.dot} aria-hidden="true">·</span>
@@ -750,7 +751,7 @@ export function CasesView({
                 {
                   key: 'module',
                   label: t('overview.modules.col.module', undefined, 'Module'),
-                  value: detailCase.module,
+                  value: resolveLocalizedModuleLabel(detailCase.module, t),
                 },
                 {
                   key: 'category',
@@ -1005,7 +1006,7 @@ export function CasesView({
                 {
                   key: 'module',
                   label: t('cases.unmapped.col.module', undefined, 'Module'),
-                  value: activeSurface.module,
+                  value: resolveLocalizedModuleLabel(activeSurface.module, t),
                 },
                 {
                   key: 'sourcePath',

@@ -24,6 +24,9 @@ import type {
 } from '../../contracts/index.js';
 import {
   buildOverviewMetricItems,
+  formatSurfaceTargetLabel,
+  isProposalReasonRedundantWithTitle,
+  resolveLocalizedModuleLabel,
   resolveTriggerPresentation,
   resolveVerdictPresentation,
   sortModulesByPriority,
@@ -160,7 +163,9 @@ export function OverviewView({
         const activeCount = Math.max(0, record.totalCases - record.archivedCases);
         return (
           <div className={styles.moduleCell}>
-            <span className={styles.modulePrimary}>{record.label}</span>
+            <span className={styles.modulePrimary}>
+              {resolveLocalizedModuleLabel(record.id || record.label, t)}
+            </span>
             <span className={styles.moduleSecondary}>
               {record.archivedCases > 0
                 ? t(
@@ -253,7 +258,10 @@ export function OverviewView({
           <div className={styles.reviewList}>
             {pendingPreviews.map((item) => {
               const triggerInfo = resolveTriggerPresentation(item.trigger, t);
-              const targetLabel = item.caseId ?? item.surfaceId ?? item.module;
+              const moduleLabel = resolveLocalizedModuleLabel(item.module, t);
+              const targetLabel =
+                item.caseId ??
+                (item.surfaceId ? formatSurfaceTargetLabel(item.surfaceId) : moduleLabel);
               return (
                 <button
                   key={item.id}
@@ -264,12 +272,19 @@ export function OverviewView({
                   <div className={styles.reviewMain}>
                     <div className={styles.reviewTitleLine}>
                       <span className={styles.reviewTarget}>{targetLabel}</span>
-                      <span className={styles.reviewTitle}>
-                        {stripRedundantTargetPrefix(item.title, targetLabel)}
-                      </span>
+                      {(() => {
+                        const stripped = stripRedundantTargetPrefix(
+                          item.title,
+                          item.caseId,
+                          item.surfaceId,
+                        );
+                        return !isProposalReasonRedundantWithTitle(stripped, targetLabel) ? (
+                          <span className={styles.reviewTitle}>{stripped}</span>
+                        ) : null;
+                      })()}
                     </div>
                     <div className={styles.reviewSub}>
-                      <span>{item.module}</span>
+                      <span>{moduleLabel}</span>
                       <span className={styles.metaDot} aria-hidden="true">·</span>
                       <span>{triggerInfo.label}</span>
                       <span className={styles.metaDot} aria-hidden="true">·</span>
@@ -385,7 +400,9 @@ export function OverviewView({
             mobileCardRender={(record) => (
               <div className={styles.mobileModuleRow}>
                 <div className={styles.mobileModuleHead}>
-                  <span className={styles.modulePrimary}>{record.label}</span>
+                  <span className={styles.modulePrimary}>
+                    {resolveLocalizedModuleLabel(record.id || record.label, t)}
+                  </span>
                   {renderModuleAttention(record)}
                 </div>
                 <div className={styles.mobileModuleStats}>

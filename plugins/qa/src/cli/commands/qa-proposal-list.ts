@@ -5,7 +5,7 @@ import {
   type PluginCommandContextV3,
 } from '@kb-labs/sdk';
 import type { QAProposalStatus, QAProposalsResponse } from '../../contracts/index.js';
-import { listQAProposals } from '../../core/index.js';
+import { QAProductError, listQAProposals } from '../../core/index.js';
 import type { QaProposalListFlags } from './flags.js';
 
 const VALID_STATUSES = new Set<QAProposalStatus>(['pending', 'accepted', 'deferred', 'superseded']);
@@ -27,12 +27,28 @@ export default defineCommand<unknown, CLIInput<QaProposalListFlags>, unknown>({
         };
       }
 
-      const listed = await listQAProposals({
-        ctx,
-        status: rawStatus as QAProposalStatus | undefined,
-        caseId: input.flags.case?.trim(),
-        limit: input.flags.limit,
-      });
+      let listed: Awaited<ReturnType<typeof listQAProposals>>;
+      try {
+        listed = await listQAProposals({
+          ctx,
+          status: rawStatus as QAProposalStatus | undefined,
+          caseId: input.flags.case?.trim(),
+          limit: input.flags.limit,
+        });
+      } catch (error) {
+        if (error instanceof QAProductError) {
+          return {
+            ok: false,
+            error: {
+              code: error.code,
+              message: error.message,
+              hint: error.hint,
+              ...(error.details ? { details: error.details } : {}),
+            },
+          };
+        }
+        throw error;
+      }
 
       const response: QAProposalsResponse = {
         schema: 'kb.qa-proposals/v1',

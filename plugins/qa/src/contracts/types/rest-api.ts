@@ -9,7 +9,7 @@ import type {
 } from './cases.js';
 import type { QAAttentionMode, QACatalogDefaultScope, QAReleaseProfileConfig } from './config.js';
 import type { FlakyOverviewEntry } from './flaky.js';
-import type { QAApprovalReceipt, QAProposal, QAProposalOption, QAProposalTrigger } from './proposals.js';
+import type { QAApprovalReceipt, QAProposal, QAProposalOption, QAProposalTrigger } from './proposals.types.js';
 import type {
   QACaseCategory,
   QAClaimTrust,
@@ -17,7 +17,7 @@ import type {
   QAModuleSummary,
   QASurfaceKind,
   QAVerificationStatus,
-} from './surfaces.js';
+} from './surfaces.types.js';
 
 export type QAReadinessVerdict = 'ready' | 'blocked' | 'empty' | 'incomplete';
 export type QAIndexCompleteness = 'complete' | 'incomplete';

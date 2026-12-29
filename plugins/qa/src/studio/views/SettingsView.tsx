@@ -160,7 +160,7 @@ export function SettingsView({ onBack, onSettingsSaved }: SettingsViewProps) {
     label: t('settings.backToQa', undefined, 'Back to QA'),
   });
 
-  const [isLoading, setIsLoading] = React.useState(true);
+  const [isLoading, setIsLoading] = React.useState(() => Boolean(projectId));
   const [loadError, setLoadError] = React.useState<Error | null>(null);
 
   const [userDoc, setUserDoc] = React.useState<NormalizedSettingsDocument | null>(null);
