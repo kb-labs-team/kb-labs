@@ -542,4 +542,128 @@ describe('StateBroker durability', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  // case: S-280.12
+  it('does not re-compact on every write above 1,000 live keys and compacts within the frozen byte budget', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'kb-state-broker-compaction-budget-'));
+    try {
+      const broker = await AppendOnlyJournalStateBroker.open(root, 30_000, {
+        compactAfterRecords: 1_000,
+        compactAfterBytes: 32 * 1024 * 1024,
+      });
+      for (let i = 0; i < 1_200; i++) {
+        await broker.set(`live:${i}`, `v${i}`, 60_000);
+      }
+      const compactionsAfterSeed = broker.compactions;
+      for (let i = 0; i < 100; i++) {
+        await broker.set(`live:${i}`, `updated-${i}`, 60_000);
+      }
+      expect(broker.compactions).toBe(compactionsAfterSeed);
+      await broker.stop();
+
+      const reopened = await AppendOnlyJournalStateBroker.open(root, 30_000, {
+        compactAfterRecords: 1_000,
+        compactAfterBytes: 32 * 1024 * 1024,
+      });
+      expect(await reopened.get('live:0')).toBe('updated-0');
+      expect(await reopened.get('live:99')).toBe('updated-99');
+      expect(await reopened.get('live:1199')).toBe('v1199');
+      await reopened.stop();
+
+      // Byte budget trigger on repeated large sorted-set rewrites with multibyte UTF-8 payloads.
+      // Each 'я' is 1 UTF-16 code unit but 2 UTF-8 bytes; 1_200 chars = 2_400 UTF-8 bytes.
+      const byteRoot = await mkdtemp(path.join(tmpdir(), 'kb-state-broker-byte-budget-'));
+      try {
+        const byteBroker = await AppendOnlyJournalStateBroker.open(byteRoot, 30_000, {
+          compactAfterRecords: 100_000,
+          compactAfterBytes: 12 * 1024,
+        });
+        const multibytePayload = 'я'.repeat(1_200);
+        for (let i = 0; i < 12; i++) {
+          await byteBroker.zadd('big:zset', i, `${i}:${multibytePayload}`);
+          if (i === 1) {
+            // 2 zadds ≈ 7,448 UTF-8 bytes (< 12,288 budget).
+            expect(byteBroker.compactions).toBe(0);
+          } else if (i === 2) {
+            // 3 zadds ≈ 14,811 UTF-8 bytes (>= 12,288 budget), whereas UTF-16 length is only ≈ 7,611.
+            expect(byteBroker.compactions).toBe(1);
+          }
+        }
+        expect(byteBroker.compactions).toBeGreaterThanOrEqual(1);
+        expect(byteBroker.compactions).toBeLessThan(12);
+        await byteBroker.stop();
+
+        const byteReopened = await AppendOnlyJournalStateBroker.open(byteRoot, 30_000, {
+          compactAfterRecords: 100_000,
+          compactAfterBytes: 12 * 1024,
+        });
+        const members = await byteReopened.zrangebyscore('big:zset', 0, 100);
+        expect(members).toHaveLength(12);
+        expect(members[11]).toBe(`11:${multibytePayload}`);
+        await byteReopened.stop();
+      } finally {
+        await rm(byteRoot, { recursive: true, force: true });
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-280.13
+  it('never resurrects an overwritten long-TTL value when the newer short-TTL value expires before replay', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'kb-state-broker-expired-overwrite-'));
+    try {
+      const first = await AppendOnlyJournalStateBroker.open(root);
+      await first.set('overwrite-me', 'old-long-lived', 60_000);
+      await first.set('overwrite-me', 'new-short-lived', 25);
+      await new Promise((resolve) => { setTimeout(resolve, 45); });
+      await first.stop();
+
+      const replayed = await AppendOnlyJournalStateBroker.open(root);
+      await expect(replayed.get('overwrite-me')).resolves.toBeNull();
+      await replayed.stop();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-280.14
+  it('removes sorted-set score ranges in one durable journal record and skips appends when nothing matches', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'kb-state-broker-zremrange-'));
+    const journal = path.join(root, 'state-broker', 'journal.jsonl');
+    try {
+      const broker = await AppendOnlyJournalStateBroker.open(root);
+      for (let i = 1; i <= 250; i++) {
+        await broker.zadd('events:topic', i, `expired-${i}`);
+      }
+      for (let i = 1_001; i <= 1_050; i++) {
+        await broker.zadd('events:topic', i, `live-${i}`);
+      }
+      const linesBefore = (await readFile(journal, 'utf8')).trimEnd().split('\n').length;
+
+      const removed = await broker.zremrangebyscore('events:topic', 0, 500);
+      expect(removed).toBe(250);
+      const linesAfterFirst = (await readFile(journal, 'utf8')).trimEnd().split('\n').length;
+      expect(linesAfterFirst - linesBefore).toBe(1);
+
+      const removedAgain = await broker.zremrangebyscore('events:topic', 0, 500);
+      expect(removedAgain).toBe(0);
+      const linesAfterNoop = (await readFile(journal, 'utf8')).trimEnd().split('\n').length;
+      expect(linesAfterNoop).toBe(linesAfterFirst);
+
+      // Single zrem on an absent member must also skip appending.
+      await broker.zrem('events:topic', 'does-not-exist');
+      expect((await readFile(journal, 'utf8')).trimEnd().split('\n').length).toBe(linesAfterFirst);
+      await broker.stop();
+
+      const replayed = await AppendOnlyJournalStateBroker.open(root);
+      const survivors = await replayed.zrangebyscore('events:topic', 0, 2_000);
+      expect(survivors).toHaveLength(50);
+      expect(survivors[0]).toBe('live-1001');
+      expect(survivors[49]).toBe('live-1050');
+      await replayed.stop();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

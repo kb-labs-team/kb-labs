@@ -9,13 +9,71 @@ import { verifyMarketplaceBundleBinding } from '../../tools/kb-create/scripts/de
 import { verifyCandidateBundle } from '../../plugins/release/dist/shared/candidate-bundle.js';
 import { readMarketplaceReleaseManifest } from '../../tools/kb-create/scripts/marketplace-release-manifest.mjs';
 import { readMarketplacePackageJSON, computeMarketplaceArtifactClosure } from '../../tools/kb-create/scripts/marketplace-release-artifact.mjs';
-import { readPlatformReleaseConfig, releaseFlowRootPackages, shippedPlatformPackageSet } from '../../tools/kb-create/scripts/platform-release-config.mjs';
+import { configuredMarketplaceSources, readPlatformReleaseConfig, releaseFlowRootPackages, shippedPlatformPackageSet } from '../../tools/kb-create/scripts/platform-release-config.mjs';
+import { platformFlowPolicies } from '../../plugins/release/src/core/platform-flow-policy.mjs';
 
 const EXPECTED_PLUGINS = [
   '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/commit',
   '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/workflow-studio',
 ];
 const EXPECTED_NPM_REGISTRY = 'https://registry.npmjs.org';
+
+const PRERELEASE_ID = '(?:0|[1-9]\\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)';
+const STABLE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const RC_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-rc\.[1-9]\d*$/;
+const CANARY_VERSION = new RegExp(`^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)-canary\\.${PRERELEASE_ID}(?:\\.${PRERELEASE_ID})*$`);
+
+export function resolveCandidateChannel({ channel, provenanceChannel, version }) {
+  if (typeof version !== 'string' || version.length === 0) {
+    throw new Error(`unsupported candidate version: ${String(version)}`);
+  }
+  let versionChannel;
+  if (CANARY_VERSION.test(version)) {
+    versionChannel = 'canary';
+  } else if (STABLE_VERSION.test(version) || RC_VERSION.test(version)) {
+    versionChannel = 'stable';
+  } else {
+    throw new Error(`unsupported candidate version: ${version}`);
+  }
+  if (channel !== undefined) {
+    if (channel !== 'canary' && channel !== 'stable') {
+      throw new Error(`unsupported candidate channel: ${String(channel)}`);
+    }
+    if (channel !== versionChannel) {
+      throw new Error(`candidate channel ${channel} does not match version ${version} (${versionChannel})`);
+    }
+  }
+  if (provenanceChannel !== undefined) {
+    if (provenanceChannel !== 'canary' && provenanceChannel !== 'stable') {
+      throw new Error(`unsupported provenance channel: ${String(provenanceChannel)}`);
+    }
+    if (provenanceChannel !== versionChannel) {
+      throw new Error(`bundle provenance channel ${provenanceChannel} does not match version ${version} (${versionChannel})`);
+    }
+  }
+  return versionChannel;
+}
+
+export function resolveCandidateRegistryContext(config, channel) {
+  if (channel === 'canary') {
+    const rawRegistry = platformFlowPolicies.platform.deliveryTargets.canary.registry;
+    if (typeof rawRegistry !== 'string' || rawRegistry.trim().length === 0) {
+      throw new Error('canary delivery target registry is not declared in platformFlowPolicies');
+    }
+    const marketplaceSources = configuredMarketplaceSources(config.marketplaceSources, rawRegistry.trim());
+    return {
+      expectedNpmRegistry: marketplaceSources[0].url,
+      marketplaceSources,
+    };
+  }
+  if (channel === 'stable') {
+    return {
+      expectedNpmRegistry: EXPECTED_NPM_REGISTRY,
+      marketplaceSources: config.marketplaceSources,
+    };
+  }
+  throw new Error(`unsupported candidate channel: ${String(channel)}`);
+}
 
 function requireValue(value, label) {
   if (typeof value !== 'string' || value.length === 0) throw new Error(`${label} is required`);
@@ -166,12 +224,18 @@ function fileDigest(path, algorithm) {
     : hash.digest('hex');
 }
 
-function validatePlatformBundle(bundleDir, planPath, candidate, config) {
+export function validatePlatformBundle(bundleDir, planPath, candidate, config) {
   const provenancePath = join(bundleDir, 'provenance.json');
   const provenance = JSON.parse(readFileSync(provenancePath, 'utf8'));
   verifyCandidateRunIdentity({ platformProvenance: provenance,
     marketplaceCandidate: { id: candidate.candidateId, commitSha: candidate.commitSha,
       runId: candidate.runId, platformVersion: candidate.version }, ...candidate });
+  const channel = resolveCandidateChannel({
+    channel: candidate.channel,
+    provenanceChannel: provenance.channel,
+    version: candidate.version,
+  });
+  const { expectedNpmRegistry } = resolveCandidateRegistryContext(config, channel);
   verifyCandidateBundle(bundleDir, {
     expectedDigest: provenance.bundleDigest,
     candidateId: candidate.candidateId,
@@ -214,7 +278,7 @@ function validatePlatformBundle(bundleDir, planPath, candidate, config) {
       throw new Error(`sealed platform runtime artifact identity differs from npm candidate bytes for ${name}`);
     }
     const packageBase = name.split('/').pop();
-    const expectedTarball = `${EXPECTED_NPM_REGISTRY}/${name}/-/${packageBase}-${artifact.version}.tgz`;
+    const expectedTarball = `${expectedNpmRegistry}/${name}/-/${packageBase}-${artifact.version}.tgz`;
     if (artifact.tarball !== expectedTarball) {
       throw new Error(`sealed platform runtime artifact tarball URL differs from the configured release registry for ${name}`);
     }
@@ -234,7 +298,7 @@ function validatePlatformBundle(bundleDir, planPath, candidate, config) {
       throw new Error(`Marketplace default ${pin.package} does not match the exact selected platform adapter membership`);
     }
   }
-  return { provenance, platformNames, index, runtimeArtifacts, manifestRows };
+  return { provenance, channel, platformNames, index, runtimeArtifacts, manifestRows };
 }
 
 export function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate, config, platformNames,
@@ -242,6 +306,12 @@ export function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate
   const releasePath = join(marketplaceDir, 'marketplace-release-manifest.json');
   const release = JSON.parse(readFileSync(releasePath, 'utf8'));
   verifyCandidateRunIdentity({ platformProvenance, marketplaceCandidate: release.candidate, ...candidate });
+  const channel = resolveCandidateChannel({
+    channel: candidate.channel,
+    provenanceChannel: platformProvenance?.channel,
+    version: candidate.version,
+  });
+  const { marketplaceSources } = resolveCandidateRegistryContext(config, channel);
   if (config.marketplacePlugins.length !== EXPECTED_PLUGINS.length
       || [...config.marketplacePlugins].sort().join('\0') !== [...EXPECTED_PLUGINS].sort().join('\0')) {
     throw new Error('platform release config no longer contains exactly the seven product plugin roots');
@@ -255,7 +325,7 @@ export function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate
     configuredAdapters: Object.values(config.adapters).map(value => value.split('/').slice(0, value.startsWith('@') ? 2 : 1).join('/')),
     expectedMarketplacePackages: config.marketplacePackages,
     expectedMarketplacePlugins: config.marketplacePlugins,
-    marketplaceSources: config.marketplaceSources,
+    marketplaceSources,
   });
   const stageRows = JSON.parse(readFileSync(join(marketplaceDir, 'manifest.json'), 'utf8'));
   const marketplacePackageJSON = new Map(stageRows.map(row => {
@@ -367,7 +437,7 @@ export function runPlanSealCheck({
 }
 
 export async function verifyDownloadedArtifacts(options) {
-  const { candidateId, commitSha, runId, version, platformBundleDir, marketplaceDir,
+  const { candidateId, commitSha, runId, version, channel, platformBundleDir, marketplaceDir,
     planPath, repository, platformArtifactId, marketplaceArtifactId,
     platformDigest, marketplaceDigest, apiUrl, token } = options;
   const records = await listRunArtifacts({ apiUrl, repository, runId, token });
@@ -376,7 +446,7 @@ export async function verifyDownloadedArtifacts(options) {
   const workspaceRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
   const releaseConfigPath = join(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc');
   const config = readPlatformReleaseConfig(releaseConfigPath);
-  const candidate = { candidateId, commitSha, runId, version };
+  const candidate = { candidateId, commitSha, runId, version, ...(channel !== undefined ? { channel } : {}) };
   const platformData = validatePlatformBundle(platformBundleDir, planPath, candidate, config);
   verifyMarketplaceBundleBinding(platformBundleDir, marketplaceDir);
   const marketplaceData = validateMarketplaceArtifact(marketplaceDir, platformBundleDir,
@@ -392,11 +462,10 @@ export async function verifyDownloadedArtifacts(options) {
     });
     const port = probe.address().port;
     await new Promise((resolvePromise, reject) => probe.close(error => error ? reject(error) : resolvePromise()));
-    const channel = version.includes('-canary.') ? 'canary' : 'stable';
     runPlanSealCheck({
       workspaceRoot,
       indexPath: join(platformBundleDir, 'release-index.json'),
-      channel,
+      channel: platformData.channel,
       platformRoot: join(temporary, 'platform'),
       gatewayUrl: `http://127.0.0.1:${port}`,
       xdgDataHome: temporary,
@@ -404,8 +473,10 @@ export async function verifyDownloadedArtifacts(options) {
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
+  const { marketplaceSources } = resolveCandidateRegistryContext(config, platformData.channel);
+  const verifiedSourceUrl = marketplaceData.marketplaceDefaults?.[0]?.source?.url ?? marketplaceSources?.[0]?.url;
   return buildS3531Evidence({ candidate, artifactRecords, platformDigest, marketplaceDigest,
-    platformData, marketplaceData, marketplaceSourceUrl: config.marketplaceSources?.[0]?.url });
+    platformData, marketplaceData, marketplaceSourceUrl: verifiedSourceUrl });
 }
 
 export function writeEvidenceFile(evidencePath, result) {
@@ -419,6 +490,7 @@ async function main() {
     commitSha: requireValue(args['commit-sha'], '--commit-sha'),
     runId: requireValue(args['run-id'], '--run-id'),
     version: requireValue(args.version, '--version'),
+    ...(args.channel !== undefined ? { channel: args.channel } : {}),
     repository: requireValue(process.env.GITHUB_REPOSITORY, 'GITHUB_REPOSITORY'),
     apiUrl: process.env.GITHUB_API_URL || 'https://api.github.com',
     token: requireValue(process.env.GITHUB_TOKEN, 'GITHUB_TOKEN'),
