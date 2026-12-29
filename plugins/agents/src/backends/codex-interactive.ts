@@ -1,3 +1,5 @@
+import { ToolManager } from '../core/tools/tool-manager.js';
+import { canonicalJson } from '../core/tools/canonical-json.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { z } from 'zod';
@@ -34,13 +36,27 @@ export async function runIsolatedTurn(
   task: string, signal: AbortSignal, attach: (child: ChildProcess | null) => void, stop: () => void, terminate: () => void,
 ): Promise<TaskResult> {
   const started = Date.now();
-  const tools = new Map(interactive.tools.filter(t => {
-    const name = t.definition.function.name;
-    return allowed.has(name) && isToolPermittedByAccessProfile(config.accessProfileId, {
-      name, capability: t.capability, readOnly: t.readOnly === true,
+  const manager = new ToolManager({
+    authorize: async (tool, input) => {
+      const decision = await authorizeTool({
+        name: tool.shortName, capability: tool.capability, readOnly: tool.readOnly, isMcp: tool.source === 'mcp',
+        accessProfile: config.accessProfileId, workingDir: config.workingDir, input, signal,
+      }, 'ask', interactive);
+      if (signal.aborted || child.exitCode !== null || child.signalCode !== null) {
+        return { allowed: false, reason: 'Codex turn stopped.' };
+      }
+      return decision;
+    },
+  });
+  for (const pack of interactive.packs) { manager.register(pack); }
+  const tools = new Map(manager.getTools().filter(tool => {
+    const isMcp = tool.source === 'mcp';
+    if (!isMcp && (tool.packId !== 'core' || !allowed.has(tool.shortName))) { return false; }
+    return !manager.discoveryDenial(tool) && isToolPermittedByAccessProfile(config.accessProfileId, {
+      name: tool.shortName, capability: tool.capability, readOnly: tool.readOnly, isMcp,
     }).allowed;
-  })
-    .map(t => [t.definition.function.name, t]));
+  }).map(tool => [tool.qualifiedName, tool]));
+  const unresolved = new Map<string, string>();
   const common = { agentId: 'codex-cli', runId: config.runId, sessionId: config.sessionId };
   const event = () => ({ ...common, timestamp: new Date().toISOString() });
   const emit = config.onEvent;
@@ -117,23 +133,23 @@ export async function runIsolatedTurn(
         const visible = Object.fromEntries(['command','path','cwd','directory'].flatMap(key =>
           typeof args[key] === 'string' ? [[key, redactSecrets(args[key]).slice(0, 1000)]] : []));
         emit?.({ ...event(), type: 'tool:start', data: { toolName, input: visible } });
-        const decision = await authorizeTool({
-          name: toolName, capability: tool.capability, readOnly: tool.readOnly === true,
-          accessProfile: config.accessProfileId, workingDir: config.workingDir, input: args, signal,
-        }, 'ask', interactive);
+        const result = await manager.execute(toolName, args);
         if (signal.aborted || child.exitCode !== null || child.signalCode !== null) break;
-        if (!decision.allowed) failure = decision.reason;
-        const result = decision.allowed ? await tool.execute(args) : { success: false, output: decision.reason };
+        if (result.metadata?.policyDenied) { failure = result.error ?? 'Tool access denied'; }
         const output = redactSecrets(result.output || result.error || (result.success ? 'Done' : 'Tool failed')).slice(0, 24000);
-        if (result.success && toolName === 'fs_read' && typeof args.path === 'string') filesRead.add(args.path);
-        const changes = await tracker.capture(config.sessionId, config.runId, toolName, args, result);
-        fileChanges.push(...changes);
-        if (!tool.readOnly) {
-          pending.record(toolName, args, result.success, output, result.metadata);
+        if (tool.source === 'mcp') {
+          const key = canonicalJson(manager.operationIdentity(toolName, args));
+          if (result.success) { unresolved.delete(key); }
+          else { unresolved.set(key, toolName); }
+        } else {
+          if (result.success && tool.shortName === 'fs_read' && typeof args.path === 'string') filesRead.add(args.path);
+          const changes = await tracker.capture(config.sessionId, config.runId, tool.shortName, args, result);
+          fileChanges.push(...changes);
+          if (!tool.readOnly) { pending.record(tool.shortName, args, result.success, output, result.metadata); }
         }
         emit?.({ ...event(), type: 'tool:end', data: { toolName, durationMs: Date.now() - startedTool, success: result.success, output } });
         send({ id: msg.id, result: { success: result.success, contentItems: [{ type: 'inputText', text: output }] } });
-        if (!decision.allowed) break;
+        if (failure) break;
       } else if (msg.method && msg.id !== undefined) {
         throw new Error('Unsupported Codex server request.');
       } else if (thread && params.threadId === thread) {
@@ -163,6 +179,7 @@ export async function runIsolatedTurn(
   }
   if (!completed || !summary.trim()) failure ||= 'Codex did not finish with a final answer.';
   failure ||= pending.error() ?? '';
+  if (unresolved.size) { failure ||= 'Unresolved MCP calls: ' + [...new Set(unresolved.values())].join(', '); }
   const created = new Set(fileChanges.filter(c => c.isNew).map(c => c.filePath));
   const result = {
     success: !failure, summary: failure || summary, iterations: 1, durationMs: Date.now() - started,

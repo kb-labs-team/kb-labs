@@ -1,6 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import { useCache } from '@kb-labs/sdk';
-import type { AgentConfig } from './contracts/index.js';
+import type { AgentConfig, ToolPack } from './contracts/index.js';
 import { createCoreToolPack, createSessionMemoryBridge } from './core/index.js';
 import { projectToolApprovals } from './core/tools/project-tool-approvals.js';
 import { createToolConfirmation } from './core/tools/tool-policy-runtime.js';
@@ -68,8 +68,18 @@ export async function openRunTools(ctx: Parameters<typeof projectToolApprovals>[
       name, readOnly: false, capability: 'mcp', isMcp: true,
     }).allowed,
   }) : [];
+  // The host owns the connections until the run ends. Neither a tier retry
+  // nor an isolated vendor turn owns the transport or its credentials.
+  function toolPacks(): ToolPack[] {
+    return [createCoreToolPack(registry), ...packs.map(pack => ({
+      id: pack.id, namespace: pack.namespace, version: pack.version,
+      priority: pack.priority, conflictPolicy: pack.conflictPolicy,
+      source: pack.source, mcpServerId: pack.mcpServerId, permissions: pack.permissions,
+      capabilities: pack.capabilities, tools: pack.tools,
+    }))];
+  }
   return {
-    registry,
+    registry, toolPacks,
     policy(mode: NonNullable<AgentConfig['toolPolicy']>['mode'], activity: Parameters<typeof createToolConfirmation>[0],
       getRootId: Parameters<typeof createToolConfirmation>[1], onChange: Parameters<typeof createToolConfirmation>[3]) {
       return {
@@ -82,16 +92,7 @@ export async function openRunTools(ctx: Parameters<typeof projectToolApprovals>[
     },
     createRunner(config: AgentConfig) {
       const sdk = new AgentSDK();
-      sdk.register(createCoreToolPack(registry));
-      // Each attempt disposes its own packs. Keep shared connections alive for retries.
-      for (const pack of packs) {
-        sdk.register({
-          id: pack.id, namespace: pack.namespace, version: pack.version,
-          priority: pack.priority, conflictPolicy: pack.conflictPolicy,
-          source: pack.source, mcpServerId: pack.mcpServerId, permissions: pack.permissions,
-          capabilities: pack.capabilities, tools: pack.tools,
-        });
-      }
+      for (const pack of toolPacks()) { sdk.register(pack); }
       return sdk.createRunner({
         ...config,
         ...(securedMode && ctx.caller?.authenticated ? { rbac: { permissions: ctx.caller.permissions } } : {}),

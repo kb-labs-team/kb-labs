@@ -398,7 +398,7 @@ describe('Codex isolated Ask bridge', () => {
       workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
       toolPolicyMode: 'ask', accessProfileId: 'dev', policyRevision: 1, binaryPath, timeoutMs: 3000,
       interactive: {
-        tools: [{
+        packs: [{ id: 'core', namespace: 'core', priority: 100, version: '1', conflictPolicy: 'error', tools: [{
           definition: { type: 'function', function: { name: 'plugin_propose_enable', description: 'propose',
             parameters: { type: 'object', properties: {} } } },
           capability: 'mcp_settings', execute: async () => { throw new Error('Dev cannot manage settings'); },
@@ -407,7 +407,7 @@ describe('Codex isolated Ask bridge', () => {
             metadata: scenario === 'batch' ? { changeSnapshots: [
               { filePath: first, changeSnapshot: { operation: 'write', afterContent: 'hi' } },
               { filePath: second, changeSnapshot: { operation: 'write', beforeContent: 'old', afterContent: 'text' } },
-            ] } : { changeSnapshot: { operation: 'write', afterContent: 'hi' } } }; } }],
+            ] } : { changeSnapshot: { operation: 'write', afterContent: 'hi' } } }; } }] }],
         confirm: async request => {
           prompts++;
           expect(request.input.path).toBe(first);

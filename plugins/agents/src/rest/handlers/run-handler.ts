@@ -8,7 +8,7 @@ import { getAgentWorkspace, materializeAgentWorkspace, rememberAgentWorkspace } 
 import { DEFAULT_RUN_SETTINGS, openRunTools, type RunTools } from '../../run-tools.js';
 import { PluginError, defineHandler, rethrowForRest, useActivity, useAnalytics, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
 import { SessionManager, bootstrapAgentSDK } from '../../core/index.js';
-import { createCoreToolPack, createProjectSessionManager } from '../../core/index.js';
+import { createProjectSessionManager } from '../../core/index.js';
 import { projectToolApprovals } from '../../core/tools/project-tool-approvals.js';
 import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
 import { skillPromptSections } from '../../core/prompt/skill-prompt.js';
@@ -464,7 +464,7 @@ const runHandler = defineHandler({
         systemInstructions,
         ...(interactive ? {
           interactive: {
-            tools: createCoreToolPack(runTools.registry).tools,
+            packs: runTools.toolPacks(),
             isApproved: approvals.allows,
             confirm,
             history: isNewSession ? undefined : (await sessionManager.getProjection(finalSessionId)).turns

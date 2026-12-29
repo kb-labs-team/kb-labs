@@ -1,3 +1,6 @@
+import * as sdk from '@kb-labs/sdk';
+import { ActivityHost, ActivityService, InMemoryDocumentDatabase, InMemoryEventBus,
+  bindPluginActivity, issueActivityScope, createTestContext } from '@kb-labs/sdk/testing';
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
@@ -394,4 +397,82 @@ describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', (
     await removeMcpServerHandler.execute(ctx, { params: { id: 'kb-labs' } });
     expect((await mcpServersHandler.execute(ctx, {})).servers).toEqual([]);
   });
+});
+
+// case: S-413.6
+it('uses the project connections in isolated Codex Ask and checks consent and revocation at dispatch', async () => {
+  const { ctx, projectRoot, service, root } = await fixture();
+  const host = await startHttpMcpServer(['record_lookup', 'unselected']);
+  const config = await service.save({ id: 'records', name: 'Records', transport: 'http',
+    url: host.url, enabled: true, allowedTools: ['record_lookup'] });
+  const { openRunTools } = await import('../../src/run-tools.js');
+  const { default: run } = await import('../../src/rest/handlers/run-handler.js');
+  const { RunManager } = await import('../../src/rest/run-manager.js');
+  const { writeFile } = await import('node:fs/promises');
+  const binaryPath = join(root, 'codex-fixture.mjs');
+  await writeFile(binaryPath, `#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+const send = x => console.log(JSON.stringify(x));
+createInterface({ input: process.stdin }).on('line', line => {
+  const {id, method, params, result} = JSON.parse(line);
+  if (method === 'initialize') send({id, result:{}});
+  if (method === 'thread/start') {
+    const names = params.dynamicTools.map(t => t.name);
+    if (!params.isolatedDynamicTools || !names.includes('record_lookup') || names.includes('unselected')
+        || names.includes('plugin_propose_enable') || line.includes(${JSON.stringify(host.url)})) process.exit(2);
+    send({id, result:{thread:{id:'t'},isolatedDynamicTools:true}});
+  }
+  if (method === 'turn/start') {
+    send({id, result:{turn:{id:'a'}}});
+    send({id:42,method:'item/tool/call',params:{threadId:'t',turnId:'a',callId:'1',
+      tool:'record_lookup',arguments:{target:'current'}}});
+  }
+  if (id === 42 && result) {
+    send({method:'item/completed',params:{threadId:'t',turnId:'a',item:{type:'agentMessage',text:'done'}}});
+    send({method:'turn/completed',params:{threadId:'t',turn:{status:'completed',id:'a'}}});
+  }
+});
+`, { mode: 0o700 });
+  const scope = { workingDir: projectRoot, sessionId: 's1', task: 'Lookup', runId: 'r1', accessProfile: 'dev' as const };
+  const outside = await openRunTools(ctx, { ...scope, workingDir: root });
+  try {
+    expect(outside.toolPacks().some(pack => pack.source === 'mcp')).toBe(false);
+  } finally { await outside.dispose(); }
+  const docs = new InMemoryDocumentDatabase();
+  const identity = { tenantId: 'tenant', projectId: 'project' };
+  const activity = bindPluginActivity(new ActivityHost(docs), issueActivityScope({
+    ...identity, pluginId: 'agents', permissions: ['activity.read', 'activity.publish', 'activity.update'],
+  }));
+  const answers = new ActivityService(docs);
+  const test = createTestContext({ ...identity, cwd: projectRoot, host: 'rest',
+    platform: { eventBus: new InMemoryEventBus(), documentDatabase: docs } });
+  const open = activity.openInteraction.bind(activity);
+  const prompt = vi.spyOn(activity, 'openInteraction');
+  try {
+    vi.spyOn(sdk, 'useConfig').mockResolvedValue({ backends: { codex: { enabled: true, binaryPath, timeoutMs: 3000 } } });
+    vi.spyOn(sdk, 'useActivity').mockReturnValue(activity);
+    for (const action of ['approve', 'decline', 'revoke']) {
+      prompt.mockClear().mockImplementation(async input => {
+        const request = await open(input);
+        if (action === 'revoke') { await service.remove(config.id); }
+        await answers.execute({ ...identity, actorId: 'operator', actorType: 'human',
+          permissions: ['activity.read', 'activity.answer'] }, 'activity.interaction.answer', {
+          id: request.id, expectedVersion: request.version, answer: action === 'decline' ? 'decline' : 'approve',
+          requestKey: action,
+        });
+        return request;
+      });
+      const jobs: Promise<unknown>[] = [];
+      const context = { ...test.ctx, waitUntil: (job: Promise<unknown>) => { jobs.push(job); } };
+      const result = await run.execute(context as PluginContextV3, { body: {
+        task: 'Lookup', mode: 'execute', backendId: 'codex', toolPolicy: { mode: 'ask' }, accessProfileId: 'dev',
+      } } as Parameters<typeof run.execute>[1]);
+      await Promise.all(jobs);
+      const state = RunManager.get(result.runId);
+      expect(prompt, state?.error).toHaveBeenCalledOnce();
+      expect(prompt.mock.calls[0]?.[0]).toMatchObject({ operatorOnly: true });
+      expect(state?.status).toBe(action === 'approve' ? 'completed' : 'failed');
+      expect(host.calls).toEqual([{ name: 'record_lookup', args: { target: 'current' } }]);
+    }
+  } finally { vi.restoreAllMocks(); test.cleanup(); }
 });
