@@ -5,7 +5,7 @@
  * Simple by default, enterprise when needed.
  */
 
-import type { BackendOptions, ExecutionBackend, ExecutionRequest, ExecutionResult, NormalizedHealthStatus, RawExecutionBackend } from './types.js';
+import type { BackendOptions, ExecutionBackend, ExecutionRequest, ExecutionResult, ExecutionStartOutcome, NormalizedHealthStatus, RawExecutionBackend } from './types.js';
 import { InProcessBackend } from './backends/in-process.js';
 import { WorkerPoolBackend } from './backends/worker-pool/backend.js';
 import { BrokeredProcessExecutor, createDefaultProcessExecutor } from '@kb-labs/plugin-runtime';
@@ -258,6 +258,12 @@ class NormalizingExecutionBackend implements ExecutionBackend {
     }
   }
 
+  start(): Promise<ExecutionStartOutcome> {
+    if (typeof this.backend.start === 'function') {
+      return this.backend.start();
+    }
+    return Promise.resolve({ status: 'ready' });
+  }
   async health(): Promise<NormalizedHealthStatus> {
     return { ...(await this.backend.health()), executionMode: this.executionMode };
   }
@@ -267,6 +273,7 @@ class NormalizingExecutionBackend implements ExecutionBackend {
 
 
 interface DispatchExecutionBackend {
+  start?(): Promise<ExecutionStartOutcome>;
   execute(request: ExecutionRequest, options?: Parameters<ExecutionBackend['execute']>[1]): Promise<import('./types.js').ExecutionResult | NormalizedExecutionResult>;
   health(): ReturnType<RawExecutionBackend['health']>;
   stats(): ReturnType<RawExecutionBackend['stats']>;

@@ -408,6 +408,36 @@ export async function createProjectRuntimeConfig(
       const address = await server.listen({ host: ctx.host, port: ctx.port });
       await ctx.publishListenAddress(address);
       await options.onReady?.(address);
+      const executionBackend = ctx.platform.hasExecutionBackend
+        ? ctx.platform.executionBackend
+        : undefined;
+      if (
+        executionBackend?.executionMode === "worker-pool"
+        && typeof executionBackend.start === "function"
+      ) {
+        const prewarmLogger = ctx.logger.forComponent("worker-pool-prewarm");
+        void executionBackend.start().then(
+          (outcome) => {
+            if (outcome.status === "recovering") {
+              prewarmLogger.warn("Worker pool prewarm is recovering", {
+                projectId: options.projectId,
+                outcome,
+              });
+            } else {
+              prewarmLogger.debug("Worker pool prewarm completed", {
+                projectId: options.projectId,
+                status: outcome.status,
+              });
+            }
+          },
+          (error: unknown) => {
+            prewarmLogger.warn("Worker pool prewarm failed", {
+              projectId: options.projectId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          },
+        );
+      }
       return () => server.close();
     },
   });
