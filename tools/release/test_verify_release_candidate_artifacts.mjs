@@ -1,19 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   PLAN_CHECK_MAX_BUFFER,
   formatPlanCheckFailure,
+  resolveCandidateChannel,
+  resolveCandidateRegistryContext,
   runPlanSealCheck,
+  validateMarketplaceArtifact,
+  validatePlatformBundle,
   verifyArtifactAPIRecords,
   buildS3531Evidence,
   verifyCandidateRunIdentity,
   verifyPlanPackageSet,
   writeEvidenceFile,
 } from './verify_release_candidate_artifacts.mjs';
+import { createMarketplaceReleaseManifest } from '../kb-create/scripts/marketplace-release-artifact.mjs';
+import { createCandidateBundle } from '../../plugins/release/dist/shared/candidate-bundle.js';
 
 const candidateId = 'candidate-353';
 const runId = '987654321';
@@ -261,4 +269,244 @@ test('S-375.1 plan seal check passes --platform-channel and surfaces ENOBUFS eve
     error: Object.assign(new Error('buffer exceeded'), { code: 'ENOBUFS' }),
   });
   assert.match(codeOnlyMessage, /ENOBUFS: buffer exceeded/);
+});
+
+test('S-375.1 resolves canary and stable registry contexts and rejects channel mismatches', () => {
+  const dualConfig = {
+    marketplaceSources: [
+      { kind: 'registry', url: 'https://api.kblabs.ru/api/v1/registry' },
+      { kind: 'npm', url: 'https://registry.npmjs.org' },
+    ],
+  };
+  assert.equal(resolveCandidateChannel({ channel: 'canary', provenanceChannel: 'canary', version: '2.125.0-canary.87052cb20' }), 'canary');
+  assert.equal(resolveCandidateChannel({ channel: 'stable', provenanceChannel: 'stable', version: '2.125.0' }), 'stable');
+  assert.equal(resolveCandidateChannel({ version: '2.125.0-rc.1' }), 'stable');
+  assert.equal(resolveCandidateChannel({ version: '2.125.0-canary.87052cb20' }), 'canary');
+  assert.throws(() => resolveCandidateChannel({ channel: 'stable', version: '2.125.0-canary.87052cb20' }), /does not match version/);
+  assert.throws(() => resolveCandidateChannel({ provenanceChannel: 'canary', version: '2.125.0' }), /does not match version/);
+  assert.throws(() => resolveCandidateChannel({ channel: 'canary', provenanceChannel: 'stable', version: '2.125.0-canary.87052cb20' }), /does not match version/);
+  assert.throws(() => resolveCandidateChannel({ channel: 'beta', version: '2.125.0' }), /unsupported candidate channel/);
+  for (const invalid of [undefined, '', 'garbage', '2.125.0-canary.', '2.125.0+build-canary.123', '2.125.0-beta.1', '2.125.0-canary.01', '2.125.0-canary.001.2', '2.125.0-canary.abc.00']) {
+    assert.throws(() => resolveCandidateChannel({ version: invalid }), /unsupported candidate version/);
+  }
+
+  assert.deepEqual(resolveCandidateRegistryContext(dualConfig, 'canary'), {
+    expectedNpmRegistry: 'https://npm.kblabs.ru',
+    marketplaceSources: [{ kind: 'npm', url: 'https://npm.kblabs.ru' }],
+  });
+  assert.deepEqual(resolveCandidateRegistryContext(dualConfig, 'stable'), {
+    expectedNpmRegistry: 'https://registry.npmjs.org',
+    marketplaceSources: dualConfig.marketplaceSources,
+  });
+  assert.throws(() => resolveCandidateRegistryContext(dualConfig, 'beta'), /unsupported candidate channel/);
+});
+
+test('S-375.1 waits for uploaded same-run artifacts in GitHub API before downloading', () => {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const workflow = readFileSync(resolve(repoRoot, '.github/workflows/release-build-candidate.yml'), 'utf8');
+  const uploadIdx = workflow.indexOf('name: Upload immutable candidate bundle');
+  const waitIdx = workflow.indexOf('name: Wait for uploaded same-run artifacts to appear in GitHub API');
+  const downloadIdx = workflow.indexOf('name: Download the uploaded same-run candidate artifacts for S-375.1 evidence');
+  const verifyIdx = workflow.indexOf('name: Verify same-run candidate artifact API digests and contents');
+  assert.ok(uploadIdx >= 0 && waitIdx > uploadIdx && downloadIdx > waitIdx && verifyIdx > downloadIdx);
+  assert.match(workflow.slice(waitIdx, downloadIdx), /RELEASE_PREFLIGHT_COVERAGE:\s*hosted-only/);
+  assert.match(workflow.slice(waitIdx, downloadIdx), /gh api --paginate/);
+  assert.match(workflow.slice(verifyIdx), /--channel "\$CHANNEL"/);
+});
+
+test('S-375.1 validateMarketplaceArtifact accepts canary source on canary and fails closed across channels', () => {
+  const EXPECTED_PLUGINS = [
+    '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/commit',
+    '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/workflow-studio',
+  ];
+  const createdRoots = [];
+  const makeFixture = (sourceURL, targetVersion) => {
+    const root = mkdtempSync(join(tmpdir(), 's375-1-channel-'));
+    createdRoots.push(root);
+    const marketplaceDir = join(root, 'marketplace');
+    const bundleDir = join(root, 'bundle');
+    const npmDir = join(bundleDir, 'npm');
+    const pkgRoot = join(root, 'pkg');
+    mkdirSync(marketplaceDir, { recursive: true });
+    mkdirSync(npmDir, { recursive: true });
+
+    const pack = (name, manifestObj) => {
+      const dir = join(pkgRoot, name.replaceAll('/', '__'), 'package');
+      mkdirSync(join(dir, 'dist'), { recursive: true });
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version: targetVersion }));
+      writeFileSync(join(dir, 'dist', 'manifest.json'), JSON.stringify(manifestObj));
+      const tarball = `${name.split('/').at(-1)}-${targetVersion}.tgz`;
+      execFileSync('tar', ['-czf', join(marketplaceDir, tarball), '-C', join(pkgRoot, name.replaceAll('/', '__')), 'package']);
+      const bytes = readFileSync(join(marketplaceDir, tarball));
+      return { name, version: targetVersion, tarball, sha256: createHash('sha256').update(bytes).digest('hex') };
+    };
+
+    const adapter = pack('@kb-labs/adapters-fs', {
+      schema: 'kb.adapter/1',
+      id: 'fs-storage',
+      implements: ['IStorage'],
+      defaultFor: { storage: [] },
+    });
+    const plugins = EXPECTED_PLUGINS.map(name => pack(name, {
+      schema: 'kb.plugin/3',
+      id: name.split('/').at(-1),
+    }));
+    writeFileSync(join(marketplaceDir, 'manifest.json'), JSON.stringify([adapter, ...plugins]));
+    writeFileSync(join(npmDir, 'manifest.json'), JSON.stringify([]));
+    writeFileSync(join(bundleDir, 'release-index.json'), JSON.stringify({
+      platforms: [{
+        id: 'platform',
+        adapterRefs: [{ id: 'fs-storage', package: '@kb-labs/adapters-fs', version: targetVersion, sha256: adapter.sha256 }],
+      }],
+    }));
+    const config = {
+      adapters: { storage: '@kb-labs/adapters-fs' },
+      marketplacePackages: ['@kb-labs/adapters-fs'],
+      marketplacePlugins: EXPECTED_PLUGINS,
+      marketplaceSources: [
+        { kind: 'registry', url: 'https://api.kblabs.ru/api/v1/registry' },
+        { kind: 'npm', url: 'https://registry.npmjs.org' },
+      ],
+    };
+    createMarketplaceReleaseManifest({
+      artifactsDir: marketplaceDir,
+      config: { ...config, marketplaceSources: [{ kind: 'npm', url: sourceURL }] },
+      candidate: { id: candidateId, commitSha, runId, platformVersion: targetVersion },
+      outputPath: join(marketplaceDir, 'marketplace-release-manifest.json'),
+    });
+    return { root, marketplaceDir, bundleDir, config };
+  };
+
+  const canaryVersion = '2.125.0-canary.87052cb20';
+  const stableVersion = '2.125.0';
+  try {
+    const canaryOk = makeFixture('https://npm.kblabs.ru', canaryVersion);
+    const canaryWrong = makeFixture('https://registry.npmjs.org', canaryVersion);
+    const stableOk = makeFixture('https://registry.npmjs.org', stableVersion);
+    const stableWrong = makeFixture('https://npm.kblabs.ru', stableVersion);
+    const canaryResult = validateMarketplaceArtifact(
+      canaryOk.marketplaceDir, canaryOk.bundleDir,
+      { candidateId, commitSha, runId, version: canaryVersion, channel: 'canary' },
+      canaryOk.config, new Set(), { candidateId, commit: commitSha, flow: 'platform', version: canaryVersion, workflowRunId: runId, channel: 'canary' },
+    );
+    assert.equal(canaryResult.marketplaceDefaults[0].source.url, 'https://npm.kblabs.ru');
+
+    assert.throws(() => validateMarketplaceArtifact(
+      canaryWrong.marketplaceDir, canaryWrong.bundleDir,
+      { candidateId, commitSha, runId, version: canaryVersion, channel: 'canary' },
+      canaryWrong.config, new Set(), { candidateId, commit: commitSha, flow: 'platform', version: canaryVersion, workflowRunId: runId, channel: 'canary' },
+    ), /source is not declared in platform marketplace\.sources/);
+
+    const stableResult = validateMarketplaceArtifact(
+      stableOk.marketplaceDir, stableOk.bundleDir,
+      { candidateId, commitSha, runId, version: stableVersion, channel: 'stable' },
+      stableOk.config, new Set(), { candidateId, commit: commitSha, flow: 'platform', version: stableVersion, workflowRunId: runId, channel: 'stable' },
+    );
+    assert.equal(stableResult.marketplaceDefaults[0].source.url, 'https://registry.npmjs.org');
+
+    assert.throws(() => validateMarketplaceArtifact(
+      stableWrong.marketplaceDir, stableWrong.bundleDir,
+      { candidateId, commitSha, runId, version: stableVersion, channel: 'stable' },
+      stableWrong.config, new Set(), { candidateId, commit: commitSha, flow: 'platform', version: stableVersion, workflowRunId: runId, channel: 'stable' },
+    ), /source is not declared in platform marketplace\.sources/);
+  } finally {
+    for (const dir of createdRoots) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('S-375.1 validatePlatformBundle checks runtime tarball URLs against the candidate channel registry', () => {
+  const roots = [];
+  const makeBundleFixture = ({ targetVersion, channel, tarballRegistry }) => {
+    const root = mkdtempSync(join(tmpdir(), 's375-1-platform-'));
+    roots.push(root);
+    const pkgDir = join(root, 'pkg', 'package');
+    const srcDir = join(root, 'src-artifacts');
+    const bundleDir = join(root, 'bundle');
+    mkdirSync(pkgDir, { recursive: true });
+    mkdirSync(srcDir, { recursive: true });
+    const pkgNames = ['@kb-labs/core-runtime', '@kb-labs/sdk', '@kb-labs/host-app'];
+    const manifestRows = [];
+    const runtimeArtifacts = [];
+    for (const pkgName of pkgNames) {
+      const safeDir = pkgName.replaceAll('/', '__');
+      const pkgDir = join(root, 'pkg', safeDir, 'package');
+      mkdirSync(pkgDir, { recursive: true });
+      writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: pkgName, version: targetVersion }));
+      const tarball = `${pkgName.split('/').at(-1)}-${targetVersion}.tgz`;
+      execFileSync('tar', ['-czf', join(srcDir, tarball), '-C', join(root, 'pkg', safeDir), 'package']);
+      const bytes = readFileSync(join(srcDir, tarball));
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+      manifestRows.push({ name: pkgName, version: targetVersion, tarball, sha256 });
+      runtimeArtifacts.push({
+        package: pkgName,
+        version: targetVersion,
+        sha256,
+        integrity,
+        tarball: `${tarballRegistry}/${pkgName}/-/${tarball}`,
+      });
+    }
+    writeFileSync(join(srcDir, 'manifest.json'), JSON.stringify(manifestRows));
+    const planPath = join(root, 'plan.json');
+    writeFileSync(planPath, JSON.stringify({ flow: 'platform', packages: pkgNames.map(name => ({ name })) }));
+    const indexPath = join(root, 'release-index.json');
+    writeFileSync(indexPath, JSON.stringify({
+      platforms: [{
+        id: 'platform',
+        version: targetVersion,
+        runtimeArtifacts,
+        adapterRefs: [],
+      }],
+      marketplaceDefaults: [],
+    }));
+    const marketplaceDir = join(root, 'marketplace');
+    mkdirSync(marketplaceDir, { recursive: true });
+    writeFileSync(join(marketplaceDir, 'manifest.json'), JSON.stringify([]));
+    writeFileSync(join(marketplaceDir, 'marketplace-release-manifest.json'), JSON.stringify({}));
+    createCandidateBundle({
+      candidateId,
+      commit: commitSha,
+      flow: 'platform',
+      version: targetVersion,
+      channel,
+      gate: channel === 'canary'
+        ? { policy: 'none', result: 'skipped' }
+        : { policy: 'release-cases', result: 'passed', runId },
+      workflowRunId: runId,
+      artifactsDir: srcDir,
+      releaseIndexPath: indexPath,
+      outputDir: bundleDir,
+      marketplaceArtifactsDir: marketplaceDir,
+    });
+    const config = {
+      platformMembers: pkgNames,
+      platformServices: {},
+      marketplacePackages: [],
+      marketplacePlugins: [],
+      marketplaceSources: [
+        { kind: 'registry', url: 'https://api.kblabs.ru/api/v1/registry' },
+        { kind: 'npm', url: 'https://registry.npmjs.org' },
+      ],
+    };
+    return { bundleDir, planPath, config };
+  };
+
+  try {
+    const canaryVersion = '2.125.0-canary.87052cb20';
+    const stableVersion = '2.125.0';
+    const canaryOk = makeBundleFixture({ targetVersion: canaryVersion, channel: 'canary', tarballRegistry: 'https://npm.kblabs.ru' });
+    const canaryWrong = makeBundleFixture({ targetVersion: canaryVersion, channel: 'canary', tarballRegistry: 'https://registry.npmjs.org' });
+    const stableOk = makeBundleFixture({ targetVersion: stableVersion, channel: 'stable', tarballRegistry: 'https://registry.npmjs.org' });
+    const stableWrong = makeBundleFixture({ targetVersion: stableVersion, channel: 'stable', tarballRegistry: 'https://npm.kblabs.ru' });
+
+    const cResult = validatePlatformBundle(canaryOk.bundleDir, canaryOk.planPath, { candidateId, commitSha, runId, version: canaryVersion, channel: 'canary' }, canaryOk.config);
+    assert.equal(cResult.channel, 'canary');
+    assert.throws(() => validatePlatformBundle(canaryWrong.bundleDir, canaryWrong.planPath, { candidateId, commitSha, runId, version: canaryVersion, channel: 'canary' }, canaryWrong.config), /tarball URL differs/);
+
+    const sResult = validatePlatformBundle(stableOk.bundleDir, stableOk.planPath, { candidateId, commitSha, runId, version: stableVersion, channel: 'stable' }, stableOk.config);
+    assert.equal(sResult.channel, 'stable');
+    assert.throws(() => validatePlatformBundle(stableWrong.bundleDir, stableWrong.planPath, { candidateId, commitSha, runId, version: stableVersion, channel: 'stable' }, stableWrong.config), /tarball URL differs/);
+  } finally {
+    for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+  }
 });
