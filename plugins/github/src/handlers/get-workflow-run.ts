@@ -1,5 +1,6 @@
 import { defineHandler, rethrowForRest } from '@kb-labs/sdk'
 import type { GetWorkflowRunInput, GetWorkflowRunOutput, WorkflowRunJob } from '../contracts/index.js'
+import { githubApiUrl } from '../lib/api-url.js'
 import { buildGithubHeaders, redactFailureSummary } from '../lib/token.js'
 import {
   buildGithubHttpError,
@@ -58,7 +59,7 @@ export default defineHandler<unknown, GetWorkflowRunInput, GetWorkflowRunOutput>
       })
 
       const runRes = await ctx.runtime.fetch(
-        `https://api.github.com/repos/${owner}/${repo}/actions/runs/${runId}`,
+        githubApiUrl(`/repos/${owner}/${repo}/actions/runs/${runId}`),
         { headers: hdrs },
       )
       if (!runRes.ok) {
@@ -68,7 +69,7 @@ export default defineHandler<unknown, GetWorkflowRunInput, GetWorkflowRunOutput>
       const targetAttempt = attempt ?? run.run_attempt ?? 1
 
       const jobsRes = await ctx.runtime.fetch(
-        `https://api.github.com/repos/${owner}/${repo}/actions/runs/${runId}/attempts/${targetAttempt}/jobs?per_page=100`,
+        githubApiUrl(`/repos/${owner}/${repo}/actions/runs/${runId}/attempts/${targetAttempt}/jobs?per_page=100`),
         { headers: hdrs },
       )
       if (!jobsRes.ok) {

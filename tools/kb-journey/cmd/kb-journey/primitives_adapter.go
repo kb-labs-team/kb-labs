@@ -598,6 +598,10 @@ func (a *primitivesAdapter) execHTTPOrMCP(ctx context.Context, name string, para
 	res, err := primitives.Dispatch(ctx, name, params, a.state)
 	out, convErr := toOutputMap(res)
 	if out != nil {
+		if mcpRes, ok := res.(*primitives.MCPResult); ok && mcpRes != nil && mcpRes.ID != nil {
+			// Preserve exact json.Number IDs without float64 rounding from toOutputMap.
+			out["id"] = mcpRes.ID
+		}
 		if _, hasStatus := out["status"]; !hasStatus {
 			if code, hasCode := out["statusCode"]; hasCode {
 				out["status"] = code

@@ -1,5 +1,6 @@
 import { defineHandler, rethrowForRest } from '@kb-labs/sdk'
 import type { CreatePRInput, CreatePROutput } from '../contracts/index.js'
+import { githubApiUrl } from '../lib/api-url.js'
 import { resolveGithubToken } from '../lib/token.js'
 
 function headers(token?: string): Record<string, string> {
@@ -9,7 +10,7 @@ function headers(token?: string): Record<string, string> {
     'X-GitHub-Api-Version': '2022-11-28',
   }
   const tok = resolveGithubToken(token)
-  if (tok) h.Authorization = `Bearer ${tok}`
+  if (tok) {h.Authorization = `Bearer ${tok}`}
   return h
 }
 
@@ -22,14 +23,14 @@ export default defineHandler<unknown, CreatePRInput, CreatePROutput>({
       const prBody = issueNumber ? `${body}\n\nCloses #${issueNumber}` : body
 
       const prRes = await ctx.runtime.fetch(
-        `https://api.github.com/repos/${owner}/${repo}/pulls`,
+        githubApiUrl(`/repos/${owner}/${repo}/pulls`),
         {
           method: 'POST',
           headers: hdrs,
           body: JSON.stringify({ title, body: prBody, head, base }),
         },
       )
-      if (!prRes.ok) throw new Error(`GitHub ${prRes.status}: ${await prRes.text()}`)
+      if (!prRes.ok) {throw new Error(`GitHub ${prRes.status}: ${await prRes.text()}`)}
 
       const pr = await prRes.json() as Record<string, unknown>
       const prNumber = pr.number as number
@@ -37,7 +38,7 @@ export default defineHandler<unknown, CreatePRInput, CreatePROutput>({
       // Apply labels (non-critical)
       if (labels.length > 0) {
         await ctx.runtime.fetch(
-          `https://api.github.com/repos/${owner}/${repo}/issues/${prNumber}/labels`,
+          githubApiUrl(`/repos/${owner}/${repo}/issues/${prNumber}/labels`),
           { method: 'POST', headers: hdrs, body: JSON.stringify({ labels }) },
         ).catch(() => undefined)
       }

@@ -19,6 +19,8 @@ export interface TelegramChannelConfig {
   botToken: string;
   /** Chat, group, or channel ID. Groups use negative IDs like "-1001234567890". */
   chatId: string;
+  /** Optional Bot API base URL override (defaults to TELEGRAM_API_BASE_URL or https://api.telegram.org). */
+  apiBaseUrl?: string;
 }
 
 const MAX_BODY_CHARS = 3800;
@@ -153,7 +155,12 @@ class TelegramChannel implements INotifierChannel {
       throw error;
     }
 
-    const url = `https://api.telegram.org/bot${this.config.botToken}/sendMessage`;
+    const baseUrl = (
+      this.config.apiBaseUrl
+      ?? process.env.TELEGRAM_API_BASE_URL
+      ?? 'https://api.telegram.org'
+    ).replace(/\/+$/, '');
+    const url = `${baseUrl}/bot${this.config.botToken}/sendMessage`;
 
     let response: Response;
     try {

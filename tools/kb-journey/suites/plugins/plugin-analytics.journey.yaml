@@ -61,6 +61,45 @@ scenarios:
         expect:
           status: 200
           noSecret: true
+      - id: query-overview-rest
+        name: Query Analytics plugin overview stats and event trends over project REST
+        cases:
+          - S-191.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/analytics/overview?days=7"
+        expect:
+          status: 200
+          contains:
+            - '"days":7'
+            - eventTrends
+          noSecret: true
+      - id: reject-invalid-limit
+        name: Reject zero limit query with typed KB_RUNTIME_INPUT_INVALID error
+        cases:
+          - S-191.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/analytics/events?limit=0"
+          allowErrorHttp: true
+        expect:
+          status: 400
+          contains:
+            - KB_RUNTIME_INPUT_INVALID
+          noSecret: true
+      - id: reject-inverted-date-range
+        name: Reject inverted date range query with typed KB_RUNTIME_INPUT_INVALID error
+        cases:
+          - S-191.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/analytics/events?from=2026-12-31T00:00:00Z&to=2026-01-01T00:00:00Z"
+          allowErrorHttp: true
+        expect:
+          status: 400
+          contains:
+            - KB_RUNTIME_INPUT_INVALID
+          noSecret: true
       - id: uninstall-analytics
         name: Uninstall @kb-labs/analytics cleanly from the project
         cli:

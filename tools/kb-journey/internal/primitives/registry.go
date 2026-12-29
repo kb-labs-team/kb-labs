@@ -814,6 +814,7 @@ func decodeParams[T any](raw any) (T, error) {
 	}
 	var out T
 	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&out); err != nil {
 		return zero, err

@@ -8,10 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/clikit/operationlock"
@@ -239,6 +241,81 @@ func ProjectHost(record Record) HostProjection {
 // HostEnvironmentAtRoot loads the active version's shared launcher secrets.
 func HostEnvironmentAtRoot(root string) (HostProjection, error) {
 	return HostEnvironment(filepath.Join(root, ".kb", "v2", "secret-state.json"))
+}
+
+// IsPrivateRecordFile reports whether rel names the launcher private state
+// record file (case-insensitive basename match).
+func IsPrivateRecordFile(rel string) bool {
+	return strings.ToLower(filepath.Base(filepath.FromSlash(rel))) == "secret-state.json"
+}
+
+// IsTemporaryPrivateRecordFile reports whether rel names a temporary file
+// created while atomically replacing the launcher private state record
+// (case-insensitive basename prefix match).
+func IsTemporaryPrivateRecordFile(rel string) bool {
+	base := strings.ToLower(filepath.Base(filepath.FromSlash(rel)))
+	return strings.HasPrefix(base, ".secret-state-") || strings.HasPrefix(base, ".secret-state.json.tmp-")
+}
+
+// CheckSnapshotPrivateBytes validates the exact raw bytes of a private state
+// record before they are written into a snapshot archive or copy.
+func CheckSnapshotPrivateBytes(data []byte, rel string) error {
+	record, err := Decode(data)
+	if err != nil {
+		return fmt.Errorf("snapshot refuses unreadable private state record %q: %w", rel, err)
+	}
+	if record.bootstrap.completed != "" || record.bootstrap.passwordOrigin != "" || record.bootstrap.passwordDisclosed {
+		return fmt.Errorf("snapshot refuses to include secret-bearing private state record %q", rel)
+	}
+	for name := range record.requirements {
+		if name != "installation.id" {
+			return fmt.Errorf("snapshot refuses to include secret-bearing private state record %q", rel)
+		}
+	}
+	return nil
+}
+
+// CheckSnapshotPrivateFile validates whether a file may be included in a
+// snapshot. Temporary private state files are always refused. Private state
+// records are allowed only when missing or containing solely the opaque
+// "installation.id" identity key.
+func CheckSnapshotPrivateFile(absPath, rel string) error {
+	if IsTemporaryPrivateRecordFile(rel) {
+		return fmt.Errorf("snapshot refuses temporary private state file %q", rel)
+	}
+	if IsPrivateRecordFile(rel) {
+		hasSecrets, err := HasNonIdentitySecrets(absPath)
+		if err != nil {
+			return fmt.Errorf("snapshot refuses unreadable private state record %q: %w", rel, err)
+		}
+		if hasSecrets {
+			return fmt.Errorf("snapshot refuses to include secret-bearing private state record %q", rel)
+		}
+	}
+	return nil
+}
+
+// HasNonIdentitySecrets reports whether the private state record at path
+// contains anything beyond the opaque "installation.id" identity key (such as
+// launcher credentials, bootstrap password/state, or malformed data). Missing
+// files return (false, nil).
+func HasNonIdentitySecrets(path string) (bool, error) {
+	record, exists, err := Load(path)
+	if err != nil {
+		return true, err
+	}
+	if !exists {
+		return false, nil
+	}
+	if record.bootstrap.completed != "" || record.bootstrap.passwordOrigin != "" || record.bootstrap.passwordDisclosed {
+		return true, nil
+	}
+	for name := range record.requirements {
+		if name != "installation.id" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // EnsureGeneratedRequirement stores a random requirement only when it is not

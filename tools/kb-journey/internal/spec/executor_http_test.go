@@ -504,3 +504,18 @@ scenarios:
 		t.Fatal("expected expect.noSecret to fail when HTTP body contains a raw secret")
 	}
 }
+
+func TestValuesEqualExactJSONNumber(t *testing.T) {
+	if !valuesEqual(json.Number("77"), 77) {
+		t.Fatal("expected json.Number(77) to equal int(77)")
+	}
+	if !valuesEqual(json.Number("9007199254740993"), int64(9007199254740993)) {
+		t.Fatal("expected json.Number(9007199254740993) to equal int64(9007199254740993)")
+	}
+	if valuesEqual(json.Number("9007199254740993"), int64(9007199254740992)) {
+		t.Fatal("expected json.Number(9007199254740993) not to equal rounded int64(9007199254740992)")
+	}
+	if valuesEqual(json.Number("9007199254740993"), float64(9007199254740992)) {
+		t.Fatal("expected json.Number(9007199254740993) not to equal rounded float64(9007199254740992)")
+	}
+}

@@ -382,7 +382,7 @@ describe('release case journey claim validation', () => {
     const claimed = testCase.steps.map(step => ({ id: step.id, stepId: step.id, kind: 'journey' as const, source: 'e2e/journey/example.py', line: 1 }));
     const staleBaseline = validateReleaseCaseClaims([testCase], claimed, ['S-010.1']);
     expect(staleBaseline).toEqual([
-      expect.objectContaining({ file: 'plugins/qa/src/core/cases/release-claim-baseline.ts', line: 6, message: 'stale release claim baseline entry S-010.1; remove it' }),
+      expect.objectContaining({ file: 'plugins/qa/src/core/cases/release-claim-baseline.json', line: 5, message: 'stale release claim baseline entry S-010.1; remove it' }),
     ]);
   });
 

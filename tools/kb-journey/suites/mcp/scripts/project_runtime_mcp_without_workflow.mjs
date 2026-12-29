@@ -106,7 +106,7 @@ async function runProbe() {
     const env = {
       ...process.env,
       HOME: rootDir, USERPROFILE: rootDir, KB_HOME: kbHome,
-      KB_PROJECT_ROOT: projectRoot, KB_MCP_AUTH_MODE: 'local', KB_PLATFORM_ROOT: platformRoot,
+      KB_PROJECT_ROOT: projectRoot, KB_MCP_AUTH_MODE: 'local', KB_MCP_LOCAL_AUTH: 'optional', KB_PLATFORM_ROOT: platformRoot,
       KB_JOURNEY_MCP_RUNTIME_TOKEN: token,
     }
     for (const key of ['KB_NET_OFFSET', 'KB_SOCKET_PATH', 'KB_SOCKET_HASH', 'KB_PROJECT_ID']) {

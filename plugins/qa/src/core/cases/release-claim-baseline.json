@@ -1,0 +1,22 @@
+{
+  "description": "Active release steps retained here until live Playwright coverage is restored.",
+  "owner": "studio-agent-chat-e2e",
+  "entries": [
+    "S-364.3",
+    "S-364.4",
+    "S-364.6",
+    "S-364.16",
+    "S-364.17",
+    "S-364.21",
+    "S-364.22",
+    "S-364.23",
+    "S-364.24",
+    "S-364.27",
+    "S-364.31",
+    "S-364.32",
+    "S-364.34",
+    "S-364.36",
+    "S-364.38",
+    "S-364.39"
+  ]
+}

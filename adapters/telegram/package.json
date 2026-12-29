@@ -28,6 +28,7 @@
   "devDependencies": {
     "@kb-labs/devkit": "workspace:*",
     "@kb-labs/sdk": "workspace:*",
+    "@kb-labs/testing-doubles": "workspace:*",
     "@types/node": "^24.3.3",
     "eslint": "^9",
     "rimraf": "^6.0.1",

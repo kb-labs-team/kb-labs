@@ -1,5 +1,6 @@
 import { defineHandler, rethrowForRest } from '@kb-labs/sdk'
 import type { ListWorkflowRunsInput, ListWorkflowRunsOutput } from '../contracts/index.js'
+import { githubApiUrl } from '../lib/api-url.js'
 import { buildGithubHeaders } from '../lib/token.js'
 import {
   buildGithubHttpError,
@@ -45,9 +46,7 @@ export default defineHandler<unknown, ListWorkflowRunsInput, ListWorkflowRunsOut
       if (page !== undefined) { params.set('page', String(page)) }
 
       const query = params.toString()
-      const url = query
-        ? `https://api.github.com${basePath}?${query}`
-        : `https://api.github.com${basePath}`
+      const url = githubApiUrl(query ? `${basePath}?${query}` : basePath)
 
       const res = await ctx.runtime.fetch(url, { headers: hdrs })
       if (!res.ok) {

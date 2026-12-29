@@ -1,17 +1,17 @@
 schema: kb.journey-spec/v1
 name: plugin-release
-description: Isolated @kb-labs/release official plugin journey verifying install, release train CLI contract surface (S-396.5), and clean uninstall.
+description: Isolated @kb-labs/release official plugin journey verifying install, release train plan/validation CLI contract (S-396.6), and clean uninstall.
 cases:
-  - S-396.5
+  - S-396.6
 vars:
   kbBin: kb
   repoPath: plugin-release-repo
   pluginPkg: "@kb-labs/release"
 scenarios:
   - id: release-train-cli-contract
-    name: Install @kb-labs/release, verify release train CLI verbs are registered, and uninstall cleanly
+    name: Install @kb-labs/release, verify release train CLI planning and validation, and uninstall cleanly
     cases:
-      - S-396.5
+      - S-396.6
     steps:
       - id: init-repo
         name: Initialize clean foreign repository for Release plugin journey
@@ -38,7 +38,7 @@ scenarios:
       - id: release-train-help
         name: Verify unified release train CLI commands are registered
         cases:
-          - S-396.5
+          - S-396.6
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -52,6 +52,69 @@ scenarios:
             - plan
             - status
             - rollback
+          noSecret: true
+      - id: release-train-plan-canary
+        name: Generate a canary release train plan with planSha256 against the isolated repository
+        cases:
+          - S-396.6
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - release
+            - train
+            - plan
+            - --channel
+            - canary
+            - --version
+            - 0.1.0-canary.1
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - planSha256
+            - canary
+            - 0.1.0-canary.1
+          noSecret: true
+      - id: release-train-reject-non-prerelease-canary
+        name: Reject non-prerelease version on canary release train channel
+        cases:
+          - S-396.6
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - release
+            - train
+            - plan
+            - --channel
+            - canary
+            - --version
+            - 1.0.0
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          contains:
+            - TRAIN_CANARY_REQUIRES_PRERELEASE
+          noSecret: true
+      - id: release-train-status-missing
+        name: Return structured error when inspecting an unknown release train ID
+        cases:
+          - S-396.6
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - release
+            - train
+            - status
+            - --plan
+            - train-does-not-exist
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          contains:
+            - '"error"'
           noSecret: true
       - id: uninstall-release
         name: Uninstall @kb-labs/release cleanly from the project

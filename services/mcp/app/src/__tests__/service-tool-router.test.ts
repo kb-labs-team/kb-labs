@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, afterEach } from 'vitest';
 import type { ILogger, IServiceTransport } from '@kb-labs/core-platform';
+import type { AuthContext } from '@kb-labs/gateway-contracts';
 import type { McpServiceTool } from '../mcp/tool-builder.js';
-import { callServiceTool } from '../mcp/service-tool-router.js';
+import { callRegisteredServiceOperation, callServiceTool } from '../mcp/service-tool-router.js';
 
 const tool: McpServiceTool = {
   name: 'workflow__workflow_run',
@@ -57,5 +58,60 @@ describe('callServiceTool', () => {
     const result = await callServiceTool(tool, { 'workflow-id': 'missing' }, transport(call), logger);
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_UNEXPECTED' } });
+  });
+
+  afterEach(() => {
+    delete process.env.GATEWAY_INTERNAL_SECRET;
+  });
+
+  it('forwards signed identity headers to downstream services for callServiceTool (S-381.3)', async () => {
+    process.env.GATEWAY_INTERNAL_SECRET = 'test-internal-secret-s381';
+    const authCtx: AuthContext = {
+      type: 'user',
+      userId: 'usr-alice',
+      namespaceId: 'acme',
+      tier: 'pro',
+      permissions: ['workflow:read'],
+      source: 'session',
+    };
+    const call = vi.fn<IServiceTransport['call']>().mockResolvedValue({ ok: true, statusCode: 200, payload: { ok: true } });
+    await callServiceTool(tool, { 'workflow-id': 'wf-1', input: '{}' }, transport(call), logger, authCtx);
+    const metadata = call.mock.calls[0]?.[1].metadata ?? {};
+    expect(metadata['x-kb-auth-user-id']).toBe('usr-alice');
+    expect(metadata['x-kb-auth-namespace-id']).toBe('acme');
+    expect(metadata['x-internal-secret']).toBe('test-internal-secret-s381');
+  });
+
+  it('forwards signed identity headers for callRegisteredServiceOperation (S-381.3)', async () => {
+    process.env.GATEWAY_INTERNAL_SECRET = 'test-internal-secret-s381';
+    const authCtx: AuthContext = {
+      type: 'user',
+      userId: 'usr-bob',
+      namespaceId: 'beta',
+      tier: 'pro',
+      permissions: ['workflow:execute'],
+      source: 'session',
+    };
+    const call = vi.fn<IServiceTransport['call']>().mockResolvedValue({ ok: true, statusCode: 200, payload: { started: true } });
+    const result = await callRegisteredServiceOperation(
+      { runId: 'r-9' },
+      {
+        serviceId: 'workflow',
+        commandId: 'workflow.start',
+        description: 'Start workflow',
+        execute: async (input, send) => send({ method: 'POST', path: '/runs', payload: input }),
+      },
+      '/api/v1',
+      'http://127.0.0.1:4000',
+      transport(call),
+      logger,
+      authCtx,
+    );
+    expect(result.isError).toBe(false);
+    const metadata = call.mock.calls[0]?.[1].metadata ?? {};
+    expect(metadata['x-kb-auth-user-id']).toBe('usr-bob');
+    expect(metadata['x-kb-auth-namespace-id']).toBe('beta');
+    expect(metadata['x-internal-secret']).toBe('test-internal-secret-s381');
+    expect(call.mock.calls[0]?.[1].path).toBe('/api/v1/runs');
   });
 });

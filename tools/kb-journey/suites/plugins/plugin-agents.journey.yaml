@@ -105,6 +105,52 @@ scenarios:
         expect:
           status: 200
           noSecret: true
+      - id: list-project-skills
+        name: List project Agents skills settings via REST
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/settings/skills"
+        expect:
+          status: 200
+          contains:
+            - '"skills"'
+          noSecret: true
+      - id: list-project-instructions
+        name: List project Agents instruction files via REST
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/settings/instructions"
+        expect:
+          status: 200
+          contains:
+            - '"files"'
+          noSecret: true
+      - id: reject-invalid-skill-toggle
+        name: Reject non-boolean skill toggle payload cleanly without mutating state
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/settings/skills/nonexistent-skill"
+          allowErrorHttp: true
+          json:
+            enabled: "invalid"
+        expect:
+          status: 400
+          contains:
+            - KB_RUNTIME_INPUT_INVALID
+            - "Provide enabled."
+          notContains:
+            - '"enabled":true'
+          noSecret: true
+      - id: verify-skills-unchanged
+        name: Verify project Agents skills settings remain readable after rejected toggle
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/settings/skills"
+        expect:
+          status: 200
+          contains:
+            - '"skills"'
+          noSecret: true
       - id: missing-session-404
         name: Verify unknown session returns KB_RUNTIME_RESOURCE_NOT_FOUND
         cases:

@@ -1,6 +1,7 @@
 import { execSync } from 'node:child_process'
 import { createSign } from 'node:crypto'
 import { useEnv } from '@kb-labs/sdk'
+import { githubApiOrigin, githubApiUrl } from './api-url.js'
 
 const TOKEN_EXPIRY_BUFFER_MS = 60_000
 const GITHUB_API_VERSION = '2026-03-10'
@@ -134,14 +135,14 @@ async function resolveGitHubAppToken(
   installationId: string,
   fetchFn: FetchLike,
 ): Promise<string> {
-  const cacheKey = `${appId.trim()}:${installationId.trim()}`
+  const cacheKey = `${githubApiOrigin()}|${appId.trim()}:${installationId.trim()}`
   const cached = installationTokenCache.get(cacheKey)
   if (cached && cached.expiresAtMs - Date.now() > TOKEN_EXPIRY_BUFFER_MS) {
     return cached.token
   }
 
   const jwt = createGitHubAppJwt(appId, privateKey)
-  const url = `https://api.github.com/app/installations/${encodeURIComponent(installationId.trim())}/access_tokens`
+  const url = githubApiUrl(`/app/installations/${encodeURIComponent(installationId.trim())}/access_tokens`)
 
   const res = await fetchFn(url, {
     method: 'POST',

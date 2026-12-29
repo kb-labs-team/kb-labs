@@ -16,7 +16,9 @@ Before writing any test helper, fake adapter, loopback server, or assertion wrap
 | **`@kb-labs/shared-tool-kit/testing`** | `shared/tool-kit/` | Tool-kit test helpers | `mockTool` (`MockToolInstance`) |
 | **`@kb-labs/sdk/testing`** | `sdk/sdk/src/testing/index.ts` | **Canonical barrel for V3 plugins** | Re-exports pure mocks (`mockLLM`, `mockCache`, `mockStorage`, `mockLogger`), platform setup (`setupTestPlatform`, `createTestContext`, `testCommand`, `InMemoryDocumentDatabase`, `InMemoryKVStore`), `mockTool`, CLI helpers (`mockCLIInput`, `mockObject`, `createCapturedUI`, `createMockContext`), contract runners (`runDocumentDatabaseContract`, `runKVStoreContract`), `InMemoryEventBus`, `serialize`/`deserialize`, and `ActivityHost`/`ActivityService` helpers |
 | **`@kb-labs/shared-testing-e2e`** (`& /cli`) | `shared/testing-e2e/src/index.ts` | Playwright-safe (no Vitest imports on root entry) | CLI (`/cli`): `mockCLIInput`, `mockObject`, `createCapturedUI`, `createMockContext`. SSE: `collectSseEvents`, `waitForSseEvent`, `expectSseTerminates`, `assertSseOrder`, `assertNoSseDuplicates`. WS: `withWs`, `expectWsMessage`, `expectWsClose`, `connectWs`, `closeAllTrackedSockets`. Infra: `KbDevController`, `DiagCollector`, `registerDiagSnapshotHook`, `HttpClient`, `readSse`, `registerAgent`, `registerHost`, `createIsolatedProjectRoot`, `makeTestNamespace`, `findWorkspaceRoot` |
-| **`@kb-labs/e2e-shared`** | `e2e/shared/src/index.ts` | Playwright E2E shared helpers | `urls.ts` (`GATEWAY`, `REST`, `MARKETPLACE`, `REGISTRY`, `WORKFLOW`, `STATE`, `MCP`, `MIND`), `auth.ts` (`loginAdmin`, `registerAgent`, `issueToken`, `getAdminAccessToken`, `createHostEnrollmentToken`, `getAccessToken`, `unwrapGatewaySuccess`), `project-rest.ts`, `project-auth-setup.ts`, `strict-oauth-loopback.ts` (`startStrictOAuthMcpLoopbackServer`, `startFailingOAuthLoopbackServer`), `studio-guards.ts` (`buildStudioMutationHeaders`, `trackPageErrors`, `assertDeadClickFeedback`), `reporter.ts`, `flaky-reporter.ts` |
+| **`@kb-labs/e2e-shared`** | `e2e/shared/src/index.ts` | Playwright E2E shared helpers | `urls.ts` (`GATEWAY`, `REST`, `MARKETPLACE`, `REGISTRY`, `WORKFLOW`, `STATE`, `MCP`, `MIND`), `auth.ts` (`loginAdmin`, `registerAgent`, `issueToken`, `getAdminAccessToken`, `createHostEnrollmentToken`, `getAccessToken`, `unwrapGatewaySuccess`), `project-rest.ts`, `project-auth-setup.ts`, `strict-oauth-loopback.ts` (`startStrictOAuthMcpLoopbackServer`, `startFailingOAuthLoopbackServer`), `test-services.ts` (`withExternalServices`, rejects duplicate unnamed kinds and exposes `byName`), `studio-guards.ts` (`buildStudioMutationHeaders`, `trackPageErrors`, `assertDeadClickFeedback`), `reporter.ts`, `flaky-reporter.ts` |
+| **`@kb-labs/testing-doubles`** | `shared/testing-doubles/src/index.ts` | Zero-runtime-dep TS client for `tools/kb-testservices` | `startTestServicesPool`, `createTestServicesFixture`, `withTestServices`, `resolveTestServicesBinary` (auto-rebuilds when missing/stale), `TestServicesClient`, `resolveLiveContractTarget`, `isLiveContractMode`, `isLiveContractRequired` |
+| **`tools/kb-testservices`** | `tools/kb-testservices/` | Pure Go stdlib external-protocol pool (`kb.test-services/v1`) | Strict loopback doubles for `llm` (OpenAI + Anthropic/VibeProxy, SSE, tool calls, base64 embeddings), `github` (persisted entities, GraphQL `enablePullRequestAutoMerge` binding/enum checks, JWT exchange), `s3` (SigV4 HMAC-SHA256 + body SHA-256 for ordinary signed payloads), `telegram` (token redaction), `netproxy`; dynamic secret redaction and fail-closed `Verify()` |
 | **`tools/kb-journey/internal/fixtures`** | `tools/kb-journey/internal/fixtures/` | Go Journey suites | `LoadContracts`, `WriteForeignRepo`, `WritePluginFixture`, `WriteProjectsRegistry`, `WriteReleaseIndexFixture`, `StripVolatileFields` |
 
 ---
@@ -25,8 +27,8 @@ Before writing any test helper, fake adapter, loopback server, or assertion wrap
 
 - Inside `core/*`: **ONLY** `@kb-labs/core-platform/noop`, `@kb-labs/core-platform/inmemory`, and `@kb-labs/core-platform/adapters/contract`. Never import `@kb-labs/shared-testing*` or `@kb-labs/sdk`.
 - Inside `plugins/*`: import **`@kb-labs/sdk/testing`** (keeps V3 plugins decoupled from workspace internals).
-- Inside `services/*`, `adapters/*`, `cli/*`: import `@kb-labs/shared-testing` or `@kb-labs/shared-testing-platform` (and `@kb-labs/shared-testing-e2e/cli` for CLI UI capture).
-- Inside `e2e/*`: import **`@kb-labs/e2e-shared`** and **`@kb-labs/shared-testing-e2e`**. Never import Vitest in Playwright specs.
+- Inside `services/*`, `adapters/*`, `cli/*`: import `@kb-labs/shared-testing` or `@kb-labs/shared-testing-platform` (and `@kb-labs/shared-testing-e2e/cli` for CLI UI capture); use `@kb-labs/testing-doubles` for external wire-protocol integration tests (`KB_LIVE_CONTRACT=1` for live sandbox canary runs).
+- Inside `e2e/*`: import **`@kb-labs/e2e-shared`** (incl. `test-services.js` / `withExternalServices`) and **`@kb-labs/shared-testing-e2e`**. Never import Vitest in Playwright specs.
 
 ---
 
@@ -40,14 +42,15 @@ Whenever you write or review tests and spot a helper appearing in **2 or more te
 | Pure programmable double or fault injector (e.g. `FaultInjectingKVStore`) | `@kb-labs/shared-testing` (+ re-export in `@kb-labs/shared-testing-platform` and `@kb-labs/sdk/testing`) |
 | `PluginContextV3`, `createTestContext` preset, or handler runner | `@kb-labs/shared-testing-platform` (+ re-export in `@kb-labs/sdk/testing`) |
 | SSE/WS stream assertion, isolated temp root, or daemon lifecycle harness | `@kb-labs/shared-testing-e2e` |
-| Strict 3rd-party loopback server (OAuth, GitHub, S3, npm), CSRF header builder, Dead-Click UI guard, Studio auth helper | `@kb-labs/e2e-shared` |
+| Strict 3rd-party loopback server (OAuth, GitHub, S3, Telegram, LLM, netproxy) | `tools/kb-testservices` + `@kb-labs/testing-doubles` (or `@kb-labs/e2e-shared/strict-oauth-loopback.js` for OAuth) |
+| CSRF header builder, Dead-Click UI guard, Studio auth helper | `@kb-labs/e2e-shared` |
 | Go Journey repository/plugin/registry fixture | `tools/kb-journey/internal/fixtures` |
 
 ### Anti-patterns to refactor on sight
 - Local `tests/helpers/in-memory-db.ts` duplicating `createInMemoryDocumentDatabase()` from `@kb-labs/sdk/testing`.
 - Local `makeCtx()` casting `as unknown as PluginContextV3` instead of `createTestContext()`.
 - Copy-pasted `mutationHeaders(page)` CSRF cookie builders inside individual `e2e/studio/` specs (use `buildStudioMutationHeaders` from `@kb-labs/e2e-shared/studio-guards.js`).
-- Inline `http.createServer` OAuth/registry stubs inside specs (extract strict protocol servers into `@kb-labs/e2e-shared`).
+- Inline `http.createServer` stubs for GitHub/S3/Telegram/LLM/OAuth inside individual test files — move reusable 3rd-party protocol doubles into `tools/kb-testservices` + `@kb-labs/testing-doubles` (or `@kb-labs/e2e-shared/strict-oauth-loopback.js` for OAuth) so they enforce real wire protocols and never drift.
 
 ### Extraction checklist
 1. Add clean, typed module with JSDoc matching the owning package's style.

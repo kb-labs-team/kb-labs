@@ -1,5 +1,6 @@
 import { defineHandler, rethrowForRest } from '@kb-labs/sdk'
 import type { DispatchWorkflowInput, DispatchWorkflowOutput } from '../contracts/index.js'
+import { githubApiUrl } from '../lib/api-url.js'
 import { buildGithubHeaders, type FetchLike } from '../lib/token.js'
 import { buildGithubHttpError } from '../lib/workflow-runs.js'
 
@@ -130,7 +131,7 @@ export default defineHandler<unknown, DispatchWorkflowInput, DispatchWorkflowOut
       }
 
       const dispatchRes = await ctx.runtime.fetch(
-        `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${encodedWorkflow}/dispatches`,
+        githubApiUrl(`/repos/${owner}/${repo}/actions/workflows/${encodedWorkflow}/dispatches`),
         {
           method: 'POST',
           headers: hdrs,
@@ -150,7 +151,7 @@ export default defineHandler<unknown, DispatchWorkflowInput, DispatchWorkflowOut
         return { dispatched: true as const, workflow, ref }
       }
 
-      const runsUrl = `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${encodedWorkflow}/runs?event=workflow_dispatch&branch=${encodeURIComponent(ref)}&per_page=10`
+      const runsUrl = githubApiUrl(`/repos/${owner}/${repo}/actions/workflows/${encodedWorkflow}/runs?event=workflow_dispatch&branch=${encodeURIComponent(ref)}&per_page=10`)
       const run = await pollForWorkflowRun({
         fetch: ctx.runtime.fetch,
         runsUrl,

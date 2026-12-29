@@ -1,1 +1,1 @@
-{"zone":"auth","watch":["services/gateway/auth/**","studio/**","e2e/auth/**","e2e/oidc-idp/**"],"suites":["e2e-auth","e2e-oauth"]}
+{"zone":"auth","watch":["services/gateway/auth/**","services/gateway/app/**","services/host/**","studio/**","e2e/auth/**","e2e/oidc-idp/**"],"suites":["e2e-auth","e2e-oauth"]}

@@ -10,8 +10,10 @@ const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 const ADR_REASON_RE = /ADR-\d{4}\s*:\s*\S.{9,}/;
 
 export const GUARDED_BASELINES = [
+  'plugins/qa/src/core/cases/release-claim-baseline.json',
   'scripts/checks/boundary-exceptions.json',
   'scripts/checks/e2e-mock-burnlist.json',
+  'scripts/checks/qa-release-false-baseline.json',
   'scripts/checks/studio-ui-kit-baseline.json',
   'scripts/checks/test-pyramid-baseline.json',
   'scripts/ci/devkit-baseline.json',
@@ -89,6 +91,32 @@ export function compareGuardedBaseline(relPath, beforeObj, afterObj) {
     return issues;
   }
 
+  if (relPath === 'scripts/checks/qa-release-false-baseline.json') {
+    const idOf = (entry) => (typeof entry === 'string' ? entry : entry?.id);
+    const beforeSet = new Set((beforeObj?.entries ?? []).map(idOf).filter(Boolean));
+    for (const entry of afterObj?.entries ?? []) {
+      const id = idOf(entry);
+      if (!id) continue;
+      if (!beforeSet.has(id)) {
+        issues.push(issue(relPath, `New P0 release:false scenario added to qa-release-false-baseline.json (unconditionally shrink-only): "${id}".`));
+      }
+    }
+    return issues;
+  }
+
+  if (relPath === 'plugins/qa/src/core/cases/release-claim-baseline.json') {
+    const idOf = (entry) => (typeof entry === 'string' ? entry : entry?.id);
+    const beforeSet = new Set((beforeObj?.entries ?? []).map(idOf).filter(Boolean));
+    for (const entry of afterObj?.entries ?? []) {
+      const id = idOf(entry);
+      if (!id) continue;
+      if (!beforeSet.has(id)) {
+        issues.push(issue(relPath, `New step added to release-claim-baseline.json (unconditionally shrink-only): "${id}".`));
+      }
+    }
+    return issues;
+  }
+
   if (relPath === 'scripts/ci/devkit-baseline.json') {
     const beforeCounts = new Map();
     for (const row of beforeObj?.findings ?? []) {
@@ -154,8 +182,9 @@ function main() {
       // File did not exist at base commit (initial introduction of a shrink-only baseline).
       continue;
     }
+    const afterText = readFileSync(fullPath, 'utf8');
     const beforeObj = JSON.parse(beforeText);
-    const afterObj = JSON.parse(readFileSync(fullPath, 'utf8'));
+    const afterObj = JSON.parse(afterText);
     issues.push(...compareGuardedBaseline(relPath, beforeObj, afterObj));
   }
 

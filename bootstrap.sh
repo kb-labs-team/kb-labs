@@ -6,11 +6,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")"  # always run from repo root regardless of cwd
 
-TOOLS=(kb-devkit kb-dev kb-deploy kb-monitor)
+TOOLS=(kb-devkit kb-dev kb-deploy kb-monitor kb-testservices)
 
 echo "→ Building Go tools..."
 for tool in "${TOOLS[@]}"; do
-  printf "  %-12s" "$tool"
+  printf "  %-16s" "$tool"
   make -C "tools/$tool" build --quiet 2>&1
   echo "ok"
 done
@@ -18,4 +18,4 @@ done
 echo "→ Installing repository Git hooks..."
 node scripts/security/secret-guard.mjs --install-hooks
 
-echo "→ Done. Tools available at tools/{kb-devkit,kb-dev,kb-deploy,kb-monitor}/"
+echo "→ Done. Tools available at tools/{kb-devkit,kb-dev,kb-deploy,kb-monitor,kb-testservices}/"

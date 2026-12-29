@@ -1,5 +1,6 @@
 import { defineHandler, rethrowForRest } from '@kb-labs/sdk'
 import type { RerunFailedJobsInput, RerunFailedJobsOutput } from '../contracts/index.js'
+import { githubApiUrl } from '../lib/api-url.js'
 import { buildGithubHeaders, redactFailureSummary } from '../lib/token.js'
 import {
   buildGithubHttpError,
@@ -35,7 +36,7 @@ export default defineHandler<unknown, RerunFailedJobsInput, RerunFailedJobsOutpu
       let targetAttempt = attempt
       if (targetAttempt === undefined) {
         const runRes = await ctx.runtime.fetch(
-          `https://api.github.com/repos/${owner}/${repo}/actions/runs/${runId}`,
+          githubApiUrl(`/repos/${owner}/${repo}/actions/runs/${runId}`),
           { headers: hdrs },
         )
         if (!runRes.ok) {
@@ -48,7 +49,7 @@ export default defineHandler<unknown, RerunFailedJobsInput, RerunFailedJobsOutpu
       let failedJobs: string[] | undefined
       if (eligibleJobs !== undefined) {
         const jobsRes = await ctx.runtime.fetch(
-          `https://api.github.com/repos/${owner}/${repo}/actions/runs/${runId}/attempts/${targetAttempt}/jobs?per_page=100`,
+          githubApiUrl(`/repos/${owner}/${repo}/actions/runs/${runId}/attempts/${targetAttempt}/jobs?per_page=100`),
           { headers: hdrs },
         )
         if (!jobsRes.ok) {
@@ -71,7 +72,7 @@ export default defineHandler<unknown, RerunFailedJobsInput, RerunFailedJobsOutpu
       }
 
       const rerunRes = await ctx.runtime.fetch(
-        `https://api.github.com/repos/${owner}/${repo}/actions/runs/${runId}/rerun-failed-jobs`,
+        githubApiUrl(`/repos/${owner}/${repo}/actions/runs/${runId}/rerun-failed-jobs`),
         {
           method: 'POST',
           headers: hdrs,
