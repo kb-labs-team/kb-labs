@@ -222,6 +222,7 @@
                   "@kb-labs/studio-sdk",
                   "@kb-labs/studio-ui-core",
                   "@kb-labs/studio-ui-kit",
+                  "@kb-labs/testing-doubles",
                   "@kb-labs/workflow-artifacts",
                   "@kb-labs/workflow-constants",
                   "@kb-labs/workflow-contracts",
