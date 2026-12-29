@@ -5,11 +5,9 @@ import diffCommand from '../../src/cli/commands/diff.js';
 import {
   DEFAULT_QUALITY_POLICY,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type QualityDiffResponse,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
 import {
   createTempQualityWorkspace,
   makeTsCodeLines,
@@ -44,7 +42,7 @@ describe('S-475.3 — CLI `kb quality diff`', () => {
       ],
     };
 
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/core/base.ts', 'export const BASE = 1;\n');
     ws.git(['add', '.']);
     ws.git(['commit', '-m', 'feat: baseline commit']);
@@ -62,7 +60,6 @@ describe('S-475.3 — CLI `kb quality diff`', () => {
 
     await ws.writeRawFile('src/app/giant.ts', makeTsCodeLines(45, 'export const big_'));
     await ws.writeRawFile('src/core/base.ts', `import { VAL } from "../app/clean.js";\nexport const BAD = ({} ${unsafeCastExpr}).v ?? VAL;\n`);
-    const policyBefore = await ws.readRawFile(QUALITY_POLICY_PATH);
 
     const breachedRes = (await diffCommand.execute(
       ws.cliCtx,
@@ -71,7 +68,7 @@ describe('S-475.3 — CLI `kb quality diff`', () => {
 
     expect(breachedRes.ok).toBe(false);
     expect(breachedRes.error.code).toBe(QUALITY_ERROR_CODES.GATE_FAILED);
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(policyBefore);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
     expect(breachedRes.error.diagnostics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

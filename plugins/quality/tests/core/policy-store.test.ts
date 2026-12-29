@@ -2,18 +2,17 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_QUALITY_POLICY,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
 import {
   applyRatchetMutationToPolicy,
   computeBudgetPreview,
-  detectWorkspaceWritable,
   loadQualityPolicy,
   normalizeQualityPolicy,
+  saveQualityRatchetRecord,
+  saveQualitySettingsState,
   serializeQualityPolicy,
   validateModularityBudgets,
-  writeQualityPolicy,
   type PreviewableFile,
   type RawStandardFinding,
 } from '../../src/core/policy-store.js';
@@ -23,7 +22,7 @@ import {
   type TempQualityWorkspace,
 } from '../helpers/real-git-env.js';
 
-describe('core/policy-store — budget validation, sorted serialization, EROFS patch mode, 3 previews, and anti-whack-a-mole', () => {
+describe('core/policy-store — budget validation, kb.config.jsonc plugins.quality loading, documentDatabase ratchets, 3 previews, and anti-whack-a-mole', () => {
   const workspaces: TempQualityWorkspace[] = [];
 
   afterEach(async () => {
@@ -72,24 +71,65 @@ describe('core/policy-store — budget validation, sorted serialization, EROFS p
   });
 
   // case: S-475.4
-  it('persists .kb/quality.json on writable workspaces and returns patchJson on EROFS read-only workspaces', async () => {
-    const writableWs = await createTempQualityWorkspace();
-    workspaces.push(writableWs);
-    const writableEnv = await createExecutionEnv(writableWs.ctx);
+  it('merges kb.config.jsonc plugins.quality with documentDatabase ratchets & settings_state while never writing repository files', async () => {
+    const ws = await createTempQualityWorkspace({
+      readOnlyWrites: true,
+      config: {
+        budgets: {
+          prodFileLines: { warn: 400, error: 700 },
+          testFileLines: { warn: 800, error: 1200 },
+          maxNestingWarn: 5,
+        },
+        ratchets: {
+          'budgets:prod-file-error': {
+            granularity: 'scoped',
+            initialTotal: 2,
+            ceilingTotal: 2,
+            lockedAt: '2026-12-29T00:00:00.000Z',
+            entries: { 'src/a.ts': 1, 'src/b.ts': 1 },
+          },
+        },
+      },
+    });
+    workspaces.push(ws);
 
-    const writeOk = await writeQualityPolicy(writableEnv, DEFAULT_QUALITY_POLICY);
-    expect(writeOk.isWorkspaceWritable).toBe(true);
-    expect(await writableWs.rawFileExists(QUALITY_POLICY_PATH)).toBe(true);
-    expect((await loadQualityPolicy(writableEnv)).exists).toBe(true);
+    const env = await createExecutionEnv(ws.ctx);
+    const initialLoad = await loadQualityPolicy(env);
+    expect(initialLoad.hasCustomConfig).toBe(true);
+    expect(initialLoad.policy.budgets.prodFileLines).toEqual({ warn: 400, error: 700 });
+    expect(initialLoad.policy.ratchets['budgets:prod-file-error']?.ceilingTotal).toBe(2);
 
-    const roWs = await createTempQualityWorkspace({ readOnlyWrites: true });
-    workspaces.push(roWs);
-    const roEnv = await createExecutionEnv(roWs.ctx);
-    const roRes = await writeQualityPolicy(roEnv, DEFAULT_QUALITY_POLICY);
-    expect(roRes.isWorkspaceWritable).toBe(false);
-    expect(roRes.patchJson).toContain('"schema": "kb.quality-policy/1"');
-    expect(await roWs.rawFileExists(QUALITY_POLICY_PATH)).toBe(false);
-    expect(await detectWorkspaceWritable(roEnv)).toBe(false);
+    // Tighten ratchet in documentDatabase even on a readOnlyWrites filesystem (zero repo files touched!)
+    await saveQualityRatchetRecord(env, 'budgets:prod-file-error', {
+      granularity: 'scoped',
+      initialTotal: 2,
+      ceilingTotal: 1,
+      lockedAt: '2026-12-30T00:00:00.000Z',
+      entries: { 'src/a.ts': 1 },
+    });
+    expect((await loadQualityPolicy(env)).policy.ratchets['budgets:prod-file-error']).toMatchObject({
+      ceilingTotal: 1,
+      entries: { 'src/a.ts': 1 },
+    });
+
+    // Retire ratchet to strict (0) — overrides baseline ratchets from config
+    await saveQualityRatchetRecord(env, 'budgets:prod-file-error', null);
+    expect((await loadQualityPolicy(env)).policy.ratchets['budgets:prod-file-error']).toBeUndefined();
+
+    // Standalone PUT /settings override persists in documentDatabase, and persistOverride: false clears it back to plugins.quality
+    await saveQualitySettingsState(env, {
+      ...initialLoad.policy,
+      budgets: {
+        prodFileLines: { warn: 300, error: 500 },
+        testFileLines: { warn: 800, error: 1200 },
+        maxNestingWarn: 5,
+      },
+    });
+    expect((await loadQualityPolicy(env)).policy.budgets.prodFileLines).toEqual({ warn: 300, error: 500 });
+
+    await saveQualitySettingsState(env, initialLoad.policy, { persistOverride: false });
+    expect((await loadQualityPolicy(env)).policy.budgets.prodFileLines).toEqual({ warn: 400, error: 700 });
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
   });
 
   // case: S-475.4

@@ -1,5 +1,5 @@
 /**
- * Repository engineering policy (`.kb/quality.json`) & ADR-0065 runtime settings contracts.
+ * Plugin engineering policy & ADR-0065 runtime settings contracts (`kb.config.jsonc` -> `plugins.quality`).
  * Zero project-specific or namespace-specific hardcoding.
  */
 
@@ -78,6 +78,8 @@ export interface ExternalRatchetBridge {
   /** Top-level JSON field containing entries (defaults to `'entries'`). */
   field?: string;
   initialTotal?: number;
+  /** When true, silently skip if the baseline file does not exist in the current repository. */
+  optional?: boolean;
 }
 
 export interface AgentGuardrailsPolicy {
@@ -179,6 +181,17 @@ export const DEFAULT_QUALITY_POLICY: QualityPolicy = {
 export const DEFAULT_QUALITY_RUNTIME_SETTINGS: QualityRuntimeSettings = {
   knipMode: 'cached',
   defaultWindow: '30d',
+};
+
+export const DEFAULT_QUALITY_PLUGIN_SETTINGS: Omit<QualityPolicy, 'schema'> & QualityRuntimeSettings = {
+  budgets: DEFAULT_QUALITY_POLICY.budgets,
+  classification: DEFAULT_QUALITY_POLICY.classification,
+  zones: DEFAULT_QUALITY_POLICY.zones,
+  diffGuards: DEFAULT_QUALITY_POLICY.diffGuards,
+  ratchets: DEFAULT_QUALITY_POLICY.ratchets,
+  externalRatchets: DEFAULT_QUALITY_POLICY.externalRatchets,
+  agentGuardrails: DEFAULT_QUALITY_POLICY.agentGuardrails,
+  ...DEFAULT_QUALITY_RUNTIME_SETTINGS,
 };
 
 /**

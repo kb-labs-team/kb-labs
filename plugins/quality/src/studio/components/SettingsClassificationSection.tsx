@@ -18,15 +18,19 @@ import styles from './QualityStudio.module.css';
 export interface SettingsClassificationSectionProps {
   classification: CodebaseClassification;
   zones: ZonePolicyRule[];
+  devkitActive?: boolean;
   onChangeClassification: (
     updater: (prev: CodebaseClassification) => CodebaseClassification,
   ) => void;
   onChangeZones: (updater: (prev: ZonePolicyRule[]) => ZonePolicyRule[]) => void;
 }
 
+const COLLAPSED_IGNORE_GLOB_LIMIT = 8;
+
 export function SettingsClassificationSection({
   classification,
   zones,
+  devkitActive = false,
   onChangeClassification,
   onChangeZones,
 }: SettingsClassificationSectionProps): React.ReactElement {
@@ -34,6 +38,7 @@ export function SettingsClassificationSection({
 
   const [newTestGlob, setNewTestGlob] = React.useState('');
   const [newIgnoreGlob, setNewIgnoreGlob] = React.useState('');
+  const [showAllIgnoreGlobs, setShowAllIgnoreGlobs] = React.useState(false);
 
   const [zoneDrawerOpen, setZoneDrawerOpen] = React.useState(false);
   const [zoneIdInput, setZoneIdInput] = React.useState('');
@@ -62,6 +67,7 @@ export function SettingsClassificationSection({
       setNewTestGlob('');
     } else {
       setNewIgnoreGlob('');
+      setShowAllIgnoreGlobs(true);
     }
   };
 
@@ -108,180 +114,260 @@ export function SettingsClassificationSection({
     setZoneDrawerOpen(false);
   };
 
+  const canCollapseIgnoreGlobs = classification.ignoreGlobs.length > COLLAPSED_IGNORE_GLOB_LIMIT;
+  const visibleIgnoreGlobs =
+    canCollapseIgnoreGlobs && !showAllIgnoreGlobs
+      ? classification.ignoreGlobs.slice(0, COLLAPSED_IGNORE_GLOB_LIMIT)
+      : classification.ignoreGlobs;
+
   return (
     <React.Fragment>
-      <section className={styles.settingsSection}>
-        <div className={styles.settingsSectionHead}>
-          <h2 className={styles.settingsSectionTitle}>
-            {t(
-              'settings.classification.title',
-              undefined,
-              'Codebase classification & fallback zones',
-            )}
-          </h2>
-          <p className={styles.settingsSectionDesc}>
-            {t(
-              'settings.classification.desc',
-              undefined,
-              'Control how test files, generated artifacts, and lightweight architectural zones are matched.',
-            )}
-          </p>
+      <section className={styles.settingsSectionBlock}>
+        <div className={styles.settingsSectionHeaderRow}>
+          <div className={styles.settingsSectionHeadText}>
+            <h2 className={styles.settingsSectionTitle}>
+              {t(
+                'settings.classification.title',
+                undefined,
+                'Codebase classification & fallback zones',
+              )}
+            </h2>
+            <p className={styles.settingsSectionDesc}>
+              {t(
+                'settings.classification.desc',
+                undefined,
+                'Control how test files, generated artifacts, and lightweight architectural zones are matched.',
+              )}
+            </p>
+          </div>
         </div>
 
-        <UIField
-          label={t('settings.classification.testGlobs', undefined, 'Test file globs')}
-          htmlFor="quality-add-test-glob"
-          hint={t(
-            'settings.classification.testGlobsHint',
-            undefined,
-            'Matched files count toward test lines and test file budgets.',
-          )}
-        >
-          <div className={styles.globInputRow}>
-            <div className={styles.globInputGrow}>
-              <UIInput
-                id="quality-add-test-glob"
-                value={newTestGlob}
-                onChange={setNewTestGlob}
-                spellCheck={false}
-                placeholder={t(
-                  'settings.classification.testGlobPlaceholder',
-                  undefined,
-                  'e.g. **/*.spec.ts',
-                )}
-                onPressEnter={() => handleAddGlob('testGlobs', newTestGlob)}
-              />
-            </div>
-            <UIButton
-              variant="default"
-              onClick={() => handleAddGlob('testGlobs', newTestGlob)}
-            >
-              {t('common.add', undefined, 'Add')}
-            </UIButton>
-          </div>
-          <div className={styles.tagCloud}>
-            {classification.testGlobs.map((glob) => (
-              <UITag
-                key={glob}
-                variant="neutral"
-                closable
-                onClose={() => handleRemoveGlob('testGlobs', glob)}
-              >
-                <span className={styles.monoText}>{glob}</span>
-              </UITag>
-            ))}
-          </div>
-        </UIField>
+        <div className={styles.settingsCard}>
+          {/* Row 1: Test file globs */}
+          <div className={styles.settingsRowStacked}>
+            <div className={styles.globRowTop}>
+              <div className={styles.settingsRowInfo}>
+                <div className={styles.settingsRowTitleLine}>
+                  <label htmlFor="quality-add-test-glob" className={styles.settingsRowLabel}>
+                    {t('settings.classification.testGlobs', undefined, 'Test file globs')}
+                  </label>
+                  <UITag variant="neutral">
+                    {t('settings.classification.globsCount', {
+                      count: classification.testGlobs.length,
+                    })}
+                  </UITag>
+                </div>
+                <p className={styles.settingsRowHint}>
+                  {t(
+                    'settings.classification.testGlobsHint',
+                    undefined,
+                    'Matched files count toward test lines and test file budgets.',
+                  )}
+                </p>
+              </div>
 
-        <UIField
-          label={t(
-            'settings.classification.ignoreGlobs',
-            undefined,
-            'Ignored paths & generated globs',
-          )}
-          htmlFor="quality-add-ignore-glob"
-          hint={t(
-            'settings.classification.ignoreGlobsHint',
-            undefined,
-            'Excluded from line counts, hotspots, and diff guardrails.',
-          )}
-        >
-          <div className={styles.globInputRow}>
-            <div className={styles.globInputGrow}>
-              <UIInput
-                id="quality-add-ignore-glob"
-                value={newIgnoreGlob}
-                onChange={setNewIgnoreGlob}
-                spellCheck={false}
-                placeholder={t(
-                  'settings.classification.ignoreGlobPlaceholder',
-                  undefined,
-                  'e.g. **/*.generated.ts',
-                )}
-                onPressEnter={() => handleAddGlob('ignoreGlobs', newIgnoreGlob)}
-              />
+              <div className={styles.globInputRow}>
+                <div className={styles.globInputGrow}>
+                  <UIInput
+                    id="quality-add-test-glob"
+                    aria-label={t('settings.classification.testGlobs', undefined, 'Test file globs')}
+                    value={newTestGlob}
+                    onChange={setNewTestGlob}
+                    spellCheck={false}
+                    placeholder={t(
+                      'settings.classification.testGlobPlaceholder',
+                      undefined,
+                      'e.g. **/*.spec.ts',
+                    )}
+                    onPressEnter={() => handleAddGlob('testGlobs', newTestGlob)}
+                  />
+                </div>
+                <UIButton
+                  variant="default"
+                  disabled={!newTestGlob.trim()}
+                  onClick={() => handleAddGlob('testGlobs', newTestGlob)}
+                >
+                  {t('common.add', undefined, 'Add')}
+                </UIButton>
+              </div>
             </div>
-            <UIButton
-              variant="default"
-              onClick={() => handleAddGlob('ignoreGlobs', newIgnoreGlob)}
-            >
-              {t('common.add', undefined, 'Add')}
-            </UIButton>
-          </div>
-          <div className={styles.tagCloud}>
-            {classification.ignoreGlobs.map((glob) => (
-              <UITag
-                key={glob}
-                variant="neutral"
-                closable
-                onClose={() => handleRemoveGlob('ignoreGlobs', glob)}
-              >
-                <span className={styles.monoText}>{glob}</span>
-              </UITag>
-            ))}
-          </div>
-        </UIField>
 
-        <div className={styles.drawerSection}>
-          <div className={styles.calloutTopRow}>
-            <div className={styles.calloutTextGroup}>
-              <span className={styles.toggleTitle}>
+            {classification.testGlobs.length > 0 && (
+              <div className={styles.tagCloud}>
+                {classification.testGlobs.map((glob) => (
+                  <UITag
+                    key={glob}
+                    variant="neutral"
+                    closable
+                    onClose={() => handleRemoveGlob('testGlobs', glob)}
+                  >
+                    <span className={styles.monoText}>{glob}</span>
+                  </UITag>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Row 2: Ignored paths & generated globs (with clean overflow collapse) */}
+          <div className={styles.settingsRowStacked}>
+            <div className={styles.globRowTop}>
+              <div className={styles.settingsRowInfo}>
+                <div className={styles.settingsRowTitleLine}>
+                  <label htmlFor="quality-add-ignore-glob" className={styles.settingsRowLabel}>
+                    {t(
+                      'settings.classification.ignoreGlobs',
+                      undefined,
+                      'Ignored paths & generated globs',
+                    )}
+                  </label>
+                  <UITag variant="neutral">
+                    {t('settings.classification.globsCount', {
+                      count: classification.ignoreGlobs.length,
+                    })}
+                  </UITag>
+                </div>
+                <p className={styles.settingsRowHint}>
+                  {t(
+                    'settings.classification.ignoreGlobsHint',
+                    undefined,
+                    'Excluded from line counts, hotspots, and diff guardrails.',
+                  )}
+                </p>
+              </div>
+
+              <div className={styles.globInputRow}>
+                <div className={styles.globInputGrow}>
+                  <UIInput
+                    id="quality-add-ignore-glob"
+                    aria-label={t(
+                      'settings.classification.ignoreGlobs',
+                      undefined,
+                      'Ignored paths & generated globs',
+                    )}
+                    value={newIgnoreGlob}
+                    onChange={setNewIgnoreGlob}
+                    spellCheck={false}
+                    placeholder={t(
+                      'settings.classification.ignoreGlobPlaceholder',
+                      undefined,
+                      'e.g. **/*.generated.ts',
+                    )}
+                    onPressEnter={() => handleAddGlob('ignoreGlobs', newIgnoreGlob)}
+                  />
+                </div>
+                <UIButton
+                  variant="default"
+                  disabled={!newIgnoreGlob.trim()}
+                  onClick={() => handleAddGlob('ignoreGlobs', newIgnoreGlob)}
+                >
+                  {t('common.add', undefined, 'Add')}
+                </UIButton>
+              </div>
+            </div>
+
+            {classification.ignoreGlobs.length > 0 && (
+              <div className={styles.tagCloud}>
+                {visibleIgnoreGlobs.map((glob) => (
+                  <UITag
+                    key={glob}
+                    variant="neutral"
+                    closable
+                    onClose={() => handleRemoveGlob('ignoreGlobs', glob)}
+                  >
+                    <span className={styles.monoText}>{glob}</span>
+                  </UITag>
+                ))}
+                {canCollapseIgnoreGlobs && (
+                  <UIButton
+                    variant="text"
+                    size="small"
+                    onClick={() => setShowAllIgnoreGlobs((prev) => !prev)}
+                  >
+                    {showAllIgnoreGlobs
+                      ? t('settings.classification.collapseGlobs', undefined, 'Show fewer')
+                      : t('settings.classification.showAllGlobs', {
+                          count: classification.ignoreGlobs.length,
+                        })}
+                  </UIButton>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className={styles.settingsSectionBlock}>
+        <div className={styles.settingsSectionHeaderRow}>
+          <div className={styles.settingsSectionHeadText}>
+            <h2 className={styles.settingsSectionTitle}>
+              {t(
+                'settings.classification.zonesTitle',
+                undefined,
+                'Fallback architectural zones (plugins.quality)',
+              )}
+            </h2>
+            <p className={styles.settingsSectionDesc}>
+              {t(
+                'settings.classification.zonesHint',
+                undefined,
+                'Evaluated by the built-in polyglot import scanner whenever kb-devkit is not present in the repository.',
+              )}
+            </p>
+          </div>
+          <UIButton
+            variant="default"
+            size="small"
+            onClick={() => setZoneDrawerOpen(true)}
+          >
+            {t('settings.classification.addZone', undefined, 'Add zone')}
+          </UIButton>
+        </div>
+
+        <div className={styles.settingsCard}>
+          {zones.length === 0 ? (
+            <div className={styles.settingsEmptyRow}>
+              {devkitActive && (
+                <span className={styles.settingsRowLabel}>
+                  {t(
+                    'settings.classification.devkitActiveNote',
+                    undefined,
+                    'kb-devkit (devkit.yaml) currently governs workspace architectural layers.',
+                  )}
+                </span>
+              )}
+              <span>
                 {t(
-                  'settings.classification.zonesTitle',
+                  'settings.classification.zonesEmpty',
                   undefined,
-                  'Fallback architectural zones (.kb/quality.json)',
+                  'No fallback zones configured in plugins.quality.',
                 )}
               </span>
-              <p className={styles.toggleDesc}>
-                {t(
-                  'settings.classification.zonesHint',
-                  undefined,
-                  'Evaluated by the built-in polyglot import scanner whenever kb-devkit is not present in the repository.',
-                )}
-              </p>
             </div>
-            <UIButton
-              variant="default"
-              size="small"
-              onClick={() => setZoneDrawerOpen(true)}
-            >
-              {t('settings.classification.addZone', undefined, 'Add zone')}
-            </UIButton>
-          </div>
-
-          {zones.length === 0 ? (
-            <span className={styles.cellSecondary}>
-              {t(
-                'settings.classification.zonesEmpty',
-                undefined,
-                'No fallback zones configured in .kb/quality.json.',
-              )}
-            </span>
           ) : (
-            <div className={styles.hairlineList}>
-              {zones.map((zone) => (
-                <div key={zone.id} className={styles.hairlineListRow}>
-                  <div className={styles.cellStack}>
-                    <div className={styles.zoneTitleLine}>
-                      <span className={styles.cellPrimary}>{`${zone.label} (${zone.id})`}</span>
+            zones.map((zone) => (
+              <div key={zone.id} className={styles.settingsRow}>
+                <div className={styles.settingsRowInfo}>
+                  <div className={styles.settingsRowTitleLine}>
+                    <span className={styles.settingsRowLabel}>{`${zone.label} (${zone.id})`}</span>
+                    <UITag variant="neutral">
+                      {t('architecture.stack.layerLabel', { layer: zone.layer ?? 0 })}
+                    </UITag>
+                    {zone.isolateSiblings && (
                       <UITag variant="neutral">
-                        {t('architecture.stack.layerLabel', { layer: zone.layer ?? 0 })}
+                        {t('architecture.stack.isolatedSiblings', undefined, 'Isolated siblings')}
                       </UITag>
-                      {zone.isolateSiblings && (
-                        <UITag variant="neutral">
-                          {t('architecture.stack.isolatedSiblings', undefined, 'Isolated siblings')}
-                        </UITag>
-                      )}
-                      {zone.forbidNodeBuiltins && (
-                        <UITag variant="neutral">
-                          {t('architecture.stack.noNodeBuiltins', undefined, 'No Node built-ins')}
-                        </UITag>
-                      )}
-                    </div>
-                    <span className={[styles.cellSecondary, styles.monoText].join(' ')}>
-                      {zone.globs.join(', ')}
-                    </span>
+                    )}
+                    {zone.forbidNodeBuiltins && (
+                      <UITag variant="neutral">
+                        {t('architecture.stack.noNodeBuiltins', undefined, 'No Node built-ins')}
+                      </UITag>
+                    )}
                   </div>
+                  <span className={styles.settingsRowMetaMono}>
+                    {zone.globs.join(', ')}
+                  </span>
+                </div>
+                <div className={styles.settingsRowControls}>
                   <UIButton
                     variant="text"
                     size="small"
@@ -293,8 +379,8 @@ export function SettingsClassificationSection({
                     {t('common.remove', undefined, 'Remove')}
                   </UIButton>
                 </div>
-              ))}
-            </div>
+              </div>
+            ))
           )}
         </div>
       </section>
@@ -347,7 +433,11 @@ export function SettingsClassificationSection({
               id="zone-label-input"
               value={zoneLabelInput}
               onChange={setZoneLabelInput}
-              placeholder="Core"
+              placeholder={t(
+                'settings.classification.zoneLabelPlaceholder',
+                undefined,
+                'Core',
+              )}
             />
           </UIField>
           <UIField

@@ -2,7 +2,7 @@ import { posix as pathPosix } from 'node:path';
 import { parseJsonc } from '@kb-labs/sdk';
 import { minimatch } from 'minimatch';
 import {
-  QUALITY_POLICY_PATH,
+  QUALITY_CONFIG_SECTION,
   QUALITY_SCAN_LIMITS,
   type BriefShowResponse,
   type BriefTargetInfo,
@@ -333,7 +333,7 @@ export async function getQualityBrief(
 
     return {
       generatedAt: new Date().toISOString(),
-      policyPath: QUALITY_POLICY_PATH,
+      configSection: QUALITY_CONFIG_SECTION,
       targets,
     };
   }
@@ -396,7 +396,7 @@ export async function getQualityBrief(
 
   return {
     generatedAt: new Date().toISOString(),
-    policyPath: QUALITY_POLICY_PATH,
+    configSection: QUALITY_CONFIG_SECTION,
     targets,
   };
 }

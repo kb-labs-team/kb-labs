@@ -1,6 +1,5 @@
 import * as React from 'react';
 import {
-  UIField,
   UIInputNumber,
   UISwitch,
   usePluginI18n,
@@ -22,31 +21,33 @@ export function SettingsGuardrailsSection({
   const { t } = usePluginI18n('@kb-labs/quality');
 
   return (
-    <section className={styles.settingsSection}>
-      <div className={styles.settingsSectionHead}>
-        <h2 className={styles.settingsSectionTitle}>
-          {t('settings.guardrails.title', undefined, 'Agent guardrails')}
-        </h2>
-        <p className={styles.settingsSectionDesc}>
-          {t(
-            'settings.guardrails.desc',
-            undefined,
-            'Control pre-PR diff enforcement when coding agents edit files.',
-          )}
-        </p>
+    <section className={styles.settingsSectionBlock}>
+      <div className={styles.settingsSectionHeaderRow}>
+        <div className={styles.settingsSectionHeadText}>
+          <h2 className={styles.settingsSectionTitle}>
+            {t('settings.guardrails.title', undefined, 'Agent guardrails')}
+          </h2>
+          <p className={styles.settingsSectionDesc}>
+            {t(
+              'settings.guardrails.desc',
+              undefined,
+              'Control pre-PR diff enforcement when coding agents edit files.',
+            )}
+          </p>
+        </div>
       </div>
 
-      <div>
-        <div className={styles.toggleRow}>
-          <div className={styles.toggleText}>
-            <span className={styles.toggleTitle}>
+      <div className={styles.settingsCard}>
+        <div className={styles.settingsRow}>
+          <div className={styles.settingsRowInfo}>
+            <span className={styles.settingsRowLabel}>
               {t(
                 'settings.guardrails.blockGrowth',
                 undefined,
                 'Block net growth on files already over the hard line limit',
               )}
             </span>
-            <p className={styles.toggleDesc}>
+            <p className={styles.settingsRowHint}>
               {t(
                 'settings.guardrails.blockGrowthDesc',
                 undefined,
@@ -54,30 +55,40 @@ export function SettingsGuardrailsSection({
               )}
             </p>
           </div>
-          <UISwitch
-            checked={agentGuardrails.blockOversizedGrowth}
-            aria-label={t('settings.guardrails.blockGrowth')}
-            onChange={(checked) =>
-              onChangeGuardrails((prev) => ({
-                ...prev,
-                blockOversizedGrowth: checked,
-              }))
-            }
-          />
+          <div className={styles.settingsRowControls}>
+            <UISwitch
+              checked={agentGuardrails.blockOversizedGrowth}
+              aria-label={t('settings.guardrails.blockGrowth')}
+              onChange={(checked) =>
+                onChangeGuardrails((prev) => ({
+                  ...prev,
+                  blockOversizedGrowth: checked,
+                }))
+              }
+            />
+          </div>
         </div>
 
         {agentGuardrails.blockOversizedGrowth && (
-          <div className={styles.toggleRow}>
-            <UIField
-              label={t(
-                'settings.guardrails.maxGrowthLines',
-                undefined,
-                'Allowed emergency growth tolerance (lines)',
-              )}
-              htmlFor="quality-max-growth-lines"
-            >
+          <div className={styles.settingsSubRow}>
+            <div className={styles.settingsRowInfo}>
+              <label htmlFor="quality-max-growth-lines" className={styles.settingsRowLabel}>
+                {t(
+                  'settings.guardrails.maxGrowthLines',
+                  undefined,
+                  'Allowed emergency growth tolerance (lines)',
+                )}
+              </label>
+            </div>
+            <div className={styles.settingsRowControls}>
               <UIInputNumber
                 id="quality-max-growth-lines"
+                aria-label={t(
+                  'settings.guardrails.maxGrowthLines',
+                  undefined,
+                  'Allowed emergency growth tolerance (lines)',
+                )}
+                className={styles.budgetNumberControl}
                 min={0}
                 max={500}
                 step={5}
@@ -91,20 +102,20 @@ export function SettingsGuardrailsSection({
                   }
                 }}
               />
-            </UIField>
+            </div>
           </div>
         )}
 
-        <div className={styles.toggleRow}>
-          <div className={styles.toggleText}>
-            <span className={styles.toggleTitle}>
+        <div className={styles.settingsRow}>
+          <div className={styles.settingsRowInfo}>
+            <span className={styles.settingsRowLabel}>
               {t(
                 'settings.guardrails.enforceGuards',
                 undefined,
                 'Enforce new-code diff guards in quality diff',
               )}
             </span>
-            <p className={styles.toggleDesc}>
+            <p className={styles.settingsRowHint}>
               {t(
                 'settings.guardrails.enforceGuardsDesc',
                 undefined,
@@ -112,28 +123,30 @@ export function SettingsGuardrailsSection({
               )}
             </p>
           </div>
-          <UISwitch
-            checked={agentGuardrails.enforceDiffGuards}
-            aria-label={t('settings.guardrails.enforceGuards')}
-            onChange={(checked) =>
-              onChangeGuardrails((prev) => ({
-                ...prev,
-                enforceDiffGuards: checked,
-              }))
-            }
-          />
+          <div className={styles.settingsRowControls}>
+            <UISwitch
+              checked={agentGuardrails.enforceDiffGuards}
+              aria-label={t('settings.guardrails.enforceGuards')}
+              onChange={(checked) =>
+                onChangeGuardrails((prev) => ({
+                  ...prev,
+                  enforceDiffGuards: checked,
+                }))
+              }
+            />
+          </div>
         </div>
 
-        <div className={styles.toggleRow}>
-          <div className={styles.toggleText}>
-            <span className={styles.toggleTitle}>
+        <div className={styles.settingsRow}>
+          <div className={styles.settingsRowInfo}>
+            <span className={styles.settingsRowLabel}>
               {t(
                 'settings.guardrails.enforceRatchets',
                 undefined,
                 'Enforce scoped debt ceilings on changed files',
               )}
             </span>
-            <p className={styles.toggleDesc}>
+            <p className={styles.settingsRowHint}>
               {t(
                 'settings.guardrails.enforceRatchetsDesc',
                 undefined,
@@ -141,16 +154,18 @@ export function SettingsGuardrailsSection({
               )}
             </p>
           </div>
-          <UISwitch
-            checked={agentGuardrails.enforceRatchets}
-            aria-label={t('settings.guardrails.enforceRatchets')}
-            onChange={(checked) =>
-              onChangeGuardrails((prev) => ({
-                ...prev,
-                enforceRatchets: checked,
-              }))
-            }
-          />
+          <div className={styles.settingsRowControls}>
+            <UISwitch
+              checked={agentGuardrails.enforceRatchets}
+              aria-label={t('settings.guardrails.enforceRatchets')}
+              onChange={(checked) =>
+                onChangeGuardrails((prev) => ({
+                  ...prev,
+                  enforceRatchets: checked,
+                }))
+              }
+            />
+          </div>
         </div>
       </div>
     </section>

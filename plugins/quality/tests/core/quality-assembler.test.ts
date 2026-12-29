@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_QUALITY_POLICY,
-  QUALITY_POLICY_PATH,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/policy-store.js';
 import { assembleQualityState } from '../../src/core/quality-assembler.js';
 import { createExecutionEnv } from '../../src/core/runtime-io.js';
 import {
@@ -55,7 +53,7 @@ describe('core/quality-assembler — unified scanner, Git telemetry, architectur
       ],
     };
 
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('knip.json', '{}\n');
     await ws.writeRawFile('baselines/ui.json', JSON.stringify({ entries: ['packages/ui/src/old-btn.tsx'] }));
     await ws.writeRawFile('packages/core/package.json', JSON.stringify({ name: '@acme/core' }));
@@ -73,14 +71,12 @@ describe('core/quality-assembler — unified scanner, Git telemetry, architectur
     const env = await createExecutionEnv(ws.ctx);
     const state = await assembleQualityState(env, '30d', { runColdKnip: true });
 
-    expect(state.policyFileExists).toBe(true);
+    expect(state.hasCustomConfig).toBe(true);
     expect(state.meta).toMatchObject({
       isGitRepo: true,
       headSha,
       branch: 'main',
       window: '30d',
-      isPolicyDirty: false,
-      isWorkspaceWritable: true,
     });
     expect(state.architecture).toMatchObject({ source: 'policy-zones', configured: true });
     expect(state.architecture.breaches).toEqual([
@@ -111,7 +107,7 @@ describe('core/quality-assembler — unified scanner, Git telemetry, architectur
     await ws.writeRawFile('services/api/handler.ts', 'export const ok = true;\n');
 
     const state = await assembleQualityState(await createExecutionEnv(ws.ctx), '7d');
-    expect(state.policyFileExists).toBe(false);
+    expect(state.hasCustomConfig).toBe(false);
     expect(state.meta.isGitRepo).toBe(false);
     expect(state.architecture).toMatchObject({ source: 'inferred-dirs', configured: false });
     expect(state.architecture.zones.map((z) => z.id)).toEqual(['services']);

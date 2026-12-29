@@ -1,5 +1,7 @@
 import { posix as pathPosix } from 'node:path';
 import {
+  CACHE_KEYS,
+  CACHE_TTLS,
   QUALITY_SCAN_LIMITS,
   type FileRole,
   type HotspotFileEntry,
@@ -45,6 +47,7 @@ export interface GitTelemetryResult {
   churn30dByFile: Map<string, FileChurnStats>;
   trends: QualityTrendPoint[];
   fileHistories: Map<string, HotspotHistoryPoint[]>;
+  sampledCheckpoints?: Array<{ timestamp: string; label: string }>;
   deltas: {
     prodLinesDelta: number | null;
     testLinesDelta: number | null;
@@ -206,32 +209,21 @@ interface ReconstructedFileState {
   modernPath: string;
 }
 
-export async function collectGitTelemetry(
+export interface RawGitLog90dSnapshot {
+  isShallowRepo: boolean;
+  headSha?: string;
+  branch?: string;
+  allCommits90d: ParsedGitCommit[];
+}
+
+const memoryGitLog90dByCwdHead = new Map<string, ParsedGitCommit[]>();
+
+export async function fetchGitHeadAndLog90d(
   env: QualityExecutionEnv,
   isGitRepo: boolean,
-  files: ScannedWorkspaceFile[],
-  policy: QualityPolicy,
-  window: QualityWindow,
-): Promise<GitTelemetryResult> {
-  const emptyResult: GitTelemetryResult = {
-    isShallowRepo: false,
-    availableCommitsInWindow: 0,
-    churnByFile: new Map(),
-    churn30dByFile: new Map(),
-    trends: [],
-    fileHistories: new Map(),
-    deltas: {
-      prodLinesDelta: null,
-      testLinesDelta: null,
-      filesOverBudgetDelta: null,
-      testToProdRatioDelta: null,
-      zoneDeltas: new Map(),
-      languageDeltas: new Map(),
-    },
-  };
-
+): Promise<RawGitLog90dSnapshot> {
   if (!isGitRepo) {
-    return emptyResult;
+    return { isShallowRepo: false, allCommits90d: [] };
   }
 
   const [shallowRes, headRes, branchRes] = await Promise.all([
@@ -250,10 +242,23 @@ export async function collectGitTelemetry(
         : undefined;
 
   if (!headSha) {
-    return {
-      ...emptyResult,
-      isShallowRepo,
-    };
+    return { isShallowRepo, allCommits90d: [] };
+  }
+
+  const memKey = `${env.cwd}\0${headSha}`;
+  const memHit = memoryGitLog90dByCwdHead.get(memKey);
+  if (memHit) {
+    return { isShallowRepo, headSha, ...(branch ? { branch } : {}), allCommits90d: memHit };
+  }
+
+  if (env.cache) {
+    const cacheHit = await env.cache
+      .get<{ headSha: string; commits: ParsedGitCommit[] }>(CACHE_KEYS.GIT_LOG_90D)
+      .catch(() => null);
+    if (cacheHit && cacheHit.headSha === headSha && Array.isArray(cacheHit.commits)) {
+      memoryGitLog90dByCwdHead.set(memKey, cacheHit.commits);
+      return { isShallowRepo, headSha, ...(branch ? { branch } : {}), allCommits90d: cacheHit.commits };
+    }
   }
 
   const logRes = await env.shell
@@ -284,6 +289,60 @@ export async function collectGitTelemetry(
     .catch(() => null);
 
   const allCommits90d = logRes?.ok ? parseGitNumstatLog(logRes.stdout) : [];
+  if (memoryGitLog90dByCwdHead.size >= 16) {
+    memoryGitLog90dByCwdHead.clear();
+  }
+  memoryGitLog90dByCwdHead.set(memKey, allCommits90d);
+  await env.cache
+    ?.set(CACHE_KEYS.GIT_LOG_90D, { headSha, commits: allCommits90d }, CACHE_TTLS.DEVKIT_MS)
+    .catch(() => undefined);
+
+  return {
+    isShallowRepo,
+    headSha,
+    ...(branch ? { branch } : {}),
+    allCommits90d,
+  };
+}
+
+export async function collectGitTelemetry(
+  env: QualityExecutionEnv,
+  isGitRepo: boolean,
+  files: ScannedWorkspaceFile[],
+  policy: QualityPolicy,
+  window: QualityWindow,
+  prefetchedRawLog?: RawGitLog90dSnapshot,
+): Promise<GitTelemetryResult> {
+  const emptyResult: GitTelemetryResult = {
+    isShallowRepo: false,
+    availableCommitsInWindow: 0,
+    churnByFile: new Map(),
+    churn30dByFile: new Map(),
+    trends: [],
+    fileHistories: new Map(),
+    deltas: {
+      prodLinesDelta: null,
+      testLinesDelta: null,
+      filesOverBudgetDelta: null,
+      testToProdRatioDelta: null,
+      zoneDeltas: new Map(),
+      languageDeltas: new Map(),
+    },
+  };
+
+  if (!isGitRepo) {
+    return emptyResult;
+  }
+
+  const { isShallowRepo, headSha, branch, allCommits90d } =
+    prefetchedRawLog ?? (await fetchGitHeadAndLog90d(env, isGitRepo));
+
+  if (!headSha) {
+    return {
+      ...emptyResult,
+      isShallowRepo,
+    };
+  }
   const nowSec = Math.max(
     Math.floor(Date.now() / 1000),
     allCommits90d[0]?.timestampSec ?? 0,
@@ -391,7 +450,18 @@ export async function collectGitTelemetry(
   const maxPoints = 24;
   const step = commitsInWindow.length <= maxPoints ? 1 : Math.ceil(commitsInWindow.length / maxPoints);
   const reversePoints: QualityTrendPoint[] = [];
+  const reverseCheckpoints: Array<{ timestamp: string; label: string }> = [];
   const reverseFileHistories = new Map<string, HotspotHistoryPoint[]>();
+
+  // Only record per-checkpoint history arrays for files that actually changed in commitsInWindow;
+  // untouched files had constant codeLines across all checkpoints and can be synthesized lazily.
+  const touchedModernPaths = new Set<string>(churnByFile.keys());
+  const stateByModernPath = new Map<string, ReconstructedFileState>();
+  for (const st of stateMap.values()) {
+    if (touchedModernPaths.has(st.modernPath)) {
+      stateByModernPath.set(st.modernPath, st);
+    }
+  }
 
   const classifyHistoricalPath = (p: string): Omit<ReconstructedFileState, 'lines' | 'modernPath'> => {
     const language = detectLanguage(p);
@@ -420,15 +490,16 @@ export async function collectGitTelemetry(
         debtRemaining: null,
         violationsTotal: null,
       });
+      reverseCheckpoints.push({ timestamp: iso, label });
 
-      for (const st of stateMap.values()) {
+      for (const [modernPath, st] of stateByModernPath.entries()) {
         if (st.role !== 'prod' && st.role !== 'test') {
           continue;
         }
-        let arr = reverseFileHistories.get(st.modernPath);
+        let arr = reverseFileHistories.get(modernPath);
         if (!arr) {
           arr = [];
-          reverseFileHistories.set(st.modernPath, arr);
+          reverseFileHistories.set(modernPath, arr);
         }
         arr.push({
           timestamp: iso,
@@ -455,22 +526,30 @@ export async function collectGitTelemetry(
         stateMap.delete(delta.newPath);
         if (prevLines > 0) {
           const oldClassification = classifyHistoricalPath(delta.oldPath);
-          stateMap.set(delta.oldPath, {
+          const nextState: ReconstructedFileState = {
             ...oldClassification,
             lines: prevLines,
             modernPath: inferred.modernPath,
+          };
+          stateMap.set(delta.oldPath, nextState);
+          if (touchedModernPaths.has(inferred.modernPath)) {
+            stateByModernPath.set(inferred.modernPath, nextState);
+          }
+        } else if (touchedModernPaths.has(inferred.modernPath)) {
+          stateByModernPath.set(inferred.modernPath, {
+            ...inferred,
+            lines: 0,
           });
         }
-      } else if (prevLines === 0) {
-        stateMap.set(delta.newPath, {
-          ...inferred,
-          lines: 0,
-        });
       } else {
-        stateMap.set(delta.newPath, {
+        const nextState: ReconstructedFileState = {
           ...inferred,
           lines: prevLines,
-        });
+        };
+        stateMap.set(delta.newPath, nextState);
+        if (touchedModernPaths.has(inferred.modernPath)) {
+          stateByModernPath.set(inferred.modernPath, nextState);
+        }
       }
     }
   }
@@ -499,6 +578,7 @@ export async function collectGitTelemetry(
   }
 
   const trends = reversePoints.reverse();
+  const sampledCheckpoints = reverseCheckpoints.reverse();
   const fileHistories = new Map<string, HotspotHistoryPoint[]>();
   for (const [modernPath, pts] of reverseFileHistories.entries()) {
     fileHistories.set(modernPath, [...pts].reverse());
@@ -513,6 +593,7 @@ export async function collectGitTelemetry(
     churn30dByFile,
     trends,
     fileHistories,
+    sampledCheckpoints,
     deltas: {
       prodLinesDelta,
       testLinesDelta,
@@ -524,15 +605,17 @@ export async function collectGitTelemetry(
   };
 }
 
-export function buildHotspotEntries(
+export type SlimHotspotEntry = Omit<HotspotFileEntry, 'history' | 'agentBrief' | 'reasons'>;
+
+export function scoreHotspotEntries(
   files: ScannedWorkspaceFile[],
   policy: QualityPolicy,
   telemetry: GitTelemetryResult,
-): HotspotFileEntry[] {
+): SlimHotspotEntry[] {
   const prodRatchet = policy.ratchets['budgets:prod-file-error'];
   const testRatchet = policy.ratchets['budgets:test-file-error'];
 
-  const hotspots: HotspotFileEntry[] = [];
+  const hotspots: SlimHotspotEntry[] = [];
 
   for (const file of files) {
     if (file.role !== 'prod' && file.role !== 'test') {
@@ -553,70 +636,28 @@ export function buildHotspotEntries(
       budgetStatus = 'warn';
     }
 
-    const churn = telemetry.churnByFile.get(file.path) ?? {
-      commits: 0,
-      fixCommits: 0,
-      linesAdded: 0,
-      linesDeleted: 0,
-      netDelta: 0,
-    };
+    const churn = telemetry.churnByFile.get(file.path);
+    const commits = churn?.commits ?? 0;
+    const fixCommits = churn?.fixCommits ?? 0;
+    const linesAdded = churn?.linesAdded ?? 0;
+    const linesDeleted = churn?.linesDeleted ?? 0;
+    const netDelta = churn?.netDelta ?? 0;
 
     const sizeScore = Math.min(45, Math.round((file.codeLines / Math.max(1, budget.warn)) * 22));
-    const churnScore = Math.min(30, Math.round(Math.log2(1 + churn.commits) * 9 + churn.fixCommits * 4));
+    const churnScore = commits > 0 ? Math.min(30, Math.round(Math.log2(1 + commits) * 9 + fixCommits * 4)) : 0;
     const nestingScore =
       file.maxIndent >= policy.budgets.maxNestingWarn
         ? Math.min(20, 10 + (file.maxIndent - policy.budgets.maxNestingWarn) * 3 + Math.floor(file.deepLinesCount / 4))
         : Math.min(8, Math.max(0, (file.maxIndent - 3) * 2));
-    const growthScore = churn.netDelta > 20 ? Math.min(10, Math.round(churn.netDelta / 25)) : 0;
+    const growthScore = netDelta > 20 ? Math.min(10, Math.round(netDelta / 25)) : 0;
     const pressureScore = Math.min(100, sizeScore + churnScore + nestingScore + growthScore);
 
     let trend: HotspotFileEntry['trend'] = 'steady';
-    if (churn.commits >= 2 && (churn.netDelta > 40 || (churn.commits >= 3 && churn.netDelta > 0))) {
+    if (commits >= 2 && (netDelta > 40 || (commits >= 3 && netDelta > 0))) {
       trend = 'rising';
-    } else if (churn.commits >= 2 && churn.netDelta < -10) {
+    } else if (commits >= 2 && netDelta < -10) {
       trend = 'stabilizing';
     }
-
-    const reasons: string[] = [];
-    if (budgetStatus === 'error') {
-      reasons.push(`Exceeds ${file.role} line budget (${file.codeLines} / ${budget.error})`);
-    } else if (budgetStatus === 'under-ceiling') {
-      reasons.push(`Over ${file.role} budget under debt ceiling (${file.codeLines} / ${budget.error})`);
-    } else if (budgetStatus === 'warn') {
-      reasons.push(`Approaching ${file.role} error budget (${file.codeLines} / ${budget.error})`);
-    }
-    if (churn.commits >= 3) {
-      reasons.push(
-        churn.fixCommits > 0
-          ? `Frequent churn (${churn.commits} commits, ${churn.fixCommits} fixes)`
-          : `Active churn (${churn.commits} commits)`,
-      );
-    }
-    if (file.maxIndent >= policy.budgets.maxNestingWarn) {
-      reasons.push(`Deep nesting (max indent ${file.maxIndent}, ${file.deepLinesCount} deep lines)`);
-    }
-    if (churn.netDelta >= 40) {
-      reasons.push(`Rapid net growth (+${churn.netDelta} lines)`);
-    }
-    if (reasons.length === 0) {
-      reasons.push('Within modularity and nesting budgets');
-    }
-
-    const zoneRule = policy.zones.find((z) => z.id === file.zoneId);
-    const zoneConstraintLine = zoneRule
-      ? `Zone: ${file.zoneLabel} (${file.zoneId})${zoneRule.allowOnly?.length ? ` · Allowed imports: ${zoneRule.allowOnly.join(', ')}` : ''}${zoneRule.isolateSiblings ? ' · Siblings isolated' : ''}`
-      : `Zone: ${file.zoneLabel} (${file.zoneId})`;
-
-    const agentBrief = [
-      `Refactor target: ${file.path} (${file.role}, ${file.language})`,
-      `Metrics: ${file.codeLines} code lines (warn ${budget.warn}, error ${budget.error}), max nesting ${file.maxIndent}, ${churn.commits} commits (${churn.netDelta >= 0 ? `+${churn.netDelta}` : churn.netDelta} lines).`,
-      zoneConstraintLine,
-      file.codeLines >= budget.warn
-        ? `Goal: Decompose cohesive responsibilities into focused modules under ${budget.warn} code lines and flatten control flow below indent ${policy.budgets.maxNestingWarn}.`
-        : `Goal: Keep module under ${budget.warn} code lines and max nesting <= ${policy.budgets.maxNestingWarn}.`,
-    ].join('\n');
-
-    const history = telemetry.fileHistories.get(file.path);
 
     hotspots.push({
       path: file.path,
@@ -631,19 +672,16 @@ export function buildHotspotEntries(
       budgetWarn: budget.warn,
       budgetError: budget.error,
       budgetStatus,
-      commits: churn.commits,
-      fixCommits: churn.fixCommits,
-      linesAdded: churn.linesAdded,
-      linesDeleted: churn.linesDeleted,
-      netDelta: churn.netDelta,
+      commits,
+      fixCommits,
+      linesAdded,
+      linesDeleted,
+      netDelta,
       maxIndent: file.maxIndent,
       p95Indent: file.p95Indent,
       deepLinesCount: file.deepLinesCount,
       pressureScore,
       trend,
-      reasons,
-      ...(history && history.length > 0 ? { history } : {}),
-      agentBrief,
     });
   }
 
@@ -653,4 +691,99 @@ export function buildHotspotEntries(
       b.codeLines - a.codeLines ||
       a.path.localeCompare(b.path),
   );
+}
+
+export function hydrateHotspotEntries(
+  slimEntries: SlimHotspotEntry[],
+  policy: QualityPolicy,
+  options?: {
+    fileHistories?: ReadonlyMap<string, HotspotHistoryPoint[]> | Record<string, HotspotHistoryPoint[]>;
+    sampledCheckpoints?: ReadonlyArray<{ timestamp: string; label: string }>;
+    includeHistory?: boolean;
+  },
+): HotspotFileEntry[] {
+  const zoneRuleById = new Map(policy.zones.map((z) => [z.id, z]));
+  const includeHistory = options?.includeHistory !== false;
+  const histories = options?.fileHistories;
+  const checkpoints = options?.sampledCheckpoints;
+
+  return slimEntries.map((item) => {
+    const reasons: string[] = [];
+    if (item.budgetStatus === 'error') {
+      reasons.push(`Exceeds ${item.role} line budget (${item.codeLines} / ${item.budgetError})`);
+    } else if (item.budgetStatus === 'under-ceiling') {
+      reasons.push(`Over ${item.role} budget under debt ceiling (${item.codeLines} / ${item.budgetError})`);
+    } else if (item.budgetStatus === 'warn') {
+      reasons.push(`Approaching ${item.role} error budget (${item.codeLines} / ${item.budgetError})`);
+    }
+    if (item.commits >= 3) {
+      reasons.push(
+        item.fixCommits > 0
+          ? `Frequent churn (${item.commits} commits, ${item.fixCommits} fixes)`
+          : `Active churn (${item.commits} commits)`,
+      );
+    }
+    if (item.maxIndent >= policy.budgets.maxNestingWarn) {
+      reasons.push(`Deep nesting (max indent ${item.maxIndent}, ${item.deepLinesCount} deep lines)`);
+    }
+    if (item.netDelta >= 40) {
+      reasons.push(`Rapid net growth (+${item.netDelta} lines)`);
+    }
+    if (reasons.length === 0) {
+      reasons.push('Within modularity and nesting budgets');
+    }
+
+    const zoneRule = zoneRuleById.get(item.zoneId);
+    const zoneConstraintLine = zoneRule
+      ? `Zone: ${item.zoneLabel} (${item.zoneId})${zoneRule.allowOnly?.length ? ` · Allowed imports: ${zoneRule.allowOnly.join(', ')}` : ''}${zoneRule.isolateSiblings ? ' · Siblings isolated' : ''}`
+      : `Zone: ${item.zoneLabel} (${item.zoneId})`;
+
+    const agentBrief = [
+      `Refactor target: ${item.path} (${item.role}, ${item.language})`,
+      `Metrics: ${item.codeLines} code lines (warn ${item.budgetWarn}, error ${item.budgetError}), max nesting ${item.maxIndent}, ${item.commits} commits (${item.netDelta >= 0 ? `+${item.netDelta}` : item.netDelta} lines).`,
+      zoneConstraintLine,
+      item.codeLines >= item.budgetWarn
+        ? `Goal: Decompose cohesive responsibilities into focused modules under ${item.budgetWarn} code lines and flatten control flow below indent ${policy.budgets.maxNestingWarn}.`
+        : `Goal: Keep module under ${item.budgetWarn} code lines and max nesting <= ${policy.budgets.maxNestingWarn}.`,
+    ].join('\n');
+
+    let history: HotspotHistoryPoint[] | undefined;
+    if (includeHistory) {
+      const explicitHistory =
+        histories && 'get' in histories && typeof histories.get === 'function'
+          ? histories.get(item.path)
+          : histories && !('get' in histories)
+            ? histories[item.path]
+            : undefined;
+      if (explicitHistory && explicitHistory.length > 0) {
+        history = explicitHistory;
+      } else if (item.commits === 0 && checkpoints && checkpoints.length > 0) {
+        history = checkpoints.map((cp) => ({
+          timestamp: cp.timestamp,
+          label: cp.label,
+          codeLines: item.codeLines,
+        }));
+      }
+    }
+
+    return {
+      ...item,
+      reasons,
+      ...(history && history.length > 0 ? { history } : {}),
+      agentBrief,
+    };
+  });
+}
+
+export function buildHotspotEntries(
+  files: ScannedWorkspaceFile[],
+  policy: QualityPolicy,
+  telemetry: GitTelemetryResult,
+): HotspotFileEntry[] {
+  const scored = scoreHotspotEntries(files, policy, telemetry);
+  return hydrateHotspotEntries(scored, policy, {
+    fileHistories: telemetry.fileHistories,
+    sampledCheckpoints: telemetry.sampledCheckpoints,
+    includeHistory: true,
+  });
 }

@@ -330,7 +330,7 @@ export function OverviewPreviewPanels({
                     key={ceiling.standardId}
                     role="button"
                     tabIndex={0}
-                    className={styles.previewRow}
+                    className={[styles.previewRow, styles.previewRowWithMeter].join(' ')}
                     onClick={openStandard}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
@@ -352,6 +352,7 @@ export function OverviewPreviewPanels({
                         currentCount={ceiling.currentCount}
                         ceilingCount={ceiling.ceilingCount}
                         initialCount={ceiling.initialCount}
+                        canLockStrict={ceiling.provider !== 'external-ratchet'}
                         locale={locale}
                         t={t}
                         compact

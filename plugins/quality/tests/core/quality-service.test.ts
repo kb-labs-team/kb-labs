@@ -2,10 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_QUALITY_POLICY,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/policy-store.js';
 import {
   getQualityArchitecture,
   getQualityHotspots,
@@ -60,7 +58,7 @@ describe('core/quality-service — window resolution, overview, architecture, st
         { id: 'api', label: 'HTTP API', globs: ['packages/api/**'], layer: 1, allowOnly: ['core'] },
       ],
     };
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('packages/core/package.json', JSON.stringify({ name: '@acme/core' }));
     await ws.writeRawFile('packages/core/src/calm.ts', makeTsCodeLines(8));
     await ws.writeRawFile(

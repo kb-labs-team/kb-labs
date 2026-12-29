@@ -17,7 +17,6 @@ import type { HotspotFileEntry } from '../../contracts/index.js';
 import {
   buildLocalizedFileSignals,
   formatShortChartDate,
-  formatShortChartTime,
   formatSignedDelta,
   splitFilePath,
   type TranslateFn,
@@ -51,13 +50,10 @@ function buildFileHistoryData(
   const usedLabels = new Set<string>();
   return file.history.map((pt, idx) => {
     const shortDate = baseDates[idx] ?? `#${idx + 1}`;
-    let label = shortDate;
-    if ((counts.get(shortDate) ?? 0) > 1) {
-      const timePart = formatShortChartTime(pt.timestamp, locale);
-      label = timePart ? `${shortDate} ${timePart}` : `${shortDate} #${idx + 1}`;
-    }
+    let label =
+      (counts.get(shortDate) ?? 0) > 1 ? `${shortDate}\u200B${idx}` : shortDate;
     if (usedLabels.has(label)) {
-      label = `${label} #${idx + 1}`;
+      label = `${shortDate}\u200B${idx + 1}`;
     }
     usedLabels.add(label);
     return {
@@ -145,25 +141,21 @@ export function FileInspectorDrawer({
       key: 'codeLines',
       label: t('hotspots.drawer.kv.codeLines', undefined, 'Code lines'),
       value: formatNumber(file.codeLines, undefined, locale),
-      mono: true,
     },
     {
       key: 'commentsBlank',
       label: t('hotspots.drawer.kv.commentsBlank', undefined, 'Comments / blank'),
       value: `${formatNumber(file.commentLines, undefined, locale)} / ${formatNumber(file.blankLines, undefined, locale)}`,
-      mono: true,
     },
     {
       key: 'budget',
       label: t('hotspots.drawer.kv.budgetThresholds', undefined, 'Warn / limit budget'),
       value: `${formatNumber(file.budgetWarn, undefined, locale)} / ${formatNumber(file.budgetError, undefined, locale)}`,
-      mono: true,
     },
     {
       key: 'headroom',
       label: t('hotspots.drawer.kv.headroom', undefined, 'Remaining headroom'),
       value: headroomStr,
-      mono: true,
     },
     {
       key: 'commits',
@@ -176,7 +168,6 @@ export function FileInspectorDrawer({
             })
           : formatNumber(file.commits, undefined, locale)
         : t('hotspots.table.noGit', undefined, 'Snapshot only'),
-      mono: isGitRepo && file.fixCommits === 0,
     },
     {
       key: 'netDelta',
@@ -184,19 +175,16 @@ export function FileInspectorDrawer({
       value: isGitRepo
         ? formatSignedDelta(file.netDelta, locale) ?? '0'
         : t('common.na', undefined, '—'),
-      mono: true,
     },
     {
       key: 'nesting',
       label: t('hotspots.drawer.kv.maxIndent', undefined, 'Max / p95 nesting'),
       value: `${file.maxIndent} / ${file.p95Indent}`,
-      mono: true,
     },
     {
       key: 'deepLines',
       label: t('hotspots.drawer.kv.deepLines', undefined, 'Deeply nested lines'),
       value: formatNumber(file.deepLinesCount, undefined, locale),
-      mono: true,
     },
   ];
 
@@ -229,7 +217,7 @@ export function FileInspectorDrawer({
             <UITag variant="neutral">{file.zoneLabel}</UITag>
             <UITag variant="neutral">{file.language}</UITag>
             {file.role === 'test' && (
-              <UITag variant="info">{t('hotspots.role.test', undefined, 'Test')}</UITag>
+              <UITag variant="neutral">{t('hotspots.role.test', undefined, 'Test')}</UITag>
             )}
           </div>
         </div>
@@ -253,6 +241,8 @@ export function FileInspectorDrawer({
                     labelAutoRotate: false,
                     labelAutoHide: true,
                     tickCount: 5,
+                    labelFormatter: (val: string) =>
+                      String(val).split('\u200B')[0] ?? String(val),
                   },
                   y: {
                     title: false,
@@ -289,7 +279,10 @@ export function FileInspectorDrawer({
               {
                 key: 'zone',
                 label: t('hotspots.drawer.zoneLabel', undefined, 'Zone'),
-                value: `${file.zoneLabel} (${file.zoneId})`,
+                value:
+                  file.zoneLabel.trim().toLowerCase() === file.zoneId.trim().toLowerCase()
+                    ? file.zoneLabel
+                    : `${file.zoneLabel} (${file.zoneId})`,
               },
               ...(file.packageName
                 ? [

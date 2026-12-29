@@ -17,7 +17,7 @@ import {
   DEFAULT_QUALITY_POLICY,
   DEFAULT_QUALITY_RUNTIME_SETTINGS,
   QUALITY_BASE_PATH,
-  QUALITY_POLICY_PATH,
+  QUALITY_CONFIG_SECTION,
   QUALITY_ROUTES,
   type SettingsResponse,
 } from '../../../contracts/index.js';
@@ -78,17 +78,21 @@ function renderSettings(canManage: boolean, locale: SupportedStudioLocale = 'en'
 
 const SETTINGS_URL = `${QUALITY_BASE_PATH}${QUALITY_ROUTES.SETTINGS}`;
 
-function makeSettingsResponse(overrides?: Partial<SettingsResponse['meta']>): SettingsResponse {
+function makeSettingsResponse(overrides?: Partial<Pick<SettingsResponse, 'hasCustomConfig'>>): SettingsResponse {
   return {
     meta: {
-      scannedAt: '2026-12-29T15:00:00Z', isGitRepo: true, isShallowRepo: false, window: '30d', availableCommitsInWindow: 10,
-      isPolicyDirty: false, isWorkspaceWritable: true, skippedProtectedFiles: 0, ...overrides,
+      scannedAt: '2026-12-29T15:00:00Z',
+      isGitRepo: true,
+      isShallowRepo: false,
+      window: '30d',
+      availableCommitsInWindow: 10,
+      skippedProtectedFiles: 0,
     },
     policy: DEFAULT_QUALITY_POLICY,
     runtimeSettings: DEFAULT_QUALITY_RUNTIME_SETTINGS,
     providers: [],
-    policyFileExists: true,
-    policyPath: QUALITY_POLICY_PATH,
+    hasCustomConfig: overrides?.hasCustomConfig ?? true,
+    configSection: QUALITY_CONFIG_SECTION,
   };
 }
 
@@ -112,26 +116,28 @@ describe('SettingsView', () => {
 
     mockApiErrors.set(SETTINGS_URL, new Error('Settings store unreachable'));
     const errHtml = renderSettings(true, 'en');
-    expect(errHtml).toContain('Could not load quality policy');
+    expect(errHtml).toContain('Could not load quality settings');
     expect(errHtml).toContain('Settings store unreachable');
     expect(errHtml).toContain('Retry');
   });
 
   // case: S-475.5
-  it('renders read-only filesystem patch preview banner and dirty vs clean policy state', () => {
-    mockApiData.set(SETTINGS_URL, makeSettingsResponse({ isWorkspaceWritable: false, isPolicyDirty: true }));
-    const readonlyDirtyHtml = renderSettings(true, 'en');
-    expect(readonlyDirtyHtml).toContain('Read-only workspace filesystem');
-    expect(readonlyDirtyHtml).toContain('Copy .kb/quality.json patch');
-    expect(readonlyDirtyHtml).toContain('Preview generated .kb/quality.json');
-    expect(readonlyDirtyHtml).toContain('Uncommitted changes');
-    expect(readonlyDirtyHtml).not.toContain('Unsaved policy changes');
+  it('renders kb.config.jsonc (plugins.quality) provenance, segmented section filter, and zero .kb/quality.json references in EN & RU', () => {
+    mockApiData.set(SETTINGS_URL, makeSettingsResponse({ hasCustomConfig: false }));
+    const defaultsEnHtml = renderSettings(true, 'en');
+    expect(defaultsEnHtml).toContain('Plugin configuration (kb.config.jsonc → plugins.quality)');
+    expect(defaultsEnHtml).toContain('Defaults');
+    expect(defaultsEnHtml).toContain('All sections');
+    expect(defaultsEnHtml).toContain('Budgets &amp; agents');
+    expect(defaultsEnHtml).not.toContain('.kb/quality.json');
+    expect(defaultsEnHtml).not.toContain('Unsaved changes');
 
-    mockApiData.set(SETTINGS_URL, makeSettingsResponse({ isWorkspaceWritable: true, isPolicyDirty: false }));
-    const cleanWritableHtml = renderSettings(true, 'en');
-    expect(cleanWritableHtml).not.toContain('Read-only workspace filesystem');
-    expect(cleanWritableHtml).not.toContain('Uncommitted changes');
-    expect(cleanWritableHtml).not.toContain('Unsaved policy changes');
-    expect(cleanWritableHtml).not.toContain('Save policy');
+    mockApiData.set(SETTINGS_URL, makeSettingsResponse({ hasCustomConfig: true }));
+    const customRuHtml = renderSettings(true, 'ru');
+    expect(customRuHtml).toContain('Настройки плагина (kb.config.jsonc → plugins.quality)');
+    expect(customRuHtml).toContain('Все разделы');
+    expect(customRuHtml).toContain('Бюджеты и агенты');
+    expect(customRuHtml).not.toContain('По умолчанию');
+    expect(customRuHtml).not.toContain('.kb/quality.json');
   });
 });

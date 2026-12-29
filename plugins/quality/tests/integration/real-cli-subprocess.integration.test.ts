@@ -6,17 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  DEFAULT_QUALITY_POLICY,
+  QUALITY_CONFIG_SECTION,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type BriefShowResponse,
   type OverviewResponse,
   type QualityDebtListResponse,
   type QualityDiffResponse,
-  type QualityPolicy,
   type RatchetMutationResponse,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
 import { makeTsCodeLines } from '../helpers/real-git-env.js';
 
 const execFileAsync = promisify(execFile);
@@ -30,16 +27,16 @@ interface SubprocessCliResult {
   stderr: string;
 }
 
-async function runRealQualityCli(
+async function runRealKbCli(
   cwd: string,
   kbHome: string,
   args: string[],
 ): Promise<SubprocessCliResult> {
   try {
-    const { stdout, stderr } = await execFileAsync(process.execPath, [WORKSPACE_CLI_BIN, 'quality', ...args], {
+    const { stdout, stderr } = await execFileAsync(process.execPath, [WORKSPACE_CLI_BIN, ...args], {
       cwd,
       encoding: 'utf-8',
-      timeout: 30_000,
+      timeout: 45_000,
       maxBuffer: 16 * 1024 * 1024,
       env: {
         ...process.env,
@@ -59,6 +56,14 @@ async function runRealQualityCli(
   }
 }
 
+async function runRealQualityCli(
+  cwd: string,
+  kbHome: string,
+  args: string[],
+): Promise<SubprocessCliResult> {
+  return runRealKbCli(cwd, kbHome, ['quality', ...args]);
+}
+
 function runGit(cwd: string, args: string[], envOverrides?: Record<string, string>): string {
   return execFileSync('git', args, {
     cwd,
@@ -74,7 +79,7 @@ function runGit(cwd: string, args: string[], envOverrides?: Record<string, strin
   });
 }
 
-describe('S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (exit codes, JSON envelopes, human output, and disk persistence)', () => {
+describe('S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (kb.config.jsonc plugins.quality, exit codes, JSON envelopes, human output, and SQLite ratchets)', () => {
   const tempDirs: string[] = [];
 
   afterEach(async () => {
@@ -85,7 +90,7 @@ describe('S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (exit c
   });
 
   // case: S-475.2, S-475.3, S-475.4
-  it('spawns the built workspace CLI process against a disposable Git repo for overview, brief, clean/breached diff (JSON + human), debt list, and ratchet freeze -> tighten -> lock-strict', async () => {
+  it('spawns the built workspace CLI against a registered Git project configured via `kb config set plugins.quality.*` with zero `.kb/quality.json` files', async () => {
       await fs.access(WORKSPACE_CLI_BIN, fs.constants.R_OK);
 
       const repoDir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'kb-quality-cli-repo-')));
@@ -96,34 +101,12 @@ describe('S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (exit c
       runGit(repoDir, ['config', 'user.name', 'CLI Subprocess Tester']);
       runGit(repoDir, ['config', 'user.email', 'cli-e2e@example.com']);
 
-      const policy: QualityPolicy = {
-        ...DEFAULT_QUALITY_POLICY,
-        budgets: {
-          prodFileLines: { warn: 30, error: 50 },
-          testFileLines: { warn: 80, error: 120 },
-          maxNestingWarn: 5,
-        },
-        zones: [
-          { id: 'core', label: 'Core', globs: ['src/core/**'], layer: 0, allowOnly: [] },
-          {
-            id: 'features',
-            label: 'Features',
-            globs: ['src/features/**'],
-            layer: 1,
-            allowOnly: ['core'],
-            isolateSiblings: true,
-            forbidNodeBuiltins: true,
-          },
-        ],
-      };
-
       const writeRepoFile = async (rel: string, content: string): Promise<void> => {
         const full = path.join(repoDir, rel);
         await fs.mkdir(path.dirname(full), { recursive: true });
         await fs.writeFile(full, content, 'utf-8');
       };
 
-      await writeRepoFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
       await writeRepoFile('src/core/math.ts', makeTsCodeLines(10, 'export const core_'));
       await writeRepoFile('src/core/math.test.ts', makeTsCodeLines(5, 'export const test_'));
       await writeRepoFile(
@@ -148,6 +131,46 @@ describe('S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (exit c
       runGit(repoDir, ['commit', '-m', 'feat: expand feature module']);
       const secondCommitSha = runGit(repoDir, ['rev-parse', 'HEAD']).trim();
 
+      // Register repo in isolated KB_HOME and configure `plugins.quality` via `kb config set` (zero repo files!)
+      const addProjRes = await runRealKbCli(repoDir, kbHomeDir, ['project', 'add', '.', '--json']);
+      expect(addProjRes.code, `project add failed: ${addProjRes.stdout}\n${addProjRes.stderr}`).toBe(0);
+
+      const setBudgetsRes = await runRealKbCli(repoDir, kbHomeDir, [
+        'config',
+        'set',
+        'plugins.quality.budgets',
+        JSON.stringify({
+          prodFileLines: { warn: 30, error: 50 },
+          testFileLines: { warn: 80, error: 120 },
+          maxNestingWarn: 5,
+        }),
+        '--json',
+      ]);
+      expect(setBudgetsRes.code, `config set budgets failed: ${setBudgetsRes.stdout}\n${setBudgetsRes.stderr}`).toBe(0);
+
+      const setZonesRes = await runRealKbCli(repoDir, kbHomeDir, [
+        'config',
+        'set',
+        'plugins.quality.zones',
+        JSON.stringify([
+          { id: 'core', label: 'Core', globs: ['src/core/**'], layer: 0, allowOnly: [] },
+          {
+            id: 'features',
+            label: 'Features',
+            globs: ['src/features/**'],
+            layer: 1,
+            allowOnly: ['core'],
+            isolateSiblings: true,
+            forbidNodeBuiltins: true,
+          },
+        ]),
+        '--json',
+      ]);
+      expect(setZonesRes.code, `config set zones failed: ${setZonesRes.stdout}\n${setZonesRes.stderr}`).toBe(0);
+
+      // Verify repository working tree remains 100% clean after registration and plugin settings configuration!
+      expect(runGit(repoDir, ['status', '--porcelain']).trim()).toBe('');
+
       // 1. `quality overview show --window 30d --json` -> exit 0, exact LOC and historical trends
       const ovRes = await runRealQualityCli(repoDir, kbHomeDir, ['overview', 'show', '--window', '30d', '--json']);
       expect(ovRes.code, `overview stderr: ${ovRes.stderr}`).toBe(0);
@@ -170,6 +193,7 @@ describe('S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (exit c
       expect(briefRes.code, `brief stderr: ${briefRes.stderr}`).toBe(0);
       const briefEnv = JSON.parse(briefRes.stdout) as { ok: boolean; data: BriefShowResponse };
       expect(briefEnv.ok).toBe(true);
+      expect(briefEnv.data.configSection).toBe(QUALITY_CONFIG_SECTION);
       expect(briefEnv.data.targets).toHaveLength(2);
       expect(briefEnv.data.targets[0]).toMatchObject({
         path: 'src/features/feature.ts',
@@ -208,7 +232,6 @@ describe('S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (exit c
       await writeRepoFile('src/features/oversized-handler.ts', makeTsCodeLines(55, 'export const big_'));
       await writeRepoFile('src/features/bad-cast.ts', `export const x = 1;\nexport const bad = ({} ${unsafeCast}).v;\n`);
 
-      const policyBeforeFail = await fs.readFile(path.join(repoDir, QUALITY_POLICY_PATH), 'utf-8');
       const gitIndexBeforeFail = runGit(repoDir, ['diff', '--cached', '--name-status']);
 
       const failJsonRes = await runRealQualityCli(repoDir, kbHomeDir, ['diff', '--json']);
@@ -249,13 +272,10 @@ describe('S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (exit c
       expect(combinedHumanOut).toContain('src/features/oversized-handler.ts');
       expect(combinedHumanOut).toContain('src/features/bad-cast.ts');
       expect(combinedHumanOut).not.toContain('[object Object]');
-
-      // Verify ZERO mutation to .kb/quality.json or Git index on failed CLI runs!
-      expect(await fs.readFile(path.join(repoDir, QUALITY_POLICY_PATH), 'utf-8')).toBe(policyBeforeFail);
       expect(runGit(repoDir, ['diff', '--cached', '--name-status'])).toBe(gitIndexBeforeFail);
 
       // 5. Stage oversized-handler.ts so tracked workspace telemetry sees the 55-line budget violation,
-      //    then verify `quality debt list --kind all --json` and `quality ratchet update --mode freeze` -> `--mode tighten`
+      //    then verify `quality debt list --kind all --json` and `quality ratchet update --action freeze` -> `tighten` -> `lock-strict`
       await fs.rm(path.join(repoDir, 'src/features/bad-cast.ts'));
       runGit(repoDir, ['add', 'src/features/clean-helper.ts', 'src/features/oversized-handler.ts']);
 
@@ -284,14 +304,29 @@ describe('S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (exit c
       const freezeEnv = JSON.parse(freezeRes.stdout) as { ok: boolean; data: RatchetMutationResponse };
       expect(freezeEnv.ok).toBe(true);
       expect(freezeEnv.data.newCeiling).toBe(1);
+      expect(freezeEnv.data.configSection).toBe(QUALITY_CONFIG_SECTION);
 
-      const diskAfterFreeze = JSON.parse(
-        await fs.readFile(path.join(repoDir, QUALITY_POLICY_PATH), 'utf-8'),
-      ) as QualityPolicy;
-      expect(diskAfterFreeze.ratchets['budgets:prod-file-error']?.ceilingTotal).toBe(1);
-      expect(diskAfterFreeze.ratchets['budgets:prod-file-error']?.entries).toEqual({
-        'src/features/oversized-handler.ts': 1,
-      });
+      // Verify zero .kb/quality.json file created on disk, and verify subsequent CLI subprocess sees the frozen SQLite ratchet!
+      await expect(fs.access(path.join(repoDir, '.kb', 'quality.json'))).rejects.toThrow();
+      const ratchetsDebtAfterFreeze = await runRealQualityCli(repoDir, kbHomeDir, [
+        'debt',
+        'list',
+        '--kind',
+        'ratchets',
+        '--json',
+      ]);
+      expect(ratchetsDebtAfterFreeze.code).toBe(0);
+      const ratchetsDebtEnv = JSON.parse(ratchetsDebtAfterFreeze.stdout) as {
+        ok: boolean;
+        data: QualityDebtListResponse;
+      };
+      expect(ratchetsDebtEnv.data.items).toEqual([
+        expect.objectContaining({
+          category: 'ceiling',
+          standardId: 'budgets:prod-file-error',
+          path: 'src/features/oversized-handler.ts',
+        }),
+      ]);
 
       // Shrink oversized-handler.ts below budget (55 -> 18 lines) and tighten ceiling 1 -> 0 via real CLI!
       await writeRepoFile('src/features/oversized-handler.ts', makeTsCodeLines(18, 'export const small_'));
@@ -314,11 +349,6 @@ describe('S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (exit c
       expect(tightenEnv.data.previousCeiling).toBe(1);
       expect(tightenEnv.data.newCeiling).toBe(0);
 
-      const diskAfterTighten = JSON.parse(
-        await fs.readFile(path.join(repoDir, QUALITY_POLICY_PATH), 'utf-8'),
-      ) as QualityPolicy;
-      expect(diskAfterTighten.ratchets['budgets:prod-file-error']?.ceilingTotal).toBe(0);
-
       const lockStrictRes = await runRealQualityCli(repoDir, kbHomeDir, [
         'ratchet',
         'update',
@@ -336,11 +366,8 @@ describe('S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (exit c
       expect(lockStrictEnv.ok).toBe(true);
       expect(lockStrictEnv.data.newCeiling).toBe(0);
 
-      const diskAfterLock = JSON.parse(
-        await fs.readFile(path.join(repoDir, QUALITY_POLICY_PATH), 'utf-8'),
-      ) as QualityPolicy;
-      expect(diskAfterLock.ratchets['budgets:prod-file-error']).toBeUndefined();
+      await expect(fs.access(path.join(repoDir, '.kb', 'quality.json'))).rejects.toThrow();
     },
-    60_000,
+    120_000,
   );
 });

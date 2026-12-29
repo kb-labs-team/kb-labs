@@ -3,8 +3,8 @@ import type { BaseDocument, IDocumentDatabase } from '@kb-labs/sdk';
 import {
   QUALITY_ACTIVITY_CHOICES,
   QUALITY_ACTIVITY_REF_KIND,
+  QUALITY_CONFIG_SECTION,
   QUALITY_EXCEPTION_REQUESTS_COLLECTION,
-  QUALITY_POLICY_PATH,
   encodeStandardRefId,
   matchesStandardRefId,
   type CreateRatchetExceptionRequest,
@@ -22,7 +22,11 @@ import {
   createNotFoundError,
   sortObjectKeysDeep,
 } from '../utils/index.js';
-import { loadQualityPolicy, writeQualityPolicy, type RawStandardFinding } from './policy-store.js';
+import {
+  loadQualityPolicy,
+  saveQualityRatchetRecord,
+  type RawStandardFinding,
+} from './policy-store.js';
 import { assembleQualityState } from './quality-assembler.js';
 import { getQualityStandards } from './quality-service.js';
 import type { QualityExecutionEnv } from './runtime-io.js';
@@ -121,7 +125,7 @@ function buildProposedScopedEntries(findings: readonly RawStandardFinding[]): Re
 /**
  * Escalate a breached standard from a coding agent or non-admin developer (`ratchet-tighten`)
  * into Studio Activity Inbox (`For you`) as an `operatorOnly: true` choice interaction.
- * Leaves `.kb/quality.json` untouched until an authorized operator approves.
+ * Leaves project debt ceilings untouched until an authorized operator approves.
  */
 export async function requestRatchetException(
   env: QualityExecutionEnv,
@@ -168,7 +172,7 @@ export async function requestRatchetException(
     targetStandard.status === 'error'
   ) {
     throw createInvalidInputError(
-      `Standard "${standardId}" (${targetStandard.status}) does not support .kb/quality.json debt-ceiling exceptions.`,
+      `Standard "${standardId}" (${targetStandard.status}) does not support debt-ceiling exceptions.`,
       'Only active builtin, devkit, or knip standards support scoped debt ceilings.',
     );
   }
@@ -284,7 +288,7 @@ function parseDecisionChoice(answer: unknown): QualityActivityDecisionChoice | n
 
 /**
  * Reconcile answered operator decisions from Studio Activity Inbox (`pullAnswers`)
- * into `.kb/quality.json` (on `approve-freeze`) or close rejected requests cleanly
+ * into project debt ceilings (on `approve-freeze`) or close rejected requests cleanly
  * with zero policy mutation (on `reject-decompose`).
  */
 export async function syncRatchetExceptionDecisions(
@@ -498,7 +502,6 @@ export async function syncRatchetExceptionDecisions(
           standardId: pending.standardId,
           decision: 'approve-freeze',
           appliedCeiling,
-          isWorkspaceWritable: true,
         });
         continue;
       }
@@ -519,31 +522,7 @@ export async function syncRatchetExceptionDecisions(
         entries: sortObjectKeysDeep(clampedEntries),
       };
 
-      const nextPolicy = {
-        ...policy,
-        ratchets: sortObjectKeysDeep({
-          ...policy.ratchets,
-          [pending.standardId]: nextRatchet,
-        }),
-      };
-
-      const writeRes = await writeQualityPolicy(env, nextPolicy);
-
-      if (!writeRes.isWorkspaceWritable) {
-        // Workspace is read-only: return patchJson for manual commit without acknowledging
-        // delivery or emitting a misleading frozen History milestone, so a later writable sync still succeeds.
-        approvedCount += 1;
-        outcomes.push({
-          interactionId: pending.interactionId,
-          activityId: pending.activityId,
-          standardId: pending.standardId,
-          decision: 'approve-freeze',
-          appliedCeiling: effectiveCeiling,
-          isWorkspaceWritable: false,
-          ...(writeRes.patchJson ? { patchJson: writeRes.patchJson } : {}),
-        });
-        continue;
-      }
+      await saveQualityRatchetRecord(env, pending.standardId, nextRatchet);
 
       await env.documentDatabase.updateOne<StoredExceptionDoc>(
         QUALITY_EXCEPTION_REQUESTS_COLLECTION,
@@ -570,7 +549,7 @@ export async function syncRatchetExceptionDecisions(
           patch: {
             status: 'completed',
             outcome: 'approved',
-            summary: `Approved shrink-only debt ceiling (${effectiveCeiling}) in ${QUALITY_POLICY_PATH}`,
+            summary: `Approved shrink-only debt ceiling (${effectiveCeiling}) for ${QUALITY_CONFIG_SECTION}`,
             references: [reference],
           },
         })
@@ -591,7 +570,6 @@ export async function syncRatchetExceptionDecisions(
         standardId: pending.standardId,
         decision: 'approve-freeze',
         appliedCeiling: effectiveCeiling,
-        isWorkspaceWritable: true,
       });
     } else {
       await env.documentDatabase.updateOne<StoredExceptionDoc>(

@@ -10,12 +10,10 @@ import briefShowCommand from '../../src/cli/commands/brief-show.js';
 import diffCommand from '../../src/cli/commands/diff.js';
 import {
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type BriefShowResponse,
   type QualityDiffResponse,
-  type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { createExecutionEnv, runTargetedDevkitPackageCheck } from '../../src/core/index.js';
+import { createExecutionEnv, loadQualityPolicy, runTargetedDevkitPackageCheck, serializeQualityPolicy } from '../../src/core/index.js';
 import architectureHandler from '../../src/rest/handlers/architecture-handler.js';
 import historyHandler from '../../src/rest/handlers/history-handler.js';
 import hotspotsHandler from '../../src/rest/handlers/hotspots-handler.js';
@@ -394,7 +392,8 @@ describe('S-475.1..S-475.4 — Real compiled kb-devkit Go binary & real Git topo
 
     // Enforce anti-whack-a-mole through `ratchetsPostHandler(tighten)` BEFORE fixing `plugin-beta`
     const devRole = ws.withRole('developer');
-    const policyBeforeWhackTighten = await ws.readRawFile(QUALITY_POLICY_PATH);
+    const env = await createExecutionEnv(ws.ctx);
+    const policyBeforeWhackTighten = serializeQualityPolicy((await loadQualityPolicy(env)).policy);
     await expect(
       ratchetsPostHandler.execute(devRole.ctx, {
         body: { action: 'tighten', standardId: 'devkit:deps' },
@@ -403,7 +402,7 @@ describe('S-475.1..S-475.4 — Real compiled kb-devkit Go binary & real Git topo
       code: QUALITY_ERROR_CODES.INVALID_INPUT,
       statusCode: 400,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(policyBeforeWhackTighten);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(policyBeforeWhackTighten);
 
     // Fix `@acme/plugin-beta` -> 1 finding remains (`@acme/plugin-alpha`), `developer` tightens ceiling 2 -> 1!
     await ws.writeRawFile(
@@ -418,9 +417,9 @@ describe('S-475.1..S-475.4 — Real compiled kb-devkit Go binary & real Git topo
     expect(tightenRes.previousCeiling).toBe(2);
     expect(tightenRes.newCeiling).toBe(1);
 
-    // Viewer cannot mutate ratchets (403 KB_AUTH_FORBIDDEN, zero file mutation)
+    // Viewer cannot mutate ratchets (403 KB_AUTH_FORBIDDEN, zero policy mutation)
     const viewerRole = ws.withRole('viewer');
-    const policyBeforeViewer = await ws.readRawFile(QUALITY_POLICY_PATH);
+    const policyBeforeViewer = serializeQualityPolicy((await loadQualityPolicy(env)).policy);
     await expect(
       ratchetsPostHandler.execute(viewerRole.ctx, {
         body: { action: 'tighten', standardId: 'devkit:deps' },
@@ -429,7 +428,7 @@ describe('S-475.1..S-475.4 — Real compiled kb-devkit Go binary & real Git topo
       code: 'KB_AUTH_FORBIDDEN',
       statusCode: 403,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(policyBeforeViewer);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(policyBeforeViewer);
 
     // Fix `@acme/plugin-alpha` -> 0 findings remain -> `developer` locks strict (0) -> diff passes!
     await ws.writeRawFile(
@@ -444,8 +443,9 @@ describe('S-475.1..S-475.4 — Real compiled kb-devkit Go binary & real Git topo
     expect(lockRes.previousCeiling).toBe(1);
     expect(lockRes.newCeiling).toBe(0);
 
-    const savedPolicy = JSON.parse(await ws.readRawFile(QUALITY_POLICY_PATH)) as QualityPolicy;
+    const savedPolicy = (await loadQualityPolicy(env)).policy;
     expect(savedPolicy.ratchets['devkit:deps']).toBeUndefined();
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     const cleanDiffAgain = (await diffCommand.execute(
       ws.cliCtx,

@@ -6,12 +6,10 @@ import diffCommand from '../../src/cli/commands/diff.js';
 import {
   DEFAULT_QUALITY_POLICY,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type BriefShowResponse,
   type QualityDiffResponse,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
 import {
   createTempQualityWorkspace,
   makeTsCodeLines,
@@ -67,7 +65,7 @@ describe('S-475.3 — Agent pre-edit brief show & diff-centric guardrails', () =
       },
     };
 
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('packages/features/alpha/hotspot.ts', makeTsCodeLines(72, 'export const hot_'));
     await ws.writeRawFile('packages/features/alpha/view.ts', makeTsCodeLines(50, 'export const view_'));
     ws.git(['add', '.']);
@@ -177,7 +175,7 @@ describe('S-475.3 — Agent pre-edit brief show & diff-centric guardrails', () =
     };
 
     await ws.writeRawFile('.gitignore', 'dist/\n');
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/core/base.ts', 'export const BASE = 1;\n');
     await ws.writeRawFile('src/core/obsolete.ts', 'export const OBSOLETE = true;\n');
     await ws.writeRawFile('src/core/pure-rename.ts', 'export const PURE_RENAME = 1;\n');
@@ -248,7 +246,6 @@ describe('S-475.3 — Agent pre-edit brief show & diff-centric guardrails', () =
     expect(explicitBaseDiff.mergeBaseSha).toBe(expectedMergeBaseSha);
 
     // Invalid --base ref returns typed CommandFailure with zero side effects
-    const policyBeforeInvalidBase = await ws.readRawFile(QUALITY_POLICY_PATH);
     const invalidBaseRes = (await diffCommand.execute(
       ws.cliCtx,
       mockCLIInput({ flags: { base: 'refs/heads/nonexistent-branch-xyz', json: true } }),
@@ -256,7 +253,7 @@ describe('S-475.3 — Agent pre-edit brief show & diff-centric guardrails', () =
     expect(invalidBaseRes.ok).toBe(false);
     expect(invalidBaseRes.error.code.length).toBeGreaterThan(0);
     expect(invalidBaseRes.error.message.trim().length).toBeGreaterThan(0);
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(policyBeforeInvalidBase);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     // 2. Simultaneous breaches with exact per-diagnostic verification & zero side effects:
     //    (a) untracked oversized file (55 lines >= 50)
@@ -276,7 +273,6 @@ describe('S-475.3 — Agent pre-edit brief show & diff-centric guardrails', () =
     );
     await ws.writeRawFile('src/core/legacy-renamed.ts', makeTsCodeLines(70));
 
-    const policyBytesBeforeFail = await ws.readRawFile(QUALITY_POLICY_PATH);
     const indexBeforeFail = ws.git(['diff', '--cached', '--name-status']);
 
     const failedDiff = (await diffCommand.execute(
@@ -286,7 +282,7 @@ describe('S-475.3 — Agent pre-edit brief show & diff-centric guardrails', () =
 
     expect(failedDiff.ok).toBe(false);
     expect(failedDiff.error.code).toBe(QUALITY_ERROR_CODES.GATE_FAILED);
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(policyBytesBeforeFail);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
     expect(ws.git(['diff', '--cached', '--name-status'])).toBe(indexBeforeFail);
 
     const diagnostics = failedDiff.error.diagnostics ?? [];
@@ -409,7 +405,7 @@ describe('S-475.3 — Agent pre-edit brief show & diff-centric guardrails', () =
         },
       },
     };
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(ratchetPolicy));
+    ws.setPluginConfig(ratchetPolicy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/core/legacy-big.ts', makeTsCodeLines(20));
     await ws.writeRawFile('src/plugins/p2/index.ts', makeTsCodeLines(55, 'export const p2_'));
 

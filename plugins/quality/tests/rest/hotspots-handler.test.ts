@@ -3,10 +3,8 @@ import { createTestContext } from '@kb-labs/sdk/testing';
 import {
   DEFAULT_QUALITY_POLICY,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
 import hotspotsHandler from '../../src/rest/handlers/hotspots-handler.js';
 import {
   createTempQualityWorkspace,
@@ -45,7 +43,7 @@ describe('S-475.2 — REST `GET /v1/plugins/quality/hotspots`', () => {
       ],
     };
 
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/core/over-budget.ts', makeTsCodeLines(46, 'export const ob_'));
     await ws.writeRawFile('src/ui/fast-grower.ts', makeTsCodeLines(4, 'export const fg_'));
     await ws.writeRawFile('src/core/tiny.ts', 'export const tiny = 1;\n');

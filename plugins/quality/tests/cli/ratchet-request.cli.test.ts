@@ -7,11 +7,10 @@ import {
   QUALITY_ACTIVITY_CHOICES,
   QUALITY_ACTIVITY_REF_KIND,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type CreateRatchetExceptionResponse,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
+import { createExecutionEnv, loadQualityPolicy } from '../../src/core/index.js';
 import {
   createTempQualityWorkspace,
   makeTsCodeLines,
@@ -28,7 +27,7 @@ describe('S-475.6 — CLI `kb quality ratchet request`', () => {
   });
 
   // case: S-475.6
-  it('allows `developer` to open an `operatorOnly` Activity Inbox exception request while leaving `.kb/quality.json` untouched', async () => {
+  it('allows `developer` to open an `operatorOnly` Activity Inbox exception request while leaving project debt ceilings untouched', async () => {
     const ws = await createTempQualityWorkspace({ role: 'developer' });
     workspaces.push(ws);
 
@@ -36,8 +35,7 @@ describe('S-475.6 — CLI `kb quality ratchet request`', () => {
       ...DEFAULT_QUALITY_POLICY,
       budgets: { prodFileLines: { warn: 20, error: 40 }, testFileLines: { warn: 80, error: 120 }, maxNestingWarn: 5 },
     };
-    const initialPolicyBytes = serializeQualityPolicy(policy);
-    await ws.writeRawFile(QUALITY_POLICY_PATH, initialPolicyBytes);
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/legacy-parser.ts', makeTsCodeLines(52, 'export const p_'));
     ws.git(['add', '.']);
     ws.git(['commit', '-m', 'feat: seed breached prod standard']);
@@ -55,7 +53,8 @@ describe('S-475.6 — CLI `kb quality ratchet request`', () => {
       status: 'pending',
     });
     expect(ws.cliCtx.ui.success).toHaveBeenCalledTimes(1);
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(initialPolicyBytes);
+    expect((await loadQualityPolicy(await createExecutionEnv(ws.ctx))).policy.ratchets).toEqual({});
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     const inbox = await ws.ctx.platform.activity!.snapshot({ view: 'inbox' });
     const interaction = inbox.records.find((r) => r.recordType === 'interaction' && r.id === reqRes.interactionId);
@@ -103,7 +102,7 @@ describe('S-475.6 — CLI `kb quality ratchet request`', () => {
       ...DEFAULT_QUALITY_POLICY,
       budgets: { prodFileLines: { warn: 20, error: 40 }, testFileLines: { warn: 80, error: 120 }, maxNestingWarn: 5 },
     };
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/oversized.ts', makeTsCodeLines(48));
     ws.git(['add', '.']);
     ws.git(['commit', '-m', 'feat: seed repo']);

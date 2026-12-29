@@ -36,7 +36,7 @@ function createLocaleContext(locale: SupportedStudioLocale): StudioLocaleContext
 
 function makeOverviewData(overrides?: Partial<OverviewResponse>): OverviewResponse {
   return {
-    meta: { scannedAt: '2026-12-29T15:00:00Z', isGitRepo: true, isShallowRepo: false, window: '30d', availableCommitsInWindow: 20, isPolicyDirty: false, isWorkspaceWritable: true, skippedProtectedFiles: 0 },
+    meta: { scannedAt: '2026-12-29T15:00:00Z', isGitRepo: true, isShallowRepo: false, window: '30d', availableCommitsInWindow: 20, skippedProtectedFiles: 0 },
     providers: [],
     verdict: { tone: 'warning', activeStandardsTotal: 8, standardsMet: 8, standardsBreached: 0, standardsUnderCeiling: 6, unavailableProviders: 0 },
     metrics: {

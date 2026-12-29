@@ -2,10 +2,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_QUALITY_POLICY,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
+import { createExecutionEnv, loadQualityPolicy, serializeQualityPolicy } from '../../src/core/index.js';
 import settingsPreviewHandler from '../../src/rest/handlers/settings-preview-handler.js';
 import {
   createTempQualityWorkspace,
@@ -37,7 +36,7 @@ describe('S-475.4 — REST `POST /v1/plugins/quality/settings/preview`', () => {
     await expect(
       settingsPreviewHandler.execute(dev.ctx, { body: { budgets: DEFAULT_QUALITY_POLICY.budgets } }),
     ).rejects.toMatchObject({ code: 'KB_AUTH_FORBIDDEN', statusCode: 403 });
-    expect(await ws.rawFileExists(QUALITY_POLICY_PATH)).toBe(false);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     const freezePreview = await settingsPreviewHandler.execute(ws.ctx, {
       body: {
@@ -54,7 +53,7 @@ describe('S-475.4 — REST `POST /v1/plugins/quality/settings/preview`', () => {
       recommendedCeiling: 2,
       deltaFiles: 2,
     });
-    expect(await ws.rawFileExists(QUALITY_POLICY_PATH)).toBe(false);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     const frozenPolicy: QualityPolicy = {
       ...DEFAULT_QUALITY_POLICY,
@@ -70,7 +69,8 @@ describe('S-475.4 — REST `POST /v1/plugins/quality/settings/preview`', () => {
       },
     };
     const savedBytes = serializeQualityPolicy(frozenPolicy);
-    await ws.writeRawFile(QUALITY_POLICY_PATH, savedBytes);
+    ws.setPluginConfig(frozenPolicy as unknown as Record<string, unknown>);
+    const env = await createExecutionEnv(ws.ctx);
 
     const tightenPreview = await settingsPreviewHandler.execute(ws.ctx, {
       body: {
@@ -78,7 +78,7 @@ describe('S-475.4 — REST `POST /v1/plugins/quality/settings/preview`', () => {
       },
     });
     expect(tightenPreview.transition).toMatchObject({ kind: 'offer-tighten', recommendedCeiling: 1 });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(savedBytes);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(savedBytes);
 
     const strictPreview = await settingsPreviewHandler.execute(ws.ctx, {
       body: {
@@ -86,7 +86,8 @@ describe('S-475.4 — REST `POST /v1/plugins/quality/settings/preview`', () => {
       },
     });
     expect(strictPreview.transition).toMatchObject({ kind: 'offer-lock-strict', recommendedCeiling: 0 });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(savedBytes);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(savedBytes);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
   });
 
   // case: S-475.4

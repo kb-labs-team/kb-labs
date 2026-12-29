@@ -6,15 +6,7 @@ export const pluginContractsManifest = {
   schema: contractsSchemaId,
   pluginId: '@kb-labs/quality',
   contractsVersion,
-  artifacts: {
-    'quality.policy.json': {
-      id: 'quality.policy.json',
-      kind: 'json',
-      description: 'Repository engineering policy, modularity budgets, zone rules, and scoped debt ceilings.',
-      pathPattern: '.kb/quality.json',
-      mediaType: 'application/json',
-    },
-  },
+  artifacts: {},
   commands: {
     'quality:brief:show': {
       id: 'quality:brief:show',
@@ -41,8 +33,7 @@ export const pluginContractsManifest = {
     },
     'quality:ratchet:update': {
       id: 'quality:ratchet:update',
-      description: 'Freeze or tighten a scoped debt ceiling in .kb/quality.json.',
-      produces: ['quality.policy.json'],
+      description: 'Freeze, tighten, or lock strict a scoped debt ceiling in project governance storage.',
       examples: [
         'kb quality ratchet update --action tighten --standard budgets:prod-file-error --json',
         'kb quality ratchet update --action freeze --standard budgets:prod-file-error --json',
@@ -57,8 +48,7 @@ export const pluginContractsManifest = {
     },
     'quality:ratchet:sync': {
       id: 'quality:ratchet:sync',
-      description: 'Reconcile accepted operator decisions from Studio Activity Inbox into .kb/quality.json.',
-      produces: ['quality.policy.json'],
+      description: 'Reconcile accepted operator decisions from Studio Activity Inbox into project debt ceilings.',
       examples: ['kb quality ratchet sync --json'],
     },
   },
@@ -95,14 +85,13 @@ export const pluginContractsManifest = {
           id: 'quality.rest.settings.get',
           method: 'GET',
           path: QUALITY_ROUTES.SETTINGS,
-          description: 'Read effective .kb/quality.json policy, runtime preferences, and provider availability.',
+          description: 'Read effective kb.config.jsonc (plugins.quality) settings, active debt ceilings, and provider availability.',
         },
         'quality.rest.settings.put': {
           id: 'quality.rest.settings.put',
           method: 'PUT',
           path: QUALITY_ROUTES.SETTINGS,
-          description: 'Persist updated .kb/quality.json policy and optional debt-ceiling transition.',
-          produces: ['quality.policy.json'],
+          description: 'Apply updated quality settings state, optional debt-ceiling transition, and snapshot cache invalidation.',
         },
         'quality.rest.settings.preview': {
           id: 'quality.rest.settings.preview',
@@ -114,8 +103,7 @@ export const pluginContractsManifest = {
           id: 'quality.rest.ratchets',
           method: 'POST',
           path: QUALITY_ROUTES.RATCHETS,
-          description: 'Freeze, tighten, or lock strict a standard debt ceiling in .kb/quality.json.',
-          produces: ['quality.policy.json'],
+          description: 'Freeze, tighten, or lock strict a standard debt ceiling in project governance storage.',
         },
         'quality.rest.ratchets.requests.create': {
           id: 'quality.rest.ratchets.requests.create',
@@ -127,8 +115,7 @@ export const pluginContractsManifest = {
           id: 'quality.rest.ratchets.requests.sync',
           method: 'POST',
           path: QUALITY_ROUTES.RATCHET_REQUESTS_SYNC,
-          description: 'Reconcile operator decisions from Studio Activity Inbox into .kb/quality.json.',
-          produces: ['quality.policy.json'],
+          description: 'Reconcile operator decisions from Studio Activity Inbox into project debt ceilings.',
         },
         'quality.rest.references.standard': {
           id: 'quality.rest.references.standard',

@@ -5,27 +5,27 @@ import {
   type PluginCommandContextV3,
 } from '@kb-labs/sdk';
 import {
-  QUALITY_POLICY_PATH,
+  QUALITY_CONFIG_SECTION,
   QUALITY_RBAC_PERMISSIONS,
   type RatchetMutationResponse,
 } from '../../contracts/index.js';
 import { createExecutionEnv, mutateQualityRatchet } from '../../core/index.js';
-import { createInvalidInputError, createPolicyReadonlyError, toCliFailure } from '../../utils/index.js';
+import { createInvalidInputError, toCliFailure } from '../../utils/index.js';
 import type { RatchetUpdateFlags } from './flags.js';
 
 export default defineCommand<unknown, CLIInput<RatchetUpdateFlags>, RatchetMutationResponse>({
   id: 'quality:ratchet:update',
-  description: 'Freeze or tighten a scoped debt ceiling in .kb/quality.json',
+  description: 'Freeze, tighten, or lock strict a scoped debt ceiling in project governance storage',
   handler: {
     async intent(_ctx: PluginCommandContextV3, input: CLIInput<RatchetUpdateFlags>) {
       const action = input.flags.action ?? input.flags.mode ?? 'tighten';
       const standardId = input.flags.standard ?? '(unspecified)';
       return {
-        summary: `Update debt ceiling for "${standardId}" (${action}) in ${QUALITY_POLICY_PATH}`,
+        summary: `Update debt ceiling for "${standardId}" (${action})`,
         operations: [
           {
             type: 'update' as const,
-            resource: QUALITY_POLICY_PATH,
+            resource: QUALITY_CONFIG_SECTION,
             details: { action, standardId },
           },
         ],
@@ -65,13 +65,9 @@ export default defineCommand<unknown, CLIInput<RatchetUpdateFlags>, RatchetMutat
           reason: input.flags.reason,
         });
 
-        if (!result.isWorkspaceWritable) {
-          throw createPolicyReadonlyError(result.policyPath);
-        }
-
         if (!input.flags.json) {
           ctx.ui.success(
-            `Updated debt ceiling for ${result.standardId}: ${result.previousCeiling ?? 'none'} -> ${result.newCeiling ?? 0} in ${result.policyPath}.`,
+            `Updated debt ceiling for ${result.standardId}: ${result.previousCeiling ?? 'none'} -> ${result.newCeiling ?? 0}.`,
           );
         }
 

@@ -1,17 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { CommandFailure } from '@kb-labs/sdk';
 import { ActivityService, mockCLIInput, type ActivityContext } from '@kb-labs/sdk/testing';
 import ratchetRequestCommand from '../../src/cli/commands/ratchet-request.js';
 import ratchetSyncCommand from '../../src/cli/commands/ratchet-sync.js';
 import {
   DEFAULT_QUALITY_POLICY,
-  QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type CreateRatchetExceptionResponse,
   type QualityPolicy,
   type SyncRatchetExceptionsResponse,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
+import { createExecutionEnv, loadQualityPolicy } from '../../src/core/index.js';
 import { createTempQualityWorkspace, makeTsCodeLines, type TempQualityWorkspace } from '../helpers/real-git-env.js';
 
 const OPERATOR_CTX: ActivityContext = {
@@ -33,7 +30,7 @@ describe('S-475.6 — CLI `kb quality ratchet sync`', () => {
   });
 
   // case: S-475.6
-  it('leaves `.kb/quality.json` untouched on `reject-decompose` (`cancelled`) and persists scoped ceiling + `quality.ceiling.frozen` on `approve-freeze`', async () => {
+  it('leaves project ceilings untouched on `reject-decompose` (`cancelled`) and persists scoped ceiling + `quality.ceiling.frozen` on `approve-freeze`', async () => {
     const ws = await createTempQualityWorkspace({ role: 'developer' });
     workspaces.push(ws);
     const activitySvc = new ActivityService(ws.activityDocs);
@@ -42,11 +39,12 @@ describe('S-475.6 — CLI `kb quality ratchet sync`', () => {
       ...DEFAULT_QUALITY_POLICY,
       budgets: { prodFileLines: { warn: 20, error: 40 }, testFileLines: { warn: 80, error: 120 }, maxNestingWarn: 5 },
     };
-    const initialPolicyBytes = serializeQualityPolicy(policy);
-    await ws.writeRawFile(QUALITY_POLICY_PATH, initialPolicyBytes);
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/legacy-adapter.ts', makeTsCodeLines(50, 'export const ad_'));
     ws.git(['add', '.']);
     ws.git(['commit', '-m', 'feat: seed oversized adapter']);
+
+    const env = await createExecutionEnv(ws.ctx);
 
     const reqReject = (await ratchetRequestCommand.execute(
       ws.cliCtx,
@@ -67,7 +65,8 @@ describe('S-475.6 — CLI `kb quality ratchet sync`', () => {
 
     expect(syncReject).toMatchObject({ ok: true, processedCount: 1, approvedCount: 0, rejectedCount: 1 });
     expect(ws.cliCtx.ui.success).toHaveBeenCalledTimes(1);
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(initialPolicyBytes);
+    expect((await loadQualityPolicy(env)).policy.ratchets).toEqual({});
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     const historyAfterReject = await ws.ctx.platform.activity!.snapshot({ view: 'history' });
     expect(historyAfterReject.records).toEqual(
@@ -90,12 +89,13 @@ describe('S-475.6 — CLI `kb quality ratchet sync`', () => {
     const syncApprove = (await ratchetSyncCommand.execute(ws.cliCtx, mockCLIInput({ flags: { json: true } }))) as SyncRatchetExceptionsResponse;
     expect(syncApprove).toMatchObject({ ok: true, processedCount: 1, approvedCount: 1, rejectedCount: 0 });
 
-    const savedPolicy = JSON.parse(await ws.readRawFile(QUALITY_POLICY_PATH)) as QualityPolicy;
+    const savedPolicy = (await loadQualityPolicy(env)).policy;
     expect(savedPolicy.ratchets['budgets:prod-file-error']).toMatchObject({
       ceilingTotal: 1,
       reason: 'Approved temporary freeze',
       entries: { 'src/legacy-adapter.ts': 1 },
     });
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     const historyAfterApprove = await ws.ctx.platform.activity!.snapshot({ view: 'history' });
     expect(historyAfterApprove.records).toEqual(
@@ -107,7 +107,7 @@ describe('S-475.6 — CLI `kb quality ratchet sync`', () => {
   });
 
   // case: S-475.6
-  it('returns `QUALITY_POLICY_READONLY` when reconciling an approved freeze on a read-only filesystem', async () => {
+  it('reconciles approved freezes cleanly into documentDatabase even when the workspace filesystem is read-only', async () => {
     const ws = await createTempQualityWorkspace({ role: 'developer' });
     workspaces.push(ws);
 
@@ -115,8 +115,7 @@ describe('S-475.6 — CLI `kb quality ratchet sync`', () => {
       ...DEFAULT_QUALITY_POLICY,
       budgets: { prodFileLines: { warn: 20, error: 40 }, testFileLines: { warn: 80, error: 120 }, maxNestingWarn: 5 },
     };
-    const initialBytes = serializeQualityPolicy(policy);
-    await ws.writeRawFile(QUALITY_POLICY_PATH, initialBytes);
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/oversized.ts', makeTsCodeLines(46));
     ws.git(['add', '.']);
     ws.git(['commit', '-m', 'feat: seed oversized']);
@@ -136,10 +135,13 @@ describe('S-475.6 — CLI `kb quality ratchet sync`', () => {
     const roSync = (await ratchetSyncCommand.execute(
       roDev.cliCtx,
       mockCLIInput({ flags: { json: true } }),
-    )) as CommandFailure;
+    )) as SyncRatchetExceptionsResponse;
 
-    expect(roSync.ok).toBe(false);
-    expect(roSync.error.code).toBe(QUALITY_ERROR_CODES.POLICY_READONLY);
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(initialBytes);
+    expect(roSync).toMatchObject({ ok: true, approvedCount: 1, pendingCount: 0 });
+    expect((await loadQualityPolicy(await createExecutionEnv(ws.ctx))).policy.ratchets['budgets:prod-file-error']).toMatchObject({
+      ceilingTotal: 1,
+      entries: { 'src/oversized.ts': 1 },
+    });
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
   });
 });

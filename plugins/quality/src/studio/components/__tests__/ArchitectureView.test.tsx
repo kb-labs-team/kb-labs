@@ -70,7 +70,7 @@ function renderArchView(locale: SupportedStudioLocale = 'en', canManage = true):
 const ARCH_URL = `${QUALITY_BASE_PATH}${QUALITY_ROUTES.ARCHITECTURE}`;
 const BASE_META: ArchitectureResponse['meta'] = {
   scannedAt: '2026-12-29T15:30:00Z', isGitRepo: true, isShallowRepo: false, window: '30d',
-  availableCommitsInWindow: 12, isPolicyDirty: false, isWorkspaceWritable: true, skippedProtectedFiles: 0,
+  availableCommitsInWindow: 12, skippedProtectedFiles: 0,
 };
 
 describe('ArchitectureView', () => {

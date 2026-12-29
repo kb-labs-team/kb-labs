@@ -160,10 +160,10 @@ function buildOverviewChartRows(
     const shortDate = baseDates[idx] ?? `#${idx + 1}`;
     let uniqueDate =
       (dateCounts.get(shortDate) ?? 0) > 1
-        ? `${shortDate} (${formatShortSha(pt.commitSha, 4)})`
+        ? `${shortDate}\u200B${idx}`
         : shortDate;
     if (usedLabels.has(uniqueDate)) {
-      uniqueDate = `${uniqueDate} #${idx + 1}`;
+      uniqueDate = `${shortDate}\u200B${idx + 1}`;
     }
     usedLabels.add(uniqueDate);
 
@@ -452,11 +452,6 @@ export function OverviewView({
           </div>
 
           <div className={styles.verdictMeta}>
-            {meta.isPolicyDirty && (
-              <UITag variant="warning">
-                {t('overview.verdict.policyDirty', undefined, '.kb/quality.json uncommitted')}
-              </UITag>
-            )}
             {meta.isGitRepo && meta.isShallowRepo && (
               <UITag variant="neutral">
                 {t('overview.verdict.shallowClone', undefined, 'Shallow Git history')}
@@ -513,7 +508,7 @@ export function OverviewView({
               <div className={styles.chartCanvasWrap}>
                 <UILineChart
                   data={chartSeriesData}
-                  height={180}
+                  height={220}
                   xField="dateLabel"
                   yField="value"
                   colorField="series"
@@ -525,10 +520,14 @@ export function OverviewView({
                       labelAutoRotate: false,
                       labelAutoHide: true,
                       tickCount: 5,
+                      labelFormatter: (val: string) =>
+                        String(val).split('\u200B')[0] ?? String(val),
                     },
                     y: {
                       title: false,
                       tickCount: 4,
+                      labelFormatter: (val: number) =>
+                        formatNumber(Number(val), { notation: 'compact' }, locale),
                     },
                   }}
                 />

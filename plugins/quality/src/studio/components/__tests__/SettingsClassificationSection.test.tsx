@@ -99,9 +99,9 @@ describe('SettingsClassificationSection', () => {
   // case: S-475.5
   it('renders empty fallback zones notice when no zones are configured', () => {
     const emptyEn = renderClassification([], 'en');
-    expect(emptyEn).toContain('No fallback zones configured in .kb/quality.json.');
+    expect(emptyEn).toContain('No fallback zones configured in plugins.quality.');
 
     const emptyRu = renderClassification([], 'ru');
-    expect(emptyRu).toContain('В .kb/quality.json пока не задано резервных зон.');
+    expect(emptyRu).toContain('В plugins.quality пока не задано резервных зон.');
   });
 });

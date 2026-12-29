@@ -2,13 +2,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_QUALITY_POLICY,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
 import {
   createExecutionEnv,
   evaluateQualityDiff,
-  serializeQualityPolicy,
 } from '../../src/core/index.js';
 import {
   createTempQualityWorkspace,
@@ -74,7 +72,7 @@ describe('core/diff-evaluator — merge-base, staged isolation, -M renames, untr
       },
     };
 
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/legacy.ts', makeTsCodeLines(35));
     await ws.writeRawFile('src/retired.ts', makeTsCodeLines(34));
     ws.git(['add', '.']);

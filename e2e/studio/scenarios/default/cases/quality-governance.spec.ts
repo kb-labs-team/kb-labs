@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
@@ -71,6 +72,20 @@ function ensureQualityTrustedInLocalStand(): void {
   }
 }
 
+async function openQualitySettingsViaUi(
+  page: Page,
+  settingsLabel: string,
+  overflowLabel: string,
+): Promise<void> {
+  const directBtn = page.getByRole('button', { name: settingsLabel, exact: true })
+  if (await directBtn.isVisible()) {
+    await directBtn.click()
+    return
+  }
+  await page.getByRole('button', { name: overflowLabel }).click()
+  await page.getByRole('menuitem', { name: settingsLabel }).click()
+}
+
 async function assertZeroHorizontalOverflowAndNoRawKeys(page: Page, contextLabel: string): Promise<void> {
   const dimensions = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -107,68 +122,8 @@ test('Studio Quality end-to-end user governance journey: Overview, Architecture 
     await mkdir(join(fixturePath, 'packages/features/billing/src'), { recursive: true })
     await mkdir(join(fixturePath, 'packages/features/checkout/src'), { recursive: true })
     await mkdir(join(fixturePath, 'packages/reporting/src'), { recursive: true })
-    await mkdir(join(fixturePath, '.kb'), { recursive: true })
 
     runGit(fixturePath, ['init', '-b', 'main'])
-
-    await writeFile(
-      join(fixturePath, '.kb/quality.json'),
-      JSON.stringify(
-        {
-          schema: 'kb.quality-policy/1',
-          budgets: {
-            prodFileLines: { warn: 600, error: 900 },
-            testFileLines: { warn: 900, error: 1400 },
-            maxNestingWarn: 6,
-          },
-          classification: {
-            testGlobs: ['**/*.test.ts'],
-            ignoreGlobs: ['dist/**'],
-          },
-          zones: [
-            { id: 'core', label: 'Core Foundation', globs: ['packages/core/**'], layer: 0, allowOnly: [] },
-            {
-              id: 'features',
-              label: 'Product Features',
-              globs: ['packages/features/**'],
-              layer: 1,
-              allowOnly: ['core'],
-              isolateSiblings: true,
-              forbidNodeBuiltins: true,
-            },
-            {
-              id: 'reporting',
-              label: 'Executive Reporting',
-              globs: ['packages/reporting/**'],
-              layer: 2,
-              allowOnly: ['core'],
-              forbidNodeBuiltins: true,
-            },
-          ],
-          diffGuards: [
-            {
-              id: 'no-console-log',
-              title: 'No new console.log calls',
-              glob: '**/*.ts',
-              pattern: 'console.log(',
-              isRegex: false,
-              hint: 'Use structured logger instead of console.log.',
-              enabled: true,
-            },
-          ],
-          ratchets: {},
-          externalRatchets: [],
-          agentGuardrails: {
-            blockOversizedGrowth: true,
-            maxOversizedGrowthLines: 20,
-            enforceDiffGuards: true,
-            enforceRatchets: true,
-          },
-        },
-        null,
-        2,
-      ) + '\n',
-    )
 
     // 25 prod lines in core + 12 test lines in core
     await writeFile(join(fixturePath, 'packages/core/src/math.ts'), makeSourceLines(25, 'export const core_'))
@@ -226,6 +181,79 @@ test('Studio Quality end-to-end user governance journey: Overview, Architecture 
     const createdBody = (await createProjectRes.json()) as { data?: { id?: string; project?: { id?: string } } }
     projectId = createdBody.data?.id ?? createdBody.data?.project?.id
     expect(projectId, 'Registered fixture project must return an id').toBeTruthy()
+
+    // Seed project-scoped plugins.quality settings via canonical Host /api/v1/plugins/settings store (zero repo files!)
+    const initialHostSettingsRes = await page.request.get(
+      `${GATEWAY}/api/v1/plugins/settings?projectId=${encodeURIComponent(projectId!)}&pluginId=${encodeURIComponent('@kb-labs/quality')}&scope=project`,
+    )
+    expect(initialHostSettingsRes.status()).toBe(200)
+    const initialHostSettingsBody = (await initialHostSettingsRes.json()) as {
+      data?: { expectedRevision?: string; registrationId?: string }
+    }
+    const seedPatchRes = await page.request.patch(`${GATEWAY}/api/v1/plugins/settings`, {
+      headers: await buildStudioMutationHeaders(page, GATEWAY),
+      data: {
+        projectId: projectId!,
+        pluginId: '@kb-labs/quality',
+        scope: 'project',
+        expectedRevision: initialHostSettingsBody.data?.expectedRevision,
+        ...(initialHostSettingsBody.data?.registrationId
+          ? { registrationId: initialHostSettingsBody.data.registrationId }
+          : {}),
+        set: {
+          budgets: {
+            prodFileLines: { warn: 600, error: 900 },
+            testFileLines: { warn: 900, error: 1400 },
+            maxNestingWarn: 6,
+          },
+          classification: {
+            testGlobs: ['**/*.test.ts'],
+            ignoreGlobs: ['dist/**'],
+          },
+          zones: [
+            { id: 'core', label: 'Core Foundation', globs: ['packages/core/**'], layer: 0, allowOnly: [] },
+            {
+              id: 'features',
+              label: 'Product Features',
+              globs: ['packages/features/**'],
+              layer: 1,
+              allowOnly: ['core'],
+              isolateSiblings: true,
+              forbidNodeBuiltins: true,
+            },
+            {
+              id: 'reporting',
+              label: 'Executive Reporting',
+              globs: ['packages/reporting/**'],
+              layer: 2,
+              allowOnly: ['core'],
+              forbidNodeBuiltins: true,
+            },
+          ],
+          diffGuards: [
+            {
+              id: 'no-console-log',
+              title: 'No new console.log calls',
+              glob: '**/*.ts',
+              pattern: 'console.log(',
+              isRegex: false,
+              hint: 'Use structured logger instead of console.log.',
+              enabled: true,
+            },
+          ],
+          externalRatchets: [],
+          agentGuardrails: {
+            blockOversizedGrowth: true,
+            maxOversizedGrowthLines: 20,
+            enforceDiffGuards: true,
+            enforceRatchets: true,
+          },
+        },
+      },
+    })
+    expect(seedPatchRes.status()).toBe(200)
+    expect(existsSync(join(fixturePath, '.kb/quality.json'))).toBe(false)
+    expect(runGit(fixturePath, ['status', '--porcelain', '--', '.kb/quality.json']).trim()).toBe('')
 
     // Ensure the per-project runtime process finishes cold-booting its Studio plugin registry before UI navigation
     const registryWarmupRes = await page.request.get(
@@ -314,7 +342,7 @@ test('Studio Quality end-to-end user governance journey: Overview, Architecture 
     // 4b. Dead-Click / Validation feedback test: setting `warn >= error` surfaces visible validation feedback with 0 pageerrors
     await prodWarnInput.fill('950')
     await prodWarnInput.blur()
-    const saveBtn = page.getByRole('button', { name: 'Save policy', exact: true })
+    const saveBtn = page.getByRole('button', { name: 'Save settings', exact: true })
     if (await saveBtn.isEnabled()) {
       await saveBtn.click()
     }
@@ -344,21 +372,54 @@ test('Studio Quality end-to-end user governance journey: Overview, Architecture 
     await freezeCheckbox.check()
     await expect(freezeCheckbox).toBeChecked()
 
+    const hostPatchPromise = page.waitForResponse(
+      res => res.request().method() === 'PATCH' && res.url().includes('/api/v1/plugins/settings'),
+      { timeout: 30_000 },
+    )
     const saveResponsePromise = page.waitForResponse(
       res => res.request().method() === 'PUT' && res.url().includes('/plugins/quality/settings'),
       { timeout: 30_000 },
     )
-    await page.getByRole('button', { name: 'Save policy', exact: true }).click()
-    const saveResponse = await saveResponsePromise
+    await page.getByRole('button', { name: 'Save settings', exact: true }).click()
+    const [hostPatchRes, saveResponse] = await Promise.all([hostPatchPromise, saveResponsePromise])
+    expect(hostPatchRes.status()).toBe(200)
     expect(saveResponse.status()).toBe(200)
 
-    const diskPolicyAfterSave = JSON.parse(await readFile(join(fixturePath, '.kb/quality.json'), 'utf8')) as {
-      budgets: { prodFileLines: { warn: number; error: number } }
-      ratchets: Record<string, { ceilingTotal: number; entries: Record<string, number> }>
+    // Verify settings persisted in Host kb.config.jsonc (plugins.quality) AND ratchet persisted in documentDatabase with ZERO .kb/quality.json files!
+    expect(existsSync(join(fixturePath, '.kb/quality.json'))).toBe(false)
+    expect(runGit(fixturePath, ['status', '--porcelain', '--', '.kb/quality.json']).trim()).toBe('')
+    const hostAfterSaveRes = await page.request.get(
+      `${GATEWAY}/api/v1/plugins/settings?projectId=${encodeURIComponent(projectId!)}&pluginId=${encodeURIComponent('@kb-labs/quality')}&scope=project`,
+    )
+    expect(hostAfterSaveRes.status()).toBe(200)
+    const hostAfterSaveBody = (await hostAfterSaveRes.json()) as {
+      data?: { effective?: { budgets?: { prodFileLines?: { warn: number; error: number } } } }
     }
-    expect(diskPolicyAfterSave.budgets.prodFileLines).toEqual({ warn: 300, error: 400 })
-    expect(diskPolicyAfterSave.ratchets['budgets:prod-file-error']?.ceilingTotal).toBe(1)
-    expect(diskPolicyAfterSave.ratchets['budgets:prod-file-error']?.entries).toEqual({
+    expect(hostAfterSaveBody.data?.effective?.budgets?.prodFileLines).toEqual({ warn: 300, error: 400 })
+
+    const qualitySettingsUrl = `${GATEWAY}/api/v1/projects/${encodeURIComponent(projectId!)}/rest/plugins/quality/settings`
+    const readQualityPolicy = async () => {
+      const r = await page.request.get(qualitySettingsUrl)
+      expect(r.status()).toBe(200)
+      const body = (await r.json()) as {
+        data?: {
+          policy?: {
+            budgets: { prodFileLines: { warn: number; error: number } }
+            ratchets: Record<string, { ceilingTotal: number; entries: Record<string, number> }>
+          }
+        }
+        policy?: {
+          budgets: { prodFileLines: { warn: number; error: number } }
+          ratchets: Record<string, { ceilingTotal: number; entries: Record<string, number> }>
+        }
+      }
+      return (body.data?.policy ?? body.policy)!
+    }
+
+    const policyAfterSave = await readQualityPolicy()
+    expect(policyAfterSave.budgets.prodFileLines).toEqual({ warn: 300, error: 400 })
+    expect(policyAfterSave.ratchets['budgets:prod-file-error']?.ceilingTotal).toBe(1)
+    expect(policyAfterSave.ratchets['budgets:prod-file-error']?.entries).toEqual({
       'packages/features/billing/src/invoice-engine.ts': 1,
     })
 
@@ -400,17 +461,19 @@ test('Studio Quality end-to-end user governance journey: Overview, Architecture 
     const lockStrictBtn = activePanel.getByRole('button', { name: 'Lock strict (0)', exact: true }).first()
     await expect(lockStrictBtn).toBeVisible({ timeout: 15_000 })
     const ratchetResPromise = page.waitForResponse(
-      res => res.request().method() === 'POST' && res.url().includes('/plugins/quality/ratchets'),
+      res =>
+        res.request().method() === 'POST' &&
+        /\/plugins\/quality\/ratchets(?:\?|$)/.test(res.url()),
       { timeout: 30_000 },
     )
     await lockStrictBtn.click()
     const ratchetRes = await ratchetResPromise
     expect(ratchetRes.status()).toBe(200)
 
-    const diskPolicyAfterLock = JSON.parse(await readFile(join(fixturePath, '.kb/quality.json'), 'utf8')) as {
-      ratchets: Record<string, unknown>
-    }
-    expect(diskPolicyAfterLock.ratchets['budgets:prod-file-error']).toBeUndefined()
+    const policyAfterLock = await readQualityPolicy()
+    expect(policyAfterLock.ratchets['budgets:prod-file-error']).toBeUndefined()
+    expect(existsSync(join(fixturePath, '.kb/quality.json'))).toBe(false)
+    expect(runGit(fixturePath, ['status', '--porcelain', '--', '.kb/quality.json']).trim()).toBe('')
 
     // Reload and verify `Lock strict (0)` persisted cleanly (ceiling retired, button gone, standard met)
     await page.reload({ waitUntil: 'domcontentloaded' })
@@ -457,11 +520,9 @@ test('Studio Quality end-to-end user governance journey: Overview, Architecture 
     expect(reqPayload.standardRefId).toBe('arch--sibling-isolation')
     expect(reqPayload.proposedCeiling).toBe(1)
 
-    // While pending in Activity Inbox, .kb/quality.json MUST remain untouched for arch:sibling-isolation
-    const diskPolicyBeforeApproval = JSON.parse(await readFile(join(fixturePath, '.kb/quality.json'), 'utf8')) as {
-      ratchets: Record<string, unknown>
-    }
-    expect(diskPolicyBeforeApproval.ratchets['arch:sibling-isolation']).toBeUndefined()
+    // While pending in Activity Inbox, project debt ceilings MUST remain untouched for arch:sibling-isolation
+    const policyBeforeApproval = await readQualityPolicy()
+    expect(policyBeforeApproval.ratchets['arch:sibling-isolation']).toBeUndefined()
 
     // Open Studio Activity -> `For you` (Inbox), select the open request, approve it, and click its standard reference!
     await page.goto(`${STUDIO}/p/activity`, { waitUntil: 'domcontentloaded' })
@@ -482,7 +543,7 @@ test('Studio Quality end-to-end user governance journey: Overview, Architecture 
 
     // Click the `quality-standard` Activity reference -> resolves `/references/standards/arch--sibling-isolation`
     // and navigates to `/p/quality?tab=standards&standard=arch--sibling-isolation`, opening the violations drawer
-    // while StandardsView auto-reconciles the approved decision into `.kb/quality.json`!
+    // while StandardsView auto-reconciles the approved decision into project documentDatabase!
     const syncResponsePromise = page.waitForResponse(
       res => res.request().method() === 'POST' && res.url().includes('/plugins/quality/ratchets/requests/sync'),
       { timeout: 30_000 },
@@ -501,10 +562,8 @@ test('Studio Quality end-to-end user governance journey: Overview, Architecture 
     await expect
       .poll(
         async () => {
-          const parsed = JSON.parse(await readFile(join(fixturePath, '.kb/quality.json'), 'utf8')) as {
-            ratchets?: Record<string, { ceilingTotal?: number; entries?: Record<string, number> }>
-          }
-          return parsed.ratchets?.['arch:sibling-isolation']
+          const current = await readQualityPolicy()
+          return current.ratchets['arch:sibling-isolation']
         },
         { timeout: 15_000 },
       )
@@ -514,6 +573,8 @@ test('Studio Quality end-to-end user governance journey: Overview, Architecture 
           'packages/features/checkout/src/cart.ts': 1,
         },
       })
+    expect(existsSync(join(fixturePath, '.kb/quality.json'))).toBe(false)
+    expect(runGit(fixturePath, ['status', '--porcelain', '--', '.kb/quality.json']).trim()).toBe('')
 
     // Open Studio Activity -> `History` and verify governance milestones were recorded without read-only scan spam
     await page.goto(`${STUDIO}/p/activity`, { waitUntil: 'domcontentloaded' })
@@ -527,94 +588,98 @@ test('Studio Quality end-to-end user governance journey: Overview, Architecture 
       page.getByRole('button', { name: /Locked .*budgets:prod-file-error.*to Strict \(0\)/ }).first(),
     ).toBeVisible()
     await expect(
-      page.getByRole('button', { name: /Updated repository quality policy \(\.kb\/quality\.json\)/ }).first(),
+      page.getByRole('button', { name: /Updated quality settings \(plugins\.quality\)/ }).first(),
     ).toBeVisible()
     await approvedHistoryRow.click()
     await expect(
       page.getByRole('complementary', { name: 'Activity details' }).getByRole('button', { name: /Inspect/i }),
     ).toBeVisible()
 
+    // Navigate in-app via React Router without tearing down open SSE/runtime sockets
+    const navigateSpa = async (targetPath: string) => {
+      await page.evaluate((path) => {
+        window.history.pushState({}, '', path)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      }, targetPath)
+    }
+
     // ── 6. Responsive Viewport Matrix (Tablet 834x1112 & Mobile 390x844 in EN) ──
+    await navigateSpa('/p/quality')
+    await expect(page.getByRole('heading', { name: 'Quality', exact: true })).toBeVisible({ timeout: 25_000 })
+
     for (const vp of VIEWPORTS.slice(1)) {
       await page.setViewportSize({ width: vp.width, height: vp.height })
-      for (const route of [
-        '/p/quality',
-        '/p/quality?tab=architecture',
-        '/p/quality?tab=hotspots',
-        '/p/quality?tab=standards',
-        '/p/quality?view=settings',
-      ]) {
-        await page.goto(`${STUDIO}${route}`, { waitUntil: 'domcontentloaded' })
-        await expect(page.locator('main, [role="tabpanel"], h1, h2').first()).toBeVisible({ timeout: 25_000 })
-        await assertZeroHorizontalOverflowAndNoRawKeys(page, `en:${vp.label}:${route}`)
-      }
+
+      await page.getByRole('tab', { name: 'Overview' }).click()
+      await expect(activePanel.getByText('Production code', { exact: true }).first()).toBeVisible({ timeout: 25_000 })
+      await assertZeroHorizontalOverflowAndNoRawKeys(page, `en:${vp.label}:overview`)
+
+      await page.getByRole('tab', { name: 'Architecture' }).click()
+      await expect(activePanel.getByText('Core Foundation', { exact: true }).first()).toBeVisible({ timeout: 25_000 })
+      await assertZeroHorizontalOverflowAndNoRawKeys(page, `en:${vp.label}:architecture`)
+
+      await page.getByRole('tab', { name: 'Hotspots' }).click()
+      await expect(activePanel.getByText(/invoice-engine\.ts/).first()).toBeVisible({ timeout: 25_000 })
+      await assertZeroHorizontalOverflowAndNoRawKeys(page, `en:${vp.label}:hotspots`)
+
+      await page.getByRole('tab', { name: 'Standards' }).click()
+      await expect(activePanel.getByText('Modularity budgets').first()).toBeVisible({ timeout: 25_000 })
+      await assertZeroHorizontalOverflowAndNoRawKeys(page, `en:${vp.label}:standards`)
+
+      await openQualitySettingsViaUi(page, 'Settings', 'Quality controls')
+      await expect(page.getByRole('heading', { name: 'Quality settings', exact: true })).toBeVisible({ timeout: 25_000 })
+      await expect(page.getByText('Modularity budgets').first()).toBeVisible({ timeout: 25_000 })
+      await assertZeroHorizontalOverflowAndNoRawKeys(page, `en:${vp.label}:settings`)
+
+      await page.getByRole('button', { name: 'Back to Quality' }).click()
+      await expect(page.getByRole('heading', { name: 'Quality', exact: true })).toBeVisible({ timeout: 25_000 })
     }
 
     // ── 7. Russian (`ru`) Localization Parity Across All 5 Surfaces & All 3 Viewports + Deterministic Restoration ──
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.goto(`${STUDIO}/settings`, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click()
     await page.getByRole('radiogroup', { name: /Language|Язык/ }).getByRole('radio', { name: 'Русский' }).click()
     await expect(page.locator('html')).toHaveAttribute('lang', 'ru')
 
     try {
-      // Desktop Russian tab clicks
-      await page.goto(`${STUDIO}/p/quality`, { waitUntil: 'domcontentloaded' })
+      await navigateSpa('/p/quality')
       await expect(page.getByRole('heading', { name: 'Качество', exact: true })).toBeVisible({ timeout: 25_000 })
-      await expect(page.getByRole('tab', { name: 'Обзор' })).toBeVisible()
-      await expect(page.getByRole('tab', { name: 'Архитектура' })).toBeVisible()
-      await expect(page.getByRole('tab', { name: 'Горячие точки' })).toBeVisible()
-      await expect(page.getByRole('tab', { name: 'Стандарты' })).toBeVisible()
-      await expect(activePanel.getByText('Основной код', { exact: true })).toBeVisible({ timeout: 25_000 })
-      await assertZeroHorizontalOverflowAndNoRawKeys(page, 'ru:desktop:overview')
 
-      await page.getByRole('tab', { name: 'Архитектура' }).click()
-      await expect(activePanel.getByText('Без связей внутри').first()).toBeVisible({ timeout: 25_000 })
-      await assertZeroHorizontalOverflowAndNoRawKeys(page, 'ru:desktop:architecture')
-
-      await page.getByRole('tab', { name: 'Горячие точки' }).click()
-      await expect(activePanel.getByText(/invoice-engine\.ts/).first()).toBeVisible({ timeout: 25_000 })
-      await assertZeroHorizontalOverflowAndNoRawKeys(page, 'ru:desktop:hotspots')
-
-      await page.getByRole('tab', { name: 'Стандарты' }).click()
-      await expect(activePanel.getByText('Бюджеты модульности').first()).toBeVisible({ timeout: 25_000 })
-      const ruStdBody = await activePanel.innerText()
-      expect(ruStdBody).not.toMatch(/--(?:mode|standard)\b/)
-      await assertZeroHorizontalOverflowAndNoRawKeys(page, 'ru:desktop:standards')
-
-      await page.goto(`${STUDIO}/p/quality?view=settings`, { waitUntil: 'domcontentloaded' })
-      await expect(page.getByRole('heading', { name: 'Настройки качества', exact: true })).toBeVisible({ timeout: 25_000 })
-      await assertZeroHorizontalOverflowAndNoRawKeys(page, 'ru:desktop:settings')
-
-      // Tablet & Mobile Russian responsive parity across all 5 surfaces
-      for (const vp of VIEWPORTS.slice(1)) {
+      for (const vp of VIEWPORTS) {
         await page.setViewportSize({ width: vp.width, height: vp.height })
 
-        await page.goto(`${STUDIO}/p/quality`, { waitUntil: 'domcontentloaded' })
-        await expect(page.getByRole('heading', { name: 'Качество', exact: true })).toBeVisible({ timeout: 25_000 })
-        await expect(activePanel.getByText('Основной код', { exact: true })).toBeVisible({ timeout: 25_000 })
+        await page.getByRole('tab', { name: 'Обзор' }).click()
+        await expect(page.getByRole('tab', { name: 'Архитектура' })).toBeVisible()
+        await expect(page.getByRole('tab', { name: 'Горячие точки' })).toBeVisible()
+        await expect(page.getByRole('tab', { name: 'Стандарты' })).toBeVisible()
+        await expect(activePanel.getByText('Основной код', { exact: true }).first()).toBeVisible({ timeout: 25_000 })
         await assertZeroHorizontalOverflowAndNoRawKeys(page, `ru:${vp.label}:overview`)
 
-        await page.goto(`${STUDIO}/p/quality?tab=architecture`, { waitUntil: 'domcontentloaded' })
+        await page.getByRole('tab', { name: 'Архитектура' }).click()
         await expect(activePanel.getByText('Без связей внутри').first()).toBeVisible({ timeout: 25_000 })
         await assertZeroHorizontalOverflowAndNoRawKeys(page, `ru:${vp.label}:architecture`)
 
-        await page.goto(`${STUDIO}/p/quality?tab=hotspots`, { waitUntil: 'domcontentloaded' })
+        await page.getByRole('tab', { name: 'Горячие точки' }).click()
         await expect(activePanel.getByText(/invoice-engine\.ts/).first()).toBeVisible({ timeout: 25_000 })
         await assertZeroHorizontalOverflowAndNoRawKeys(page, `ru:${vp.label}:hotspots`)
 
-        await page.goto(`${STUDIO}/p/quality?tab=standards`, { waitUntil: 'domcontentloaded' })
+        await page.getByRole('tab', { name: 'Стандарты' }).click()
         await expect(activePanel.getByText('Бюджеты модульности').first()).toBeVisible({ timeout: 25_000 })
         const vpStdBody = await activePanel.innerText()
         expect(vpStdBody).not.toMatch(/--(?:mode|standard)\b/)
         await assertZeroHorizontalOverflowAndNoRawKeys(page, `ru:${vp.label}:standards`)
 
-        await page.goto(`${STUDIO}/p/quality?view=settings`, { waitUntil: 'domcontentloaded' })
+        await openQualitySettingsViaUi(page, 'Настройки', 'Управление качеством')
         await expect(page.getByRole('heading', { name: 'Настройки качества', exact: true })).toBeVisible({ timeout: 25_000 })
+        await expect(page.getByText('Бюджеты модульности').first()).toBeVisible({ timeout: 25_000 })
         await assertZeroHorizontalOverflowAndNoRawKeys(page, `ru:${vp.label}:settings`)
+
+        await page.getByRole('button', { name: 'Назад к качеству' }).click()
+        await expect(page.getByRole('heading', { name: 'Качество', exact: true })).toBeVisible({ timeout: 25_000 })
       }
     } finally {
       await page.setViewportSize({ width: 1440, height: 900 })
-      await page.goto(`${STUDIO}/settings`, { waitUntil: 'domcontentloaded' })
+      await navigateSpa('/settings')
       const targetRadioName = initialLang === 'ru' ? 'Русский' : 'English'
       await page.getByRole('radiogroup', { name: /Language|Язык/ }).getByRole('radio', { name: targetRadioName }).click()
       await expect(page.locator('html')).toHaveAttribute('lang', initialLang === 'ru' ? 'ru' : 'en')

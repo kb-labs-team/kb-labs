@@ -17,7 +17,7 @@ import {
   DEFAULT_QUALITY_POLICY,
   DEFAULT_QUALITY_RUNTIME_SETTINGS,
   QUALITY_BASE_PATH,
-  QUALITY_POLICY_PATH,
+  QUALITY_CONFIG_SECTION,
   QUALITY_ROUTES,
   type ArchitectureResponse,
   type HotspotsResponse,
@@ -129,7 +129,7 @@ vi.mock('@kb-labs/sdk/studio', async (importOriginal) => {
     },
     useMutateData: () => ({
       mutate: vi.fn(),
-      mutateAsync: vi.fn(async () => ({ ok: true, isWorkspaceWritable: true })),
+      mutateAsync: vi.fn(async () => ({ ok: true })),
       isLoading: false,
       isError: false,
       error: null,
@@ -193,8 +193,6 @@ function makeSampleOverview(overrides?: Partial<OverviewResponse>): OverviewResp
       branch: 'master',
       window: '30d',
       availableCommitsInWindow: 42,
-      isPolicyDirty: false,
-      isWorkspaceWritable: true,
       skippedProtectedFiles: 0,
     },
     providers: [
@@ -481,8 +479,6 @@ describe('Quality Studio v2 UI & EN/RU Localization (S-475.5)', () => {
           isShallowRepo: false,
           window: '30d',
           availableCommitsInWindow: 0,
-          isPolicyDirty: true,
-          isWorkspaceWritable: true,
           skippedProtectedFiles: 1,
         },
         providers: [
@@ -523,7 +519,7 @@ describe('Quality Studio v2 UI & EN/RU Localization (S-475.5)', () => {
     expect(html).toContain('Current snapshot');
     expect(html).toContain('4 of 4 active standards met · 1 check provider unavailable');
     expect(html).toContain('Check providers →');
-    expect(html).toContain('.kb/quality.json uncommitted');
+    expect(html).not.toContain('.kb/quality.json');
     expect(html).toContain('Historical trends require Git');
     expect(html).toContain('Zero legacy debt ceilings active');
     expect(html).toContain('Enforced constitution');
@@ -898,8 +894,6 @@ describe('Quality Studio v2 UI & EN/RU Localization (S-475.5)', () => {
     const settingsPayload: SettingsResponse = {
       meta: {
         ...makeSampleOverview().meta,
-        isWorkspaceWritable: false,
-        isPolicyDirty: true,
       },
       policy: {
         ...DEFAULT_QUALITY_POLICY,
@@ -930,8 +924,8 @@ describe('Quality Studio v2 UI & EN/RU Localization (S-475.5)', () => {
           activeCheckCount: 0,
         },
       ],
-      policyFileExists: true,
-      policyPath: QUALITY_POLICY_PATH,
+      hasCustomConfig: true,
+      configSection: QUALITY_CONFIG_SECTION,
     };
     mockApiData.set(`${QUALITY_BASE_PATH}${QUALITY_ROUTES.SETTINGS}`, settingsPayload);
 
@@ -942,26 +936,24 @@ describe('Quality Studio v2 UI & EN/RU Localization (S-475.5)', () => {
     ]);
     requestedUrls.length = 0;
     const nonAdminHtml = renderQuality('?view=settings', 'en');
-    expect(nonAdminHtml).toContain('max-width:840px');
     expect(nonAdminHtml).toContain('Quality policies are managed by project admins');
     expect(nonAdminHtml).toContain('View active standards');
     expect(requestedUrls).not.toContain(`${QUALITY_BASE_PATH}${QUALITY_ROUTES.SETTINGS}`);
 
-    // Admin sees all 4 governance sections, Ready status mark, active preset aria-pressed, zone tags, and RU translations
+    // Admin sees all 4 governance sections, kb.config.jsonc provenance, Ready status mark, active preset aria-pressed, zone tags, and RU translations
     mockGrantedPermissions = new Set(['plugin:@kb-labs/quality:manage']);
     const adminEnHtml = renderQuality('?view=settings', 'en');
-    expect(adminEnHtml).toContain('max-width:840px');
-    expect(adminEnHtml).toContain('Repository policy (.kb/quality.json)');
-    expect(adminEnHtml).toContain('Read-only workspace filesystem');
-    expect(adminEnHtml).toContain('Copy .kb/quality.json patch');
+    expect(adminEnHtml).toContain('Plugin configuration (kb.config.jsonc → plugins.quality)');
+    expect(adminEnHtml).not.toContain('.kb/quality.json');
     expect(adminEnHtml).toContain('Ready');
     expect(adminEnHtml).toContain('aria-pressed="true"');
     expect(adminEnHtml).toContain('Layer 0');
     expect(adminEnHtml).toContain('Isolated siblings');
     expect(adminEnHtml).toContain('No Node built-ins');
-    expect(adminEnHtml).not.toContain('Unsaved policy changes');
+    expect(adminEnHtml).not.toContain('Unsaved changes');
 
     const adminRuHtml = renderQuality('?view=settings', 'ru');
+    expect(adminRuHtml).toContain('Настройки плагина (kb.config.jsonc → plugins.quality)');
     expect(adminRuHtml).toContain('Активен');
     expect(adminRuHtml).toContain('Слой 0');
     expect(adminRuHtml).toContain('Без Node API');
@@ -993,7 +985,7 @@ describe('Quality Studio v2 UI & EN/RU Localization (S-475.5)', () => {
       new Error('Policy read failed'),
     );
     const settingsErrHtml = renderQuality('?view=settings', 'en');
-    expect(settingsErrHtml).toContain('Could not load quality policy');
+    expect(settingsErrHtml).toContain('Could not load quality settings');
     expect(settingsErrHtml).toContain('Retry');
   });
 

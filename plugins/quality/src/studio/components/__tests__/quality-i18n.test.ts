@@ -20,6 +20,8 @@ import {
   getLocalizedProviderReason,
   getLocalizedStandardRationale,
   getLocalizedStandardTitle,
+  getLocalizedViolationHint,
+  getLocalizedViolationMessage,
   type TranslateFn,
 } from '../quality-i18n';
 
@@ -76,17 +78,38 @@ describe('quality-i18n', () => {
   it('localizes standard titles and rationales across builtin, devkit:*, knip:*, and custom rules in EN and RU', () => {
     const tEn = capturePluginTranslator('en');
     const tRu = capturePluginTranslator('ru');
+    const tsIgnoreDirective = `@${'ts-ignore'}`;
 
     expect(getLocalizedStandardTitle({ id: 'budgets:prod-file-error', title: 'Under 850 lines' }, tEn)).toBe('Production files under 850 lines');
     expect(getLocalizedStandardTitle({ id: 'budgets:prod-file-error', title: 'Under 850 lines' }, tRu)).toBe('Файлы основного кода до 850 строк');
     expect(getLocalizedStandardTitle({ id: 'devkit:circular-deps', title: 'raw' }, tRu)).toBe('Отсутствие циклических зависимостей пакетов');
+    expect(getLocalizedStandardTitle({ id: 'devkit:no-unapproved-ignores', title: 'Devkit rule: no-unapproved-ignores' }, tRu)).toBe('Запрет несогласованных подавлений линтера и типов');
+    expect(getLocalizedStandardTitle({ id: 'devkit:custom-check', title: 'Devkit rule: custom-check' }, tRu)).toBe('Проверка kb-devkit: custom-check');
     expect(getLocalizedStandardTitle({ id: 'knip:unused-exports', title: 'raw' }, tRu)).toBe('Неиспользуемые экспортируемые символы');
+    expect(getLocalizedStandardTitle({ id: 'diff-guard:no-ts-ignore', title: `No new ${tsIgnoreDirective} directives` }, tRu)).toBe(`Запрет новых директив ${tsIgnoreDirective}`);
+    expect(getLocalizedStandardTitle({ id: 'ext:boundary-exceptions', title: 'Architecture boundary exceptions' }, tRu)).toBe('Исключения архитектурных границ');
     expect(getLocalizedStandardTitle({ id: 'custom:team-rule', title: 'Custom team rule' }, tRu)).toBe('Custom team rule');
 
     expect(getLocalizedStandardRationale({ id: 'budgets:test-file-error', rationale: 'raw' }, tEn)).toContain('monolithic fixture files');
     expect(getLocalizedStandardRationale({ id: 'devkit:deps', rationale: 'raw' }, tRu)).toContain('разрешённых архитектурных слоёв');
     expect(getLocalizedStandardRationale({ id: 'knip:files', rationale: 'raw' }, tRu)).toContain('осиротевшие модули');
+    expect(getLocalizedStandardRationale({ id: 'custom:guard', rationale: 'Checked on newly added lines matching **/*.ts.' }, tRu)).toContain('Проверяется в новых строках файлов по маске **/*.ts.');
     expect(getLocalizedStandardRationale({ id: 'custom:team-rule', rationale: 'Keep custom boundary.' }, tRu)).toBe('Keep custom boundary.');
+
+    expect(
+      getLocalizedViolationMessage(
+        'core/runtime/src/loader.ts has 1146 code lines (error ceiling 1100).',
+        'ru',
+        tRu,
+      ),
+    ).toContain('В файле core/runtime/src/loader.ts');
+    expect(
+      getLocalizedViolationHint(
+        'Decompose core/runtime/src/loader.ts into cohesive modules under 700 code lines.',
+        'ru',
+        tRu,
+      ),
+    ).toContain('Разделите core/runtime/src/loader.ts');
   });
 
   // case: S-475.5

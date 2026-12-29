@@ -14,7 +14,11 @@ import type {
   DiffGuardRule,
   ProviderHealthSummary,
 } from '../../contracts/index.js';
-import { getLocalizedProviderReason } from './quality-helpers';
+import {
+  getLocalizedProviderReason,
+  getLocalizedStandardRationale,
+  getLocalizedStandardTitle,
+} from './quality-helpers';
 import styles from './QualityStudio.module.css';
 
 export interface SettingsProvidersAndGuardsSectionProps {
@@ -73,118 +77,146 @@ export function SettingsProvidersAndGuardsSection({
 
   return (
     <React.Fragment>
-      <section className={styles.settingsSection}>
-        <div className={styles.settingsSectionHead}>
-          <h2 className={styles.settingsSectionTitle}>
-            {t('settings.providers.title', undefined, 'Check providers & new-code guards')}
-          </h2>
-          <p className={styles.settingsSectionDesc}>
-            {t(
-              'settings.providers.desc',
-              undefined,
-              'Review auto-detected workspace engines and configure diff-time pattern guards on newly added lines.',
-            )}
-          </p>
-        </div>
-
-        {detectedExternalProviders.length > 0 && (
-          <div className={styles.drawerSection}>
-            <span className={styles.drawerSectionTitle}>
-              {t('settings.providers.detectedHeading', undefined, 'Detected check providers')}
-            </span>
-            <div className={styles.hairlineList}>
-              {detectedExternalProviders.map((prov) => {
-                const localizedReason = getLocalizedProviderReason(prov, t);
-                return (
-                  <div key={prov.id} className={styles.hairlineListRow}>
-                    <div className={styles.cellStack}>
-                      <span className={styles.cellPrimary}>{prov.displayName}</span>
-                      <span className={styles.cellSecondaryWrap}>
-                        {prov.available
-                          ? t('settings.providers.activeChecks', {
-                              count: prov.activeCheckCount,
-                            })
-                          : localizedReason ??
-                            t('standards.status.unavailable', undefined, 'Provider unavailable')}
-                      </span>
-                    </div>
-                    <div className={styles.providerHeaderMeta}>
-                      {prov.lastCheckedAt && (
-                        <UITimestamp value={prov.lastCheckedAt} mode="relative" />
-                      )}
-                      <UIStatusMark
-                        tone={
-                          prov.status === 'ready'
-                            ? 'success'
-                            : prov.status === 'error'
-                              ? 'error'
-                              : prov.status === 'unavailable'
-                                ? 'warning'
-                                : 'default'
-                        }
-                        muted={prov.status === 'not-scanned'}
-                        label={
-                          prov.status === 'ready'
-                            ? t('settings.providers.statusReady', undefined, 'Ready')
-                            : prov.status === 'error'
-                              ? t('standards.status.error', undefined, 'Check error')
-                              : prov.status === 'not-scanned'
-                                ? t('standards.status.notScanned', undefined, 'Not scanned yet')
-                                : t('standards.status.unavailable', undefined, 'Provider unavailable')
-                        }
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+      {detectedExternalProviders.length > 0 && (
+        <section className={styles.settingsSectionBlock}>
+          <div className={styles.settingsSectionHeaderRow}>
+            <div className={styles.settingsSectionHeadText}>
+              <h2 className={styles.settingsSectionTitle}>
+                {t('settings.providers.detectedHeading', undefined, 'Detected check providers')}
+              </h2>
+              <p className={styles.settingsSectionDesc}>
+                {t(
+                  'settings.providers.desc',
+                  undefined,
+                  'Review auto-detected workspace engines and configure diff-time pattern guards on newly added lines.',
+                )}
+              </p>
             </div>
           </div>
-        )}
 
-        <div className={styles.drawerSection}>
-          <div className={styles.calloutTopRow}>
-            <span className={styles.drawerSectionTitle}>
-              {t('settings.providers.guardsHeading', undefined, 'New-code diff guards')}
-            </span>
-            <UIButton
-              variant="default"
-              size="small"
-              onClick={() => setGuardDrawerOpen(true)}
-            >
-              {t('settings.providers.addGuard', undefined, 'Add guard rule')}
-            </UIButton>
+          <div className={styles.settingsCard}>
+            {detectedExternalProviders.map((prov) => {
+              const localizedReason = getLocalizedProviderReason(prov, t);
+              return (
+                <div key={prov.id} className={styles.settingsRow}>
+                  <div className={styles.settingsRowInfo}>
+                    <span className={styles.settingsRowLabel}>{prov.displayName}</span>
+                    <span className={styles.proseSecondaryWrap}>
+                      {prov.available
+                        ? t('settings.providers.activeChecks', {
+                            count: prov.activeCheckCount,
+                          })
+                        : localizedReason ??
+                          t('standards.status.unavailable', undefined, 'Provider unavailable')}
+                    </span>
+                  </div>
+                  <div className={styles.providerHeaderMeta}>
+                    {prov.lastCheckedAt && (
+                      <UITimestamp value={prov.lastCheckedAt} mode="relative" />
+                    )}
+                    <UIStatusMark
+                      tone={
+                        prov.status === 'ready'
+                          ? 'success'
+                          : prov.status === 'error'
+                            ? 'error'
+                            : prov.status === 'unavailable'
+                              ? 'warning'
+                              : 'default'
+                      }
+                      muted={prov.status === 'not-scanned'}
+                      label={
+                        prov.status === 'ready'
+                          ? t('settings.providers.statusReady', undefined, 'Ready')
+                          : prov.status === 'error'
+                            ? t('standards.status.error', undefined, 'Check error')
+                            : prov.status === 'not-scanned'
+                              ? t('standards.status.notScanned', undefined, 'Not scanned yet')
+                              : t('standards.status.unavailable', undefined, 'Provider unavailable')
+                      }
+                    />
+                  </div>
+                </div>
+              );
+            })}
           </div>
+        </section>
+      )}
 
+      <section className={styles.settingsSectionBlock}>
+        <div className={styles.settingsSectionHeaderRow}>
+          <div className={styles.settingsSectionHeadText}>
+            <h2 className={styles.settingsSectionTitle}>
+              {t('settings.providers.guardsHeading', undefined, 'New-code diff guards')}
+            </h2>
+            {detectedExternalProviders.length === 0 && (
+              <p className={styles.settingsSectionDesc}>
+                {t(
+                  'settings.providers.desc',
+                  undefined,
+                  'Review auto-detected workspace engines and configure diff-time pattern guards on newly added lines.',
+                )}
+              </p>
+            )}
+          </div>
+          <UIButton
+            variant="default"
+            size="small"
+            onClick={() => setGuardDrawerOpen(true)}
+          >
+            {t('settings.providers.addGuard', undefined, 'Add guard rule')}
+          </UIButton>
+        </div>
+
+        <div className={styles.settingsCard}>
           {diffGuards.length === 0 ? (
-            <span className={styles.cellSecondary}>
-              {t(
-                'settings.providers.guardsEmpty',
-                undefined,
-                'No new-code diff guards configured.',
-              )}
-            </span>
+            <div className={styles.settingsEmptyRow}>
+              <span>
+                {t(
+                  'settings.providers.guardsEmpty',
+                  undefined,
+                  'No new-code diff guards configured.',
+                )}
+              </span>
+            </div>
           ) : (
-            <div className={styles.hairlineList}>
-              {diffGuards.map((rule) => (
-                <div key={rule.id} className={styles.hairlineListRow}>
-                  <div className={styles.cellStack}>
-                    <span className={styles.cellPrimary}>
-                      {rule.title}
+            diffGuards.map((rule) => {
+              const standardKey = `diff-guard:${rule.id}`;
+              const localizedTitle = getLocalizedStandardTitle(
+                { id: standardKey, title: rule.title },
+                t,
+              );
+              const rawExplanation = rule.rationale ?? rule.hint;
+              const localizedExplanation = rawExplanation
+                ? getLocalizedStandardRationale(
+                    { id: standardKey, rationale: rawExplanation },
+                    t,
+                  )
+                : '';
+
+              return (
+                <div key={rule.id} className={styles.settingsRow}>
+                  <div className={styles.settingsRowInfo}>
+                    <div className={styles.settingsRowTitleLine}>
+                      <span className={styles.settingsRowLabel}>{localizedTitle}</span>
                       {rule.isRegex && (
                         <UITag variant="neutral">
                           {t('settings.providers.regexBadge', undefined, 'Regex')}
                         </UITag>
                       )}
-                    </span>
-                    <span className={[styles.cellSecondary, styles.monoText].join(' ')}>
+                    </div>
+                    {localizedExplanation && localizedExplanation !== localizedTitle && (
+                      <p className={styles.settingsRowHint}>{localizedExplanation}</p>
+                    )}
+                    <span className={styles.settingsRowMetaMono}>
                       {`${rule.glob} · ${rule.pattern}`}
                     </span>
                   </div>
-                  <div className={styles.standardActionsCol}>
+                  <div className={styles.settingsRowControls}>
                     <UISwitch
                       size="small"
                       checked={rule.enabled}
-                      aria-label={rule.title}
+                      aria-label={localizedTitle}
                       onChange={(checked) =>
                         onChangeDiffGuards((prev) =>
                           prev.map((g) => (g.id === rule.id ? { ...g, enabled: checked } : g)),
@@ -203,8 +235,8 @@ export function SettingsProvidersAndGuardsSection({
                     </UIButton>
                   </div>
                 </div>
-              ))}
-            </div>
+              );
+            })
           )}
         </div>
       </section>
@@ -255,7 +287,11 @@ export function SettingsProvidersAndGuardsSection({
               id="guard-title-input"
               value={guardTitleInput}
               onChange={setGuardTitleInput}
-              placeholder="No new console.log calls"
+              placeholder={t(
+                'settings.providers.guardTitlePlaceholder',
+                undefined,
+                'No new console.log calls',
+              )}
             />
           </UIField>
           <UIField
@@ -307,6 +343,11 @@ export function SettingsProvidersAndGuardsSection({
               id="guard-hint-input"
               value={guardHintInput}
               onChange={setGuardHintInput}
+              placeholder={t(
+                'settings.providers.guardHintPlaceholder',
+                undefined,
+                'Use ILogger from @kb-labs/core-platform instead.',
+              )}
             />
           </UIField>
         </div>

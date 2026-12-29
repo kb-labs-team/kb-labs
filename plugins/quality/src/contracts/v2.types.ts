@@ -35,8 +35,6 @@ export interface ScanContextMeta {
   branch?: string;
   window: QualityWindow;
   availableCommitsInWindow: number;
-  isPolicyDirty: boolean;
-  isWorkspaceWritable: boolean;
   skippedProtectedFiles: number;
   truncatedFileScan?: boolean;
 }
@@ -301,8 +299,8 @@ export interface SettingsResponse {
   policy: QualityPolicy;
   runtimeSettings: QualityRuntimeSettings;
   providers: ProviderHealthSummary[];
-  policyFileExists: boolean;
-  policyPath: string;
+  hasCustomConfig: boolean;
+  configSection: string;
 }
 
 export interface SettingsPreviewRequest {
@@ -331,14 +329,22 @@ export interface SettingsPreviewResponse {
 export interface UpdateSettingsRequest {
   policy: QualityPolicy;
   applyCeilingTransition?: 'freeze' | 'tighten' | 'lock-strict' | 'none';
+  /**
+   * When false, clears any in-database settings override. Defaults to true so running
+   * project-runtime workers immediately reflect Host `kb.config.jsonc` updates without restart.
+   */
+  persistOverride?: boolean;
+  /**
+   * When false, skips reconciling unrelated `policy.ratchets` entries and only applies
+   * `applyCeilingTransition` (used by Studio SettingsView). Defaults to true.
+   */
+  reconcileRatchets?: boolean;
 }
 
 export interface UpdateSettingsResponse {
   ok: boolean;
   policy: QualityPolicy;
-  policyPath: string;
-  isWorkspaceWritable: boolean;
-  patchJson?: string;
+  configSection: string;
 }
 
 export interface RatchetMutationRequest {
@@ -352,9 +358,7 @@ export interface RatchetMutationResponse {
   standardId: string;
   previousCeiling: number | null;
   newCeiling: number | null;
-  policyPath: string;
-  isWorkspaceWritable: boolean;
-  patchJson?: string;
+  configSection: string;
 }
 
 export type QualityActivityDecisionChoice = 'approve-freeze' | 'reject-decompose';
@@ -405,8 +409,6 @@ export interface SyncedRatchetExceptionOutcome {
   standardId: string;
   decision: QualityActivityDecisionChoice;
   appliedCeiling: number | null;
-  isWorkspaceWritable?: boolean;
-  patchJson?: string;
 }
 
 export interface SyncRatchetExceptionsResponse {
@@ -456,7 +458,7 @@ export interface BriefTargetInfo {
 
 export interface BriefShowResponse {
   generatedAt: string;
-  policyPath: string;
+  configSection: string;
   targets: BriefTargetInfo[];
 }
 

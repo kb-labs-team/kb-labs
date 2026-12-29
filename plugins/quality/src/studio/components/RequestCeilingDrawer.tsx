@@ -73,10 +73,11 @@ export function RequestCeilingDrawer({
       open={Boolean(standard)}
       onClose={onClose}
       width={500}
+      mobileBottomSheet
       title={t('standards.requestDrawer.title', undefined, 'Request debt-ceiling approval')}
       footer={
         standard ? (
-          <div className={styles.drawerFooterRow}>
+          <div className={styles.drawerFooterBar}>
             <UIButton variant="default" onClick={onClose}>
               {t('common.cancel', undefined, 'Cancel')}
             </UIButton>
@@ -93,7 +94,7 @@ export function RequestCeilingDrawer({
       }
     >
       {standard && (
-        <div className={styles.drawerBodyStack}>
+        <div className={styles.drawerStack}>
           <p className={styles.standardRationale}>
             {t(
               'standards.requestDrawer.desc',

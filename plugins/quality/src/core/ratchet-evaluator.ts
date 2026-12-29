@@ -175,6 +175,9 @@ export async function evaluateExternalRatchetBridges(
     try {
       const exists = await env.fs.exists(relPath);
       if (!exists) {
+        if (bridge.optional) {
+          continue;
+        }
         entries.push({
           id: bridge.id,
           domain,

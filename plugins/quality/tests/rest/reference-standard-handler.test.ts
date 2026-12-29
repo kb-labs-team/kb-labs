@@ -3,10 +3,8 @@ import { createTestContext } from '@kb-labs/sdk/testing';
 import {
   DEFAULT_QUALITY_POLICY,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
 import referenceStandardHandler from '../../src/rest/handlers/reference-standard-handler.js';
 import {
   createTempQualityWorkspace,
@@ -40,7 +38,7 @@ describe('S-475.7 — REST `GET /v1/plugins/quality/references/standards/:id`', 
         maxNestingWarn: 5,
       },
     };
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/oversized.ts', makeTsCodeLines(46));
     ws.git(['add', '.']);
     ws.git(['commit', '-m', 'feat: seed breached prod standard']);

@@ -1,31 +1,356 @@
+import { createHash } from 'node:crypto';
 import {
   CACHE_KEYS,
   CACHE_TTLS,
+  QUALITY_SCAN_LIMITS,
   type ArchitectureResponse,
   type HotspotFilterKind,
+  type HotspotHistoryPoint,
   type HotspotsResponse,
   type LanguageAnatomyEntry,
   type OverviewMetrics,
   type OverviewResponse,
   type OverviewVerdict,
+  type QualityPolicy,
   type QualityWindow,
   type ScanContextMeta,
   type StandardsResponse,
   type ZoneAnatomyEntry,
 } from '../contracts/index.js';
 import { createInvalidInputError, isQualityWindow } from '../utils/index.js';
-import { buildHotspotEntries, collectGitTelemetry } from './git-telemetry.js';
+import {
+  hydrateHotspotEntries,
+  scoreHotspotEntries,
+  type SlimHotspotEntry,
+} from './git-telemetry.js';
 import { getTrackBHistory, joinTrackBHistoryOntoTrends, recordTrackBHistory } from './history-store.js';
 import {
   buildDebtCeilingSummaries,
-  checkIsPolicyDirty,
-  detectWorkspaceWritable,
   loadQualityPolicy,
+  serializeQualityPolicy,
 } from './policy-store.js';
-import { assembleQualityState } from './quality-assembler.js';
+import { assembleQualityState, type AssembledQualityState } from './quality-assembler.js';
 import type { QualityExecutionEnv } from './runtime-io.js';
-import { scanWorkspaceFiles } from './scanner.js';
 import { withSingleflight } from './singleflight.js';
+
+export async function computeWorkspaceCacheStamp(
+  env: QualityExecutionEnv,
+): Promise<string | null> {
+  if (!env.cache) {
+    return null;
+  }
+  const [{ policy }, headRes, statusRes, providerEpoch] = await Promise.all([
+    loadQualityPolicy(env),
+    env.shell.exec('git', ['rev-parse', 'HEAD'], { cwd: env.cwd, timeout: 5_000 }).catch(() => null),
+    env.shell
+      .exec('git', ['status', '--porcelain=v1', '-z', '-uall'], {
+        cwd: env.cwd,
+        timeout: 5_000,
+        maxOutputBytes: QUALITY_SCAN_LIMITS.GIT_SHELL_MAX_OUTPUT_BYTES,
+      })
+      .catch(() => null),
+    env.cache.get<string>(CACHE_KEYS.PROVIDER_EPOCH).catch(() => null),
+  ]);
+
+  if (!statusRes || !statusRes.ok) {
+    // Non-Git directory: rely on scanWorkspaceFiles fingerprint inside assembleQualityState
+    return null;
+  }
+
+  const dirtyPaths: string[] = [];
+  const tokens = statusRes.stdout.split('\0');
+  for (let i = 0; i < tokens.length; i += 1) {
+    const entry = tokens[i];
+    if (!entry || entry.length < 4) {
+      continue;
+    }
+    const x = entry[0];
+    const relPath = entry.slice(3);
+    if (relPath) {
+      dirtyPaths.push(relPath);
+    }
+    if (x === 'R' || x === 'C') {
+      i += 1;
+    }
+  }
+
+  if (dirtyPaths.length > 256) {
+    return null;
+  }
+
+  const inspectPaths = [
+    ...new Set([
+      ...dirtyPaths,
+      ...policy.externalRatchets.map((b) => b.path),
+    ]),
+  ].sort();
+
+  const hashContent = inspectPaths.length <= 32;
+  const pathDigests = await Promise.all(
+    inspectPaths.map(async (relPath) => {
+      try {
+        const st = await env.fs.stat(relPath);
+        if (!st.isFile()) {
+          return `${relPath}:missing`;
+        }
+        if (hashContent && st.size <= 256 * 1024) {
+          const buf = await env.fs.readFileBuffer(relPath);
+          const digest = createHash('sha1').update(buf).digest('hex').slice(0, 12);
+          return `${relPath}:${st.size}:${digest}`;
+        }
+        return `${relPath}:${st.size}:${Math.round(st.mtime * 1000)}`;
+      } catch {
+        return `${relPath}:absent`;
+      }
+    }),
+  );
+
+  const headSha = headRes?.ok && headRes.stdout.trim() ? headRes.stdout.trim() : 'unborn';
+  const hasher = createHash('sha1');
+  hasher.update(env.cwd);
+  hasher.update('\0');
+  hasher.update(headSha);
+  hasher.update('\0');
+  hasher.update(statusRes.stdout);
+  hasher.update('\0');
+  hasher.update(pathDigests.join('|'));
+  hasher.update('\0');
+  hasher.update(providerEpoch ?? '0');
+  hasher.update('\0');
+  hasher.update(JSON.stringify(env.runtimeSettings));
+  hasher.update('\0');
+  hasher.update(serializeQualityPolicy(policy));
+  return hasher.digest('hex').slice(0, 16);
+}
+
+function stampedKey(baseKey: string, stamp: string | null): string {
+  return stamp ? `${baseKey}:${stamp}` : baseKey;
+}
+
+interface CachedHotspotsManifest {
+  meta: ScanContextMeta;
+  policy: QualityPolicy;
+  zones: Array<{ id: string; label: string }>;
+  sampledCheckpoints?: Array<{ timestamp: string; label: string }>;
+  chunkCount: number;
+  historyChunkCount: number;
+  inlineItems?: SlimHotspotEntry[];
+  inlineCompactHistories?: Record<string, number[]>;
+}
+
+const HOTSPOTS_CHUNK_ITEMS = 500;
+const HISTORY_CHUNK_FILES = 1_500;
+
+function buildHotspotsSnapshotFromState(state: AssembledQualityState): {
+  scored: SlimHotspotEntry[];
+  zones: Array<{ id: string; label: string }>;
+  fileHistoriesRecord: Record<string, HotspotHistoryPoint[]>;
+} {
+  const scored = scoreHotspotEntries(state.scan.files, state.policy, state.telemetry);
+  const zoneMap = new Map<string, string>();
+  for (const item of scored) {
+    zoneMap.set(item.zoneId, item.zoneLabel);
+  }
+  const zones = [...zoneMap.entries()]
+    .map(([id, label]) => ({ id, label }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+
+  const fileHistoriesRecord: Record<string, HotspotHistoryPoint[]> = {};
+  for (const [p, hist] of state.telemetry.fileHistories.entries()) {
+    fileHistoriesRecord[p] = hist;
+  }
+
+  return { scored, zones, fileHistoriesRecord };
+}
+
+async function persistHotspotsCache(
+  env: QualityExecutionEnv,
+  window: QualityWindow,
+  state: AssembledQualityState,
+  stamp: string | null,
+  precomputed?: ReturnType<typeof buildHotspotsSnapshotFromState>,
+): Promise<{
+  meta: ScanContextMeta;
+  policy: QualityPolicy;
+  zones: Array<{ id: string; label: string }>;
+  scored: SlimHotspotEntry[];
+  fileHistoriesRecord: Record<string, HotspotHistoryPoint[]>;
+  sampledCheckpoints?: Array<{ timestamp: string; label: string }>;
+}> {
+  const { scored, zones, fileHistoriesRecord } =
+    precomputed ?? buildHotspotsSnapshotFromState(state);
+  const baseCacheKey = stampedKey(`${CACHE_KEYS.HOTSPOTS}:${window}`, stamp);
+
+  if (env.cache && stamp) {
+    const cps = state.telemetry.sampledCheckpoints;
+    const compactEntries: Array<[string, number[]]> = [];
+    if (cps && cps.length > 0) {
+      for (const [filePath, pts] of Object.entries(fileHistoriesRecord)) {
+        if (pts.length === cps.length) {
+          compactEntries.push([filePath, pts.map((pt) => pt.codeLines)]);
+        }
+      }
+    }
+
+    const historyChunks: Array<Record<string, number[]>> = [];
+    if (compactEntries.length > HISTORY_CHUNK_FILES) {
+      for (let offset = 0; offset < compactEntries.length; offset += HISTORY_CHUNK_FILES) {
+        historyChunks.push(
+          Object.fromEntries(compactEntries.slice(offset, offset + HISTORY_CHUNK_FILES)),
+        );
+      }
+    }
+    const inlineCompactHistories =
+      historyChunks.length === 0 ? Object.fromEntries(compactEntries) : undefined;
+
+    const itemChunks: SlimHotspotEntry[][] = [];
+    if (scored.length > HOTSPOTS_CHUNK_ITEMS) {
+      for (let offset = 0; offset < scored.length; offset += HOTSPOTS_CHUNK_ITEMS) {
+        itemChunks.push(scored.slice(offset, offset + HOTSPOTS_CHUNK_ITEMS));
+      }
+    }
+
+    const manifest: CachedHotspotsManifest = {
+      meta: state.meta,
+      policy: state.policy,
+      zones,
+      ...(cps ? { sampledCheckpoints: cps } : {}),
+      chunkCount: itemChunks.length,
+      historyChunkCount: historyChunks.length,
+      ...(itemChunks.length === 0 ? { inlineItems: scored } : {}),
+      ...(inlineCompactHistories ? { inlineCompactHistories } : {}),
+    };
+
+    await Promise.all([
+      ...itemChunks.map((chunk, idx) =>
+        env.cache!
+          .set(`${baseCacheKey}:c:${idx}`, chunk, CACHE_TTLS.FAST_MS)
+          .catch(() => undefined),
+      ),
+      ...historyChunks.map((hChunk, idx) =>
+        env.cache!
+          .set(`${baseCacheKey}:h:${idx}`, hChunk, CACHE_TTLS.FAST_MS)
+          .catch(() => undefined),
+      ),
+      env.cache.set(baseCacheKey, manifest, CACHE_TTLS.FAST_MS).catch(() => undefined),
+    ]);
+  }
+
+  return {
+    meta: state.meta,
+    policy: state.policy,
+    zones,
+    scored,
+    fileHistoriesRecord,
+    sampledCheckpoints: state.telemetry.sampledCheckpoints,
+  };
+}
+
+async function loadHotspotsCache(
+  env: QualityExecutionEnv,
+  window: QualityWindow,
+  stamp: string | null,
+): Promise<{
+  meta: ScanContextMeta;
+  policy: QualityPolicy;
+  zones: Array<{ id: string; label: string }>;
+  scored: SlimHotspotEntry[];
+  fileHistoriesRecord: Record<string, HotspotHistoryPoint[]>;
+  sampledCheckpoints?: Array<{ timestamp: string; label: string }>;
+} | null> {
+  if (!env.cache || !stamp) {
+    return null;
+  }
+  const baseCacheKey = stampedKey(`${CACHE_KEYS.HOTSPOTS}:${window}`, stamp);
+  const manifest = await env.cache.get<CachedHotspotsManifest>(baseCacheKey).catch(() => null);
+  if (!manifest || !manifest.policy || !Array.isArray(manifest.zones)) {
+    return null;
+  }
+
+  let scored: SlimHotspotEntry[] | null = null;
+  if (Array.isArray(manifest.inlineItems)) {
+    scored = manifest.inlineItems;
+  } else if (manifest.chunkCount > 0) {
+    const chunks = await Promise.all(
+      Array.from({ length: manifest.chunkCount }, (_, idx) =>
+        env.cache!.get<SlimHotspotEntry[]>(`${baseCacheKey}:c:${idx}`).catch(() => null),
+      ),
+    );
+    if (chunks.some((c) => !Array.isArray(c))) {
+      return null;
+    }
+    scored = [];
+    for (const chunk of chunks) {
+      if (chunk) {
+        scored.push(...chunk);
+      }
+    }
+  } else {
+    return null;
+  }
+
+  let compactHistories: Record<string, number[]> = manifest.inlineCompactHistories ?? {};
+  if (manifest.historyChunkCount > 0) {
+    const hChunks = await Promise.all(
+      Array.from({ length: manifest.historyChunkCount }, (_, idx) =>
+        env.cache!.get<Record<string, number[]>>(`${baseCacheKey}:h:${idx}`).catch(() => null),
+      ),
+    );
+    if (hChunks.some((hc) => !hc || typeof hc !== 'object')) {
+      return null;
+    }
+    compactHistories = Object.assign({}, ...hChunks);
+  }
+
+  const fileHistoriesRecord: Record<string, HotspotHistoryPoint[]> = {};
+  const cps = manifest.sampledCheckpoints;
+  if (cps && cps.length > 0) {
+    for (const [filePath, nums] of Object.entries(compactHistories)) {
+      if (Array.isArray(nums) && nums.length === cps.length) {
+        fileHistoriesRecord[filePath] = nums.map((codeLines, idx) => ({
+          timestamp: cps[idx]!.timestamp,
+          label: cps[idx]!.label,
+          codeLines,
+        }));
+      }
+    }
+  }
+
+  return {
+    meta: manifest.meta,
+    policy: manifest.policy,
+    zones: manifest.zones,
+    scored,
+    fileHistoriesRecord,
+    sampledCheckpoints: manifest.sampledCheckpoints,
+  };
+}
+
+async function warmSiblingSurfaceCaches(
+  env: QualityExecutionEnv,
+  window: QualityWindow,
+  state: AssembledQualityState,
+  stamp: string | null,
+  precomputedHotspots?: ReturnType<typeof buildHotspotsSnapshotFromState>,
+): Promise<void> {
+  if (!env.cache || !stamp) {
+    return;
+  }
+  const standardsPayload: StandardsResponse = {
+    meta: state.meta,
+    providers: state.providers,
+    standards: state.standards,
+  };
+  await Promise.all([
+    env.cache
+      .set(stampedKey(CACHE_KEYS.ARCHITECTURE, stamp), state.architecture, CACHE_TTLS.FAST_MS)
+      .catch(() => undefined),
+    env.cache
+      .set(stampedKey(CACHE_KEYS.STANDARDS, stamp), standardsPayload, CACHE_TTLS.FAST_MS)
+      .catch(() => undefined),
+    persistHotspotsCache(env, window, state, stamp, precomputedHotspots).catch(() => undefined),
+  ]);
+}
 
 export function resolveEffectiveWindow(
   env: QualityExecutionEnv,
@@ -48,16 +373,21 @@ export async function getQualityOverview(
   rawWindow?: string,
 ): Promise<OverviewResponse> {
   const window = resolveEffectiveWindow(env, rawWindow);
-  const cacheKey = `${CACHE_KEYS.OVERVIEW}:${window}`;
+  const stamp = await computeWorkspaceCacheStamp(env);
+  const cacheKey = stampedKey(`${CACHE_KEYS.OVERVIEW}:${window}`, stamp);
 
-  if (env.cache) {
+  if (env.cache && stamp) {
     const cached = await env.cache.get<OverviewResponse>(cacheKey).catch(() => null);
     if (cached) {
       return cached;
     }
   }
 
-  return withSingleflight(env.cache, `overview:${window}`, cacheKey, async () => {
+  return withSingleflight(
+    stamp ? env.cache : undefined,
+    `overview:${window}:${stamp ?? 'nostamp'}`,
+    cacheKey,
+    async () => {
     const state = await assembleQualityState(env, window);
     const { scan, policy, telemetry, standards, providers, meta } = state;
 
@@ -224,12 +554,17 @@ export async function getQualityOverview(
           a.language.localeCompare(b.language),
       );
 
-    const allHotspots = buildHotspotEntries(scan.files, policy, telemetry);
-    const attentionHotspots = allHotspots.filter(
+    const hotspotsSnap = buildHotspotsSnapshotFromState(state);
+    const attentionHotspots = hotspotsSnap.scored.filter(
       (h) => h.budgetStatus !== 'within' || h.maxIndent > policy.budgets.maxNestingWarn,
     );
     const allHotspotsWithinBudget = filesOverBudget === 0;
-    const topHotspots = (attentionHotspots.length > 0 ? attentionHotspots : allHotspots).slice(0, 5);
+    const topHotspotsSlim = (
+      attentionHotspots.length > 0 ? attentionHotspots : hotspotsSnap.scored
+    ).slice(0, 5);
+    const topHotspots = hydrateHotspotEntries(topHotspotsSlim, policy, {
+      includeHistory: false,
+    });
 
     const metrics: OverviewMetrics = {
       prodLines,
@@ -267,23 +602,36 @@ export async function getQualityOverview(
       topCeilings: ceilings.slice(0, 5),
     };
 
-    await env.cache?.set(cacheKey, overview, CACHE_TTLS.FAST_MS).catch(() => undefined);
+    if (stamp) {
+      await Promise.all([
+        env.cache?.set(cacheKey, overview, CACHE_TTLS.FAST_MS).catch(() => undefined),
+        warmSiblingSurfaceCaches(env, window, state, stamp, hotspotsSnap),
+      ]);
+    }
     return overview;
   });
 }
 
 export async function getQualityArchitecture(env: QualityExecutionEnv): Promise<ArchitectureResponse> {
-  if (env.cache) {
-    const cached = await env.cache.get<ArchitectureResponse>(CACHE_KEYS.ARCHITECTURE).catch(() => null);
+  const stamp = await computeWorkspaceCacheStamp(env);
+  const archKey = stampedKey(CACHE_KEYS.ARCHITECTURE, stamp);
+  if (env.cache && stamp) {
+    const cached = await env.cache.get<ArchitectureResponse>(archKey).catch(() => null);
     if (cached) {
       return cached;
     }
   }
-  return withSingleflight(env.cache, 'architecture', CACHE_KEYS.ARCHITECTURE, async () => {
-    const state = await assembleQualityState(env, env.runtimeSettings.defaultWindow);
-    await env.cache?.set(CACHE_KEYS.ARCHITECTURE, state.architecture, CACHE_TTLS.FAST_MS).catch(() => undefined);
-    return state.architecture;
-  });
+  return withSingleflight(
+    stamp ? env.cache : undefined,
+    `architecture:${stamp ?? 'nostamp'}`,
+    archKey,
+    async () => {
+      const defaultWin = env.runtimeSettings.defaultWindow;
+      const state = await assembleQualityState(env, defaultWin);
+      await warmSiblingSurfaceCaches(env, defaultWin, state, stamp);
+      return state.architecture;
+    },
+  );
 }
 
 export interface HotspotsQueryOptions {
@@ -304,36 +652,44 @@ export async function getQualityHotspots(
       ? query.filter
       : 'all';
 
-  const { policy } = await loadQualityPolicy(env);
-  const scan = await scanWorkspaceFiles(env, policy);
-  const [telemetry, isPolicyDirty, isWorkspaceWritable] = await Promise.all([
-    collectGitTelemetry(env, scan.isGitRepo, scan.files, policy, window),
-    checkIsPolicyDirty(env, scan.isGitRepo),
-    detectWorkspaceWritable(env),
-  ]);
+  const stamp = await computeWorkspaceCacheStamp(env);
+  const baseCacheKey = stampedKey(`${CACHE_KEYS.HOTSPOTS}:${window}`, stamp);
+  let baseSnap = await loadHotspotsCache(env, window, stamp);
 
-  const meta: ScanContextMeta = {
-    scannedAt: new Date().toISOString(),
-    isGitRepo: scan.isGitRepo,
-    isShallowRepo: telemetry.isShallowRepo,
-    ...(telemetry.headSha ? { headSha: telemetry.headSha } : {}),
-    ...(telemetry.branch ? { branch: telemetry.branch } : {}),
-    window,
-    availableCommitsInWindow: telemetry.availableCommitsInWindow,
-    isPolicyDirty,
-    isWorkspaceWritable,
-    skippedProtectedFiles: scan.skippedProtectedFiles,
-    ...(scan.truncatedFileScan ? { truncatedFileScan: true } : {}),
-  };
-
-  const allItems = buildHotspotEntries(scan.files, policy, telemetry);
-  const zoneMap = new Map<string, string>();
-  for (const item of allItems) {
-    zoneMap.set(item.zoneId, item.zoneLabel);
+  if (!baseSnap) {
+    baseSnap = await withSingleflight(
+      stamp ? env.cache : undefined,
+      `hotspots:${window}:${stamp ?? 'nostamp'}`,
+      baseCacheKey,
+      async () => {
+        const state = await assembleQualityState(env, window);
+        const precomputed = buildHotspotsSnapshotFromState(state);
+        const built = await persistHotspotsCache(env, window, state, stamp, precomputed);
+        if (stamp) {
+          await Promise.all([
+            env.cache
+              ?.set(stampedKey(CACHE_KEYS.ARCHITECTURE, stamp), state.architecture, CACHE_TTLS.FAST_MS)
+              .catch(() => undefined),
+            env.cache
+              ?.set(
+                stampedKey(CACHE_KEYS.STANDARDS, stamp),
+                {
+                  meta: state.meta,
+                  providers: state.providers,
+                  standards: state.standards,
+                } satisfies StandardsResponse,
+                CACHE_TTLS.FAST_MS,
+              )
+              .catch(() => undefined),
+          ]);
+        }
+        return built;
+      },
+    );
   }
-  const zones = [...zoneMap.entries()]
-    .map(([id, label]) => ({ id, label }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+
+  const { meta, policy, zones, scored: allItems, fileHistoriesRecord, sampledCheckpoints } = baseSnap;
+  const maxNestingWarn = policy.budgets.maxNestingWarn;
 
   let filtered = allItems;
   if (filter === 'over-budget') {
@@ -343,7 +699,7 @@ export async function getQualityHotspots(
       (item) =>
         item.pressureScore >= 35 ||
         item.budgetStatus !== 'within' ||
-        item.maxIndent >= policy.budgets.maxNestingWarn,
+        item.maxIndent >= maxNestingWarn,
     );
   } else if (filter === 'fastest-growing') {
     filtered = [...filtered]
@@ -368,30 +724,43 @@ export async function getQualityHotspots(
 
   const totalCount = filtered.length;
   const limit = query?.limit && query.limit > 0 ? Math.min(500, query.limit) : 200;
+  const hydratedItems = hydrateHotspotEntries(filtered.slice(0, limit), policy, {
+    fileHistories: fileHistoriesRecord,
+    sampledCheckpoints,
+    includeHistory: true,
+  });
 
   return {
     meta,
     zones,
-    items: filtered.slice(0, limit),
+    items: hydratedItems,
     totalCount,
   };
 }
 
 export async function getQualityStandards(env: QualityExecutionEnv): Promise<StandardsResponse> {
-  if (env.cache) {
-    const cached = await env.cache.get<StandardsResponse>(CACHE_KEYS.STANDARDS).catch(() => null);
+  const stamp = await computeWorkspaceCacheStamp(env);
+  const stdKey = stampedKey(CACHE_KEYS.STANDARDS, stamp);
+  if (env.cache && stamp) {
+    const cached = await env.cache.get<StandardsResponse>(stdKey).catch(() => null);
     if (cached) {
       return cached;
     }
   }
-  return withSingleflight(env.cache, 'standards', CACHE_KEYS.STANDARDS, async () => {
-    const state = await assembleQualityState(env, env.runtimeSettings.defaultWindow);
-    const response: StandardsResponse = {
-      meta: state.meta,
-      providers: state.providers,
-      standards: state.standards,
-    };
-    await env.cache?.set(CACHE_KEYS.STANDARDS, response, CACHE_TTLS.FAST_MS).catch(() => undefined);
-    return response;
-  });
+  return withSingleflight(
+    stamp ? env.cache : undefined,
+    `standards:${stamp ?? 'nostamp'}`,
+    stdKey,
+    async () => {
+      const defaultWin = env.runtimeSettings.defaultWindow;
+      const state = await assembleQualityState(env, defaultWin);
+      const response: StandardsResponse = {
+        meta: state.meta,
+        providers: state.providers,
+        standards: state.standards,
+      };
+      await warmSiblingSurfaceCaches(env, defaultWin, state, stamp);
+      return response;
+    },
+  );
 }

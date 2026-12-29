@@ -4,10 +4,9 @@ import {
   DEFAULT_QUALITY_POLICY,
   QUALITY_ACTIVITY_CHOICES,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
+import { createExecutionEnv, loadQualityPolicy } from '../../src/core/index.js';
 import ratchetRequestsPostHandler from '../../src/rest/handlers/ratchet-requests-post-handler.js';
 import {
   createTempQualityWorkspace,
@@ -33,8 +32,7 @@ describe('S-475.6 — REST `POST /v1/plugins/quality/ratchets/requests`', () => 
       ...DEFAULT_QUALITY_POLICY,
       budgets: { prodFileLines: { warn: 20, error: 40 }, testFileLines: { warn: 80, error: 120 }, maxNestingWarn: 5 },
     };
-    const initialBytes = serializeQualityPolicy(policy);
-    await ws.writeRawFile(QUALITY_POLICY_PATH, initialBytes);
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/legacy.ts', makeTsCodeLines(48));
     ws.git(['add', '.']);
     ws.git(['commit', '-m', 'feat: seed repo']);
@@ -70,11 +68,12 @@ describe('S-475.6 — REST `POST /v1/plugins/quality/ratchets/requests`', () => 
     expect((await ws.ctx.platform.activity!.snapshot({ view: 'live' })).records).toHaveLength(0);
     expect((await ws.ctx.platform.activity!.snapshot({ view: 'inbox' })).records).toHaveLength(0);
     expect((await ws.ctx.platform.activity!.snapshot({ view: 'history' })).records).toHaveLength(0);
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(initialBytes);
+    expect((await loadQualityPolicy(await createExecutionEnv(ws.ctx))).policy.ratchets).toEqual({});
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
   });
 
   // case: S-475.6
-  it('allows `developer` to create a pending `operatorOnly` Activity Inbox choice interaction without mutating `.kb/quality.json`', async () => {
+  it('allows `developer` to create a pending `operatorOnly` Activity Inbox choice interaction without mutating project debt ceilings', async () => {
     const ws = await createTempQualityWorkspace({ role: 'developer' });
     workspaces.push(ws);
 
@@ -82,8 +81,7 @@ describe('S-475.6 — REST `POST /v1/plugins/quality/ratchets/requests`', () => 
       ...DEFAULT_QUALITY_POLICY,
       budgets: { prodFileLines: { warn: 20, error: 40 }, testFileLines: { warn: 80, error: 120 }, maxNestingWarn: 5 },
     };
-    const initialBytes = serializeQualityPolicy(policy);
-    await ws.writeRawFile(QUALITY_POLICY_PATH, initialBytes);
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/legacy.ts', makeTsCodeLines(55));
     ws.git(['add', '.']);
     ws.git(['commit', '-m', 'feat: seed oversized legacy module']);
@@ -102,7 +100,8 @@ describe('S-475.6 — REST `POST /v1/plugins/quality/ratchets/requests`', () => 
       proposedCeiling: 1,
       status: 'pending',
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(initialBytes);
+    expect((await loadQualityPolicy(await createExecutionEnv(ws.ctx))).policy.ratchets).toEqual({});
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     const inbox = await ws.ctx.platform.activity!.snapshot({ view: 'inbox' });
     expect(inbox.records).toEqual([

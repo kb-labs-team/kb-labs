@@ -1,6 +1,6 @@
 import {
   CACHE_KEYS,
-  QUALITY_POLICY_PATH,
+  QUALITY_CONFIG_SECTION,
   type OverviewResponse,
   type ProviderRefreshRequest,
   type ProviderRefreshResponse,
@@ -8,6 +8,7 @@ import {
   type QualityDebtListResponse,
   type RatchetMutationRequest,
   type RatchetMutationResponse,
+  type ScopedRatchetRecord,
   type SettingsPreviewRequest,
   type SettingsPreviewResponse,
   type SettingsResponse,
@@ -23,17 +24,17 @@ import { buildHotspotEntries } from './git-telemetry.js';
 import { evaluateKnipProvider } from './knip-provider.js';
 import {
   applyRatchetMutationToPolicy,
-  checkIsPolicyDirty,
   computeBudgetPreview,
-  detectWorkspaceWritable,
   invalidateQualitySnapshotCaches,
   loadQualityPolicy,
   normalizeQualityPolicy,
-  writeQualityPolicy,
+  saveQualityRatchetRecord,
+  saveQualitySettingsState,
   type RawStandardFinding,
 } from './policy-store.js';
 import { matchZoneForPath } from './polyglot-imports.js';
 import { assembleQualityState } from './quality-assembler.js';
+import { computeWorkspaceCacheStamp } from './quality-service.js';
 import type { QualityExecutionEnv } from './runtime-io.js';
 import {
   classifyFileRole,
@@ -81,32 +82,26 @@ export async function refreshQualityProviders(
 
 export async function getQualitySettings(env: QualityExecutionEnv): Promise<SettingsResponse> {
   if (env.cache) {
-    const [cachedStandards, cachedOverview] = await Promise.all([
-      env.cache.get<StandardsResponse>(CACHE_KEYS.STANDARDS).catch(() => null),
-      env.cache
-        .get<OverviewResponse>(`${CACHE_KEYS.OVERVIEW}:${env.runtimeSettings.defaultWindow}`)
-        .catch(() => null),
-    ]);
-    const warm = cachedStandards ?? cachedOverview;
-    if (warm) {
-      const [{ policy, exists: policyFileExists }, isPolicyDirty, isWorkspaceWritable] =
-        await Promise.all([
-          loadQualityPolicy(env),
-          checkIsPolicyDirty(env, warm.meta.isGitRepo),
-          detectWorkspaceWritable(env),
-        ]);
-      return {
-        meta: {
-          ...warm.meta,
-          isPolicyDirty,
-          isWorkspaceWritable,
-        },
-        policy,
-        runtimeSettings: env.runtimeSettings,
-        providers: warm.providers,
-        policyFileExists,
-        policyPath: QUALITY_POLICY_PATH,
-      };
+    const stamp = await computeWorkspaceCacheStamp(env);
+    if (stamp) {
+      const [cachedStandards, cachedOverview] = await Promise.all([
+        env.cache.get<StandardsResponse>(`${CACHE_KEYS.STANDARDS}:${stamp}`).catch(() => null),
+        env.cache
+          .get<OverviewResponse>(`${CACHE_KEYS.OVERVIEW}:${env.runtimeSettings.defaultWindow}:${stamp}`)
+          .catch(() => null),
+      ]);
+      const warm = cachedStandards ?? cachedOverview;
+      if (warm) {
+        const { policy, hasCustomConfig } = await loadQualityPolicy(env);
+        return {
+          meta: warm.meta,
+          policy,
+          runtimeSettings: env.runtimeSettings,
+          providers: warm.providers,
+          hasCustomConfig,
+          configSection: QUALITY_CONFIG_SECTION,
+        };
+      }
     }
   }
 
@@ -116,8 +111,8 @@ export async function getQualitySettings(env: QualityExecutionEnv): Promise<Sett
     policy: state.policy,
     runtimeSettings: env.runtimeSettings,
     providers: state.providers,
-    policyFileExists: state.policyFileExists,
-    policyPath: QUALITY_POLICY_PATH,
+    hasCustomConfig: state.hasCustomConfig,
+    configSection: QUALITY_CONFIG_SECTION,
   };
 }
 
@@ -154,8 +149,16 @@ export async function updateQualitySettings(
   }
 
   let nextPolicy = normalizeQualityPolicy(request.policy);
+  let ratchetTransition:
+    | { standardId: string; record: ScopedRatchetRecord | null }
+    | undefined;
 
   if (request.applyCeilingTransition && request.applyCeilingTransition !== 'none') {
+    const { policy: currentPolicy } = await loadQualityPolicy(env);
+    nextPolicy = {
+      ...nextPolicy,
+      ratchets: { ...currentPolicy.ratchets, ...nextPolicy.ratchets },
+    };
     const scan = await scanWorkspaceFiles(env, nextPolicy);
     const prodFindings: RawStandardFinding[] = scan.files
       .filter((f) => f.role === 'prod' && f.codeLines >= nextPolicy.budgets.prodFileLines.error)
@@ -174,9 +177,17 @@ export async function updateQualitySettings(
       { thresholdSnapshot: nextPolicy.budgets.prodFileLines.error },
     );
     nextPolicy = mutated.nextPolicy;
+    ratchetTransition = {
+      standardId: 'budgets:prod-file-error',
+      record: nextPolicy.ratchets['budgets:prod-file-error'] ?? null,
+    };
   }
 
-  const writeRes = await writeQualityPolicy(env, nextPolicy);
+  const saved = await saveQualitySettingsState(env, nextPolicy, {
+    persistOverride: request.persistOverride,
+    reconcileRatchets: request.reconcileRatchets,
+    ...(ratchetTransition ? { ratchetTransition } : {}),
+  });
   await publishGovernanceMilestone(env, {
     type: 'quality.policy.updated',
     ...(request.applyCeilingTransition && request.applyCeilingTransition !== 'none'
@@ -185,14 +196,12 @@ export async function updateQualitySettings(
           referenceLabel: 'Inspect production file budget in Quality',
         }
       : {}),
-    summary: `Updated repository quality policy (${QUALITY_POLICY_PATH}): prod budget ${writeRes.policy.budgets.prodFileLines.warn}/${writeRes.policy.budgets.prodFileLines.error} lines, test budget ${writeRes.policy.budgets.testFileLines.warn}/${writeRes.policy.budgets.testFileLines.error} lines`,
+    summary: `Updated quality settings (${QUALITY_CONFIG_SECTION}): prod budget ${saved.policy.budgets.prodFileLines.warn}/${saved.policy.budgets.prodFileLines.error} lines, test budget ${saved.policy.budgets.testFileLines.warn}/${saved.policy.budgets.testFileLines.error} lines`,
   });
   return {
     ok: true,
-    policy: writeRes.policy,
-    policyPath: QUALITY_POLICY_PATH,
-    isWorkspaceWritable: writeRes.isWorkspaceWritable,
-    ...(!writeRes.isWorkspaceWritable ? { patchJson: writeRes.patchJson } : {}),
+    policy: saved.policy,
+    configSection: QUALITY_CONFIG_SECTION,
   };
 }
 
@@ -232,8 +241,8 @@ export async function mutateQualityRatchet(
     targetStandard.status === 'error'
   ) {
     throw createInvalidInputError(
-      `Standard "${request.standardId}" (${targetStandard.status}) cannot be ratcheted in .kb/quality.json.`,
-      'Only active builtin, devkit, or knip standards support .kb/quality.json debt ceilings.',
+      `Standard "${request.standardId}" (${targetStandard.status}) cannot be ratcheted.`,
+      'Only active builtin, devkit, or knip standards support scoped debt ceilings.',
     );
   }
 
@@ -250,7 +259,11 @@ export async function mutateQualityRatchet(
     thresholdSnapshot,
   });
 
-  const writeRes = await writeQualityPolicy(env, mutated.nextPolicy);
+  await saveQualityRatchetRecord(
+    env,
+    request.standardId,
+    mutated.nextPolicy.ratchets[request.standardId] ?? null,
+  );
 
   const milestoneType =
     request.action === 'lock-strict'
@@ -278,9 +291,7 @@ export async function mutateQualityRatchet(
     standardId: request.standardId,
     previousCeiling: mutated.previousCeiling,
     newCeiling: mutated.newCeiling,
-    policyPath: QUALITY_POLICY_PATH,
-    isWorkspaceWritable: writeRes.isWorkspaceWritable,
-    ...(!writeRes.isWorkspaceWritable ? { patchJson: writeRes.patchJson } : {}),
+    configSection: QUALITY_CONFIG_SECTION,
   };
 }
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { posix as pathPosix } from 'node:path';
 import type { ExecResult } from '@kb-labs/sdk';
 import {
@@ -96,11 +97,11 @@ export function normalizeDevkitIssueFile(rawFile: string, cwd: string): string {
 }
 
 function isCommandNotFound(stderr: string, code: number, err?: unknown): boolean {
-  if (code === 127) {
+  if (code === 127 || code < 0) {
     return true;
   }
   const msg = `${stderr} ${err instanceof Error ? err.message : ''}`;
-  return /ENOENT|not found|not recognized/i.test(msg);
+  return /ENOENT|not found|not recognized|did not receive a PID/i.test(msg);
 }
 
 async function resolveDevkitCommand(env: QualityExecutionEnv): Promise<string> {
@@ -170,6 +171,10 @@ function titleForDevkitCheck(checkName: string): string {
     tsconfig: 'TypeScript compiler configuration alignment',
     tsup: 'Build bundler configuration alignment',
     'studio-standards': 'Studio UI Kit & module federation standards',
+    'no-unapproved-ignores': 'No unapproved lint or compiler suppressions',
+    launchrail: 'Governed child-process spawning (launchrail)',
+    exports: 'Package export map consistency',
+    naming: 'Package and module naming conventions',
   };
   return titles[checkName] ?? `Devkit rule: ${checkName}`;
 }
@@ -184,6 +189,66 @@ interface CachedDevkitRaw {
   depsPayload?: DevkitDepsPayload;
 }
 
+async function computeDevkitCacheStamp(
+  env: QualityExecutionEnv,
+  headSha?: string,
+): Promise<string> {
+  const statusRes = await env.shell
+    .exec('git', ['status', '--porcelain=v1', '-z', '-uall'], {
+      cwd: env.cwd,
+      timeout: 5_000,
+      maxOutputBytes: QUALITY_SCAN_LIMITS.GIT_SHELL_MAX_OUTPUT_BYTES,
+    })
+    .catch(() => null);
+
+  const hasher = createHash('sha1');
+  hasher.update(env.cwd);
+  hasher.update('\0');
+  hasher.update(headSha ?? 'no-head');
+  hasher.update('\0');
+
+  if (statusRes?.ok && statusRes.stdout) {
+    hasher.update(statusRes.stdout);
+    const tokens = statusRes.stdout.split('\0');
+    const dirtyPaths: string[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const entry = tokens[i];
+      if (!entry || entry.length < 4) {
+        continue;
+      }
+      const x = entry[0];
+      const relPath = entry.slice(3);
+      if (relPath) {
+        dirtyPaths.push(relPath);
+      }
+      if (x === 'R' || x === 'C') {
+        i += 1;
+      }
+    }
+    if (dirtyPaths.length > 0 && dirtyPaths.length <= 64) {
+      const digests = await Promise.all(
+        dirtyPaths.sort().map(async (relPath) => {
+          try {
+            const st = await env.fs.stat(relPath);
+            if (st.isFile() && st.size <= 256 * 1024) {
+              const buf = await env.fs.readFileBuffer(relPath);
+              const digest = createHash('sha1').update(buf).digest('hex').slice(0, 12);
+              return `${relPath}:${st.size}:${digest}`;
+            }
+            return `${relPath}:${st.size}:${Math.round(st.mtime * 1000)}`;
+          } catch {
+            return `${relPath}:absent`;
+          }
+        }),
+      );
+      hasher.update('\0');
+      hasher.update(digests.join('|'));
+    }
+  }
+
+  return hasher.digest('hex').slice(0, 16);
+}
+
 export async function fetchDevkitDepsGraph(
   env: QualityExecutionEnv,
   forceRefresh = false,
@@ -193,18 +258,26 @@ export async function fetchDevkitDepsGraph(
     return undefined;
   }
 
+  const headRes = await env.shell
+    .exec('git', ['rev-parse', 'HEAD'], { cwd: env.cwd, timeout: 5_000 })
+    .catch(() => null);
+  const headSha = headRes?.ok && headRes.stdout.trim() ? headRes.stdout.trim() : undefined;
+  const stamp = await computeDevkitCacheStamp(env, headSha);
+  const depsKey = `${CACHE_KEYS.DEVKIT_DEPS}:${stamp}`;
+  const checkKey = `${CACHE_KEYS.DEVKIT_CHECK}:${stamp}`;
+
   if (!forceRefresh && env.cache) {
-    const cachedDeps = await env.cache.get<DevkitDepsPayload>(CACHE_KEYS.DEVKIT_DEPS).catch(() => null);
+    const cachedDeps = await env.cache.get<DevkitDepsPayload>(depsKey).catch(() => null);
     if (cachedDeps && Array.isArray(cachedDeps.packages)) {
       return cachedDeps;
     }
-    const cachedFull = await env.cache.get<CachedDevkitRaw>(CACHE_KEYS.DEVKIT_CHECK).catch(() => null);
+    const cachedFull = await env.cache.get<CachedDevkitRaw>(checkKey).catch(() => null);
     if (cachedFull?.depsPayload && Array.isArray(cachedFull.depsPayload.packages)) {
       return cachedFull.depsPayload;
     }
   }
 
-  return withSingleflight(env.cache, 'devkit', CACHE_KEYS.DEVKIT_DEPS, async () => {
+  return withSingleflight(env.cache, `devkit-deps:${stamp}`, depsKey, async () => {
     const bin = await resolveDevkitCommand(env);
     try {
       const depsRes = await env.shell.exec(bin, ['deps', '--json'], {
@@ -217,7 +290,7 @@ export async function fetchDevkitDepsGraph(
       }
       const parsed = unwrapDevkitJson<DevkitDepsPayload>(depsRes.stdout);
       if (parsed?.data && Array.isArray(parsed.data.packages)) {
-        await env.cache?.set(CACHE_KEYS.DEVKIT_DEPS, parsed.data, CACHE_TTLS.DEVKIT_MS).catch(() => undefined);
+        await env.cache?.set(depsKey, parsed.data, CACHE_TTLS.DEVKIT_MS).catch(() => undefined);
         return parsed.data;
       }
     } catch {
@@ -243,16 +316,31 @@ async function fetchDevkitRaw(
     };
   }
 
-  if (!forceRefresh && env.cache) {
-    const cached = await env.cache.get<CachedDevkitRaw>(CACHE_KEYS.DEVKIT_CHECK).catch(() => null);
+  const stamp = await computeDevkitCacheStamp(env, headSha);
+  const checkKey = `${CACHE_KEYS.DEVKIT_CHECK}:${stamp}`;
+  const depsKey = `${CACHE_KEYS.DEVKIT_DEPS}:${stamp}`;
+
+  if (forceRefresh) {
+    await env.cache?.delete(checkKey).catch(() => undefined);
+    await env.cache?.delete(depsKey).catch(() => undefined);
+  } else if (env.cache) {
+    const cached = await env.cache.get<CachedDevkitRaw>(checkKey).catch(() => null);
     if (cached && (!headSha || !cached.scannedSha || cached.scannedSha === headSha)) {
       return cached;
     }
   }
 
-  return withSingleflight(env.cache, 'devkit', CACHE_KEYS.DEVKIT_CHECK, async () => {
+  return withSingleflight(env.cache, `devkit:${stamp}`, checkKey, async () => {
     const bin = await resolveDevkitCommand(env);
     const checkedAt = new Date().toISOString();
+
+    const depsPromise = env.shell
+      .exec(bin, ['deps', '--json'], {
+        cwd: env.cwd,
+        timeout: QUALITY_SCAN_LIMITS.DEVKIT_TIMEOUT_MS,
+        maxOutputBytes: QUALITY_SCAN_LIMITS.GIT_SHELL_MAX_OUTPUT_BYTES,
+      })
+      .catch(() => null);
 
     let checkRes: ExecResult;
     try {
@@ -333,15 +421,13 @@ async function fetchDevkitRaw(
 
     let depsPayload: DevkitDepsPayload | undefined;
     try {
-      const depsRes = await env.shell.exec(bin, ['deps', '--json'], {
-        cwd: env.cwd,
-        timeout: QUALITY_SCAN_LIMITS.DEVKIT_TIMEOUT_MS,
-        maxOutputBytes: QUALITY_SCAN_LIMITS.GIT_SHELL_MAX_OUTPUT_BYTES,
-      });
-      const parsedDeps = unwrapDevkitJson<DevkitDepsPayload>(depsRes.stdout);
-      if (parsedDeps?.data) {
-        depsPayload = parsedDeps.data;
-        await env.cache?.set(CACHE_KEYS.DEVKIT_DEPS, depsPayload, CACHE_TTLS.DEVKIT_MS).catch(() => undefined);
+      const depsRes = await depsPromise;
+      if (depsRes) {
+        const parsedDeps = unwrapDevkitJson<DevkitDepsPayload>(depsRes.stdout);
+        if (parsedDeps?.data) {
+          depsPayload = parsedDeps.data;
+          await env.cache?.set(depsKey, depsPayload, CACHE_TTLS.DEVKIT_MS).catch(() => undefined);
+        }
       }
     } catch {
       // Non-fatal; built-in package/zone graph will be used
@@ -356,7 +442,7 @@ async function fetchDevkitRaw(
       ...(depsPayload ? { depsPayload } : {}),
     };
 
-    await env.cache?.set(CACHE_KEYS.DEVKIT_CHECK, raw, CACHE_TTLS.DEVKIT_MS).catch(() => undefined);
+    await env.cache?.set(checkKey, raw, CACHE_TTLS.DEVKIT_MS).catch(() => undefined);
     return raw;
   });
 }

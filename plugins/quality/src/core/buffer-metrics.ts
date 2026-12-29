@@ -1,7 +1,71 @@
 import { posix as pathPosix } from 'node:path';
-import { minimatch } from 'minimatch';
+import { Minimatch } from 'minimatch';
 import type { CodebaseClassification, FileRole } from '../contracts/index.js';
 import { toPosixPath } from '../utils/index.js';
+
+const compiledDotGlobCache = new Map<string, Minimatch>();
+
+export function matchCachedDotGlob(normalizedPath: string, glob: string): boolean {
+  let matcher = compiledDotGlobCache.get(glob);
+  if (!matcher) {
+    if (compiledDotGlobCache.size > 2_000) {
+      compiledDotGlobCache.clear();
+    }
+    matcher = new Minimatch(glob, { dot: true });
+    compiledDotGlobCache.set(glob, matcher);
+  }
+  return matcher.match(normalizedPath);
+}
+
+const KNOWN_BINARY_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.ico',
+  '.bmp',
+  '.tiff',
+  '.avif',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.eot',
+  '.otf',
+  '.pdf',
+  '.zip',
+  '.tar',
+  '.gz',
+  '.tgz',
+  '.bz2',
+  '.xz',
+  '.7z',
+  '.mp4',
+  '.mp3',
+  '.wav',
+  '.ogg',
+  '.webm',
+  '.mov',
+  '.wasm',
+  '.sqlite',
+  '.sqlite3',
+  '.db',
+  '.pyc',
+  '.class',
+  '.o',
+  '.a',
+  '.so',
+  '.dylib',
+  '.dll',
+  '.exe',
+]);
+
+export function isKnownBinaryPath(relPath: string): boolean {
+  const ext = pathPosix.extname(relPath).toLowerCase();
+  return ext.length > 0 && KNOWN_BINARY_EXTENSIONS.has(ext);
+}
+
+const sharedUtf8Decoder = new TextDecoder('utf-8', { fatal: false });
 
 const HARD_SKIPPED_DIRS = new Set([
   'node_modules',
@@ -169,10 +233,10 @@ export function classifyFileRole(
   if (isHardSkippedPath(normalized)) {
     return 'ignored';
   }
-  if (classification.ignoreGlobs.some((glob) => minimatch(normalized, glob, { dot: true }))) {
+  if (classification.ignoreGlobs.some((glob) => matchCachedDotGlob(normalized, glob))) {
     return 'ignored';
   }
-  if (classification.testGlobs.some((glob) => minimatch(normalized, glob, { dot: true }))) {
+  if (classification.testGlobs.some((glob) => matchCachedDotGlob(normalized, glob))) {
     return 'test';
   }
   const base = pathPosix.basename(normalized).toLowerCase();
@@ -240,10 +304,129 @@ function spacesPerIndentForLanguage(language: string): number {
   }
 }
 
+const INDENT_HIST_BUCKETS = 129;
+const INDENT_HIST_MAX = INDENT_HIST_BUCKETS - 1;
+
+function computeP95FromHistogram(indentHist: Int32Array, totalCodeLines: number): number {
+  if (totalCodeLines <= 0) {
+    return 0;
+  }
+  const targetRank = Math.max(1, Math.ceil(totalCodeLines * 0.95));
+  let cumulative = 0;
+  for (let b = 0; b < INDENT_HIST_BUCKETS; b += 1) {
+    cumulative += indentHist[b]!;
+    if (cumulative >= targetRank) {
+      return b;
+    }
+  }
+  return INDENT_HIST_MAX;
+}
+
+function scanByteMetricsFastPath(
+  buffer: Uint8Array,
+  family: 'none' | 'hash',
+  spacesPerIndent: number,
+): LineMetricsResult {
+  const len = buffer.length;
+  // Match text.split('\n') trailing empty-line pop semantics
+  const effectiveLen = len > 0 && buffer[len - 1] === 10 ? len - 1 : len;
+  if (effectiveLen === 0) {
+    if (len === 1 && buffer[0] === 10) {
+      return {
+        isBinary: false,
+        codeLines: 0,
+        commentLines: 0,
+        blankLines: 1,
+        maxIndent: 0,
+        p95Indent: 0,
+        deepLinesCount: 0,
+      };
+    }
+    return {
+      isBinary: false,
+      codeLines: 0,
+      commentLines: 0,
+      blankLines: 0,
+      maxIndent: 0,
+      p95Indent: 0,
+      deepLinesCount: 0,
+    };
+  }
+
+  let codeLines = 0;
+  let commentLines = 0;
+  let blankLines = 0;
+  let maxIndent = 0;
+  let deepLinesCount = 0;
+  const indentHist = new Int32Array(INDENT_HIST_BUCKETS);
+
+  let lineStart = 0;
+  while (lineStart <= effectiveLen) {
+    let lineEnd = lineStart;
+    while (lineEnd < effectiveLen && buffer[lineEnd] !== 10) {
+      lineEnd += 1;
+    }
+    const nextLineStart = lineEnd + 1;
+    if (lineEnd > lineStart && buffer[lineEnd - 1] === 13) {
+      lineEnd -= 1;
+    }
+
+    let tabs = 0;
+    let spaces = 0;
+    let cursor = lineStart;
+    while (cursor < lineEnd) {
+      const b = buffer[cursor]!;
+      if (b === 9) {
+        tabs += 1;
+        cursor += 1;
+      } else if (b === 32) {
+        spaces += 1;
+        cursor += 1;
+      } else {
+        break;
+      }
+    }
+
+    if (cursor === lineEnd) {
+      blankLines += 1;
+    } else if (family === 'hash' && buffer[cursor] === 35) {
+      commentLines += 1;
+    } else {
+      codeLines += 1;
+      const indent = tabs + Math.floor(spaces / spacesPerIndent);
+      const bucket = indent < INDENT_HIST_MAX ? indent : INDENT_HIST_MAX;
+      indentHist[bucket] = (indentHist[bucket] ?? 0) + 1;
+      if (indent > maxIndent) {
+        maxIndent = indent;
+      }
+      if (indent >= 5) {
+        deepLinesCount += 1;
+      }
+    }
+
+    if (nextLineStart > effectiveLen) {
+      break;
+    }
+    lineStart = nextLineStart;
+  }
+
+  return {
+    isBinary: false,
+    codeLines,
+    commentLines,
+    blankLines,
+    maxIndent,
+    p95Indent: computeP95FromHistogram(indentHist, codeLines),
+    deepLinesCount,
+  };
+}
+
 export function scanBufferMetrics(
   buffer: Uint8Array,
   language: string,
+  options?: { retainText?: boolean },
 ): LineMetricsResult & { decodedText?: string } {
+  const retainText = options?.retainText !== false;
   const probeLen = Math.min(buffer.length, 8192);
   for (let i = 0; i < probeLen; i += 1) {
     if (buffer[i] === 0) {
@@ -268,25 +451,30 @@ export function scanBufferMetrics(
       maxIndent: 0,
       p95Indent: 0,
       deepLinesCount: 0,
-      decodedText: '',
+      ...(retainText ? { decodedText: '' } : {}),
     };
   }
 
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
+  const family = commentFamilyForLanguage(language);
+  const spacesPerIndent = spacesPerIndentForLanguage(language);
+
+  if (!retainText && (family === 'none' || family === 'hash')) {
+    return scanByteMetricsFastPath(buffer, family, spacesPerIndent);
+  }
+
+  const text = sharedUtf8Decoder.decode(buffer);
   const rawLines = text.split('\n');
   if (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') {
     rawLines.pop();
   }
 
-  const family = commentFamilyForLanguage(language);
-  const spacesPerIndent = spacesPerIndentForLanguage(language);
   let inBlockComment = false;
   let codeLines = 0;
   let commentLines = 0;
   let blankLines = 0;
   let maxIndent = 0;
   let deepLinesCount = 0;
-  const codeIndents: number[] = [];
+  const indentHist = new Int32Array(INDENT_HIST_BUCKETS);
 
   for (const rawLine of rawLines) {
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
@@ -317,7 +505,8 @@ export function scanBufferMetrics(
     if (family === 'none') {
       codeLines += 1;
       const indent = tabs + Math.floor(spaces / spacesPerIndent);
-      codeIndents.push(indent);
+      const bucket = indent < INDENT_HIST_MAX ? indent : INDENT_HIST_MAX;
+      indentHist[bucket] = (indentHist[bucket] ?? 0) + 1;
       if (indent > maxIndent) {
         maxIndent = indent;
       }
@@ -333,7 +522,8 @@ export function scanBufferMetrics(
       } else {
         codeLines += 1;
         const indent = tabs + Math.floor(spaces / spacesPerIndent);
-        codeIndents.push(indent);
+        const bucket = indent < INDENT_HIST_MAX ? indent : INDENT_HIST_MAX;
+        indentHist[bucket] = (indentHist[bucket] ?? 0) + 1;
         if (indent > maxIndent) {
           maxIndent = indent;
         }
@@ -405,7 +595,8 @@ export function scanBufferMetrics(
     if (hasCodeOnLine) {
       codeLines += 1;
       const indent = tabs + Math.floor(spaces / spacesPerIndent);
-      codeIndents.push(indent);
+      const bucket = indent < INDENT_HIST_MAX ? indent : INDENT_HIST_MAX;
+      indentHist[bucket] = (indentHist[bucket] ?? 0) + 1;
       if (indent > maxIndent) {
         maxIndent = indent;
       }
@@ -419,21 +610,14 @@ export function scanBufferMetrics(
     }
   }
 
-  let p95Indent = 0;
-  if (codeIndents.length > 0) {
-    codeIndents.sort((a, b) => a - b);
-    const p95Idx = Math.min(codeIndents.length - 1, Math.max(0, Math.ceil(codeIndents.length * 0.95) - 1));
-    p95Indent = codeIndents[p95Idx] ?? 0;
-  }
-
   return {
     isBinary: false,
     codeLines,
     commentLines,
     blankLines,
     maxIndent,
-    p95Indent,
+    p95Indent: computeP95FromHistogram(indentHist, codeLines),
     deepLinesCount,
-    decodedText: text,
+    ...(retainText ? { decodedText: text } : {}),
   };
 }

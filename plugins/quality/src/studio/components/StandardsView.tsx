@@ -1,7 +1,6 @@
 import * as React from 'react';
 import {
   UIButton,
-  UICodeBlock,
   UIEmptyState,
   UIErrorState,
   UIFilterBar,
@@ -77,7 +76,6 @@ export function StandardsView({
 }: StandardsViewProps) {
   const { t, locale } = usePluginI18n('@kb-labs/quality');
   const activeFilter = resolveStandardsFilter(urlFilter);
-  const [readonlyPatch, setReadonlyPatch] = React.useState<string | null>(null);
   const [requestStandard, setRequestStandard] = React.useState<QualityStandardEntry | null>(null);
 
   const { data, isLoading, isError, error, refetch } = useData<StandardsResponse>(
@@ -104,12 +102,6 @@ export function StandardsView({
       .current({})
       .then((res) => {
         if (!cancelled && res && res.approvedCount > 0) {
-          const roOutcome = res.outcomes?.find(
-            (item) => !item.isWorkspaceWritable && Boolean(item.patchJson),
-          );
-          if (roOutcome?.patchJson) {
-            setReadonlyPatch(roOutcome.patchJson);
-          }
           void refetchRef.current();
           onAfterMutateRef.current?.();
         }
@@ -155,20 +147,12 @@ export function StandardsView({
   const ratchetAction = useAsyncAction(
     async (req: RatchetMutationRequest) => {
       const res = await ratchetMutation.mutateAsync(req);
-      if (!res.isWorkspaceWritable && res.patchJson) {
-        setReadonlyPatch(res.patchJson);
-      } else {
-        setReadonlyPatch(null);
-      }
       await refetch();
       onAfterMutate?.();
       return res;
     },
     {
-      successMessage: (res) =>
-        res.isWorkspaceWritable
-          ? t('standards.action.updatedToast', undefined, 'Updated debt ceiling in .kb/quality.json')
-          : null,
+      successMessage: t('standards.action.updatedToast', undefined, 'Updated debt ceiling'),
     },
   );
 
@@ -262,8 +246,11 @@ export function StandardsView({
     }
   };
 
-  const getEnforcementLabel = (enforcement: QualityStandardEntry['enforcement']): string => {
-    switch (enforcement) {
+  const getEnforcementLabel = (item: QualityStandardEntry): string => {
+    if (item.status === 'not-scanned') {
+      return t('standards.enforcement.onDemand', undefined, 'On-demand scan');
+    }
+    switch (item.enforcement) {
       case 'strict':
         return t('standards.enforcement.strict', undefined, 'Strict (0)');
       case 'ceiling':
@@ -283,6 +270,7 @@ export function StandardsView({
             currentCount={item.currentCount}
             ceilingCount={item.ceilingCount}
             initialCount={item.initialCount}
+            canLockStrict={item.canLockStrict && canTighten}
             locale={locale}
             t={t}
             compact
@@ -298,41 +286,38 @@ export function StandardsView({
       );
     }
 
+    let mark: React.ReactNode;
     if (item.status === 'met') {
-      return (
+      mark = (
         <UIStatusMark
           tone="success"
           label={t('standards.status.met', undefined, 'Enforced · 0 violations')}
         />
       );
-    }
-    if (item.status === 'breached') {
-      return (
+    } else if (item.status === 'breached') {
+      mark = (
         <UIStatusMark
           tone="error"
           label={t('standards.status.breachedCount', { count: item.currentCount })}
         />
       );
-    }
-    if (item.status === 'diff-only') {
-      return (
+    } else if (item.status === 'diff-only') {
+      mark = (
         <UIStatusMark
           tone="info"
           label={t('standards.status.diffOnly', undefined, 'Enforced on changed lines')}
         />
       );
-    }
-    if (item.status === 'not-scanned') {
-      return (
+    } else if (item.status === 'not-scanned') {
+      mark = (
         <UIStatusMark
           tone="default"
           muted
           label={t('standards.status.notScanned', undefined, 'Not scanned yet')}
         />
       );
-    }
-    if (item.status === 'error') {
-      return (
+    } else if (item.status === 'error') {
+      mark = (
         <UIStatusMark
           tone="error"
           label={
@@ -342,14 +327,19 @@ export function StandardsView({
           }
         />
       );
+    } else {
+      mark = (
+        <UIStatusMark
+          tone="warning"
+          label={t('standards.status.unavailable', undefined, 'Provider unavailable')}
+        />
+      );
     }
-    return (
-      <UIStatusMark
-        tone="warning"
-        label={t('standards.status.unavailable', undefined, 'Provider unavailable')}
-      />
-    );
+
+    return <div className={styles.standardStatusCol}>{mark}</div>;
   };
+
+  const isReadonlyViewer = !canManage && !canTighten;
 
   const renderStandardRow = (item: QualityStandardEntry) => {
     const showSetCeiling =
@@ -370,7 +360,12 @@ export function StandardsView({
     return (
       <div
         key={item.id}
-        className={styles.standardRow}
+        className={[
+          styles.standardRow,
+          isReadonlyViewer && styles.standardRowReadonly,
+        ]
+          .filter(Boolean)
+          .join(' ')}
         onClick={openDrawer}
       >
         <div
@@ -395,7 +390,7 @@ export function StandardsView({
               {getProviderLabel(item.provider, t)}
             </span>
             <span className={styles.provenanceItem}>
-              {getEnforcementLabel(item.enforcement)}
+              {getEnforcementLabel(item)}
             </span>
             {item.scannedSha && (
               <span className={[styles.provenanceItem, styles.monoText].join(' ')}>
@@ -412,76 +407,78 @@ export function StandardsView({
 
         {renderStandardStatus(item)}
 
-        <div
-          className={styles.standardActionsCol}
-          onClick={(e) => e.stopPropagation()}
-          onKeyDown={(e) => e.stopPropagation()}
-        >
-          {showSetCeiling && (
-            <UIButton
-              variant="default"
-              size="small"
-              loading={ratchetAction.isPending}
-              onClick={() =>
-                void ratchetAction.run({
-                  action: 'freeze',
-                  standardId: item.id,
-                })
-              }
-            >
-              {t('standards.action.setCeiling', {
-                count: item.currentCount,
-              })}
-            </UIButton>
-          )}
+        {!isReadonlyViewer && (
+          <div
+            className={styles.standardActionsCol}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            {showSetCeiling && (
+              <UIButton
+                variant="default"
+                size="small"
+                loading={ratchetAction.isPending}
+                onClick={() =>
+                  void ratchetAction.run({
+                    action: 'freeze',
+                    standardId: item.id,
+                  })
+                }
+              >
+                {t('standards.action.setCeiling', {
+                  count: item.currentCount,
+                })}
+              </UIButton>
+            )}
 
-          {showRequestCeiling && (
-            <UIButton
-              variant="default"
-              size="small"
-              onClick={() => setRequestStandard(item)}
-            >
-              {t('standards.action.requestCeiling', {
-                count: item.currentCount,
-              })}
-            </UIButton>
-          )}
+            {showRequestCeiling && (
+              <UIButton
+                variant="default"
+                size="small"
+                onClick={() => setRequestStandard(item)}
+              >
+                {t('standards.action.requestCeiling', {
+                  count: item.currentCount,
+                })}
+              </UIButton>
+            )}
 
-          {showTighten && item.ceilingCount !== null && (
-            <UIButton
-              variant="default"
-              size="small"
-              loading={ratchetAction.isPending}
-              onClick={() =>
-                void ratchetAction.run({
-                  action: 'tighten',
-                  standardId: item.id,
-                })
-              }
-            >
-              {t('standards.action.tighten', {
-                from: item.ceilingCount,
-                to: item.currentCount,
-              })}
-            </UIButton>
-          )}
+            {showTighten && item.ceilingCount !== null && (
+              <UIButton
+                variant="default"
+                size="small"
+                loading={ratchetAction.isPending}
+                onClick={() =>
+                  void ratchetAction.run({
+                    action: 'tighten',
+                    standardId: item.id,
+                  })
+                }
+              >
+                {t('standards.action.tighten', {
+                  from: item.ceilingCount,
+                  to: item.currentCount,
+                })}
+              </UIButton>
+            )}
 
-          {showLockStrict && (
-            <UIButton
-              variant="default"
-              size="small"
-              loading={ratchetAction.isPending}
-              onClick={() =>
-                void ratchetAction.run({
-                  action: 'lock-strict',
-                  standardId: item.id,
-                })
-              }
-            >
-              {t('standards.action.lockStrict', undefined, 'Lock strict (0)')}
-            </UIButton>
-          )}
-        </div>
+            {showLockStrict && (
+              <UIButton
+                variant="default"
+                size="small"
+                loading={ratchetAction.isPending}
+                onClick={() =>
+                  void ratchetAction.run({
+                    action: 'lock-strict',
+                    standardId: item.id,
+                  })
+                }
+              >
+                {t('standards.action.lockStrict', undefined, 'Lock strict (0)')}
+              </UIButton>
+            )}
+          </div>
+        )}
       </div>
     );
   };
@@ -579,28 +576,6 @@ export function StandardsView({
         meta={t('standards.filter.count', { count: filteredStandards.length })}
       />
 
-      {readonlyPatch && (
-        <section className={styles.calloutBanner}>
-          <div className={styles.calloutTopRow}>
-            <span className={styles.calloutTitle}>
-              {t(
-                'standards.action.readonlyPatchTitle',
-                undefined,
-                'Workspace is read-only — apply this .kb/quality.json patch in Git',
-              )}
-            </span>
-            <UIButton
-              variant="text"
-              size="small"
-              onClick={() => setReadonlyPatch(null)}
-            >
-              {t('common.close', undefined, 'Close')}
-            </UIButton>
-          </div>
-          <UICodeBlock code={readonlyPatch} language="json" copyable wrappable />
-        </section>
-      )}
-
       {filteredStandards.length === 0 &&
       !(activeFilter === 'all' && knipProvider) ? (
         <section className={styles.panelSurface}>
@@ -660,7 +635,7 @@ export function StandardsView({
 
               {showEmptyHygieneForKnip && knipProvider ? (
                 <div className={styles.panelBody}>
-                  <span className={styles.cellSecondaryWrap}>
+                  <span className={styles.proseSecondaryWrap}>
                     {resolveKnipEmptyNote()}
                   </span>
                 </div>

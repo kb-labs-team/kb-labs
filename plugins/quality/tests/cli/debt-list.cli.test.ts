@@ -5,11 +5,9 @@ import debtListCommand from '../../src/cli/commands/debt-list.js';
 import {
   DEFAULT_QUALITY_POLICY,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type QualityDebtListResponse,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
 import {
   createTempQualityWorkspace,
   makeTsCodeLines,
@@ -64,7 +62,7 @@ describe('S-475.4 — CLI `kb quality debt list`', () => {
       },
     };
 
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('knip.json', '{}\n');
     await ws.writeRawFile('src/core/legacy.ts', makeTsCodeLines(48, 'export const leg_'));
     await ws.writeRawFile('src/ui/heavy.ts', makeTsCodeLines(26, 'export const ui_'));

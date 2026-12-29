@@ -2,10 +2,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTestContext } from '@kb-labs/sdk/testing';
 import {
   DEFAULT_QUALITY_POLICY,
-  QUALITY_POLICY_PATH,
+  QUALITY_CONFIG_SECTION,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
 import settingsGetHandler from '../../src/rest/handlers/settings-get-handler.js';
 import {
   createTempQualityWorkspace,
@@ -38,8 +37,8 @@ describe('S-475.4 — REST `GET /v1/plugins/quality/settings`', () => {
     ws.git(['commit', '-m', 'feat: initial commit without policy']);
 
     const defaultRes = await settingsGetHandler.execute(ws.ctx, {});
-    expect(defaultRes.policyFileExists).toBe(false);
-    expect(defaultRes.policyPath).toBe(QUALITY_POLICY_PATH);
+    expect(defaultRes.hasCustomConfig).toBe(false);
+    expect(defaultRes.configSection).toBe(QUALITY_CONFIG_SECTION);
     expect(defaultRes.policy.budgets.prodFileLines).toEqual(DEFAULT_QUALITY_POLICY.budgets.prodFileLines);
     expect(defaultRes.runtimeSettings.defaultWindow).toBe('90d');
     expect(defaultRes.providers.map((p) => p.id)).toEqual(
@@ -54,13 +53,12 @@ describe('S-475.4 — REST `GET /v1/plugins/quality/settings`', () => {
         maxNestingWarn: 4,
       },
     };
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(customPolicy));
-    await ws.cache.clear();
+    ws.setPluginConfig({ defaultWindow: '90d', ...customPolicy });
 
     const persistedRes = await settingsGetHandler.execute(ws.ctx, {});
-    expect(persistedRes.policyFileExists).toBe(true);
-    expect(persistedRes.meta.isPolicyDirty).toBe(true);
+    expect(persistedRes.hasCustomConfig).toBe(true);
     expect(persistedRes.policy.budgets).toEqual(customPolicy.budgets);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
     expect((await ws.ctx.platform.activity!.snapshot({ view: 'history' })).records).toHaveLength(0);
   });
 

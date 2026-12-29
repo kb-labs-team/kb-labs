@@ -77,6 +77,7 @@ export interface TempQualityWorkspace {
   activityService: ActivityService;
   ctx: PluginContextV3;
   cliCtx: PluginCommandContextV3;
+  setPluginConfig(nextConfig: Record<string, unknown>): void;
   getActivitySnapshot(view: 'live' | 'inbox' | 'history'): Promise<{
     records: Array<ActivityRecord | ActivityEvent | ActivityInteraction>;
     cursor: string;
@@ -424,6 +425,9 @@ export async function createTempQualityWorkspace(
   };
 
   const cleanups: Array<() => void> = [];
+  const mutableConfig: Record<string, unknown> = options.config
+    ? structuredClone(options.config)
+    : {};
 
   const createWiredContext = (host: 'rest' | 'cli', role: SimulatedCallerRole, fsImpl: RuntimeAPI['fs']) => {
     const built = createTestContext({
@@ -431,7 +435,7 @@ export async function createTempQualityWorkspace(
       pluginVersion: '2.0.0',
       host,
       cwd: dir,
-      config: options.config,
+      config: mutableConfig,
       caller: {
         authenticated: true,
         principalId: `user-${role}`,
@@ -485,6 +489,12 @@ export async function createTempQualityWorkspace(
     activityService,
     ctx: initial.ctx,
     cliCtx: initial.cliCtx,
+    setPluginConfig(nextConfig: Record<string, unknown>): void {
+      for (const key of Object.keys(mutableConfig)) {
+        delete mutableConfig[key];
+      }
+      Object.assign(mutableConfig, structuredClone(nextConfig));
+    },
     async getActivitySnapshot(view: 'live' | 'inbox' | 'history') {
       return activityService.execute(operatorActivityCtx, 'activity.snapshot', { view });
     },

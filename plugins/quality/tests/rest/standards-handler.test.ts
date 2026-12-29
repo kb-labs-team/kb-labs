@@ -2,10 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTestContext } from '@kb-labs/sdk/testing';
 import {
   DEFAULT_QUALITY_POLICY,
-  QUALITY_POLICY_PATH,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
 import standardsHandler from '../../src/rest/handlers/standards-handler.js';
 import {
   createTempQualityWorkspace,
@@ -42,7 +40,7 @@ describe('S-475.2 & S-475.7 — REST `GET /v1/plugins/quality/standards`', () =>
         maxNestingWarn: 5,
       },
     };
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('devkit.yaml', 'schemaVersion: 2\nworkspace:\n  categories: {}\npresets: {}\n');
     await ws.writeRawFile('knip.json', '{}\n');
     await ws.writeRawFile('src/oversized.ts', makeTsCodeLines(48));

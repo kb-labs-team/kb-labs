@@ -11,21 +11,23 @@ import {
   formatErrorMessage,
   useData,
   usePluginI18n,
+  type SupportedStudioLocale,
   type UITableColumn,
 } from '@kb-labs/sdk/studio';
 import {
   QUALITY_BASE_PATH,
-  QUALITY_POLICY_SCHEMA,
   QUALITY_ROUTES,
   type ArchitectureResponse,
   type ArchitectureViolationItem,
   type ArchitectureZoneNode,
 } from '../../contracts/index.js';
 import { ArchitectureLayerStack } from './ArchitectureLayerStack';
-import type {
-  QualityTabKey,
-  QualityUrlParams,
-  TranslateFn,
+import {
+  getLocalizedViolationHint,
+  getLocalizedViolationMessage,
+  type QualityTabKey,
+  type QualityUrlParams,
+  type TranslateFn,
 } from './quality-helpers';
 import styles from './QualityStudio.module.css';
 
@@ -43,19 +45,22 @@ export interface ArchitectureViewProps {
 
 const STARTER_ZONES_SNIPPET = JSON.stringify(
   {
-    schema: QUALITY_POLICY_SCHEMA,
-    zones: [
-      { id: 'core', label: 'Core', layer: 0, globs: ['core/**'], allowOnly: [] },
-      { id: 'sdk', label: 'SDK', layer: 1, globs: ['sdk/**'], allowOnly: ['core'] },
-      {
-        id: 'plugins',
-        label: 'Plugins',
-        layer: 2,
-        globs: ['plugins/**'],
-        allowOnly: ['sdk'],
-        isolateSiblings: true,
+    plugins: {
+      quality: {
+        zones: [
+          { id: 'core', label: 'Core', layer: 0, globs: ['core/**'], allowOnly: [] },
+          { id: 'sdk', label: 'SDK', layer: 1, globs: ['sdk/**'], allowOnly: ['core'] },
+          {
+            id: 'plugins',
+            label: 'Plugins',
+            layer: 2,
+            globs: ['plugins/**'],
+            allowOnly: ['sdk'],
+            isolateSiblings: true,
+          },
+        ],
       },
-    ],
+    },
   },
   null,
   2,
@@ -81,7 +86,7 @@ function renderUnconfiguredCallout(
             {t(
               'architecture.unconfigured.desc',
               undefined,
-              'Define explicit architectural layers and allowed import directions in .kb/quality.json or devkit.yaml to enforce boundaries.',
+              'Define explicit architectural layers and allowed import directions in kb.config.jsonc (plugins.quality) or devkit.yaml to enforce boundaries.',
             )}
           </p>
         </div>
@@ -101,7 +106,7 @@ function renderUnconfiguredCallout(
               label: t(
                 'architecture.unconfigured.snippetLabel',
                 undefined,
-                'Starter .kb/quality.json zone policy',
+                'Starter kb.config.jsonc (plugins.quality) zone policy',
               ),
               children: (
                 <UICodeBlock
@@ -121,6 +126,7 @@ function renderUnconfiguredCallout(
 
 function buildArchitectureColumns(
   onNavigateTab: ArchitectureViewProps['onNavigateTab'],
+  locale: SupportedStudioLocale,
   t: TranslateFn,
 ): UITableColumn<ArchitectureViolationItem>[] {
   return [
@@ -136,7 +142,7 @@ function buildArchitectureColumns(
           <span className={styles.cellSecondaryWrap}>
             {record.fromPackage && record.toPackage
               ? `${record.fromPackage} → ${record.toPackage}`
-              : record.message}
+              : getLocalizedViolationMessage(record.message, locale, t)}
           </span>
         </div>
       ),
@@ -145,14 +151,17 @@ function buildArchitectureColumns(
       key: 'file',
       title: t('architecture.col.file', undefined, 'Source file'),
       width: '34%',
-      render: (_val, record) => (
-        <div className={styles.cellStack}>
-          <span className={[styles.cellPrimary, styles.tableMonoWrap].join(' ')}>
-            {record.line ? `${record.file}:${record.line}` : record.file}
-          </span>
-          <span className={styles.cellSecondaryWrap}>{record.hint}</span>
-        </div>
-      ),
+      render: (_val, record) => {
+        const localizedHint = getLocalizedViolationHint(record.hint, locale, t);
+        return (
+          <div className={styles.cellStack}>
+            <span className={[styles.cellPrimary, styles.tableMonoWrap].join(' ')}>
+              {record.line ? `${record.file}:${record.line}` : record.file}
+            </span>
+            {localizedHint && <span className={styles.cellSecondaryWrap}>{localizedHint}</span>}
+          </div>
+        );
+      },
     },
     {
       key: 'specifier',
@@ -204,7 +213,7 @@ export function ArchitectureView({
   onOpenSettings,
   onNavigateTab,
 }: ArchitectureViewProps) {
-  const { t } = usePluginI18n('@kb-labs/quality');
+  const { t, locale } = usePluginI18n('@kb-labs/quality');
   const { data, isLoading, isError, error, refetch } = useData<ArchitectureResponse>(
     `${QUALITY_BASE_PATH}${QUALITY_ROUTES.ARCHITECTURE}`,
   );
@@ -262,7 +271,7 @@ export function ArchitectureView({
     ? data.cycles.filter((c) => c.packages.some((pkg) => focusedPackageSet.has(pkg)))
     : data.cycles;
 
-  const columns = buildArchitectureColumns(onNavigateTab, t);
+  const columns = buildArchitectureColumns(onNavigateTab, locale, t);
 
   return (
     <div className={styles.viewStack}>
@@ -317,7 +326,7 @@ export function ArchitectureView({
           )}
 
           {filteredBreaches.length > 0 && (
-            <section className={styles.panelSurface}>
+            <section className={[styles.panelSurface, styles.tablePanelSurface].join(' ')}>
               <div className={styles.panelHeader}>
                 <h2 className={styles.panelTitle}>
                   {t('architecture.violations.title', { count: filteredBreaches.length })}
@@ -386,11 +395,11 @@ export function ArchitectureView({
                           <span className={styles.cellPrimary}>
                             {`${zone.label} (${t('architecture.stack.layerLabel', { layer: zone.layer })})`}
                           </span>
-                          <span className={styles.cellSecondaryWrap}>
+                          <span className={styles.proseSecondaryWrap}>
                             {`${t('architecture.rules.allowedLabel', undefined, 'Allowed targets')}: ${allowedText} · ${t('architecture.rules.forbiddenLabel', undefined, 'Forbidden targets')}: ${forbiddenText}`}
                           </span>
                           {zone.packages.length > 0 && (
-                            <span className={[styles.cellSecondaryWrap, styles.tableMonoWrap].join(' ')}>
+                            <span className={[styles.proseSecondaryWrap, styles.tableMonoWrap].join(' ')}>
                               {`${t('architecture.rules.packagesLabel', undefined, 'Packages')}: ${zone.packages.join(', ')}`}
                             </span>
                           )}

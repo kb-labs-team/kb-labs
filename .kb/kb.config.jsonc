@@ -613,7 +613,7 @@
         "autoStage": false
       }
     },
-    "impact": {
+      "impact": {
       "docRules": [
         {
           "match": "@kb-labs/sdk",
@@ -637,6 +637,147 @@
           "command": "pnpm kb mind rag-index --scope default"
         }
       ]
+    },
+    "quality": {
+      "budgets": {
+        "prodFileLines": {
+          "warn": 700,
+          "error": 1100
+        },
+        "testFileLines": {
+          "warn": 1000,
+          "error": 1600
+        },
+        "maxNestingWarn": 6
+      },
+      "classification": {
+        "testGlobs": [
+          "**/*.test.*",
+          "**/*.spec.*",
+          "**/__tests__/**",
+          "**/*_test.go",
+          "e2e/**",
+          "**/*.journey.yaml"
+        ],
+        "ignoreGlobs": [
+          "dist/**",
+          "build/**",
+          "out/**",
+          "coverage/**",
+          ".next/**",
+          ".turbo/**",
+          "vendor/**",
+          "target/**",
+          "plugins/fixtures/**",
+          "e2e/fixtures/**",
+          "templates/**",
+          "**/*.min.*",
+          "**/*.gen.*",
+          "**/*.generated.*",
+          "**/*.pb.go",
+          "**/*.d.ts",
+          "**/pnpm-lock.yaml",
+          "**/package-lock.json",
+          "**/yarn.lock",
+          "**/go.sum",
+          "**/Cargo.lock"
+        ]
+      },
+      "diffGuards": [
+        {
+          "id": "no-ts-ignore",
+          "title": "No new @ts-ignore directives",
+          "rationale": "Keep type suppressions explicit and justified instead of silencing compiler checks.",
+          "glob": "**/*.{ts,tsx}",
+          "pattern": "(?:\\/\\/|\\/\\*)\\s*@ts-ignore\\b",
+          "isRegex": true,
+          "hint": "Resolve the underlying type mismatch or use a documented @ts-expect-error when testing invalid inputs.",
+          "enabled": true
+        },
+        {
+          "id": "no-explicit-as-any",
+          "title": "No new unsafe `as any` casts",
+          "rationale": "Unsafe `as any` casts bypass type boundaries and mask runtime contract regressions.",
+          "glob": "**/*.{ts,tsx}",
+          "pattern": "(?:[)\\]\\w}])\\s+as\\s+any\\b",
+          "isRegex": true,
+          "hint": "Narrow the value from `unknown` with a type guard or use the typed contract interface.",
+          "enabled": true
+        },
+        {
+          "id": "no-handrolled-logger-cast",
+          "title": "No hand-rolled ILogger double casts in tests",
+          "rationale": "Hand-rolled logger casts drift from ILogger contracts and hide missing methods.",
+          "glob": "**/*.{test,spec}.{ts,tsx}",
+          "pattern": "as\\s+unknown\\s+as\\s+ILogger",
+          "isRegex": true,
+          "hint": "Import NoOpLogger, mockLogger, or createTestContext from @kb-labs/sdk/testing or @kb-labs/shared-testing.",
+          "enabled": true
+        }
+      ],
+      "externalRatchets": [
+        {
+          "id": "ext:studio-ui-kit-baseline",
+          "title": "Studio UI Kit migration debt",
+          "rationale": "UI surfaces consume @kb-labs/sdk/studio primitives without raw HTML selects, vendor imports, or shadow primitives.",
+          "domain": "conventions",
+          "path": "scripts/checks/studio-ui-kit-baseline.json",
+          "adapter": "metric-map",
+          "field": "entries",
+          "initialTotal": 42,
+          "optional": true
+        },
+        {
+          "id": "ext:qa-release-false-baseline",
+          "title": "Legacy P0 scenarios awaiting release gate",
+          "rationale": "Legacy P0 scenarios burning down toward release: true with real behavioral Journey coverage.",
+          "domain": "conventions",
+          "path": "scripts/checks/qa-release-false-baseline.json",
+          "adapter": "array-field",
+          "field": "entries",
+          "initialTotal": 64,
+          "optional": true
+        },
+        {
+          "id": "ext:e2e-mock-burnlist",
+          "title": "Zero-mock E2E burnlist",
+          "rationale": "E2E and Journey specs exercise live platform endpoints without network or frontend route mocks.",
+          "domain": "conventions",
+          "path": "scripts/checks/e2e-mock-burnlist.json",
+          "adapter": "metric-map",
+          "field": "entries",
+          "initialTotal": 38,
+          "optional": true
+        },
+        {
+          "id": "ext:test-pyramid-baseline",
+          "title": "CLI command test coverage ratchet",
+          "rationale": "Every plugin CLI command is covered by a protective handler test.",
+          "domain": "conventions",
+          "path": "scripts/checks/test-pyramid-baseline.json",
+          "adapter": "array-map",
+          "field": "entries",
+          "initialTotal": 24,
+          "optional": true
+        },
+        {
+          "id": "ext:boundary-exceptions",
+          "title": "Architecture boundary exceptions",
+          "rationale": "Cross-layer and spawn boundary exceptions remain shrink-only until eliminated.",
+          "domain": "architecture",
+          "path": "scripts/checks/boundary-exceptions.json",
+          "adapter": "array-field",
+          "field": "exceptions",
+          "initialTotal": 12,
+          "optional": true
+        }
+      ],
+      "agentGuardrails": {
+        "blockOversizedGrowth": true,
+        "maxOversizedGrowthLines": 20,
+        "enforceDiffGuards": true,
+        "enforceRatchets": true
+      }
     }
   },
   "marketplace": {

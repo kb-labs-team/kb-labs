@@ -2,10 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createTestContext } from '@kb-labs/sdk/testing';
 import {
   DEFAULT_QUALITY_POLICY,
-  QUALITY_POLICY_PATH,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
 import architectureHandler from '../../src/rest/handlers/architecture-handler.js';
 import {
   createTempQualityWorkspace,
@@ -56,7 +54,7 @@ describe('S-475.2 & S-475.7 — REST `GET /v1/plugins/quality/architecture`', ()
       },
     };
 
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/core/types.ts', 'export const CORE = 1;\n');
     await ws.writeRawFile('src/core/legacy-bridge.ts', 'import { BTN } from "../ui/button.js";\nexport const L = BTN;\n');
     await ws.writeRawFile('src/core/bad-import.ts', 'import { BTN } from "../ui/button.js";\nexport const B = BTN;\n');

@@ -1,14 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_QUALITY_POLICY,
+  QUALITY_CONFIG_SECTION,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
 import {
   createExecutionEnv,
   getQualityBrief,
-  serializeQualityPolicy,
 } from '../../src/core/index.js';
 import {
   createTempQualityWorkspace,
@@ -61,7 +60,7 @@ describe('core/brief-service — targeted paths, package brief, planned non-exis
       },
     };
 
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('packages/features/package.json', JSON.stringify({ name: '@acme/features' }));
     await ws.writeRawFile('packages/features/src/ceiling-hot.ts', makeTsCodeLines(60));
     await ws.writeRawFile('packages/features/src/unratcheted-over.ts', makeTsCodeLines(55));
@@ -79,7 +78,7 @@ describe('core/brief-service — targeted paths, package brief, planned non-exis
       ],
     });
 
-    expect(brief.policyPath).toBe(QUALITY_POLICY_PATH);
+    expect(brief.configSection).toBe(QUALITY_CONFIG_SECTION);
     expect(brief.targets).toHaveLength(4);
 
     expect(brief.targets[0]).toMatchObject({

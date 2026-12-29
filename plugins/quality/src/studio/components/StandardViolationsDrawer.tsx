@@ -6,7 +6,9 @@ import {
   UIDrawer,
   UIStatusMark,
   UITag,
+  formatNumber,
   usePluginI18n,
+  type SupportedStudioLocale,
   type UIStatusMarkTone,
 } from '@kb-labs/sdk/studio';
 import type { QualityStandardEntry } from '../../contracts/index.js';
@@ -14,6 +16,8 @@ import { DebtCeilingMeter } from './DebtCeilingMeter';
 import {
   getLocalizedStandardRationale,
   getLocalizedStandardTitle,
+  getLocalizedViolationHint,
+  getLocalizedViolationMessage,
   getProviderLabel,
   type TranslateFn,
 } from './quality-helpers';
@@ -56,21 +60,38 @@ function resolveDrawerStatusMark(
   if (standard.status === 'not-scanned') {
     return { tone, label: t('standards.status.notScanned', undefined, 'Not scanned yet') };
   }
+  if (standard.status === 'error') {
+    return {
+      tone,
+      label: standard.errorMessage
+        ? `${t('standards.status.error', undefined, 'Check error')} · ${standard.errorMessage}`
+        : t('standards.status.error', undefined, 'Check error'),
+    };
+  }
   return { tone, label: t('standards.status.unavailable', undefined, 'Provider unavailable') };
 }
 
-function renderViolationItem(item: QualityStandardEntry['violations'][number], t: TranslateFn) {
+function renderViolationItem(
+  item: QualityStandardEntry['violations'][number],
+  locale: SupportedStudioLocale,
+  t: TranslateFn,
+) {
+  const localizedMsg = getLocalizedViolationMessage(item.message, locale, t);
+  const localizedHint = getLocalizedViolationHint(item.hint, locale, t);
+
   return (
     <div key={item.key} className={styles.violationItem}>
       <div className={styles.violationTopRow}>
         <span className={styles.violationPath}>
           {item.line ? `${item.path}:${item.line}` : item.path}
         </span>
-        <UITag variant={item.underCeiling ? 'warning' : 'error'}>
-          {item.underCeiling
-            ? t('standards.drawer.tagUnderCeiling', undefined, 'Under ceiling')
-            : t('standards.drawer.tagBreach', undefined, 'Active breach')}
-        </UITag>
+        <span className={styles.violationTagWrap}>
+          <UITag variant={item.underCeiling ? 'warning' : 'error'}>
+            {item.underCeiling
+              ? t('standards.drawer.tagUnderCeiling', undefined, 'Under ceiling')
+              : t('standards.drawer.tagBreach', undefined, 'Active breach')}
+          </UITag>
+        </span>
       </div>
       {(item.symbol || item.dependency || item.workspace) && (
         <div className={styles.drawerTagsRow}>
@@ -89,14 +110,15 @@ function renderViolationItem(item: QualityStandardEntry['violations'][number], t
           {item.workspace && <UITag variant="neutral">{item.workspace}</UITag>}
         </div>
       )}
-      <p className={styles.violationMessage}>{item.message}</p>
-      {item.hint && <p className={styles.violationHint}>{item.hint}</p>}
+      <p className={styles.violationMessage}>{localizedMsg}</p>
+      {localizedHint && <p className={styles.violationHint}>{localizedHint}</p>}
     </div>
   );
 }
 
 export function StandardViolationsDrawer({
   standard,
+  canTighten,
   onClose,
 }: StandardViolationsDrawerProps) {
   const { t, locale } = usePluginI18n('@kb-labs/quality');
@@ -153,6 +175,7 @@ export function StandardViolationsDrawer({
             currentCount={standard.currentCount}
             ceilingCount={standard.ceilingCount}
             initialCount={standard.initialCount}
+            canLockStrict={standard.canLockStrict && Boolean(canTighten)}
             locale={locale}
             t={t}
           />
@@ -176,7 +199,21 @@ export function StandardViolationsDrawer({
             </span>
           ) : (
             <div className={styles.violationList}>
-              {standard.violations.slice(0, 50).map((item) => renderViolationItem(item, t))}
+              {standard.violations
+                .slice(0, 50)
+                .map((item) => renderViolationItem(item, locale, t))}
+              {standard.violations.length > 50 && (
+                <div className={styles.violationListFooter}>
+                  {t(
+                    'overview.preview.showingCount',
+                    {
+                      shown: formatNumber(50, undefined, locale),
+                      total: formatNumber(standard.violations.length, undefined, locale),
+                    },
+                    `Showing 50 of ${standard.violations.length}`,
+                  )}
+                </div>
+              )}
             </div>
           )}
         </section>

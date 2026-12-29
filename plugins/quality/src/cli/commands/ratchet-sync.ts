@@ -5,25 +5,25 @@ import {
   type PluginCommandContextV3,
 } from '@kb-labs/sdk';
 import {
-  QUALITY_POLICY_PATH,
+  QUALITY_CONFIG_SECTION,
   QUALITY_RBAC_PERMISSIONS,
   type SyncRatchetExceptionsResponse,
 } from '../../contracts/index.js';
 import { createExecutionEnv, syncRatchetExceptionDecisions } from '../../core/index.js';
-import { createPolicyReadonlyError, toCliFailure } from '../../utils/index.js';
+import { toCliFailure } from '../../utils/index.js';
 import type { RatchetSyncFlags } from './flags.js';
 
 export default defineCommand<unknown, CLIInput<RatchetSyncFlags>, SyncRatchetExceptionsResponse>({
   id: 'quality:ratchet:sync',
-  description: 'Reconcile answered operator decisions from Studio Activity Inbox into .kb/quality.json',
+  description: 'Reconcile answered operator decisions from Studio Activity Inbox into project debt ceilings',
   handler: {
     async intent(_ctx: PluginCommandContextV3, input: CLIInput<RatchetSyncFlags>) {
       return {
-        summary: `Reconcile Activity Inbox debt-ceiling decisions into ${QUALITY_POLICY_PATH}`,
+        summary: 'Reconcile Activity Inbox debt-ceiling decisions',
         operations: [
           {
             type: 'update' as const,
-            resource: QUALITY_POLICY_PATH,
+            resource: QUALITY_CONFIG_SECTION,
             ...(input.flags['request-id']
               ? { details: { interactionId: input.flags['request-id'] } }
               : {}),
@@ -42,13 +42,6 @@ export default defineCommand<unknown, CLIInput<RatchetSyncFlags>, SyncRatchetExc
         const result = await syncRatchetExceptionDecisions(env, {
           ...(input.flags['request-id'] ? { interactionId: input.flags['request-id'] } : {}),
         });
-
-        const readonlyOutcome = result.outcomes.find(
-          (o) => o.decision === 'approve-freeze' && o.isWorkspaceWritable === false,
-        );
-        if (readonlyOutcome) {
-          throw createPolicyReadonlyError(QUALITY_POLICY_PATH);
-        }
 
         if (!input.flags.json) {
           ctx.ui.success(

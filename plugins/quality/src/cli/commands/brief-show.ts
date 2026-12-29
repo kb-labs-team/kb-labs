@@ -35,7 +35,7 @@ export default defineCommand<unknown, CLIInput<BriefShowFlags>, BriefShowRespons
           ctx.ui.sideBox({
             title: 'Quality Agent Brief',
             summary: {
-              Policy: brief.policyPath,
+              Config: brief.configSection,
               Targets: String(brief.targets.length),
             },
             sections: brief.targets.map((t) => ({

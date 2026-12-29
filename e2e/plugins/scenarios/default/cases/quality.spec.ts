@@ -260,12 +260,12 @@ test('QL-05 @S-475.4: POST /settings/preview recommends offer-freeze on tightene
       ratchets: Record<string, { ceilingTotal: number }>
     }
     runtimeSettings: { defaultWindow: string; knipMode: string }
-    policyFileExists: boolean
-    policyPath: string
+    hasCustomConfig: boolean
+    configSection: string
   }>(await beforeRes.json())
 
   expect(beforeSettings.policy.schema).toBe('kb.quality-policy/1')
-  expect(beforeSettings.policyPath).toBe('.kb/quality.json')
+  expect(beforeSettings.configSection).toBe('plugins.quality')
   expect(['7d', '30d', '90d']).toContain(beforeSettings.runtimeSettings.defaultWindow)
 
   // Tightened dry-run preview (warn: 5, error: 10) must detect affected prod files and recommend offer-freeze
@@ -299,7 +299,7 @@ test('QL-05 @S-475.4: POST /settings/preview recommends offer-freeze on tightene
   const afterPreviewSettings = decodeUxSuccessResult<typeof beforeSettings>(
     await (await client.get(`${BASE}/settings`)).json(),
   )
-  expect(afterPreviewSettings.policyFileExists).toBe(beforeSettings.policyFileExists)
+  expect(afterPreviewSettings.hasCustomConfig).toBe(beforeSettings.hasCustomConfig)
   expect(afterPreviewSettings.policy).toEqual(beforeSettings.policy)
 
   // Invalid budget invariant (warn >= error) returns 400 KB_RUNTIME_INPUT_INVALID and leaves settings unchanged
@@ -331,7 +331,7 @@ test('QL-05 @S-475.4: POST /settings/preview recommends offer-freeze on tightene
   const afterInvalidSettings = decodeUxSuccessResult<typeof beforeSettings>(
     await (await client.get(`${BASE}/settings`)).json(),
   )
-  expect(afterInvalidSettings.policyFileExists).toBe(beforeSettings.policyFileExists)
+  expect(afterInvalidSettings.hasCustomConfig).toBe(beforeSettings.hasCustomConfig)
   expect(afterInvalidSettings.policy).toEqual(beforeSettings.policy)
 })
 
@@ -382,7 +382,8 @@ test('QL-07 @S-475.6 @S-475.7: Activity standard references resolve active slugs
   expect(beforeSettingsRes.status()).toBe(200)
   const beforeSettings = decodeUxSuccessResult<{
     policy: unknown
-    policyFileExists: boolean
+    hasCustomConfig: boolean
+    configSection: string
   }>(await beforeSettingsRes.json())
 
   // Valid Activity standard reference slug resolves with exact standard metadata

@@ -1,18 +1,20 @@
-import { parseJsonc } from '@kb-labs/sdk';
+import { createHash } from 'node:crypto';
+import type { BaseDocument, IDocumentDatabase } from '@kb-labs/sdk';
 import { z } from 'zod';
 import {
   CACHE_KEYS,
+  CACHE_TTLS,
   DEFAULT_QUALITY_POLICY,
-  QUALITY_CACHE_PREFIX,
-  QUALITY_POLICY_PATH,
   QUALITY_POLICY_SCHEMA,
+  QUALITY_RATCHETS_COLLECTION,
+  QUALITY_SETTINGS_COLLECTION,
+  encodeStandardRefId,
   type ModularityBudgets,
   type QualityPolicy,
   type ScopedRatchetRecord,
 } from '../contracts/index.js';
 import {
   createInvalidInputError,
-  isReadOnlyWriteError,
   sortObjectKeysDeep,
   toPosixPath,
 } from '../utils/index.js';
@@ -29,7 +31,59 @@ export {
   type PreviewableFile,
 } from './ratchet-evaluator.js';
 
-const READONLY_CACHE_KEY = `${QUALITY_CACHE_PREFIX}workspace-readonly`;
+const POLICY_CONFIG_KEYS = [
+  'budgets',
+  'classification',
+  'zones',
+  'diffGuards',
+  'ratchets',
+  'externalRatchets',
+  'agentGuardrails',
+] as const;
+
+interface StoredRatchetDoc extends BaseDocument {
+  id: string;
+  standardId: string;
+  state: 'active' | 'retired';
+  record?: ScopedRatchetRecord;
+  updatedAt: number;
+}
+
+interface StoredSettingsStateDoc extends BaseDocument {
+  id: string;
+  key: 'active';
+  policy: Omit<QualityPolicy, 'ratchets'>;
+  baseConfigDigest?: string;
+  updatedAt: number;
+}
+
+function computePluginConfigDigest(raw: Record<string, unknown> | undefined): string {
+  return createHash('sha1')
+    .update(JSON.stringify(sortObjectKeysDeep(raw ?? {})))
+    .digest('hex')
+    .slice(0, 16);
+}
+
+const ensuredGovernanceDbs = new WeakSet<IDocumentDatabase>();
+
+async function ensureGovernanceCollections(db: IDocumentDatabase): Promise<void> {
+  if (ensuredGovernanceDbs.has(db)) {
+    return;
+  }
+  try {
+    await Promise.all([
+      db.ensureCollection(QUALITY_RATCHETS_COLLECTION, {
+        indexes: [{ path: 'standardId' }, { path: 'state' }],
+      }),
+      db.ensureCollection(QUALITY_SETTINGS_COLLECTION, {
+        indexes: [{ path: 'key' }],
+      }),
+    ]);
+    ensuredGovernanceDbs.add(db);
+  } catch {
+    // Allow databases without DDL privilege or NoOp stubs to fail open gracefully.
+  }
+}
 
 const lineBudgetSchema = z.object({
   warn: z.number().int().positive(),
@@ -88,6 +142,7 @@ const externalRatchetSchema = z.object({
   adapter: z.enum(['metric-map', 'array-map', 'array-field']),
   field: z.string().optional(),
   initialTotal: z.number().int().nonnegative().optional(),
+  optional: z.boolean().optional(),
 });
 
 const agentGuardrailsSchema = z.object({
@@ -136,8 +191,8 @@ export function normalizeQualityPolicy(raw: unknown): QualityPolicy {
   const parsed = partialPolicySchema.safeParse(raw);
   if (!parsed.success) {
     throw createInvalidInputError(
-      `Invalid .kb/quality.json policy: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
-      'Ensure .kb/quality.json conforms to schema "kb.quality-policy/1".',
+      `Invalid plugins.quality configuration: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+      'Ensure kb.config.jsonc -> plugins.quality conforms to the @kb-labs/quality settings schema.',
     );
   }
   const data = parsed.data;
@@ -210,28 +265,93 @@ export function serializeQualityPolicy(policy: QualityPolicy): string {
   return `${JSON.stringify(sorted, null, 2)}\n`;
 }
 
+function hasExplicitPolicyConfig(raw: Record<string, unknown> | undefined): boolean {
+  if (!raw) {
+    return false;
+  }
+  return POLICY_CONFIG_KEYS.some((key) => raw[key] !== undefined);
+}
+
 export async function loadQualityPolicy(
   env: QualityExecutionEnv,
-): Promise<{ policy: QualityPolicy; exists: boolean }> {
-  try {
-    const exists = await env.fs.exists(QUALITY_POLICY_PATH);
-    if (!exists) {
-      return { policy: structuredClone(DEFAULT_QUALITY_POLICY), exists: false };
+): Promise<{ policy: QualityPolicy; hasCustomConfig: boolean }> {
+  const basePolicy = normalizeQualityPolicy(env.pluginConfig);
+  let hasCustomConfig = hasExplicitPolicyConfig(env.pluginConfig);
+  let mergedBase: Omit<QualityPolicy, 'ratchets'> = {
+    schema: basePolicy.schema,
+    budgets: basePolicy.budgets,
+    classification: basePolicy.classification,
+    zones: basePolicy.zones,
+    diffGuards: basePolicy.diffGuards,
+    externalRatchets: basePolicy.externalRatchets,
+    agentGuardrails: basePolicy.agentGuardrails,
+  };
+  const mergedRatchets: Record<string, ScopedRatchetRecord> = {
+    ...basePolicy.ratchets,
+  };
+
+  if (env.documentDatabase) {
+    await ensureGovernanceCollections(env.documentDatabase);
+    const [overrideDocs, ratchetDocs] = await Promise.all([
+      env.documentDatabase
+        .find<StoredSettingsStateDoc>(QUALITY_SETTINGS_COLLECTION, { key: 'active' }, { limit: 1 })
+        .catch(() => []),
+      env.documentDatabase
+        .find<StoredRatchetDoc>(QUALITY_RATCHETS_COLLECTION, {}, { limit: 500 })
+        .catch(() => []),
+    ]);
+
+    const currentConfigDigest = computePluginConfigDigest(env.pluginConfig);
+    const activeOverride = overrideDocs[0];
+    if (
+      activeOverride?.policy &&
+      (!activeOverride.baseConfigDigest || activeOverride.baseConfigDigest === currentConfigDigest)
+    ) {
+      mergedBase = {
+        ...mergedBase,
+        ...activeOverride.policy,
+      };
+      hasCustomConfig = true;
     }
-    const content = await env.fs.readFile(QUALITY_POLICY_PATH, 'utf-8');
-    const parsed = parseJsonc(content);
-    return { policy: normalizeQualityPolicy(parsed), exists: true };
-  } catch (err) {
-    if (err instanceof Error && err.name === 'QualityServiceError') {
-      throw err;
+
+    const sortedRatchets = [...ratchetDocs].sort((a, b) =>
+      a.standardId.localeCompare(b.standardId),
+    );
+    for (const doc of sortedRatchets) {
+      if (!doc.standardId) {
+        continue;
+      }
+      if (doc.state === 'retired') {
+        if (mergedRatchets[doc.standardId] !== undefined) {
+          hasCustomConfig = true;
+        }
+        delete mergedRatchets[doc.standardId];
+      } else if (doc.state === 'active' && doc.record) {
+        mergedRatchets[doc.standardId] = doc.record;
+        hasCustomConfig = true;
+      }
     }
-    return { policy: structuredClone(DEFAULT_QUALITY_POLICY), exists: false };
   }
+
+  return {
+    policy: normalizeQualityPolicy({
+      ...mergedBase,
+      ratchets: mergedRatchets,
+    }),
+    hasCustomConfig,
+  };
 }
 
 export async function invalidateQualitySnapshotCaches(env: QualityExecutionEnv): Promise<void> {
   if (!env.cache) {
     return;
+  }
+  const nextEpoch = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const chunkKeys: string[] = [];
+  for (const win of ['7d', '30d', '90d'] as const) {
+    for (let i = 0; i < 8; i += 1) {
+      chunkKeys.push(`${CACHE_KEYS.HOTSPOTS}:${win}:c:${i}`);
+    }
   }
   const keys = [
     CACHE_KEYS.OVERVIEW,
@@ -241,65 +361,159 @@ export async function invalidateQualitySnapshotCaches(env: QualityExecutionEnv):
     `${CACHE_KEYS.OVERVIEW}:7d`,
     `${CACHE_KEYS.OVERVIEW}:30d`,
     `${CACHE_KEYS.OVERVIEW}:90d`,
+    `${CACHE_KEYS.HOTSPOTS}:7d`,
+    `${CACHE_KEYS.HOTSPOTS}:30d`,
+    `${CACHE_KEYS.HOTSPOTS}:30d`,
+    `${CACHE_KEYS.HOTSPOTS}:90d`,
+    ...chunkKeys,
   ];
-  await Promise.all(keys.map((key) => env.cache!.delete(key).catch(() => undefined)));
+  await Promise.all([
+    env.cache.set(CACHE_KEYS.PROVIDER_EPOCH, nextEpoch, CACHE_TTLS.FILE_INDEX_MS).catch(() => undefined),
+    ...keys.map((key) => env.cache!.delete(key).catch(() => undefined)),
+  ]);
 }
 
-export async function writeQualityPolicy(
+export async function saveQualityRatchetRecord(
+  env: QualityExecutionEnv,
+  standardId: string,
+  record: ScopedRatchetRecord | null,
+): Promise<void> {
+  if (env.documentDatabase) {
+    await ensureGovernanceCollections(env.documentDatabase);
+    const nowMs = Date.now();
+    const docId = encodeStandardRefId(standardId);
+    const doc: StoredRatchetDoc = {
+      id: docId,
+      standardId,
+      state: record ? 'active' : 'retired',
+      ...(record ? { record } : {}),
+      createdAt: nowMs,
+      updatedAt: nowMs,
+    };
+    await env.documentDatabase.updateOne<StoredRatchetDoc>(
+      QUALITY_RATCHETS_COLLECTION,
+      { standardId },
+      { $set: doc },
+      { upsert: true },
+    );
+  } else if (env.pluginConfig) {
+    const existingRatchets =
+      env.pluginConfig.ratchets && typeof env.pluginConfig.ratchets === 'object'
+        ? { ...(env.pluginConfig.ratchets as Record<string, ScopedRatchetRecord>) }
+        : {};
+    if (record) {
+      existingRatchets[standardId] = record;
+    } else {
+      delete existingRatchets[standardId];
+    }
+    env.pluginConfig.ratchets = existingRatchets;
+  }
+
+  await invalidateQualitySnapshotCaches(env);
+}
+
+export async function saveQualitySettingsState(
   env: QualityExecutionEnv,
   policy: QualityPolicy,
-): Promise<{ policy: QualityPolicy; isWorkspaceWritable: boolean; patchJson: string }> {
+  options?: {
+    persistOverride?: boolean;
+    reconcileRatchets?: boolean;
+    ratchetTransition?: {
+      standardId: string;
+      record: ScopedRatchetRecord | null;
+    };
+  },
+): Promise<{ policy: QualityPolicy; hasCustomConfig: boolean }> {
   const normalized = normalizeQualityPolicy(policy);
-  const patchJson = serializeQualityPolicy(normalized);
+  const persistOverride = options?.persistOverride !== false;
+  const reconcileRatchets = options?.reconcileRatchets !== false;
 
-  if (env.env('KB_WORKSPACE_READONLY') === '1' || env.env('KB_READONLY_WORKSPACE') === '1') {
-    await env.cache?.set(READONLY_CACHE_KEY, true, 60_000).catch(() => undefined);
-    return { policy: normalized, isWorkspaceWritable: false, patchJson };
+  if (env.documentDatabase) {
+    await ensureGovernanceCollections(env.documentDatabase);
+    if (!persistOverride) {
+      await env.documentDatabase
+        .deleteMany<StoredSettingsStateDoc>(QUALITY_SETTINGS_COLLECTION, { key: 'active' })
+        .catch(() => undefined);
+    } else {
+      const nowMs = Date.now();
+      const baseConfigDigest = computePluginConfigDigest(env.pluginConfig);
+      const { ratchets: nextRatchets, ...policyWithoutRatchets } = normalized;
+      const doc: StoredSettingsStateDoc = {
+        id: 'active',
+        key: 'active',
+        policy: policyWithoutRatchets,
+        baseConfigDigest,
+        createdAt: nowMs,
+        updatedAt: nowMs,
+      };
+      await env.documentDatabase.updateOne<StoredSettingsStateDoc>(
+        QUALITY_SETTINGS_COLLECTION,
+        { key: 'active' },
+        { $set: doc },
+        { upsert: true },
+      );
+
+      if (reconcileRatchets) {
+        // Reconcile explicit ratchets passed in standalone PUT /settings payloads
+        const existingRatchetDocs = await env.documentDatabase
+          .find<StoredRatchetDoc>(QUALITY_RATCHETS_COLLECTION, {}, { limit: 500 })
+          .catch(() => []);
+        const seenStandardIds = new Set<string>();
+        for (const [stdId, rec] of Object.entries(nextRatchets)) {
+          seenStandardIds.add(stdId);
+          const docId = encodeStandardRefId(stdId);
+          await env.documentDatabase.updateOne<StoredRatchetDoc>(
+            QUALITY_RATCHETS_COLLECTION,
+            { standardId: stdId },
+            {
+              $set: {
+                id: docId,
+                standardId: stdId,
+                state: 'active',
+                record: rec,
+                createdAt: nowMs,
+                updatedAt: nowMs,
+              },
+            },
+            { upsert: true },
+          );
+        }
+        for (const existingDoc of existingRatchetDocs) {
+          if (existingDoc.standardId && !seenStandardIds.has(existingDoc.standardId)) {
+            await env.documentDatabase.updateOne<StoredRatchetDoc>(
+              QUALITY_RATCHETS_COLLECTION,
+              { standardId: existingDoc.standardId },
+              {
+                $set: {
+                  id: existingDoc.id || encodeStandardRefId(existingDoc.standardId),
+                  standardId: existingDoc.standardId,
+                  state: 'retired',
+                  updatedAt: nowMs,
+                },
+              },
+              { upsert: true },
+            );
+          }
+        }
+      }
+    }
+  } else if (env.pluginConfig && persistOverride) {
+    Object.assign(env.pluginConfig, normalized);
   }
 
-  try {
-    await env.fs.writeFile(QUALITY_POLICY_PATH, patchJson, { encoding: 'utf-8' });
-    await env.cache?.delete(READONLY_CACHE_KEY).catch(() => undefined);
+  if (options?.ratchetTransition) {
+    await saveQualityRatchetRecord(
+      env,
+      options.ratchetTransition.standardId,
+      options.ratchetTransition.record,
+    );
+  } else {
     await invalidateQualitySnapshotCaches(env);
-    return { policy: normalized, isWorkspaceWritable: true, patchJson };
-  } catch (err) {
-    if (isReadOnlyWriteError(err)) {
-      await env.cache?.set(READONLY_CACHE_KEY, true, 60_000).catch(() => undefined);
-      return { policy: normalized, isWorkspaceWritable: false, patchJson };
-    }
-    throw err;
   }
-}
 
-export async function detectWorkspaceWritable(env: QualityExecutionEnv): Promise<boolean> {
-  if (env.env('KB_WORKSPACE_READONLY') === '1' || env.env('KB_READONLY_WORKSPACE') === '1') {
-    return false;
+  if (!env.documentDatabase && !persistOverride) {
+    return { policy: normalized, hasCustomConfig: true };
   }
-  try {
-    const cachedReadonly = await env.cache?.get<boolean>(READONLY_CACHE_KEY);
-    if (cachedReadonly === true) {
-      return false;
-    }
-  } catch {
-    // Ignore cache errors
-  }
-  return true;
-}
 
-export async function checkIsPolicyDirty(
-  env: QualityExecutionEnv,
-  isGitRepo: boolean,
-): Promise<boolean> {
-  if (!isGitRepo) {
-    return false;
-  }
-  try {
-    const res = await env.shell.exec('git', ['status', '--porcelain', '--', QUALITY_POLICY_PATH], {
-      cwd: env.cwd,
-      timeout: 5_000,
-    });
-    return res.ok && res.stdout.trim().length > 0;
-  } catch {
-    return false;
-  }
+  return loadQualityPolicy(env);
 }

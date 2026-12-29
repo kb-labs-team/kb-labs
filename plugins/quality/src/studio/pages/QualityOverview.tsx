@@ -158,10 +158,17 @@ export default function QualityOverview({ initialSearch }: QualityOverviewProps 
   );
 
   if (isSettingsView) {
+    const requestedSettingsSection =
+      params.filter === 'budgets' ||
+      params.filter === 'guards' ||
+      params.filter === 'classification'
+        ? params.filter
+        : 'all';
     return (
-      <UIPage width="narrow">
+      <UIPage width="default">
         <SettingsView
           canManage={canManage}
+          initialSection={requestedSettingsSection}
           onViewStandards={() => handleNavigateTab('standards')}
           onSaved={() => {
             setRefreshToken((prev) => prev + 1);
@@ -174,8 +181,9 @@ export default function QualityOverview({ initialSearch }: QualityOverviewProps 
 
   const isInitialOverviewLoading = overviewQuery.isLoading && !overviewQuery.data;
   const isNonGitRepo = overviewQuery.data?.meta.isGitRepo === false;
+  const tabUsesWindow = params.tab === 'overview' || params.tab === 'hotspots';
 
-  const windowControl = isInitialOverviewLoading ? null : isNonGitRepo ? (
+  const windowControl = !tabUsesWindow || isInitialOverviewLoading ? null : isNonGitRepo ? (
     <UITag variant="neutral">
       {t('header.currentSnapshot', undefined, 'Current snapshot')}
     </UITag>
@@ -273,6 +281,7 @@ export default function QualityOverview({ initialSearch }: QualityOverviewProps 
                 updateParams({
                   view: 'settings',
                   tab: 'architecture',
+                  filter: 'classification',
                   window: params.window,
                 })
               }

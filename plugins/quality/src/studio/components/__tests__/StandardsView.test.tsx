@@ -76,7 +76,7 @@ function extractRoleButtonDivBodies(html: string): string[] {
 
 const STANDARDS_URL = `${QUALITY_BASE_PATH}${QUALITY_ROUTES.STANDARDS}`;
 const SAMPLE_DATA: StandardsResponse = {
-  meta: { scannedAt: '2026-12-29T15:00:00Z', isGitRepo: true, isShallowRepo: false, window: '30d', availableCommitsInWindow: 8, isPolicyDirty: false, isWorkspaceWritable: true, skippedProtectedFiles: 0 },
+  meta: { scannedAt: '2026-12-29T15:00:00Z', isGitRepo: true, isShallowRepo: false, window: '30d', availableCommitsInWindow: 8, skippedProtectedFiles: 0 },
   providers: [{ id: 'builtin', displayName: 'Built-in', available: true, status: 'ready', activeCheckCount: 2 }],
   standards: [{
     id: 'budgets:prod-file-error', domain: 'modularity', title: 'Production files under 900 lines', rationale: 'Keep files modular.',

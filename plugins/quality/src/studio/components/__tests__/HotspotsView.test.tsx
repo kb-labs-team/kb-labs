@@ -99,7 +99,7 @@ describe('HotspotsView', () => {
   // case: S-475.5
   it('filters by segment, zone selector, and path search query while rendering Steady vs Churn rising tags', () => {
     mockApiData.set(HOTSPOTS_URL, {
-      meta: { scannedAt: '2026-12-29T15:00:00Z', isGitRepo: true, isShallowRepo: false, window: '30d', availableCommitsInWindow: 15, isPolicyDirty: false, isWorkspaceWritable: true, skippedProtectedFiles: 0 },
+      meta: { scannedAt: '2026-12-29T15:00:00Z', isGitRepo: true, isShallowRepo: false, window: '30d', availableCommitsInWindow: 15, skippedProtectedFiles: 0 },
       zones: [{ id: 'core', label: 'Core' }, { id: 'plugins', label: 'Plugins' }],
       items: [
         makeItem({ path: 'core/runtime/src/engine.ts', zoneId: 'core', zoneLabel: 'Core', trend: 'rising', budgetStatus: 'error' }),
@@ -122,7 +122,7 @@ describe('HotspotsView', () => {
   // case: S-475.5
   it('renders non-Git snapshot-only activity column in EN and RU', () => {
     mockApiData.set(HOTSPOTS_URL, {
-      meta: { scannedAt: '2026-12-29T15:00:00Z', isGitRepo: false, isShallowRepo: false, window: '30d', availableCommitsInWindow: 0, isPolicyDirty: false, isWorkspaceWritable: true, skippedProtectedFiles: 0 },
+      meta: { scannedAt: '2026-12-29T15:00:00Z', isGitRepo: false, isShallowRepo: false, window: '30d', availableCommitsInWindow: 0, skippedProtectedFiles: 0 },
       zones: [{ id: 'core', label: 'Core' }],
       items: [makeItem({ trend: 'steady' })],
       totalCount: 1,

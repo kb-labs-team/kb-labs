@@ -41,19 +41,6 @@ export function createInvalidInputError(
   });
 }
 
-export function createPolicyReadonlyError(
-  policyPath: string,
-  hint = 'Apply the generated .kb/quality.json patch locally and commit it to Git.',
-): QualityServiceError {
-  return new QualityServiceError({
-    code: QUALITY_ERROR_CODES.POLICY_READONLY,
-    message: `Workspace policy file ${policyPath} is read-only in this environment.`,
-    hint,
-    statusCode: 409,
-    details: { policyPath },
-  });
-}
-
 export function createNotFoundError(
   message: string,
   hint = 'Verify the requested identifier against active engineering standards.',

@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ActivityService } from '@kb-labs/sdk/testing';
 import {
   DEFAULT_QUALITY_POLICY,
+  QUALITY_CONFIG_SECTION,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
 } from '../../src/contracts/index.js';
 import {
   getQualitySettings,
@@ -60,7 +60,8 @@ describe('core/quality-governance — provider refresh, settings preview/update,
     });
 
     const initial = await getQualitySettings(env);
-    expect(initial.policyFileExists).toBe(false);
+    expect(initial.hasCustomConfig).toBe(false);
+    expect(initial.configSection).toBe(QUALITY_CONFIG_SECTION);
 
     const preview = await previewQualitySettings(env, {
       budgets: {
@@ -70,7 +71,7 @@ describe('core/quality-governance — provider refresh, settings preview/update,
       },
     });
     expect(preview.transition).toMatchObject({ kind: 'offer-freeze', recommendedCeiling: 1 });
-    expect(await ws.rawFileExists(QUALITY_POLICY_PATH)).toBe(false);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     const updated = await updateQualitySettings(env, {
       policy: {
@@ -83,7 +84,8 @@ describe('core/quality-governance — provider refresh, settings preview/update,
       },
     });
     expect(updated.ok).toBe(true);
-    expect(await ws.rawFileExists(QUALITY_POLICY_PATH)).toBe(true);
+    expect(updated.configSection).toBe(QUALITY_CONFIG_SECTION);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     await expect(
       mutateQualityRatchet(env, { standardId: 'diff-guard:no-ts-ignore', action: 'freeze' }),

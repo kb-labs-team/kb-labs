@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { parseJsonc, type ExecResult } from '@kb-labs/sdk';
 import {
   CACHE_KEYS,
@@ -279,11 +280,25 @@ function buildStatusStandards(
   }));
 }
 
+function knipCacheKey(cwd: string): string {
+  return `${CACHE_KEYS.KNIP}:${createHash('sha1').update(cwd).digest('hex').slice(0, 12)}`;
+}
+
+function isKnipBinaryMissing(code: number, stderr: string, stdout = ''): boolean {
+  if (code === 127 || code < 0) {
+    return true;
+  }
+  return /ENOENT|command not found|not found|not recognized|did not receive a PID/i.test(
+    `${stderr} ${stdout}`,
+  );
+}
+
 async function runColdKnipScan(
   env: QualityExecutionEnv,
   headSha?: string,
 ): Promise<CachedKnipSnapshot> {
-  return withSingleflight(env.cache, 'knip', CACHE_KEYS.KNIP, async () => {
+  const cacheKey = knipCacheKey(env.cwd);
+  return withSingleflight(env.cache, 'knip', cacheKey, async () => {
     const checkedAt = new Date().toISOString();
     const bin = await resolveKnipBinary(env);
 
@@ -296,7 +311,7 @@ async function runColdKnipScan(
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const isMissing = /ENOENT|not found|not recognized/i.test(msg);
+      const isMissing = /ENOENT|not found|not recognized|did not receive a PID/i.test(msg);
       const snap: CachedKnipSnapshot = {
         checkedAt,
         scannedSha: headSha,
@@ -308,11 +323,11 @@ async function runColdKnipScan(
         unusedDependencies: [],
         unlistedDependencies: [],
       };
-      await env.cache?.set(CACHE_KEYS.KNIP, snap, CACHE_TTLS.FAST_MS).catch(() => undefined);
+      await env.cache?.set(cacheKey, snap, CACHE_TTLS.FAST_MS).catch(() => undefined);
       return snap;
     }
 
-    if (res.code === 127 || /ENOENT|command not found/i.test(res.stderr)) {
+    if (isKnipBinaryMissing(res.code, res.stderr, res.stdout)) {
       const snap: CachedKnipSnapshot = {
         checkedAt,
         scannedSha: headSha,
@@ -324,7 +339,7 @@ async function runColdKnipScan(
         unusedDependencies: [],
         unlistedDependencies: [],
       };
-      await env.cache?.set(CACHE_KEYS.KNIP, snap, CACHE_TTLS.FAST_MS).catch(() => undefined);
+      await env.cache?.set(cacheKey, snap, CACHE_TTLS.FAST_MS).catch(() => undefined);
       return snap;
     }
 
@@ -341,7 +356,7 @@ async function runColdKnipScan(
           unusedDependencies: [],
           unlistedDependencies: [],
         };
-        await env.cache?.set(CACHE_KEYS.KNIP, emptySnap, CACHE_TTLS.KNIP_MS).catch(() => undefined);
+        await env.cache?.set(cacheKey, emptySnap, CACHE_TTLS.KNIP_MS).catch(() => undefined);
         return emptySnap;
       }
       const errSnap: CachedKnipSnapshot = {
@@ -355,7 +370,7 @@ async function runColdKnipScan(
         unusedDependencies: [],
         unlistedDependencies: [],
       };
-      await env.cache?.set(CACHE_KEYS.KNIP, errSnap, CACHE_TTLS.FAST_MS).catch(() => undefined);
+      await env.cache?.set(cacheKey, errSnap, CACHE_TTLS.FAST_MS).catch(() => undefined);
       return errSnap;
     }
 
@@ -369,7 +384,7 @@ async function runColdKnipScan(
         available: true,
         ...findings,
       };
-      await env.cache?.set(CACHE_KEYS.KNIP, readySnap, CACHE_TTLS.KNIP_MS).catch(() => undefined);
+      await env.cache?.set(cacheKey, readySnap, CACHE_TTLS.KNIP_MS).catch(() => undefined);
       return readySnap;
     } catch (err) {
       const errSnap: CachedKnipSnapshot = {
@@ -383,7 +398,7 @@ async function runColdKnipScan(
         unusedDependencies: [],
         unlistedDependencies: [],
       };
-      await env.cache?.set(CACHE_KEYS.KNIP, errSnap, CACHE_TTLS.FAST_MS).catch(() => undefined);
+      await env.cache?.set(cacheKey, errSnap, CACHE_TTLS.FAST_MS).catch(() => undefined);
       return errSnap;
     }
   });
@@ -424,9 +439,10 @@ export async function evaluateKnipProvider(
     };
   }
 
+  const cacheKey = knipCacheKey(env.cwd);
   let snapshot: CachedKnipSnapshot | null = null;
   if (!options?.forceRefresh && env.cache) {
-    snapshot = await env.cache.get<CachedKnipSnapshot>(CACHE_KEYS.KNIP).catch(() => null);
+    snapshot = await env.cache.get<CachedKnipSnapshot>(cacheKey).catch(() => null);
   }
 
   if (!snapshot) {

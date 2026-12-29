@@ -103,7 +103,7 @@ export const ratchetUpdateFlags = {
   },
   reason: {
     type: 'string' as const,
-    description: 'Optional audit rationale recorded in .kb/quality.json.',
+    description: 'Optional audit rationale recorded with the debt ceiling.',
   },
   json: {
     type: 'boolean' as const,

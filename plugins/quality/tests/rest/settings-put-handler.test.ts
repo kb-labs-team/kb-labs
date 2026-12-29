@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_QUALITY_POLICY,
   QUALITY_ACTIVITY_REF_KIND,
-  QUALITY_POLICY_PATH,
+  QUALITY_CONFIG_SECTION,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
+import { createExecutionEnv, loadQualityPolicy } from '../../src/core/index.js';
 import settingsPutHandler from '../../src/rest/handlers/settings-put-handler.js';
 import {
   createTempQualityWorkspace,
@@ -23,7 +23,7 @@ describe('S-475.4 & S-475.7 — REST `PUT /v1/plugins/quality/settings`', () => 
   });
 
   // case: S-475.4
-  it('blocks `developer` with `403` and 0 disk mutations, and persists `.kb/quality.json` + `quality.policy.updated` event for `project-admin`', async () => {
+  it('blocks `developer` with `403` and 0 mutations, and applies settings + `freeze` ceiling transition + `quality.policy.updated` event for `project-admin` without writing `.kb/quality.json`', async () => {
     const ws = await createTempQualityWorkspace({ role: 'project-admin' });
     workspaces.push(ws);
 
@@ -47,7 +47,7 @@ describe('S-475.4 & S-475.7 — REST `PUT /v1/plugins/quality/settings`', () => 
       code: 'KB_AUTH_FORBIDDEN',
       statusCode: 403,
     });
-    expect(await ws.rawFileExists(QUALITY_POLICY_PATH)).toBe(false);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
     expect((await ws.ctx.platform.activity!.snapshot({ view: 'history' })).records).toHaveLength(0);
 
     const putRes = await settingsPutHandler.execute(ws.ctx, {
@@ -57,13 +57,15 @@ describe('S-475.4 & S-475.7 — REST `PUT /v1/plugins/quality/settings`', () => 
       },
     });
     expect(putRes.ok).toBe(true);
-    expect(putRes.isWorkspaceWritable).toBe(true);
+    expect(putRes.configSection).toBe(QUALITY_CONFIG_SECTION);
     expect(putRes.policy.ratchets['budgets:prod-file-error']?.entries).toEqual({
       'src/legacy.ts': 1,
     });
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
+    expect(ws.git(['status', '--porcelain']).trim()).toBe('');
 
-    const diskRaw = await ws.readRawFile(QUALITY_POLICY_PATH);
-    expect(diskRaw).toBe(serializeQualityPolicy(putRes.policy));
+    const persisted = await loadQualityPolicy(await createExecutionEnv(ws.ctx));
+    expect(persisted.policy).toEqual(putRes.policy);
 
     const history = await ws.ctx.platform.activity!.snapshot({ view: 'history' });
     expect(history.records).toEqual(
@@ -82,14 +84,20 @@ describe('S-475.4 & S-475.7 — REST `PUT /v1/plugins/quality/settings`', () => 
   });
 
   // case: S-475.4
-  it('returns canonical `patchJson` without mutating disk on read-only filesystems', async () => {
-    const ws = await createTempQualityWorkspace({ role: 'project-admin' });
+  it('supports `persistOverride: false` after Host `/api/v1/plugins/settings` persistence while succeeding on read-only workspace filesystems', async () => {
+    const ws = await createTempQualityWorkspace({
+      role: 'project-admin',
+      readOnlyWrites: true,
+      config: {
+        budgets: {
+          prodFileLines: { warn: 75, error: 150 },
+          testFileLines: { warn: 200, error: 350 },
+          maxNestingWarn: 5,
+        },
+      },
+    });
     workspaces.push(ws);
 
-    const baselineBytes = serializeQualityPolicy(DEFAULT_QUALITY_POLICY);
-    await ws.writeRawFile(QUALITY_POLICY_PATH, baselineBytes);
-
-    const roAdmin = ws.withRole('project-admin', { readOnlyWrites: true });
     const nextPolicy: QualityPolicy = {
       ...DEFAULT_QUALITY_POLICY,
       budgets: {
@@ -99,12 +107,12 @@ describe('S-475.4 & S-475.7 — REST `PUT /v1/plugins/quality/settings`', () => 
       },
     };
 
-    const roRes = await settingsPutHandler.execute(roAdmin.ctx, {
-      body: { policy: nextPolicy },
+    const roRes = await settingsPutHandler.execute(ws.ctx, {
+      body: { policy: nextPolicy, persistOverride: false },
     });
     expect(roRes.ok).toBe(true);
-    expect(roRes.isWorkspaceWritable).toBe(false);
-    expect(roRes.patchJson).toBe(serializeQualityPolicy(nextPolicy));
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselineBytes);
+    expect(roRes.configSection).toBe(QUALITY_CONFIG_SECTION);
+    expect(roRes.policy.budgets).toEqual(nextPolicy.budgets);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
   });
 });

@@ -4,12 +4,11 @@ import { mockCLIInput } from '@kb-labs/sdk/testing';
 import ratchetUpdateCommand from '../../src/cli/commands/ratchet-update.js';
 import {
   DEFAULT_QUALITY_POLICY,
-  QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
+  QUALITY_CONFIG_SECTION,
   type QualityPolicy,
   type RatchetMutationResponse,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
+import { createExecutionEnv, loadQualityPolicy } from '../../src/core/index.js';
 import {
   createTempQualityWorkspace,
   makeTsCodeLines,
@@ -26,7 +25,7 @@ describe('S-475.4 — CLI `kb quality ratchet update`', () => {
   });
 
   // case: S-475.4
-  it('executes `--action freeze|tighten|lock-strict` lifecycle and persists deterministic `.kb/quality.json`', async () => {
+  it('executes `--action freeze|tighten|lock-strict` lifecycle in project documentDatabase without touching the Git working tree', async () => {
     const ws = await createTempQualityWorkspace({ role: 'project-admin' });
     workspaces.push(ws);
 
@@ -38,7 +37,7 @@ describe('S-475.4 — CLI `kb quality ratchet update`', () => {
         maxNestingWarn: 5,
       },
     };
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/b-legacy.ts', makeTsCodeLines(48, 'export const b_'));
     await ws.writeRawFile('src/a-legacy.ts', makeTsCodeLines(44, 'export const a_'));
     ws.git(['add', '.']);
@@ -60,10 +59,13 @@ describe('S-475.4 — CLI `kb quality ratchet update`', () => {
       standardId: 'budgets:prod-file-error',
       previousCeiling: null,
       newCeiling: 2,
-      isWorkspaceWritable: true,
+      configSection: QUALITY_CONFIG_SECTION,
     });
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
+    expect(ws.git(['status', '--porcelain']).trim()).toBe('');
 
-    const afterFreeze = JSON.parse(await ws.readRawFile(QUALITY_POLICY_PATH)) as QualityPolicy;
+    const env = await createExecutionEnv(ws.ctx);
+    const afterFreeze = (await loadQualityPolicy(env)).policy;
     expect(afterFreeze.ratchets['budgets:prod-file-error']?.entries).toEqual({
       'src/a-legacy.ts': 1,
       'src/b-legacy.ts': 1,
@@ -89,12 +91,13 @@ describe('S-475.4 — CLI `kb quality ratchet update`', () => {
     expect(lockRes).toMatchObject({ ok: true, previousCeiling: 1, newCeiling: 0 });
     expect(dev.cliCtx.ui.success).toHaveBeenCalledTimes(1);
 
-    const afterLock = JSON.parse(await ws.readRawFile(QUALITY_POLICY_PATH)) as QualityPolicy;
+    const afterLock = (await loadQualityPolicy(env)).policy;
     expect(afterLock.ratchets['budgets:prod-file-error']).toBeUndefined();
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
   });
 
   // case: S-475.4
-  it('enforces viewer/developer RBAC on `freeze` with 0 `.kb/quality.json` mutations and fails with `QUALITY_POLICY_READONLY` on read-only FS', async () => {
+  it('enforces viewer/developer RBAC on `freeze` with 0 mutations and succeeds even on read-only workspace filesystems', async () => {
     const ws = await createTempQualityWorkspace({ role: 'project-admin' });
     workspaces.push(ws);
 
@@ -102,11 +105,11 @@ describe('S-475.4 — CLI `kb quality ratchet update`', () => {
       ...DEFAULT_QUALITY_POLICY,
       budgets: { prodFileLines: { warn: 20, error: 40 }, testFileLines: { warn: 80, error: 120 }, maxNestingWarn: 5 },
     };
-    const baselineBytes = serializeQualityPolicy(seedPolicy);
-    await ws.writeRawFile(QUALITY_POLICY_PATH, baselineBytes);
+    ws.setPluginConfig(seedPolicy as unknown as Record<string, unknown>);
     await ws.writeRawFile('src/oversized.ts', makeTsCodeLines(50));
     ws.git(['add', '.']);
     ws.git(['commit', '-m', 'feat: seed oversized']);
+    const env = await createExecutionEnv(ws.ctx);
 
     for (const role of ['viewer', 'developer'] as const) {
       const actor = ws.withRole(role);
@@ -116,16 +119,16 @@ describe('S-475.4 — CLI `kb quality ratchet update`', () => {
       )) as CommandFailure;
       expect(res.ok).toBe(false);
       expect(res.error.code).toBe('KB_AUTH_FORBIDDEN');
-      expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselineBytes);
+      expect((await loadQualityPolicy(env)).policy.ratchets).toEqual({});
     }
 
     const roAdmin = ws.withRole('project-admin', { readOnlyWrites: true });
     const roRes = (await ratchetUpdateCommand.execute(
       roAdmin.cliCtx,
       mockCLIInput({ flags: { action: 'freeze', standard: 'budgets:prod-file-error', json: true } }),
-    )) as CommandFailure;
-    expect(roRes.ok).toBe(false);
-    expect(roRes.error.code).toBe(QUALITY_ERROR_CODES.POLICY_READONLY);
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselineBytes);
+    )) as RatchetMutationResponse;
+    expect(roRes).toMatchObject({ ok: true, newCeiling: 1, configSection: QUALITY_CONFIG_SECTION });
+    expect((await loadQualityPolicy(env)).policy.ratchets['budgets:prod-file-error']?.ceilingTotal).toBe(1);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
   });
 });

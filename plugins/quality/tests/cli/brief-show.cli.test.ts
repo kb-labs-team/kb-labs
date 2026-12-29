@@ -4,12 +4,11 @@ import { mockCLIInput } from '@kb-labs/sdk/testing';
 import briefShowCommand from '../../src/cli/commands/brief-show.js';
 import {
   DEFAULT_QUALITY_POLICY,
+  QUALITY_CONFIG_SECTION,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type BriefShowResponse,
   type QualityPolicy,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
 import {
   createTempQualityWorkspace,
   makeTsCodeLines,
@@ -51,7 +50,7 @@ describe('S-475.3 — CLI `kb quality brief show`', () => {
       ],
     };
 
-    await ws.writeRawFile(QUALITY_POLICY_PATH, serializeQualityPolicy(policy));
+    ws.setPluginConfig(policy as unknown as Record<string, unknown>);
     await ws.writeRawFile('packages/alpha/package.json', JSON.stringify({ name: '@acme/alpha', version: '1.0.0' }));
     await ws.writeRawFile('packages/alpha/src/index.ts', makeTsCodeLines(18, 'export const a_'));
     await ws.writeRawFile('packages/alpha/src/index.test.ts', makeTsCodeLines(10, 'export const t_'));
@@ -68,7 +67,7 @@ describe('S-475.3 — CLI `kb quality brief show`', () => {
       }),
     )) as BriefShowResponse;
 
-    expect(pathsRes.policyPath).toBe(QUALITY_POLICY_PATH);
+    expect(pathsRes.configSection).toBe(QUALITY_CONFIG_SECTION);
     expect(pathsRes.targets).toHaveLength(2);
     expect(pathsRes.targets[0]).toMatchObject({
       path: 'packages/alpha/src/index.ts',
@@ -102,7 +101,7 @@ describe('S-475.3 — CLI `kb quality brief show`', () => {
     expect(ws.cliCtx.ui.sideBox).toHaveBeenCalledTimes(1);
     expect(vi.mocked(ws.cliCtx.ui.sideBox).mock.calls[0]?.[0]).toMatchObject({
       title: 'Quality Agent Brief',
-      summary: { Policy: QUALITY_POLICY_PATH, Targets: '2' },
+      summary: { Config: QUALITY_CONFIG_SECTION, Targets: '2' },
     });
   });
 
@@ -124,7 +123,7 @@ describe('S-475.3 — CLI `kb quality brief show`', () => {
     expect(failRes.ok).toBe(false);
     expect(failRes.error.code).toBe(QUALITY_ERROR_CODES.INVALID_INPUT);
     expect(failRes.error.message).toContain('@acme/nonexistent-pkg');
-    expect(await ws.rawFileExists(QUALITY_POLICY_PATH)).toBe(false);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
     expect((await ws.ctx.platform.activity!.snapshot({ view: 'history' })).records).toHaveLength(0);
   });
 });

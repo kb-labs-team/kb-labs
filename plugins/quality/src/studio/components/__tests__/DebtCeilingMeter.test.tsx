@@ -38,13 +38,19 @@ function createLocaleContext(locale: SupportedStudioLocale): StudioLocaleContext
   };
 }
 
-function MeterProbe(props: { currentCount: number; ceilingCount: number; initialCount?: number | null }) {
+function MeterProbe(props: {
+  currentCount: number;
+  ceilingCount: number;
+  initialCount?: number | null;
+  canLockStrict?: boolean;
+}) {
   const { t, locale } = usePluginI18n('@kb-labs/quality');
   return (
     <DebtCeilingMeter
       currentCount={props.currentCount}
       ceilingCount={props.ceilingCount}
       initialCount={props.initialCount}
+      canLockStrict={props.canLockStrict}
       locale={locale}
       t={t}
       compact
@@ -53,7 +59,12 @@ function MeterProbe(props: { currentCount: number; ceilingCount: number; initial
 }
 
 function renderMeter(
-  counts: { currentCount: number; ceilingCount: number; initialCount?: number | null },
+  counts: {
+    currentCount: number;
+    ceilingCount: number;
+    initialCount?: number | null;
+    canLockStrict?: boolean;
+  },
   locale: SupportedStudioLocale = 'en',
 ): string {
   return renderToStaticMarkup(
@@ -110,5 +121,22 @@ describe('DebtCeilingMeter', () => {
 
     const ruBreached = renderMeter({ currentCount: 9, ceilingCount: 7 }, 'ru');
     expect(ruBreached).toContain('9 из 7 · Превышен');
+
+    // External baseline at 0 remaining (ceilingCount=0, initialCount=12, canLockStrict=false)
+    // must NOT falsely promise "Можно сделать строгим" or "0 из 0"
+    const ruExtCleared = renderMeter(
+      { currentCount: 0, ceilingCount: 0, initialCount: 12, canLockStrict: false },
+      'ru',
+    );
+    expect(ruExtCleared).toContain('0 из 12 исх. · Погашен');
+    expect(ruExtCleared).not.toContain('Можно сделать строгим');
+    expect(ruExtCleared).not.toContain('0 из 0');
+
+    const enExtCleared = renderMeter(
+      { currentCount: 0, ceilingCount: 0, initialCount: 12, canLockStrict: false },
+      'en',
+    );
+    expect(enExtCleared).toContain('0 of 12 initial · Clean');
+    expect(enExtCleared).not.toContain('Ready to lock strict');
   });
 });

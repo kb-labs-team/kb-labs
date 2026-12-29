@@ -1,7 +1,7 @@
 import { posix as pathPosix } from 'node:path';
-import { minimatch } from 'minimatch';
 import type { ZonePolicyRule } from '../contracts/index.js';
 import { toPosixPath } from '../utils/index.js';
+import { matchCachedDotGlob } from './buffer-metrics.js';
 
 export {
   detectPackageCycles,
@@ -98,24 +98,43 @@ export function isNodeBuiltinSpecifier(specifier: string): boolean {
   return NODE_BUILTINS.has(trimmed);
 }
 
+function maskRangePreservingNewlines(text: string, start: number, end: number): string {
+  let out = '';
+  let segStart = start;
+  for (let k = start; k < end; k += 1) {
+    if (text.charCodeAt(k) === 10) {
+      if (k > segStart) {
+        out += ' '.repeat(k - segStart);
+      }
+      out += '\n';
+      segStart = k + 1;
+    }
+  }
+  if (end > segStart) {
+    out += ' '.repeat(end - segStart);
+  }
+  return out;
+}
+
 function maskCommentsPreservingNewlines(text: string, style: 'c' | 'hash'): string {
-  const chars = Array.from(text);
-  const len = chars.length;
+  const len = text.length;
+  const chunks: string[] = [];
+  let untouchedStart = 0;
   let i = 0;
 
   while (i < len) {
-    const ch = chars[i];
-    const next = i + 1 < len ? chars[i + 1] : '';
-
-    if (ch === '"' || ch === "'" || (style === 'c' && ch === '`')) {
-      const quote = ch;
+    const code = text.charCodeAt(i);
+    // '"' = 34, "'" = 39, '`' = 96
+    if (code === 34 || code === 39 || (style === 'c' && code === 96)) {
+      const quoteCode = code;
       i += 1;
       while (i < len) {
-        if (chars[i] === '\\') {
+        const c = text.charCodeAt(i);
+        if (c === 92) {
           i += 2;
           continue;
         }
-        if (chars[i] === quote) {
+        if (c === quoteCode) {
           i += 1;
           break;
         }
@@ -124,37 +143,51 @@ function maskCommentsPreservingNewlines(text: string, style: 'c' | 'hash'): stri
       continue;
     }
 
-    if (style === 'c' && ch === '/' && next === '*') {
-      chars[i] = ' ';
-      chars[i + 1] = ' ';
+    // '/' = 47, '*' = 42, '#' = 35
+    if (style === 'c' && code === 47 && i + 1 < len && text.charCodeAt(i + 1) === 42) {
+      if (i > untouchedStart) {
+        chunks.push(text.slice(untouchedStart, i));
+      }
+      const commentStart = i;
       i += 2;
       while (i < len) {
-        if (chars[i] === '*' && i + 1 < len && chars[i + 1] === '/') {
-          chars[i] = ' ';
-          chars[i + 1] = ' ';
+        if (text.charCodeAt(i) === 42 && i + 1 < len && text.charCodeAt(i + 1) === 47) {
           i += 2;
           break;
         }
-        if (chars[i] !== '\n') {
-          chars[i] = ' ';
-        }
         i += 1;
       }
+      chunks.push(maskRangePreservingNewlines(text, commentStart, i));
+      untouchedStart = i;
       continue;
     }
 
-    if ((style === 'c' && ch === '/' && next === '/') || (style === 'hash' && ch === '#')) {
-      while (i < len && chars[i] !== '\n') {
-        chars[i] = ' ';
+    if (
+      (style === 'c' && code === 47 && i + 1 < len && text.charCodeAt(i + 1) === 47) ||
+      (style === 'hash' && code === 35)
+    ) {
+      if (i > untouchedStart) {
+        chunks.push(text.slice(untouchedStart, i));
+      }
+      const commentStart = i;
+      while (i < len && text.charCodeAt(i) !== 10) {
         i += 1;
       }
+      chunks.push(' '.repeat(i - commentStart));
+      untouchedStart = i;
       continue;
     }
 
     i += 1;
   }
 
-  return chars.join('');
+  if (chunks.length === 0) {
+    return text;
+  }
+  if (untouchedStart < len) {
+    chunks.push(text.slice(untouchedStart));
+  }
+  return chunks.join('');
 }
 
 function buildLineOffsets(text: string): number[] {
@@ -205,7 +238,7 @@ export function extractPolyglotImports(text: string, language: string): Extracte
   if (language === 'TypeScript' || language === 'JavaScript') {
     const masked = maskCommentsPreservingNewlines(text, 'c');
     const patterns = [
-      /\b(?:import|export)\s+(?:type\s+)?[\s\S]*?\bfrom\s*['"]([^'"]+)['"]/g,
+      /\b(?:import|export)\s+(?:type\s+)?[^;]*?\bfrom\s*['"]([^'"]+)['"]/g,
       /\bimport\s*['"]([^'"]+)['"]/g,
       /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
       /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
@@ -288,7 +321,7 @@ export function matchZoneForPath(
 ): { id: string; label: string; rule?: ZonePolicyRule } {
   const normalized = toPosixPath(relPath);
   for (const rule of zones) {
-    if (rule.globs.some((glob) => minimatch(normalized, glob, { dot: true }))) {
+    if (rule.globs.some((glob) => matchCachedDotGlob(normalized, glob))) {
       return { id: rule.id, label: rule.label, rule };
     }
   }
@@ -325,7 +358,7 @@ export function resolveSiblingUnit(
   const normalized = toPosixPath(relPath);
   if (zoneRule) {
     for (const glob of zoneRule.globs) {
-      if (minimatch(normalized, glob, { dot: true })) {
+      if (matchCachedDotGlob(normalized, glob)) {
         const prefix = staticGlobPrefix(glob);
         const rest = prefix && normalized.startsWith(`${prefix}/`) ? normalized.slice(prefix.length + 1) : normalized;
         const firstSub = rest.split('/')[0];

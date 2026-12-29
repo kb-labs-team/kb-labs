@@ -4,7 +4,6 @@ export {
   QualityServiceError,
   createInvalidInputError,
   createNotFoundError,
-  createPolicyReadonlyError,
   toCliFailure,
   type QualityServiceErrorOptions,
 } from './errors.js';

@@ -5,13 +5,13 @@ import debtListCommand from '../../src/cli/commands/debt-list.js';
 import ratchetUpdateCommand from '../../src/cli/commands/ratchet-update.js';
 import {
   DEFAULT_QUALITY_POLICY,
+  QUALITY_CONFIG_SECTION,
   QUALITY_ERROR_CODES,
-  QUALITY_POLICY_PATH,
   type QualityDebtListResponse,
   type QualityPolicy,
   type RatchetMutationResponse,
 } from '../../src/contracts/index.js';
-import { serializeQualityPolicy } from '../../src/core/index.js';
+import { createExecutionEnv, loadQualityPolicy, serializeQualityPolicy } from '../../src/core/index.js';
 import providersRefreshHandler from '../../src/rest/handlers/providers-refresh-handler.js';
 import ratchetsPostHandler from '../../src/rest/handlers/ratchets-post-handler.js';
 import settingsGetHandler from '../../src/rest/handlers/settings-get-handler.js';
@@ -105,12 +105,13 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
     ws.git(['commit', '-m', 'feat: seed repo for governance']);
 
     const initialSettings = await settingsGetHandler.execute(ws.ctx, {});
-    expect(initialSettings.policyFileExists).toBe(false);
+    expect(initialSettings.hasCustomConfig).toBe(false);
+    expect(initialSettings.configSection).toBe(QUALITY_CONFIG_SECTION);
     expect(initialSettings.policy.budgets.prodFileLines.error).toBe(900);
-    expect(await ws.rawFileExists(QUALITY_POLICY_PATH)).toBe(false);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     // Case 1 Preview: Lowering prod error budget 900 -> 80 creates 2 violations -> 'offer-freeze' (ceiling 2)
-    // Verify ZERO disk side effects: .kb/quality.json stays absent!
+    // Verify ZERO disk or DB side effects!
     const previewFreeze = await settingsPreviewHandler.execute(ws.ctx, {
       body: {
         budgets: {
@@ -126,7 +127,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       recommendedCeiling: 2,
       deltaFiles: 2,
     });
-    expect(await ws.rawFileExists(QUALITY_POLICY_PATH)).toBe(false);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     // Apply settings with applyCeilingTransition: 'freeze' + externalRatchets
     const updatedPolicyInput: QualityPolicy = {
@@ -156,15 +157,17 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       },
     });
     expect(putRes.ok).toBe(true);
-    expect(putRes.isWorkspaceWritable).toBe(true);
+    expect(putRes.configSection).toBe(QUALITY_CONFIG_SECTION);
     expect(putRes.policy.ratchets['budgets:prod-file-error']?.ceilingTotal).toBe(2);
     expect(putRes.policy.ratchets['budgets:prod-file-error']?.entries).toEqual({
       'src/a-second.ts': 1,
       'src/z-first.ts': 1,
     });
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
-    // Verify deterministic nested canonical key-sorted JSON serialization on disk!
-    const rawSavedPolicy = await ws.readRawFile(QUALITY_POLICY_PATH);
+    // Verify deterministic nested canonical key-sorted JSON serialization & persisted documentDatabase policy!
+    const env = await createExecutionEnv(ws.ctx);
+    const rawSavedPolicy = serializeQualityPolicy((await loadQualityPolicy(env)).policy);
     expect(rawSavedPolicy.endsWith('\n')).toBe(true);
     const parsedSavedPolicy = JSON.parse(rawSavedPolicy) as QualityPolicy;
     assertAllNestedKeysSorted(parsedSavedPolicy);
@@ -172,10 +175,8 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       'src/a-second.ts',
       'src/z-first.ts',
     ]);
-    expect(rawSavedPolicy).toBe(serializeQualityPolicy(parsedSavedPolicy));
 
     // Case 2 Preview: Raising prod error budget 80 -> 100 drops violations 2 -> 1 (< ceiling 2) -> 'offer-tighten'
-    // Verify exact file bytes on disk stay 100% unchanged!
     const previewTighten = await settingsPreviewHandler.execute(ws.ctx, {
       body: {
         budgets: {
@@ -191,10 +192,9 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       kind: 'offer-tighten',
       recommendedCeiling: 1,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(rawSavedPolicy);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(rawSavedPolicy);
 
     // Case 3 Preview: Raising prod error budget 80 -> 150 drops violations to 0 while ceiling is 2 -> 'offer-lock-strict'
-    // Verify exact file bytes on disk stay 100% unchanged!
     const previewStrict = await settingsPreviewHandler.execute(ws.ctx, {
       body: {
         budgets: {
@@ -209,7 +209,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       kind: 'offer-lock-strict',
       recommendedCeiling: 0,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(rawSavedPolicy);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(rawSavedPolicy);
 
     // Anti-whack-a-mole enforcement:
     // Shrink `src/a-second.ts` below 80 (-1), BUT bloat unlisted clean file `src/c-clean.ts` to 90 (+1)!
@@ -242,7 +242,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       code: QUALITY_ERROR_CODES.INVALID_INPUT,
       statusCode: 400,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(rawSavedPolicy);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(rawSavedPolicy);
 
     await expect(
       ratchetsPostHandler.execute(devCtx.ctx, {
@@ -252,7 +252,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       code: QUALITY_ERROR_CODES.INVALID_INPUT,
       statusCode: 400,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(rawSavedPolicy);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(rawSavedPolicy);
 
     const whackCliTighten = (await ratchetUpdateCommand.execute(
       devCtx.cliCtx,
@@ -260,7 +260,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
     )) as CommandFailure;
     expect(whackCliTighten.ok).toBe(false);
     expect(whackCliTighten.error.code).toBe(QUALITY_ERROR_CODES.INVALID_INPUT);
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(rawSavedPolicy);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(rawSavedPolicy);
 
     // Fix `src/c-clean.ts` back to 20 lines so total violations drop to 1 (ONLY `src/z-first.ts`)
     await ws.writeRawFile('src/c-clean.ts', makeTsCodeLines(20));
@@ -291,7 +291,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       code: QUALITY_ERROR_CODES.INVALID_INPUT,
       statusCode: 400,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(rawSavedPolicy);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(rawSavedPolicy);
 
     // Rejecting `tighten` on a standard without an existing ceiling (`budgets:test-file-error`)
     await expect(
@@ -302,9 +302,9 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       code: QUALITY_ERROR_CODES.INVALID_INPUT,
       statusCode: 400,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(rawSavedPolicy);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(rawSavedPolicy);
 
-    // Valid `tighten` (2 -> 1) by developer prunes retired `src/a-second.ts` from `.kb/quality.json` immediately!
+    // Valid `tighten` (2 -> 1) by developer prunes retired `src/a-second.ts` immediately!
     const tightenCli = (await ratchetUpdateCommand.execute(
       devCtx.cliCtx,
       mockCLIInput({
@@ -319,8 +319,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
     expect(tightenCli.previousCeiling).toBe(2);
     expect(tightenCli.newCeiling).toBe(1);
 
-    const policyAfterTightenRaw = await ws.readRawFile(QUALITY_POLICY_PATH);
-    const policyAfterTighten = JSON.parse(policyAfterTightenRaw) as QualityPolicy;
+    const policyAfterTighten = JSON.parse(serializeQualityPolicy((await loadQualityPolicy(env)).policy)) as QualityPolicy;
     assertAllNestedKeysSorted(policyAfterTighten);
     expect(policyAfterTighten.ratchets['budgets:prod-file-error']?.ceilingTotal).toBe(1);
     expect(policyAfterTighten.ratchets['budgets:prod-file-error']?.entries).toEqual({
@@ -341,12 +340,13 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
     expect(lockRes.previousCeiling).toBe(1);
     expect(lockRes.newCeiling).toBe(0);
 
-    const afterLockPolicy = JSON.parse(await ws.readRawFile(QUALITY_POLICY_PATH)) as QualityPolicy;
+    const afterLockPolicy = (await loadQualityPolicy(env)).policy;
     expect(afterLockPolicy.ratchets['budgets:prod-file-error']).toBeUndefined();
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
   });
 
   // case: S-475.4
-  it('enforces the full viewer / developer / project-admin RBAC matrix with zero side effects on 403 and verifies parsed patchJson on read-only workspaces', async () => {
+  it('enforces the full viewer / developer / project-admin RBAC matrix with zero side effects on 403 and supports read-only workspace filesystems', async () => {
     let knipExecCount = 0;
     let knipOrphanFiles = ['src/orphan-v1.ts'];
 
@@ -401,13 +401,14 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
     expect(adminFreezeCli.ok).toBe(true);
     expect(adminFreezeCli.newCeiling).toBe(1);
 
-    const baselinePolicyBytes = await ws.readRawFile(QUALITY_POLICY_PATH);
+    const env = await createExecutionEnv(ws.ctx);
+    const baselinePolicyBytes = serializeQualityPolicy((await loadQualityPolicy(env)).policy);
 
     // 1. `viewer`: can read settings, but EVERY mutation, preview, and provider refresh rejects with 403 KB_AUTH_FORBIDDEN,
-    //    zero provider shell execution, and 100% unchanged .kb/quality.json bytes!
+    //    zero provider shell execution, and 100% unchanged persisted policy!
     const viewer = ws.withRole('viewer');
     const viewerRead = await settingsGetHandler.execute(viewer.ctx, {});
-    expect(viewerRead.policyFileExists).toBe(true);
+    expect(viewerRead.hasCustomConfig).toBe(true);
     expect(viewerRead.policy.ratchets['budgets:prod-file-error']?.ceilingTotal).toBe(1);
 
     await expect(providersRefreshHandler.execute(viewer.ctx, { body: { provider: 'knip' } })).rejects.toMatchObject({
@@ -415,7 +416,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       statusCode: 403,
     });
     expect(knipExecCount).toBe(0);
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselinePolicyBytes);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(baselinePolicyBytes);
 
     await expect(
       settingsPreviewHandler.execute(viewer.ctx, { body: { budgets: DEFAULT_QUALITY_POLICY.budgets } }),
@@ -423,7 +424,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       code: 'KB_AUTH_FORBIDDEN',
       statusCode: 403,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselinePolicyBytes);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(baselinePolicyBytes);
 
     await expect(
       settingsPutHandler.execute(viewer.ctx, { body: { policy: DEFAULT_QUALITY_POLICY } }),
@@ -431,7 +432,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       code: 'KB_AUTH_FORBIDDEN',
       statusCode: 403,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselinePolicyBytes);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(baselinePolicyBytes);
 
     for (const action of ['tighten', 'freeze', 'lock-strict'] as const) {
       await expect(
@@ -442,7 +443,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
         code: 'KB_AUTH_FORBIDDEN',
         statusCode: 403,
       });
-      expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselinePolicyBytes);
+      expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(baselinePolicyBytes);
     }
 
     const viewerTightenCli = (await ratchetUpdateCommand.execute(
@@ -451,13 +452,13 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
     )) as CommandFailure;
     expect(viewerTightenCli.ok).toBe(false);
     expect(viewerTightenCli.error.code).toBe('KB_AUTH_FORBIDDEN');
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselinePolicyBytes);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(baselinePolicyBytes);
 
     // 2. `developer`: CAN read settings & refresh providers (observably updating Knip findings!),
-    //    but gets 403 KB_AUTH_FORBIDDEN on preview, PUT /settings, and freeze with zero disk mutations!
+    //    but gets 403 KB_AUTH_FORBIDDEN on preview, PUT /settings, and freeze with zero policy mutations!
     const developer = ws.withRole('developer');
     const devRead = await settingsGetHandler.execute(developer.ctx, {});
-    expect(devRead.policyFileExists).toBe(true);
+    expect(devRead.hasCustomConfig).toBe(true);
 
     const refreshV1 = await providersRefreshHandler.execute(developer.ctx, { body: { provider: 'knip' } });
     expect(refreshV1.ok).toBe(true);
@@ -483,7 +484,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       code: 'KB_AUTH_FORBIDDEN',
       statusCode: 403,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselinePolicyBytes);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(baselinePolicyBytes);
 
     await expect(
       settingsPutHandler.execute(developer.ctx, { body: { policy: DEFAULT_QUALITY_POLICY } }),
@@ -491,7 +492,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       code: 'KB_AUTH_FORBIDDEN',
       statusCode: 403,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselinePolicyBytes);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(baselinePolicyBytes);
 
     await expect(
       ratchetsPostHandler.execute(developer.ctx, {
@@ -501,7 +502,7 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       code: 'KB_AUTH_FORBIDDEN',
       statusCode: 403,
     });
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselinePolicyBytes);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(baselinePolicyBytes);
 
     const devFreezeCli = (await ratchetUpdateCommand.execute(
       developer.cliCtx,
@@ -509,15 +510,14 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
     )) as CommandFailure;
     expect(devFreezeCli.ok).toBe(false);
     expect(devFreezeCli.error.code).toBe('KB_AUTH_FORBIDDEN');
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselinePolicyBytes);
+    expect(serializeQualityPolicy((await loadQualityPolicy(env)).policy)).toBe(baselinePolicyBytes);
 
-    // 3. Read-only workspace degrades gracefully to full parsed patchJson in REST and QUALITY_POLICY_READONLY in CLI,
-    //    leaving on-disk .kb/quality.json 100% untouched!
+    // 3. Read-only workspace filesystem succeeds natively because settings & ratchets live in platform config / documentDatabase!
     const readonlyAdmin = ws.withRole('project-admin', { readOnlyWrites: true });
     const desiredReadonlyPolicy: QualityPolicy = {
       ...DEFAULT_QUALITY_POLICY,
       budgets: {
-        prodFileLines: { warn: 111, error: 222 },
+        prodFileLines: { warn: 60, error: 85 },
         testFileLines: { warn: 333, error: 444 },
         maxNestingWarn: 5,
       },
@@ -526,21 +526,16 @@ describe('S-475.4 — Settings 3-case preview, canonical policy persistence, ant
       body: { policy: desiredReadonlyPolicy },
     });
     expect(roRestRes.ok).toBe(true);
-    expect(roRestRes.isWorkspaceWritable).toBe(false);
-    expect(typeof roRestRes.patchJson).toBe('string');
-    const parsedPatch = JSON.parse(roRestRes.patchJson!) as QualityPolicy;
-    assertAllNestedKeysSorted(parsedPatch);
-    expect(parsedPatch).toEqual(roRestRes.policy);
-    expect(parsedPatch.budgets).toEqual(desiredReadonlyPolicy.budgets);
-    expect(roRestRes.patchJson).toBe(serializeQualityPolicy(desiredReadonlyPolicy));
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselinePolicyBytes);
+    expect(roRestRes.configSection).toBe(QUALITY_CONFIG_SECTION);
+    expect(roRestRes.policy.budgets).toEqual(desiredReadonlyPolicy.budgets);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
 
     const roCliRes = (await ratchetUpdateCommand.execute(
       readonlyAdmin.cliCtx,
       mockCLIInput({ flags: { mode: 'freeze', standard: 'budgets:prod-file-error', json: true } }),
-    )) as CommandFailure;
-    expect(roCliRes.ok).toBe(false);
-    expect(roCliRes.error.code).toBe(QUALITY_ERROR_CODES.POLICY_READONLY);
-    expect(await ws.readRawFile(QUALITY_POLICY_PATH)).toBe(baselinePolicyBytes);
+    )) as RatchetMutationResponse;
+    expect(roCliRes.ok).toBe(true);
+    expect(roCliRes.newCeiling).toBe(1);
+    expect(await ws.rawFileExists('.kb/quality.json')).toBe(false);
   });
 });

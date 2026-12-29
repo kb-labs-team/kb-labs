@@ -246,12 +246,18 @@ export function HotspotsView({
     {
       key: 'file',
       title: t('hotspots.col.file', undefined, 'File & zone'),
+      width: '36%',
       render: (_val, record) => {
         const { basename, dir } = splitFilePath(record.path);
         return (
           <div className={styles.cellStack}>
             <span className={styles.cellPrimary}>
-              <span className={styles.monoText}>{basename}</span>
+              <span
+                className={[styles.monoText, styles.basenameTruncate].join(' ')}
+                title={record.path}
+              >
+                {basename}
+              </span>
               {record.role === 'test' && (
                 <UITag variant="neutral">
                   {t('hotspots.role.test', undefined, 'Test')}
@@ -268,6 +274,7 @@ export function HotspotsView({
     {
       key: 'lines',
       title: t('hotspots.col.lines', undefined, 'Lines vs. budget'),
+      width: '16%',
       align: 'right',
       render: (_val, record) => (
         <div className={styles.cellStackRight}>
@@ -281,6 +288,7 @@ export function HotspotsView({
     {
       key: 'activity',
       title: t('hotspots.col.activity', undefined, 'Activity'),
+      width: '18%',
       align: 'right',
       render: (_val, record) =>
         isGitRepo ? (
@@ -311,6 +319,7 @@ export function HotspotsView({
     {
       key: 'nesting',
       title: t('hotspots.col.nesting', undefined, 'Max nesting'),
+      width: '15%',
       align: 'right',
       render: (_val, record) => (
         <div className={styles.cellStackRight}>
@@ -326,6 +335,7 @@ export function HotspotsView({
     {
       key: 'trend',
       title: t('hotspots.col.trend', undefined, 'Trend'),
+      width: '15%',
       render: (_val, record) => renderTrendTag(record.trend),
     },
   ];
@@ -370,6 +380,7 @@ export function HotspotsView({
         secondary={
           <UISelect
             aria-label={t('hotspots.filter.zoneAria', undefined, 'Filter by architectural zone')}
+            style={{ minWidth: 168 }}
             value={urlZone ?? '__all__'}
             options={zoneOptions}
             onChange={(val) =>
@@ -424,7 +435,11 @@ export function HotspotsView({
         </section>
       ) : (
         <section
-          className={[styles.panelSurface, styles.keyboardSurface].join(' ')}
+          className={[
+            styles.panelSurface,
+            styles.tablePanelSurface,
+            styles.keyboardSurface,
+          ].join(' ')}
           tabIndex={0}
           onKeyDown={onKeyDown}
         >
@@ -434,17 +449,34 @@ export function HotspotsView({
             dataSource={filteredItems}
             rowKey="path"
             pagination={filteredItems.length > 25 ? { pageSize: 25 } : false}
-            scroll={{ x: 'max-content' }}
             onRow={(record) => ({
               onClick: () => onUpdateParams({ file: record.path }),
             })}
             mobileCardRender={(record) => {
               const { basename, dir } = splitFilePath(record.path);
+              const mobileMetricClass = [
+                record.budgetStatus === 'error' && styles.previewRowMetricError,
+                (record.budgetStatus === 'warn' ||
+                  record.budgetStatus === 'under-ceiling') &&
+                  styles.previewRowMetricWarn,
+              ]
+                .filter(Boolean)
+                .join(' ');
               return (
                 <div className={styles.mobileCardStack}>
                   <div className={styles.mobileCardTop}>
-                    <span className={[styles.cellPrimary, styles.monoText].join(' ')}>
-                      {basename}
+                    <span className={styles.cellPrimary}>
+                      <span
+                        className={[styles.monoText, styles.basenameTruncate].join(' ')}
+                        title={record.path}
+                      >
+                        {basename}
+                      </span>
+                      {record.role === 'test' && (
+                        <UITag variant="neutral">
+                          {t('hotspots.role.test', undefined, 'Test')}
+                        </UITag>
+                      )}
                     </span>
                     {renderTrendTag(record.trend)}
                   </div>
@@ -452,7 +484,7 @@ export function HotspotsView({
                     {formatZoneAndDir(record.zoneLabel, dir)}
                   </span>
                   <div className={styles.mobileCardMetaRow}>
-                    <span>
+                    <span className={mobileMetricClass || undefined}>
                       {`${formatNumber(record.codeLines, undefined, locale)} / ${formatNumber(record.budgetError, undefined, locale)}`}
                     </span>
                     <span>

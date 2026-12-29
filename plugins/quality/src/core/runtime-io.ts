@@ -1,4 +1,5 @@
 import {
+  parseJsonc,
   useActivity,
   useConfig,
   type ICache,
@@ -27,8 +28,42 @@ export interface QualityExecutionEnv {
   documentDatabase?: IDocumentDatabase;
   activity?: QualityActivityClient;
   logger?: ILogger;
+  pluginConfig?: Record<string, unknown>;
   runtimeSettings: QualityRuntimeSettings;
   executionHostType?: 'local' | 'cloud';
+}
+
+const LOCAL_KB_CONFIG_CANDIDATES = [
+  '.kb/kb.config.jsonc',
+  '.kb/kb.config.json',
+  'kb.config.jsonc',
+  'kb.config.json',
+] as const;
+
+async function readLiveDiskPluginConfig(
+  fs: QualityFs,
+): Promise<Record<string, unknown> | undefined> {
+  for (const candidate of LOCAL_KB_CONFIG_CANDIDATES) {
+    try {
+      if (!(await fs.exists(candidate))) {
+        continue;
+      }
+      const text = await fs.readFile(candidate, 'utf-8');
+      const parsed = parseJsonc(text) as Record<string, unknown> | null;
+      const pluginsObj =
+        parsed && typeof parsed.plugins === 'object' && parsed.plugins !== null
+          ? (parsed.plugins as Record<string, unknown>)
+          : undefined;
+      const qualitySection = pluginsObj?.quality ?? pluginsObj?.['@kb-labs/quality'];
+      if (qualitySection && typeof qualitySection === 'object' && !Array.isArray(qualitySection)) {
+        return qualitySection as Record<string, unknown>;
+      }
+      return undefined;
+    } catch {
+      // Ignore transient parse or permission errors and rely on useConfig().
+    }
+  }
+  return undefined;
 }
 
 function normalizeRuntimeSettings(raw: unknown): QualityRuntimeSettings {
@@ -60,13 +95,19 @@ export async function createExecutionEnv(
 ): Promise<QualityExecutionEnv> {
   let rawConfig: unknown = ctx.config;
   try {
-    const loaded = await useConfig<Partial<QualityRuntimeSettings>>();
+    const loaded = await useConfig<Record<string, unknown>>();
     if (loaded && typeof loaded === 'object') {
       rawConfig = loaded;
     }
   } catch {
     // Fallback to ctx.config or default runtime settings when config service is absent.
   }
+
+  const baseConfig =
+    rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig)
+      ? (rawConfig as Record<string, unknown>)
+      : undefined;
+  const pluginConfig = baseConfig ?? (await readLiveDiskPluginConfig(ctx.runtime.fs));
 
   let activity: QualityActivityClient | undefined = ctx.platform.activity;
   if (!activity) {
@@ -86,6 +127,7 @@ export async function createExecutionEnv(
     documentDatabase: ctx.platform.documentDatabase,
     activity,
     logger: ctx.platform.logger,
+    ...(pluginConfig ? { pluginConfig } : {}),
     runtimeSettings: normalizeRuntimeSettings(rawConfig),
     executionHostType: ctx.executionHostType,
   };
