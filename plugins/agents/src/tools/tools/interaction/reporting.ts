@@ -4,9 +4,13 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type {
-  ClaimVerificationResult,
-  KernelState,
+import { validatePath } from '../../utils.js';
+import { FILESYSTEM_CONFIG } from '../../config.js';
+import { computeHash } from '../filesystem/filesystem.js';
+import {
+  REPORT_OUTCOMES,
+  type ClaimVerificationResult,
+  type KernelState,
 } from '../../../contracts/index.js';
 import type { Tool, ToolContext, ToolResponseRequirements } from '../../types.js';
 
@@ -39,7 +43,30 @@ async function resolveResponseRequirements(
   }
 }
 
+// The write tool remembers the exact bytes it produced. This evidence is
+// local to this run and never substitutes for an explicitly required read.
+function matchesCurrentFiles(context: ToolContext, answer: string): boolean {
+  if (!context.filesReadHash?.size || /RuntimeEngine|projectKernelPrompt|compactKernelState|line \d+/i.test(answer)) {
+    return false;
+  }
+  const paths = new Set(answer.match(/[\w./-]+\.(?:[cm]?[jt]sx?|json|css|scss|md)\b/g) ?? []);
+  if (!paths.size || paths.size > 6) { return false; }
+  for (const file of paths) {
+    const saved = context.filesReadHash.get(file);
+    if (!saved) { return false; }
+    try {
+      const target = validatePath(context.workingDir, file, { blockInternalKbState: true });
+      if (!target.valid) { return false; }
+      const stat = fs.statSync(target.resolved);
+      if (!stat.isFile() || stat.size > FILESYSTEM_CONFIG.maxWriteSize ||
+          computeHash(fs.readFileSync(target.resolved, 'utf8')) !== saved) { return false; }
+    } catch { return false; }
+  }
+  return true;
+}
+
 function deterministicVerification(
+  context: ToolContext,
   answer: string,
   kernel: KernelState | null | undefined,
   responseRequirements?: ToolResponseRequirements | null,
@@ -67,10 +94,10 @@ function deterministicVerification(
     };
   }
 
-  if (fileLikeClaims && !hasFileEvidence) {
+  if (fileLikeClaims && !hasFileEvidence && !matchesCurrentFiles(context, answer)) {
     return {
       verdict: 'block',
-      rationale: 'Code/file claims require fs_read-backed evidence before report is allowed.',
+      rationale: 'Read the referenced files with fs_read to report project state. For proposed steps only, use outcome=guidance.',
       requirements: {
         allowsMemoryOnlyRecall: false,
         needsDirectToolEvidence: true,
@@ -192,13 +219,18 @@ export function createReportTool(context: ToolContext): Tool {
       type: 'function' as const,
       function: {
         name: 'report',
-        description: `Report your answer and exit. Include specific findings with file paths and code snippets as evidence.`,
+        description: `Report your answer and exit. Cite evidence for observed results. Use outcome=guidance for advice about future steps.`,
         parameters: {
           type: 'object' as const,
           properties: {
             answer: {
               type: 'string' as const,
-              description: 'Synthesized answer with specific details, file references, and code snippets. Be concise but complete.',
+              description: 'Concise, complete answer to the user.',
+            },
+            outcome: {
+              type: 'string' as const,
+              enum: [...REPORT_OUTCOMES],
+              description: 'Use guidance for proposed steps only. Use completed only for verified work. Report blocked or failed when applicable.',
             },
             confidence: {
               type: 'number' as const,
@@ -255,8 +287,24 @@ export function createReportTool(context: ToolContext): Tool {
           metadata: { code: 'INSUFFICIENT_EVIDENCE' },
         };
       }
+      // Proposed paths are not observations about files in the checkout.
+      // Only a permissive task policy can accept advice in place of a result.
+      if (input.outcome === 'guidance') {
+        if (!required?.allowsInference || required.needsFileBackedClaims || required.needsDirectToolEvidence) {
+          return {
+            success: false,
+            output: 'This task requires evidence. Inspect the requested sources before reporting results.',
+            metadata: { code: 'INSUFFICIENT_EVIDENCE' },
+          };
+        }
+        return {
+          success: true,
+          output: '',
+          metadata: { answer, confidence, outcome: 'guidance', earlyExit: true },
+        };
+      }
       const verification = verifyEvidenceBackedRecall(answer, kernel, requirements)
-        ?? deterministicVerification(answer, kernel, requirements);
+        ?? deterministicVerification(context, answer, kernel, requirements);
       if (verification.verdict === 'block') {
         return {
           success: false,
@@ -270,6 +318,7 @@ export function createReportTool(context: ToolContext): Tool {
         output: '', // Intentionally empty - agent should exit after calling this
         metadata: {
           answer,
+          outcome: input.outcome,
           confidence,
           earlyExit: true,
           verification,

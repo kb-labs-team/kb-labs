@@ -185,7 +185,7 @@ export class LoopContextImpl implements LoopContext {
     this.messages.push(assistantMessage);
 
     // Run afterLLMCall middleware
-    await this.pipeline.afterLLMCall(llmCtx, result);
+    await this.pipeline.afterLLMCall({ ...llmCtx, messages, tools }, result);
 
     return result;
   }

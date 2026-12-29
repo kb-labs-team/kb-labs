@@ -1115,11 +1115,12 @@ export class SessionManager {
   async attachFileChangesToTurn(
     sessionId: string,
     runId: string,
-    fileChanges: FileChangeSummary[]
+    fileChanges: FileChangeSummary[],
+    projectRootChanges = false,
   ): Promise<void> {
     const key = this.stateKey(sessionId);
     const prev = this.writeQueues.get(key) ?? Promise.resolve();
-    const next = prev.then(() => this._attachFileChangesToTurn(sessionId, runId, fileChanges));
+    const next = prev.then(() => this._attachFileChangesToTurn(sessionId, runId, fileChanges, projectRootChanges));
     this.writeQueues.set(key, next.catch(() => {}));
     return next;
   }
@@ -1127,7 +1128,8 @@ export class SessionManager {
   private async _attachFileChangesToTurn(
     sessionId: string,
     runId: string,
-    fileChanges: FileChangeSummary[]
+    fileChanges: FileChangeSummary[],
+    projectRootChanges = false,
   ): Promise<void> {
     const turnsPath = this.getTurnsPath(sessionId);
 
@@ -1148,6 +1150,7 @@ export class SessionManager {
     }
 
     turns[turnIndex]!.metadata.fileChanges = fileChanges;
+    turns[turnIndex]!.metadata.projectRootChanges = projectRootChanges;
     await publishTurns(turnsPath, turns);
     await this.persistTurnToDb(sessionId, turns[turnIndex]!);
   }

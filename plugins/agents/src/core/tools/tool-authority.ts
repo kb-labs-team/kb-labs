@@ -1,3 +1,4 @@
+import { pluginSourceBatch } from '../../tools/tools/filesystem/plugin-source-batch.js';
 import { lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { isToolPermittedByAccessProfile, type ThreadAccessProfileId } from './access-profile.js';
@@ -87,7 +88,7 @@ export function eligibleForAutomaticExecution(request: ToolAuthorityRequest): bo
 }
 
 export class ConfirmationError extends Error {
-  constructor(reason: 'expired' | 'delivery failed' | 'unavailable for this run' | 'requires an updated Activity host' | 'no longer valid') {
+  constructor(reason: 'expired' | 'delivery failed' | 'unavailable for this run' | 'requires an updated Activity host' | 'no longer valid' | 'could not read the answer. Retry the operation.') {
     super('Confirmation ' + reason);
   }
 }
@@ -127,6 +128,10 @@ export async function authorizeTool(
     if (!profileDecision.allowed) {
       return { allowed: false, reason: profileDecision.reason ?? 'Blocked by thread access profile' };
     }
+  }
+  if (request.name === 'fs_write') {
+    const batch = pluginSourceBatch(request.workingDir, request.input);
+    if (batch && 'error' in batch) { return { allowed: false, reason: batch.error }; }
   }
   if (request.readOnly || (request.name === 'report' && request.capability === 'interaction')) {
     return { allowed: true, reason: 'Read or reporting permitted' };

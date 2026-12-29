@@ -24,6 +24,7 @@ export default createPluginConfig({
   ],
   external: ['react', 'react-dom'],
   esbuildOptions(options) {
+    options.loader = { ...options.loader, '.md': 'text' };
     options.jsx = 'automatic';
     return options;
   },

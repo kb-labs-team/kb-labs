@@ -1,0 +1,38 @@
+.offer {
+  width: min(840px, calc(100% - 40px));
+  margin: 0 auto 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border-radius: 12px;
+  display: grid;
+  gap: 6px;
+  max-height: 34vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.actions {
+  display: flex;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+.meta {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.offer code {
+  font-size: 12px;
+  white-space: normal;
+}
+.error {
+  color: var(--text-error, #ca3939);
+}

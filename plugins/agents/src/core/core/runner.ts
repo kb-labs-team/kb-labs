@@ -1,3 +1,5 @@
+import { REPORT_OUTCOMES } from '../../contracts/index.js';
+import { evaluateDelegatedOutcome } from './delegated-outcome.js';
 /**
  * SDKAgentRunner — clean agent implementation via AgentSDK.
  *
@@ -48,7 +50,7 @@ import { AGENT_ANALYTICS_EVENTS, publicAssistantText } from '../../contracts/ind
 import type { AgentConfig, LLMTier, TaskResult, SpawnAgentRequest, SpawnAgentResult, SubAgentPreset } from '../../contracts/index.js';
 import type { Turn } from '../../contracts/index.js';
 import type { AgentSDK, IAgentRunner } from '../../sdk/index.js';
-import { RuntimeEngine } from '../../runtime/index.js';
+import { RuntimeEngine, type RunCompletionResult } from '../../runtime/index.js';
 import { SessionArtifactStore } from '../../store/index.js';
 import { LinearExecutionLoop } from '../execution/linear-execution-loop.js';
 import { createDefaultRunEvaluator } from '../execution/default-run-evaluator.js';
@@ -74,6 +76,7 @@ import { AnalyticsMiddleware } from '../middleware/builtin/analytics-middleware.
 import { ChangeTrackingMiddleware, getFileChangeSummaries } from '../middleware/builtin/change-tracking-middleware.js';
 import { TaskMiddleware } from '../middleware/builtin/task-middleware.js';
 import { discoverWorkspace } from '../execution/workspace-discovery.js';
+import { PendingOperations } from '../tools/pending-operations.js';
 import { ToolInputNormalizer } from '../tools/tool-input-normalizer.js';
 import { createAsyncTaskToolPack } from '../tools/async-task-pack.js';
 import { SessionManager } from '../planning/session-manager.js';
@@ -111,6 +114,12 @@ type QualityGateResult = {
   status: 'pass' | 'partial' | 'fail';
   score: number;
   reasons: string[];
+}
+
+function validationFailure(completion: RunCompletionResult): string | undefined {
+  if (!completion.blockedByPolicy) { return; }
+  const reason = completion.validationResults.find(result => result.verdict === 'block')?.rationale;
+  return 'Final output failed runtime profile validation: ' + (reason ?? 'blocked by completion policy');
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -292,8 +301,10 @@ export class SDKAgentRunner implements IAgentRunner {
         { durationMs: Date.now() - tierStartedAt, toolCallsTotal: 0, toolSuccessCount: 0, toolErrorCount: 0 },
       );
     }
+    const capabilities = await Promise.resolve().then(() => llm.getProtocolCapabilities?.()).catch(() => undefined);
+    const window = capabilities?.contextWindowTokens;
+    const modelWindowTokens = typeof window === 'number' && Number.isFinite(window) && window > 0 ? window : null;
     if (this.config.reasoningEffort) {
-      const capabilities = await llm.getProtocolCapabilities?.();
       if (!capabilities?.reasoningEfforts?.includes(this.config.reasoningEffort)) {
         return this.withMetrics(
           this.failResult(`Reasoning effort "${this.config.reasoningEffort}" is unavailable for tier "${tier}"`, 0),
@@ -414,6 +425,8 @@ export class SDKAgentRunner implements IAgentRunner {
       maxOutputLength: 8000,
       slidingWindowSize: 10,
       enableCompaction: true,
+      compactionThreshold: Math.min(DEFAULT_CONTEXT_SETTINGS.threshold,
+        modelWindowTokens ? Math.floor(modelWindowTokens * 0.6) : DEFAULT_CONTEXT_SETTINGS.threshold),
     });
 
     // FactSheetMiddleware — structured working memory (order=20)
@@ -475,8 +488,9 @@ export class SDKAgentRunner implements IAgentRunner {
       reflection: true, taskClassifier: true, smartSummarizer: true,
       tierEscalation: this.config.enableEscalation !== false,
     };
+    const pending = new PendingOperations();
     const pipeline = new MiddlewarePipeline(
-      [observabilityMw, changeTrackingMw, budgetMw, contextFilterMw, factSheetMw, taskMw, progressMw, analyticsMw, ...this.sdk.middlewares],
+      [observabilityMw, pending, changeTrackingMw, budgetMw, contextFilterMw, factSheetMw, taskMw, progressMw, analyticsMw, ...this.sdk.middlewares],
       {
         featureFlags,
         onError: (middlewareName, hookName, error) => {
@@ -489,6 +503,8 @@ export class SDKAgentRunner implements IAgentRunner {
     // ── 8. RunContext ──────────────────────────────────────────────────────
     const requestId = randomUUID();
     const toolLoading = new RunToolLoading(toolManager, [
+      ...(this.config.toolPolicy?.accessProfile === 'dev' && this.config.mode?.mode !== 'plan' && !this.config.parentAgentId
+        ? ['fs_write', 'fs_patch', 'fs_replace'] : []),
       ...(this.config.eagerToolNames ?? []), ...(this.config.parentAgentId ? ['ask_parent'] : []),
     ]);
     const tools = toolLoading.getTools();
@@ -519,15 +535,17 @@ export class SDKAgentRunner implements IAgentRunner {
       ? await runtimeEngine.tryResolveDirectAnswer([])
       : null;
     if (runtimeEngine && directAnswer && this.config.sessionId) {
-      await runtimeEngine.completeRun({
+      const completion = await runtimeEngine.completeRun({
         sessionId: this.config.sessionId,
         mode: this.config.mode?.mode,
         summary: directAnswer.answer,
         filesRead: directAnswer.filesRead,
       });
+      const blocked = validationFailure(completion);
+      await toolManager.disposeAll();
       const directResult: TaskResult = {
-        success: true,
-        summary: directAnswer.answer,
+        success: !blocked,
+        summary: blocked ?? directAnswer.answer,
         filesCreated: [],
         filesModified: [],
         filesRead: directAnswer.filesRead,
@@ -639,11 +657,7 @@ export class SDKAgentRunner implements IAgentRunner {
         sessionId: this.config.sessionId,
         systemSections,
         mcpToolNames: new Set(toolManager.getTools().filter(tool => tool.source === 'mcp').map(tool => tool.qualifiedName)),
-        modelWindowTokens: await Promise.resolve().then(() => llm.getProtocolCapabilities?.())
-          .then(capabilities => {
-            const window = capabilities?.contextWindowTokens;
-            return typeof window === 'number' && Number.isFinite(window) && window > 0 ? window : null;
-          }).catch(() => null),
+        modelWindowTokens,
       } : undefined,
       toolLoading,
     );
@@ -699,18 +713,6 @@ export class SDKAgentRunner implements IAgentRunner {
 
     const output = loopResult.result;
 
-    // Store final answer in meta so ObservabilityMiddleware can include it in agent:end
-    if (output.answer) {
-      run.meta.set('agent', 'finalAnswer', output.answer);
-    }
-
-    await pipeline.onStop(run, output.reasonCode);
-    if (output.success) {
-      await pipeline.onComplete(run);
-    }
-
-    await toolManager.disposeAll();
-
     // Read file tracking from run.meta (populated by ObservabilityMiddleware)
     const filesRead = run.meta.get<string[]>('files', 'read') ?? [];
     const filesModified = run.meta.get<string[]>('files', 'modified') ?? [];
@@ -724,6 +726,7 @@ export class SDKAgentRunner implements IAgentRunner {
 
     let taskResult: TaskResult = {
       success: output.success,
+      reportOutcome: REPORT_OUTCOMES.find(value => value === completionMetadata['outcome']),
       summary: output.answer,
       filesCreated,
       filesModified,
@@ -745,61 +748,77 @@ export class SDKAgentRunner implements IAgentRunner {
       },
     };
 
-    for (const mapper of runtimeProfileResultMappers) {
-      const mapped = await mapper.map({
-        state: runtimeEngine?.getKernel() ?? null,
-        answer: taskResult.summary,
-        mode: this.config.mode?.mode === 'execute'
-          ? 'autonomous'
-          : 'assistant',
-        task,
-        sessionId: this.config.sessionId,
-        workingDir: this.config.workingDir,
-        metadata: completionMetadata,
-      });
-      if (!mapped) {
-        continue;
+    // Validate before onStop publishes agent:end to the transcript and trace.
+    try {
+      for (const mapper of runtimeProfileResultMappers) {
+        const mapped = await mapper.map({
+          state: runtimeEngine?.getKernel() ?? null,
+          answer: taskResult.summary,
+          mode: this.config.mode?.mode === 'execute'
+            ? 'autonomous'
+            : 'assistant',
+          task,
+          sessionId: this.config.sessionId,
+          workingDir: this.config.workingDir,
+          metadata: completionMetadata,
+        });
+        if (!mapped) {
+          continue;
+        }
+        if (mapped.summary) {
+          taskResult.summary = mapped.summary;
+        }
+        if (mapped.taskResult) {
+          taskResult = {
+            ...taskResult,
+            ...mapped.taskResult,
+            success: taskResult.success && mapped.taskResult.success !== false,
+            metrics: {
+              ...(taskResult.metrics ?? {}),
+              ...((mapped.taskResult.metrics as Record<string, unknown> | undefined) ?? {}),
+            },
+          };
+        }
+        if (mapped.runtimeMetadata) {
+          Object.assign(completionMetadata, mapped.runtimeMetadata);
+        }
       }
-      if (mapped.summary) {
-        taskResult.summary = mapped.summary;
+
+      const unresolved = pending.error();
+      if (taskResult.success && unresolved) {
+        taskResult = { ...taskResult, success: false, summary: unresolved, error: unresolved };
       }
-      if (mapped.taskResult) {
+      if (runtimeEngine && this.config.sessionId) {
+        const completion = await runtimeEngine.completeRun({
+          sessionId: this.config.sessionId,
+          runId: requestId,
+          mode: this.config.mode?.mode,
+          summary: taskResult.summary,
+          filesRead,
+          filesModified,
+          filesCreated,
+          metadata: Object.keys(completionMetadata).length > 0 ? completionMetadata : undefined,
+        });
+        const blocked = validationFailure(completion);
         taskResult = {
           ...taskResult,
-          ...mapped.taskResult,
+          success: taskResult.success && !blocked,
+          summary: blocked ?? taskResult.summary,
           metrics: {
             ...(taskResult.metrics ?? {}),
-            ...((mapped.taskResult.metrics as Record<string, unknown> | undefined) ?? {}),
+            runtimeCompletion: completion,
           },
         };
       }
-      if (mapped.runtimeMetadata) {
-        Object.assign(completionMetadata, mapped.runtimeMetadata);
-      }
+    } catch {
+      taskResult = { ...taskResult, success: false, summary: 'Runtime validation failed. Retry the run.' };
     }
-
-    if (runtimeEngine && this.config.sessionId) {
-      const completion = await runtimeEngine.completeRun({
-        sessionId: this.config.sessionId,
-        runId: requestId,
-        mode: this.config.mode?.mode,
-        summary: taskResult.summary,
-        filesRead,
-        filesModified,
-        filesCreated,
-        metadata: Object.keys(completionMetadata).length > 0 ? completionMetadata : undefined,
-      });
-      taskResult = {
-        ...taskResult,
-        success: taskResult.success && !completion.blockedByPolicy,
-        summary: completion.blockedByPolicy
-          ? `Final output failed runtime profile validation: ${completion.validationResults.find((result) => result.verdict === 'block')?.rationale ?? 'blocked by completion policy'}`
-          : taskResult.summary,
-        metrics: {
-          ...(taskResult.metrics ?? {}),
-          runtimeCompletion: completion,
-        },
-      };
+    run.meta.set('agent', 'finalAnswer', taskResult.summary);
+    try {
+      await pipeline.onStop(run, output.success && !taskResult.success ? 'validation_failed' : output.reasonCode);
+      if (taskResult.success) { await pipeline.onComplete(run); }
+    } finally {
+      await toolManager.disposeAll();
     }
 
     return this.withMetrics(taskResult, {
@@ -948,9 +967,12 @@ export class SDKAgentRunner implements IAgentRunner {
     const preset: SubAgentPreset = request.preset ?? 'research';
 
     try {
-      const result = await childRunner.execute(request.task);
+      const result = await childRunner.execute(request.requiredArtifacts?.length
+        ? request.task + '\n\nRequired changed files: ' + JSON.stringify(request.requiredArtifacts)
+        : request.task);
+      const checked = evaluateDelegatedOutcome(request, result, childConfig.workingDir);
       return {
-        success: result.success,
+        success: checked.success,
         summary: result.summary,
         filesRead: result.filesRead,
         filesModified: result.filesModified,
@@ -958,7 +980,7 @@ export class SDKAgentRunner implements IAgentRunner {
         iterations: result.iterations,
         tokensUsed: result.tokensUsed,
         durationMs: Date.now() - startedAt,
-        error: result.error,
+        error: checked.error,
         preset,
       };
     } catch (error) {
@@ -1022,6 +1044,7 @@ export class SDKAgentRunner implements IAgentRunner {
     const { createToolRegistry } = await import('../../tools/index.js');
 
     const toolRegistry = createToolRegistry({
+      sessionRootDir: this.config.sessionStorageDir,
       workingDir: this.config.workingDir,
       tenantId: this.config.tenantId,
       projectId: this.config.projectId,

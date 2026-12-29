@@ -158,7 +158,7 @@ export class TurnAssembler {
 
   /**
    * Derive turn ID from event.
-   * For root agents: use agentId
+   * Root turns belong to a run. External runners reuse their agent ID.
    * For sub-agents: return null (handled separately)
    */
   private getTurnId(event: AgentEvent): string | null {
@@ -167,7 +167,8 @@ export class TurnAssembler {
       case 'agent:end':
       case 'agent:error':
         // Root agent events = turn boundaries
-        return event.parentAgentId ? null : `turn-${event.agentId}`;
+        if (event.parentAgentId) { return null; }
+        return event.runId ? `turn-${event.runId}-assistant` : `turn-${event.agentId}`;
 
       case 'tool:confirmation':
       case 'public:progress':
@@ -491,7 +492,11 @@ export class TurnAssembler {
       }
 
       case 'agent:end': {
-        if (!event.data.success && event.data.stopReason === 'error' && !turn.error) {
+        if (event.data.success === false && !turn.error) {
+          if (event.data.stopReason === 'abort_signal') {
+            turn.status = 'cancelled';
+            return true;
+          }
           this.recordFailure(turn, event.timestamp, event.data.summary || 'Agent failed');
           return true;
         }

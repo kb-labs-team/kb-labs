@@ -112,6 +112,8 @@ export interface ConversationSnapshotMessage {
     activeRunId?: string;
     runStatus?: 'running' | 'stopping';
     recoveryStatus?: 'interrupted';
+    /** Persisted owner for matching late completions only. Does not grant control. */
+    interruptedRunId?: string;
     pendingMessages: PendingMessage[];
     queueRevision: number;
     /** Total turns in session */

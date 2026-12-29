@@ -213,8 +213,8 @@ export class ToolInputNormalizer implements InputNormalizer {
     const attempts = (this.fileReadAttempts.get(filePath) ?? 0) + 1;
     this.fileReadAttempts.set(filePath, attempts);
 
-    // If user explicitly requested a large limit, respect it (capped)
-    if (requestedLimit && requestedLimit >= 120) {
+    // Explicit windows must never grow to a tier baseline.
+    if (requestedLimit && requestedLimit > 0) {
       return Math.min(MAX_READ_LIMIT, requestedLimit);
     }
 
@@ -224,8 +224,8 @@ export class ToolInputNormalizer implements InputNormalizer {
 
     if (fileLines !== null) {
       if (fileLines <= SMALL_FILE_THRESHOLD) {
-        // Small file — read it all
-        baseline = Math.min(MAX_READ_LIMIT, fileLines);
+        // The size estimate selects a tier only. Let fs_read find the actual EOF.
+        return MAX_READ_LIMIT;
       } else if (fileLines >= 3000) {
         baseline = TIER_BASELINES_LARGE_FILE[tier as keyof typeof TIER_BASELINES_LARGE_FILE] ?? TIER_BASELINES_LARGE_FILE.medium;
       } else if (fileLines >= 1500) {
@@ -238,11 +238,6 @@ export class ToolInputNormalizer implements InputNormalizer {
       baseline = Math.min(MAX_READ_LIMIT, Math.round(baseline * 1.6));
     } else if (attempts >= 3) {
       baseline = Math.min(MAX_READ_LIMIT, Math.round(baseline * 1.4));
-    }
-
-    // If user requested a small limit, use at least the baseline
-    if (requestedLimit && requestedLimit > 0) {
-      return Math.min(MAX_READ_LIMIT, Math.max(requestedLimit, baseline));
     }
 
     return Math.min(MAX_READ_LIMIT, baseline);

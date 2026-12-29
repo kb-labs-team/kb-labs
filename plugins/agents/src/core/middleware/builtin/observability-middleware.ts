@@ -19,6 +19,7 @@
  *   - SDKAgentRunner reads these at the end to build TaskResult
  */
 
+import { batchSnapshots } from './change-tracking-middleware.js';
 import type {
   RunContext,
   LLMCtx,
@@ -40,7 +41,7 @@ import type {
 // ── File-tracking tool name → operation mapping ────────────────────────────
 
 const FILE_READ_TOOLS = new Set(['fs_read', 'fs_list']);
-const FILE_WRITE_TOOLS = new Set(['fs_write', 'fs_patch']);
+const FILE_WRITE_TOOLS = new Set(['fs_write', 'fs_patch', 'fs_replace']);
 const FILE_CREATE_TOOLS = new Set(['fs_write']); // fs_write creates if not exists
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -66,9 +67,16 @@ function addToMeta(meta: ContextMeta, key: 'read' | 'modified' | 'created', file
 }
 
 function trackFilesInMeta(ctx: ToolExecCtx, result: ToolOutput): void {
+  const meta = ctx.run.meta;
+  const batch = batchSnapshots(ctx.toolName, result.metadata);
+  if (batch) {
+    for (const { filePath, changeSnapshot } of batch) {
+      addToMeta(meta, changeSnapshot.beforeContent === undefined ? 'created' : 'modified', filePath);
+    }
+    return;
+  }
   if (!result.success) {return;}
 
-  const meta = ctx.run.meta;
   const toolName = ctx.toolName;
   const input = ctx.input;
 
@@ -107,8 +115,6 @@ export class ObservabilityMiddleware {
   private _toolStartedAt = new Map<string, number>();
   private _lastIteration = 0;
   private _totalTokens = 0;
-  private _pendingDebug: { systemPrompt: string; messages: ReadonlyArray<{ role: string; content: unknown }> } | null = null;
-
   /** Extra metadata injected before onStart — set by runner after workspace discovery. */
   startMeta?: {
     budget?: { maxTokens: number; softLimitRatio: number; hardLimitRatio: number };
@@ -273,12 +279,6 @@ export class ObservabilityMiddleware {
       systemPromptChars,
     });
 
-    // Always capture for tracing — emitted to eventBus unconditionally
-    this._pendingDebug = {
-      systemPrompt: typeof sysMsg?.content === 'string' ? sysMsg.content : '',
-      messages: ctx.messages,
-    };
-
     // Also emit llm:start directly to onEvent for CLI spinner
     const event: LLMStartEvent = {
       ...makeBase('llm:start', this.agentId, this.parentAgentId, this.sessionId),
@@ -311,19 +311,16 @@ export class ObservabilityMiddleware {
       content: result.content,
     });
 
-    if (this._pendingDebug) {
-      // Always emit to eventBus (persisted to NDJSON trace)
-      ctx.run.eventBus.emit('llm:debug', {
-        iteration: ctx.run.iteration,
-        systemPrompt: this._pendingDebug.systemPrompt,
-        messages: this._pendingDebug.messages.map(m => ({
-          role: m.role,
-          content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
-        })),
-        responseContent: result.content,
-      });
-      this._pendingDebug = null;
-    }
+    // afterLLMCall receives the effective, filtered request.
+    ctx.run.eventBus.emit('llm:debug', {
+      iteration: ctx.run.iteration,
+      systemPrompt: ctx.messages.find(m => m.role === 'system')?.content ?? '',
+      messages: ctx.messages.map(m => ({
+        role: m.role,
+        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+      })),
+      responseContent: result.content,
+    });
   }
 
   // ── Tool hooks — emit to bus; also emit tool:start directly for CLI ────
@@ -333,7 +330,9 @@ export class ObservabilityMiddleware {
 
     const data = {
       toolName: ctx.toolName,
-      input: ctx.input,
+      input: ctx.toolName === 'fs_write' && Array.isArray(ctx.input.additionalFiles)
+        ? { path: ctx.input.path }
+        : ctx.input,
       ...(ctx.mcpServerId ? { metadata: { mcpServerId: ctx.mcpServerId, mcpOperation: ctx.mcpOperation } } : {}),
     };
     ctx.run.eventBus.emit('tool:start', {
@@ -367,7 +366,7 @@ export class ObservabilityMiddleware {
       durationMs,
       outputLength: result.output.length,
       output: result.output,
-      metadata: result.metadata as Record<string, unknown> | undefined,
+      metadata: batchSnapshots(ctx.toolName, result.metadata) ? undefined : result.metadata,
     });
     // tool:end UI event is delivered via bus subscription in onStart
   }

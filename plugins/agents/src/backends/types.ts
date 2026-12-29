@@ -5,9 +5,9 @@
  * REST, and tests share one versioned capability contract per runner.
  */
 
-import type { ToolPolicyMode } from '../core/tools/tool-authority.js';
+import type { ToolAuthorityServices, ToolPolicyMode } from '../core/tools/tool-authority.js';
 import type { ThreadAccessProfileId } from '../core/tools/access-profile.js';
-import type { AgentEvent } from '../contracts/index.js';
+import type { AgentEvent, PackedTool } from '../contracts/index.js';
 
 export const AGENT_BACKEND_IDS = ['native', 'codex', 'agy', 'claude', 'gemini'] as const;
 export type AgentBackendId = (typeof AGENT_BACKEND_IDS)[number];
@@ -75,6 +75,11 @@ export interface CliRunnerConfig {
   readonly toolPolicyMode: ToolPolicyMode;
   readonly accessProfileId: ThreadAccessProfileId;
   readonly policyRevision: number;
+  readonly interactive?: ToolAuthorityServices & {
+    tools: readonly PackedTool[];
+    confirm: NonNullable<ToolAuthorityServices['confirm']>;
+    history?: string;
+  };
   readonly systemInstructions?: string;
   readonly model?: string;
   readonly binaryPath?: string;

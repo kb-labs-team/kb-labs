@@ -26,15 +26,32 @@ describe('SystemPromptBuilder', () => {
     expect(prompt).toContain('NEVER answer from memory');
   });
 
+  // case: S-472.1
   it('includes delegation section for main agents', async () => {
     const prompt = await builder.build(makeInput({ isSubAgent: false }));
-    expect(prompt).toContain('tool_search for delegation');
+    expect(prompt).toContain('Delegate only when');
     expect(prompt).toContain('Delegation');
+  });
+
+  // case: S-472.2
+  it('encourages efficient evidence gathering while retaining verification', async () => {
+    const prompt = await builder.build(makeInput());
+    expect(prompt).toContain('Batch independent tool calls');
+    expect(prompt).toContain('Reuse current evidence');
+    expect(prompt).toContain('Verify relevant changes');
+  });
+
+  // case: S-472.10
+  it('distinguishes defaults from observed project state', async () => {
+    const prompt = await builder.build(makeInput());
+    expect(prompt).toContain('For general advice, a relevant guide can suffice');
+    expect(prompt).toContain('inspect the project for claims about its current state');
   });
 
   it('excludes delegation section for sub-agents', async () => {
     const prompt = await builder.build(makeInput({ isSubAgent: true }));
     expect(prompt).not.toContain('# Delegation');
+    expect(prompt).toContain('completed, blocked, or failed');
   });
 
   it('includes session continuity note when session present', async () => {

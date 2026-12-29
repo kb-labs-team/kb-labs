@@ -13,7 +13,7 @@ export const TOOL_SEARCH_DEFINITION: ToolDefinition = {
   },
 };
 
-const BASE_NAMES = ['fs_read', 'fs_list', 'grep_search', 'shell_exec', 'ask_user', 'report'];
+const BASE_NAMES = ['skill_read', 'fs_read', 'fs_list', 'grep_search', 'shell_exec', 'ask_user', 'report'];
 export interface ToolCatalogSearchResult {
   tools: Array<{ name: string; description: string; via?: string; metadata?: Required<McpToolIdentity> }>;
   totalMatches: number;

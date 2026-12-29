@@ -587,7 +587,8 @@ export default defineCommand({
 
         // Attach file change summaries to turn for UI rollback/approve panel
         if (result.fileChanges && result.fileChanges.length > 0) {
-          await sessionManager.attachFileChangesToTurn(effectiveSessionId, runId, result.fileChanges);
+          await sessionManager.attachFileChangesToTurn(effectiveSessionId, runId, result.fileChanges,
+            result.success && workingDir === ctx.cwd);
         }
 
         // Auto-approve generated plan in plan mode (--mode=plan --approve)

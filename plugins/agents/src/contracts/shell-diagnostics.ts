@@ -16,7 +16,7 @@ export function cleanShellText(value: string): string {
     .trim();
 }
 
-const diagnostic = /\b(?:fatal|[a-z]*error|failed|cannot|not found|permission denied|no such file|HTTP [45]\d\d)\b/i;
+const diagnostic = /\b(?:fatal|[a-z]*error|unknown command|unknown flag|cannot|not found|permission denied|no such file|HTTP [45]\d\d)\b/i;
 const legacyFailure = /^NON_ZERO_EXIT:\s*Command failed with exit code (-?\d+)/i;
 
 /** Use the streams even when an older turn saved only a generic wrapper in output. */
@@ -29,11 +29,22 @@ export function shellFailure(toolName: string, output: unknown, metadata?: Pick<
   const stderr = cleanShellText(metadata?.stderr ?? (metadata?.stdout ? '' : compact?.[2] ?? ''));
   const stdout = cleanShellText(metadata?.stdout ?? '');
   if (!legacy && !stderr && !stdout && typeof output === 'string' && !output.startsWith('exit ')) { return; }
-  const errors = stderr.split('\n').map(s => s.trim()).filter(Boolean);
-  const lines = stdout.split('\n').map(s => s.trim()).filter(Boolean);
-  const cause = errors.find(s => diagnostic.test(s)) ?? lines.find(s => diagnostic.test(s))
+  // The installed CLI wraps the useful cause in a decorative error panel.
+  const diagnosticLines = (stream: string) => stream.split('\n')
+    .map(line => line.trim().replace(/^│\s*/, ''))
+    .filter(line => line && !/^◆\s*Error$/i.test(line) && !/^└\s*✗$/.test(line));
+  const errors = diagnosticLines(stderr);
+  const lines = diagnosticLines(stdout);
+  const dependency = /^(?:npm (?:error|ERR!) peer(?:Optional)? \S+ from |(?:×\s*)?Module not found: .*(?:resolve|find) )/i;
+  const cause = errors.find(s => dependency.test(s)) ?? lines.find(s => dependency.test(s))
+    ?? errors.find(s => diagnostic.test(s)) ?? lines.find(s => diagnostic.test(s))
+    ?? errors.find(s => /\bfailed\b/i.test(s)) ?? lines.find(s => /\bfailed\b/i.test(s))
     ?? errors[0] ?? lines.at(-1) ?? 'No diagnostic output.';
-  const summary = cause.length > 280 ? cause.slice(0, 279) + '…' : cause;
+  const stream = errors.includes(cause) ? errors : lines;
+  const next = stream[stream.indexOf(cause) + 1] ?? '';
+  const frame = /^❯\s+([\w./-]+\.[cm]?[jt]sx?:\d+:\d+)$/.exec(next)?.[1];
+  const diagnosticText = frame ? cause + ' · ' + frame : cause;
+  const summary = diagnosticText.length > 280 ? diagnosticText.slice(0, 279) + '…' : diagnosticText;
   const details = [stderr, stdout !== stderr ? stdout : ''].filter(Boolean).join('\n\n') || summary;
   return { summary, details, exitCode, message: `exit ${exitCode} · ${summary}` };
 }

@@ -61,7 +61,8 @@ function makeCtx(runCtx: RunContext, llmResponses: LLMCallResult[]): LoopContext
       callIndex++;
       return r ?? makeLLMResponse();
     }),
-    executeTools: vi.fn(async (): Promise<ToolOutput[]> => []),
+    executeTools: vi.fn(async (calls: ToolCallInput[]): Promise<ToolOutput[]> =>
+      calls.filter(call => call.name === 'report').map(call => ({ toolCallId: call.id, success: true, output: '' }))),
     evaluateRun: vi.fn(async () => null),
   };
 }
@@ -73,6 +74,20 @@ describe('LinearExecutionLoop', () => {
 
 
   describe('report tool', () => {
+    // case: S-471.5
+    it.each(['blocked', 'failed', 'missing', 'exception'])('never turns %s into success', async outcome => {
+      const ctx = makeCtx(makeRunCtx(), [makeLLMResponse({
+        toolCalls: [{ id: 'report-1', name: 'report', input: { answer: 'Missing permission', outcome } }],
+      })]);
+      vi.mocked(ctx.executeTools).mockImplementationOnce(async () => {
+        if (outcome === 'exception') { throw new Error('validator offline'); }
+        return outcome === 'missing' ? [] : [{ toolCallId: 'report-1', success: true, output: '', metadata: { outcome } }];
+      });
+      const { result } = asComplete(await loop.run(ctx));
+      expect(result.success).toBe(false);
+      expect(result.answer).toContain(['blocked', 'failed'].includes(outcome) ? 'Missing permission' : 'Report validation failed');
+    });
+
     it('stops on report tool call', async () => {
       const run = makeRunCtx();
       const ctx = makeCtx(run, [

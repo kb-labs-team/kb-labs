@@ -106,6 +106,10 @@ const buildPluginPermissions = () => combinePermissions()
   })
   .withPlatform({
     activity: { publish: true, update: true },
+    events: {
+      publish: ['transient.agents.session.*', 'transient.ws.%40kb-labs%2Fagents.*'],
+      subscribe: ['transient.agents.session.*', 'transient.ws.%40kb-labs%2Fagents.*'],
+    },
     database: {
       document: {
         collections: [
@@ -490,6 +494,7 @@ export const manifest = {
       {
         method: 'POST',
         path: AGENTS_ROUTES.RUN,
+        timeoutMs: 1_800_000,
         description: 'Start a new agent run',
         handler: './rest/handlers/run-handler.js',
         security: ['none'],
@@ -733,6 +738,7 @@ export const manifest = {
     channels: [
       {
         path: AGENTS_WS_CHANNELS.SESSION_STREAM,
+        frameKeyParam: 'sessionId',
         description: 'Persistent session stream (all runs in session)',
         handler: './ws/session-stream-handler.js',
         auth: 'none',

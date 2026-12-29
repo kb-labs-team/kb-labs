@@ -18,6 +18,8 @@
 import type { LLMCtx, LLMCallPatch, ToolExecCtx, ToolOutput } from '../../../sdk/index.js';
 import { useLLM, type ILLM, type LLMMessage } from '@kb-labs/sdk';
 
+import { estimateRequestContext } from '../../planning/context-snapshot.js';
+
 export interface ContextFilterMwConfig {
   /** Max characters for tool output before truncation (default: 8000) */
   maxOutputLength?: number;
@@ -25,6 +27,8 @@ export interface ContextFilterMwConfig {
   slidingWindowSize?: number;
   /** When true, dropped rounds are summarized by LLM instead of silently removed (default: false) */
   enableCompaction?: boolean;
+  /** Avoid changing a reusable prompt prefix until the request reaches this estimate. */
+  compactionThreshold?: number;
 }
 
 export class ContextFilterMiddleware {
@@ -35,20 +39,17 @@ export class ContextFilterMiddleware {
   private readonly maxOutputLength: number;
   private readonly slidingWindowSize: number;
   private readonly enableCompaction: boolean;
+  private readonly compactionThreshold: number;
 
-  // Accumulated assistant + tool messages from all iterations.
-  // We do NOT store system/user prefix here — that comes from ctx.messages.
-  private readonly rounds: Array<LLMMessage[]> = [];
-
-  // Compaction cache: avoid re-summarizing on every LLM call when the dropped
-  // set hasn't changed.
-  private compactionCache: { boundary: number; summary: string } | null = null;
+  // The run appends immutable messages. Reuse only an identical dropped prefix.
+  private compactionCache?: { boundary: number; messages: LLMMessage[]; summary: Promise<string> };
   private llm: ILLM | null = null;
 
   constructor(config: ContextFilterMwConfig = {}) {
     this.maxOutputLength = config.maxOutputLength ?? 8000;
     this.slidingWindowSize = config.slidingWindowSize ?? 10;
     this.enableCompaction = config.enableCompaction ?? false;
+    this.compactionThreshold = config.compactionThreshold ?? 0;
 
     // LLM calls for compaction need more time than simple array slicing.
     this.config = {
@@ -80,7 +81,8 @@ export class ContextFilterMiddleware {
     const rounds = splitIntoRounds(msgs.slice(prefixEnd));
 
     // If we're within window — just truncate outputs, no messages removed
-    if (rounds.length <= this.slidingWindowSize) {
+    if (rounds.length <= this.slidingWindowSize ||
+      (this.compactionThreshold > 0 && estimateRequestContext(ctx).totalTokens < this.compactionThreshold)) {
       const truncated = rounds.flatMap((r) => r.map((m) => this.truncate(m)));
       if (!hasAnyTruncation(truncated, msgs.slice(prefixEnd))) {
         return undefined;
@@ -89,17 +91,19 @@ export class ContextFilterMiddleware {
     }
 
     // Rounds exceed window — need to drop older ones
-    const kept = rounds.slice(-this.slidingWindowSize);
+    // Compact half a window at a time, keeping at least half the recent rounds.
+    const batch = this.enableCompaction ? Math.max(1, Math.floor(this.slidingWindowSize / 2)) : 1;
+    const droppedCount = Math.ceil((rounds.length - this.slidingWindowSize) / batch) * batch;
+    const kept = rounds.slice(droppedCount);
     // Microcompact: clear old tool outputs in kept rounds, preserve recent ones full
     const microcompacted = this.microcompact(kept);
     const truncated = microcompacted.flatMap((r) => r.map((m) => this.truncate(m)));
-    const droppedRounds = rounds.slice(0, rounds.length - this.slidingWindowSize);
-    const droppedCount = droppedRounds.length;
+    const droppedRounds = rounds.slice(0, droppedCount);
 
     ctx.run.eventBus.emit('middleware:event', {
       name: 'context-filter',
       event: 'trimmed',
-      data: { droppedRounds: droppedCount, keptRounds: this.slidingWindowSize },
+      data: { droppedRounds: droppedCount, keptRounds: kept.length },
     });
 
     // Build summary of dropped rounds (compaction or simple note)
@@ -124,25 +128,30 @@ export class ContextFilterMiddleware {
       return `[Context filter: ${droppedCount} earlier iteration(s) removed to stay within context window]`;
     }
 
-    // Check cache: if boundary hasn't changed, reuse previous summary
-    if (this.compactionCache && this.compactionCache.boundary === droppedCount) {
-      return this.compactionCache.summary;
-    }
+    const messages = droppedRounds.flat();
+    const cache = this.compactionCache;
+    const previous = cache && cache.boundary <= droppedCount &&
+      cache.messages.every((message, index) => messages[index] === message) ? cache : undefined;
+    if (previous?.boundary === droppedCount) { return previous.summary; }
 
-    try {
-      const summary = await this.summarizeRounds(droppedRounds);
-      this.compactionCache = { boundary: droppedCount, summary };
-      return summary;
-    } catch {
-      // Fallback on LLM error — never break execution
-      return `[Context filter: ${droppedCount} earlier iteration(s) removed to stay within context window]`;
-    }
+    // Share an in-flight call if the middleware deadline expires before the provider responds.
+    const summary = (async () => {
+      const prior = await previous?.summary;
+      try {
+        return await this.summarizeRounds(droppedRounds.slice(previous?.boundary ?? 0), droppedCount, prior);
+      } catch {
+        return [prior, `[Context filter: ${droppedCount} earlier iteration(s) removed to stay within context window]`]
+          .filter(Boolean).join('\n');
+      }
+    })();
+    this.compactionCache = { boundary: droppedCount, messages, summary };
+    return summary;
   }
 
   /**
    * Call small-tier LLM to summarize dropped rounds into a compact block.
    */
-  private async summarizeRounds(rounds: LLMMessage[][]): Promise<string> {
+  private async summarizeRounds(rounds: LLMMessage[][], droppedCount: number, prior?: string): Promise<string> {
     if (!this.llm) {
       this.llm = useLLM({ tier: 'small' }) ?? null;
     }
@@ -184,6 +193,7 @@ export class ContextFilterMiddleware {
       'Do NOT include raw tool outputs or full file contents — only summarize key information.',
       'PRESERVE ALL FILE PATHS mentioned — these are critical for the agent to continue working.',
       '',
+      ...(prior ? ['Update this earlier recap with the new rounds below.', prior.slice(0, 4000)] : []),
       cappedTranscript,
     ].join('\n');
 
@@ -194,7 +204,7 @@ export class ContextFilterMiddleware {
 
     const text = typeof response === 'string' ? response : response?.content ?? '';
 
-    return `[Compacted summary of ${rounds.length} earlier iteration(s)]\n\n${text.trim()}`;
+    return `[Compacted summary of ${droppedCount} earlier iteration(s)]\n\n${text.trim()}`;
   }
 
   // ── microcompact: clear old tool outputs, keep reasoning ───────────────────

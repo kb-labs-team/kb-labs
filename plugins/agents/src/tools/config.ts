@@ -98,7 +98,7 @@ export const SUB_AGENT_PRESETS = {
   /** Read-only exploration and evidence gathering. */
   research: {
     tools: new Set<string>([
-      'fs_read', 'fs_list',
+      'skill_read', 'fs_read', 'fs_list',
       'glob_search', 'grep_search', 'find_definition', 'code_stats',
       'memory_get', 'memory_finding', 'archive_recall',
       'todo_get',
@@ -109,7 +109,7 @@ export const SUB_AGENT_PRESETS = {
   /** Full read/write capabilities for implementation tasks. */
   execute: {
     tools: new Set<string>([
-      'fs_read', 'fs_write', 'fs_patch', 'fs_replace', 'fs_list', 'mass_replace',
+      'skill_read', 'fs_read', 'fs_write', 'fs_patch', 'fs_replace', 'fs_list', 'mass_replace',
       'glob_search', 'grep_search', 'find_definition', 'code_stats',
       'shell_exec',
       'memory_get', 'memory_finding', 'memory_blocker', 'memory_correction',
@@ -122,7 +122,7 @@ export const SUB_AGENT_PRESETS = {
   /** Code review and verification: read + shell (linters, tests). */
   review: {
     tools: new Set<string>([
-      'fs_read', 'fs_list',
+      'skill_read', 'fs_read', 'fs_list',
       'glob_search', 'grep_search', 'find_definition', 'code_stats',
       'shell_exec',
       'memory_get', 'memory_finding', 'archive_recall',
@@ -138,7 +138,7 @@ export const SUB_AGENT_PRESETS = {
    */
   verification: {
     tools: new Set<string>([
-      'fs_read', 'fs_list',
+      'skill_read', 'fs_read', 'fs_list',
       'glob_search', 'grep_search', 'find_definition', 'code_stats',
       'shell_exec',
       'report',
@@ -170,7 +170,7 @@ export const MASS_REPLACE_CONFIG = {
  * creating a circular dependency.
  */
 export const PLAN_READ_ONLY_TOOL_NAMES = new Set<string>([
-  'fs_read',
+  'skill_read', 'fs_read',
   'fs_list',
   'glob_search',
   'grep_search',

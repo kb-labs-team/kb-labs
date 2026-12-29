@@ -2,10 +2,13 @@
  * Shell execution tool
  */
 
-import { execSync } from 'node:child_process';
+import { accessSync, constants, statSync } from 'node:fs';
+import { delimiter, isAbsolute, join } from 'node:path';
+import { execa } from 'execa';
 import type { Tool, ToolContext } from '../../types.js';
 import { toolError } from '../shared/tool-error.js';
 import { cleanShellText, shellFailure } from '../../../contracts/shell-diagnostics.js';
+import { buildCommands } from '../../../contracts/build-commands.js';
 import { SHELL_CONFIG } from '../../config.js';
 import { sanitizeToolEnv, validatePath } from '../../utils.js';
 import { ManagedProcessStore, trackManagedProcessExecution } from '../../../core/managed-processes.js';
@@ -20,16 +23,40 @@ function trimOutput(output: string, label: 'stdout' | 'stderr'): string {
   return `${head}\n\n⚠️ ${label.toUpperCase()} TRIMMED (${output.length.toLocaleString()} chars, showing head+tail)\n\n...${tail}`;
 }
 
+// A global shim may belong to a different installation. Only use the host's
+// managed bin directory, never a project-relative executable or an empty PATH entry.
+function platformBin(): string | undefined {
+  const root = process.env.KB_PLATFORM_ROOT;
+  if (!root || !isAbsolute(root)) { return; }
+  const bin = join(root, '.kb', 'v2', 'bin');
+  if (bin.includes(delimiter)) { return; }
+  const cli = join(bin, 'kb');
+  try {
+    accessSync(cli, constants.X_OK);
+    if (statSync(cli).isFile()) { return bin; }
+  } catch { /* A development checkout may have no managed shim. */ }
+}
+
 /**
  * Execute shell command
  */
 export function createShellExecTool(context: ToolContext): Tool {
+  const bin = platformBin();
+  const manager = bin && process.env.PATH?.split(delimiter).some(dir => {
+    if (!isAbsolute(dir)) { return false; }
+    const file = join(dir, 'pnpm');
+    try {
+      accessSync(file, constants.X_OK);
+      return statSync(file).isFile();
+    } catch { return false; }
+  }) ? 'pnpm' : 'npm';
+  const environment = bin && !context.securedMode ? ` Managed executables on PATH: kb, ${manager}.` : '';
   return {
     definition: {
       type: 'function',
       function: {
         name: 'shell_exec',
-        description: 'Execute a shell command and return output. Use for running builds, tests, git commands, etc. Commands run in the working directory.',
+        description: 'Execute a shell command and return output. Use for running builds, tests, git commands, etc. Commands run in the working directory.' + environment,
         parameters: {
           type: 'object',
           properties: {
@@ -61,14 +88,20 @@ export function createShellExecTool(context: ToolContext): Tool {
       }
       const resolvedCwd = cwdValidation.resolved;
 
-      const runCommand = async (): Promise<{ exitCode: number; value: ToolResult }> => {
+      const executeStep = async (command: string): Promise<{ exitCode: number; value: ToolResult }> => {
         try {
-          const output = execSync(command, {
+          const env = sanitizeToolEnv();
+          if (bin && env.PATH?.split(delimiter)[0] !== bin) {
+            env.PATH = env.PATH ? bin + delimiter + env.PATH : bin;
+          }
+          const { stdout: output } = await execa(command, {
             cwd: resolvedCwd,
-            env: sanitizeToolEnv(),
-            encoding: 'utf-8',
+            env,
+            extendEnv: false,
+            shell: true,
+            stdin: 'ignore',
+            stripFinalNewline: false,
             maxBuffer: SHELL_CONFIG.maxBuffer,
-            stdio: ['pipe', 'pipe', 'pipe'],
           });
 
           const trimmed = trimOutput(output || '', 'stdout');
@@ -85,11 +118,10 @@ export function createShellExecTool(context: ToolContext): Tool {
             },
           };
         } catch (error: unknown) {
-          // execSync throws when command exits with non-zero code
-          const e = error as { stderr?: Buffer | string; stdout?: Buffer | string; status?: number; code?: string; signal?: string };
+          const e = error as { stderr?: Buffer | string; stdout?: Buffer | string; exitCode?: number; code?: string; signal?: string };
           const stderr = cleanShellText(e.stderr?.toString() || '');
           const stdout = cleanShellText(e.stdout?.toString() || '');
-          const exitCode = e.status ?? -1;
+          const exitCode = e.exitCode ?? -1;
           const commandText = typeof command === 'string' ? cleanShellText(command) : '';
 
           if (e.code === 'ETIMEDOUT' || e.signal === 'SIGTERM') {
@@ -145,6 +177,30 @@ export function createShellExecTool(context: ToolContext): Tool {
             value: { ...toolError({ code: 'NON_ZERO_EXIT', message, retryable: true, details }), error: message },
           };
         }
+      };
+
+      const runCommand = async () => {
+        // Only split known, stateless install && verify chains. Execute the
+        // approved text verbatim, including any redirection on the last step.
+        const chain = buildCommands(command);
+        if (!chain || chain.length < 2) { return executeStep(command); }
+        const output: string[] = [];
+        for (const [index, raw] of command.split('&&').entries()) {
+          const step = await executeStep(raw.trim());
+          if (!step.value.success) {
+            step.value.metadata = { ...step.value.metadata, completedBuildSteps: index };
+            return step;
+          }
+          output.push(step.value.output ?? '');
+        }
+        const text = output.join('\n');
+        return {
+          exitCode: 0,
+          value: {
+            success: true, output: trimOutput(text, 'stdout'),
+            metadata: { cwd: resolvedCwd, outputLength: text.length, trimmed: text.length > MAX_OUTPUT_CHARS },
+          },
+        };
       };
 
       if (context.sessionId && context.workingDir) {

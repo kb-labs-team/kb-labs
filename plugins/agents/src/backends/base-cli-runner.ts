@@ -130,8 +130,8 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
   abstract readonly capabilities: AgentBackendCapabilities;
   protected abstract readonly defaultBinaryName: string;
 
-  private child: ChildProcess | null = null;
-  private stopped = false;
+  protected child: ChildProcess | null = null;
+  protected stopped = false;
 
   constructor(protected readonly config: CliRunnerConfig) {}
 
@@ -144,11 +144,15 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
 
   requestStop(): void {
     this.stopped = true;
+    this.terminateChild();
+  }
+
+  protected terminateChild(): void {
     const proc = this.child;
     if (!proc || proc.pid === undefined || proc.exitCode !== null) { return; }
     this.killProcessGroup(proc.pid, 'SIGTERM');
     const timer = setTimeout(() => {
-      if (proc.exitCode === null) {
+      if (proc.exitCode === null && proc.signalCode === null) {
         this.killProcessGroup(proc.pid!, 'SIGKILL');
       }
     }, STOP_GRACE_MS);
@@ -171,7 +175,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
     }
   }
 
-  private resolveExecutable(): string {
+  protected resolveExecutable(): string {
     const requested = this.config.binaryPath ?? this.defaultBinaryName;
     const found = findExecutableOnPath(requested);
     if (!found) {
@@ -317,7 +321,8 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
           summary: message,
           iterations: 1,
           tokensUsed: totalTokens,
-          durationMs: Date.now() - startedAt,
+          filesCreated: [], filesModified: [], filesRead: [],
+          metrics: { durationMs: Date.now() - startedAt },
           error: message,
         });
       });
@@ -356,7 +361,8 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
           summary,
           iterations: 1,
           tokensUsed: totalTokens,
-          durationMs: Date.now() - startedAt,
+          filesCreated: [], filesModified: [], filesRead: [],
+          metrics: { durationMs: Date.now() - startedAt },
           ...(success ? {} : { error: summary }),
         });
       });

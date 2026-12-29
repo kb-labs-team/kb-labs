@@ -75,6 +75,7 @@ export interface IArchiveMemory {
  * Tool context (working directory, etc.)
  */
 export interface ToolContext {
+  sessionRootDir?: string;
   workingDir: string;
   securedMode?: boolean;
   tenantId?: string;

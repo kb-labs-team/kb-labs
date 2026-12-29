@@ -14,6 +14,16 @@
     }
   },
   "ui": {
+    "local.changed": "Plugin changed. Review it again before connecting.",
+    "local.mismatch": "Unexpected package identity",
+    "local.missing": "The plugin page is not in the project registry yet.",
+    "local.title": "Plugin activation",
+    "local.open": "Open plugin",
+    "local.trust": "Trust this folder and future changes in this project only.",
+    "local.permissions": "Permissions",
+    "local.connecting": "Connecting…",
+    "local.connect": "Connect plugin",
+    "local.dismiss": "Dismiss",
     "attention.unreadChats": "{count, plural, one {# unread agent chat} other {# unread agent chats}}",
 
     "common.save": "Save",

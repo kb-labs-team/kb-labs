@@ -215,7 +215,8 @@ describe('tool authority', () => {
 
   // case: S-369.3
   // case: S-369.4
-  it.each(['approve', 'decline', 'expire'] as const)('executes only after a live human approval (%s)', async decision => {
+  // case: S-369.16
+  it.each(['approve', 'decline', 'expire', 'transient', 'interrupted', 'offline'] as const)('executes only after a live human approval (%s)', async decision => {
     let now = Date.now();
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     const docs = new InMemoryDocumentDatabase();
@@ -238,30 +239,42 @@ describe('tool authority', () => {
         })).rejects.toMatchObject({ code: 'EXPIRED' });
       } else {
         await service.execute(human, 'activity.interaction.answer', {
-          id: request.id, expectedVersion: 1, answer: decision, requestKey: 'answer',
+          id: request.id, expectedVersion: 1, answer: decision === 'decline' ? 'decline' : 'approve', requestKey: 'answer',
         });
       }
       return request;
     });
+    const pull = vi.spyOn(activity, 'pullAnswers');
+    const timeout = Object.assign(new Error('IPC timeout'), { code: 'ETIMEDOUT' });
+    if (decision === 'interrupted') { pull.mockRejectedValueOnce(new Error('Read interrupted')); }
+    if (decision === 'transient') { pull.mockRejectedValueOnce(timeout); }
+    if (decision === 'offline') { pull.mockRejectedValue(timeout); }
     const execute = vi.fn();
     const onChange = vi.fn();
     const cwd = decision === 'decline' ? join(process.cwd(), 'src') : process.cwd();
-    const result = await authorizeTool({ name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: process.cwd(), input: { command: 'git status --short && echo --token private', cwd, value: 'private' } }, 'auto', {
+    const result = await authorizeTool({ name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: process.cwd(), input: { command: 'vitest run --maxWorkers=1 --reporter=verbose && node --input-type=module --token private', cwd, value: 'private' } }, 'auto', {
       classify: async () => ({ risk: 'uncertain', tokens: 4 }),
       confirm: createToolConfirmation(activity, async () => root.id, { projectId: 'project', runId: 'run', projectRoot: process.cwd() }, onChange),
     });
     expect(onChange.mock.calls.map(call => call[1])).toEqual([true, false]);
-    expect(onChange.mock.calls[0]![0].prompt).toContain('git status --short');
+    expect(onChange.mock.calls[0]![0].prompt).toContain('vitest run --maxWorkers=1 --reporter=verbose');
     expect(onChange.mock.calls[0]![0]).toMatchObject({
-      toolName: 'shell_exec', command: 'git status --short && echo --[REDACTED]', risk: 'uncertain',
+      toolName: 'shell_exec', command: 'vitest run --maxWorkers=1 --reporter=verbose && node --input-type=module --[REDACTED]', risk: 'uncertain',
     });
     expect(onChange.mock.calls[0]![0].cwd).toBe(decision === 'decline' ? cwd : undefined);
     expect(JSON.stringify(onChange.mock.calls)).not.toContain('private');
     expect(vi.mocked(activity.openInteraction).mock.calls[0]![0].prompt)
       .toBe('Allow a shell command? Review the command in the agent chat. Risk: uncertain.');
     if (result.allowed) { execute(); }
-    expect(execute).toHaveBeenCalledTimes(decision === 'approve' ? 1 : 0);
-    expect(result.allowed).toBe(decision === 'approve');
+    const accepted = decision === 'approve' || decision === 'transient' || decision === 'interrupted';
+    expect(execute).toHaveBeenCalledTimes(accepted ? 1 : 0);
+    expect(result.allowed).toBe(accepted);
+    expect(activity.openInteraction).toHaveBeenCalledTimes(1);
+    if (decision === 'transient' || decision === 'interrupted' || decision === 'offline') {
+      expect(pull).toHaveBeenCalledTimes(2);
+      expect(pull.mock.calls[0]).toEqual(pull.mock.calls[1]);
+    }
+    if (decision === 'offline') { expect(result.reason).toContain('could not read the answer'); }
     if (decision === 'expire') { expect(result.reason).toBe('Confirmation expired'); }
   });
 });

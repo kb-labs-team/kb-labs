@@ -1,3 +1,5 @@
+import { builtPlugin } from '../built-plugin';
+import { LocalPluginOffer } from '../components/LocalPluginOffer';
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, useReducer, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -357,7 +359,7 @@ function AgentsPage() {
   const backendsQuery = useData<{
     securedMode: boolean;
     backends: Array<{ id: string; label: string; kind: 'native' | 'cli'; implemented: boolean; available: boolean; enabled: boolean }>;
-  }>('/v1/plugins/agents/backends', { staleTime: 30000, retry: false });
+  }>('/v1/plugins/agents/backends', { staleTime: 30000, retry: 1 });
   const availableRunners = (backendsQuery.data?.backends ?? []).filter(b => b.implemented && b.available && b.enabled);
   const [modelSettings, setModelSettings] = useState<ModelSettings>({ tier: 'auto', effort: 'default' });
   const tier = modelSettings.tier;
@@ -413,11 +415,11 @@ function AgentsPage() {
       switch (data.type) {
         case 'conversation:snapshot': {
           if (data.payload.sessionId !== currentSessionId) { break; }
-          const { completedTurns, activeTurns, seq, activeRunId, recoveryStatus, runStatus: snapshotRunStatus, pendingMessages, queueRevision } = data.payload;
+          const { completedTurns, activeTurns, seq, activeRunId, recoveryStatus, interruptedRunId, runStatus: snapshotRunStatus, pendingMessages, queueRevision } = data.payload;
           const staleSnapshot = seq < latestLiveSeq.current;
           if (!staleSnapshot) {
             latestLiveSeq.current = seq;
-            dispatchRun({ type: 'snapshot', sessionId: data.payload.sessionId, activeRunId, recoveryStatus, runStatus: snapshotRunStatus });
+            dispatchRun({ type: 'snapshot', sessionId: data.payload.sessionId, activeRunId, recoveryStatus, interruptedRunId, runStatus: snapshotRunStatus });
           }
           if (!staleSnapshot && typeof queueRevision === 'number' && pendingMessages) {
             setQueue(prev => updateQueue(prev, { sessionId: data.payload.sessionId, queueRevision, pendingMessages }));
@@ -480,7 +482,8 @@ function AgentsPage() {
         case 'run:completed': {
           if (!currentSessionId) { break; }
           const { runId, success, stopped, summary, seq, turn } = data.payload;
-          if (currentRunId && currentRunId !== runId) { break; }
+          const expectedRunId = currentRunId ?? runRecovery.interruptedRunId;
+          if (expectedRunId && expectedRunId !== runId) { break; }
           latestLiveSeq.current = Math.max(latestLiveSeq.current, seq);
           dispatchRun({ type: 'finished', sessionId: currentSessionId, runId, success, stopped });
           setReducerState((prev) => advanceSeq(turn ? setTurn(prev, turn) : prev, seq));
@@ -816,6 +819,8 @@ function AgentsPage() {
     return [...turns, loaderTurn].sort(compareTurns);
   }, [isRunning, turns]);
 
+  const lastTurn = turns.at(-1);
+  const offeredPlugin = !isRunning && !isSwitchingSession && workspace.mode === 'local' && backendsQuery.data?.securedMode === false ? builtPlugin(lastTurn) : undefined;
   const isLoading = isSwitchingSession || (turnsFetching && turns.length === 0 && !!currentSessionId);
   const canSend = (!!task.trim() || attachments.length > 0) && !startRunMutation.isLoading;
 
@@ -904,6 +909,11 @@ function AgentsPage() {
         </UITypographyText>}
       </div>
       <McpProposals sessionId={currentSessionId} />
+      {projectId && currentSessionId && offeredPlugin && lastTurn?.completedAt && <LocalPluginOffer
+        key={[projectId, currentSessionId, lastTurn.id].join('/')}
+        projectId={projectId} slug={offeredPlugin}
+        buildWindow={[Date.parse(lastTurn.startedAt), Date.parse(lastTurn.completedAt)]}
+      />}
       <UIModal open={helpOpen} title={t('page.composerCommandsTitle', undefined, 'Composer commands')} footer={null} onCancel={() => setHelpOpen(false)}>
         <div className={styles.modalGrid}>
           {commands.filter(command => (command.target ?? command.name) !== 'worktree' || !currentSessionId).map(command =>
@@ -1070,6 +1080,11 @@ function AgentsPage() {
                   onPermissions={() => openSettings('commands')} />
                 <ModelControls key={currentSessionId ?? 'new'} sessionId={currentSessionId} value={modelSettings}
                   onChange={setModelSettings} disabled={isRunning} open={modelOpen} onOpenChange={setModelOpen}>
+                  {backendsQuery.isError && (
+                    <UIButton size="small" onClick={() => void backendsQuery.refetch()}>
+                      {t('page.retryRunners', undefined, 'Retry loading runners')}
+                    </UIButton>
+                  )}
                   {availableRunners.length > 1 && (
                     <div className={styles.runnerSection} style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}>
                       <UITypographyText type="secondary" className={styles.composerSettingsLabel}>
@@ -1088,7 +1103,9 @@ function AgentsPage() {
                       />
                       {backendId !== 'native' && (
                         <UITypographyText type="secondary" className={styles.cliRunnerHint}>
-                          {t('page.cliRunnerHint', undefined, 'Local CLI runner: Plan/Read-only is enforced; Execute requires Full access.')}
+                          {backendId === 'codex' && toolAccess === 'ask'
+                            ? t('page.codexAskHint', undefined, 'Codex uses the selected KB Labs tool permissions.')
+                            : t('page.cliRunnerHint', undefined, 'Local CLI runner: Plan/Read-only is enforced; Execute requires Full access.')}
                         </UITypographyText>
                       )}
                     </div>

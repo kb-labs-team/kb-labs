@@ -28,6 +28,8 @@ const assistant = {
 type Input = { id: string; text: string };
 const data = new Map<string, unknown>();
 const queries = new Set<string>();
+const refetchBackends = vi.fn();
+let backendFailed = false;
 const mutate = vi.fn<(method: string, url: string, input: Input) => Promise<unknown>>();
 let receive: (event: unknown) => void;
 
@@ -38,7 +40,9 @@ vi.mock('@kb-labs/sdk/studio', async importOriginal => ({
   useNotification: () => ({ info: vi.fn() }),
   useData: (url: string, options?: { enabled?: boolean }) => {
     if (options?.enabled !== false) queries.add(url);
-    return { data: data.get(url), refetch: async () => ({ data: data.get(url) }) };
+    return { data: data.get(url),
+      isError: url === '/v1/plugins/agents/backends' && backendFailed,
+      refetch: url === '/v1/plugins/agents/backends' ? refetchBackends : async () => ({ data: data.get(url) }) };
   },
   useMutateData: (path: string | ((input: Input) => string), options: string | { method: string }) => ({
     mutateAsync: (input: Input) => mutate(typeof options === 'string' ? options : options.method,
@@ -65,6 +69,8 @@ beforeEach(() => {
   writeDraft(draftKey('project-a', sessionId), { text: '', attachments: [] });
   data.clear();
   queries.clear();
+  backendFailed = false;
+  refetchBackends.mockReset();
   mutate.mockReset().mockRejectedValue(new Error('Unexpected mutation'));
   data.set(base + '/turns', { turns: [], total: 0 });
   data.set('/v1/plugins/agents/sessions?limit=1000', { sessions: [{ id: sessionId, name: 'First chat' }] });
@@ -571,3 +577,24 @@ for (const [finalStatus, explanation] of [
     expect(mutate.mock.calls).toEqual([['POST', '/v1/plugins/agents/run/run-a/stop', { reason: 'Stopped by user' }]]);
   });
 }
+
+// case: S-468.1
+it('retries the runner list after a failure and allows Codex with Ask', async () => {
+  backendFailed = true;
+  const page = () => <MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>;
+  const view = render(page());
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Model settings'));
+  await user.click(button('Retry loading runners'));
+  expect(refetchBackends).toHaveBeenCalledOnce();
+  backendFailed = false;
+  data.set('/v1/plugins/agents/backends', { securedMode: false, backends: [
+    { id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true },
+    { id: 'codex', label: 'Codex CLI', kind: 'cli', implemented: true, available: true, enabled: true },
+  ] });
+  view.rerender(page());
+  expect(screen.queryByRole('button', { name: 'Retry loading runners' })).toBeNull();
+  await user.click(screen.getByText('Codex CLI'));
+  expect(screen.getByText('Codex uses the selected KB Labs tool permissions.')).toBeVisible();
+  expect(button('Tool access')).toHaveTextContent('Ask');
+});

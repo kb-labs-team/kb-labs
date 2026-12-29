@@ -83,6 +83,8 @@ export interface Turn {
     runId?: string;
     /** Summary of files changed during this turn (populated on run completion) */
     fileChanges?: FileChangeSummary[];
+    /** Only true for successful edits in the registered project checkout. */
+    projectRootChanges?: boolean;
     /**
      * Client-generated id echoed back on user turns, so the frontend can
      * reconcile its optimistic message by id instead of fuzzy text-matching.

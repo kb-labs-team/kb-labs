@@ -206,12 +206,17 @@ export class LinearExecutionLoop implements ExecutionLoop {
             // If report tool returned success=false (e.g. plan_validate gate),
             // do NOT complete — let the agent see the error and continue.
             const reportResult = toolResults?.find(r => r.toolCallId === reportCall.id);
-            if (reportResult && reportResult.success === false) {
+            if (!reportResult) {
+              await ctx.afterIteration();
+              return failure('Report validation failed: missing tool result');
+            }
+            if (!reportResult.success) {
               reportBlocked = true;
             }
             reportMetadata = reportResult?.metadata;
           } catch {
-            // fail-open: report tool execution error should not prevent completion
+            await ctx.afterIteration();
+            return failure('Report validation failed: could not validate the final report');
           }
           if (reportBlocked) {
             await ctx.afterIteration();
@@ -432,10 +437,12 @@ function extractReport(response: LLMCallResult): StopResult | null {
 
 function complete(stop: StopResult): LoopResult {
   const successfulStops = new Set(['report_complete', 'no_tool_calls']);
+  const outcome = stop.metadata?.['outcome'];
+  const unsuccessful = outcome === 'blocked' || outcome === 'failed';
   const result: LoopOutput = {
     answer: stop.answer ?? stop.reason,
-    reasonCode: stop.reasonCode,
-    success: successfulStops.has(stop.reasonCode),
+    reasonCode: unsuccessful ? 'report_' + outcome : stop.reasonCode,
+    success: !unsuccessful && successfulStops.has(stop.reasonCode),
     metadata: { stopPriority: stop.priority, ...(stop.metadata ?? {}) },
   };
   return { outcome: 'complete', result };

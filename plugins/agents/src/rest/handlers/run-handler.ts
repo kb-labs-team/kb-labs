@@ -23,6 +23,7 @@ import {
   type VendorSessionBinding,
 } from '../../backends/index.js';
 import { isSecuredMode } from './operator-gate.js';
+import { skillPromptSections } from '../../core/prompt/skill-prompt.js';
 import { effectiveInstructions } from '../../workspace/project-settings.js';
 import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
 import { getAgentWorkspace, materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
@@ -434,6 +435,7 @@ const runHandler = defineHandler({
       ...(Object.keys(forwardedAuthHeaders).length > 0 ? { headers: forwardedAuthHeaders } : {}),
     };
     const toolRegistry = createToolRegistry({
+      sessionRootDir: projectRoot,
       workingDir,
       securedMode,
       tenantId: ctx.tenantId,
@@ -493,6 +495,12 @@ const runHandler = defineHandler({
     };
 
     const approvals = projectToolApprovals(ctx);
+    const confirm = createToolConfirmation(activity, () => activityPublisher.getRootId(), {
+      projectId: ctx.projectId ?? ctx.cwd, runId, approvals, projectRoot,
+    }, (interaction, pending) => eventPublisher.publish({
+      type: 'tool:confirmation', runId, sessionId: finalSessionId,
+      timestamp: new Date().toISOString(), data: { interaction, pending },
+    }));
     let agent: import('../../sdk/index.js').IAgentRunner;
 
     if (effectiveBackendId !== 'native') {
@@ -508,6 +516,9 @@ const runHandler = defineHandler({
       } catch {
         // Missing or unreadable instructions must not block execution.
       }
+      const interactive = policyMode === 'ask' && effectiveAccessProfile !== 'read-only' && body.mode !== 'plan' && confirm;
+      const skills = skillPromptSections(workingDir, body.task, projectRoot, Boolean(interactive));
+      systemInstructions = [systemInstructions, ...skills.map(section => section.text)].filter(Boolean).join('\n\n') || undefined;
       agent = createCliBackendRunner(effectiveBackendId, {
         sessionId: finalSessionId,
         runId,
@@ -522,6 +533,17 @@ const runHandler = defineHandler({
         accessProfileId: effectiveAccessProfile,
         policyRevision: 1,
         systemInstructions,
+        ...(interactive ? {
+          interactive: {
+            tools: createCoreToolPack(toolRegistry).tools,
+            isApproved: approvals.allows,
+            confirm,
+            history: isNewSession ? undefined : (await sessionManager.getProjection(finalSessionId)).turns
+              .filter(turn => turn.id !== userTurn.id && turn.status === 'completed')
+              .slice(-8).flatMap(turn => turn.steps.flatMap(step => step.type === 'text'
+                ? [step.role + ': ' + step.content] : [])).join('\n').slice(-12000),
+          },
+        } : {}),
         model: entryCfg?.model,
         binaryPath: entryCfg?.binaryPath,
         timeoutMs: entryCfg?.timeoutMs,
@@ -578,12 +600,7 @@ const runHandler = defineHandler({
           mode: policyMode,
           accessProfile: effectiveAccessProfile,
           isApproved: approvals.allows,
-          confirm: createToolConfirmation(activity, () => activityPublisher.getRootId(), {
-            projectId: ctx.projectId ?? ctx.cwd, runId, approvals, projectRoot,
-          }, (interaction, pending) => eventPublisher.publish({
-            type: 'tool:confirmation', runId, sessionId: finalSessionId,
-            timestamp: new Date().toISOString(), data: { interaction, pending },
-          })),
+          confirm,
         },
         onEvent: publishAgentEvent,
       });
@@ -591,15 +608,16 @@ const runHandler = defineHandler({
 
     // Register run (session-level WS listeners are registered separately via addSessionListener)
     const run = await RunManager.register(runId, body.task, agent, sessionManager, finalSessionId, ctx.cwd);
+    run.sessionScope = sessionScope(ctx);
     await SessionControls.startRun(ctx.cwd, finalSessionId, runId);
     await RunManager.updateStatus(runId, 'running');
-    const untrack = sessionTransport(ctx.platform.eventBus).track(sessionScope(ctx), finalSessionId, () =>
+    const untrack = sessionTransport(ctx.platform.eventBus).track(run.sessionScope, finalSessionId, () =>
       run.status === 'running' || run.status === 'stopping' ? { runId, status: run.status } : undefined);
     await publishSession(ctx, finalSessionId, { kind: 'started', runId, userTurn });
 
     // Start execution in background (don't await)
     handedOff = true;
-    void (async () => {
+    const completion = (async () => {
       try {
         await activityPublisher.start(finalSessionId);
         const result = await agent.execute(taskWithAttachments);
@@ -628,7 +646,8 @@ const runHandler = defineHandler({
         // Attach file change summaries to the turn so the UI can show rollback/approve panel
         // Populated by ChangeTrackingMiddleware via run.meta → TaskResult.fileChanges
         if (result.fileChanges && result.fileChanges.length > 0) {
-          await sessionManager.attachFileChangesToTurn(finalSessionId, runId, result.fileChanges);
+          await sessionManager.attachFileChangesToTurn(finalSessionId, runId, result.fileChanges,
+            result.success && run.status !== 'stopping' && !isolatedWorkspace && path.resolve(workingDir) === path.resolve(ctx.cwd));
         }
 
         const stopped = run.status === 'stopping';
@@ -731,6 +750,8 @@ const runHandler = defineHandler({
         release();
       }
     })();
+
+    ctx.waitUntil?.(completion);
 
     // Return relative WS path — clients construct the full URL from their own base URL.
     const wsPath = AGENTS_WS_CHANNELS.SESSION_STREAM.replace(':sessionId', finalSessionId);

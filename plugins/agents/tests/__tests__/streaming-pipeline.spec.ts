@@ -86,6 +86,34 @@ describe('streaming pipeline', () => {
     expect(final?.steps.filter(step => step.type === 'text')).toMatchObject([{ type: 'text', content: 'Hello world' }]);
     expect(patches.some(patch => patch.kind === 'turn:step:updated')).toBe(true);
   });
+  // case: S-472.7
+  it('traces the filtered request rather than the discarded messages', async () => {
+    const eventBus = createEventBus();
+    const seen: unknown[] = [];
+    eventBus.on('llm:debug', event => { seen.push(event.messages); });
+    const run: RunContext = {
+      task: 'Check', tier: 'medium', messages: [], tools: [],
+      iteration: 1, maxIterations: 3, aborted: false, abortSignal: new AbortController().signal,
+      requestId: 'filtered', meta: new ContextMetaImpl(), eventBus, debug: true,
+    };
+    const observer = new ObservabilityMiddleware('agent', undefined, 'session', () => {});
+    const pipeline = new MiddlewarePipeline([observer, {
+      name: 'filter', order: 15, beforeLLMCall: () => ({ messages: [{ role: 'user', content: 'sent' }] }),
+    }], { featureFlags: DEFAULT_FEATURE_FLAGS });
+    const llm: ILLM = {
+      async complete() { throw new Error('Unexpected completion'); },
+      async *stream() { throw new Error('Unexpected stream'); },
+      async chatWithTools(messages) {
+        expect(messages[0]?.content).toBe('sent');
+        return { content: 'Done' };
+      },
+    };
+    await pipeline.onStart(run);
+    const context = new LoopContextImpl(run, [{ role: 'user', content: 'discarded' }], llm, pipeline, new ToolExecutor(), () => {}, async () => null);
+    await context.callLLM();
+    expect(seen).toEqual([[{ role: 'user', content: 'sent' }]]);
+  });
+
   // case: S-365.3
   it('ignores late deltas after the run is aborted', async () => {
     const controller = new AbortController();

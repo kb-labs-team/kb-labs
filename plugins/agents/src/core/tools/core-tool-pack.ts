@@ -31,6 +31,7 @@ export interface LegacyToolRegistry {
 
 /** Read-only tools that don't mutate state */
 const READ_ONLY_TOOLS = new Set([
+  'skill_read',
   'fs_read',
   'fs_list',
   'glob_search',
@@ -55,6 +56,7 @@ const READ_ONLY_TOOLS = new Set([
  * Conservative default: only read-only tools that don't interact with user.
  */
 const CONCURRENT_SAFE_TOOLS = new Set([
+  'skill_read',
   'fs_read',
   'fs_list',
   'glob_search',

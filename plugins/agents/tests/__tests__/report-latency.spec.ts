@@ -92,3 +92,18 @@ describe('report completion latency', () => {
     expect(executeTools).toHaveBeenCalledWith([expect.objectContaining({ name: 'report' })]);
   });
 });
+
+// case: S-472.10
+it('distinguishes guidance from workspace claims without waiving evidence requirements', async () => {
+  const advice = { answer: 'Create packages/example.ts next.', outcome: 'guidance' };
+  const report = createReportTool({ workingDir: '/tmp',
+    responseRequirementsResolver: async () => ({ requirements: ordinaryRequirements, rationale: 'General advice' }),
+  }).executor;
+  expect(await report(advice)).toMatchObject({ success: true, metadata: { outcome: 'guidance' } });
+  expect(await report({ ...advice, outcome: 'completed' })).toMatchObject({ success: false });
+  expect(await report({ answer: 'Created packages/example.ts' })).toMatchObject({ success: false });
+  const inspect = createReportTool({ workingDir: '/tmp', responseRequirementsResolver: async () => ({
+    requirements: { ...ordinaryRequirements, needsFileBackedClaims: true }, rationale: 'Inspect the existing file',
+  }) }).executor;
+  expect(await inspect(advice)).toMatchObject({ success: false, metadata: { code: 'INSUFFICIENT_EVIDENCE' } });
+});

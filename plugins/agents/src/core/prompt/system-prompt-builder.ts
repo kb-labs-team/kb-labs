@@ -1,4 +1,4 @@
-import { listSkillSettings } from '../../workspace/project-settings.js';
+import { skillPromptSections } from './skill-prompt.js';
 /**
  * Builds the system prompt for the agent LLM call.
  *
@@ -12,7 +12,7 @@ import { listSkillSettings } from '../../workspace/project-settings.js';
  */
 
 import * as fs from 'node:fs';
-import { collectProjectInstructions, readProjectSkill } from './project-instructions.js';
+import { collectProjectInstructions } from './project-instructions.js';
 import * as path from 'node:path';
 import type { AgentMemory } from '../../contracts/index.js';
 import type { WorkspaceDiscoveryResult } from '../execution/workspace-discovery.js';
@@ -83,10 +83,11 @@ function buildStaticPrompt(): string {
   return `You are an autonomous software engineering agent. Research, implement and verify tasks end to end.
 
 # Core rules
-- NEVER answer from memory as primary evidence. Use memory for continuity and files or tools for evidence.
+- NEVER answer from memory as primary evidence. Use memory for continuity. For general advice, a relevant guide can suffice. Use outcome=guidance for proposals and inspect the project for claims about its current state.
 - Read existing files before editing; prefer fs_replace with a small unique match for existing files and fs_write for new files.
 - Use the task's target directory as the base for all file operations.
-- Read edits back. For nontrivial changes, run relevant tests or builds and check consuming imports.
+- Batch independent tool calls when possible. Reuse current evidence and avoid repeating reads or checks unless inputs changed or results are uncertain.
+- Verify relevant changes with focused tests or builds and check consuming imports for nontrivial changes. Read edits back when the edit result does not establish their contents.
 - Discover tools with tool_search; matching tools become available on the next request.
 - When stuck, change approach. Each iteration must produce new evidence, narrow the problem or report partial results.
 
@@ -111,7 +112,9 @@ function buildSessionContext(input: SystemPromptInput): PromptSection[] {
   // Delegation (only for top-level agents)
   if (!input.isSubAgent) {
     system(`# Delegation
-For complex multi-part tasks, use tool_search for delegation tools when independent subtasks can run concurrently.`);
+Work directly on bounded tasks. Delegate only when independent, substantial subtasks benefit from parallel work enough to justify coordination and context overhead. Use tool_search for delegation tools when needed.`);
+  } else {
+    system('Finish the delegated task with report. Set outcome to completed, blocked, or failed. Use completed only after verifying the requested result.');
   }
 
   const scoped = collectProjectInstructions(input.workingDir);
@@ -120,16 +123,7 @@ For complex multi-part tasks, use tool_search for delegation tools when independ
     parts.push({ kind: 'instructions', name: instruction.path, text: `# Project Instructions (${instruction.path})\n${instruction.content}` });
   }
   if (legacy) { parts.push({ kind: 'instructions', name: 'Project instructions', text: `# Project Instructions\n${legacy.slice(0, MAX_INSTRUCTIONS_CHARS)}` }); }
-  const skills = listSkillSettings(input.workingDir, input.sessionRootDir ?? input.workingDir).filter(skill => skill.enabled);
-  if (skills.length) {
-    const descriptions = skills.map(skill => `- $${skill.name}${skill.description ? `: ${skill.description.slice(0, 240)}` : ''}`).join('\n');
-    parts.push({ kind: 'skills', name: 'Available skills', text: `# Project skills\n${descriptions}\nRead the corresponding .agents/skills/<name>/SKILL.md before using a skill.` });
-  }
-  for (const match of input.currentTask?.matchAll(/\$([a-zA-Z0-9][a-zA-Z0-9_-]*)/g) ?? []) {
-    const skill = readProjectSkill(input.workingDir, match[1]!, false, input.sessionRootDir ?? input.workingDir);
-    parts.push({ kind: 'skills', name: skill?.path ?? match[1]!,
-      text: skill ? `# Project skill (${skill.path})\n${skill.content}` : `# Project skill unavailable\n${match[1]}` });
-  }
+  parts.push(...skillPromptSections(input.workingDir, input.currentTask, input.sessionRootDir));
 
   // Session continuity hint
   if (input.sessionId) {

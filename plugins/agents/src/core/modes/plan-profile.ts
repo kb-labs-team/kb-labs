@@ -16,6 +16,7 @@ import type { TaskPlan } from '../../contracts/index.js';
 import { createPlanResultMapper } from './plan-result-mapper.js';
 
 const PLAN_SCOPED_TOOL_NAMES = [
+  'skill_read',
   'fs_read',
   'fs_list',
   'glob_search',

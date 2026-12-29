@@ -13,6 +13,7 @@ import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import type { Tool, ToolContext } from '../../types.js';
 import { toolError } from '../shared/tool-error.js';
+import { pluginSourceBatch } from './plugin-source-batch.js';
 import { FILESYSTEM_CONFIG } from '../../config.js';
 import { normalizeOffsetLimit, validatePath, suggestDirectory } from '../../utils.js';
 
@@ -61,7 +62,7 @@ function formatSize(bytes: number): string {
 /**
  * Compute SHA-256 hash of content
  */
-function computeHash(content: string): string {
+export function computeHash(content: string): string {
   return crypto.createHash('sha256').update(content, 'utf-8').digest('hex');
 }
 
@@ -240,6 +241,53 @@ export function createFsReadTool(context: ToolContext): Tool {
 /**
  * Write content to a file
  */
+function writePluginSources(context: ToolContext, batch: NonNullable<ReturnType<typeof pluginSourceBatch>>) {
+  if ('error' in batch) {
+    return toolError({ code: 'INVALID_SOURCE_BATCH', message: batch.error, retryable: false });
+  }
+  const changeSnapshots = [];
+  try {
+    const targets = batch.files.map(({ path: filePath, content }) => {
+      const target = path.join(batch.base, filePath);
+      const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+      const beforeContent = stat ? fs.readFileSync(target, 'utf8') : undefined;
+      return { filePath, target, content, beforeContent, mode: stat?.mode };
+    });
+    for (const { filePath, target, content, beforeContent, mode } of targets) {
+      const dir = path.dirname(target);
+      fs.mkdirSync(dir, { recursive: true });
+      const temporary = path.join(dir, '.' + crypto.randomUUID());
+      const descriptor = fs.openSync(temporary, 'wx', mode);
+      try {
+        try { fs.writeFileSync(descriptor, content); }
+        finally { fs.closeSync(descriptor); }
+        fs.renameSync(temporary, target);
+      } catch (error) {
+        fs.rmSync(temporary, { force: true });
+        throw error;
+      }
+      changeSnapshots.push({
+        filePath,
+        changeSnapshot: { operation: 'write' as const, beforeContent, afterContent: content, isOverwrite: beforeContent !== undefined },
+      });
+      context.filesRead?.add(filePath);
+      (context.filesReadHash ??= new Map()).set(filePath, computeHash(content));
+    }
+  } catch {
+    const completed = changeSnapshots.map(entry => entry.filePath);
+    const failure = toolError({
+      code: 'SOURCE_BATCH_FAILED', message: 'Written files: ' + (completed.join(', ') || 'none') + '.',
+      hint: 'Check the destination and permissions, then retry only the remaining files.',
+    });
+    return { ...failure, metadata: { ...failure.metadata, changeSnapshots } };
+  }
+  return {
+    success: true,
+    output: 'Wrote ' + changeSnapshots.length + ' files:\n' + changeSnapshots.map(entry => entry.filePath).join('\n'),
+    metadata: { changeSnapshots },
+  };
+}
+
 export function createFsWriteTool(context: ToolContext): Tool {
   return {
     definition: {
@@ -258,12 +306,25 @@ export function createFsWriteTool(context: ToolContext): Tool {
               type: 'string',
               description: 'Content to write to the file',
             },
+            additionalFiles: {
+              type: 'array',
+              description: 'For a local plugin, write related source, page and test together in one review. Up to five more files under the same .kb/plugins/<slug>/src/, paths relative to project root.',
+              maxItems: 5,
+              items: {
+                type: 'object',
+                properties: { path: { type: 'string' }, content: { type: 'string' } },
+                required: ['path', 'content'],
+                additionalProperties: false,
+              },
+            },
           },
           required: ['path', 'content'],
         },
       },
     },
     executor: async (input: Record<string, unknown>) => {
+      const batch = pluginSourceBatch(context.workingDir, input);
+      if (batch) { return writePluginSources(context, batch); }
       const filePath = input.path as string;
       const content = input.content as string;
 
@@ -308,7 +369,7 @@ HOW TO FIX: Split the content into smaller files, or write in chunks.`,
       // Update read state so subsequent edits don't require a separate read
       const writeHash = computeHash(content);
       context.filesRead?.add(filePath);
-      context.filesReadHash?.set(filePath, writeHash);
+      (context.filesReadHash ??= new Map()).set(filePath, writeHash);
 
       const lineCount = content.split('\n').length;
 
@@ -688,7 +749,9 @@ File now has ${updatedContent.split('\n').length} lines`,
           netChange,
           totalLinesAfter: updatedContent.split('\n').length,
           changeSnapshot: {
-            operation: 'replace' as const,
+            operation: 'patch' as const,
+            linesAdded: replacementLines * (replaceAll ? occurrences : 1),
+            linesRemoved: matchLines * (replaceAll ? occurrences : 1),
             beforeContent: currentContent,
             afterContent: updatedContent,
             match,
@@ -714,7 +777,7 @@ export function createFsListTool(context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'fs_list',
-        description: `List files and directories at a path. Non-recursive by default. IMPORTANT: node_modules/, dist/, .git/, build/, .next/ are hidden by default — they contain no useful source code. Use include_ignored=true only if you specifically need to inspect build artifacts.`,
+        description: `List files and directories at a path. Non-recursive by default. Dot entries and symlinks are omitted. Use include_ignored=true to include build and dependency directories.`,
         parameters: {
           type: 'object',
           properties: {
@@ -728,7 +791,7 @@ export function createFsListTool(context: ToolContext): Tool {
             },
             include_ignored: {
               type: 'boolean',
-              description: 'Include normally-hidden dirs: node_modules, dist, build, .next, .git (default: false). Only use when you explicitly need to inspect build artifacts or dependencies.',
+              description: 'Show ignored directories such as node_modules, dist and build. Dot entries remain hidden.',
             },
             offset: {
               type: 'number',
@@ -811,10 +874,7 @@ export function createFsListTool(context: ToolContext): Tool {
         })
         .sort();
 
-      // Track how many ignored dirs exist so agent knows they're there
-      const hiddenDirCount = includeIgnored ? 0 : entries
-        .filter(e => e.isDirectory() && IGNORED_DIRS.has(e.name))
-        .length;
+      const omittedEntries = entries.length - dirs.length - files.length;
 
       const combinedEntries = [
         ...dirs.map((name) => ({ type: 'dir' as const, name })),
@@ -827,8 +887,8 @@ export function createFsListTool(context: ToolContext): Tool {
       const pageFiles = pageEntries.filter((entry) => entry.type === 'file');
 
       // Format output
-      const ignoredNote = hiddenDirCount > 0
-        ? `[${hiddenDirCount} ignored dir(s) hidden: node_modules/dist/build/etc — use include_ignored=true to show]`
+      const ignoredNote = omittedEntries > 0
+        ? `[${omittedEntries} entries omitted. Dot entries and links are hidden.${includeIgnored ? '' : ' Use include_ignored=true for build and dependency directories.'}]`
         : '';
 
       const outputParts = [
@@ -856,7 +916,7 @@ export function createFsListTool(context: ToolContext): Tool {
       }
 
       if (combinedEntries.length === 0) {
-        outputParts.push('(empty directory)');
+        outputParts.push(omittedEntries ? '(no visible entries)' : '(empty directory)');
       }
 
       // Add recursive listing if requested
@@ -911,6 +971,7 @@ export function createFsListTool(context: ToolContext): Tool {
           directories: dirs,
           files,
           totalEntries: combinedEntries.length,
+          omittedEntries,
           offset,
           limit,
           hasMore,

@@ -353,10 +353,14 @@ export interface AgentConfig {
   rbac?: import('../core/tools/tool-manager.js').ToolRbacContext;
 }
 
+export const REPORT_OUTCOMES = ['completed', 'blocked', 'failed', 'guidance'] as const;
+
 /**
  * Task result from agent execution
  */
 export interface TaskResult {
+  /** Explicit outcome supplied by the report tool, when present. */
+  reportOutcome?: typeof REPORT_OUTCOMES[number];
   success: boolean;
   summary: string;
   filesCreated: string[];

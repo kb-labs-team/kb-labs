@@ -13,6 +13,7 @@
  * Data flow:
  *   fs_write/fs_patch/fs_delete
  *     → result.metadata.changeSnapshot: { operation, beforeContent?, afterContent, ...opMeta }
+ *       or result.metadata.changeSnapshots for a multi-file write
  *     → ChangeTrackingMiddleware.afterToolExec
  *     → ChangeStore.save()
  *     → meta('changes', 'summaries') += FileChangeSummary
@@ -43,6 +44,13 @@ export interface ChangeSnapshot {
   wasDeleted?: boolean;
 }
 
+export function batchSnapshots(toolName: string, metadata: ToolOutput['metadata']) {
+  const entries = metadata?.changeSnapshots;
+  return toolName === 'fs_write' && Array.isArray(entries)
+    ? entries as { filePath: string; changeSnapshot: ChangeSnapshot }[]
+    : undefined;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Meta keys
 // ─────────────────────────────────────────────────────────────────────────────
@@ -51,7 +59,7 @@ const NS = 'changes';
 const KEY_SUMMARIES = 'summaries';
 
 // Tools whose output may contain a changeSnapshot
-const TRACKED_TOOLS = new Set(['fs_write', 'fs_patch', 'fs_delete']);
+const TRACKED_TOOLS = new Set(['fs_write', 'fs_patch', 'fs_replace', 'fs_delete']);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ChangeTrackingMiddleware
@@ -86,23 +94,40 @@ export class ChangeTrackingMiddleware {
   }
 
   async afterToolExec(ctx: ToolExecCtx, result: ToolOutput): Promise<void> {
-    if (!result.success) {return;}
-    if (!TRACKED_TOOLS.has(ctx.toolName)) {return;}
-
     const sessionId = ctx.run.sessionId ?? this.sessionId;
     if (!sessionId) {return;}
+    const summaries = await this.capture(sessionId, this.runId, ctx.toolName, ctx.input, result);
+    if (!summaries.length) {return;}
+    const existing = ctx.run.meta.get<FileChangeSummary[]>(NS, KEY_SUMMARIES) ?? [];
+    ctx.run.meta.set(NS, KEY_SUMMARIES, [...existing, ...summaries]);
+  }
 
+  /** Both native middleware and isolated CLI turns use the same local snapshots. */
+  async capture(
+    sessionId: string, runId: string, toolName: string, input: Record<string, unknown>,
+    result: Pick<ToolOutput, 'success' | 'metadata'>,
+  ): Promise<FileChangeSummary[]> {
+    if (!TRACKED_TOOLS.has(toolName)) {return [];}
+    const batch = batchSnapshots(toolName, result.metadata);
+    if (batch) {
+      // Only completed writes have snapshots, even if a later file failed.
+      const summaries: FileChangeSummary[] = [];
+      for (const { filePath, changeSnapshot } of batch) {
+        summaries.push(await this.save(sessionId, runId, filePath, changeSnapshot));
+      }
+      return summaries;
+    }
     const snap = result.metadata?.['changeSnapshot'] as ChangeSnapshot | undefined;
-    if (!snap) {return;}
+    const filePath = input['path'];
+    if (!result.success || !snap || typeof filePath !== 'string' || !filePath) {return [];}
+    return [await this.save(sessionId, runId, filePath, snap)];
+  }
 
-    // filePath comes from tool input
-    const filePath = ctx.input['path'] as string | undefined;
-    if (!filePath) {return;}
-
+  private async save(sessionId: string, runId: string, filePath: string, snap: ChangeSnapshot) {
     const change = await this.store.save({
       sessionId,
       agentId: this.agentId,
-      runId: this.runId,
+      runId,
       filePath,
       operation: snap.operation,
       beforeContent: snap.beforeContent,
@@ -117,9 +142,7 @@ export class ChangeTrackingMiddleware {
       },
     });
 
-    // Accumulate summaries in meta so runner can read them
-    const existing = ctx.run.meta.get<FileChangeSummary[]>(NS, KEY_SUMMARIES) ?? [];
-    ctx.run.meta.set(NS, KEY_SUMMARIES, [...existing, toSummary(change)]);
+    return toSummary(change);
   }
 
   /** Rollback all changes captured in the current run — useful for undo-run */

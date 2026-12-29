@@ -356,3 +356,81 @@ describe('S-413.4 CodexCliRunner (deterministic mock CLI)', () => {
     expect(result.error).toContain('model quota exceeded');
   });
 });
+
+describe('Codex isolated Ask bridge', () => {
+  // case: S-413.5
+  it.each(['approve', 'batch', 'decline', 'stop', 'legacy', 'unknown', 'expired', 'closed'])('handles %s without granting headless write access', async scenario => {
+    const dir = makeTempDir('kb-codex-ask-');
+    const first = scenario === 'batch' ? '.kb/plugins/demo/src/page.ts' : 'one.txt';
+    const second = '.kb/plugins/demo/src/data.ts';
+    const binaryPath = makeMockCliScript(dir, `
+      import {createInterface} from 'node:readline';
+      const send = x => console.log(JSON.stringify(x));
+      if (!process.argv.includes('app-server')) process.exit(1);
+      const scenario = ${JSON.stringify(scenario)};
+      createInterface({input:process.stdin}).on('line', line => {
+        const {id,method,params,result} = JSON.parse(line);
+        if (method === 'initialize') send({id,result:{}});
+        if (method === 'thread/start') {
+          if (!params.isolatedDynamicTools || !params.ephemeral || params.dynamicTools.length !== 1) process.exit(2);
+          send({id,result:{thread:{id:'t'},isolatedDynamicTools:scenario!=='legacy'}});
+        }
+        if (method === 'turn/start') {
+          if (scenario === 'legacy') process.exit(3);
+          if (scenario === 'closed') process.exit(0);
+          send({id,result:{turn:{id:'a'}}});
+          send({id:42,method:'item/tool/call',params:{threadId:'t',turnId:'a',callId:'1',tool:scenario==='unknown'?'other':'fs_write',arguments:{
+            path:${JSON.stringify(first)},content:'hi',
+            ...(scenario==='batch'?{additionalFiles:[{path:${JSON.stringify(second)},content:'text'}]}:{})
+          }}});
+        }
+        if (id===42 && result) {
+          send({method:'item/completed',params:{threadId:'t',turnId:'a',item:{type:'agentMessage',text:'final'}}});
+          send({method:'turn/completed',params:{threadId:'t',turn:{status:'completed',id:'a'}}});
+        }
+      });
+    `);
+    let writes = 0;
+    let prompts = 0;
+    const runner = new CodexCliRunner({
+      sessionId: 's1', runId: 'r1', tenantId: 'local', projectId: 'p1', userId: 'op',
+      workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
+      toolPolicyMode: 'ask', accessProfileId: 'dev', policyRevision: 1, binaryPath, timeoutMs: 3000,
+      interactive: {
+        tools: [{
+          definition: { type: 'function', function: { name: 'plugin_propose_enable', description: 'propose',
+            parameters: { type: 'object', properties: {} } } },
+          capability: 'mcp_settings', execute: async () => { throw new Error('Dev cannot manage settings'); },
+        }, { definition: { type:'function', function: { name: 'fs_write', description: 'write', parameters: { type: 'object', properties: {} } } },
+          capability: 'filesystem', execute: async () => { writes++; return { success: true, output: 'done',
+            metadata: scenario === 'batch' ? { changeSnapshots: [
+              { filePath: first, changeSnapshot: { operation: 'write', afterContent: 'hi' } },
+              { filePath: second, changeSnapshot: { operation: 'write', beforeContent: 'old', afterContent: 'text' } },
+            ] } : { changeSnapshot: { operation: 'write', afterContent: 'hi' } } }; } }],
+        confirm: async request => {
+          prompts++;
+          expect(request.input.path).toBe(first);
+          if (scenario === 'stop') runner.requestStop();
+          if (scenario === 'expired') throw new Error('expired');
+          return scenario !== 'decline';
+        },
+      },
+    });
+    const result = await runner.execute('write one file');
+    const accepted = scenario === 'approve' || scenario === 'batch';
+    expect(writes).toBe(accepted ? 1 : 0);
+    expect(prompts).toBe(['legacy', 'unknown', 'closed'].includes(scenario) ? 0 : 1);
+    expect(result.success).toBe(accepted);
+    if (scenario === 'batch') {
+      expect(result.fileChanges).toMatchObject([{ filePath: first }, { filePath: second }]);
+      expect(result.filesCreated).toEqual([first]);
+      expect(result.filesModified).toEqual([second]);
+    } else if (scenario === 'approve') {
+      expect(result.fileChanges).toMatchObject([{ filePath: 'one.txt', operation: 'write', isNew: true }]);
+      expect(result.filesCreated).toEqual(['one.txt']);
+    } else {
+      expect(result.fileChanges ?? []).toHaveLength(0);
+    }
+    if (scenario === 'legacy') expect(result.summary).toMatch(/isolat/i);
+  });
+});
