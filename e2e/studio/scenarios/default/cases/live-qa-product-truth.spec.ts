@@ -498,8 +498,19 @@ test.describe.serial('Live QA Product Truth, Review Queue, Settings & Responsive
         timeout: 15_000,
       });
 
-      // Switch back to All cases slice and open S-101 Case Inspector drawer
+      // Switch back to All cases slice, verify clickable row hover cursor & highlight, and open S-101 Case Inspector drawer
       await page.locator('[class*="filter"], main').getByText('All cases', { exact: true }).last().click();
+      const s101Row = page.locator('tr', { hasText: 'Change own password safely' }).first();
+      await expect(s101Row).toHaveAttribute('data-clickable', 'true');
+      const s101FirstCell = s101Row.locator('td').first();
+      const idleRowBg = await s101FirstCell.evaluate((el) => getComputedStyle(el).backgroundColor);
+      await s101Row.hover();
+      const hoveredStyle = await s101FirstCell.evaluate((el) => ({
+        cursor: getComputedStyle(el).cursor,
+        bg: getComputedStyle(el).backgroundColor,
+      }));
+      expect(hoveredStyle.cursor).toBe('pointer');
+      expect(hoveredStyle.bg).not.toBe(idleRowBg);
       await page.getByText('Change own password safely', { exact: true }).click();
 
       const drawer = page.getByRole('dialog');

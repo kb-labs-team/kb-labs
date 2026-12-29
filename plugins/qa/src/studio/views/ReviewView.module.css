@@ -50,12 +50,19 @@
   border-top-right-radius: 0;
 }
 
-.queueRow:hover {
-  background: var(--surface-hover, var(--bg-hover));
-}
-
 .queueRowSelected {
   background: var(--surface-subtle, var(--bg-tertiary));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .queueRow:hover,
+  .queueRowSelected:hover {
+    background: var(--surface-hover, var(--bg-hover));
+  }
+}
+
+.queueRow:active {
+  background: var(--bg-tertiary);
 }
 
 .queueRowSelected::before {

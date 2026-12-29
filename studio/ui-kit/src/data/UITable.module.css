@@ -62,7 +62,19 @@
 
 .table :global(.ant-table-tbody > tr > td) {
   border-color: var(--border-primary, currentColor);
-  transition: background-color var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  transition:
+    background-color var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+    box-shadow var(--motion-fast, 140ms) var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.table :global(.ant-table-tbody > tr).clickableRow,
+.table :global(.ant-table-tbody > tr).clickableRow > :global(td) {
+  cursor: pointer;
+}
+
+.table :global(.ant-table-tbody > tr).clickableRow:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: -2px;
 }
 
 .unbordered :global(.ant-table-thead > tr > th::before) {
@@ -80,10 +92,35 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .mobileCardClickable:hover {
+    background: var(--surface-hover, var(--bg-hover));
+  }
+
+  .table:global(.ant-table-wrapper) :global(.ant-table-tbody > tr.ant-table-row:hover > td),
+  .table:global(.ant-table-wrapper) :global(.ant-table-tbody > tr > td.ant-table-cell-row-hover),
   .table :global(.ant-table-tbody > tr:hover > td),
   .table :global(.ant-table-tbody > tr > td.ant-table-cell-row-hover) {
     background: var(--bg-tertiary, transparent);
   }
+
+  .table:global(.ant-table-wrapper) :global(.ant-table-tbody > tr.ant-table-row).clickableRow:hover > :global(td),
+  .table:global(.ant-table-wrapper) :global(.ant-table-tbody > tr).clickableRow > :global(td.ant-table-cell-row-hover),
+  .table :global(.ant-table-tbody > tr).clickableRow:hover > :global(td),
+  .table :global(.ant-table-tbody > tr).clickableRow > :global(td.ant-table-cell-row-hover) {
+    background: var(--surface-hover, var(--bg-hover));
+  }
+
+  .table:global(.ant-table-wrapper) :global(.ant-table-tbody > tr.ant-table-row).clickableRow:hover > :global(td:first-child),
+  .table:global(.ant-table-wrapper) :global(.ant-table-tbody > tr).clickableRow > :global(td.ant-table-cell-row-hover:first-child),
+  .table :global(.ant-table-tbody > tr).clickableRow:hover > :global(td:first-child),
+  .table :global(.ant-table-tbody > tr).clickableRow > :global(td.ant-table-cell-row-hover:first-child) {
+    box-shadow: inset 2px 0 0 var(--border-control, var(--border-secondary));
+  }
+}
+
+.table:global(.ant-table-wrapper) :global(.ant-table-tbody > tr.ant-table-row).clickableRow:active > :global(td),
+.table :global(.ant-table-tbody > tr).clickableRow:active > :global(td) {
+  background: var(--bg-tertiary, transparent);
 }
 
 .table :global(.ant-table-thead > tr > th.ant-table-cell-fix-left),

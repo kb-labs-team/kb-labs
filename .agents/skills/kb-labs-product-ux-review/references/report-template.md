@@ -3,7 +3,7 @@
 ## Severity Calibration
 
 - **P0 — Critical (Product, IA, or Semantic Truth):** Misleads the user (e.g. green errors, hidden scope on project data), blocks/dead-ends a task, flashes false empty state, wastes major layout structure (e.g. empty/1-item 224px column), or stems from a shared UI Kit bug affecting many screens.
-- **P1 — High Impact (UX Flow, Parity, or Visual System Drift):** Heavy above-the-fold chrome tax, raw component-library styling breaking brand identity, tablet squeezing, desktop copy on mobile, clipped badges, mixed languages, or broken terminology parity.
+- **P1 — High Impact (UX Flow, Affordances, Parity, or Visual System Drift):** Missing `:hover` visual feedback or `cursor: pointer` on interactive elements (such as clickable table rows opening a card/drawer, list items, cards, or triggers), heavy above-the-fold chrome tax, raw component-library styling breaking brand identity, tablet squeezing, desktop copy on mobile, clipped badges, mixed languages, or broken terminology parity.
 - **P2 — Polish & Micro-Craft:** Barcode chart axes, inconsistent numeric units, orphan separators, redundant status tags inside grouped lists, low-contrast secondary controls, or small icon mismatches.
 
 ---

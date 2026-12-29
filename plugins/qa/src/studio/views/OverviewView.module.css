@@ -74,8 +74,14 @@
   border-top-right-radius: 0;
 }
 
-.reviewRow:hover {
-  background: var(--surface-hover, var(--bg-hover));
+@media (hover: hover) and (pointer: fine) {
+  .reviewRow:hover {
+    background: var(--surface-hover, var(--bg-hover));
+  }
+}
+
+.reviewRow:active {
+  background: var(--bg-tertiary);
 }
 
 .reviewRow:focus-visible {
