@@ -52,6 +52,10 @@ export class StateBrokerCacheAdapter implements ICache {
     return this.broker.zrem(this.key(key), member);
   }
 
+  async zremrangebyscore(key: string, min: number, max: number): Promise<number> {
+    return this.broker.zremrangebyscore(this.key(key), min, max);
+  }
+
   async setIfNotExists<T>(key: string, value: T, ttl?: number): Promise<boolean> {
     return this.broker.setIfNotExists(this.key(key), value, ttl);
   }

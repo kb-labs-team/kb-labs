@@ -138,6 +138,19 @@ export class HTTPStateBroker implements StateBroker {
     await this.zsetRequest(key, 'DELETE', { member });
   }
 
+  async zremrangebyscore(key: string, min: number, max: number): Promise<number> {
+    const headers = this.getHeaders();
+    const res = await fetch(
+      `${this.baseURL}/state/${encodeURIComponent(key)}/range?min=${encodeURIComponent(String(min))}&max=${encodeURIComponent(String(max))}`,
+      { method: 'DELETE', ...(headers ? { headers } : {}) },
+    );
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+    }
+    const body = (await res.json()) as { removed?: number };
+    return typeof body.removed === 'number' ? body.removed : 0;
+  }
+
   private async zsetRequest(key: string, method: 'PUT' | 'DELETE', body: unknown): Promise<void> {
     const res = await fetch(`${this.baseURL}/state/${encodeURIComponent(key)}/zset`, {
       method,
