@@ -58,7 +58,7 @@ interface VibeProxyMessagesRequest {
       | Array<
           | { type: "text"; text: string }
           | { type: "tool_use"; id: string; name: string; input: unknown }
-          | { type: "tool_result"; tool_use_id: string; content: string }
+          | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }
         >;
   }>;
   system?: string;
@@ -102,6 +102,20 @@ interface VibeProxyMessagesResponse {
     output_tokens: number;
     cache_creation_input_tokens?: number;
     cache_read_input_tokens?: number;
+  };
+}
+
+// Messages separates fresh input, cache creation and cache reads.
+// The platform uses total prompt size and a separate cache breakdown.
+function messagesUsage({ usage, stop_reason }: VibeProxyMessagesResponse) {
+  const writes = usage.cache_creation_input_tokens ?? 0;
+  const reads = usage.cache_read_input_tokens ?? undefined;
+  return {
+    promptTokens: usage.input_tokens + writes + (reads ?? 0),
+    completionTokens: usage.output_tokens,
+    cacheReadTokens: reads,
+    cacheWriteTokens: writes,
+    providerUsage: { stopReason: stop_reason },
   };
 }
 
@@ -272,6 +286,7 @@ export class VibeProxyLLM implements ILLM {
           type: "tool_result" as const,
           tool_use_id: msg.toolCallId || "",
           content: msg.content,
+          ...(msg.metadata?.isError === true ? { is_error: true } : {}),
         };
         const previous = vibeProxyMessages[vibeProxyMessages.length - 1];
         if (
@@ -403,15 +418,7 @@ export class VibeProxyLLM implements ILLM {
 
     return {
       content: this.extractTextContent(response),
-      usage: {
-        promptTokens: response.usage.input_tokens,
-        completionTokens: response.usage.output_tokens,
-        cacheReadTokens: response.usage.cache_read_input_tokens ?? undefined,
-        cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
-        providerUsage: {
-          stopReason: response.stop_reason,
-        },
-      },
+      usage: messagesUsage(response),
       model: response.model,
     };
   }
@@ -713,15 +720,7 @@ export class VibeProxyLLM implements ILLM {
 
     return {
       content: textContent,
-      usage: {
-        promptTokens: response.usage.input_tokens,
-        completionTokens: response.usage.output_tokens,
-        cacheReadTokens: response.usage.cache_read_input_tokens ?? undefined,
-        cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
-        providerUsage: {
-          stopReason: response.stop_reason,
-        },
-      },
+      usage: messagesUsage(response),
       model: response.model,
       toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
       stopReason: response.stop_reason,
