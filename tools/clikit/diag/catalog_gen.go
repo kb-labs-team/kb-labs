@@ -343,6 +343,7 @@ const (
 	KB_CREATE_PROCESS_IDENTITY                    = "KB_CREATE_PROCESS_IDENTITY"
 	KB_CREATE_PRODUCT_UI                          = "KB_CREATE_PRODUCT_UI"
 	KB_CREATE_RELEASE_INDEX_PUBLIC_KEY            = "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY"
+	KB_DEPLOYMENT_MODE                            = "KB_DEPLOYMENT_MODE"
 	KB_DEPLOY_BASE_REF                            = "KB_DEPLOY_BASE_REF"
 	KB_DEVKIT_FAIL_LINES                          = "KB_DEVKIT_FAIL_LINES"
 	KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY             = "KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY"
@@ -393,6 +394,7 @@ const (
 	KB_PLATFORM_ROOT                              = "KB_PLATFORM_ROOT"
 	KB_PROJECT_ID                                 = "KB_PROJECT_ID"
 	KB_PROJECT_ROOT                               = "KB_PROJECT_ROOT"
+	KB_RELEASES_URL                               = "KB_RELEASES_URL"
 	KB_SCENARIO_ANSWERS                           = "KB_SCENARIO_ANSWERS"
 	KB_SCENARIO_SECRET                            = "KB_SCENARIO_SECRET"
 	KB_SOCKET_HASH                                = "KB_SOCKET_HASH"
@@ -403,6 +405,7 @@ const (
 	KB_TELEMETRY                                  = "KB_TELEMETRY"
 	KB_TEST_DEADLINE_SCALE                        = "KB_TEST_DEADLINE_SCALE"
 	KB_TEST_REGISTRY_URL                          = "KB_TEST_REGISTRY_URL"
+	KB_UPDATES_INDEX_URL                          = "KB_UPDATES_INDEX_URL"
 	KB_URL_PASSWORD                               = "KB_URL_PASSWORD"
 )
 
@@ -416,6 +419,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_CREATE_PROCESS_IDENTITY,
 		KB_CREATE_PRODUCT_UI,
 		KB_CREATE_RELEASE_INDEX_PUBLIC_KEY,
+		KB_DEPLOYMENT_MODE,
 		KB_DEPLOY_BASE_REF,
 		KB_DEVKIT_FAIL_LINES,
 		KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY,
@@ -466,6 +470,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_PLATFORM_ROOT,
 		KB_PROJECT_ID,
 		KB_PROJECT_ROOT,
+		KB_RELEASES_URL,
 		KB_SCENARIO_ANSWERS,
 		KB_SCENARIO_SECRET,
 		KB_SOCKET_HASH,
@@ -476,6 +481,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_TELEMETRY,
 		KB_TEST_DEADLINE_SCALE,
 		KB_TEST_REGISTRY_URL,
+		KB_UPDATES_INDEX_URL,
 		KB_URL_PASSWORD,
 	}
 }
