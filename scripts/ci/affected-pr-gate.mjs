@@ -16,7 +16,7 @@ export function evaluateAffectedPrGate(input) {
     throw new Error(`tested base SHA mismatch: expected ${expectedBaseSha || '(missing)'}, verified base ${actualBaseSha || '(missing)'}`);
   }
 
-  const required = ['preflight', 'buildTools', 'internalTests', 'plan'];
+  const required = ['prStructure', 'preflight', 'buildTools', 'internalTests', 'plan'];
   for (const name of required) {
     if (input.results?.[name] !== 'success') {
       throw new Error(`required result ${name} is ${input.results?.[name] || 'missing'}, expected success`);
@@ -159,6 +159,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       perimeterGeneric,
       perimeterHasAuth: flag('PERIMETER_HAS_AUTH'),
       results: {
+        prStructure: process.env.PR_STRUCTURE_RESULT,
         preflight: process.env.PREFLIGHT_RESULT,
         buildTools: process.env.BUILD_TOOLS_RESULT,
         workspaceStandards: process.env.WORKSPACE_STANDARDS_RESULT,

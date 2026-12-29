@@ -86,7 +86,7 @@ test('PR CI omits broad shadow jobs while preserving base, affected, and evidenc
     assert.equal(ciPr.jobs[removed], undefined, `${removed} must not run in PR CI`);
   }
 
-  for (const retained of ['preflight', 'build-tools', 'workspace-standards', 'build', 'warm-build', 'checks', 'affected-tests', 'affected-cli-qa', 'qa-case-validation', 'internal-tool-tests',
+  for (const retained of ['pr-structure', 'preflight', 'build-tools', 'workspace-standards', 'build', 'warm-build', 'checks', 'affected-tests', 'affected-cli-qa', 'qa-case-validation', 'internal-tool-tests',
     'affected-lint', 'e2e-test-plan', 'affected-test-plan', 'affected-check-zone-plan', 'launcher-v2-contracts', 'launcher-e2e', 'affected-release-preflight', 'affected-gate', 'ci-evidence']) {
     assert.ok(ciPr.jobs[retained], `${retained} remains part of PR CI`);
   }
@@ -244,13 +244,47 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   assert.equal(gate.if, 'always()');
   assert.ok(ciPr.jobs['ci-evidence'].needs.includes('affected-gate'), 'the required gate stays in CI evidence');
   assert.deepEqual(gate.needs, [
-    'preflight', 'build-tools', 'workspace-standards', 'affected-lint', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'qa-case-validation', 'internal-tool-tests', 'e2e-test-plan',
+    'pr-structure', 'preflight', 'build-tools', 'workspace-standards', 'affected-lint', 'affected-release-preflight', 'build', 'checks', 'affected-tests', 'affected-cli-qa', 'qa-case-validation', 'internal-tool-tests', 'e2e-test-plan',
     'affected-test-plan',
     'affected-check-zone-plan',
     'affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth',
     'launcher-v2-contracts', 'launcher-e2e',
   ]);
+  const prStructure = ciPr.jobs['pr-structure'];
+  assert.ok(prStructure, 'fast PR structure preflight must exist');
+  assert.equal(prStructure.name, 'Preflight / PR structure');
+  assert.deepEqual(prStructure.permissions, { contents: 'read', 'pull-requests': 'read' });
+  assert.ok(prStructure.steps.every((step) => step.if === "github.event_name == 'pull_request'"),
+    'PR structure steps must run only on pull_request so merge_group passes without PR payload');
+  const checkoutStep = prStructure.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
+  assert.match(checkoutStep.with['sparse-checkout'], /tools\/kb-devkit\/internal\/checks/,
+    'sparse checkout must include check-result env marker read at import time');
+  const validateStep = prStructure.steps.find((step) => typeof step.run === 'string' && step.run.includes('validate-pr-description.mjs'));
+  assert.ok(validateStep, 'pr-structure must invoke validate-pr-description.mjs');
+  assert.match(validateStep.run, /gh api "repos\/\$\{GITHUB_REPOSITORY\}\/pulls\/\$\{PR_NUMBER\}"/,
+    'pr-structure must fetch live PR metadata so reruns work after description edits');
+  for (const rootJob of ['preflight', 'e2e-test-plan', 'build-tools', 'candidate-verification']) {
+    assert.ok([].concat(ciPr.jobs[rootJob].needs).includes('pr-structure'), `${rootJob} must wait for pr-structure`);
+  }
+  const structureReportIndex = gate.steps.findIndex((step) => step.name === 'Report PR structure preflight failure');
+  const zonePlannerReportIndex = gate.steps.findIndex((step) => step.name === 'Report affected zone planner failure');
+  const shardCoverageIndex = gate.steps.findIndex((step) => step.name === 'Verify complete affected test shard coverage');
+  assert.ok(structureReportIndex >= 0 && structureReportIndex < zonePlannerReportIndex,
+    'PR structure preflight failure must be reported before zone planner failure');
+  assert.match(gate.steps[zonePlannerReportIndex].if, /needs\.pr-structure\.result == 'success'/,
+    'planner failure step must stay quiet when pr-structure failed');
+  assert.match(gate.steps[shardCoverageIndex].if, /needs\.pr-structure\.result == 'success'/,
+    'shard coverage step must stay quiet when pr-structure failed');
+  assert.ok(ciPr.jobs['ci-evidence'].needs.includes('pr-structure'), 'ci-evidence must include pr-structure');
+  assert.ok(!ciPr.on.pull_request.types.includes('edited'),
+    'editing PR text must not cancel running CI builds');
+
   const standards = ciPr.jobs['workspace-standards'];
+  assert.deepEqual(standards.permissions, { contents: 'read', 'pull-requests': 'read' });
+  assert.ok(standards.steps.some((step) => step.name === 'Refresh live PR metadata for standards validation'
+    && step.if === "github.event_name == 'pull_request'"
+    && step.run.includes('LIVE_PR_EVENT_PATH=$RUNNER_TEMP/pr-event.json')),
+    'workspace-standards must refresh live PR metadata on pull_request reruns');
   assert.equal(standards.name, 'Quality / Workspace standards');
   assert.deepEqual(standards.needs, ['preflight', 'build-tools']);
   assert.equal(standards.if, "needs.preflight.outputs.docs_only != 'true'");
@@ -273,7 +307,7 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
   );
   assert.equal(
     standards.steps[standardsRunIndex].run,
-    './tools/kb-devkit/kb-devkit check --exclude ci-clean-machine-lanes,go-module-suite,adapter-manifest,plugin-cli-test-policy,plugin-package-exports,plugin-package-identity',
+    'GITHUB_EVENT_PATH="${LIVE_PR_EVENT_PATH:-$GITHUB_EVENT_PATH}" ./tools/kb-devkit/kb-devkit check --exclude ci-clean-machine-lanes,go-module-suite,adapter-manifest,plugin-cli-test-policy,plugin-package-exports,plugin-package-identity',
   );
   for (const shadow of ['full-unit-tests', 'full-dist-for-devkit-build', 'devkit-checks', 'baseline-delta']) {
     assert.ok(!gate.needs.includes(shadow), `${shadow} stays outside the independent gate`);
@@ -283,6 +317,7 @@ test('PR affected gate is an always-running SHA-bound check independent of shado
     'PR affected selection uses the tested merge first parent; merge groups use their immutable queue base');
   const verify = gate.steps.find((step) => step.name === 'Verify tested SHA and summarize affected scope');
   assert.equal(verify.env.EXPECTED_SHA, '${{ github.sha }}');
+  assert.equal(verify.env.PR_STRUCTURE_RESULT, '${{ needs.pr-structure.result }}');
   assert.equal(verify.env.EXPECTED_BASE_SHA, '${{ needs.e2e-test-plan.outputs.effective_base }}');
   assert.equal(verify.env.QA_CASES_CHANGED, '${{ needs.e2e-test-plan.outputs.qa_cases_changed }}');
   assert.equal(verify.env.QA_CASE_VALIDATION_RESULT, '${{ needs.qa-case-validation.result }}');

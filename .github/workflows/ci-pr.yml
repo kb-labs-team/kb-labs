@@ -25,10 +25,48 @@ env:
   KB_DEVKIT_BASE_REF: ${{ github.event_name == 'merge_group' && format('{0}...{1}', github.event.merge_group.base_sha, github.sha) || format('{0}^1...{0}', github.sha) }}
 
 jobs:
+  # ── 00. Fast PR structure preflight (~8s) — gates all builds, lint, and E2E ──
+  pr-structure:
+    name: Preflight / PR structure
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout PR description validator
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts/ci
+            scripts/checks/lib
+            tools/kb-devkit/internal/checks
+            .github
+          persist-credentials: false
+      - name: Setup Node.js
+        if: github.event_name == 'pull_request'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - name: Validate PR title and description structure
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          EVENT_PATH="$GITHUB_EVENT_PATH"
+          if gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '{pull_request: {title, body}}' > "$RUNNER_TEMP/pr-event.json" 2>/dev/null; then
+            EVENT_PATH="$RUNNER_TEMP/pr-event.json"
+          fi
+          GITHUB_EVENT_PATH="$EVENT_PATH" node scripts/ci/validate-pr-description.mjs
+
   # ── 0. Preflight — gates everything else (~30s) ────────────────────────────
   preflight:
     name: Quality / Workspace dependencies
     runs-on: ubuntu-latest
+    needs: [pr-structure]
     outputs:
       docs_only: ${{ steps.draft-route.outputs.docs_only }}
     permissions:
@@ -100,6 +138,7 @@ jobs:
   e2e-test-plan:
     name: E2E / Test plan
     runs-on: ubuntu-latest
+    needs: [pr-structure]
     outputs:
       effective_base: ${{ steps.source.outputs.effective_base }}
       qa_cases_changed: ${{ steps.matrix.outputs.qa_cases_changed }}
@@ -623,6 +662,7 @@ jobs:
   # ── 1. Build Go tools ──────────────────────────────────────────────────────
   build-tools:
     name: Build
+    needs: [pr-structure]
     uses: ./.github/workflows/build-go-tools.yml
     permissions:
       contents: read
@@ -657,6 +697,7 @@ jobs:
     if: needs.preflight.outputs.docs_only != 'true'
     permissions:
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -708,8 +749,17 @@ jobs:
           pnpm install --frozen-lockfile
       - name: Build standards check prerequisites
         run: ./tools/kb-devkit/kb-devkit run build --packages @kb-labs/core-platform,@kb-labs/core-discovery,@kb-labs/core-workspace,@kb-labs/core-project-registry,@kb-labs/core-runtime,@kb-labs/plugin-contracts,@kb-labs/studio-plugin-tools,@kb-labs/shared-http,@kb-labs/adapters-fs,@kb-labs/workflow-contracts,@kb-labs/studio-data-client,@kb-labs/studio-federation
+      - name: Refresh live PR metadata for standards validation
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '{pull_request: {title, body}}' > "$RUNNER_TEMP/pr-event.json" 2>/dev/null; then
+            echo "LIVE_PR_EVENT_PATH=$RUNNER_TEMP/pr-event.json" >> "$GITHUB_ENV"
+          fi
       - name: Run fast workspace standards checks
-        run: ./tools/kb-devkit/kb-devkit check --exclude ci-clean-machine-lanes,go-module-suite,adapter-manifest,plugin-cli-test-policy,plugin-package-exports,plugin-package-identity
+        run: GITHUB_EVENT_PATH="${LIVE_PR_EVENT_PATH:-$GITHUB_EVENT_PATH}" ./tools/kb-devkit/kb-devkit check --exclude ci-clean-machine-lanes,go-module-suite,adapter-manifest,plugin-cli-test-policy,plugin-package-exports,plugin-package-identity
       - name: Upload devkit task logs
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -1518,7 +1568,7 @@ jobs:
   affected-gate:
     name: PR gate / Affected
     runs-on: ubuntu-latest
-    needs: [preflight, build-tools, workspace-standards, affected-lint, affected-release-preflight, build, checks, affected-tests, affected-cli-qa, qa-case-validation, internal-tool-tests, e2e-test-plan, affected-test-plan, affected-check-zone-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, launcher-v2-contracts, launcher-e2e]
+    needs: [pr-structure, preflight, build-tools, workspace-standards, affected-lint, affected-release-preflight, build, checks, affected-tests, affected-cli-qa, qa-case-validation, internal-tool-tests, e2e-test-plan, affected-test-plan, affected-check-zone-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, launcher-v2-contracts, launcher-e2e]
     if: always()
     permissions:
       contents: read
@@ -1528,8 +1578,17 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Report PR structure preflight failure
+        if: always() && needs.pr-structure.result != 'success'
+        env:
+          PR_STRUCTURE_RESULT: ${{ needs.pr-structure.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          echo "::error title=PR structure preflight failed::Preflight / PR structure returned $PR_STRUCTURE_RESULT — downstream build, lint, test, and E2E jobs were skipped. Fix the PR title/body per .github/PULL_REQUEST_TEMPLATE.md, then click Re-run failed jobs (live PR metadata is re-fetched). See [$RUN_URL]($RUN_URL)."
+          echo "❌ PR structure preflight failed ($PR_STRUCTURE_RESULT). Downstream jobs were not started. Fix the PR title/description per \`.github/PULL_REQUEST_TEMPLATE.md\`, then click **Re-run failed jobs** (live PR metadata is re-fetched without needing an empty commit)." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Report affected zone planner failure
-        if: always() && needs.affected-check-zone-plan.result != 'success'
+        if: always() && needs.pr-structure.result == 'success' && needs.affected-check-zone-plan.result != 'success'
         env:
           PLANNER_RESULT: ${{ needs.affected-check-zone-plan.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1571,7 +1630,7 @@ jobs:
           path: .ci/affected-test-shard-results
           merge-multiple: true
       - name: Verify complete affected test shard coverage
-        if: always() && (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
+        if: always() && needs.pr-structure.result == 'success' && (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
         run: node scripts/ci/affected-test-shards.mjs verify .ci/affected-test-plan/affected-test-shards.json .ci/affected-test-shard-results
       - name: Verify tested SHA and summarize affected scope
         env:
@@ -1579,6 +1638,7 @@ jobs:
           EXPECTED_BASE_SHA: ${{ needs.e2e-test-plan.outputs.effective_base }}
           EVENT_NAME: ${{ github.event_name }}
           DOCS_ONLY: ${{ needs.preflight.outputs.docs_only }}
+          PR_STRUCTURE_RESULT: ${{ needs.pr-structure.result }}
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           BUILD_TOOLS_RESULT: ${{ needs.build-tools.result }}
           WORKSPACE_STANDARDS_RESULT: ${{ needs.workspace-standards.result }}
@@ -1617,7 +1677,7 @@ jobs:
 
   ci-evidence:
     name: CI evidence
-    needs: [preflight, affected-release-preflight, e2e-test-plan, affected-test-plan, affected-check-zone-plan, launcher-v2-contracts, build-tools, workspace-standards, affected-lint, build, checks, internal-tool-tests, launcher-e2e, affected-tests, affected-cli-qa, qa-case-validation, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, affected-gate]
+    needs: [pr-structure, preflight, affected-release-preflight, e2e-test-plan, affected-test-plan, affected-check-zone-plan, launcher-v2-contracts, build-tools, workspace-standards, affected-lint, build, checks, internal-tool-tests, launcher-e2e, affected-tests, affected-cli-qa, qa-case-validation, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, affected-gate]
     if: always()
     uses: ./.github/workflows/reusable-ci-evidence.yml
     permissions:
@@ -1842,6 +1902,7 @@ jobs:
   # Optional PR feedback only. Release workflows repeat the trusted snapshot gate.
   candidate-verification:
     name: Full candidate verification (${{ github.event.pull_request.head.sha }})
+    needs: [pr-structure]
     if: contains(github.event.pull_request.labels.*.name, 'candidate')
     uses: ./.github/workflows/remote-verify.yml
     with:
