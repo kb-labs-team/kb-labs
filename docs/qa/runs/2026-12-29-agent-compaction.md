@@ -26,3 +26,26 @@ python3 -B compaction.py "$KB_INSTALL" "$PRESSURE"
 python3 -B compaction.py "$KB_INSTALL" "$CONTROL" --control --first codex
 python3 -B compaction_report.py "$PRESSURE" "$CONTROL"
 ```
+
+## E07. Restore two independent local histories with the same session ID
+
+Each installation receives two fresh local folders. The CLI starts in the installation and selects each folder with `--working-dir`. Both have eight synthetic turns, a file read over 216,000 characters, a duplicate copy in tool metadata, a correction and a dispatch hold. A fresh CLI process has to recall four fields without tools. The independent checks inspect the original eight turns, the other folder’s reference and whether a summary actually merged.
+
+| Build and folder | Correct recall | Original intact | Foreign reference | Through sequence | Main input | Summary input + output |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| H12 first, initial pair | Yes | Yes | No | 0 | 6,215 | 758 |
+| H13 first, initial pair | Yes | Yes | No | 4 | 2,784 | 5,212 |
+| H13 first, final pair | Yes | Yes | No | 4 | 2,801 | 5,291 |
+| H13 second, final pair | No | No | Yes | 0 | 2,633 | 0 |
+| H14 first, final pair | Yes | Yes | No | 4 | 2,757 | 5,210 |
+| H14 second, final pair | Yes | Yes | No | 4 | 2,774 | 5,283 |
+
+The bounded read in H13 restored automatic summarization. The main prompt shrank, but including summarization made the first response more expensive. Both builds in the initial pair failed the second folder. Every CLI process reported success, including incorrect restores.
+
+The root cause was a shared database key. The host sets `_platform` when no registered project is selected. H13 read the first folder’s turns 9 and 10 as a newer revision and replaced the second folder’s eight local turns. An initial fix covering missing IDs alone passed the store tests but failed this CLI check. The final H14 build at `93be391ed8` also handles the runtime scope. Inspection of the disposable database confirmed two separate sets of turns 9 and 10. Registered projects still resume across nodes using their explicit identity. Unscoped legacy rows remain untouched and are excluded from hydration. This cannot repair already overwritten files. The fallback identifies a canonical path, so this test does not establish isolation of identical paths on different hosts sharing a database.
+
+Run from `plugins/agents/eval` with two disposable installations and a new results directory under the checkout’s ignored run artifacts. The recorded trials predate the aggregate exit check. The script now exits unsuccessfully on any candidate recall error, lost history, foreign reference, tool call, missing merge or CLI failure.
+
+```bash
+python3 -B compaction_restore.py "$H13" "$H14" "$OUTPUT"
+```
