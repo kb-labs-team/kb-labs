@@ -4,7 +4,7 @@ import {
   startTestServicesPool,
   type InstanceInfo,
   type TestServicesPool,
-} from '@kb-labs/testing-doubles';
+} from '@kb-labs/sdk/testing';
 import { createTelegramChannel } from './index.js';
 import type { NotificationEvent } from '@kb-labs/sdk/adapters';
 

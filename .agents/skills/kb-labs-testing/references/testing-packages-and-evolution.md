@@ -26,8 +26,8 @@ Before writing any test helper, fake adapter, loopback server, or assertion wrap
 ## 2. Layer Rules (What May Import What)
 
 - Inside `core/*`: **ONLY** `@kb-labs/core-platform/noop`, `@kb-labs/core-platform/inmemory`, and `@kb-labs/core-platform/adapters/contract`. Never import `@kb-labs/shared-testing*` or `@kb-labs/sdk`.
-- Inside `plugins/*`: import **`@kb-labs/sdk/testing`** (keeps V3 plugins decoupled from workspace internals).
-- Inside `services/*`, `adapters/*`, `cli/*`: import `@kb-labs/shared-testing` or `@kb-labs/shared-testing-platform` (and `@kb-labs/shared-testing-e2e/cli` for CLI UI capture); use `@kb-labs/testing-doubles` for external wire-protocol integration tests (`KB_LIVE_CONTRACT=1` for live sandbox canary runs).
+- Inside `plugins/*` and `adapters/*`: import **`@kb-labs/sdk/testing`** (keeps V3 plugins and adapters within the `@kb-labs/sdk`-only dependency boundary enforced by `kb-devkit check`).
+- Inside `services/*`, `cli/*`: import `@kb-labs/shared-testing`, `@kb-labs/shared-testing-platform`, or `@kb-labs/testing-doubles` (and `@kb-labs/shared-testing-e2e/cli` for CLI UI capture; `KB_LIVE_CONTRACT=1` for live sandbox canary runs).
 - Inside `e2e/*`: import **`@kb-labs/e2e-shared`** (incl. `test-services.js` / `withExternalServices`) and **`@kb-labs/shared-testing-e2e`**. Never import Vitest in Playwright specs.
 
 ---

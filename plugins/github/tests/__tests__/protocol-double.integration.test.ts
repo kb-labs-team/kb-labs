@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
-import { createTestContext } from '@kb-labs/sdk/testing';
 import {
+  createTestContext,
   resolveLiveContractTarget,
   startTestServicesPool,
   type InstanceInfo,
   type TestServicesPool,
-} from '@kb-labs/testing-doubles';
+} from '@kb-labs/sdk/testing';
 import createBranch from '../../src/handlers/create-branch.js';
 import dispatchWorkflow from '../../src/handlers/dispatch-workflow.js';
 import fetchIssue from '../../src/handlers/fetch-issue.js';

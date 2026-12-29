@@ -275,7 +275,7 @@ test('broken OAuth AS surfaces visible alert and toast (no dead click) @S-437.1'
 
 ## 8. External 3rd-Party Protocol Doubles (`tools/kb-testservices` + `KB_LIVE_CONTRACT=1`)
 
-Use the shared Go pool `tools/kb-testservices` (`llm`, `github`, `s3`, `telegram`, `netproxy`) via `@kb-labs/testing-doubles` for adapter/plugin integration tests (and `withExternalServices` from `@kb-labs/e2e-shared/test-services.js` in Playwright). Parameterize the same positive/auth contract assertions with `resolveLiveContractTarget` so default PR runs hit `kb-testservices` and nightly runs (`.github/workflows/nightly-live-provider-contracts.yml`) hit real sandbox providers with `KB_LIVE_CONTRACT=1`:
+Use the shared Go pool `tools/kb-testservices` (`llm`, `github`, `s3`, `telegram`, `netproxy`) via **`@kb-labs/sdk/testing`** for adapter/plugin integration tests (boundary rules forbid direct `@kb-labs/testing-doubles` imports inside `adapters/*` and `plugins/*`), `@kb-labs/testing-doubles` inside `services/*`, and `withExternalServices` from `@kb-labs/e2e-shared/test-services.js` in Playwright. Parameterize the same positive/auth contract assertions with `resolveLiveContractTarget` so default PR runs hit `kb-testservices` and nightly runs (`.github/workflows/nightly-live-provider-contracts.yml`) hit real sandbox providers with `KB_LIVE_CONTRACT=1`:
 
 ```ts
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -284,7 +284,7 @@ import {
   resolveLiveContractTarget,
   type InstanceInfo,
   type TestServicesFixture,
-} from '@kb-labs/testing-doubles';
+} from '@kb-labs/sdk/testing';
 
 const liveTarget = resolveLiveContractTarget('openai', ['KB_LIVE_OPENAI_API_KEY'] as const);
 const isLive = liveTarget.mode === 'live';

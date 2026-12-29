@@ -1,8 +1,11 @@
 {
   "name": "@kb-labs/testing-doubles",
   "description": "Zero-dependency client and lifecycle helpers for kb-testservices protocol doubles",
-  "version": "1.0.0",
+  "version": "2.124.0",
   "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

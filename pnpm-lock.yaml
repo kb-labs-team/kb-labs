@@ -415,9 +415,6 @@ importers:
       '@kb-labs/sdk':
         specifier: workspace:*
         version: link:../../sdk/sdk
-      '@kb-labs/testing-doubles':
-        specifier: workspace:*
-        version: link:../../shared/testing-doubles
       '@types/node':
         specifier: ^24.3.3
         version: 24.12.2
@@ -542,9 +539,6 @@ importers:
       '@kb-labs/sdk':
         specifier: workspace:*
         version: link:../../sdk/sdk
-      '@kb-labs/testing-doubles':
-        specifier: workspace:*
-        version: link:../../shared/testing-doubles
       '@types/node':
         specifier: ^24.3.3
         version: 24.12.4
@@ -667,9 +661,6 @@ importers:
       '@kb-labs/sdk':
         specifier: workspace:*
         version: link:../../sdk/sdk
-      '@kb-labs/testing-doubles':
-        specifier: workspace:*
-        version: link:../../shared/testing-doubles
       '@types/node':
         specifier: ^24.3.3
         version: 24.12.2
@@ -698,9 +689,6 @@ importers:
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../infra/devkit
-      '@kb-labs/testing-doubles':
-        specifier: workspace:*
-        version: link:../../shared/testing-doubles
       '@types/node':
         specifier: ^24.3.3
         version: 24.12.2
@@ -2975,9 +2963,6 @@ importers:
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../infra/devkit
-      '@kb-labs/testing-doubles':
-        specifier: workspace:*
-        version: link:../../shared/testing-doubles
       '@types/node':
         specifier: ^24.3.3
         version: 24.19.0
@@ -3781,6 +3766,9 @@ importers:
       '@kb-labs/shared-tool-kit':
         specifier: workspace:*
         version: link:../../shared/tool-kit
+      '@kb-labs/testing-doubles':
+        specifier: workspace:*
+        version: link:../../shared/testing-doubles
     devDependencies:
       '@kb-labs/devkit':
         specifier: workspace:*

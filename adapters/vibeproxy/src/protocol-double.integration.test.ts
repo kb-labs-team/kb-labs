@@ -4,7 +4,7 @@ import {
   resolveLiveContractTarget,
   type InstanceInfo,
   type TestServicesFixture,
-} from '@kb-labs/testing-doubles';
+} from '@kb-labs/sdk/testing';
 import { VibeProxyLLM } from './llm.js';
 
 const liveTarget = resolveLiveContractTarget('vibeproxy', [

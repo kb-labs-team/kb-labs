@@ -4,7 +4,7 @@ import {
   resolveLiveContractTarget,
   type InstanceInfo,
   type TestServicesFixture,
-} from '@kb-labs/testing-doubles';
+} from '@kb-labs/sdk/testing';
 import { OpenAIEmbeddings, type OpenAIEmbeddingsConfig } from './embeddings.js';
 import { OpenAILLM } from './llm.js';
 

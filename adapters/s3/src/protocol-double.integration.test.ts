@@ -5,7 +5,7 @@ import {
   startTestServicesPool,
   type InstanceInfo,
   type TestServicesPool,
-} from '@kb-labs/testing-doubles';
+} from '@kb-labs/sdk/testing';
 import { createAdapter, type S3StorageAdapter } from './index.js';
 
 const liveTarget = resolveLiveContractTarget('s3', [
