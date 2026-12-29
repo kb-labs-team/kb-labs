@@ -4,7 +4,11 @@ description: Live unmocked Playwright-bridged Studio journey verifying Administr
 cases:
   - S-395.9
   - S-474.1
+  - S-474.2
+  - S-474.3
   - S-474.7
+  - S-474.8
+  - S-474.14
   - S-474.15
 vars:
   playwrightBin: playwright
@@ -17,7 +21,11 @@ scenarios:
     cases:
       - S-395.9
       - S-474.1
+      - S-474.2
+      - S-474.3
       - S-474.7
+      - S-474.8
+      - S-474.14
       - S-474.15
     auth:
       role: local-admin
@@ -33,7 +41,11 @@ scenarios:
         cases:
           - S-395.9
           - S-474.1
+          - S-474.2
+          - S-474.3
           - S-474.7
+          - S-474.8
+          - S-474.14
           - S-474.15
         playwright:
           command: "${{ vars.playwrightBin }}"
@@ -45,4 +57,4 @@ scenarios:
           args:
             - scenarios/default/cases/platform-updates.spec.ts
             - --grep
-            - '@S-(395\.9|474\.1|474\.7|474\.15)\b'
+            - '@S-(395\.9|474\.(1|2|3|7|8|14|15))\b'

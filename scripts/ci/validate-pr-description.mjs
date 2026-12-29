@@ -19,8 +19,19 @@ const GENERIC_MESSAGES = new Set([
 
 const V1_REQUIRED_SECTIONS = ['What', 'Why', 'How verified', 'Plan / Reference', 'Checklist'];
 const V1_CONTENT_SECTIONS = ['What', 'Why', 'How verified'];
-const V2_REQUIRED_SECTIONS = ['Summary', 'Product Cases & Architecture', 'Verification Highlights', 'Reference'];
-const V2_CONTENT_SECTIONS = ['Summary', 'Product Cases & Architecture', 'Verification Highlights'];
+const V2_REQUIRED_SECTIONS = [
+  'Summary',
+  'Product Cases & Architecture',
+  'Verification Highlights',
+  'Live Verification & Real-Data Journey',
+  'Reference',
+];
+const V2_CONTENT_SECTIONS = [
+  'Summary',
+  'Product Cases & Architecture',
+  'Verification Highlights',
+  'Live Verification & Real-Data Journey',
+];
 const RAW_TEST_LOG_RE = /(?:Test Files\s+\d+\s+passed|ℹ\s+tests\s+\d+|\bPASS\b.*\d+\s*ms.*\n.*\bPASS\b)/m;
 const MIN_SECTION_LENGTH = 10;
 

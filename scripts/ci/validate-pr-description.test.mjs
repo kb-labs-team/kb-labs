@@ -86,6 +86,11 @@ Touches CI shard selection and PR description lint (S-262, ADR-0050).
 
 Confirmed matrix output matches shards.yaml (16 shards) and read-only workflow lint passes.
 
+## Live Verification & Real-Data Journey
+
+- Live run executed: yes — verified matrix output against live shards manifest in CI workflow.
+- Real-data Journey added or updated: N/A (CI shard manifest loader only; no user-facing behavior change).
+
 ## Reference
 
 Wave 0B/0C plan
@@ -100,6 +105,7 @@ test('flags missing v2 sections', () => {
   assert.deepEqual(errors, [
     'Missing "## Product Cases & Architecture" section — see .github/PULL_REQUEST_TEMPLATE.md.',
     'Missing "## Verification Highlights" section — see .github/PULL_REQUEST_TEMPLATE.md.',
+    'Missing "## Live Verification & Real-Data Journey" section — see .github/PULL_REQUEST_TEMPLATE.md.',
     'Missing "## Reference" section — see .github/PULL_REQUEST_TEMPLATE.md.',
   ]);
 });
