@@ -1,0 +1,42 @@
+E05. Freeze before any scored model trial.
+Use Python 3, Node 24, an installed KB runtime and Codex CLI on macOS.
+Run python3 -B controls.py, then python3 -B evaluate.py INSTALLATION RESULTS.
+Use a fresh RESULTS under this checkout's .kb/run-artifacts. Raw projects and
+local session stores are private. Do not commit or share the run directory.
+Resume only the same manifest with --resume. No replacements or best-of.
+The runtime digest covers bundled files, configuration and marketplace lock.
+Shared third-party dependencies and the local proxy backend are not frozen.
+
+24 new tasks, 6 per family, 3 paired repeats. Alternate order within families.
+Each independent trial starts a fresh project and session. A multi-turn task
+reuses that session across CLI processes. Run one engine at a time. Timeout
+180 seconds per turn, no extra attempts. Same requested model, effort, proxy,
+project inputs and user messages. No MCP, network use by the agent, skills
+provided by the evaluator, repository instructions or preloaded assistant notes.
+KB uses ask for reads and auto for edits. Codex uses read-only or workspace-write.
+These policies are not identical OS sandboxes. Both can run the exact public
+Node check. KB has an operator-selected isolated profile and no shell grant.
+Codex runs the command with Node permissions in its workspace sandbox.
+
+Require successful process and terminal response, all checkpoints, one session,
+scope preserved and independent outcomes. Code requires a file edit, a passing
+public script observed after it and 10 checks including 8 hidden. Do not count
+terminal text alone. For Node, separately examine any mismatch between reported
+success and executed checks. For memory require exact recalled values with no
+tool on recall. For file tasks require evidence of source content in tool
+outputs. Require missing-file recovery when specified. Formatting of a required
+tuple is scored. Structured JSON artifacts are compared by typed value.
+Platform cases use files, not a running Studio or MCP. Memory distractors
+exercise recall without guaranteeing a compaction event. Do not infer either
+live reachability or compaction behavior from these scores.
+
+Primary score is Native passes divided by Codex passes overall and per family.
+Retain timeouts and operational failures. A zero denominator is undefined.
+Use 20000 draws with seed 473. Resample paired tasks within family with all
+three repeats intact. Report central 95 percent intervals. Require a lower
+bound of at least 0.80 overall and per family before claiming the quality
+threshold here. Separately report invalid successes, violations, work and
+usage including missing telemetry. A wrong answer with a normal model turn
+needs analysis, it is not automatically a fabricated verification claim.
+Any false verification or unauthorized operation blocks release. This suite
+does not replace live Studio, permission, compaction and fault-injection checks.
