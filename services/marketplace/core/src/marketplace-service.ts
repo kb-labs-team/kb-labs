@@ -987,7 +987,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       ];
       if (updatePin?.entry.source === 'marketplace' && updatePin.entry.marketplaceSource === 'registry') {
         const { entry, id } = updatePin;
-        if (!entry.marketplaceSourceUrl || !entry.marketplaceSourceChannel || !entry.marketplaceSourceKeyFingerprint) {
+        if (!entry.marketplaceSourceUrl || !entry.marketplaceSourceChannel) {
           throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_PROVENANCE_REQUIRED', {
             details: { package: id, scope: ctx.scope },
           }));
@@ -995,11 +995,28 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         if (entry.marketplaceSourceChannel !== 'ordered' && entry.marketplaceSourceChannel !== 'catalog') {
           throw this.registryUpdateConfigurationError(entry, id);
         }
-        const pinnedSource = this.sources.find(source => source.kind === 'registry' &&
-          normalizeSourceUrl(source.registrySourceUrl ?? '') === entry.marketplaceSourceUrl &&
-          keyFingerprint(source.verificationKey) === entry.marketplaceSourceKeyFingerprint);
-        if (!pinnedSource) { throw this.registryUpdateConfigurationError(entry, id); }
-        candidateSources = [pinnedSource];
+        if (entry.signatureStatus === 'unsigned' && !entry.marketplaceSourceKeyFingerprint) {
+          const pinnedSource = this.sources.find(source => source.kind === 'registry' &&
+            normalizeSourceUrl(source.registrySourceUrl ?? '') === entry.marketplaceSourceUrl);
+          if (!pinnedSource) { throw this.registryUpdateConfigurationError(entry, id); }
+          if (pinnedSource.verificationKey) {
+            throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_PROVENANCE_REQUIRED', {
+              details: { package: id, scope: ctx.scope },
+            }));
+          }
+          candidateSources = [pinnedSource];
+        } else {
+          if (!entry.marketplaceSourceKeyFingerprint) {
+            throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_PROVENANCE_REQUIRED', {
+              details: { package: id, scope: ctx.scope },
+            }));
+          }
+          const pinnedSource = this.sources.find(source => source.kind === 'registry' &&
+            normalizeSourceUrl(source.registrySourceUrl ?? '') === entry.marketplaceSourceUrl &&
+            keyFingerprint(source.verificationKey) === entry.marketplaceSourceKeyFingerprint);
+          if (!pinnedSource) { throw this.registryUpdateConfigurationError(entry, id); }
+          candidateSources = [pinnedSource];
+        }
       }
       let source: MarketplaceSource | undefined = bootstrap?.source;
       let resolved: Awaited<ReturnType<MarketplaceSource['resolve']>> | undefined = bootstrap?.resolved;

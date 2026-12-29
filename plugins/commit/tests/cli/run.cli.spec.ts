@@ -230,7 +230,10 @@ describe('commit:commit (run)', () => {
   // case: S-160.2
   it('missing LLM adapter fails with the typed adapter error', async () => {
     await writeFile(path.join(repo, 'auth.ts'), 'export const auth = true;\n');
-    const { ctx } = makeRunContext(repo, { rawConfig: {} });
+    const unavailableLlm = mockLLM();
+    vi.mocked(unavailableLlm.complete).mockRejectedValue(new AdapterUnavailableError('llm'));
+    vi.mocked(unavailableLlm.chatWithTools!).mockRejectedValue(new AdapterUnavailableError('llm'));
+    const { ctx } = makeRunContext(repo, { llm: unavailableLlm, rawConfig: {} });
 
     await expect(runCommand.execute(ctx as never, runInput({ 'dry-run': true })))
       .rejects.toBeInstanceOf(AdapterUnavailableError);

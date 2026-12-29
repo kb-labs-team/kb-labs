@@ -4,20 +4,27 @@
  * Loads built-in or custom user templates from filesystem
  */
 
-import { pathToFileURL, fileURLToPath } from 'node:url';
-import { join, isAbsolute, dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { join, isAbsolute } from 'node:path';
 import { access } from 'node:fs/promises';
 import type { ChangelogTemplate } from './types';
-
-// Get current file directory in ESM
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+import * as corporateTemplate from './builtin/corporate.js';
+import * as corporateAiTemplate from './builtin/corporate-ai.js';
+import * as technicalTemplate from './builtin/technical.js';
+import * as compactTemplate from './builtin/compact.js';
 
 /**
  * Built-in template names
  */
 export const BUILTIN_TEMPLATES = ['corporate', 'corporate-ai', 'technical', 'compact'] as const;
 export type BuiltinTemplate = typeof BUILTIN_TEMPLATES[number];
+
+const BUILTIN_TEMPLATE_MODULES: Record<BuiltinTemplate, unknown> = {
+  corporate: corporateTemplate,
+  'corporate-ai': corporateAiTemplate,
+  technical: technicalTemplate,
+  compact: compactTemplate,
+};
 
 /**
  * Load a changelog template
@@ -51,13 +58,7 @@ function isBuiltinTemplate(name: string): name is BuiltinTemplate {
  */
 async function loadBuiltinTemplate(name: BuiltinTemplate): Promise<ChangelogTemplate> {
   try {
-    // Use absolute path from current module directory
-    // loader.ts is in src/templates/, compiled to dist/index.js
-    // templates are in dist/templates/builtin/
-    const templatePath = join(__dirname, 'templates', 'builtin', `${name}.js`);
-    const templateUrl = pathToFileURL(templatePath).href;
-    const module = await import(templateUrl);
-    return validateTemplate(module, name);
+    return validateTemplate(BUILTIN_TEMPLATE_MODULES[name], name);
   } catch (error) {
     throw new Error(
       `Failed to load built-in template "${name}": ${error instanceof Error ? error.message : String(error)}`

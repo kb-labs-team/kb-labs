@@ -205,6 +205,18 @@ describe('Unified Platform API – POST /platform/v1/:adapter/:method', () => {
     expect(unknownMethod.json().error.code).toBe('KB_AUTH_FORBIDDEN');
     expect(unknownMethod.json().error.hint).toContain('GET /platform/v1/adapters');
     expect(unknownMethod.body).not.toContain('stack');
+
+    for (const protoAdapter of ['__proto__', 'constructor', 'toString']) {
+      const protoRes = await app.inject({
+        method: 'POST',
+        url: `/platform/v1/${protoAdapter}/toString`,
+        headers: { authorization: TEST_AUTH },
+        payload: { args: [] },
+      });
+      expect(protoRes.statusCode).toBe(404);
+      expect(protoRes.json().error.code).toBe('KB_RUNTIME_RESOURCE_NOT_FOUND');
+      expect(protoRes.body).not.toContain('stack');
+    }
   });
 
   it('returns 403 for disallowed method', async () => {
