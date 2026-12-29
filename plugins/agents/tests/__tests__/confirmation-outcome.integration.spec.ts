@@ -9,7 +9,7 @@ import { authorizeTool } from '../../src/core/tools/tool-authority.js';
 import { ToolManager } from '../../src/core/tools/tool-manager.js';
 import { makeLLMResponse, makeLoopCtx, makeRunCtx } from '../../src/sdk/testing.js';
 
-// case: S-369.18
+// case: S-369.18, S-473.33
 it.each(['text', 'report', 'complete', 'discovery', 'unrelated', 'unrelated-complete', 'fabricated', 'blocker', 'retry', 'alternative'])(
   'propagates the outcome after unavailable confirmation and %s', async mode => {
     const tool = 'kb-labs__logs_summary';
@@ -56,16 +56,17 @@ it.each(['text', 'report', 'complete', 'discovery', 'unrelated', 'unrelated-comp
     const result = await new LinearExecutionLoop().run(ctx);
     if (result.outcome !== 'complete') { throw new Error('Expected completed loop'); }
     expect(executed.filter(name => name === tool)).toHaveLength(mode === 'retry' ? 1 : 0);
-    expect(result.result).toMatchObject({ success: recovered, answer });
+    const visible = mode === 'blocker' ? answer + '\n\nNo permission' : answer;
+    expect(result.result).toMatchObject({ success: recovered, answer: visible });
     run.meta.set('agent', 'finalAnswer', result.result.answer);
     observer.onStop(run, result.result.reasonCode);
     expect(events.at(-1)).toMatchObject({ type: 'agent:end', data: {
-      success: recovered, summary: answer, stopReason: recovered ? (mode === 'retry' ? 'no_tool_calls' : 'report_complete') : 'report_incomplete',
+      success: recovered, summary: visible, stopReason: recovered ? (mode === 'retry' ? 'no_tool_calls' : 'report_complete') : 'report_incomplete',
     } });
     const assembler = new TurnAssembler();
     const turns = events.map(event => assembler.processEvent(event));
     expect(turns.at(-1)).toMatchObject({
-      status: recovered ? 'completed' : 'failed', steps: [expect.objectContaining({ type: 'text', content: answer })],
+      status: recovered ? 'completed' : 'failed', steps: [expect.objectContaining({ type: 'text', content: visible })],
     });
   });
 
