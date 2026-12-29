@@ -63,6 +63,13 @@ export interface ICache {
    */
   zrem(key: string, member: string): Promise<void>;
 
+  /**
+   * Remove all members from sorted set with score in `[min, max]` (inclusive).
+   * Optional for adapters that do not implement range deletion natively.
+   * @returns Number of members removed
+   */
+  zremrangebyscore?(key: string, min: number, max: number): Promise<number>;
+
   // ═══════════════════════════════════════════════════════════════════════
   // Atomic Operations (for distributed locking, race-condition prevention)
   // ═══════════════════════════════════════════════════════════════════════

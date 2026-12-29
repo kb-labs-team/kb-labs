@@ -145,6 +145,22 @@ export class InMemoryCache implements ICache {
     }
   }
 
+  async zremrangebyscore(key: string, min: number, max: number): Promise<number> {
+    const set = this.sortedSets.get(key);
+    if (!set) {
+      return 0;
+    }
+
+    const next = set.filter(m => m.score < min || m.score > max);
+    const removed = set.length - next.length;
+    if (next.length === 0) {
+      this.sortedSets.delete(key);
+    } else if (removed > 0) {
+      this.sortedSets.set(key, next);
+    }
+    return removed;
+  }
+
   // ═══════════════════════════════════════════════════════════════════════
   // Atomic Operations
   // ═══════════════════════════════════════════════════════════════════════

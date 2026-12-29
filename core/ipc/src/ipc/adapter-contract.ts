@@ -99,6 +99,7 @@ export const cacheIPCOperations = defineIPCOperations<ICache>()({
   zadd: 'unary',
   zrangebyscore: 'unary',
   zrem: 'unary',
+  zremrangebyscore: 'unary',
   setIfNotExists: 'unary',
   refreshIfEquals: 'unary',
   deleteIfEquals: 'unary',

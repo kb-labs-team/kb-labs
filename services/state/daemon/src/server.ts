@@ -483,6 +483,36 @@ class StateDaemonRuntime {
       return members;
     });
 
+    server.delete("/state/:key/range", { config: { kbRequestKind: "polling" } }, async (request, reply) => {
+      const { key } = request.params as { key: string };
+      const query = request.query as { min?: unknown; max?: unknown };
+      const parseBound = (raw: unknown): number | null => {
+        if (typeof raw !== "string" || raw.trim().length === 0) {
+          return null;
+        }
+        const parsed = Number(raw);
+        return Number.isFinite(parsed) ? parsed : null;
+      };
+      const min = parseBound(query.min);
+      const max = parseBound(query.max);
+      if (min === null || max === null) {
+        reply.code(400);
+        return {
+          ok: false,
+          error: createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+            message: "Query parameters min and max must be finite numbers.",
+            hint: "Pass numeric min and max query parameters (for example ?min=0&max=1000).",
+          }),
+        };
+      }
+      const removed = await this.observability.observeOperation(
+        "state.zremrangebyscore",
+        () => this.broker.zremrangebyscore(key, min, max),
+      );
+      reply.type("application/json");
+      return { removed };
+    });
+
     server.delete("/state/:key", { config: { kbRequestKind: "polling" } }, async (request, reply) => {
       const { key } = request.params as { key: string };
       await this.observability.observeOperation("state.delete", () =>

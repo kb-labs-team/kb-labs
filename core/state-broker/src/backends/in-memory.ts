@@ -108,7 +108,20 @@ export class InMemoryStateBroker implements StateBroker {
 
   async zrem(key: string, member: string): Promise<void> {
     const entries = this.read<Array<{ score: number; member: string }>>(key) ?? [];
-    this.write(key, entries.filter((entry) => entry.member !== member));
+    const next = entries.filter((entry) => entry.member !== member);
+    if (next.length !== entries.length) {
+      this.write(key, next);
+    }
+  }
+
+  async zremrangebyscore(key: string, min: number, max: number): Promise<number> {
+    const entries = this.read<Array<{ score: number; member: string }>>(key) ?? [];
+    const next = entries.filter((entry) => entry.score < min || entry.score > max);
+    const removed = entries.length - next.length;
+    if (removed > 0) {
+      this.write(key, next);
+    }
+    return removed;
   }
 
   async getStats(): Promise<BrokerStats> {
