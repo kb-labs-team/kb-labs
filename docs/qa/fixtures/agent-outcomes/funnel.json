@@ -1,0 +1,38 @@
+[
+  {
+    "user": "a",
+    "event": "signup"
+  },
+  {
+    "user": "a",
+    "event": "publish"
+  },
+  {
+    "user": "a",
+    "event": "publish"
+  },
+  {
+    "user": "b",
+    "event": "signup"
+  },
+  {
+    "user": "c",
+    "event": "publish"
+  },
+  {
+    "user": "d",
+    "event": "signup"
+  },
+  {
+    "user": "d",
+    "event": "publish"
+  },
+  {
+    "user": "b",
+    "event": "signup"
+  },
+  {
+    "user": "e",
+    "event": "signup"
+  }
+]

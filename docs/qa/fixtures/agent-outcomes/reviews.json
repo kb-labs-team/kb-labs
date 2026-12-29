@@ -1,0 +1,38 @@
+[
+  {
+    "pr": 41,
+    "reviewer": "Анна",
+    "hours": 32,
+    "state": "open"
+  },
+  {
+    "pr": 42,
+    "reviewer": "Борис",
+    "hours": 25,
+    "state": "open"
+  },
+  {
+    "pr": 43,
+    "reviewer": "Анна",
+    "hours": 40,
+    "state": "open"
+  },
+  {
+    "pr": 44,
+    "reviewer": "Анна",
+    "hours": 99,
+    "state": "merged"
+  },
+  {
+    "pr": 45,
+    "reviewer": "Вера",
+    "hours": 24,
+    "state": "open"
+  },
+  {
+    "pr": 46,
+    "reviewer": "Борис",
+    "hours": 2,
+    "state": "open"
+  }
+]
