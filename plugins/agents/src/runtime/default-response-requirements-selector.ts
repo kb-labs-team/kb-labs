@@ -25,21 +25,6 @@ export function createDefaultResponseRequirementsSelector(): ResponseRequirement
 }
 
 function deterministicRequirements(task: string): RuntimeResponseRequirements {
-  const text = task.trim().toLowerCase();
-  const recallSignal = /(which files|what files|which commands|what commands|did you inspect|did you read|used so far|previous run|previous shell command|latest shell command|какие файлы|что ты читал|какую команду)/i.test(text);
-  if (recallSignal) {
-    return {
-      requirements: {
-        allowsMemoryOnlyRecall: true,
-        needsDirectToolEvidence: true,
-        needsFileBackedClaims: false,
-        allowsInference: false,
-        maxUnsupportedClaims: 0,
-      },
-      rationale: 'Task looks like session recall and can be answered from recorded evidence.',
-    };
-  }
-
   // Scope strict file checks to explicit source questions. A general question
   // about risk, architecture or an example needs no access to the project.
   // Only a direct object of a source question creates a hard obligation.

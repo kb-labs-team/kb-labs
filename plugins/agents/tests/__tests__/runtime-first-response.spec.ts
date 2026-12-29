@@ -65,7 +65,7 @@ describe('first response preparation', () => {
   });
 
   // case: S-364.20
-  it('preserves working context for ordinary follow-ups while retaining recall selection', async () => {
+  it('preserves working context and evidence across follow-up wording', async () => {
     const state = createKernelState({ sessionId: 'session', workingDir: '/tmp/project', mode: 'assistant', task: 'Tell me more' });
     const selector = createDefaultPromptContextSelector();
     const requirements = await createDefaultResponseRequirementsSelector().select({ state, messages: [], task: 'Tell me more' });
@@ -73,7 +73,7 @@ describe('first response preparation', () => {
     expect(ordinary.includeWorkingSummary).toBe(true);
     const recall = await selector.select({ state, messages: [{ role: 'user', content: 'Which files did you read?' }],
       responseRequirements: await createDefaultResponseRequirementsSelector().select({ state, messages: [], task: 'Which files did you read?' }) });
-    expect(recall.includeWorkingSummary).toBe(false);
+    expect(recall).toEqual(ordinary);
     expect(recall.includeEvidence).toBe(true);
   });
   // case: S-364.20
@@ -141,5 +141,21 @@ describe('first response preparation', () => {
         timestamp: new Date().toISOString(), data: { chunk: 'Hello' } });
       expect(save).not.toHaveBeenCalled();
     } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+});
+
+// case: S-370.106
+it('retains the active source requirement and decisions in mixed follow-ups', async () => {
+  const state = createKernelState({sessionId:'history',workingDir:'/tmp/project',mode:'execute',task:'Review'});
+  const selector = createDefaultResponseRequirementsSelector();
+  const ordinary = await selector.select({state, messages: [], task:'Explain src/queue.ts'});
+  expect(ordinary?.requirements.requiredFiles).toEqual(['src/queue.ts']);
+  const task = 'Explain src/queue.ts and compare it with the previous run.';
+  const messages = [{role: 'user' as const,content:task}];
+  const mixed = await selector.select({state, messages, task});
+  expect(mixed).toEqual(ordinary);
+  const projection = await createDefaultPromptContextSelector().select({state,messages,responseRequirements:mixed});
+  expect(projection).toMatchObject({
+    includeEvidence:true, includeWorkingSummary:true, includeDecisions:true, includePreviousRunHandoff:true,
   });
 });
