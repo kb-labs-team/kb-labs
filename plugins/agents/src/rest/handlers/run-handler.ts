@@ -7,8 +7,7 @@
 import { getAgentWorkspace, materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
 import { DEFAULT_RUN_SETTINGS, openRunTools, type RunTools } from '../../run-tools.js';
 import { PluginError, defineHandler, rethrowForRest, useActivity, useAnalytics, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { SessionManager, bootstrapAgentSDK } from '../../core/index.js';
-import { createProjectSessionManager } from '../../core/index.js';
+import { bootstrapAgentSDK, createProjectSessionManager } from '../../core/index.js';
 import { projectToolApprovals } from '../../core/tools/project-tool-approvals.js';
 import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
 import { skillPromptSections } from '../../core/prompt/skill-prompt.js';
@@ -52,93 +51,6 @@ type InternalRunInput = RestInput<RunRequest> & { [THREAD_DELIVERY]?: ThreadDeli
 
 function withThreadDelivery(input: RestInput<RunRequest>, delivery: ThreadDeliveryContext): InternalRunInput {
   return Object.assign(input, { [THREAD_DELIVERY]: delivery });
-}
-
-const FOLLOW_UP_SCOPE_RE = /\b(глубже|подробнее|детал|слишком поверхност|deeper|more depth|details?)\b/i;
-
-function isLikelyFollowUpScopeTask(task: string): boolean {
-  return FOLLOW_UP_SCOPE_RE.test(task);
-}
-
-function pathExists(dir: string): boolean {
-  try {
-    return fs.existsSync(dir);
-  } catch {
-    return false;
-  }
-}
-
-function scoreRepoFromToolPath(rawPath: string, scores: Map<string, number>): void {
-  const p = rawPath.replace(/\\/g, '/');
-
-  // Explicit repo prefix: kb-labs-xxx/...
-  const explicit = p.match(/(^|\/)(kb-labs-[^/]+)\//);
-  if (explicit?.[2]) {
-    scores.set(explicit[2], (scores.get(explicit[2]) ?? 0) + 5);
-  }
-
-  // Heuristic by package naming patterns
-  if (p.startsWith('packages/')) {
-    if (/packages\/agent[-/]/.test(p) || /agent-core|agent-tools|agent-cli|agent-task-runner/.test(p)) {
-      scores.set('kb-labs-agents', (scores.get('kb-labs-agents') ?? 0) + 4);
-    }
-    if (/packages\/mind[-/]/.test(p) || /mind-engine|mind-core/.test(p)) {
-      scores.set('kb-labs-mind', (scores.get('kb-labs-mind') ?? 0) + 4);
-    }
-  }
-}
-
-async function inferFollowUpWorkingDir(
-  sessionManager: SessionManager,
-  sessionId: string,
-  baseWorkingDir: string,
-): Promise<string | null> {
-  const events = await sessionManager.getSessionEvents(sessionId);
-  if (!events.length) {
-    return null;
-  }
-
-  // Find the latest completed run in this session
-  const completedRuns = new Set<string>();
-  for (const event of events) {
-    if (event.type === 'agent:end' && event.runId) {
-      completedRuns.add(event.runId);
-    }
-  }
-  const lastRunId = Array.from(completedRuns).at(-1);
-  if (!lastRunId) {
-    return null;
-  }
-
-  const repoScores = new Map<string, number>();
-  for (const event of events) {
-    if (event.runId !== lastRunId) {
-      continue;
-    }
-
-    if (event.type === 'tool:start') {
-      const input = (event.data?.input as Record<string, unknown> | undefined) ?? {};
-      const p1 = input.path;
-      const p2 = input.directory;
-      if (typeof p1 === 'string') {scoreRepoFromToolPath(p1, repoScores);}
-      if (typeof p2 === 'string') {scoreRepoFromToolPath(p2, repoScores);}
-    }
-
-    if (event.type === 'tool:end') {
-      const metadata = (event.data?.metadata as Record<string, unknown> | undefined) ?? {};
-      const p = metadata.path;
-      if (typeof p === 'string') {scoreRepoFromToolPath(p, repoScores);}
-    }
-  }
-
-  const ranked = Array.from(repoScores.entries()).sort((a, b) => b[1] - a[1]);
-  const top = ranked[0];
-  if (!top || top[1] < 4) {
-    return null;
-  }
-
-  const inferredDir = path.join(baseWorkingDir, top[0]);
-  return pathExists(inferredDir) ? inferredDir : null;
 }
 
 const runHandler = defineHandler({
@@ -268,15 +180,6 @@ const runHandler = defineHandler({
 
       // Session workingDir is primary source of truth for follow-up runs
       workingDir = body.workingDir ? workingDir : (resolvedSession.workingDir || workingDir);
-
-      // Smart follow-up anchoring: keep depth requests in the same repo/module as previous run
-      if (!isolatedWorkspace && !body.workingDir && isLikelyFollowUpScopeTask(body.task)) {
-        const inferred = await inferFollowUpWorkingDir(sessionManager, sessionId, resolvedSession.workingDir || ctx.cwd);
-        if (inferred && inferred !== workingDir) {
-          ctx.platform.logger.info(`[run-handler] Follow-up scope inferred: ${workingDir} -> ${inferred}`);
-          workingDir = inferred;
-        }
-      }
 
       // Keep session history in its original project even when execution uses a worktree.
       ctx.platform.logger.info(`[run-handler] Continuing session ${sessionId} (workingDir=${workingDir})`);
@@ -655,8 +558,6 @@ const runHandler = defineHandler({
         release();
       }
     })();
-
-    ctx.waitUntil?.(completion);
 
     ctx.waitUntil?.(completion);
 
