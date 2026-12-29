@@ -36,6 +36,7 @@ import {
 } from '@kb-labs/gateway-contracts';
 import {
   CONNECTIONS_COLLECTION,
+  ConnectionConflictError,
   DEFAULT_SECRET_GRACE_WINDOW_MS,
   type ConnectionStore,
   type EventInboxStore,
@@ -272,6 +273,22 @@ function sendNotFound(reply: FastifyReply, correlationId: string, connectionId: 
   });
 }
 
+function sendConflict(
+  reply: FastifyReply,
+  correlationId: string,
+  message: string,
+  hint?: string,
+) {
+  return reply.code(409).send({
+    ok: false,
+    error: createErrorEnvelope('KB_RUNTIME_WORKFLOW_CONFLICT', {
+      message,
+      ...(hint !== undefined ? { hint } : {}),
+      correlationId,
+    }),
+  });
+}
+
 function parseLimit(raw: string | undefined): number {
   if (raw === undefined) {
     return DEFAULT_DELIVERIES_LIMIT;
@@ -457,20 +474,28 @@ export function registerConnectionRoutes(
     }
 
     // Tenant ID is strictly server-assigned from auth context.
-    const created = await connectionStore.create({
-      ...(connectionId !== undefined ? { connectionId } : {}),
-      tenantId: auth.namespaceId,
-      provider,
-      ...(enabled !== undefined ? { enabled } : {}),
-      auth: parsedAuth.data,
-      currentSecret: secret,
-      ...(idempotencySource !== undefined ? { idempotencySource } : {}),
-      ...(replayWindowSec !== undefined ? { replayWindowSec } : {}),
-      ...(requireBodyHashCheck !== undefined ? { requireBodyHashCheck } : {}),
-      ...(sourceBindings !== undefined ? { sourceBindings } : {}),
-      ...(maxBodyBytes !== undefined ? { maxBodyBytes } : {}),
-      ...(rateLimit !== undefined ? { rateLimit } : {}),
-    });
+    let created: ConnectionRecord;
+    try {
+      created = await connectionStore.create({
+        ...(connectionId !== undefined ? { connectionId } : {}),
+        tenantId: auth.namespaceId,
+        provider,
+        ...(enabled !== undefined ? { enabled } : {}),
+        auth: parsedAuth.data,
+        currentSecret: secret,
+        ...(idempotencySource !== undefined ? { idempotencySource } : {}),
+        ...(replayWindowSec !== undefined ? { replayWindowSec } : {}),
+        ...(requireBodyHashCheck !== undefined ? { requireBodyHashCheck } : {}),
+        ...(sourceBindings !== undefined ? { sourceBindings } : {}),
+        ...(maxBodyBytes !== undefined ? { maxBodyBytes } : {}),
+        ...(rateLimit !== undefined ? { rateLimit } : {}),
+      });
+    } catch (err) {
+      if (err instanceof ConnectionConflictError) {
+        return sendConflict(reply, correlationId, err.message, err.hint);
+      }
+      throw err;
+    }
 
     logger?.info('Webhook connection created', {
       connectionId: created.connectionId,

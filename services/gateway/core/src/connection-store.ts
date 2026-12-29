@@ -20,6 +20,32 @@ import type {
 export const CONNECTIONS_COLLECTION = 'webhook_connections';
 export const DEFAULT_SECRET_GRACE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+export class ConnectionConflictError extends Error {
+  readonly code = 'KB_RUNTIME_WORKFLOW_CONFLICT' as const;
+  readonly connectionId: string;
+  readonly hint: string;
+
+  constructor(
+    connectionId: string,
+    hint = 'Use a different connectionId or update the existing connection.',
+  ) {
+    super(`Connection "${connectionId}" already exists.`);
+    this.name = 'ConnectionConflictError';
+    this.connectionId = connectionId;
+    this.hint = hint;
+  }
+}
+
+function isUniqueConstraintError(err: unknown): boolean {
+  if (err && typeof err === 'object') {
+    const code = (err as { code?: unknown }).code;
+    if (code === 'SQLITE_CONSTRAINT_UNIQUE' || code === 11000) {
+      return true;
+    }
+  }
+  return err instanceof Error && /SQLITE_CONSTRAINT_UNIQUE|unique constraint|duplicate key/i.test(err.message);
+}
+
 export interface ConnectionStoreOptions {
   readonly docs: IDocumentDatabase;
   readonly now?: () => number;
@@ -140,28 +166,95 @@ export class ConnectionStore {
       ? assertNonEmpty(input.connectionId, 'connectionId')
       : `conn_${randomUUID()}`;
     const ts = this.now();
+    const existing = await this.getById(connectionId, { includeDeleted: true });
+    if (existing) {
+      if (existing.deletedAt === undefined) {
+        throw new ConnectionConflictError(
+          connectionId,
+          'Use a different connectionId or update the existing connection.',
+        );
+      }
+      if (existing.tenantId !== tenantId) {
+        throw new ConnectionConflictError(connectionId, 'Choose a different connectionId.');
+      }
 
-    const doc = await this.docs.insertOne<ConnectionDoc>(CONNECTIONS_COLLECTION, {
-      connectionId,
-      tenantId,
-      provider,
-      enabled: input.enabled ?? true,
-      auth: input.auth,
-      currentSecret,
-      ...(input.idempotencySource !== undefined
-        ? { idempotencySource: input.idempotencySource }
-        : {}),
-      ...(input.replayWindowSec !== undefined ? { replayWindowSec: input.replayWindowSec } : {}),
-      ...(input.requireBodyHashCheck !== undefined
-        ? { requireBodyHashCheck: input.requireBodyHashCheck }
-        : {}),
-      ...(input.sourceBindings !== undefined ? { sourceBindings: input.sourceBindings } : {}),
-      ...(input.maxBodyBytes !== undefined ? { maxBodyBytes: input.maxBodyBytes } : {}),
-      ...(input.rateLimit !== undefined ? { rateLimit: input.rateLimit } : {}),
-      recordCreatedAt: ts,
-      recordUpdatedAt: ts,
-    });
-    return docToRecord(doc);
+      const setFields: Partial<ConnectionDoc> = {
+        provider,
+        enabled: input.enabled ?? true,
+        auth: input.auth,
+        currentSecret,
+        recordCreatedAt: ts,
+        recordUpdatedAt: ts,
+      };
+      const unsetFields: { [K in keyof ConnectionDoc]?: 1 } = {
+        deletedAt: 1,
+        previousSecret: 1,
+        previousExpiresAt: 1,
+      };
+
+      const optionalFields = [
+        'idempotencySource',
+        'replayWindowSec',
+        'requireBodyHashCheck',
+        'sourceBindings',
+        'maxBodyBytes',
+        'rateLimit',
+      ] as const;
+
+      for (const field of optionalFields) {
+        if (input[field] !== undefined) {
+          (setFields as Record<string, unknown>)[field] = input[field];
+        } else {
+          unsetFields[field] = 1;
+        }
+      }
+
+      const revived = await this.docs.updateOne<ConnectionDoc>(
+        CONNECTIONS_COLLECTION,
+        {
+          connectionId: { $eq: connectionId },
+          tenantId: { $eq: tenantId },
+          deletedAt: { $exists: true },
+        },
+        {
+          $set: setFields,
+          $unset: unsetFields,
+        },
+      );
+      if (!revived) {
+        throw new ConnectionConflictError(connectionId);
+      }
+      return docToRecord(revived);
+    }
+
+    try {
+      const doc = await this.docs.insertOne<ConnectionDoc>(CONNECTIONS_COLLECTION, {
+        connectionId,
+        tenantId,
+        provider,
+        enabled: input.enabled ?? true,
+        auth: input.auth,
+        currentSecret,
+        ...(input.idempotencySource !== undefined
+          ? { idempotencySource: input.idempotencySource }
+          : {}),
+        ...(input.replayWindowSec !== undefined ? { replayWindowSec: input.replayWindowSec } : {}),
+        ...(input.requireBodyHashCheck !== undefined
+          ? { requireBodyHashCheck: input.requireBodyHashCheck }
+          : {}),
+        ...(input.sourceBindings !== undefined ? { sourceBindings: input.sourceBindings } : {}),
+        ...(input.maxBodyBytes !== undefined ? { maxBodyBytes: input.maxBodyBytes } : {}),
+        ...(input.rateLimit !== undefined ? { rateLimit: input.rateLimit } : {}),
+        recordCreatedAt: ts,
+        recordUpdatedAt: ts,
+      });
+      return docToRecord(doc);
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        throw new ConnectionConflictError(connectionId);
+      }
+      throw err;
+    }
   }
 
   async getById(
