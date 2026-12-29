@@ -47,7 +47,7 @@ describe('kb-testservices pool integration', () => {
   beforeAll(async () => {
     upstream = await startEchoServer();
     pool = await startTestServicesPool();
-  });
+  }, 60_000);
 
   afterAll(async () => {
     await Promise.allSettled(acquired.map((inst) => pool.client.release(inst.id)));

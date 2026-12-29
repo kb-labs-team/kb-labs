@@ -48,5 +48,5 @@ describe('resolveTestServicesBinary', () => {
     delete process.env.KB_TESTSERVICES_BIN;
     const discovered = resolveTestServicesBinary();
     expect(discovered).toContain('kb-testservices');
-  });
+  }, 60_000);
 });

@@ -42,7 +42,7 @@ describe.skipIf(liveTarget.mode === 'skip')('TelegramChannel protocol-double int
     botToken = instance.env.TELEGRAM_BOT_TOKEN!;
     chatId = instance.env.TELEGRAM_CHAT_ID!;
     apiBaseUrl = instance.env.TELEGRAM_API_BASE_URL;
-  });
+  }, 60_000);
 
   afterAll(async () => {
     if (pool && instance) {

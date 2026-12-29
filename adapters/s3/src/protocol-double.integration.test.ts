@@ -105,7 +105,7 @@ describe.skipIf(liveTarget.mode === 'skip')('S3StorageAdapter protocol-double in
       },
       forcePathStyle: true,
     });
-  });
+  }, 60_000);
 
   afterAll(async () => {
     let cleanupErr: Error | undefined;

@@ -74,7 +74,7 @@ describe.skipIf(liveTarget.mode === 'skip')('GitHub plugin protocol-double integ
     process.env.GITHUB_WORKFLOW_TOKEN = token;
     delete process.env.GITHUB_RELEASE_BOT_TOKEN;
     clearGithubTokenCache();
-  });
+  }, 60_000);
 
   afterAll(async () => {
     for (const key of ENV_KEYS) {

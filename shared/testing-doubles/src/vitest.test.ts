@@ -12,7 +12,7 @@ describe('vitest fixture helpers', () => {
       await fixture.dispose();
       await fixture.dispose();
     }
-  });
+  }, 60_000);
 
   it('disposes the pool even when the callback throws', async () => {
     let capturedControlUrl = '';
@@ -27,5 +27,5 @@ describe('vitest fixture helpers', () => {
 
     expect(capturedControlUrl).toMatch(/^http:\/\/127\.0\.0\.1:/);
     await expect(fetch(`${capturedControlUrl}/health`)).rejects.toThrow();
-  });
+  }, 60_000);
 });

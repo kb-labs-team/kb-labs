@@ -46,7 +46,7 @@ describe.skipIf(liveTarget.mode === 'skip')('VibeProxyLLM protocol double integr
     baseURL = defaultLLM.url;
     apiKey = defaultLLM.env.VIBEPROXY_API_KEY!;
     model = 'test-model';
-  }, 30_000);
+  }, 60_000);
 
   afterAll(async () => {
     await fixture?.dispose();

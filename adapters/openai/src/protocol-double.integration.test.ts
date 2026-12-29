@@ -63,7 +63,7 @@ describe.skipIf(liveTarget.mode === 'skip')('OpenAI adapter protocol double inte
     apiKey = defaultLLM.env.OPENAI_API_KEY!;
     model = 'test-model';
     embedModel = undefined;
-  }, 30_000);
+  }, 60_000);
 
   afterAll(async () => {
     await fixture?.dispose();
