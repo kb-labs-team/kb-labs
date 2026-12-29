@@ -224,8 +224,8 @@ describe('glob_search', () => {
     await tool.executor({ pattern: '*.ts', directory: 'sub/dir' });
 
     const [, args] = mockExeca.mock.calls[0]!;
-    // First positional arg to find is the path
-    expect((args as string[])[0]).toContain('/root/sub/dir');
+    expect((args as string[])[0]).toBe('./sub/dir');
+    expect(mockExeca.mock.calls[0]?.[2]).toMatchObject({cwd: '/root', reject: true});
   });
 });
 
@@ -561,14 +561,14 @@ describe('shell injection safety (array args — no shell)', () => {
       expect((args as string[])[iIdx + 1]).toBe(BACKTICK);
     });
 
-    it('passes workingDir path as raw array arg', async () => {
+    it('uses the exact workingDir as cwd with a relative search root', async () => {
       const tool = createGlobSearchTool(ctx('/proj/$(id)'));
 
       await tool.executor({ pattern: '*.ts' });
 
       const [, args] = mockExeca.mock.calls[0]!;
-      // First positional arg to find is the search path
-      expect((args as string[])[0]).toContain('/proj/$(id)');
+      expect((args as string[])[0]).toBe('.');
+      expect(mockExeca.mock.calls[0]?.[2]).toMatchObject({cwd: '/proj/$(id)'});
     });
 
     it('passes user-supplied excludes as raw array args', async () => {

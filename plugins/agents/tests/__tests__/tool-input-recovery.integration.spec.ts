@@ -214,3 +214,37 @@ it('does not retain an output replaced externally, even after a fresh read', asy
     await rm(workingDir, {recursive: true, force: true});
   }
 });
+
+// case: S-474.68
+it.each(['.kb', 'dist', 'regular'])('scopes file discovery to the project below %s', async parent => {
+  const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createGlobSearchTool, createListFilesTool, createCodeStatsTool } =
+    await import('../../src/tools/tools/search/search.js');
+  const root = await mkdtemp(join(tmpdir(), 'search-scope-'));
+  const workingDir = join(root, parent, 'sample project');
+  try {
+    await mkdir(join(workingDir, 'src/dist'), {recursive: true});
+    await writeFile(join(workingDir, 'src/part.ts'), 'export const x = 1;\n');
+    await writeFile(join(workingDir, 'src/dist/generated.ts'), 'export const y = 2;\n');
+    const tools = new ToolRegistry({workingDir});
+    for (const create of [createGlobSearchTool, createListFilesTool, createCodeStatsTool]) {
+      tools.register(create({workingDir}));
+    }
+    for (const directory of ['.', 'src']) {
+      const glob = await tools.execute('glob_search', {directory, pattern: '*.ts'});
+      const list = await tools.execute('list_files', {directory, recursive: true});
+      const stats = await tools.execute('code_stats', {directory});
+      for (const result of [glob, list]) {
+        expect(result.success).toBe(true);
+        expect(result.output).toContain('src/part.ts');
+        expect(result.output).not.toContain('generated.ts');
+      }
+      expect(stats.success).toBe(true);
+      expect(stats.output).toContain('Total files: 1');
+    }
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+});

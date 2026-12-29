@@ -48,6 +48,24 @@ const SEARCH_TIMEOUT_MS = SEARCH_CONFIG.timeoutMs;
 const DEFAULT_RESULT_LIMIT = SEARCH_CONFIG.defaultResultLimit;
 const MAX_RESULT_LIMIT = SEARCH_CONFIG.maxResultLimit;
 
+// find applies -path to its entire starting path. Keep ancestors of the
+// workspace out of the expression and use the validated canonical target.
+async function findProjectFiles(workingDir: string, target: string, filters: string[]): Promise<string[]> {
+  const root = validatePath(workingDir, '.').resolved;
+  const relative = path.relative(root, target);
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+    throw new Error('Search directory is outside the project.');
+  }
+  const start = relative ? './' + relative : '.';
+  const result = await execa('find', [start, '-type', 'f', ...filters], {
+    cwd: root,
+    env: sanitizeToolEnv(),
+    reject: true,
+    timeout: SEARCH_TIMEOUT_MS,
+  });
+  return result.stdout.split('\n').filter(Boolean);
+}
+
 /**
  * Check if directory exists and return error message if not.
  * Lists available top-level directories as a hint.
@@ -156,25 +174,10 @@ export function createGlobSearchTool(context: ToolContext): Tool {
 
         const windowSize = Math.min(2000, Math.max(500, offset + limit));
 
-        const args = [
-          fullPath,
-          '-type', 'f',
-          '-iname', pattern,
-          ...buildFindExcludes(excludes),
-        ];
-
-        const result = await execa('find', args, {
-          cwd: context.workingDir,
-          env: sanitizeToolEnv(),
-          reject: false,
-          timeout: SEARCH_TIMEOUT_MS,
-        });
-
-        const files = result.stdout
-          .split('\n')
-          .filter(Boolean)
-          .slice(0, windowSize)
-          .map(f => path.relative(context.workingDir, f));
+        const matches = await findProjectFiles(context.workingDir, fullPath, [
+          '-iname', pattern, ...buildFindExcludes(excludes),
+        ]);
+        const files = matches.slice(0, windowSize).map(file => file.replace(/^\.\//, ''));
 
         if (files.length === 0) {
           return {
@@ -522,27 +525,9 @@ export function createListFilesTool(context: ToolContext): Tool {
         const fullPath = pathValidation.resolved;
 
         if (recursive) {
-          const args = [
-            fullPath,
-            '-type', 'f',
-            '!', '-path', '*/node_modules/*',
-            '!', '-path', '*/.git/*',
-            '!', '-path', '*/dist/*',
-            '!', '-path', '*/.kb/*',
-          ];
-
-          const result = await execa('find', args, {
-            cwd: context.workingDir,
-            env: sanitizeToolEnv(),
-            reject: false,
-            timeout: SEARCH_TIMEOUT_MS,
-          });
-
-          const files = result.stdout
-            .split('\n')
-            .filter(Boolean)
-            .slice(0, 100)
-            .map(f => path.relative(context.workingDir, f));
+          const matches = await findProjectFiles(context.workingDir, fullPath,
+            buildFindExcludes(['node_modules', '.git', 'dist', '.kb']));
+          const files = matches.slice(0, 100).map(file => file.replace(/^\.\//, ''));
 
           const page = paginate(files, offset, limit);
           return {
@@ -928,23 +913,9 @@ export function createCodeStatsTool(context: ToolContext): Tool {
         ];
 
         // Find matching files (used as base for all three queries)
-        const findArgs = [
-          fullPath,
-          '-type', 'f',
-          '(',
-          ...extFilterArgs,
-          ')',
-          ...commonExcludes,
-        ];
-
-        const findResult = await execa('find', findArgs, {
-          cwd: context.workingDir,
-          env: sanitizeToolEnv(),
-          reject: false,
-          timeout: SEARCH_TIMEOUT_MS,
-        });
-
-        const filePaths = findResult.stdout.split('\n').filter(Boolean);
+        const filePaths = await findProjectFiles(context.workingDir, fullPath, [
+          '(', ...extFilterArgs, ')', ...commonExcludes,
+        ]);
 
         // Count total files
         const fileCount = filePaths.length;
