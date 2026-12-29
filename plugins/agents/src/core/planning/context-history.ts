@@ -222,14 +222,18 @@ export function conversationTurnText(turn: Turn): string | undefined {
 /** Bound only the automatic projection. Manual review keeps the full source transcript. */
 export function automaticSummaryTurns(batch: Turn[]): Turn[] {
   return batch.map(turn => {
-    if (turn.type !== 'assistant' || !publicAssistantText(turn)) {return turn;}
-    return {...turn, steps: turn.steps.map(step => {
-      if (step.type !== 'tool_use' || step.toolName !== 'fs_read' || step.status !== 'done' ||
-          !step.success || typeof step.output !== 'string' || step.output.length <= 768) {return step;}
+    if (turn.type !== 'assistant') {return turn;}
+    const hasAnswer = Boolean(publicAssistantText(turn));
+    const steps = turn.steps.filter(step => step.type !== 'thinking').map(step => {
+      if (!hasAnswer || step.type !== 'tool_use' || step.toolName !== 'fs_read' || step.status !== 'done' ||
+          !step.success || typeof step.output !== 'string' || !step.output) {return step;}
       const text = step.output;
-      return {...step, output: text.slice(0, textBoundary(text, 480)) +
-        '\n[File excerpt, middle omitted]\n' + text.slice(textBoundary(text, text.length - 160))};
-    })};
+      const {fileContent: _copy, ...metadata} = step.metadata ?? {};
+      const output = text.length <= 768 ? text : text.slice(0, textBoundary(text, 480)) +
+        '\n[File excerpt, middle omitted]\n' + text.slice(textBoundary(text, text.length - 160));
+      return {...step, output, ...(step.metadata ? {metadata} : {})};
+    });
+    return {...turn, steps};
   });
 }
 
@@ -293,7 +297,8 @@ export const ContextHistory = {
     return change(root, id, state => { state.settings = settings; });
   },
   async propose(root: string, id: string, turns: Turn[], instructions: string,
-    summarize: (turns: Turn[], instructions: string, previousSummary?: ContextSummary) => Promise<string>): Promise<Proposal> {
+    summarize: (turns: Turn[], instructions: string, previousSummary?: ContextSummary) => Promise<string>,
+    mode: 'manual' | 'automatic' = 'manual'): Promise<Proposal> {
     const completed = completedPrefix(turns);
     if (!completed.length) { throw new Error('No completed turns to compact'); }
     const state = await this.read(root, id);
@@ -303,7 +308,10 @@ export const ContextHistory = {
     if (!tail.length) { throw new Error('No new turns to compact'); }
     let carry = previous;
     let text = '';
-    for (const batch of compactionBatches(tail)) {
+    // Size the actual automatic projection, but guard application with the
+    // complete original turns, including any text outside the excerpt.
+    const source = mode === 'automatic' ? automaticSummaryTurns(compactionTurns(tail)) : tail;
+    for (const batch of compactionBatches(source)) {
       text = (await summarize(batch, instructions, carry)).trim();
       if (!text) { throw new Error('The provider returned an empty summary'); }
       carry = { text, throughSequence: batch[batch.length - 1]!.sequence };

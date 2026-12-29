@@ -219,3 +219,33 @@ it('counts prior completed turns from the active history snapshot, including the
   expect(history).toMatchObject({ counts: { user: 2, assistant: 1 } });
   expect(reads).toHaveBeenCalledOnce();
 });
+
+// case: S-370.107
+it.each([false, true])('bounds file evidence before automatic batching and protects the original prefix, changed=%s', async changed => {
+  const {root, id, manager, runner, summary} = await setup();
+  const output = 'first section ' + 'x'.repeat(102000) + 'buried-data' + 'y'.repeat(102000) + ' last section';
+  const record = (value: string): Turn => ({
+    ...userTurn(2, ''), type: 'assistant', steps: [
+      {type: 'thinking', id: 'notes', timestamp: at, content: 'internal draft'},
+      {type: 'tool_use', id: 'source', timestamp: at, status: 'done', success: true,
+        input: {path: 'archive.txt'}, toolName: 'fs_read', output: value,
+        metadata: {filePath: 'archive.txt', fileContent: value}},
+      {type: 'text', id: 'answer', timestamp: at, role: 'assistant', content: 'Visible conclusion. '.repeat(60)},
+    ],
+  });
+  await manager.storeTurnSnapshot(id, record(output));
+  const updated = output.replace('buried-data', 'updated');
+  vi.mocked(summarizeContext).mockImplementationOnce(async () => {
+    if (changed) { await manager.storeTurnSnapshot(id, record(updated)); }
+    return 'Bounded recap';
+  });
+  await runner['loadConversationMessages']();
+  expect(summarizeContext).toHaveBeenCalledOnce();
+  const source = JSON.stringify(vi.mocked(summarizeContext).mock.calls[0]![2]);
+  expect(source).toMatch(/archive.txt.*first section.*excerpt.*last section.*Visible conclusion/s);
+  expect(source).not.toMatch(/internal draft|buried-data|fileContent/);
+  const state = await ContextHistory.read(root, id);
+  expect(state.summary?.text).toBe(changed ? summary.text : 'Bounded recap');
+  expect(state.proposal).toBeUndefined();
+  expect((await manager.getTurns(id)).find(t => t.sequence === 2)?.steps).toEqual(record(changed ? updated : output).steps);
+});
