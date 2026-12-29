@@ -52,7 +52,7 @@ describe('runner model routing', () => {
     const kpis = vi.spyOn(prototype, 'emitRunKpis').mockResolvedValue(undefined);
     try {
       await internal.spawnChildAgent({ task: 'child', tier: 'medium' }, new AbortController().signal, 'child');
-      expect(execute).toHaveBeenCalledWith('child', 'medium', undefined);
+      expect(execute).toHaveBeenCalledWith('child', 'medium', undefined, expect.arrayContaining(['fs_read']));
       await expect(internal.spawnChildAgent({ task: 'child', tier: 'large' }, new AbortController().signal, 'child-2'))
         .rejects.toThrow(/limit/);
     } finally { execute.mockRestore(); kpis.mockRestore(); }

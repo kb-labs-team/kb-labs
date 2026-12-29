@@ -173,9 +173,13 @@ export class SDKAgentRunner implements IAgentRunner {
       }
     }
 
+    const profileTools = runtimeProfile.toolPolicy?.allowedToolNames;
+    const allowedTools = profileTools?.filter(name => !this.config.allowedTools || this.config.allowedTools.includes(name))
+      ?? this.config.allowedTools;
+
     // Non-execute modes delegate to ModeHandler — each handler owns its lifecycle.
     if (mode !== 'execute') {
-      return this.runWithModeHandler(task);
+      return this.runWithModeHandler(task, allowedTools);
     }
 
     let profile: VerificationProfile | undefined;
@@ -194,7 +198,7 @@ export class SDKAgentRunner implements IAgentRunner {
       }
     }
     try {
-      return await this.runExecuteMode(task, profile);
+      return await this.runExecuteMode(task, profile, allowedTools);
     } finally {
       await profile?.close();
     }
@@ -210,7 +214,7 @@ export class SDKAgentRunner implements IAgentRunner {
 
   // ── Execute mode: tier escalation loop ─────────────────────────────────────
 
-  private async runExecuteMode(task: string, profile?: VerificationProfile): Promise<TaskResult> {
+  private async runExecuteMode(task: string, profile?: VerificationProfile, allowedTools?: string[]): Promise<TaskResult> {
     this.priorTierTokens = 0;
     this.priorTierIterations = 0;
     this.runMetricsEmitter.reset();
@@ -228,7 +232,7 @@ export class SDKAgentRunner implements IAgentRunner {
     const filesCreated = new Set<string>();
 
     while (true) {
-      const result = await this.executeWithTier(task, currentTier, profile);
+      const result = await this.executeWithTier(task, currentTier, profile, allowedTools);
       tiersUsed += 1;
       aggregateDurationMs += result._metrics.durationMs;
       aggregateToolCalls += result._metrics.toolCallsTotal;
@@ -315,6 +319,7 @@ export class SDKAgentRunner implements IAgentRunner {
     task: string,
     tier: LLMTier,
     profile?: VerificationProfile,
+    allowedTools?: string[],
   ): Promise<TierResult> {
     const logger = useLogger();
     const tierStartedAt = Date.now();
@@ -404,10 +409,8 @@ export class SDKAgentRunner implements IAgentRunner {
 
     await toolManager.initializeAll();
 
-    // Apply tool allowlist for sub-agents (preset-based filtering)
-    if (this.config.allowedTools) {
-      toolManager.applyAllowlist(this.config.allowedTools);
-    }
+    // Apply after registration so built-ins and pack tools share the same scope.
+    if (allowedTools) { toolManager.applyAllowlist(allowedTools); }
 
     if (profile && toolManager.getTool(profile.name)?.packId !== profile.pack.id) {
       await toolManager.disposeAll();
@@ -1068,11 +1071,12 @@ export class SDKAgentRunner implements IAgentRunner {
     return decision;
   }
 
-  private async runWithModeHandler(task: string): Promise<TaskResult> {
+  private async runWithModeHandler(task: string, allowedTools?: string[]): Promise<TaskResult> {
     const { getModeHandler } = await import('../modes/mode-handler.js');
     const { createToolRegistry } = await import('../../tools/index.js');
 
     const toolRegistry = createToolRegistry({
+      allowedTools: allowedTools ? new Set(allowedTools) : undefined,
       sessionRootDir: this.config.sessionStorageDir,
       workingDir: this.config.workingDir,
       tenantId: this.config.tenantId,
@@ -1104,7 +1108,7 @@ export class SDKAgentRunner implements IAgentRunner {
     });
 
     const handler = await getModeHandler(this.config.mode);
-    return handler.execute(task, this.config, toolRegistry);
+    return handler.execute(task, { ...this.config, allowedTools }, toolRegistry);
   }
 
   private withMetrics(

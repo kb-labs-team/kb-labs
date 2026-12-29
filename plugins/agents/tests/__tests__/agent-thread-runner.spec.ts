@@ -579,3 +579,29 @@ it('continues a mixed request after earlier reads instead of settling on file re
   expect(await readFile(join(workingDir,path),'utf8'), result.summary).toBe('Ready');
   expect(result.success).toBe(true);
 });
+
+// case: S-473.36
+it.each([false, true])('enforces merged tool lists at discovery and invocation (disjoint=%s)', async disjoint => {
+  const root = await mkdtemp(join(tmpdir(), 'profile-tools-'));
+  roots.push(root);
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir: root })));
+  const count = vi.fn(async () => ({ success: true, output: 'counted' }));
+  sdk.register({
+    id: 'counter', namespace: 'counter', version: '1', conflictPolicy: 'error', priority: 1,
+    tools: [{ definition: { type: 'function', function: {
+      name: 'count', description: 'Count', parameters: { type: 'object', properties: {} },
+    } }, readOnly: true, execute: count }],
+  });
+  for (const [id, names] of [['one', ['count', 'report', 'fs_list']], ['two', disjoint ? ['fs_read'] : ['report', 'fs_list']]] as const) {
+    sdk.registerRuntimeProfile({ id, mode: 'autonomous', toolPolicy: { access: 'restricted', allowedToolNames: [...names] } });
+  }
+  script.calls.push({ name: 'count', input: {} }, { name: 'report', input: { answer: 'Finished' } });
+  await new SDKAgentRunner({
+    workingDir: root, allowedTools: ['count', 'fs_read', 'report', 'task_submit'], toolPolicy: { mode: 'full' },
+    maxIterations: 2, temperature: 0, eagerToolNames: ['count', 'fs_list', 'task_submit', 'fs_read'],
+  }, sdk).execute('Check permitted tools.');
+  expect(count).not.toHaveBeenCalled();
+  expect(script.schemas.flat().filter(name => ['count', 'fs_list', 'fs_read', 'task_submit'].includes(name))).toEqual([]);
+  if (disjoint) { expect(script.schemas.flat()).not.toContain('report'); }
+  else { expect(script.schemas.flat()).toContain('report'); }
+});

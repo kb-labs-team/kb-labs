@@ -148,6 +148,23 @@ describe('createPlanRuntimeProfile', () => {
     expect(savedDoc).toContain('Проверить архитектуру RuntimeProfile.');
   });
 
+  // case: S-473.35
+  it('uses the explicit planning scope regardless of task language, examples or names', async () => {
+    const project = async (task: string) => {
+      const profile = createPlanRuntimeProfile({ task, complexity: 'medium' });
+      const state = createKernelState('/tmp/plan-profile-test', 'planning', task);
+      const prompt = await profile.promptProjectors![0]!.project({ state, messages: [] });
+      return { prompt, names: profile.toolPolicy?.allowedToolNames };
+    };
+    const local = await project('Проверь только текущий каталог.');
+    const quoted = await project('Do not scan all packages. A note quotes kb-labs-tools and agent-core runtime profile architecture.');
+    expect(quoted).toEqual(local);
+    expect(local.names).toEqual(expect.arrayContaining(['skill_read', 'plan_write', 'plan_validate']));
+    expect(local.names).not.toContain('task_submit');
+    const complex = createPlanRuntimeProfile({ task: 'План проверки', complexity: 'complex' });
+    expect(complex.toolPolicy?.allowedToolNames).toContain('task_submit');
+  });
+
   it('uses a scoped tool policy for narrow planning tasks', () => {
     const profile = createPlanRuntimeProfile({
       task: 'Составь план миграции plan-mode-handler.ts на thin adapter',
