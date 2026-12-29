@@ -1,3 +1,4 @@
+import { readPlanSteps } from './plan-steps.js';
 /**
  * Plan Output Validator — deterministic rubric-based quality gate for generated plans.
  *
@@ -55,18 +56,6 @@ const FILE_PATH_RE = /[\w@.-]+\/[\w@.-]+\.[\w]{1,5}/g;
 
 /** Detect backtick-wrapped shell commands or bare pnpm/npm/npx/git invocations. */
 const COMMAND_RE = /(?:`[^`]+`)|(?:(?:pnpm|npm|npx|git|yarn|bun)\s+\S+)/g;
-
-/** Extract bullet items (- or 1.) and table data rows from markdown. */
-function extractBullets(text: string): string[] {
-  const bullets = (text.match(/^\s*(?:[-*]|\d+\.)\s+(.+)$/gm) || [])
-    .map((line) => line.replace(/^\s*(?:[-*]|\d+\.)\s+/, '').trim())
-    .filter(Boolean);
-  // Also treat non-separator table rows as actionable items
-  const tableRows = (text.match(/^\|(?![-:]+\|).+\|$/gm) || [])
-    .map((line) => line.replace(/^\||\|$/g, '').trim())
-    .filter(Boolean);
-  return [...bullets, ...tableRows];
-}
 
 /** Clamp to [0, 1]. */
 function clamp01(n: number): number {
@@ -184,12 +173,12 @@ export class PlanValidator {
   // -----------------------------------------------------------------------
 
   private scoreActionability(text: string, issues: ValidatorIssue[]): RubricScore {
-    const bullets = extractBullets(text);
+    const bullets = readPlanSteps(text).flatMap(group => group.actions);
     if (bullets.length === 0) {
       issues.push({
         dimension: 'actionability',
         severity: 'error',
-        message: 'Plan has no bullet/numbered steps — nothing to execute.',
+        message: 'Add numbered or bulleted actions under ## Steps or a ## Phase heading.',
       });
       return { raw: 0, weighted: 0, details: '0 steps' };
     }

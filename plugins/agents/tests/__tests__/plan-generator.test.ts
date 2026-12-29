@@ -521,6 +521,7 @@ describe('PlanGenerator', () => {
     expect(plan.phases[0]?.steps.some((s) => s.tool === 'fs:edit' || s.tool === 'fs_patch')).toBe(true);
   });
 
+  // case: S-473.38
   it('supports markdown-first plan tool output and derives executable phases from markdown headings', async () => {
     chatWithToolsMock
       .mockResolvedValueOnce({
@@ -544,12 +545,12 @@ describe('PlanGenerator', () => {
                 '',
                 '### Split responsibilities',
                 '',
-                '- Extract TOC logic into helper',
+                '- Extract TOC logic from src/planning/plan-generator.ts into a helper',
                 '- Keep behavior unchanged with tests',
                 '',
                 '### Validate',
                 '',
-                '- Run planning test suite',
+                '- Run the planning test suite in src/planning/__tests__/plan-generator.test.ts',
                 '',
                 '## Risks',
                 '',
@@ -580,8 +581,12 @@ describe('PlanGenerator', () => {
 
     expect(typeof plan.markdown).toBe('string');
     expect(plan.markdown).toContain('## Steps');
-    expect(plan.phases.length).toBeGreaterThan(0);
-    expect(plan.phases[0]?.steps.length).toBeGreaterThan(0);
+    expect(plan.phases.map(phase => phase.steps.length)).toEqual([2, 1]);
+    expect(plan.phases.flatMap(phase => phase.steps.map(step => step.action))).toEqual([
+      'Extract TOC logic from src/planning/plan-generator.ts into a helper',
+      'Keep behavior unchanged with tests',
+      'Run the planning test suite in src/planning/__tests__/plan-generator.test.ts',
+    ]);
   });
 
   it('builds fallback executable phases when markdown output is placeholder-only', async () => {

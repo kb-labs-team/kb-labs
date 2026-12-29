@@ -44,6 +44,31 @@ describe('createPlanRuntimeProfile', () => {
     expect(result?.rationale.length).toBeGreaterThan(0);
   });
 
+  // case: S-473.38
+  it.each(['## Steps', '## Steps\n### Setup', '## Phase 1'])('maps only listed actions from %s', async heading => {
+    const task = 'Prepare the release';
+    const profile = createPlanRuntimeProfile({ task });
+    const actions = Array.from({ length: 22 }, (_, i) => 'Change src/file-' + i + '.ts');
+    const answer = [
+      '# Plan', '## Task', '- A goal', heading, ...actions.map((action, i) => (i + 1) + '. ' + action),
+      '~~~', '1. Just an example', '~~~', '## Risks', '### Mitigation', '- A risk',
+      '## Verification', '- Check only', '## Approval', '- Await approval',
+    ].join('\n');
+    const mapped = await profile.resultMappers![0]!.map({
+      state: null, answer, mode: 'assistant', task, workingDir: '/tmp/plan-profile-test', sessionId: 'draft',
+    });
+    expect(mapped?.taskResult?.plan?.phases.flatMap(p => p.steps.map(step => step.action))).toEqual(actions);
+  });
+
+  // case: S-473.38
+  it('does not turn caveats and checks into a plan when Steps is empty', async () => {
+    const profile = createPlanRuntimeProfile({ task: 'Review' });
+    const answer = '# Plan\n## Task\n- Read `src/file.ts`\n## Steps\n## Risks\n- Changes to `src/file.ts`\n## Verification\n- `npm test`';
+    expect(await profile.outputValidators![0]!.validate({
+      state: createKernelState('/tmp/plan-profile-test', 'plan', 'Review'), mode: 'assistant', answer,
+    })).toMatchObject({ verdict: 'block' });
+  });
+
   it('maps final markdown into TaskResult.plan through the profile result mapper', async () => {
     const profile = createPlanRuntimeProfile({
       task: 'Verify runtime profile architecture',
