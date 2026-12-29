@@ -31,6 +31,10 @@ const runFlags = {
     type: 'string',
     description: 'Model tier: small, medium, or large',
   },
+  'verify-node': {
+    type: 'string',
+    description: 'Require a fixed offline Node script on macOS in execute mode (script.cjs,source.cjs,...)',
+  },
   'verify-go': {
     type: 'string',
     description: 'Require isolated offline Go tests on macOS in execute mode (module:./package[,./package])',

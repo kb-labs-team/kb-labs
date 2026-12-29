@@ -38,6 +38,7 @@ type RunInput = {
   sessionId?: string;
   tier?: 'small' | 'medium' | 'large';
   'verify-go'?: string;
+  'verify-node'?: string;
   'reasoning-effort'?: 'default' | 'low' | 'medium' | 'high';
   escalate?: boolean;
   mode?: AgentMode;
@@ -242,6 +243,13 @@ export default defineCommand({
       }
 
       const verifyGoSpec = flags['verify-go'];
+      const nodeCheck = flags['verify-node'];
+      if (nodeCheck !== undefined && (verifyGoSpec !== undefined || mode !== 'execute' ||
+          typeof nodeCheck !== 'string' || !nodeCheck.trim())) {
+        return { ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID',
+          message: 'Select one verification profile in execute mode.',
+          hint: 'Use --mode=execute --verify-node=check.cjs,lib.cjs.' } };
+      }
       if (verifyGoSpec !== undefined && (mode !== 'execute' || typeof verifyGoSpec !== 'string' || !verifyGoSpec.trim())) {
         return { ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID',
           message: 'Go verification requires execute mode and a package selection.',
@@ -461,7 +469,13 @@ export default defineCommand({
           reasoningEffort,
           analytics,
           tokenBudget: effectiveBudget,
-          verification: verifyGoSpec ? {
+          verification: nodeCheck ? {
+            selection: nodeCheck,
+            open: async (root, selection, signal) => {
+              const { openNodeVerification } = await import('../../core/tools/node-verification.js');
+              return openNodeVerification(root, selection, signal);
+            },
+          } : verifyGoSpec ? {
             selection: verifyGoSpec,
             open: async (root, selection, signal) => {
               const { openGoVerification } = await import('../../core/tools/go-verification.js');

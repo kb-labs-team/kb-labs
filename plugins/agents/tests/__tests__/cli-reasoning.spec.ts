@@ -72,6 +72,17 @@ describe('agent run reasoning effort', () => {
     }
     expect(ids.size).toBe(2);
   });
+  // case: S-474.69
+  it('selects one fixed offline Node check only in execute mode', async () => {
+    const flags = { task: 'Fix', 'verify-node': 'check.cjs,lib.cjs', json: true };
+    const ctx = { host: 'cli', cwd: process.cwd() } as never;
+    await command.execute(ctx, flags as never);
+    expect(harness.runnerConfig?.verification).toMatchObject({selection: flags['verify-node'], open: expect.any(Function)});
+    for (const extra of [{mode: 'plan'}, {'verify-go': '.:.'}, {'verify-node': ''}]) {
+      expect(await command.execute(ctx, { ...flags, ...extra } as never)).toMatchObject({ok: false});
+    }
+    expect(harness.starts).toBe(1);
+  });
   // case: S-474.15
   it('forwards a fixed verification selection only for execute runs', async () => {
     const flags = { task: 'Fix', 'verify-go': 'tools/app:./internal/api#changed', json: true };
