@@ -1,3 +1,4 @@
+import { capabilityFilter, CORE_CAPABILITIES, type ToolLimits } from '../../tools/capabilities.js';
 import type { ToolRunScope } from '../../contracts/tool-pack.js';
 /**
  * ToolManager — single enforcement layer for tool registration and execution.
@@ -454,14 +455,14 @@ export class ToolManager {
 
   // ── Filtering ─────────────────────────────────────────────────
 
-  /**
-   * Remove all resolved tools whose short name is NOT in the allowlist.
-   * Used by sub-agents with preset-based tool restrictions.
-   */
-  applyAllowlist(allowedTools: string[]): void {
-    const allowed = new Set(allowedTools);
+  /** Filter actual registrations, including late packs and qualified names. */
+  applyAllowlist(allowedTools?: string[], policy?: ToolLimits): void {
+    const names = allowedTools && new Set(allowedTools);
+    const permits = capabilityFilter(policy);
     for (const [name, tool] of this.resolvedTools) {
-      if (!allowed.has(tool.shortName)) {
+      const capability = tool.source === 'mcp' ? 'mcp' : tool.packId === 'core'
+        ? CORE_CAPABILITIES[tool.shortName] ?? tool.capability : tool.capability;
+      if ((names && !names.has(tool.shortName)) || !permits(capability)) {
         this.resolvedTools.delete(name);
       }
     }

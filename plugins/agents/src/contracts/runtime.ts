@@ -24,7 +24,11 @@ export type ToolCapability =
   | 'todo'
   | 'interaction'
   | 'reporting'
-  | 'delegation';
+  | 'delegation'
+  | 'threads'
+  | 'mcp'
+  | 'mcp_settings'
+  | 'verification';
 
 export interface RepositoryStack {
   languages: string[];

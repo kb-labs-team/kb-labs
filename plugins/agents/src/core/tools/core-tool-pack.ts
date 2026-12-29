@@ -1,3 +1,4 @@
+import { executionCategory } from '../../tools/capabilities.js';
 import type { ToolRunScope } from '../../contracts/tool-pack.js';
 /**
  * CoreToolPack — wraps the existing tool registry into a ToolPack.
@@ -72,52 +73,6 @@ const CONCURRENT_SAFE_TOOLS = new Set([
   'thread_read',
 ]);
 
-/** Tool capability categories */
-const TOOL_CAPABILITIES: Record<string, string> = {
-  mcp_list: 'mcp_settings',
-  mcp_add: 'mcp_settings',
-  mcp_test: 'mcp_settings',
-  mcp_tools: 'mcp_settings',
-  mcp_update: 'mcp_settings',
-  mcp_remove: 'mcp_settings',
-  plugin_propose_enable: 'mcp_settings',
-  thread_list: 'threads',
-  thread_info: 'threads',
-  thread_read: 'threads',
-  thread_send: 'threads',
-  thread_compact: 'threads',
-  fs_read: 'filesystem',
-  fs_write: 'filesystem',
-  fs_patch: 'filesystem',
-  fs_replace: 'filesystem',
-  fs_list: 'filesystem',
-  glob_search: 'search',
-  grep_search: 'search',
-  find_definition: 'search',
-  code_stats: 'search',
-  shell_exec: 'shell',
-  memory_get: 'memory',
-  memory_preference: 'memory',
-  memory_constraint: 'memory',
-  memory_finding: 'memory',
-  memory_blocker: 'memory',
-  memory_correction: 'memory',
-  session_save: 'memory',
-  archive_recall: 'memory',
-  ask_user: 'interaction',
-  ask_parent: 'interaction',
-  report: 'interaction',
-  plan_write: 'planning',
-  plan_validate: 'planning',
-  task_submit: 'delegation',
-  task_status: 'delegation',
-  task_collect: 'delegation',
-  todo_create: 'organization',
-  todo_update: 'organization',
-  todo_get: 'organization',
-  mass_replace: 'filesystem',
-};
-
 /**
  * Create a CoreToolPack from an existing ToolRegistry.
  */
@@ -130,7 +85,7 @@ export function createCoreToolPack(registry: LegacyToolRegistry): ToolPack {
       definition: def as PackedTool['definition'],
       readOnly: READ_ONLY_TOOLS.has(name),
       concurrencySafe: CONCURRENT_SAFE_TOOLS.has(name),
-      capability: TOOL_CAPABILITIES[name] ?? 'general',
+      capability: executionCategory(name),
       execute: registry.execute.bind(registry, name),
     };
   });

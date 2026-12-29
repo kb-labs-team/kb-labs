@@ -1,3 +1,4 @@
+import { capabilityFilter } from '../tools/capabilities.js';
 import { redactToolSecrets } from '../contracts/tool-secrets.js';
 import type {
   AgentEvent,
@@ -540,12 +541,7 @@ export class RuntimeEngine {
         capabilities.add(capability);
       }
     }
-    const blocked = new Set(input.profile?.toolPolicy?.blockedCapabilities ?? []);
-    const allowed = input.profile?.toolPolicy?.allowedCapabilities;
-    const filtered = Array.from(capabilities).filter((capability) => !blocked.has(capability));
-    return allowed?.length
-      ? filtered.filter((capability) => allowed.includes(capability))
-      : filtered;
+    return Array.from(capabilities).filter(capabilityFilter(input.profile?.toolPolicy));
   }
 }
 

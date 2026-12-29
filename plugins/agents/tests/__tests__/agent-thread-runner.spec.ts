@@ -645,3 +645,33 @@ it.each([true, false])('publishes the reviewed plan only after a successful hand
     expect(files).toHaveLength(0);
   }
 });
+
+// case: S-473.39
+it.each(['block', 'disjoint', 'allow'] as const)('enforces explicit capability lists in Full (%s)', async kind => {
+  const workingDir = await mkdtemp(join(tmpdir(), 'profile-capabilities-'));
+  roots.push(workingDir);
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir })));
+  const count = vi.fn(async () => ({ success: true, output: 'counted' }));
+  sdk.register({
+    id: 'counter', namespace: 'counter', version: '1', conflictPolicy: 'error', priority: 1,
+    tools: [{ definition: { type: 'function', function: {
+      name: 'count', description: 'Count', parameters: { type: 'object', properties: {} },
+    } }, capability: 'search', readOnly: true, execute: count }],
+  });
+  sdk.registerRuntimeProfile({ id: 'first', mode: 'autonomous', toolPolicy: {
+    access: 'controlled', allowedCapabilities: ['search', 'reporting'],
+  } });
+  sdk.registerRuntimeProfile({ id: 'second', mode: 'autonomous', toolPolicy: {
+    access: 'controlled', allowedCapabilities: kind === 'disjoint' ? ['memory'] : ['search', 'reporting'],
+    blockedCapabilities: kind === 'block' ? ['search'] : [],
+  } });
+  script.calls.push({ name: 'count', input: {} }, { name: 'report', input: { answer: 'Finished' } });
+  await new SDKAgentRunner({
+    workingDir, maxIterations: 2, temperature: 0, toolPolicy: { mode: 'full' },
+    allowedTools: ['count', 'report', 'fs_list'], eagerToolNames: ['count', 'fs_list'],
+  }, sdk).execute('Check permitted tools.');
+  expect(count).toHaveBeenCalledTimes(kind === 'allow' ? 1 : 0);
+  expect(script.schemas.flat().includes('count')).toBe(kind === 'allow');
+  expect(script.schemas.flat().includes('report')).toBe(kind !== 'disjoint');
+  expect(script.schemas.flat()).not.toContain('fs_list');
+});

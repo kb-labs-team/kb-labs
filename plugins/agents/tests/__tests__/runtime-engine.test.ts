@@ -497,6 +497,20 @@ describe('RuntimeEngine', () => {
     expect(runtime.getActiveProfile()?.runEvaluators?.[0]?.id).toBe('profile-evaluator');
   });
 
+  // case: S-473.39
+  it('projects no available capabilities after disjoint profile constraints', async () => {
+    const workingDir = await createTempDir();
+    const sdk = new AgentSDK();
+    for (const name of ['filesystem', 'search'] as const) {
+      sdk.registerRuntimeProfile({
+        id: name, mode: 'autonomous', toolPolicy: { access: 'restricted', allowedCapabilities: [name] },
+      });
+    }
+    const runtime = new RuntimeEngine(sdk, new SessionArtifactStore(workingDir));
+    await runtime.loadOrCreateKernel({ sessionId: 'limits', workingDir, mode: 'execute', task: 'Review' });
+    expect(runtime.getActiveToolCapabilities()).toEqual([]);
+  });
+
   // case: S-473.26
   it.each(['missing', 'before', 'after'])('never persists a draft without required approval (%s)', async order => {
     const workingDir = await createTempDir();
