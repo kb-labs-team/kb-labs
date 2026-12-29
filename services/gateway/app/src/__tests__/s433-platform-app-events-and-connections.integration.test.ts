@@ -628,4 +628,116 @@ describe('ADR-0071 Phase 1 Track 2: Platform App events & Connections', () => {
     expect(listRes.statusCode).toBe(200);
     expect(listRes.json<{ connections: RedactedConnection[] }>().connections).toHaveLength(0);
   });
+
+  // case: S-446.5
+  it('allows recreating a soft-deleted connectionId in the same tenant without leaking state and returns 409 on active or cross-tenant conflicts', async () => {
+    const docs = createInMemoryDocumentDatabase();
+    const connectionStore = new ConnectionStore({ docs });
+    const eventInboxStore = new EventInboxStore({
+      docs,
+      eventBus: new InMemoryEventBus(),
+    });
+    const app = Fastify({ logger: false });
+    closers.push(() => app.close());
+
+    let currentAuth: AuthContext | undefined;
+    app.decorateRequest('authContext', undefined);
+    app.addHook('onRequest', async (request) => {
+      request.authContext = currentAuth;
+    });
+
+    await registerConnectionRoutes(app, {
+      connectionStore,
+      eventInboxStore,
+      docs,
+      baseUrl: 'https://gw.example.com',
+      securedMode: true,
+      logger: new NoOpLogger(),
+    });
+    await app.ready();
+
+    const operatorFor = (namespaceId: string): AuthContext => ({
+      type: 'user',
+      userId: `operator-${namespaceId}`,
+      source: 'browser-session',
+      assurance: 'browser-operator',
+      namespaceId,
+      tier: 'enterprise',
+      permissions: ['*'],
+    });
+
+    currentAuth = operatorFor('tenant-a');
+    const firstRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/connections',
+      payload: {
+        connectionId: 'github',
+        provider: 'github',
+        secret: 'whsec_first',
+        auth: { type: 'hmac', header: 'x-hub-signature-256', prefix: 'sha256=' },
+        sourceBindings: { installationId: '111', repositoryIds: ['222'] },
+      },
+    });
+    expect(firstRes.statusCode).toBe(201);
+
+    const rotateRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/connections/github/rotate',
+      payload: { secret: 'whsec_rotated' },
+    });
+    expect(rotateRes.statusCode).toBe(200);
+
+    // Duplicate active connectionId returns 409 conflict
+    const dupActiveRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/connections',
+      payload: {
+        connectionId: 'github',
+        provider: 'github',
+        secret: 'whsec_dup',
+        auth: { type: 'hmac', header: 'x-hub-signature-256', prefix: 'sha256=' },
+      },
+    });
+    expect(dupActiveRes.statusCode).toBe(409);
+    expect(dupActiveRes.json<ErrorBody>().error.code).toBe('KB_RUNTIME_WORKFLOW_CONFLICT');
+
+    // Delete -> GET 404 -> recreate in same tenant succeeds cleanly with 201
+    expect((await app.inject({ method: 'DELETE', url: '/api/v1/connections/github' })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/v1/connections/github' })).statusCode).toBe(404);
+
+    const recreateRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/connections',
+      payload: {
+        connectionId: 'github',
+        provider: 'github',
+        secret: 'whsec_recreated',
+        auth: { type: 'hmac', header: 'x-hub-signature-256', prefix: 'sha256=' },
+      },
+    });
+    expect(recreateRes.statusCode).toBe(201);
+    const recreated = recreateRes.json<{ connection: RedactedConnection }>().connection;
+    expect(recreated.connectionId).toBe('github');
+    expect(recreated.hasPreviousSecret).toBe(false);
+    expect(recreated.sourceBindings).toBeUndefined();
+    expect((await connectionStore.verifySecret('github', 'whsec_first')).valid).toBe(false);
+    expect((await connectionStore.verifySecret('github', 'whsec_rotated')).valid).toBe(false);
+    expect((await connectionStore.verifySecret('github', 'whsec_recreated')).valid).toBe(true);
+
+    // Cross-tenant reuse of soft-deleted connectionId returns 409 conflict
+    expect((await app.inject({ method: 'DELETE', url: '/api/v1/connections/github' })).statusCode).toBe(200);
+    currentAuth = operatorFor('tenant-b');
+    const crossTenantRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/connections',
+      payload: {
+        connectionId: 'github',
+        provider: 'github',
+        secret: 'whsec_other_tenant',
+        auth: { type: 'hmac', header: 'x-hub-signature-256', prefix: 'sha256=' },
+      },
+    });
+    expect(crossTenantRes.statusCode).toBe(409);
+    expect(crossTenantRes.json<ErrorBody>().error.code).toBe('KB_RUNTIME_WORKFLOW_CONFLICT');
+  });
 });
