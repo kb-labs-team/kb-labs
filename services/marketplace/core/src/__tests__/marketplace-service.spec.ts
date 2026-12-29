@@ -1263,7 +1263,10 @@ describe('MarketplaceService', () => {
         signatureStatus: 'unsigned',
         trust: 'untrusted',
       });
-      expect(updatedEntry?.marketplaceSourceKeyFingerprint).toBeUndefined();
+      if (updatedEntry?.source !== 'marketplace') {
+        throw new Error(`Expected marketplace lock entry for ${packageId}`);
+      }
+      expect(updatedEntry.marketplaceSourceKeyFingerprint).toBeUndefined();
 
       // Official namespaces with an unsigned lock entry and no key fingerprint must still fail closed.
       const lockPath = path.join(projectRoot, '.kb', 'marketplace.lock');
