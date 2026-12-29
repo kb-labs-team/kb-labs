@@ -1,8 +1,21 @@
 export {
   createExecutionEnv,
+  type QualityActivityClient,
   type QualityExecutionEnv,
   type QualityFs,
 } from './runtime-io.js';
+
+export {
+  encodeStandardRefId,
+  matchesStandardRefId,
+  buildStandardActivityReference,
+  publishGovernanceMilestone,
+  requestRatchetException,
+  syncRatchetExceptionDecisions,
+  resolveQualityStandardReference,
+  type QualityGovernanceMilestoneType,
+  type GovernanceMilestoneInput,
+} from './activity-governance.js';
 
 export {
   normalizeQualityPolicy,

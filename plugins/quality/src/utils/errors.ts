@@ -1,5 +1,5 @@
-import { toErrorEnvelope, type CommandFailure } from '@kb-labs/sdk';
-import { QUALITY_ERROR_CODES } from '../contracts/index.js';
+import { PluginError, toErrorEnvelope, type CommandFailure } from '@kb-labs/sdk';
+import { QUALITY_ERROR_CODES, QUALITY_ROUTES } from '../contracts/index.js';
 
 export interface QualityServiceErrorOptions {
   code: string;
@@ -52,6 +52,18 @@ export function createPolicyReadonlyError(
     statusCode: 409,
     details: { policyPath },
   });
+}
+
+export function createNotFoundError(
+  message: string,
+  hint = 'Verify the requested identifier against active engineering standards.',
+): PluginError {
+  return new PluginError(
+    message,
+    'KB_RUNTIME_RESOURCE_NOT_FOUND',
+    { plugin: '@kb-labs/quality', route: QUALITY_ROUTES.REFERENCE_STANDARD },
+    hint,
+  );
 }
 
 export function toCliFailure(err: unknown, defaultHint = 'Check command flags and workspace state.'): CommandFailure {

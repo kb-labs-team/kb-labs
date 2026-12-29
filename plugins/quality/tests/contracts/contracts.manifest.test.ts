@@ -1,20 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import {
+  QUALITY_ACTIVITY_REF_KIND,
+  QUALITY_EXCEPTION_REQUESTS_COLLECTION,
   QUALITY_HISTORY_COLLECTION,
   QUALITY_POLICY_PATH,
   QUALITY_RBAC_PERMISSIONS,
+  QUALITY_ROUTES,
   pluginContractsManifest,
   contractsVersion,
 } from '../../src/contracts/index.js';
 import { manifest, readPermissions, writePolicyPermissions } from '../../src/manifest.js';
 
 describe('@kb-labs/quality Manifest V3 & Contracts governance', () => {
-  // case: S-475.2, S-475.4
-  it('declares valid V3 manifest, RBAC defaultGrants, documentDatabase ownership, and Studio settings route', () => {
+  // case: S-475.2, S-475.4, S-475.6, S-475.7
+  it('declares valid V3 manifest, RBAC defaultGrants, documentDatabase ownership, Activity references, and Studio settings route', () => {
     expect(manifest.schema).toBe('kb.plugin/3');
     expect(manifest.id).toBe('@kb-labs/quality');
     expect(manifest.platform?.requires).toEqual(['cache', 'documentDatabase']);
     expect(manifest.platform?.optional).toEqual(['kvStore', 'analytics', 'logger']);
+
+    expect(manifest.activityReferences).toEqual([
+      {
+        kind: QUALITY_ACTIVITY_REF_KIND,
+        permission: 'plugin:@kb-labs/quality:access',
+        route: QUALITY_ROUTES.REFERENCE_STANDARD,
+        href: '/p/quality?tab=standards&standard={id}',
+      },
+    ]);
 
     expect(manifest.rbac?.permissions).toEqual([
       expect.objectContaining({
@@ -43,22 +55,30 @@ describe('@kb-labs/quality Manifest V3 & Contracts governance', () => {
       'q',
     ]);
 
-    expect(readPermissions.platform?.database?.document?.owns).toEqual([QUALITY_HISTORY_COLLECTION]);
+    expect(readPermissions.platform?.database?.document?.owns).toEqual([
+      QUALITY_HISTORY_COLLECTION,
+      QUALITY_EXCEPTION_REQUESTS_COLLECTION,
+    ]);
     expect(readPermissions.platform?.database?.document?.ddl?.ownCollections).toBe(true);
     expect(readPermissions.quotas?.maxOutputBytes).toBe(32 * 1024 * 1024);
     expect(readPermissions.fs?.read).toContain('**');
     expect(readPermissions.fs?.write ?? []).toEqual([]);
   });
 
-  // case: S-475.4
-  it('scopes writePolicyPermissions strictly to .kb and .kb/quality.json without root ** write collision', () => {
+  // case: S-475.4, S-475.6, S-475.7
+  it('scopes writePolicyPermissions strictly to .kb, .kb/quality.json, and @kb-labs/quality Activity permissions without root ** write collision', () => {
     expect(writePolicyPermissions.fs?.read).toContain('**');
     expect(writePolicyPermissions.fs?.write).toEqual(['.kb', QUALITY_POLICY_PATH]);
     expect(writePolicyPermissions.fs?.write).not.toContain('**');
     expect(writePolicyPermissions.fs?.write).not.toContain('.');
+    expect(writePolicyPermissions.platform?.activity).toEqual({
+      read: { sources: ['@kb-labs/quality'] },
+      publish: true,
+      update: true,
+    });
   });
 
-  // case: S-475.3, S-475.4
+  // case: S-475.3, S-475.4, S-475.6
   it('complies with CLI verb naming, non-hyphenated segments, mutate --json flag, and contract parity', () => {
     const commands = manifest.cli?.commands ?? [];
     expect(commands.map((c) => c.path)).toEqual([
@@ -67,6 +87,8 @@ describe('@kb-labs/quality Manifest V3 & Contracts governance', () => {
       'quality debt list',
       'quality overview show',
       'quality ratchet update',
+      'quality ratchet request',
+      'quality ratchet sync',
     ]);
 
     for (const cmd of commands) {
@@ -80,7 +102,7 @@ describe('@kb-labs/quality Manifest V3 & Contracts governance', () => {
 
     const semverPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-.]+)?(?:\+[0-9A-Za-z-.]+)?$/;
     expect(semverPattern.test(contractsVersion)).toBe(true);
-    expect(Object.keys(pluginContractsManifest.api.rest.routes)).toHaveLength(10);
-    expect(manifest.rest?.routes).toHaveLength(10);
+    expect(Object.keys(pluginContractsManifest.api.rest.routes)).toHaveLength(13);
+    expect(manifest.rest?.routes).toHaveLength(13);
   });
 });

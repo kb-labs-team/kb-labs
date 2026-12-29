@@ -1,4 +1,5 @@
 import {
+  useActivity,
   useConfig,
   type ICache,
   type IDocumentDatabase,
@@ -15,6 +16,7 @@ import {
 import { isQualityWindow } from '../utils/index.js';
 
 export type QualityFs = RuntimeAPI['fs'];
+export type QualityActivityClient = NonNullable<PluginContextV3['platform']['activity']>;
 
 export interface QualityExecutionEnv {
   cwd: string;
@@ -23,6 +25,7 @@ export interface QualityExecutionEnv {
   env: (key: string) => string | undefined;
   cache?: ICache;
   documentDatabase?: IDocumentDatabase;
+  activity?: QualityActivityClient;
   logger?: ILogger;
   runtimeSettings: QualityRuntimeSettings;
   executionHostType?: 'local' | 'cloud';
@@ -65,6 +68,15 @@ export async function createExecutionEnv(
     // Fallback to ctx.config or default runtime settings when config service is absent.
   }
 
+  let activity: QualityActivityClient | undefined = ctx.platform.activity;
+  if (!activity) {
+    try {
+      activity = useActivity();
+    } catch {
+      // Optional platform capability when running offline without Activity daemon.
+    }
+  }
+
   return {
     cwd: ctx.cwd,
     fs: ctx.runtime.fs,
@@ -72,6 +84,7 @@ export async function createExecutionEnv(
     env: (key: string) => ctx.runtime.env(key),
     cache: ctx.platform.cache,
     documentDatabase: ctx.platform.documentDatabase,
+    activity,
     logger: ctx.platform.logger,
     runtimeSettings: normalizeRuntimeSettings(rawConfig),
     executionHostType: ctx.executionHostType,

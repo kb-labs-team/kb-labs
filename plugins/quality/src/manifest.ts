@@ -14,12 +14,16 @@ import {
   debtListFlags,
   diffFlags,
   overviewShowFlags,
+  ratchetRequestFlags,
+  ratchetSyncFlags,
   ratchetUpdateFlags,
 } from './cli/commands/flags.js';
 import {
   DEFAULT_QUALITY_RUNTIME_SETTINGS,
+  QUALITY_ACTIVITY_REF_KIND,
   QUALITY_BASE_PATH,
   QUALITY_CACHE_PREFIX,
+  QUALITY_EXCEPTION_REQUESTS_COLLECTION,
   QUALITY_HISTORY_COLLECTION,
   QUALITY_POLICY_PATH,
   QUALITY_RBAC_PERMISSIONS,
@@ -42,7 +46,9 @@ const baseReadPermissions = combinePermissions()
   .withPlatform({
     cache: [QUALITY_CACHE_PREFIX],
     database: {
-      document: { collections: [QUALITY_HISTORY_COLLECTION] },
+      document: {
+        collections: [QUALITY_HISTORY_COLLECTION, QUALITY_EXCEPTION_REQUESTS_COLLECTION],
+      },
       kv: {},
     },
     analytics: true,
@@ -67,6 +73,14 @@ export const writePolicyPermissions: PermissionSpec = {
     read: readPermissions.fs?.read ?? ['**'],
     write: ['.kb', QUALITY_POLICY_PATH],
   },
+  platform: {
+    ...readPermissions.platform,
+    activity: {
+      read: { sources: ['@kb-labs/quality'] },
+      publish: true,
+      update: true,
+    },
+  },
 };
 
 export const manifest: ManifestV3 = {
@@ -85,6 +99,15 @@ export const manifest: ManifestV3 = {
   i18n: {
     locales: ['en', 'ru'],
   },
+
+  activityReferences: [
+    {
+      kind: QUALITY_ACTIVITY_REF_KIND,
+      permission: 'plugin:@kb-labs/quality:access',
+      route: QUALITY_ROUTES.REFERENCE_STANDARD,
+      href: '/p/quality?tab=standards&standard={id}',
+    },
+  ],
 
   settings: {
     schema: {
@@ -231,6 +254,34 @@ export const manifest: ManifestV3 = {
         ],
         permissions: writePolicyPermissions,
       },
+      {
+        path: 'quality ratchet request',
+        category: 'Governance',
+        operationType: 'mutate',
+        workspace: 'read',
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN],
+        describe:
+          'Open an operator-only debt-ceiling exception request in Studio Activity Inbox for human approval',
+        handler: './cli/commands/ratchet-request.js#default',
+        flags: defineCommandFlags(ratchetRequestFlags),
+        examples: [
+          'kb quality ratchet request --standard budgets:prod-file-error --reason "Temporary migration adapter" --json',
+        ],
+        permissions: writePolicyPermissions,
+      },
+      {
+        path: 'quality ratchet sync',
+        category: 'Governance',
+        operationType: 'mutate',
+        workspace: 'write',
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN],
+        describe:
+          'Reconcile answered operator decisions from Studio Activity Inbox into .kb/quality.json',
+        handler: './cli/commands/ratchet-sync.js#default',
+        flags: defineCommandFlags(ratchetSyncFlags),
+        examples: ['kb quality ratchet sync --json'],
+        permissions: writePolicyPermissions,
+      },
     ],
   },
 
@@ -315,6 +366,31 @@ export const manifest: ManifestV3 = {
         requiredPermissions: [QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN],
         description: 'Freeze, tighten, or lock strict a standard debt ceiling in .kb/quality.json.',
         handler: './rest/handlers/ratchets-post-handler.js#default',
+      },
+      {
+        method: 'POST',
+        path: QUALITY_ROUTES.RATCHET_REQUESTS,
+        workspace: 'read',
+        permissions: writePolicyPermissions,
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN],
+        description: 'Submit an operator-only debt-ceiling exception request into Studio Activity Inbox.',
+        handler: './rest/handlers/ratchet-requests-post-handler.js#default',
+      },
+      {
+        method: 'POST',
+        path: QUALITY_ROUTES.RATCHET_REQUESTS_SYNC,
+        workspace: 'write',
+        permissions: writePolicyPermissions,
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN],
+        description: 'Reconcile answered operator decisions from Studio Activity Inbox into .kb/quality.json.',
+        handler: './rest/handlers/ratchet-requests-sync-handler.js#default',
+      },
+      {
+        method: 'GET',
+        path: QUALITY_ROUTES.REFERENCE_STANDARD,
+        workspace: 'read',
+        description: 'Resolve an Activity entity reference for an active engineering standard.',
+        handler: './rest/handlers/reference-standard-handler.js#default',
       },
     ],
   },

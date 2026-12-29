@@ -84,7 +84,7 @@ async function assertZeroHorizontalOverflowAndNoRawKeys(page: Page, contextLabel
   expect(dimensions.bodyText, `Raw i18n key leaked on ${contextLabel}`).not.toMatch(RAW_I18N_KEY_PATTERN)
 }
 
-test('Studio Quality end-to-end user governance journey: Overview, Architecture Focus, Hotspots & Standards Inspectors, Settings Discard/Validation/Freeze/Save, Debt Ceiling lock-strict, and responsive EN/RU parity @S-475.2 @S-475.4 @S-475.5', async ({
+test('Studio Quality end-to-end user governance journey: Overview, Architecture Focus, Hotspots & Standards Inspectors, Settings Discard/Validation/Freeze/Save, Debt Ceiling lock-strict, Activity Inbox & History Governance, and responsive EN/RU parity @S-475.2 @S-475.4 @S-475.5 @S-475.6 @S-475.7', async ({
   page,
 }) => {
   test.skip(!enabled, 'Runs against the isolated workspace dev stand when KB_DEV_STAND_E2E=1')
@@ -417,6 +417,122 @@ test('Studio Quality end-to-end user governance journey: Overview, Architecture 
     await expect(activePanel.getByText('Production files under 400 lines').first()).toBeVisible({ timeout: 20_000 })
     await expect(activePanel.getByRole('button', { name: 'Lock strict (0)' })).toHaveCount(0)
     await assertZeroHorizontalOverflowAndNoRawKeys(page, 'en:desktop:standards')
+
+    // ── 5b. Quality × Activity Governance Loop: Agent Request -> Inbox (`For you`) -> Approve -> Reference Deep-Link -> Auto-Sync -> History ──
+    const cliRequestRaw = execFileSync(
+      WORKSPACE_KB_BIN,
+      [
+        '--net-offset',
+        OFFSET,
+        'quality',
+        'ratchet',
+        'request',
+        '--standard',
+        'arch:sibling-isolation',
+        '--reason',
+        'Temporary checkout-to-billing adapter during Q4 split',
+        '--json',
+      ],
+      {
+        cwd: fixturePath,
+        encoding: 'utf8',
+      },
+    )
+    const cliRequestJson = JSON.parse(cliRequestRaw.trim().split('\n').pop() ?? '{}') as {
+      ok?: boolean
+      data?: {
+        status?: string
+        standardId?: string
+        standardRefId?: string
+        proposedCeiling?: number
+      }
+      status?: string
+      standardId?: string
+      standardRefId?: string
+      proposedCeiling?: number
+    }
+    const reqPayload = cliRequestJson.data ?? cliRequestJson
+    expect(reqPayload.status).toBe('pending')
+    expect(reqPayload.standardId).toBe('arch:sibling-isolation')
+    expect(reqPayload.standardRefId).toBe('arch--sibling-isolation')
+    expect(reqPayload.proposedCeiling).toBe(1)
+
+    // While pending in Activity Inbox, .kb/quality.json MUST remain untouched for arch:sibling-isolation
+    const diskPolicyBeforeApproval = JSON.parse(await readFile(join(fixturePath, '.kb/quality.json'), 'utf8')) as {
+      ratchets: Record<string, unknown>
+    }
+    expect(diskPolicyBeforeApproval.ratchets['arch:sibling-isolation']).toBeUndefined()
+
+    // Open Studio Activity -> `For you` (Inbox), select the open request, approve it, and click its standard reference!
+    await page.goto(`${STUDIO}/p/activity`, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { name: 'Activity', exact: true })).toBeVisible({ timeout: 25_000 })
+    const inboxRowBtn = page.getByRole('button', {
+      name: /Freeze 1 violation\(s\) under a shrink-only debt ceiling.*arch:sibling-isolation/,
+    })
+    await expect(inboxRowBtn).toBeVisible({ timeout: 20_000 })
+    await inboxRowBtn.click()
+
+    const activityInspector = page.getByRole('complementary', { name: 'Activity details' })
+    await expect(activityInspector).toBeVisible({ timeout: 15_000 })
+    const inspectRefBtn = activityInspector.getByRole('button', { name: /Inspect/i })
+    await expect(inspectRefBtn).toBeVisible()
+
+    await activityInspector.getByRole('button', { name: 'approve-freeze', exact: true }).click()
+    await expect(activityInspector.getByText(/Answer accepted/i)).toBeVisible({ timeout: 15_000 })
+
+    // Click the `quality-standard` Activity reference -> resolves `/references/standards/arch--sibling-isolation`
+    // and navigates to `/p/quality?tab=standards&standard=arch--sibling-isolation`, opening the violations drawer
+    // while StandardsView auto-reconciles the approved decision into `.kb/quality.json`!
+    const syncResponsePromise = page.waitForResponse(
+      res => res.request().method() === 'POST' && res.url().includes('/plugins/quality/ratchets/requests/sync'),
+      { timeout: 30_000 },
+    )
+    await inspectRefBtn.click()
+    await expect(page).toHaveURL(/\/p\/quality\?tab=standards&standard=arch--sibling-isolation/, { timeout: 20_000 })
+    const syncResponse = await syncResponsePromise
+    expect(syncResponse.status()).toBe(200)
+
+    const refDrawer = page.getByRole('dialog')
+    await expect(refDrawer).toBeVisible({ timeout: 15_000 })
+    await expect(refDrawer.getByText(/cart\.ts/).first()).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(refDrawer).toBeHidden()
+
+    await expect
+      .poll(
+        async () => {
+          const parsed = JSON.parse(await readFile(join(fixturePath, '.kb/quality.json'), 'utf8')) as {
+            ratchets?: Record<string, { ceilingTotal?: number; entries?: Record<string, number> }>
+          }
+          return parsed.ratchets?.['arch:sibling-isolation']
+        },
+        { timeout: 15_000 },
+      )
+      .toMatchObject({
+        ceilingTotal: 1,
+        entries: {
+          'packages/features/checkout/src/cart.ts': 1,
+        },
+      })
+
+    // Open Studio Activity -> `History` and verify governance milestones were recorded without read-only scan spam
+    await page.goto(`${STUDIO}/p/activity`, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('tab', { name: 'History' }).click()
+    await page.getByRole('textbox', { name: 'Source' }).fill('@kb-labs/quality')
+    const approvedHistoryRow = page
+      .getByRole('button', { name: /Approved debt ceiling \(1\).*arch:sibling-isolation/ })
+      .first()
+    await expect(approvedHistoryRow).toBeVisible({ timeout: 20_000 })
+    await expect(
+      page.getByRole('button', { name: /Locked .*budgets:prod-file-error.*to Strict \(0\)/ }).first(),
+    ).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: /Updated repository quality policy \(\.kb\/quality\.json\)/ }).first(),
+    ).toBeVisible()
+    await approvedHistoryRow.click()
+    await expect(
+      page.getByRole('complementary', { name: 'Activity details' }).getByRole('button', { name: /Inspect/i }),
+    ).toBeVisible()
 
     // ── 6. Responsive Viewport Matrix (Tablet 834x1112 & Mobile 390x844 in EN) ──
     for (const vp of VIEWPORTS.slice(1)) {

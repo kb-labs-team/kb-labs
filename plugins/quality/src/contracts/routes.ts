@@ -24,6 +24,12 @@ export const QUALITY_ROUTES = {
   SETTINGS_PREVIEW: '/settings/preview',
   /** POST /ratchets */
   RATCHETS: '/ratchets',
+  /** POST /ratchets/requests */
+  RATCHET_REQUESTS: '/ratchets/requests',
+  /** POST /ratchets/requests/sync */
+  RATCHET_REQUESTS_SYNC: '/ratchets/requests/sync',
+  /** GET /references/standards/:id */
+  REFERENCE_STANDARD: '/references/standards/:id',
 } as const;
 
 export const QUALITY_FULL_ROUTES = Object.fromEntries(

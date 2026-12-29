@@ -357,6 +357,77 @@ export interface RatchetMutationResponse {
   patchJson?: string;
 }
 
+export type QualityActivityDecisionChoice = 'approve-freeze' | 'reject-decompose';
+
+export interface QualityExceptionRequestRecord {
+  id: string;
+  interactionId: string;
+  activityId: string;
+  activityVersion: number;
+  standardId: string;
+  standardTitle: string;
+  standardRefId: string;
+  reason: string;
+  proposedCeiling: number;
+  proposedEntries: Record<string, number>;
+  thresholdSnapshot?: number;
+  status: 'pending' | 'approved' | 'rejected';
+  requestedAt: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface CreateRatchetExceptionRequest {
+  standardId: string;
+  reason: string;
+}
+
+export interface CreateRatchetExceptionResponse {
+  ok: boolean;
+  requestId: string;
+  interactionId: string;
+  activityId: string;
+  standardId: string;
+  standardRefId: string;
+  proposedCeiling: number;
+  status: 'pending';
+}
+
+export interface SyncRatchetExceptionsRequest {
+  interactionId?: string;
+}
+
+export interface SyncedRatchetExceptionOutcome {
+  interactionId: string;
+  activityId: string;
+  standardId: string;
+  decision: QualityActivityDecisionChoice;
+  appliedCeiling: number | null;
+  isWorkspaceWritable?: boolean;
+  patchJson?: string;
+}
+
+export interface SyncRatchetExceptionsResponse {
+  ok: boolean;
+  processedCount: number;
+  approvedCount: number;
+  rejectedCount: number;
+  pendingCount: number;
+  outcomes: SyncedRatchetExceptionOutcome[];
+}
+
+export interface QualityStandardReferenceResponse {
+  id: string;
+  standardId: string;
+  title: string;
+  domain: StandardDomain;
+  status: QualityStandardEntry['status'];
+  currentCount: number;
+  ceilingCount: number | null;
+}
+
 export interface BriefTargetInfo {
   path: string;
   exists: boolean;

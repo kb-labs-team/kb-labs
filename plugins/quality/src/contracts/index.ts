@@ -8,7 +8,10 @@ export {
   QUALITY_POLICY_SCHEMA,
   QUALITY_POLICY_PATH,
   QUALITY_HISTORY_COLLECTION,
+  QUALITY_EXCEPTION_REQUESTS_COLLECTION,
   QUALITY_HISTORY_MAX_ENTRIES,
+  QUALITY_ACTIVITY_REF_KIND,
+  QUALITY_ACTIVITY_CHOICES,
   QUALITY_CACHE_PREFIX,
   CACHE_KEYS,
   CACHE_TTLS,
@@ -27,6 +30,8 @@ export type { QualityRoute } from './routes.js';
 export {
   DEFAULT_QUALITY_POLICY,
   DEFAULT_QUALITY_RUNTIME_SETTINGS,
+  encodeStandardRefId,
+  matchesStandardRefId,
 } from './policy.js';
 export type {
   QualityWindow,
@@ -81,13 +86,21 @@ export type {
   UpdateSettingsResponse,
   RatchetMutationRequest,
   RatchetMutationResponse,
+  QualityActivityDecisionChoice,
+  QualityExceptionRequestRecord,
+  CreateRatchetExceptionRequest,
+  CreateRatchetExceptionResponse,
+  SyncRatchetExceptionsRequest,
+  SyncedRatchetExceptionOutcome,
+  SyncRatchetExceptionsResponse,
+  QualityStandardReferenceResponse,
   BriefTargetInfo,
   BriefShowResponse,
   QualityDiffDiagnostic,
   QualityDiffResponse,
   QualityDebtItem,
   QualityDebtListResponse,
-} from './v2-types.js';
+} from './v2.types.js';
 
 export { pluginContractsManifest } from './contract.js';
 export type {

@@ -372,3 +372,70 @@ test('QL-06 @S-475.2: GET /history persists the HEAD commit recorded by GET /ove
   )
   expect(matchingSecond).toHaveLength(1)
 })
+
+test('QL-07 @S-475.6 @S-475.7: Activity standard references resolve active slugs, reject unknown slugs with 404, and validate ratchet exception requests with zero side effects', async ({
+  request,
+}) => {
+  const client = await projectRest(request)
+
+  const beforeSettingsRes = await client.get(`${BASE}/settings`)
+  expect(beforeSettingsRes.status()).toBe(200)
+  const beforeSettings = decodeUxSuccessResult<{
+    policy: unknown
+    policyFileExists: boolean
+  }>(await beforeSettingsRes.json())
+
+  // Valid Activity standard reference slug resolves with exact standard metadata
+  const validRefRes = await client.get(`${BASE}/references/standards/budgets--prod-file-error`)
+  expect(validRefRes.status()).toBe(200)
+  const resolvedRef = decodeUxSuccessResult<{
+    id: string
+    standardId: string
+    title: string
+    domain: string
+    status: string
+    currentCount: number
+    ceilingCount: number | null
+  }>(await validRefRes.json())
+  expect(resolvedRef.id).toBe('budgets--prod-file-error')
+  expect(resolvedRef.standardId).toBe('budgets:prod-file-error')
+  expect(resolvedRef.domain).toBe('modularity')
+  expect(resolvedRef.title.length).toBeGreaterThan(0)
+
+  // Unknown Activity standard reference slug returns canonical 404 KB_RUNTIME_RESOURCE_NOT_FOUND
+  const missingRefRes = await client.get(`${BASE}/references/standards/unknown--nonexistent-standard`)
+  expect(missingRefRes.status()).toBe(404)
+  expect(await missingRefRes.json()).toMatchObject({
+    ok: false,
+    error: { code: 'KB_RUNTIME_RESOURCE_NOT_FOUND' },
+  })
+
+  // Missing reason on POST /ratchets/requests returns canonical 400 KB_RUNTIME_INPUT_INVALID with zero policy mutation
+  const invalidReqRes = await client.post(`${BASE}/ratchets/requests`, {
+    data: { standardId: 'budgets:prod-file-error', reason: '' },
+  })
+  expect(invalidReqRes.status()).toBe(400)
+  expect(await invalidReqRes.json()).toMatchObject({
+    ok: false,
+    error: { code: 'KB_RUNTIME_INPUT_INVALID' },
+  })
+
+  // Idempotent sync when no pending operator decisions exist returns 200 with zero mutations
+  const syncRes = await client.post(`${BASE}/ratchets/requests/sync`, { data: {} })
+  expect(syncRes.status()).toBe(200)
+  const syncData = decodeUxSuccessResult<{
+    ok: boolean
+    processedCount: number
+    approvedCount: number
+    rejectedCount: number
+    outcomes: unknown[]
+  }>(await syncRes.json())
+  expect(syncData.ok).toBe(true)
+  expect(syncData.approvedCount).toBe(0)
+  expect(syncData.rejectedCount).toBe(0)
+
+  const afterSettingsRes = await client.get(`${BASE}/settings`)
+  expect(afterSettingsRes.status()).toBe(200)
+  const afterSettings = decodeUxSuccessResult<typeof beforeSettings>(await afterSettingsRes.json())
+  expect(afterSettings).toEqual(beforeSettings)
+})

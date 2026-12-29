@@ -120,3 +120,42 @@ export interface RatchetUpdateFlags {
   json?: boolean;
   'dry-run'?: boolean;
 }
+
+export const ratchetRequestFlags = {
+  standard: {
+    type: 'string' as const,
+    required: true,
+    description: 'Breached standard identifier (e.g. budgets:prod-file-error, arch:zone-boundaries).',
+  },
+  reason: {
+    type: 'string' as const,
+    required: true,
+    description: 'Engineering justification shown to the human operator in Studio Activity Inbox.',
+  },
+  json: {
+    type: 'boolean' as const,
+    description: 'Return structured JSON payload.',
+  },
+};
+
+export interface RatchetRequestFlags {
+  standard?: string;
+  reason?: string;
+  json?: boolean;
+}
+
+export const ratchetSyncFlags = {
+  'request-id': {
+    type: 'string' as const,
+    description: 'Optional specific Activity interaction ID to reconcile.',
+  },
+  json: {
+    type: 'boolean' as const,
+    description: 'Return structured JSON payload.',
+  },
+};
+
+export interface RatchetSyncFlags {
+  'request-id'?: string;
+  json?: boolean;
+}

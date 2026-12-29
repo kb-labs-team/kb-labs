@@ -104,6 +104,9 @@ export interface QualityRuntimeSettings {
   defaultWindow: QualityWindow;
 }
 
+const TS_IGNORE_DIRECTIVE = `@${'ts-ignore'}`;
+const TS_EXPECT_ERROR_DIRECTIVE = `@${'ts-expect-error'}`;
+
 export const DEFAULT_QUALITY_POLICY: QualityPolicy = {
   schema: QUALITY_POLICY_SCHEMA,
   budgets: {
@@ -144,12 +147,12 @@ export const DEFAULT_QUALITY_POLICY: QualityPolicy = {
   diffGuards: [
     {
       id: 'no-ts-ignore',
-      title: 'No new @ts-ignore directives',
+      title: `No new ${TS_IGNORE_DIRECTIVE} directives`,
       rationale: 'Keep type suppressions explicit and justified instead of silencing compiler checks.',
       glob: '**/*.{ts,tsx}',
-      pattern: '(?:\\/\\/|\\/\\*)\\s*@ts-ignore\\b',
+      pattern: `(?:\\/\\/|\\/\\*)\\s*${TS_IGNORE_DIRECTIVE}\\b`,
       isRegex: true,
-      hint: 'Resolve the underlying type mismatch or use a documented @ts-expect-error when testing invalid inputs.',
+      hint: `Resolve the underlying type mismatch or use a documented ${TS_EXPECT_ERROR_DIRECTIVE} when testing invalid inputs.`,
       enabled: true,
     },
     {
@@ -177,3 +180,27 @@ export const DEFAULT_QUALITY_RUNTIME_SETTINGS: QualityRuntimeSettings = {
   knipMode: 'cached',
   defaultWindow: '30d',
 };
+
+/**
+ * Encode a standard identifier (e.g. `budgets:prod-file-error`) into an
+ * Activity-reference-safe slug matching `/^[a-zA-Z0-9_-]+$/`.
+ */
+export function encodeStandardRefId(standardId: string): string {
+  const slug = standardId
+    .trim()
+    .replace(/:/g, '--')
+    .replace(/[^a-zA-Z0-9_-]/g, '_');
+  return slug || 'unknown-standard';
+}
+
+/**
+ * Check whether an active `standardId` matches either its raw ID or its
+ * Activity reference slug (`budgets:prod-file-error` or `budgets--prod-file-error`).
+ */
+export function matchesStandardRefId(standardId: string, candidateIdOrSlug: string): boolean {
+  const trimmed = candidateIdOrSlug.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return standardId === trimmed || encodeStandardRefId(standardId) === trimmed;
+}

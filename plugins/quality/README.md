@@ -23,6 +23,8 @@
 | `kb quality debt list [--kind all\|hotspots\|ratchets\|dead-code] --json` | `read` | Prioritized refactoring queue of modularity hotspots, active debt-ceiling targets, and unused code. |
 | `kb quality overview show [--window 7d\|30d\|90d] --json` | `read` | Polyglot LOC anatomy, growth trends, top hotspots, and debt-ceiling burn-down summary. |
 | `kb quality ratchet update --action tighten\|freeze\|lock-strict --standard <id> --json` | `mutate` | Freezes, tightens downward, or locks strict (`0`) a scoped debt ceiling in `.kb/quality.json`. |
+| `kb quality ratchet request --standard <id> --reason <text> --json` | `mutate` | Escalates an `operatorOnly` debt-ceiling exception request into Studio Activity (`For you`) without mutating `.kb/quality.json`. |
+| `kb quality ratchet sync [--request-id <id>] --json` | `mutate` | Reconciles answered operator decisions from Studio Activity into `.kb/quality.json`. |
 
 ---
 

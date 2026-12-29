@@ -8,3 +8,6 @@ export { default as providersRefreshHandler } from './handlers/providers-refresh
 export { default as settingsPreviewHandler } from './handlers/settings-preview-handler.js';
 export { default as settingsPutHandler } from './handlers/settings-put-handler.js';
 export { default as ratchetsPostHandler } from './handlers/ratchets-post-handler.js';
+export { default as ratchetRequestsPostHandler } from './handlers/ratchet-requests-post-handler.js';
+export { default as ratchetRequestsSyncHandler } from './handlers/ratchet-requests-sync-handler.js';
+export { default as referenceStandardHandler } from './handlers/reference-standard-handler.js';

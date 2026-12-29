@@ -22,6 +22,7 @@ import {
 import {
   QUALITY_BASE_PATH,
   QUALITY_ROUTES,
+  matchesStandardRefId,
   type ProviderRefreshRequest,
   type ProviderRefreshResponse,
   type QualityStandardEntry,
@@ -29,8 +30,11 @@ import {
   type RatchetMutationResponse,
   type StandardDomain,
   type StandardsResponse,
+  type SyncRatchetExceptionsRequest,
+  type SyncRatchetExceptionsResponse,
 } from '../../contracts/index.js';
 import { DebtCeilingMeter } from './DebtCeilingMeter';
+import { RequestCeilingDrawer } from './RequestCeilingDrawer';
 import { StandardViolationsDrawer } from './StandardViolationsDrawer';
 import {
   getLocalizedProviderReason,
@@ -74,10 +78,49 @@ export function StandardsView({
   const { t, locale } = usePluginI18n('@kb-labs/quality');
   const activeFilter = resolveStandardsFilter(urlFilter);
   const [readonlyPatch, setReadonlyPatch] = React.useState<string | null>(null);
+  const [requestStandard, setRequestStandard] = React.useState<QualityStandardEntry | null>(null);
 
   const { data, isLoading, isError, error, refetch } = useData<StandardsResponse>(
     `${QUALITY_BASE_PATH}${QUALITY_ROUTES.STANDARDS}`,
   );
+
+  const syncRequestsMutation = useMutateData<
+    SyncRatchetExceptionsRequest,
+    SyncRatchetExceptionsResponse
+  >(`${QUALITY_BASE_PATH}${QUALITY_ROUTES.RATCHET_REQUESTS_SYNC}`, 'POST');
+  const syncMutateRef = React.useRef(syncRequestsMutation.mutateAsync);
+  syncMutateRef.current = syncRequestsMutation.mutateAsync;
+  const refetchRef = React.useRef(refetch);
+  refetchRef.current = refetch;
+  const onAfterMutateRef = React.useRef(onAfterMutate);
+  onAfterMutateRef.current = onAfterMutate;
+
+  React.useEffect(() => {
+    if (!canTighten) {
+      return;
+    }
+    let cancelled = false;
+    void syncMutateRef
+      .current({})
+      .then((res) => {
+        if (!cancelled && res && res.approvedCount > 0) {
+          const roOutcome = res.outcomes?.find(
+            (item) => !item.isWorkspaceWritable && Boolean(item.patchJson),
+          );
+          if (roOutcome?.patchJson) {
+            setReadonlyPatch(roOutcome.patchJson);
+          }
+          void refetchRef.current();
+          onAfterMutateRef.current?.();
+        }
+      })
+      .catch(() => {
+        // Optional background reconciliation when Activity has no pending decisions
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canTighten, refreshToken]);
 
   const lastRefreshTokenRef = React.useRef(refreshToken);
   React.useEffect(() => {
@@ -151,7 +194,7 @@ export function StandardsView({
     if (!urlStandard || !data) {
       return null;
     }
-    return data.standards.find((s) => s.id === urlStandard) ?? null;
+    return data.standards.find((s) => matchesStandardRefId(s.id, urlStandard)) ?? null;
   }, [data, urlStandard]);
 
   const { onKeyDown } = useKeyboardList({
@@ -311,6 +354,8 @@ export function StandardsView({
   const renderStandardRow = (item: QualityStandardEntry) => {
     const showSetCeiling =
       canManage && item.canFreeze && item.currentCount > 0;
+    const showRequestCeiling =
+      !canManage && canTighten && item.canFreeze && item.currentCount > 0;
     const showTighten =
       canTighten &&
       item.canTighten &&
@@ -385,6 +430,18 @@ export function StandardsView({
               }
             >
               {t('standards.action.setCeiling', {
+                count: item.currentCount,
+              })}
+            </UIButton>
+          )}
+
+          {showRequestCeiling && (
+            <UIButton
+              variant="default"
+              size="small"
+              onClick={() => setRequestStandard(item)}
+            >
+              {t('standards.action.requestCeiling', {
                 count: item.currentCount,
               })}
             </UIButton>
@@ -621,6 +678,11 @@ export function StandardsView({
         standard={selectedStandard}
         canTighten={canTighten}
         onClose={() => onUpdateParams({ standard: null })}
+      />
+
+      <RequestCeilingDrawer
+        standard={requestStandard}
+        onClose={() => setRequestStandard(null)}
       />
     </div>
   );

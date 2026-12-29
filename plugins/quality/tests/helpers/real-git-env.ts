@@ -22,9 +22,17 @@ import type {
   RuntimeAPI,
 } from '@kb-labs/sdk';
 import {
+  ActivityHost,
+  ActivityService,
+  bindPluginActivity,
   createInMemoryDocumentDatabase,
   createTestContext,
+  issueActivityScope,
   mockCache,
+  type ActivityContext,
+  type ActivityEvent,
+  type ActivityInteraction,
+  type ActivityRecord,
 } from '@kb-labs/sdk/testing';
 
 const execFileAsync = promisify(execFile);
@@ -56,6 +64,7 @@ export interface CreateTempWorkspaceOptions {
   shellInterceptor?: ShellInterceptor;
   cache?: ICache;
   documentDatabase?: IDocumentDatabase;
+  enableActivity?: boolean;
   role?: SimulatedCallerRole;
   config?: Record<string, unknown>;
 }
@@ -64,8 +73,25 @@ export interface TempQualityWorkspace {
   dir: string;
   cache: ICache;
   documentDatabase: IDocumentDatabase;
+  activityDocs: IDocumentDatabase;
+  activityService: ActivityService;
   ctx: PluginContextV3;
   cliCtx: PluginCommandContextV3;
+  getActivitySnapshot(view: 'live' | 'inbox' | 'history'): Promise<{
+    records: Array<ActivityRecord | ActivityEvent | ActivityInteraction>;
+    cursor: string;
+    nextPageToken?: string;
+  }>;
+  answerActivityAsOperator(
+    interactionId: string,
+    answer: unknown,
+    expectedVersion?: number,
+  ): Promise<unknown>;
+  answerActivityAsMachine(
+    interactionId: string,
+    answer: unknown,
+    expectedVersion?: number,
+  ): Promise<unknown>;
   withRole(
     role: SimulatedCallerRole,
     opts?: { host?: 'rest' | 'cli'; readOnlyWrites?: boolean },
@@ -285,6 +311,45 @@ export async function createTempQualityWorkspace(
   const dir = await fs.realpath(rawDir);
   const cache = options.cache ?? mockCache();
   const documentDatabase = options.documentDatabase ?? createInMemoryDocumentDatabase();
+  const activityDocs = createInMemoryDocumentDatabase();
+  const activityService = new ActivityService(activityDocs);
+  const activityEnabled = options.enableActivity !== false;
+  const pluginActivity = activityEnabled
+    ? bindPluginActivity(
+        new ActivityHost(activityDocs),
+        issueActivityScope({
+          tenantId: 'local',
+          projectId: 'proj-quality-test',
+          pluginId: '@kb-labs/quality',
+          permissions: ['activity.read', 'activity.publish', 'activity.update'],
+          readSources: ['@kb-labs/quality'],
+        }),
+      )
+    : undefined;
+  const operatorActivityCtx: ActivityContext = {
+    tenantId: 'local',
+    projectId: 'proj-quality-test',
+    actorId: 'studio-operator',
+    actorType: 'human',
+    localOperator: true,
+    permissions: [
+      'activity.read',
+      'activity.publish',
+      'activity.update',
+      'activity.control',
+      'activity.answer',
+      'activity.subscribe',
+      'activity.admin',
+    ],
+  };
+  const machineActivityCtx: ActivityContext = {
+    tenantId: 'local',
+    projectId: 'proj-quality-test',
+    actorId: 'autonomous-machine-agent',
+    actorType: 'machine',
+    localOperator: false,
+    permissions: ['activity.read', 'activity.answer'],
+  };
   const envMap: Record<string, string> = { ...(options.envVars ?? {}) };
   const unreadableSet = new Set<string>(
     (options.unreadableRelPaths ?? []).map((p) => p.replace(/\\/g, '/').replace(/^\/+/, '')),
@@ -377,6 +442,7 @@ export async function createTempQualityWorkspace(
       platform: {
         cache,
         documentDatabase,
+        ...(pluginActivity ? { activity: pluginActivity } : {}),
       },
     });
     Object.assign(built.ctx.runtime, {
@@ -415,8 +481,37 @@ export async function createTempQualityWorkspace(
     dir,
     cache,
     documentDatabase,
+    activityDocs,
+    activityService,
     ctx: initial.ctx,
     cliCtx: initial.cliCtx,
+    async getActivitySnapshot(view: 'live' | 'inbox' | 'history') {
+      return activityService.execute(operatorActivityCtx, 'activity.snapshot', { view });
+    },
+    async answerActivityAsOperator(
+      interactionId: string,
+      answer: unknown,
+      expectedVersion = 1,
+    ): Promise<unknown> {
+      return activityService.execute(operatorActivityCtx, 'activity.interaction.answer', {
+        id: interactionId,
+        expectedVersion,
+        answer,
+        requestKey: `op-ans-${interactionId}-${Date.now()}`,
+      });
+    },
+    async answerActivityAsMachine(
+      interactionId: string,
+      answer: unknown,
+      expectedVersion = 1,
+    ): Promise<unknown> {
+      return activityService.execute(machineActivityCtx, 'activity.interaction.answer', {
+        id: interactionId,
+        expectedVersion,
+        answer,
+        requestKey: `machine-ans-${interactionId}-${Date.now()}`,
+      });
+    },
     withRole: buildContexts,
     markUnreadable(relPath: string): void {
       unreadableSet.add(relPath.replace(/\\/g, '/').replace(/^\/+/, ''));

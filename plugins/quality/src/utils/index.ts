@@ -3,6 +3,7 @@ import type { QualityWindow } from '../contracts/index.js';
 export {
   QualityServiceError,
   createInvalidInputError,
+  createNotFoundError,
   createPolicyReadonlyError,
   toCliFailure,
   type QualityServiceErrorOptions,

@@ -17,6 +17,7 @@ import {
 } from '../contracts/index.js';
 import { createInvalidInputError } from '../utils/index.js';
 import { getQualityBrief } from './brief-service.js';
+import { publishGovernanceMilestone } from './activity-governance.js';
 import { evaluateDevkitProvider } from './devkit-provider.js';
 import { buildHotspotEntries } from './git-telemetry.js';
 import { evaluateKnipProvider } from './knip-provider.js';
@@ -176,6 +177,16 @@ export async function updateQualitySettings(
   }
 
   const writeRes = await writeQualityPolicy(env, nextPolicy);
+  await publishGovernanceMilestone(env, {
+    type: 'quality.policy.updated',
+    ...(request.applyCeilingTransition && request.applyCeilingTransition !== 'none'
+      ? {
+          standardId: 'budgets:prod-file-error',
+          referenceLabel: 'Inspect production file budget in Quality',
+        }
+      : {}),
+    summary: `Updated repository quality policy (${QUALITY_POLICY_PATH}): prod budget ${writeRes.policy.budgets.prodFileLines.warn}/${writeRes.policy.budgets.prodFileLines.error} lines, test budget ${writeRes.policy.budgets.testFileLines.warn}/${writeRes.policy.budgets.testFileLines.error} lines`,
+  });
   return {
     ok: true,
     policy: writeRes.policy,
@@ -240,6 +251,27 @@ export async function mutateQualityRatchet(
   });
 
   const writeRes = await writeQualityPolicy(env, mutated.nextPolicy);
+
+  const milestoneType =
+    request.action === 'lock-strict'
+      ? 'quality.ceiling.locked-strict'
+      : request.action === 'tighten'
+        ? 'quality.ceiling.tightened'
+        : 'quality.ceiling.frozen';
+
+  const milestoneSummary =
+    request.action === 'lock-strict'
+      ? `Locked "${targetStandard.title}" (${request.standardId}) to Strict (0) — legacy debt ceiling retired`
+      : request.action === 'tighten'
+        ? `Tightened debt ceiling for "${targetStandard.title}" (${request.standardId}): ${mutated.previousCeiling ?? 0} → ${mutated.newCeiling ?? 0}`
+        : `Froze debt ceiling (${mutated.newCeiling ?? 0}) for "${targetStandard.title}" (${request.standardId})${request.reason ? ` — ${request.reason}` : ''}`;
+
+  await publishGovernanceMilestone(env, {
+    type: milestoneType,
+    standardId: request.standardId,
+    referenceLabel: `Inspect ${targetStandard.title}`,
+    summary: milestoneSummary,
+  });
 
   return {
     ok: true,

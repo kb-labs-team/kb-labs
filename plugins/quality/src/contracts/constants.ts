@@ -5,7 +5,10 @@
 export const QUALITY_POLICY_SCHEMA = 'kb.quality-policy/1' as const;
 export const QUALITY_POLICY_PATH = '.kb/quality.json' as const;
 export const QUALITY_HISTORY_COLLECTION = 'history' as const;
+export const QUALITY_EXCEPTION_REQUESTS_COLLECTION = 'exception_requests' as const;
 export const QUALITY_HISTORY_MAX_ENTRIES = 500;
+export const QUALITY_ACTIVITY_REF_KIND = 'quality-standard' as const;
+export const QUALITY_ACTIVITY_CHOICES = ['approve-freeze', 'reject-decompose'] as const;
 
 export const QUALITY_CACHE_PREFIX = 'quality:' as const;
 
@@ -33,7 +36,9 @@ export const QUALITY_ERROR_CODES = {
   GATE_FAILED: 'QUALITY_GATE_FAILED',
   POLICY_READONLY: 'QUALITY_POLICY_READONLY',
   INVALID_INPUT: 'KB_RUNTIME_INPUT_INVALID',
+  NOT_FOUND: 'KB_RUNTIME_RESOURCE_NOT_FOUND',
   PROVIDER_UNAVAILABLE: 'QUALITY_PROVIDER_UNAVAILABLE',
+  ACTIVITY_UNAVAILABLE: 'QUALITY_ACTIVITY_UNAVAILABLE',
 } as const;
 
 export const QUALITY_RBAC_PERMISSIONS = {
