@@ -45,8 +45,7 @@ async function resolveContext(ctx: PluginCommandContextV3, flags: CommitFlags) {
   const config = resolveCommitConfig(fileConfig ?? {}, env);
   const effectiveScope = flags.scope?.trim() || config.scope?.default?.trim() || 'root';
   const scopeCwd = resolveScopePath(cwd, effectiveScope, config.scope?.scopes);
-  const rawPlatformConfig = await ctx.platform.config.getRawConfig();
-  const llmConfigured = hasConfiguredLLM(rawPlatformConfig);
+  const llmConfigured = Boolean(llm);
 
   if (config.llm.enabled && !llmConfigured) {
     throw new AdapterUnavailableError('llm');
@@ -68,22 +67,6 @@ async function resolveContext(ctx: PluginCommandContextV3, flags: CommitFlags) {
       : undefined;
 
   return { cwd, config, effectiveScope, scopeCwd, llmComplete };
-}
-
-function hasConfiguredLLM(config: unknown): boolean {
-  if (typeof config !== 'object' || config === null) {
-    return false;
-  }
-  const platform = (config as Record<string, unknown>).platform;
-  if (typeof platform !== 'object' || platform === null) {
-    return false;
-  }
-  const adapters = (platform as Record<string, unknown>).adapters;
-  if (typeof adapters !== 'object' || adapters === null) {
-    return false;
-  }
-  const llm = (adapters as Record<string, unknown>).llm;
-  return typeof llm === 'string' ? llm.trim().length > 0 : Array.isArray(llm) && llm.length > 0;
 }
 
 function createEmptyCommitPlan(

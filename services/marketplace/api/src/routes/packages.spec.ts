@@ -1003,6 +1003,27 @@ describe('Marketplace API error boundary', () => {
     expect(errors[0]?.fields).toMatchObject({ requestId: correlationId, errorCode: 'KB_MARKETPLACE_VERSION_NOT_HIGHER' });
   });
 
+  it('rejects singular packageId on POST /packages/update instead of updating all packages', async () => {
+    const { logger } = makeContextLogger();
+    const service = makeMarketplaceService({
+      platformRoot: tmpdir(),
+      logger,
+      source: createFailingSource(new Error('should not be called'), true),
+    });
+    const updateSpy = vi.spyOn(service, 'update');
+    const server = await createServer({ service, logger });
+    servers.push(server);
+
+    const response = await injectAsPlatformAdmin(server, {
+      method: 'POST',
+      url: '/api/v1/marketplace/packages/update',
+      payload: { packageId: '@kb-labs/nonexistent', scope: 'platform' },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
+
   // case: S-220.3
   it('maps Fastify request validation through the same logged UX boundary', async () => {
     const { logger, errors } = makeContextLogger();

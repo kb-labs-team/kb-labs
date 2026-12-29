@@ -1193,6 +1193,38 @@ describe('MarketplaceService', () => {
       expect(await fs.readFile(path.join(dir, 'package.json'), 'utf8')).toContain('"version":"1.4.0"');
     });
 
+    // case: S-220.7
+    it('returns VERSION_NOT_HIGHER for unsigned Registry same-version updates when no signing key is configured', async () => {
+      const packageId = '@e2e/unsigned-registry-plugin';
+      const projectRoot = path.join(tmpDir, 'unsigned-registry-update-project');
+      const { dir, integrity } = await createPluginDir(projectRoot, 'unsigned-registry-plugin', packageId, '1.0.0');
+      const info = { dir, version: '1.0.0', integrity };
+      const { withShareToken: _withShareToken, ...baseSource } = createMockSource(new Map([[packageId, info]]));
+      const unsignedRegistry: MarketplaceSource = {
+        ...baseSource,
+        kind: 'registry',
+        registrySourceUrl: 'https://registry.example.test',
+        async resolveIdentity(identity) {
+          const resolved = await baseSource.resolve(identity);
+          return { status: 'found', package: resolved };
+        },
+      };
+      await fs.mkdir(path.join(projectRoot, '.kb'), { recursive: true });
+      await fs.writeFile(path.join(projectRoot, '.kb', 'kb.config.json'), '{}');
+      const service = makeMarketplaceService({ platformRoot: tmpDir, sources: [unsignedRegistry] });
+
+      await service.install({ scope: 'project', projectRoot }, [packageId]);
+
+      await expect(service.update({ scope: 'project', projectRoot }, [packageId]))
+        .rejects.toMatchObject({ code: 'VERSION_NOT_HIGHER', installedVersion: '1.0.0', requestedVersion: '1.0.0' });
+
+      // Once a signing key is configured on the source, updating an unsigned lock entry must require provenance.
+      const signedRegistry = asMarketplaceSource(createMockSource(new Map([[packageId, info]])), 'registry');
+      const signedService = makeMarketplaceService({ platformRoot: tmpDir, sources: [signedRegistry] });
+      await expect(signedService.update({ scope: 'project', projectRoot }, [packageId]))
+        .rejects.toMatchObject({ envelope: { code: 'KB_MARKETPLACE_PROVENANCE_REQUIRED' } });
+    });
+
     // case: S-339.3
     it('does not fall back when the pinned Registry leaves the ordered source list', async () => {
       const packageId = '@kb-labs/update-channel-plugin';

@@ -3,6 +3,7 @@
  * (`release-deliver-candidate.yml`).
  */
 
+import semver from 'semver';
 import {
   defineCommand,
   type CLIInput,
@@ -53,6 +54,69 @@ export default defineCommand({
           );
         }
 
+        const target = String(flags.target ?? '').trim();
+        if (target !== 'canary' && target !== 'stable') {
+          throw new ReleaseTrainError(
+            'TRAIN_VALIDATION_FAILED',
+            `Invalid --target "${target}": expected "canary" or "stable".`,
+          );
+        }
+        const version = String(flags.version ?? '').trim();
+        if (!semver.valid(version)) {
+          throw new ReleaseTrainError(
+            'TRAIN_VALIDATION_FAILED',
+            `Invalid --version "${version}": expected a valid SemVer version.`,
+          );
+        }
+        const hasPrerelease = Boolean(semver.prerelease(version)?.length);
+        if (target === 'canary' && !hasPrerelease) {
+          throw new ReleaseTrainError(
+            'TRAIN_VALIDATION_FAILED',
+            `Canary version "${version}" must include a prerelease identifier (e.g. 2.125.0-canary.abc123def).`,
+          );
+        }
+        if (target === 'stable' && hasPrerelease) {
+          throw new ReleaseTrainError(
+            'TRAIN_VALIDATION_FAILED',
+            `Stable version "${version}" must not include a prerelease identifier.`,
+          );
+        }
+        const candidateRunId = String(flags['candidate-run-id'] ?? '').trim();
+        if (!/^\d+$/.test(candidateRunId) || candidateRunId === '0') {
+          throw new ReleaseTrainError(
+            'TRAIN_VALIDATION_FAILED',
+            `Invalid --candidate-run-id "${candidateRunId}": expected a positive numeric workflow run ID.`,
+          );
+        }
+        const candidateId = String(flags['candidate-id'] ?? '').trim();
+        if (!/^[a-zA-Z0-9._-]+$/.test(candidateId)) {
+          throw new ReleaseTrainError(
+            'TRAIN_VALIDATION_FAILED',
+            `Invalid --candidate-id "${candidateId}": expected alphanumeric characters, dots, underscores, or hyphens.`,
+          );
+        }
+        const commit = String(flags.commit ?? '').trim();
+        if (!/^[0-9a-f]{40}$/i.test(commit)) {
+          throw new ReleaseTrainError(
+            'TRAIN_VALIDATION_FAILED',
+            `Invalid --commit "${commit}": expected a full 40-character hexadecimal Git SHA.`,
+          );
+        }
+        const digest = String(flags.digest ?? '').trim();
+        if (!/^[0-9a-f]{64}$/i.test(digest)) {
+          throw new ReleaseTrainError(
+            'TRAIN_VALIDATION_FAILED',
+            `Invalid --digest "${digest}": expected a 64-character hexadecimal SHA-256 digest.`,
+          );
+        }
+        const repo = flags.repo !== undefined ? String(flags.repo).trim() : undefined;
+        if (repo !== undefined && !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo)) {
+          throw new ReleaseTrainError(
+            'TRAIN_VALIDATION_FAILED',
+            `Invalid --repo "${repo}": expected "owner/repo".`,
+          );
+        }
+
         const approvedBy = flags['approved-by'].trim();
         const matchedPlan = flags['plan-sha256']
           ? findMatchingTrainPlan(repoRoot, flags['plan-sha256'])
@@ -61,34 +125,34 @@ export default defineCommand({
           ? createApprovalBinding(matchedPlan, approvedBy)
           : (() => {
               const directDigest = computeDirectPromoteDigest({
-                version: flags.version,
-                target: flags.target,
-                candidateRunId: flags['candidate-run-id'],
-                candidateId: flags['candidate-id'],
-                commit: flags.commit,
-                expectedDigest: flags.digest,
+                version,
+                target,
+                candidateRunId,
+                candidateId,
+                commit,
+                expectedDigest: digest,
               });
               return {
                 approvedBy,
                 approvedAt: new Date().toISOString(),
                 planSha256: flags['plan-sha256'] ?? directDigest,
-                commit: flags.commit,
-                channel: flags.target,
-                versions: { platform: flags.version },
+                commit,
+                channel: target,
+                versions: { platform: version },
                 digest: directDigest,
               };
             })();
 
         const res = await dispatchVersionPromote(
           {
-            version: flags.version,
-            target: flags.target,
-            candidateRunId: flags['candidate-run-id'],
-            candidateId: flags['candidate-id'],
-            commit: flags.commit,
-            expectedDigest: flags.digest,
+            version,
+            target,
+            candidateRunId,
+            candidateId,
+            commit,
+            expectedDigest: digest,
             flow: 'platform',
-            repo: flags.repo,
+            repo,
             approval,
           },
           { store: { repoRoot } },

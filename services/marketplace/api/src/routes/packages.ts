@@ -1058,11 +1058,24 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
 
   // POST /packages/update — update package(s) to latest version
   app.post('/packages/update', {
+    preValidation: async (request, reply) => {
+      const raw = request.body;
+      if (raw && typeof raw === 'object' && Object.hasOwn(raw, 'packageId') && !Object.hasOwn(raw, 'packageIds')) {
+        return reply.code(400).send({
+          ok: false,
+          error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+            message: 'Field "packageId" is not supported on POST /packages/update; use "packageIds" (string[]).',
+            hint: 'Send { "packageIds": ["<package-id>"] } to update a specific package, or omit "packageIds" to update all installed packages.',
+          }),
+        });
+      }
+    },
     schema: {
       tags: ['Marketplace'],
       summary: 'Update package(s) to latest version',
       body: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           packageIds: { type: 'array', items: { type: 'string' }, description: 'Specific ids to update; omit for "all installed"' },
           currentPermissions: {},
