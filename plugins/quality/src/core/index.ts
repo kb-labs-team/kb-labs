@@ -1,18 +1,114 @@
-/**
- * @module @kb-labs/quality/core
- * Core business logic for KB Labs Quality Plugin
- */
+export {
+  createExecutionEnv,
+  type QualityExecutionEnv,
+  type QualityFs,
+} from './runtime-io.js';
 
-export * from './graph/index.js';
-export * from './stats/index.js';
-export * from './health/index.js';
-export * from './dependencies/index.js';
-export * from './builds/index.js';
-export * from './types/index.js';
-export * from './tests/index.js';
-export * from './dead-code/index.js';
-export * from './workspace/scan-workspace.js';
-export * from './architecture/layering.js';
-export * from './architecture/coupling.js';
-export * from './architecture/build-order.js';
-export * from './snapshot/snapshot-store.js';
+export {
+  normalizeQualityPolicy,
+  validateModularityBudgets,
+  serializeQualityPolicy,
+  loadQualityPolicy,
+  writeQualityPolicy,
+  invalidateQualitySnapshotCaches,
+  detectWorkspaceWritable,
+  checkIsPolicyDirty,
+  evaluateScopedStandard,
+  evaluateExternalRatchetBridges,
+  buildDebtCeilingSummaries,
+  computeBudgetPreview,
+  applyRatchetMutationToPolicy,
+  type RawStandardFinding,
+  type BuildStandardDescriptor,
+} from './policy-store.js';
+
+export {
+  isHardSkippedPath,
+  detectLanguage,
+  classifyFileRole,
+  scanBufferMetrics,
+  scanWorkspaceFiles,
+  type LineMetricsResult,
+  type ScannedWorkspaceFile,
+  type WorkspaceScanResult,
+} from './scanner.js';
+
+export {
+  parseNumstatPathSpec,
+  parseGitNumstatLog,
+  collectGitTelemetry,
+  buildHotspotEntries,
+  type NumstatFileDelta,
+  type ParsedGitCommit,
+  type FileChurnStats,
+  type GitTelemetryResult,
+} from './git-telemetry.js';
+
+export {
+  isNodeBuiltinSpecifier,
+  extractPolyglotImports,
+  matchZoneForPath,
+  resolveSiblingUnit,
+  detectPackageCycles,
+  evaluateBuiltinArchitecture,
+  evaluateDiffGuardsOnAddedLines,
+  type ExtractedImport,
+  type DiscoveredPackageInfo,
+  type ScannedImportSourceFile,
+  type BuiltinArchitectureEvaluation,
+} from './polyglot-imports.js';
+
+export {
+  evaluateDevkitProvider,
+  fetchDevkitDepsGraph,
+  unwrapDevkitJson,
+  runTargetedDevkitPackageCheck,
+  buildArchitectureFromDevkitGraph,
+  type DevkitEvaluationResult,
+  type DevkitBoundaryRules,
+  type DevkitDepsPackage,
+  type DevkitDepsEdge,
+  type DevkitDepsPayload,
+} from './devkit-provider.js';
+
+export {
+  evaluateKnipProvider,
+  type KnipEvaluationResult,
+} from './knip-provider.js';
+
+export { withSingleflight } from './singleflight.js';
+
+export {
+  recordTrackBHistory,
+  getTrackBHistory,
+  joinTrackBHistoryOntoTrends,
+} from './history-store.js';
+
+export {
+  evaluateQualityDiff,
+  type DiffEvaluateOptions,
+} from './diff-evaluator.js';
+
+export {
+  assembleQualityState,
+  type AssembledQualityState,
+} from './quality-assembler.js';
+
+export {
+  resolveEffectiveWindow,
+  getQualityOverview,
+  getQualityArchitecture,
+  getQualityHotspots,
+  getQualityStandards,
+  type HotspotsQueryOptions,
+} from './quality-service.js';
+
+export {
+  refreshQualityProviders,
+  getQualitySettings,
+  previewQualitySettings,
+  updateQualitySettings,
+  mutateQualityRatchet,
+  getQualityBrief,
+  listQualityDebt,
+} from './quality-governance.js';

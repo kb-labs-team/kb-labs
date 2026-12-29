@@ -1,0 +1,356 @@
+import {
+  CACHE_KEYS,
+  QUALITY_POLICY_PATH,
+  type OverviewResponse,
+  type ProviderRefreshRequest,
+  type ProviderRefreshResponse,
+  type QualityDebtItem,
+  type QualityDebtListResponse,
+  type RatchetMutationRequest,
+  type RatchetMutationResponse,
+  type SettingsPreviewRequest,
+  type SettingsPreviewResponse,
+  type SettingsResponse,
+  type StandardsResponse,
+  type UpdateSettingsRequest,
+  type UpdateSettingsResponse,
+} from '../contracts/index.js';
+import { createInvalidInputError } from '../utils/index.js';
+import { getQualityBrief } from './brief-service.js';
+import { evaluateDevkitProvider } from './devkit-provider.js';
+import { buildHotspotEntries } from './git-telemetry.js';
+import { evaluateKnipProvider } from './knip-provider.js';
+import {
+  applyRatchetMutationToPolicy,
+  checkIsPolicyDirty,
+  computeBudgetPreview,
+  detectWorkspaceWritable,
+  invalidateQualitySnapshotCaches,
+  loadQualityPolicy,
+  normalizeQualityPolicy,
+  writeQualityPolicy,
+  type RawStandardFinding,
+} from './policy-store.js';
+import { matchZoneForPath } from './polyglot-imports.js';
+import { assembleQualityState } from './quality-assembler.js';
+import type { QualityExecutionEnv } from './runtime-io.js';
+import {
+  classifyFileRole,
+  detectLanguage,
+  scanWorkspaceFiles,
+} from './scanner.js';
+
+export { getQualityBrief };
+
+export async function refreshQualityProviders(
+  env: QualityExecutionEnv,
+  request?: Partial<ProviderRefreshRequest>,
+): Promise<ProviderRefreshResponse> {
+  const target = request?.provider ?? 'all';
+  if (target !== 'devkit' && target !== 'knip' && target !== 'all') {
+    throw createInvalidInputError(
+      `Invalid provider "${String(target)}". Expected "devkit", "knip", or "all".`,
+      'Pass { "provider": "devkit" | "knip" | "all" }.',
+    );
+  }
+
+  const { policy } = await loadQualityPolicy(env);
+  const headRes = await env.shell.exec('git', ['rev-parse', 'HEAD'], { cwd: env.cwd, timeout: 5_000 }).catch(() => null);
+  const headSha = headRes?.ok && headRes.stdout.trim() ? headRes.stdout.trim() : undefined;
+
+  if (target === 'devkit' || target === 'all') {
+    await env.cache?.delete(CACHE_KEYS.DEVKIT_CHECK).catch(() => undefined);
+    await env.cache?.delete(CACHE_KEYS.DEVKIT_DEPS).catch(() => undefined);
+    await evaluateDevkitProvider(env, policy, headSha, true);
+  }
+  if (target === 'knip' || target === 'all') {
+    await env.cache?.delete(CACHE_KEYS.KNIP).catch(() => undefined);
+    await evaluateKnipProvider(env, policy, headSha, { runIfCold: true, forceRefresh: true });
+  }
+
+  await invalidateQualitySnapshotCaches(env);
+  const state = await assembleQualityState(env, env.runtimeSettings.defaultWindow);
+
+  return {
+    ok: true,
+    refreshedAt: new Date().toISOString(),
+    providers: state.providers,
+  };
+}
+
+export async function getQualitySettings(env: QualityExecutionEnv): Promise<SettingsResponse> {
+  if (env.cache) {
+    const [cachedStandards, cachedOverview] = await Promise.all([
+      env.cache.get<StandardsResponse>(CACHE_KEYS.STANDARDS).catch(() => null),
+      env.cache
+        .get<OverviewResponse>(`${CACHE_KEYS.OVERVIEW}:${env.runtimeSettings.defaultWindow}`)
+        .catch(() => null),
+    ]);
+    const warm = cachedStandards ?? cachedOverview;
+    if (warm) {
+      const [{ policy, exists: policyFileExists }, isPolicyDirty, isWorkspaceWritable] =
+        await Promise.all([
+          loadQualityPolicy(env),
+          checkIsPolicyDirty(env, warm.meta.isGitRepo),
+          detectWorkspaceWritable(env),
+        ]);
+      return {
+        meta: {
+          ...warm.meta,
+          isPolicyDirty,
+          isWorkspaceWritable,
+        },
+        policy,
+        runtimeSettings: env.runtimeSettings,
+        providers: warm.providers,
+        policyFileExists,
+        policyPath: QUALITY_POLICY_PATH,
+      };
+    }
+  }
+
+  const state = await assembleQualityState(env, env.runtimeSettings.defaultWindow);
+  return {
+    meta: state.meta,
+    policy: state.policy,
+    runtimeSettings: env.runtimeSettings,
+    providers: state.providers,
+    policyFileExists: state.policyFileExists,
+    policyPath: QUALITY_POLICY_PATH,
+  };
+}
+
+export async function previewQualitySettings(
+  env: QualityExecutionEnv,
+  request: SettingsPreviewRequest,
+): Promise<SettingsPreviewResponse> {
+  if (!request || typeof request !== 'object' || !request.budgets) {
+    throw createInvalidInputError(
+      'Missing `budgets` payload in settings preview request.',
+      'Provide { budgets: { prodFileLines, testFileLines, maxNestingWarn } }.',
+    );
+  }
+  const { policy } = await loadQualityPolicy(env);
+  const scan = await scanWorkspaceFiles(env, policy);
+
+  return computeBudgetPreview(
+    scan.files.map((f) => ({ path: f.path, role: f.role, codeLines: f.codeLines })),
+    policy,
+    request,
+    (filePath, classification) => classifyFileRole(filePath, detectLanguage(filePath), classification),
+  );
+}
+
+export async function updateQualitySettings(
+  env: QualityExecutionEnv,
+  request: UpdateSettingsRequest,
+): Promise<UpdateSettingsResponse> {
+  if (!request || typeof request !== 'object' || !request.policy) {
+    throw createInvalidInputError(
+      'Missing `policy` object in settings update request.',
+      'Provide { policy: QualityPolicy, applyCeilingTransition?: "freeze" | "tighten" | "lock-strict" | "none" }.',
+    );
+  }
+
+  let nextPolicy = normalizeQualityPolicy(request.policy);
+
+  if (request.applyCeilingTransition && request.applyCeilingTransition !== 'none') {
+    const scan = await scanWorkspaceFiles(env, nextPolicy);
+    const prodFindings: RawStandardFinding[] = scan.files
+      .filter((f) => f.role === 'prod' && f.codeLines >= nextPolicy.budgets.prodFileLines.error)
+      .map((f) => ({
+        key: `budgets:prod-file-error:${f.path}`,
+        scopeKey: f.path,
+        kind: 'file',
+        path: f.path,
+        message: `${f.path} exceeds prod error budget.`,
+      }));
+    const mutated = applyRatchetMutationToPolicy(
+      nextPolicy,
+      'budgets:prod-file-error',
+      request.applyCeilingTransition,
+      prodFindings,
+      { thresholdSnapshot: nextPolicy.budgets.prodFileLines.error },
+    );
+    nextPolicy = mutated.nextPolicy;
+  }
+
+  const writeRes = await writeQualityPolicy(env, nextPolicy);
+  return {
+    ok: true,
+    policy: writeRes.policy,
+    policyPath: QUALITY_POLICY_PATH,
+    isWorkspaceWritable: writeRes.isWorkspaceWritable,
+    ...(!writeRes.isWorkspaceWritable ? { patchJson: writeRes.patchJson } : {}),
+  };
+}
+
+export async function mutateQualityRatchet(
+  env: QualityExecutionEnv,
+  request: RatchetMutationRequest,
+): Promise<RatchetMutationResponse> {
+  if (!request || !request.standardId || !request.action) {
+    throw createInvalidInputError(
+      'Both `standardId` and `action` ("freeze" | "tighten" | "lock-strict") are required.',
+      'Pass --standard <id> and --action tighten|freeze|lock-strict.',
+    );
+  }
+  if (request.action !== 'freeze' && request.action !== 'tighten' && request.action !== 'lock-strict') {
+    throw createInvalidInputError(
+      `Invalid ratchet action "${String(request.action)}".`,
+      'Expected "freeze", "tighten", or "lock-strict".',
+    );
+  }
+
+  const needsKnip = request.standardId.startsWith('knip:');
+  const state = await assembleQualityState(env, env.runtimeSettings.defaultWindow, {
+    runColdKnip: needsKnip,
+  });
+
+  const targetStandard = state.standards.find((s) => s.id === request.standardId);
+  if (!targetStandard) {
+    throw createInvalidInputError(
+      `Unknown standard "${request.standardId}".`,
+      'Check `kb quality debt list --json` or `GET /v1/plugins/quality/standards` for active standard IDs.',
+    );
+  }
+  if (
+    targetStandard.provider === 'diff-guard' ||
+    targetStandard.provider === 'external-ratchet' ||
+    targetStandard.status === 'unavailable' ||
+    targetStandard.status === 'error'
+  ) {
+    throw createInvalidInputError(
+      `Standard "${request.standardId}" (${targetStandard.status}) cannot be ratcheted in .kb/quality.json.`,
+      'Only active builtin, devkit, or knip standards support .kb/quality.json debt ceilings.',
+    );
+  }
+
+  const findings = state.findingsByStandardId.get(request.standardId) ?? [];
+  const thresholdSnapshot =
+    request.standardId === 'budgets:prod-file-error'
+      ? state.policy.budgets.prodFileLines.error
+      : request.standardId === 'budgets:test-file-error'
+        ? state.policy.budgets.testFileLines.error
+        : undefined;
+
+  const mutated = applyRatchetMutationToPolicy(state.policy, request.standardId, request.action, findings, {
+    reason: request.reason,
+    thresholdSnapshot,
+  });
+
+  const writeRes = await writeQualityPolicy(env, mutated.nextPolicy);
+
+  return {
+    ok: true,
+    standardId: request.standardId,
+    previousCeiling: mutated.previousCeiling,
+    newCeiling: mutated.newCeiling,
+    policyPath: QUALITY_POLICY_PATH,
+    isWorkspaceWritable: writeRes.isWorkspaceWritable,
+    ...(!writeRes.isWorkspaceWritable ? { patchJson: writeRes.patchJson } : {}),
+  };
+}
+
+export async function listQualityDebt(
+  env: QualityExecutionEnv,
+  options?: { kind?: string; zone?: string; limit?: number },
+): Promise<QualityDebtListResponse> {
+  const rawKind = options?.kind ?? 'all';
+  if (rawKind !== 'all' && rawKind !== 'hotspots' && rawKind !== 'ratchets' && rawKind !== 'dead-code') {
+    throw createInvalidInputError(
+      `Invalid debt kind "${rawKind}". Expected "all", "hotspots", "ratchets", or "dead-code".`,
+      'Pass --kind all|hotspots|ratchets|dead-code.',
+    );
+  }
+
+  const state = await assembleQualityState(env, env.runtimeSettings.defaultWindow, {
+    runColdKnip: rawKind === 'dead-code',
+  });
+  const zoneFilter = options?.zone?.trim() || undefined;
+  const items: Omit<QualityDebtItem, 'rank'>[] = [];
+
+  if (rawKind === 'all' || rawKind === 'hotspots') {
+    const hotspots = buildHotspotEntries(state.scan.files, state.policy, state.telemetry);
+    for (const h of hotspots) {
+      if (zoneFilter && h.zoneId !== zoneFilter) {
+        continue;
+      }
+      if (h.budgetStatus === 'within' && h.maxIndent < state.policy.budgets.maxNestingWarn) {
+        continue;
+      }
+      items.push({
+        category: 'hotspot',
+        path: h.path,
+        zoneId: h.zoneId,
+        summary: `${h.reasons[0] ?? 'Modularity hotspot'} (pressure ${h.pressureScore})`,
+        currentCountOrLines: h.codeLines,
+        targetCountOrLines: h.budgetWarn,
+        hint: `Decompose ${h.path} below ${h.budgetWarn} code lines.`,
+      });
+    }
+  }
+
+  if (rawKind === 'all' || rawKind === 'ratchets') {
+    for (const std of state.standards) {
+      if (std.enforcement !== 'ceiling' || std.currentCount === 0) {
+        continue;
+      }
+      for (const v of std.violations) {
+        const zMatch = matchZoneForPath(v.path, state.policy.zones);
+        if (zoneFilter && zMatch.id !== zoneFilter) {
+          continue;
+        }
+        items.push({
+          category: 'ceiling',
+          standardId: std.id,
+          path: v.path,
+          zoneId: zMatch.id,
+          summary: `${std.title}: ${v.message}`,
+          currentCountOrLines: 1,
+          targetCountOrLines: 0,
+          hint:
+            v.hint ??
+            `Resolve violation in ${v.path} and run \`kb quality ratchet update --action tighten --standard ${std.id}\`.`,
+        });
+      }
+    }
+  }
+
+  if (rawKind === 'all' || rawKind === 'dead-code') {
+    for (const std of state.standards) {
+      if (std.provider !== 'knip' || std.currentCount === 0) {
+        continue;
+      }
+      for (const v of std.violations) {
+        const zMatch = matchZoneForPath(v.path, state.policy.zones);
+        if (zoneFilter && zMatch.id !== zoneFilter) {
+          continue;
+        }
+        items.push({
+          category: 'dead-code',
+          standardId: std.id,
+          path: v.path,
+          zoneId: zMatch.id,
+          summary: v.message,
+          currentCountOrLines: 1,
+          targetCountOrLines: 0,
+          hint: v.hint ?? `Remove unused item in ${v.path}.`,
+        });
+      }
+    }
+  }
+
+  const totalCount = items.length;
+  const limit = options?.limit && options.limit > 0 ? Math.min(500, options.limit) : 50;
+  const ranked: QualityDebtItem[] = items.slice(0, limit).map((item, idx) => ({
+    rank: idx + 1,
+    ...item,
+  }));
+
+  return {
+    kind: rawKind,
+    totalCount,
+    items: ranked,
+  };
+}

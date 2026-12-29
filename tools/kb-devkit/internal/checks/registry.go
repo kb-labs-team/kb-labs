@@ -70,6 +70,16 @@ func Default() *Registry {
 // Build returns a Registry with built-in rules plus external command-backed
 // checks declared in config.Custom for the given phase.
 func Build(cfg *config.DevkitConfig, workspaceRoot, phase string) *Registry {
+	return buildRegistry(cfg, workspaceRoot, phase, false)
+}
+
+// BuildFast returns a Registry with all built-in Go rules plus only fast,
+// zero-build external checks (c.Fast && len(c.RequiresBuild) == 0).
+func BuildFast(cfg *config.DevkitConfig, workspaceRoot, phase string) *Registry {
+	return buildRegistry(cfg, workspaceRoot, phase, true)
+}
+
+func buildRegistry(cfg *config.DevkitConfig, workspaceRoot, phase string, fastOnly bool) *Registry {
 	r := Default()
 	if cfg == nil {
 		return r
@@ -83,6 +93,9 @@ func Build(cfg *config.DevkitConfig, workspaceRoot, phase string) *Registry {
 	r.Register(&typeCheckProjectRule{cfg: cfg})
 	for _, c := range cfg.Custom {
 		if !matchesPhase(c, phase) {
+			continue
+		}
+		if fastOnly && !c.IsFast() {
 			continue
 		}
 		packCfg, ok := cfg.Checks.Packages[c.Name]

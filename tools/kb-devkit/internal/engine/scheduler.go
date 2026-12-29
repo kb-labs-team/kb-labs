@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -980,14 +978,14 @@ func dependencyTaskIsAbsent(ws *workspace.Workspace, cfg *config.DevkitConfig, d
 // Self-references (package depending on itself) are filtered out to prevent
 // cycles in the DAG — e.g. @kb-labs/devkit listing itself in devDependencies.
 func buildPkgDepMap(pkgs []workspace.Package, pkgByName map[string]workspace.Package) (map[string][]WorkspaceDependency, error) {
-	goModulePackages, err := readWorkspaceGoModulePackages(pkgByName)
+	goModulePackages, goModulesByDir, err := readWorkspaceGoModules(pkgByName)
 	if err != nil {
 		return nil, err
 	}
 	result := make(map[string][]WorkspaceDependency, len(pkgs))
 	for _, p := range pkgs {
 		raw := readWorkspaceDependencyEdges(p.Dir, pkgByName)
-		goEdges, err := readGoWorkspaceDependencyEdges(p.Dir, pkgByName, goModulePackages)
+		goEdges, err := readGoWorkspaceDependencyEdgesCached(p.Dir, pkgByName, goModulePackages, goModulesByDir)
 		if err != nil {
 			return nil, err
 		}
@@ -1001,104 +999,6 @@ func buildPkgDepMap(pkgs []workspace.Package, pkgByName map[string]workspace.Pac
 		result[p.Name] = filtered
 	}
 	return result, nil
-}
-
-type goModuleEdit struct {
-	Module struct {
-		Path string `json:"Path"`
-	} `json:"Module"`
-	Require []struct {
-		Path string `json:"Path"`
-	} `json:"Require"`
-	Replace []struct {
-		Old struct {
-			Path string `json:"Path"`
-		} `json:"Old"`
-		New struct {
-			Path    string `json:"Path"`
-			Version string `json:"Version"`
-		} `json:"New"`
-	} `json:"Replace"`
-}
-
-func readGoModuleEdit(dir string) (goModuleEdit, error) {
-	var module goModuleEdit
-	command := exec.Command("go", "mod", "edit", "-json")
-	command.Dir = dir
-	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "GOTOOLCHAIN=local", "GOWORK=off", "GOFLAGS=", "GOENV=off"}
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	output, err := command.Output()
-	if err != nil {
-		return module, fmt.Errorf("read Go workspace dependencies in %s: %w: %s", dir, err, strings.TrimSpace(stderr.String()))
-	}
-	if err := json.Unmarshal(output, &module); err != nil {
-		return module, fmt.Errorf("parse Go workspace dependencies in %s: %w", dir, err)
-	}
-	return module, nil
-}
-
-func readWorkspaceGoModulePackages(pkgByName map[string]workspace.Package) (map[string]workspace.Package, error) {
-	modules := make(map[string]workspace.Package)
-	for _, pkg := range pkgByName {
-		if _, err := os.Stat(filepath.Join(pkg.Dir, "go.mod")); os.IsNotExist(err) {
-			continue
-		} else if err != nil {
-			return nil, err
-		}
-		module, err := readGoModuleEdit(pkg.Dir)
-		if err != nil {
-			return nil, err
-		}
-		if module.Module.Path == "" {
-			return nil, fmt.Errorf("Go module in %s has no declared module path", pkg.Dir)
-		}
-		modules[module.Module.Path] = pkg
-	}
-	return modules, nil
-}
-
-func readGoWorkspaceDependencyEdges(dir string, pkgByName map[string]workspace.Package, goModulePackages map[string]workspace.Package) ([]WorkspaceDependency, error) {
-	if _, err := os.Stat(filepath.Join(dir, "go.mod")); os.IsNotExist(err) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
-	}
-	module, err := readGoModuleEdit(dir)
-	if err != nil {
-		return nil, err
-	}
-	required := make(map[string]struct{}, len(module.Require))
-	for _, requirement := range module.Require {
-		required[requirement.Path] = struct{}{}
-	}
-	edgesByName := make(map[string]WorkspaceDependency)
-	for modulePath := range required {
-		if pkg, ok := goModulePackages[modulePath]; ok {
-			edgesByName[pkg.Name] = WorkspaceDependency{Name: pkg.Name, Kind: DependenciesKind}
-		}
-	}
-	for _, replacement := range module.Replace {
-		if replacement.New.Version != "" {
-			continue
-		}
-		replacementDir := replacement.New.Path
-		if !filepath.IsAbs(replacementDir) {
-			replacementDir = filepath.Join(dir, replacementDir)
-		}
-		replacementDir = filepath.Clean(replacementDir)
-		for name, pkg := range pkgByName {
-			if filepath.Clean(pkg.Dir) == replacementDir {
-				edgesByName[name] = WorkspaceDependency{Name: name, Kind: DependenciesKind}
-				break
-			}
-		}
-	}
-	edges := make([]WorkspaceDependency, 0, len(edgesByName))
-	for _, edge := range edgesByName {
-		edges = append(edges, edge)
-	}
-	return edges, nil
 }
 
 // readWorkspaceDeps returns workspace-internal dependency names for a package.
@@ -1161,21 +1061,26 @@ func WorkspaceDeps(pkgDir string, pkgByName map[string]workspace.Package) ([]str
 type WorkspaceDependencyReader struct {
 	pkgByName        map[string]workspace.Package
 	goModulePackages map[string]workspace.Package
+	goModulesByDir   map[string]goModuleEdit
 }
 
 // NewWorkspaceDependencyReader resolves Go module paths once for repeated package lookups.
 func NewWorkspaceDependencyReader(pkgByName map[string]workspace.Package) (*WorkspaceDependencyReader, error) {
-	goModulePackages, err := readWorkspaceGoModulePackages(pkgByName)
+	goModulePackages, goModulesByDir, err := readWorkspaceGoModules(pkgByName)
 	if err != nil {
 		return nil, err
 	}
-	return &WorkspaceDependencyReader{pkgByName: pkgByName, goModulePackages: goModulePackages}, nil
+	return &WorkspaceDependencyReader{
+		pkgByName:        pkgByName,
+		goModulePackages: goModulePackages,
+		goModulesByDir:   goModulesByDir,
+	}, nil
 }
 
 // WorkspaceDeps returns all direct workspace dependencies for pkgDir.
 func (reader *WorkspaceDependencyReader) WorkspaceDeps(pkgDir string) ([]string, error) {
 	edges := readWorkspaceDependencyEdges(pkgDir, reader.pkgByName)
-	goEdges, err := readGoWorkspaceDependencyEdges(pkgDir, reader.pkgByName, reader.goModulePackages)
+	goEdges, err := readGoWorkspaceDependencyEdgesCached(pkgDir, reader.pkgByName, reader.goModulePackages, reader.goModulesByDir)
 	if err != nil {
 		return nil, err
 	}
@@ -1205,7 +1110,7 @@ func WorkspaceProdDeps(pkgDir string, pkgByName map[string]workspace.Package) ([
 // WorkspaceProdDeps returns direct production workspace dependencies for pkgDir.
 func (reader *WorkspaceDependencyReader) WorkspaceProdDeps(pkgDir string) ([]string, error) {
 	edges := readWorkspaceDependencyEdges(pkgDir, reader.pkgByName)
-	goEdges, err := readGoWorkspaceDependencyEdges(pkgDir, reader.pkgByName, reader.goModulePackages)
+	goEdges, err := readGoWorkspaceDependencyEdgesCached(pkgDir, reader.pkgByName, reader.goModulePackages, reader.goModulesByDir)
 	if err != nil {
 		return nil, err
 	}

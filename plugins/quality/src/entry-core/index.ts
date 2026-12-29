@@ -1,1 +1,1 @@
-export { createGreeting, type Greeting } from '../core/greeting.js';
+export * from '../core/index.js';

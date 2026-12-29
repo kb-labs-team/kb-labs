@@ -1,44 +1,99 @@
-/**
- * Error definitions for Plugin Template
- *
- * Uses defineError() from @kb-labs/sdk for type-safe error handling.
- *
- * @example
- * ```typescript
- * import { TemplateError } from './utils/errors';
- *
- * throw new TemplateError.BusinessRuleViolation('Insufficient funds');
- * throw new TemplateError.QuotaExceeded('api_requests');
- * throw new TemplateError.MissingConfig('apiKey');
- * ```
- */
+import { toErrorEnvelope, type CommandFailure } from '@kb-labs/sdk';
+import { QUALITY_ERROR_CODES } from '../contracts/index.js';
 
-import { defineError, PluginError, commonErrors } from '@kb-labs/sdk';
+export interface QualityServiceErrorOptions {
+  code: string;
+  message: string;
+  hint: string;
+  statusCode?: number;
+  details?: Record<string, string>;
+}
 
-/**
- * Template-specific errors
- */
-export const TemplateError = defineError('TEMPLATE', {
-  BusinessRuleViolation: {
-    code: 400,
-    message: (rule: string) => `Business rule violated: ${rule}`,
-    hint: 'Update the input to satisfy the reported rule, then retry.',
-  },
-  QuotaExceeded: {
-    code: 429,
-    message: (resource: string) => `Quota exceeded for ${resource}`,
-    hint: 'Wait for quota to reset or request a higher limit, then retry.',
-  },
-  MissingConfig: {
-    code: 500,
-    message: (key: string) => `Missing configuration: ${key}`,
-    hint: 'Set the named configuration value and retry the command.',
-  },
-});
+export class QualityServiceError extends Error {
+  readonly code: string;
+  readonly hint: string;
+  readonly statusCode: number;
+  readonly httpStatus: number;
+  readonly details?: Record<string, string>;
 
-/**
- * Common errors (validation, not found, etc.)
- */
-export const CommonError = defineError('COMMON', commonErrors);
+  constructor(options: QualityServiceErrorOptions) {
+    super(options.message);
+    this.name = 'QualityServiceError';
+    this.code = options.code;
+    this.hint = options.hint;
+    this.statusCode = options.statusCode ?? 400;
+    this.httpStatus = this.statusCode;
+    this.details = options.details;
+  }
+}
 
-export { PluginError };
+export function createInvalidInputError(
+  message: string,
+  hint = 'Check the request parameters and try again.',
+  details?: Record<string, string>,
+): QualityServiceError {
+  return new QualityServiceError({
+    code: QUALITY_ERROR_CODES.INVALID_INPUT,
+    message,
+    hint,
+    statusCode: 400,
+    details,
+  });
+}
+
+export function createPolicyReadonlyError(
+  policyPath: string,
+  hint = 'Apply the generated .kb/quality.json patch locally and commit it to Git.',
+): QualityServiceError {
+  return new QualityServiceError({
+    code: QUALITY_ERROR_CODES.POLICY_READONLY,
+    message: `Workspace policy file ${policyPath} is read-only in this environment.`,
+    hint,
+    statusCode: 409,
+    details: { policyPath },
+  });
+}
+
+export function toCliFailure(err: unknown, defaultHint = 'Check command flags and workspace state.'): CommandFailure {
+  if (err instanceof QualityServiceError) {
+    return {
+      ok: false,
+      error: toErrorEnvelope({
+        code: err.code,
+        message: err.message,
+        hint: err.hint,
+        retryable: false,
+        ...(err.details ? { details: err.details } : {}),
+      }),
+    };
+  }
+
+  if (err !== null && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
+    const message = err instanceof Error ? err.message : String(err);
+    const hint = 'hint' in err && typeof err.hint === 'string'
+      ? err.hint
+      : err.code === 'KB_AUTH_FORBIDDEN'
+        ? 'Request the required project role capability from a project administrator.'
+        : defaultHint;
+    return {
+      ok: false,
+      error: toErrorEnvelope({
+        code: err.code,
+        message,
+        hint,
+        retryable: false,
+      }),
+    };
+  }
+
+  const message = err instanceof Error ? err.message : String(err);
+  return {
+    ok: false,
+    error: toErrorEnvelope({
+      code: QUALITY_ERROR_CODES.INVALID_INPUT,
+      message,
+      hint: defaultHint,
+      retryable: false,
+    }),
+  };
+}

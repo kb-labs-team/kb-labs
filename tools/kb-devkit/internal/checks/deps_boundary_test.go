@@ -417,3 +417,224 @@ func TestResolveRelativeImportEmittedExtensions(t *testing.T) {
 		t.Errorf("exact match should take precedence, got %q", got)
 	}
 }
+
+// case: S-475.1
+func TestDepsRuleNeutralBoundaries_EnforcesNonKbPackageScopes(t *testing.T) {
+	root := t.TempDir()
+	coreDir := filepath.Join(root, "packages", "core")
+	sdkDir := filepath.Join(root, "packages", "sdk")
+	utilsDir := filepath.Join(root, "packages", "plain-utils")
+	appDir := filepath.Join(root, "packages", "app")
+
+	writePkgFile(t, coreDir, "package.json", `{"name":"@acme/core"}`)
+	writePkgFile(t, sdkDir, "package.json", `{"name":"@acme/sdk"}`)
+	writePkgFile(t, utilsDir, "package.json", `{"name":"plain-utils"}`)
+	writePkgFile(t, appDir, "package.json", `{
+	  "name": "@acme/app",
+	  "dependencies": {
+	    "zod": "^3.0.0",
+	    "@acme/sdk": "workspace:*",
+	    "plain-utils": "workspace:*",
+	    "@acme/core": "workspace:*"
+	  }
+	}`)
+	writePkgFile(t, appDir, "src/index.ts", `
+import { z } from 'zod';
+import { createClient } from '@acme/sdk/client';
+import { slug } from 'plain-utils/strings';
+import { secret } from '@acme/core/runtime';
+export const ready = [z, createClient, slug, secret];
+`)
+
+	ws := &workspace.Workspace{
+		Root: root,
+		Packages: []workspace.Package{
+			{Name: "@acme/core", Dir: coreDir, Category: "core"},
+			{Name: "@acme/sdk", Dir: sdkDir, Category: "sdk"},
+			{Name: "plain-utils", Dir: utilsDir, Category: "shared"},
+			{Name: "@acme/app", Dir: appDir, Category: "apps"},
+		},
+	}
+	preset := config.Preset{
+		Deps: config.DepsRules{
+			AllowedDeps: []string{"@acme/sdk", "plain-utils"},
+		},
+	}
+	rule := &DepsRule{}
+	rule.SetWorkspace(ws)
+	issues := rule.Check(ws.Packages[3], preset)
+	if len(issues) != 2 {
+		t.Fatalf("issues = %#v, want 2 (1 package.json dep + 1 source import for @acme/core)", issues)
+	}
+	for _, issue := range issues {
+		if strings.Contains(issue.Message, "@kb-labs/sdk") {
+			t.Fatalf("neutral boundary message leaked @kb-labs/sdk: %q", issue.Message)
+		}
+		if !strings.Contains(issue.Message, "@acme/core") {
+			t.Fatalf("issue message = %q, want @acme/core mention", issue.Message)
+		}
+	}
+}
+
+// case: S-475.1
+func TestDepsRuleNeutralBoundaries_ForbidsExternalDepsAndImports(t *testing.T) {
+	root := t.TempDir()
+	sdkDir := filepath.Join(root, "packages", "sdk")
+	uiDir := filepath.Join(root, "packages", "ui")
+
+	writePkgFile(t, sdkDir, "package.json", `{"name":"@acme/sdk"}`)
+	writePkgFile(t, uiDir, "package.json", `{
+	  "name": "@acme/ui",
+	  "dependencies": {
+	    "react": "^18.0.0",
+	    "antd": "^5.0.0",
+	    "@acme/sdk": "workspace:*"
+	  }
+	}`)
+	writePkgFile(t, uiDir, "src/view.tsx", `
+import React from 'react';
+import fs from 'node:fs';
+import Button from 'antd/es/button';
+import { pub } from '@acme/sdk/public';
+import { internalOnly } from '@acme/sdk/internal';
+export const v = [React, fs, Button, pub, internalOnly];
+`)
+
+	ws := &workspace.Workspace{
+		Root: root,
+		Packages: []workspace.Package{
+			{Name: "@acme/sdk", Dir: sdkDir, Category: "sdk"},
+			{Name: "@acme/ui", Dir: uiDir, Category: "ui"},
+		},
+	}
+	preset := config.Preset{
+		Deps: config.DepsRules{
+			AllowedDeps:      []string{"@acme/sdk"},
+			ForbiddenDeps:    []string{"antd"},
+			AllowedImports:   []string{"@acme/sdk/public"},
+			ForbiddenImports: []string{"node:*", "antd", "@acme/sdk/internal"},
+		},
+	}
+	rule := &DepsRule{}
+	rule.SetWorkspace(ws)
+	issues := rule.Check(ws.Packages[1], preset)
+	if len(issues) != 4 {
+		t.Fatalf("issues = %#v, want 4 (antd dep + node:fs import + antd/es/button import + @acme/sdk/internal import)", issues)
+	}
+	for _, issue := range issues {
+		if strings.Contains(issue.Message, "@kb-labs/sdk") {
+			t.Fatalf("neutral boundary message leaked @kb-labs/sdk: %q", issue.Message)
+		}
+	}
+}
+
+// case: S-475.1
+func TestDepsRuleNeutralBoundaries_IsolatePeersBlocksSameCategorySiblings(t *testing.T) {
+	root := t.TempDir()
+	sdkDir := filepath.Join(root, "packages", "sdk")
+	featADir := filepath.Join(root, "packages", "feature-a")
+	featBDir := filepath.Join(root, "packages", "feature-b")
+
+	writePkgFile(t, sdkDir, "package.json", `{"name":"@acme/sdk"}`)
+	writePkgFile(t, featBDir, "package.json", `{"name":"@acme/feature-b"}`)
+	writePkgFile(t, featADir, "package.json", `{
+	  "name": "@acme/feature-a",
+	  "dependencies": {
+	    "@acme/sdk": "workspace:*",
+	    "@acme/feature-b": "workspace:*"
+	  }
+	}`)
+	writePkgFile(t, featADir, "src/index.ts", `
+import { sdk } from '@acme/sdk';
+import { b } from '@acme/feature-b/api';
+export const a = [sdk, b];
+`)
+
+	ws := &workspace.Workspace{
+		Root: root,
+		Packages: []workspace.Package{
+			{Name: "@acme/sdk", Dir: sdkDir, Category: "sdk"},
+			{Name: "@acme/feature-a", Dir: featADir, Category: "features"},
+			{Name: "@acme/feature-b", Dir: featBDir, Category: "features"},
+		},
+	}
+
+	rule := &DepsRule{}
+	rule.SetWorkspace(ws)
+
+	// 1. IsolatePeers without explicit allowlist rejects sibling dependency + import.
+	isolatedPreset := config.Preset{
+		Deps: config.DepsRules{
+			IsolatePeers: true,
+		},
+	}
+	issues := rule.Check(ws.Packages[1], isolatedPreset)
+	if len(issues) != 2 {
+		t.Fatalf("isolated issues = %#v, want 2 (peer dep + peer import)", issues)
+	}
+	for _, issue := range issues {
+		if !strings.Contains(issue.Message, "isolate_peers") || !strings.Contains(issue.Message, "features") {
+			t.Fatalf("issue message = %q, want isolate_peers and category mention", issue.Message)
+		}
+	}
+
+	// 2. Explicit AllowedDeps exception overrides IsolatePeers for permitted peer.
+	exemptPreset := config.Preset{
+		Deps: config.DepsRules{
+			IsolatePeers: true,
+			AllowedDeps:  []string{"@acme/sdk", "@acme/feature-b"},
+		},
+	}
+	if exemptIssues := rule.Check(ws.Packages[1], exemptPreset); len(exemptIssues) != 0 {
+		t.Fatalf("exempt issues = %#v, want 0 when peer is explicitly allowed", exemptIssues)
+	}
+}
+
+// case: S-475.1
+func TestDepsRuleNeutralBoundaries_AllowedImportsAndLegacyCompatibility(t *testing.T) {
+	root := t.TempDir()
+	sdkDir := filepath.Join(root, "packages", "sdk")
+	appDir := filepath.Join(root, "packages", "app")
+
+	writePkgFile(t, sdkDir, "package.json", `{"name":"@acme/sdk"}`)
+	writePkgFile(t, appDir, "package.json", `{
+	  "name": "@acme/app",
+	  "dependencies": {
+	    "@acme/sdk": "workspace:*",
+	    "@kb-labs/core-platform": "workspace:*"
+	  }
+	}`)
+	writePkgFile(t, appDir, "src/index.ts", `
+import { pub } from '@acme/sdk/public';
+import { priv } from '@acme/sdk/private';
+export const x = [pub, priv];
+`)
+
+	ws := &workspace.Workspace{
+		Root: root,
+		Packages: []workspace.Package{
+			{Name: "@acme/sdk", Dir: sdkDir, Category: "sdk"},
+			{Name: "@acme/app", Dir: appDir, Category: "apps"},
+		},
+	}
+
+	rule := &DepsRule{}
+	rule.SetWorkspace(ws)
+
+	// AllowedImports constrains internal workspace subpaths when set alone.
+	importPreset := config.Preset{
+		Deps: config.DepsRules{
+			AllowedImports: []string{"@acme/sdk/public"},
+		},
+	}
+	importIssues := rule.Check(ws.Packages[1], importPreset)
+	if len(importIssues) != 1 || importIssues[0].Message != `import "@acme/sdk/private" is not in allowed_imports` {
+		t.Fatalf("importIssues = %#v, want exact allowed_imports violation on @acme/sdk/private", importIssues)
+	}
+
+	// Legacy *_kb_* rules continue checking @kb-labs/* while ignoring @acme/*.
+	legacyIssues := rule.Check(ws.Packages[1], newBoundaryPreset())
+	if len(legacyIssues) != 1 || !strings.Contains(legacyIssues[0].Message, "@kb-labs/core-platform") {
+		t.Fatalf("legacyIssues = %#v, want only @kb-labs/core-platform flagged by legacy rules", legacyIssues)
+	}
+}

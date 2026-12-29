@@ -1,39 +1,33 @@
 /**
  * @module @kb-labs/quality/contracts/routes
- * REST API route constants for quality plugin
+ * REST API route constants for @kb-labs/quality v2
  */
 
 export const QUALITY_BASE_PATH = '/v1/plugins/quality' as const;
 
 export const QUALITY_ROUTES = {
-  /** GET /stats */
-  STATS: '/stats',
-  /** GET /health */
-  HEALTH: '/health',
-  /** GET /dependencies */
-  DEPENDENCIES: '/dependencies',
-  /** GET /build-order */
-  BUILD_ORDER: '/build-order',
-  /** GET /cycles */
-  CYCLES: '/cycles',
-  /** GET /graph */
-  GRAPH: '/graph',
-  /** GET /stale */
-  STALE: '/stale',
-  /** GET /layers — layering violation report */
-  LAYERS: '/layers',
-  /** GET /coupling — coupling metrics */
-  COUPLING: '/coupling',
-  /** GET /dead-code — knip report */
-  DEAD_CODE: '/dead-code',
-  /** GET /history — snapshot history */
+  /** GET /overview?window=7d|30d|90d */
+  OVERVIEW: '/overview',
+  /** GET /architecture */
+  ARCHITECTURE: '/architecture',
+  /** GET /hotspots?window=...&filter=...&zone=...&search=... */
+  HOTSPOTS: '/hotspots',
+  /** GET /standards */
+  STANDARDS: '/standards',
+  /** GET /history?branch=...&limit=... */
   HISTORY: '/history',
-  /** POST /snapshot — save snapshot */
-  SNAPSHOT: '/snapshot',
+  /** POST /providers/refresh */
+  PROVIDERS_REFRESH: '/providers/refresh',
+  /** GET / PUT /settings */
+  SETTINGS: '/settings',
+  /** POST /settings/preview */
+  SETTINGS_PREVIEW: '/settings/preview',
+  /** POST /ratchets */
+  RATCHETS: '/ratchets',
 } as const;
 
 export const QUALITY_FULL_ROUTES = Object.fromEntries(
-  Object.entries(QUALITY_ROUTES).map(([k, v]) => [k, `${QUALITY_BASE_PATH}${v}`])
+  Object.entries(QUALITY_ROUTES).map(([k, v]) => [k, `${QUALITY_BASE_PATH}${v}`]),
 ) as { [K in keyof typeof QUALITY_ROUTES]: string };
 
 export type QualityRoute = (typeof QUALITY_ROUTES)[keyof typeof QUALITY_ROUTES];

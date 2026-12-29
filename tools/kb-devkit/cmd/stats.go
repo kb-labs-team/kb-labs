@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	clikitcommand "github.com/kb-labs/clikit/command"
+	"github.com/kb-labs/clikit/diag"
 	"sort"
 	"strings"
 
@@ -29,7 +30,9 @@ coverage metrics, and tech debt summary.`,
 
 		if jsonMode {
 			if !s.OK {
-				return commandFailure("kb-devkit stats")
+				return diag.New("KB_DEVKIT_STANDARDS_VIOLATIONS", "Workspace standards violations were found.",
+					diag.WithHint("Review the findings, correct them, then rerun `kb-devkit stats`."),
+					diag.WithData(s))
 			}
 			return JSONOut(s)
 		}
@@ -105,6 +108,7 @@ func computeStats(results map[string]checks.PackageResult) workspaceStats {
 	s := workspaceStats{
 		ByCategory:   make(map[string]categoryStats),
 		IssuesByType: make(map[string]issueTypeStats),
+		TopIssues:    []topIssueEntry{},
 	}
 
 	// Per-message frequency for top issues.

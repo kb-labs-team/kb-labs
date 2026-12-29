@@ -1,14 +1,26 @@
-import { defineHandler, rethrowForRest, useConfig, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
-import { QualitySnapshotStore } from '../../core/index.js';
-import { defaultQualityConfig, type QualityPluginConfig } from '../../contracts/index.js';
+import { defineHandler, rethrowForRest, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
+import type { HistoryResponse } from '../../contracts/index.js';
+import { getTrackBHistory } from '../../core/index.js';
 
 export default defineHandler({
-  async execute(ctx: PluginContextV3, _input: RestInput<unknown, unknown>) {
+  async execute(
+    ctx: PluginContextV3,
+    input: RestInput<{ branch?: string; limit?: string | number }>,
+  ): Promise<HistoryResponse> {
     try {
-      const config = await useConfig<QualityPluginConfig>();
-      const cwd = ctx.cwd ?? process.cwd();
-      const store = new QualitySnapshotStore(cwd, config?.maxSnapshots ?? defaultQualityConfig.maxSnapshots);
-      return store.history();
+      ctx.caller.requirePermission('access');
+      const rawLimit = input?.query?.limit;
+      const limit =
+        typeof rawLimit === 'number'
+          ? rawLimit
+          : typeof rawLimit === 'string' && rawLimit.trim()
+            ? Number.parseInt(rawLimit, 10)
+            : undefined;
+
+      return await getTrackBHistory(ctx.platform.documentDatabase, {
+        branch: input?.query?.branch,
+        ...(limit !== undefined && Number.isFinite(limit) ? { limit } : {}),
+      });
     } catch (err) {
       rethrowForRest(err);
     }

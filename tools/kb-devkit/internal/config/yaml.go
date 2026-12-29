@@ -189,6 +189,11 @@ type yamlDeps struct {
 	ForbiddenKbDeps         []string `yaml:"forbidden_kb_deps"`
 	AllowedKbImports        []string `yaml:"allowed_kb_imports"`
 	ForbiddenKbImports      []string `yaml:"forbidden_kb_imports"`
+	AllowedDeps             []string `yaml:"allowed_deps"`
+	ForbiddenDeps           []string `yaml:"forbidden_deps"`
+	AllowedImports          []string `yaml:"allowed_imports"`
+	ForbiddenImports        []string `yaml:"forbidden_imports"`
+	IsolatePeers            bool     `yaml:"isolate_peers"`
 }
 
 type yamlGo struct {
@@ -244,6 +249,7 @@ type yamlCustomCheck struct {
 	AnchorPackages []string `yaml:"anchor_packages"`
 	RequiresBuild  []string `yaml:"requires_build"`
 	Scope          string   `yaml:"scope"`
+	Fast           bool     `yaml:"fast"`
 }
 
 type yamlChecks struct {
@@ -515,6 +521,7 @@ func mapYAML(raw yamlConfig) *DevkitConfig {
 			AnchorPackages: c.AnchorPackages,
 			RequiresBuild:  c.RequiresBuild,
 			Scope:          c.Scope,
+			Fast:           c.Fast,
 		})
 	}
 
@@ -569,6 +576,11 @@ func mapPreset(v yamlPreset) Preset {
 			ForbiddenKbDeps:         v.Deps.ForbiddenKbDeps,
 			AllowedKbImports:        v.Deps.AllowedKbImports,
 			ForbiddenKbImports:      v.Deps.ForbiddenKbImports,
+			AllowedDeps:             v.Deps.AllowedDeps,
+			ForbiddenDeps:           v.Deps.ForbiddenDeps,
+			AllowedImports:          v.Deps.AllowedImports,
+			ForbiddenImports:        v.Deps.ForbiddenImports,
+			IsolatePeers:            v.Deps.IsolatePeers,
 		},
 		Go: GoRules{
 			MinVersion: v.Go.MinVersion,

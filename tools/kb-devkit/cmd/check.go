@@ -20,6 +20,8 @@ var (
 	checkInternalToolPackage string
 	checkOnly                []string
 	checkExclude             []string
+	checkFast                bool
+	checkPackageOnly         bool
 	debugMode                bool
 )
 
@@ -32,7 +34,9 @@ Checks include: package_json, tsconfig, tsup, eslint, structure, deps, circular,
 
 Use --only to run a subset of checks.
 Use --exclude to skip specific checks.
+Use --fast to run built-in structural rules plus fast offline custom checks.
 Use --package to check a single package and retain workspace checks.
+Use --package-only with --package to skip workspace-scoped checks.
 Use --internal-tool-package to run package-scoped checks for a declared internal tool.`,
 	SilenceUsage: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -41,18 +45,27 @@ Use --internal-tool-package to run package-scoped checks for a declared internal
 			return err
 		}
 
-		registry := checks.Build(cfg, ws.Root, "check")
+		var registry *checks.Registry
+		if checkFast {
+			registry = checks.BuildFast(cfg, ws.Root, "check")
+		} else {
+			registry = checks.Build(cfg, ws.Root, "check")
+		}
 		if checkPackage != "" && checkInternalToolPackage != "" {
 			return diag.New("KB_RUNTIME_INPUT_INVALID", "Choose either --package or --internal-tool-package.",
 				diag.WithHint("Run `kb-devkit check --help` to review package scopes."))
 		}
 		packageName := checkPackage
-		includeWorkspaceRules := true
+		includeWorkspaceRules := !checkPackageOnly
 		var packageTargets []workspace.Package
 		internalToolScope := cmd.Flags().Changed("internal-tool-package")
 		if internalToolScope && checkInternalToolPackage == "" {
 			return diag.New("KB_RUNTIME_INPUT_INVALID", "--internal-tool-package requires a package name.",
 				diag.WithHint("Rerun with `kb-devkit check --help` to provide an internal-tool package name."))
+		}
+		if checkPackageOnly && checkPackage == "" && !internalToolScope {
+			return diag.New("KB_RUNTIME_INPUT_INVALID", "--package-only requires --package <name>.",
+				diag.WithHint("Pass --package <name> with --package-only, or omit --package-only to check the workspace."))
 		}
 		if internalToolScope {
 			packageName = checkInternalToolPackage
@@ -104,6 +117,8 @@ func init() {
 	checkCmd.Flags().StringVar(&checkInternalToolPackage, "internal-tool-package", "", "run package-scoped checks for a declared internal tool")
 	checkCmd.Flags().StringSliceVar(&checkOnly, "only", nil, "run only specific checks (comma-separated)")
 	checkCmd.Flags().StringSliceVar(&checkExclude, "exclude", nil, "skip specific checks (comma-separated)")
+	checkCmd.Flags().BoolVar(&checkFast, "fast", false, "run built-in Go rules and fast zero-build custom checks only")
+	checkCmd.Flags().BoolVar(&checkPackageOnly, "package-only", false, "skip workspace-scoped checks when targeting --package")
 	checkCmd.Flags().BoolVar(&debugMode, "debug", false, "include check execution details")
 	rootCmd.AddCommand(checkCmd)
 }
@@ -448,6 +463,10 @@ func validateCheckSelection(ws *workspace.Workspace, cfg *config.DevkitConfig, r
 	for _, name := range only {
 		if name == "circular" && packageName != "" {
 			if !includeWorkspaceRules {
+				if checkPackageOnly && checkInternalToolPackage == "" {
+					return diag.New("KB_RUNTIME_INPUT_INVALID", "The circular check analyzes the full workspace graph and cannot run with --package-only.",
+						diag.WithHint("Rerun without --package and --package-only: kb-devkit check --only circular"))
+				}
 				return diag.New("KB_RUNTIME_INPUT_INVALID", "The circular check analyzes the full workspace graph and cannot run in internal-tool package scope.",
 					diag.WithHint(fmt.Sprintf("Rerun with `kb-devkit check --internal-tool-package %s` without --only circular.", packageName)))
 			}
@@ -474,7 +493,7 @@ func validateCheckSelection(ws *workspace.Workspace, cfg *config.DevkitConfig, r
 	if includeWorkspaceRules {
 		count += len(effectiveRegistry.WorkspaceRules(only))
 	}
-	if len(only) == 1 && only[0] == "circular" && checks.CircularEnabled(cfg) {
+	if includeWorkspaceRules && len(only) == 1 && only[0] == "circular" && checks.CircularEnabled(cfg) {
 		count++
 	}
 	if count == 0 {
@@ -484,7 +503,11 @@ func validateCheckSelection(ws *workspace.Workspace, cfg *config.DevkitConfig, r
 				if checkName, categories := effectiveRegistry.PackageApplicabilityMismatch(pkg, preset, only); checkName != "" {
 					rerunCommand := "kb-devkit check"
 					if !includeWorkspaceRules {
-						rerunCommand = fmt.Sprintf("kb-devkit check --internal-tool-package %s", pkg.Name)
+						if checkPackageOnly && checkInternalToolPackage == "" {
+							rerunCommand = fmt.Sprintf("kb-devkit check --package %s --package-only", pkg.Name)
+						} else {
+							rerunCommand = fmt.Sprintf("kb-devkit check --internal-tool-package %s", pkg.Name)
+						}
 					}
 					return diag.New("KB_RUNTIME_INPUT_INVALID",
 						fmt.Sprintf("Check %q does not apply to package %q because its category is %q.", checkName, pkg.Name, pkg.Category),
@@ -514,7 +537,7 @@ func selectedCheckCounts(ws *workspace.Workspace, cfg *config.DevkitConfig, regi
 	if workspaceRules := len(registry.WorkspaceRules(only)); includeWorkspaceRules && workspaceRules > 0 {
 		counts["workspace"] = workspaceRules
 	}
-	if len(only) == 1 && only[0] == "circular" && checks.CircularEnabled(cfg) {
+	if includeWorkspaceRules && len(only) == 1 && only[0] == "circular" && checks.CircularEnabled(cfg) {
 		counts["circular"] = 1
 	}
 	return counts

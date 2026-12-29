@@ -19,9 +19,18 @@ describe('Cartesian chart theme (S-121.12)', () => {
       titleFill: text,
       titleOpacity: 1,
     });
+    expect(theme.legendCategory).toMatchObject({
+      itemLabelFill: text,
+      itemLabelFillOpacity: 1,
+      itemValueFill: text,
+      itemValueFillOpacity: 1,
+      titleFill: text,
+      titleFillOpacity: 1,
+    });
     const css = createChartTooltipCss({ text, grid, primary: '#4263eb', surface, foreground });
     expect(css['.g2-tooltip']).toMatchObject({ 'background-color': surface, color: foreground });
     expect(css['.g2-tooltip-title']).toMatchObject({ color: text });
+    expect(css['.g2-tooltip-list-item-name-label']).toMatchObject({ color: text });
     expect(css['.g2-tooltip-list-item-value']).toMatchObject({ color: foreground });
   });
 });
