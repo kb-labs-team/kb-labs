@@ -15,6 +15,7 @@ export interface Broker {
   zadd(key: string, score: number, member: string): Promise<void>;
   zrangebyscore(key: string, min: number, max: number): Promise<string[]>;
   zrem(key: string, member: string): Promise<void>;
+  zremrangebyscore(key: string, min: number, max: number): Promise<number>;
 }
 
 interface BrokerOptions {
@@ -99,6 +100,20 @@ class MemoryBroker implements Broker {
 
   async zrem(key: string, member: string): Promise<void> { this.sortedSets.get(key)?.delete(member); }
 
+  async zremrangebyscore(key: string, min: number, max: number): Promise<number> {
+    const set = this.sortedSets.get(key);
+    if (!set) {return 0;}
+    let removed = 0;
+    for (const [member, score] of [...set.entries()]) {
+      if (score >= min && score <= max) {
+        set.delete(member);
+        removed++;
+      }
+    }
+    if (set.size === 0) {this.sortedSets.delete(key);}
+    return removed;
+  }
+
   private expired(key: string, entry: Entry, now = Date.now()): boolean {
     if (entry.expiresAt === undefined || entry.expiresAt > now) {return false;}
     this.entries.delete(key);
@@ -176,6 +191,15 @@ class HttpBroker implements Broker {
 
   async zadd(key: string, score: number, member: string): Promise<void> { await this.zset(key, "PUT", { score, member }); }
   async zrem(key: string, member: string): Promise<void> { await this.zset(key, "DELETE", { member }); }
+
+  async zremrangebyscore(key: string, min: number, max: number): Promise<number> {
+    const response = await this.fetchWithTimeout(
+      `${this.path(key)}/range?min=${encodeURIComponent(String(min))}&max=${encodeURIComponent(String(max))}`,
+      { method: "DELETE", headers: this.headers() },
+    );
+    const body = await this.read<{ removed?: number } | null>(response);
+    return typeof body?.removed === "number" ? body.removed : 0;
+  }
 
   async zrangebyscore(key: string, min: number, max: number): Promise<string[]> {
     return (await this.read<string[] | null>(await this.fetchWithTimeout(`${this.path(key)}/range?min=${min}&max=${max}`, { headers: this.headers() }))) ?? [];

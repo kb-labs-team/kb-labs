@@ -5,7 +5,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createMarketplaceCandidateStage } from './stage-marketplace-candidate.mjs';
+import { createMarketplaceCandidateArtifact, createMarketplaceCandidateStage } from './stage-marketplace-candidate.mjs';
+import { readMarketplaceReleaseManifest } from './marketplace-release-manifest.mjs';
+import { configuredMarketplaceSources } from './platform-release-config.mjs';
 
 const config = { marketplacePackages: ['@kb-labs/adapters-test'] };
 
@@ -167,4 +169,91 @@ test('does not reuse a candidate stage directory that contains prior bytes', () 
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
+});
+
+test('createMarketplaceCandidateArtifact stamps canary marketplaceSourceURL matching prepare-release-index override', t => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-marketplace-stage-canary-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const binDir = join(root, 'bin');
+  mkdirSync(binDir, { recursive: true });
+  const stubPnpm = join(binDir, 'pnpm');
+  writeFileSync(stubPnpm, `#!/usr/bin/env bash
+set -euo pipefail
+out="$3"
+node -e '
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const cp = require("node:child_process");
+  const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+  const name = pkg.name.split("/").at(-1);
+  const file = name + "-" + pkg.version + ".tgz";
+  const stage = fs.mkdtempSync(path.join(process.argv[1], ".pack-"));
+  const pkgDir = path.join(stage, "package");
+  fs.mkdirSync(pkgDir, { recursive: true });
+  fs.cpSync(".", pkgDir, { recursive: true });
+  cp.execFileSync("tar", ["-czf", path.join(process.argv[1], file), "-C", stage, "package"]);
+  fs.rmSync(stage, { recursive: true, force: true });
+  console.log(path.join(process.argv[1], file));
+' "$out"
+`, { mode: 0o755 });
+
+  const adapterDir = join(root, 'adapters', 'fs');
+  mkdirSync(join(adapterDir, 'dist'), { recursive: true });
+  writeFileSync(join(adapterDir, 'package.json'), JSON.stringify({ name: '@kb-labs/adapters-fs', version: '2.0.0' }));
+  writeFileSync(join(adapterDir, 'dist', 'manifest.json'), JSON.stringify({
+    schema: 'kb.adapter/1',
+    id: 'fs-storage',
+    implements: ['IStorage'],
+    defaultFor: { storage: [] },
+  }));
+
+  const pluginDir = join(root, 'plugins', 'release');
+  mkdirSync(join(pluginDir, 'dist'), { recursive: true });
+  writeFileSync(join(pluginDir, 'package.json'), JSON.stringify({ name: '@kb-labs/release', version: '2.0.0' }));
+  writeFileSync(join(pluginDir, 'dist', 'manifest.json'), JSON.stringify({ schema: 'kb.plugin/3', id: 'release' }));
+
+  const platformDir = join(root, 'platform-artifacts');
+  mkdirSync(platformDir, { recursive: true });
+  writeFileSync(join(platformDir, 'manifest.json'), JSON.stringify([]));
+
+  const artifactsDir = join(root, 'marketplace-artifacts');
+  const candidate = { id: 'candidate-canary', commitSha: 'a'.repeat(40), runId: '42', platformVersion: '2.0.0' };
+  const releaseConfig = {
+    marketplacePackages: ['@kb-labs/adapters-fs'],
+    marketplacePlugins: ['@kb-labs/release'],
+    marketplaceSources: [
+      { kind: 'registry', url: 'https://api.kblabs.ru/api/v1/registry' },
+      { kind: 'npm', url: 'https://registry.npmjs.org' },
+    ],
+    adapters: { storage: '@kb-labs/adapters-fs' },
+  };
+  const prevPath = process.env.PATH;
+  process.env.PATH = `${binDir}:${prevPath}`;
+  t.after(() => { process.env.PATH = prevPath; });
+
+  const canaryURL = 'https://npm.kblabs.ru';
+  const { manifestPath } = createMarketplaceCandidateArtifact({
+    repoRoot: root,
+    artifactsDir,
+    platformArtifactsDir: platformDir,
+    config: releaseConfig,
+    candidate,
+    marketplaceSourceURL: canaryURL,
+  });
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  assert.equal(manifest.adapters[0].tarball.startsWith(`${canaryURL}/`), true);
+  assert.equal(manifest.plugins[0].tarball.startsWith(`${canaryURL}/`), true);
+  assert.deepEqual(manifest.marketplaceDefaults[0].source, { kind: 'npm', url: canaryURL });
+
+  const verified = readMarketplaceReleaseManifest({
+    path: manifestPath,
+    artifactsDir,
+    platformArtifactsDir: platformDir,
+    expectedCandidate: candidate,
+    expectedMarketplacePackages: releaseConfig.marketplacePackages,
+    expectedMarketplacePlugins: releaseConfig.marketplacePlugins,
+    configuredAdapters: ['@kb-labs/adapters-fs'],
+    marketplaceSources: configuredMarketplaceSources(releaseConfig.marketplaceSources, canaryURL),
+  });
+  assert.deepEqual(verified.marketplaceDefaults[0].source, { kind: 'npm', url: canaryURL });
 });

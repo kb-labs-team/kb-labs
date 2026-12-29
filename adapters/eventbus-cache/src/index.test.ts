@@ -398,4 +398,234 @@ describe('CacheEventBusAdapter', () => {
       expect(deliveries.filter((id) => id === 'C')).toHaveLength(1);
     });
   });
+
+  describe('resilience, cleanup throttling, and structured logging', () => {
+    // case: S-280.14
+    it('throttles cleanup per topic, prefers zremrangebyscore, and avoids cleanup on every poll tick', async () => {
+      let rangeRemoveCalls = 0;
+      let rangeQueryCalls = 0;
+      const base = Date.now();
+      const rangeCache: ICache = {
+        get: (k) => cache.get(k),
+        set: (k, v, ttl) => cache.set(k, v, ttl),
+        delete: (k) => cache.delete(k),
+        clear: (p) => cache.clear(p),
+        zadd: (k, s, m) => cache.zadd(k, s, m),
+        zrem: (k, m) => cache.zrem(k, m),
+        setIfNotExists: (k, v, ttl) => cache.setIfNotExists(k, v, ttl),
+        async zrangebyscore(k, min, max) {
+          if (min === 0 && max < base) {
+            rangeQueryCalls++;
+          }
+          return cache.zrangebyscore(k, min, max);
+        },
+        async zremrangebyscore(k, min, max) {
+          rangeRemoveCalls++;
+          const members = await cache.zrangebyscore(k, min, max);
+          for (const member of members) {
+            await cache.zrem(k, member);
+          }
+          return members.length;
+        },
+      };
+
+      const bus = new CacheEventBusAdapter(rangeCache, {
+        pollIntervalMs: 100,
+        cleanupIntervalMs: 60_000,
+        eventTtlMs: 10_000,
+        keyPrefix: 'test:eventbus:',
+      });
+
+      await rangeCache.zadd('test:eventbus:throttled', base - 20_000, JSON.stringify({
+        id: 'old', topic: 'throttled', data: {}, timestamp: base - 20_000,
+      }));
+      await rangeCache.zadd('test:eventbus:throttled', base + 1_000, JSON.stringify({
+        id: 'fresh', topic: 'throttled', data: {}, timestamp: base + 1_000,
+      }));
+
+      bus.subscribe('throttled', async () => {});
+      // Advance 10 poll cycles (1s) within a 60s cleanup window.
+      await vi.advanceTimersByTimeAsync(1_050);
+
+      expect(rangeRemoveCalls).toBe(1);
+      expect(rangeQueryCalls).toBe(0);
+      expect(await cache.zrangebyscore('test:eventbus:throttled', 0, base + 5_000)).toHaveLength(1);
+      bus.dispose();
+    });
+
+    // case: S-280.14
+    it('backs off exponentially on broker outage, logs rate-limited structured warnings with zero console.error, and recovers with one log', async () => {
+      const warns: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+      const infos: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+      const logger = {
+        info: (msg: string, meta?: Record<string, unknown>) => { infos.push({ msg, meta }); },
+        warn: (msg: string, meta?: Record<string, unknown>) => { warns.push({ msg, meta }); },
+        error: () => {},
+        fatal: () => {},
+        debug: () => {},
+        trace: () => {},
+        flush: async () => {},
+        child: () => logger,
+      };
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      let failing = true;
+      let pollAttempts = 0;
+      const flakyCache: ICache = {
+        get: (k) => cache.get(k),
+        set: (k, v, ttl) => cache.set(k, v, ttl),
+        delete: (k) => cache.delete(k),
+        clear: (p) => cache.clear(p),
+        zadd: (k, s, m) => cache.zadd(k, s, m),
+        zrem: (k, m) => cache.zrem(k, m),
+        setIfNotExists: (k, v, ttl) => cache.setIfNotExists(k, v, ttl),
+        async zrangebyscore(k, min, max) {
+          pollAttempts++;
+          if (failing) {
+            throw new Error('broker unavailable');
+          }
+          return cache.zrangebyscore(k, min, max);
+        },
+      };
+
+      const bus = new CacheEventBusAdapter(flakyCache, {
+        pollIntervalMs: 100,
+        maxPollBackoffMs: 2_000,
+        cleanupIntervalMs: 60_000,
+        keyPrefix: 'test:eventbus:',
+      }, logger);
+
+      const received: string[] = [];
+      bus.subscribe<{ id: string }>('resilient', async (event) => {
+        received.push(event.id);
+      });
+
+      // Under a tight 1s interval at 100ms, 5s would execute ~50 polls; backoff keeps it small.
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(pollAttempts).toBeGreaterThanOrEqual(2);
+      expect(pollAttempts).toBeLessThan(12);
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+      expect(warns.length).toBeGreaterThanOrEqual(1);
+      expect(warns.length).toBeLessThan(pollAttempts);
+
+      // Broker returns -> next poll delivers event and logs exactly one recovery message.
+      failing = false;
+      await bus.publish('resilient', { id: 'after-outage' });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(received).toEqual(['after-outage']);
+      expect(infos.filter((entry) => /recover/i.test(entry.msg))).toHaveLength(1);
+
+      // Disposing stops any further polling immediately.
+      const attemptsAtDispose = pollAttempts;
+      bus.dispose();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(pollAttempts).toBe(attemptsAtDispose);
+      consoleErrorSpy.mockRestore();
+    });
+
+    // case: S-280.14
+    it('falls back permanently to bounded zrem on UnsupportedCacheOperationError without disabling native range delete on transient errors', async () => {
+      const infos: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+      const warns: Array<{ msg: string; meta?: Record<string, unknown> }> = [];
+      const logger = {
+        info: (msg: string, meta?: Record<string, unknown>) => { infos.push({ msg, meta }); },
+        warn: (msg: string, meta?: Record<string, unknown>) => { warns.push({ msg, meta }); },
+        error: () => {},
+        fatal: () => {},
+        debug: () => {},
+        trace: () => {},
+        flush: async () => {},
+        child: () => logger,
+      };
+      const base = Date.now();
+
+      // Case 1: remote adapter does not implement zremrangebyscore -> single fallback + never retried.
+      let unsupportedCalls = 0;
+      const unsupportedRangeCache: ICache = {
+        get: (k) => cache.get(k),
+        set: (k, v, ttl) => cache.set(k, v, ttl),
+        delete: (k) => cache.delete(k),
+        clear: (p) => cache.clear(p),
+        zadd: (k, s, m) => cache.zadd(k, s, m),
+        zrangebyscore: (k, min, max) => cache.zrangebyscore(k, min, max),
+        zrem: (k, m) => cache.zrem(k, m),
+        setIfNotExists: (k, v, ttl) => cache.setIfNotExists(k, v, ttl),
+        async zremrangebyscore() {
+          unsupportedCalls++;
+          const err = new Error("Cache operation 'zremrangebyscore' is not supported by the remote cache adapter.");
+          err.name = 'UnsupportedCacheOperationError';
+          throw err;
+        },
+      };
+
+      const fallbackBus = new CacheEventBusAdapter(unsupportedRangeCache, {
+        pollIntervalMs: 100,
+        cleanupIntervalMs: 200,
+        eventTtlMs: 10_000,
+        keyPrefix: 'test:eventbus:',
+      }, logger);
+
+      await unsupportedRangeCache.zadd('test:eventbus:fallback', base - 20_000, JSON.stringify({
+        id: 'old-1', topic: 'fallback', data: {}, timestamp: base - 20_000,
+      }));
+      await unsupportedRangeCache.zadd('test:eventbus:fallback', base + 1_000, JSON.stringify({
+        id: 'fresh-1', topic: 'fallback', data: {}, timestamp: base + 1_000,
+      }));
+
+      fallbackBus.subscribe('fallback', async () => {});
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(unsupportedCalls).toBe(1);
+      expect(await cache.zrangebyscore('test:eventbus:fallback', 0, base + 5_000)).toHaveLength(1);
+      expect(infos.filter((entry) => /zremrangebyscore/.test(entry.msg))).toHaveLength(1);
+      expect(warns).toHaveLength(0);
+      fallbackBus.dispose();
+
+      // Case 2: transient broker error keeps native range delete enabled for recovery.
+      let failTransient = true;
+      let transientCalls = 0;
+      const transientCache: ICache = {
+        get: (k) => cache.get(k),
+        set: (k, v, ttl) => cache.set(k, v, ttl),
+        delete: (k) => cache.delete(k),
+        clear: (p) => cache.clear(p),
+        zadd: (k, s, m) => cache.zadd(k, s, m),
+        zrangebyscore: (k, min, max) => cache.zrangebyscore(k, min, max),
+        zrem: (k, m) => cache.zrem(k, m),
+        setIfNotExists: (k, v, ttl) => cache.setIfNotExists(k, v, ttl),
+        async zremrangebyscore(k, min, max) {
+          transientCalls++;
+          if (failTransient) {
+            throw new Error('temporary network reset');
+          }
+          const members = await cache.zrangebyscore(k, min, max);
+          for (const member of members) {
+            await cache.zrem(k, member);
+          }
+          return members.length;
+        },
+      };
+
+      const recoveryBus = new CacheEventBusAdapter(transientCache, {
+        pollIntervalMs: 100,
+        cleanupIntervalMs: 200,
+        maxPollBackoffMs: 400,
+        eventTtlMs: 10_000,
+        keyPrefix: 'test:eventbus:',
+      }, logger);
+
+      await transientCache.zadd('test:eventbus:transient', base - 20_000, JSON.stringify({
+        id: 'old-2', topic: 'transient', data: {}, timestamp: base - 20_000,
+      }));
+      recoveryBus.subscribe('transient', async () => {});
+      await vi.advanceTimersByTimeAsync(150);
+      expect(transientCalls).toBe(1);
+      expect(await cache.zrangebyscore('test:eventbus:transient', 0, base + 5_000)).toHaveLength(1);
+
+      failTransient = false;
+      await vi.advanceTimersByTimeAsync(600);
+      expect(transientCalls).toBeGreaterThanOrEqual(2);
+      expect(await cache.zrangebyscore('test:eventbus:transient', 0, base + 5_000)).toHaveLength(0);
+      recoveryBus.dispose();
+    });
+  });
 });
