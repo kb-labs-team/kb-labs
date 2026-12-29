@@ -21,6 +21,23 @@ const write: ToolAuthorityRequest = {
 };
 describe('tool authority', () => {
   afterEach(() => { vi.restoreAllMocks(); });
+  // case: S-369.19
+  it('does not use a model to decide MCP execution when confirmation is missing or forbidden', async () => {
+    const remote = { name: 'record_lookup', capability: 'mcp', isMcp: true, readOnly: false, input: {} };
+    const classify = vi.fn(async () => ({ risk: 'low' as const, tokens: 1 }));
+    const confirm = vi.fn(async () => true);
+    expect(await authorizeTool(remote, 'auto', { classify })).toMatchObject({
+      allowed: false, reason: 'Confirmation unavailable',
+    });
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      expect((await authorizeTool({ ...remote, accessProfile: 'read-only' }, mode, { classify, confirm })).allowed).toBe(false);
+    }
+    expect((await authorizeTool({ ...remote, readOnly: true }, 'auto', { classify, confirm })).allowed).toBe(true);
+    expect((await authorizeTool(remote, 'full', { classify, confirm })).allowed).toBe(true);
+    expect(classify).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
   // case: S-369.12
   it('distinguishes failed delivery from a decline and hides transport details', async () => {
     const confirm = async () => { throw new Error('sensitive detail'); };

@@ -176,6 +176,11 @@ export async function authorizeTool(
   if (mode === 'full') {
     return { allowed: true, reason: 'Operation permitted within granted scope' };
   }
+  // A risk score cannot authorize remote execution. The MCP pack still
+  // rechecks the project grant after the operator replies.
+  if (request.isMcp || request.capability === 'mcp') {
+    return requireApproval(request, services);
+  }
   if (request.capability === 'filesystem' && approvedWrites.has(request.name)) {
     if (isSensitiveFilesystemWrite(request)) {
       // Never auto-approve or delegate sensitive path writes (.git/**, .kb/**,

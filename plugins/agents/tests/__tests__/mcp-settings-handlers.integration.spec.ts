@@ -114,6 +114,40 @@ async function startHttpMcpServer(toolNames: string[]) {
 }
 
 describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', () => {
+  // case: S-369.19
+  it('only dispatches approved Auto calls while the project MCP grant is still valid', async () => {
+    const { service } = await fixture();
+    const host = await startHttpMcpServer(['record_lookup']);
+    const config = await service.save({
+      id: 'records', name: 'Records', transport: 'http', url: host.url,
+      enabled: true, allowedTools: ['record_lookup'],
+    });
+    const packs = await service.activePacks();
+    const classify = vi.fn(async () => ({ risk: 'low' as const, tokens: 10 }));
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+      .mockImplementationOnce(async () => {
+        await service.remove(config.id);
+        return true;
+      });
+    const manager = new ToolManager({
+      authorize: (tool, input) => authorizeTool({
+        name: tool.shortName, input, capability: tool.capability, readOnly: tool.readOnly,
+        isMcp: tool.source === 'mcp', accessProfile: 'dev',
+      }, 'auto', { classify, confirm }),
+    });
+    try {
+      packs.forEach(pack => manager.register(pack));
+      await manager.initializeAll();
+      expect(await manager.execute('record_lookup', { target: 'decline' })).toMatchObject({ success: false });
+      expect(host.calls).toHaveLength(0);
+      expect(await manager.execute('record_lookup', { target: 'once' })).toMatchObject({ success: true });
+      expect(await manager.execute('record_lookup', { target: 'revoked' })).toMatchObject({ success: false });
+      expect(host.calls).toEqual([{ name: 'record_lookup', args: { target: 'once' } }]);
+      expect(confirm).toHaveBeenCalledTimes(3);
+      expect(classify).not.toHaveBeenCalled();
+    } finally { await Promise.all(packs.map(pack => pack.dispose())); }
+  });
+
   // case: S-374.11
   it('refuses redirects on the first pinned HTTP request', async () => {
     const { service } = await fixture();
