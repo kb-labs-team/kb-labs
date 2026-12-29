@@ -283,6 +283,40 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Wait for uploaded same-run artifacts to appear in GitHub API
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Waits for GitHub Actions artifact API eventual consistency so the immediate same-run download and S-375.1 API digest verification do not race upload finalization.
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          PLATFORM_ARTIFACT_ID: ${{ steps.upload-candidate.outputs.artifact-id }}
+          MARKETPLACE_ARTIFACT_ID: ${{ steps.upload-marketplace-candidate.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PLATFORM_ARTIFACT_ID" || -z "$MARKETPLACE_ARTIFACT_ID" ]]; then
+            echo "Missing uploaded artifact IDs (platform='${PLATFORM_ARTIFACT_ID}', marketplace='${MARKETPLACE_ARTIFACT_ID}')." >&2
+            exit 1
+          fi
+          platform_entry="${PLATFORM_ARTIFACT_ID}:release-candidate-${CANDIDATE_ID}"
+          marketplace_entry="${MARKETPLACE_ARTIFACT_ID}:marketplace-candidate-${CANDIDATE_ID}"
+          for attempt in $(seq 1 20); do
+            if listed="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" \
+              --jq '.artifacts[] | select(.expired == false) | "\(.id):\(.name)"' 2>/dev/null)" && \
+               grep -Fxq -- "$platform_entry" <<< "$listed" && \
+               grep -Fxq -- "$marketplace_entry" <<< "$listed" && \
+               gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${PLATFORM_ARTIFACT_ID}" --jq '.expired == false' 2>/dev/null | grep -Fxq true && \
+               gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${MARKETPLACE_ARTIFACT_ID}" --jq '.expired == false' 2>/dev/null | grep -Fxq true; then
+              echo "Same-run candidate artifacts visible in list and detail APIs on attempt ${attempt}."
+              sleep 2
+              exit 0
+            fi
+            echo "Attempt ${attempt}/20: waiting for candidate artifacts in API..."
+            sleep 3
+          done
+          echo "Timed out waiting for uploaded candidate artifacts in GitHub API: ${platform_entry}, ${marketplace_entry}" >&2
+          exit 1
+
       - name: Download the uploaded same-run candidate artifacts for S-375.1 evidence
         if: inputs.flow == 'platform'
         env:
@@ -313,6 +347,7 @@ jobs:
           COMMIT_SHA: ${{ inputs.commit_sha }}
           RUN_ID: ${{ github.run_id }}
           VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
           PLATFORM_ARTIFACT_ID: ${{ steps.upload-candidate.outputs.artifact-id }}
           MARKETPLACE_ARTIFACT_ID: ${{ steps.upload-marketplace-candidate.outputs.artifact-id }}
           PLATFORM_ARTIFACT_DIGEST: ${{ steps.upload-candidate.outputs.artifact-digest }}
@@ -325,6 +360,7 @@ jobs:
           --commit-sha "$COMMIT_SHA"
           --run-id "$RUN_ID"
           --version "$VERSION"
+          --channel "$CHANNEL"
           --platform-artifact-id "$PLATFORM_ARTIFACT_ID"
           --marketplace-artifact-id "$MARKETPLACE_ARTIFACT_ID"
           --platform-digest "$PLATFORM_ARTIFACT_DIGEST"
