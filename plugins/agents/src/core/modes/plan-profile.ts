@@ -95,16 +95,18 @@ export function createPlanRuntimeProfile(options?: {
   task?: string;
   complexity?: 'simple' | 'medium' | 'complex';
   existingPlan?: TaskPlan | null;
+  reviewedDraft?: () => string | undefined;
 }): RuntimeProfile {
   const resultMappers: ResultMapper[] = options?.task
     ? [createPlanResultMapper({
         task: options.task,
+        reviewedDraft: options.reviewedDraft,
         complexity: options?.complexity ?? 'medium',
         existingPlan: options?.existingPlan ?? null,
       })]
     : [];
   const outputValidators: OutputValidator[] = options?.task
-    ? [createPlanProfileOutputValidator(options.task)]
+    ? [createPlanProfileOutputValidator(options.task, options.reviewedDraft)]
     : [];
   const artifactWriters: ArtifactWriter[] = options?.workingDir
     ? [createPlanProfileArtifactWriter(options.workingDir, options.sessionManager)]
@@ -171,7 +173,7 @@ function createPlanPromptProjector(enableDelegation: boolean): PromptProjector {
   };
 }
 
-function createPlanProfileOutputValidator(task: string): OutputValidator {
+function createPlanProfileOutputValidator(task: string, reviewedDraft?: () => string | undefined): OutputValidator {
   const validator = new PlanOutputValidator();
   return {
     id: 'plan-profile-output-validator',
@@ -179,6 +181,9 @@ function createPlanProfileOutputValidator(task: string): OutputValidator {
       const markdown = typeof input.metadata?.planMarkdown === 'string' && input.metadata.planMarkdown.trim().length > 0
         ? input.metadata.planMarkdown
         : input.answer;
+      if (reviewedDraft && reviewedDraft()?.trim() !== markdown.trim()) {
+        return { verdict: 'block', rationale: 'The current plan requires review.' };
+      }
       const result = validator.validate(markdown);
       return {
         verdict: result.passed ? 'allow' : 'block',

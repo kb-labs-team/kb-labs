@@ -1,13 +1,14 @@
 import { TurnAssembler } from '../../src/core/planning/turn-assembler.js';
 import type { AgentEvent } from '../../src/contracts/index.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const script = vi.hoisted(() => ({
   calls: [] as Array<{ name: string; input: Record<string, unknown>; content?: string }>,
   requests: 0,
+  evaluation: '',
   schemas: [] as string[][],
   systems: [] as string[],
 }));
@@ -15,7 +16,7 @@ vi.mock('@kb-labs/sdk', async importOriginal => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
   return { ...actual,
     useLLM: ({ tier }: { tier?: string }) => ({
-      complete: async () => ({ content: '{"risk":"low"}', usage: { promptTokens: 1, completionTokens: 1 } }),
+      complete: async () => ({ content: script.evaluation || '{"risk":"low"}', usage: { promptTokens: 1, completionTokens: 1 } }),
       chatWithTools: tier === 'small' ? undefined : async (messages: Array<{ role: string; content?: string }>, options: { tools: { name: string }[] }) => {
         script.schemas.push(options.tools.map(tool => tool.name));
         script.systems.push(messages.filter(m => m.role === 'system').map(m => m.content).join(' '));
@@ -47,6 +48,7 @@ afterEach(async () => {
   script.systems.length = 0;
   script.calls.length = 0;
   script.requests = 0;
+  script.evaluation = '';
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })));
 });
 
@@ -604,4 +606,42 @@ it.each([false, true])('enforces merged tool lists at discovery and invocation (
   expect(script.schemas.flat().filter(name => ['count', 'fs_list', 'fs_read', 'task_submit'].includes(name))).toEqual([]);
   if (disjoint) { expect(script.schemas.flat()).not.toContain('report'); }
   else { expect(script.schemas.flat()).toContain('report'); }
+});
+
+// case: S-473.37
+it.each([true, false])('publishes the reviewed plan only after a successful handoff (success=%s)', async success => {
+  const { bootstrapAgentSDK } = await import('../../src/core/core/bootstrap.js');
+  bootstrapAgentSDK();
+  const root = await mkdtemp(join(tmpdir(), 'plan-handoff-'));
+  roots.push(root);
+  const sessions = new SessionManager(root);
+  const caller = await sessions.createSession({ mode: 'plan', task: 'Preserve case', agentId: 'agent' });
+  const draft = [
+    '# Change the preview', '## Task', 'Preserve case.', '## Steps',
+    '1. Update `src/paint.py` to trim without lowercasing.',
+    '2. Test mixed case in `tests/check.py`.',
+    '## Verification', '- Run `python3 tests/check.py`.',
+  ].join('\n');
+  script.evaluation = 'SPECIFICITY: 1\nACTIONABILITY: 1\nCOMPLETENESS: 1\nVERIFICATION: 1';
+  script.calls.push(
+    { name: 'plan_write', input: { content: draft } },
+    { name: 'plan_validate', input: {} },
+    { name: 'report', input: { answer: 'Review complete.', ...(success ? {} : { status: 'incomplete', blocker: 'Missing evidence.' }) } },
+  );
+  const result = await new SDKAgentRunner({
+    workingDir: root, sessionId: caller.id, runId: 'plan-handoff', maxIterations: 4, temperature: 0,
+    mode: { mode: 'plan', context: { mode: 'plan', task: 'Preserve case', complexity: 'medium' } },
+    toolPolicy: { mode: 'ask' },
+  }, new AgentSDK()).execute('Preserve case');
+  expect(result.success).toBe(success);
+  const files = await readdir(join(root, 'docs', 'plans', 'agents')).catch(() => []);
+  if (success) {
+    expect(files).toHaveLength(1);
+    expect(JSON.parse(await readFile(sessions.getSessionPlanPath(caller.id), 'utf8'))).toMatchObject({
+      status: 'draft', markdown: draft,
+    });
+  } else {
+    expect(result.filesCreated).toEqual([]);
+    expect(files).toHaveLength(0);
+  }
 });

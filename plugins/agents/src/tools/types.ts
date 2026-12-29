@@ -120,11 +120,8 @@ export interface ToolContext {
   allowedTools?: Set<string>;
   /** Async task manager for sub-agent delegation (submit/status/collect). */
   taskManager?: ITaskManager;
-  /**
-   * Set to true by plan_validate tool when the plan passes the quality gate.
-   * Checked by report tool in plan mode — report is blocked until this is set.
-   */
-  planValidationPassed?: boolean;
+  /** Run-local revision shared only by the plan writer, evaluator and reporting tool. */
+  planReview?: { draft?: { markdown: string; passed: boolean } };
   /**
    * Workspace provider for remote fs/search/shell operations (Cursor-model).
    * When set, workspace tools proxy through this provider instead of native fs.

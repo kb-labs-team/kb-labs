@@ -16,6 +16,7 @@ import type {
   TaskResult,
   PlanContext,
 } from '../../contracts/index.js';
+import type { ToolContext } from '../../tools/types.js';
 import type { ToolRegistry } from '../../tools/index.js';
 import { createToolRegistry } from '../../tools/index.js';
 import type { ModeHandler } from './mode-handler';
@@ -23,11 +24,10 @@ import { AgentSDK, type IAgentRunner } from '../../sdk/index.js';
 import { createDefaultResponseRequirementsSelector } from '../../runtime/index.js';
 import { createCoreToolPack } from '../tools/index.js';
 import { SessionManager } from '../planning/session-manager';
-import { PlanDocumentService } from '../planning/plan-document-service.js';
+import { PlanArtifactWriter } from './plan-artifact-writer.js';
 import { TaskMiddleware } from '../middleware/builtin/task-middleware';
 import { createPlanRuntimeProfile } from './plan-profile.js';
 import { promises as fs } from 'node:fs';
-import { dirname } from 'node:path';
 import { createSessionMemoryBridge } from '../core/session-memory-bridge.js';
 
 class SharedTokenBudget {
@@ -70,9 +70,9 @@ export class PlanModeHandler implements ModeHandler {
     const complexity = planContext?.complexity || 'medium';
     const existingPlanPath = sessionManager.getSessionPlanPath(sessionId);
     const existingPlan = config.sessionId ? await this.loadPlan(existingPlanPath) : null;
+    const planReview: NonNullable<ToolContext['planReview']> = {};
     const planProfile = createPlanRuntimeProfile({
-      workingDir: config.workingDir,
-      sessionManager,
+      reviewedDraft: () => planReview.draft?.passed ? planReview.draft.markdown : undefined,
       task,
       complexity,
       existingPlan,
@@ -182,6 +182,7 @@ export class PlanModeHandler implements ModeHandler {
         currentTask: task,
         allowedTools: allowedPlanTools,
         taskManager: planTaskMw,
+        planReview,
         sessionMemory: createSessionMemoryBridge(config.sessionStorageDir ?? config.workingDir, sessionId),
         responseRequirementsResolver: async ({ task: activeTask, kernel }: {
           task?: string;
@@ -196,25 +197,6 @@ export class PlanModeHandler implements ModeHandler {
       });
 
       const budgetAwarePrompt = `${planTaskPrompt}\nCURRENT TOKEN BUDGET: ${sharedBudget.remaining}/${totalPlanBudget} tokens remaining. Be concise, avoid redundant exploration, and prioritize executable plan output.`;
-      let reportedPlanText = '';
-      const childOnEvent: AgentConfig['onEvent'] = (event) => {
-        if (event.type === 'tool:end' && event.data?.toolName === 'report') {
-          const metadataAnswer = (event.data?.metadata as { answer?: unknown } | undefined)?.answer;
-          const output = typeof event.data?.output === 'string' ? event.data.output : '';
-          const answer = typeof metadataAnswer === 'string' ? metadataAnswer : '';
-          const captured = answer.trim() || output.trim();
-          if (captured) {
-            reportedPlanText = captured;
-          }
-        }
-        if (event.type === 'llm:end') {
-          const content = typeof event.data?.content === 'string' ? event.data.content.trim() : '';
-          if (content && /^#{1,3}\s+/m.test(content) && content.length > 200) {
-            reportedPlanText = content;
-          }
-        }
-        config.onEvent?.(event);
-      };
       const planRunner = this.createSubRunner(
         {
           ...config,
@@ -235,7 +217,7 @@ export class PlanModeHandler implements ModeHandler {
               config.tokenBudget?.restrictBroadExplorationAtSoftLimit ?? true,
             allowIterationBudgetExtension: false,
           },
-          onEvent: childOnEvent,
+          onEvent: config.onEvent,
         },
         planWriterRegistry,
         planProfile,
@@ -243,81 +225,18 @@ export class PlanModeHandler implements ModeHandler {
 
       const planningResult = await planRunner.execute(budgetAwarePrompt);
       sharedBudget.consume(planningResult.tokensUsed);
-      const plan = planningResult.plan ?? this.buildFallbackPlan(sessionId, task, complexity, reportedPlanText || planningResult.summary, existingPlan);
-      const runtimeCompletion = (planningResult.metrics?.runtimeCompletion as {
-        blockedByPolicy?: boolean;
-        validationResults?: Array<{ verdict: 'allow' | 'warn' | 'block'; rationale: string }>;
-      } | undefined);
-      const blockingValidation = runtimeCompletion?.validationResults?.find((result) => result.verdict === 'block');
-      const validation = {
-        passed: !runtimeCompletion?.blockedByPolicy,
-        summary: blockingValidation?.rationale ?? 'Plan validation passed.',
-      };
-      const incomplete = plan.status === 'failed';
-
-      if (incomplete || !validation.passed) {
-        plan.status = 'failed';
-      }
-
-      this.emit(config, {
-        type: 'progress:update',
-        timestamp: new Date().toISOString(),
-        sessionId,
-        data: {
-          phase: 'plan',
-          progress: 78,
-          message: incomplete
-            ? 'Plan generation incomplete'
-            : validation.passed
-              ? 'Plan draft validated, persisting artifacts'
-              : `Plan draft failed final validation: ${validation.summary}`,
-          ...budgetSnapshot(),
-        },
-      });
-
-      const planPath = sessionManager.getSessionPlanPath(sessionId);
-      const documentPath = new PlanDocumentService(config.workingDir).getPlanPath(plan);
-      const artifactPaths = [planPath, documentPath];
-      const phaseCount = plan.phases.length;
-      const stepCount = plan.phases.reduce((sum, phase) => sum + phase.steps.length, 0);
-
-      if (incomplete || !validation.passed) {
+      const plan = planningResult.plan;
+      if (!planningResult.success || !plan || plan.status === 'failed' ||
+          !planReview.draft?.passed || plan.markdown?.trim() !== planReview.draft.markdown.trim()) {
+        const summary = 'Plan incomplete. Save and validate the current draft before requesting approval.';
         this.emit(config, {
-          type: 'status:change',
-          timestamp: new Date().toISOString(),
-          sessionId,
-          data: {
-            status: 'error',
-            message: incomplete
-              ? 'Plan generation incomplete — agent did not produce a structured plan'
-              : `Plan failed deterministic validation — ${validation.summary}`,
-            ...budgetSnapshot(),
-          },
+          type: 'status:change', timestamp: new Date().toISOString(), sessionId,
+          data: { status: 'error', message: summary, ...budgetSnapshot() },
         });
-        this.emit(config, {
-          type: 'progress:update',
-          timestamp: new Date().toISOString(),
-          sessionId,
-          data: {
-            phase: 'plan',
-            progress: 100,
-            message: 'Plan mode complete (incomplete)',
-            ...budgetSnapshot(),
-          },
-        });
-
         return {
-          success: false,
-          summary: incomplete
-            ? 'Plan generation incomplete — agent could not produce a concrete plan within the budget.'
-            : `Plan failed deterministic validation — ${validation.summary}`,
-          filesCreated: artifactPaths,
-          filesModified: [],
-          filesRead: planningResult.filesRead,
-          iterations: planningResult.iterations,
-          tokensUsed: planningResult.tokensUsed,
-          sessionId,
-          plan,
+          success: false, summary, filesCreated: [], filesModified: [],
+          filesRead: planningResult.filesRead, iterations: planningResult.iterations,
+          tokensUsed: planningResult.tokensUsed, sessionId,
         };
       }
 
@@ -327,10 +246,9 @@ export class PlanModeHandler implements ModeHandler {
       delete plan.approvedAt;
       delete plan.approvalRevision;
       delete plan.approvalComment;
-      await fs.mkdir(dirname(planPath), { recursive: true });
-      await fs.writeFile(planPath + '.tmp', JSON.stringify(plan, null, 2), 'utf8');
-      await fs.rename(planPath + '.tmp', planPath);
-
+      const { planPath, documentPath } = await new PlanArtifactWriter(config.workingDir, sessionManager).write(sessionId, plan);
+      const phaseCount = plan.phases.length;
+      const stepCount = plan.phases.reduce((sum, phase) => sum + phase.steps.length, 0);
       this.emit(config, {
         type: 'status:change',
         timestamp: new Date().toISOString(),
@@ -356,7 +274,7 @@ export class PlanModeHandler implements ModeHandler {
       return {
         success: true,
         summary: `Plan draft ready (${phaseCount} phases, ${stepCount} steps). Awaiting approval.`,
-        filesCreated: artifactPaths,
+        filesCreated: [planPath, documentPath],
         filesModified: [],
         filesRead: planningResult.filesRead,
         iterations: planningResult.iterations,
@@ -411,8 +329,8 @@ export class PlanModeHandler implements ModeHandler {
       'Save a draft with plan_write once you have concrete findings. Update it when new findings change the proposal.',
       'Use a Markdown title and sections ## Task, ## Steps, ## Risks, ## Verification and ## Approval.',
       'Number the steps. Identify the affected paths, explain the change and state how to check the outcome. Put commands in backticks.',
-      'Call plan_validate with the original request and the complete draft. Address feedback before submitting.',
-      'On success pass the same complete Markdown to report as its answer. Leave execution pending user approval.',
+      'Call plan_validate without arguments to review the saved draft. Revise with plan_write if needed and validate again.',
+      'On success send a short handoff with report. The reviewed Markdown is attached automatically for user approval.',
       existingMarkdown ? 'Revise the following draft in place.\n' + existingMarkdown : '',
       'User request\n' + task,
     ].filter(Boolean).join('\n\n');
@@ -424,40 +342,6 @@ export class PlanModeHandler implements ModeHandler {
       .registerRuntimeProfile({ ...(planProfile ?? createPlanRuntimeProfile()), mode: 'autonomous' })
       .register(createCoreToolPack(toolRegistry))
       .createRunner(config);
-  }
-
-  private buildFallbackPlan(
-    sessionId: string,
-    task: string,
-    complexity: 'simple' | 'medium' | 'complex',
-    summary: string,
-    existingPlan: TaskPlan | null,
-  ): TaskPlan {
-    const markdown = [
-      `# Plan: ${task}`,
-      '',
-      '> **WARNING:** Shared plan result mapper did not produce a structured plan; using fallback artifact.',
-      '',
-      '## Task',
-      task,
-      '',
-      '## Notes',
-      summary || 'No plan content was produced.',
-    ].join('\n');
-
-    return {
-      id: existingPlan?.id || `plan-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-      sessionId,
-      task,
-      mode: 'plan',
-      phases: [],
-      estimatedDuration: existingPlan?.estimatedDuration || 'Unknown',
-      complexity,
-      createdAt: existingPlan?.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      status: 'failed',
-      markdown,
-    };
   }
 
   private buildBudgetSnapshot(sharedBudget: SharedTokenBudget, totalBudget: number): {

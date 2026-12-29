@@ -3,7 +3,6 @@ import type { ToolRunScope } from '../../../contracts/tool-pack.js';
  * Reporting tools - for sub-agents to communicate with parent agent
  */
 
-import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   REPORT_OUTCOMES,
@@ -182,24 +181,13 @@ export function createReportTool(context: ToolContext): Tool {
       const answer = input.answer as string;
       const confidence = typeof input.confidence === 'number' ? input.confidence : undefined;
 
-      // In plan mode (plan_validate is in the allowed tool set), prefer
-      // plan_validate before report — but don't hard-block if budget is exhausted.
-      // If the agent wrote a plan file via plan_write, allow report as fallback.
-      const inPlanMode = context.allowedTools?.has('plan_validate') ?? false;
-      if (inPlanMode && !context.planValidationPassed) {
-        // Check if plan file exists on disk (written via plan_write)
-        const planPath = context.sessionId
-          ? path.join(context.workingDir, '.kb', 'agents', 'sessions', context.sessionId, 'plan.md')
-          : null;
-        const hasPlanFile = planPath && fs.existsSync(planPath);
-
-        if (!hasPlanFile) {
-          return {
-            success: false,
-            output: 'BLOCKED: You must either (1) call plan_validate first, or (2) save your plan via plan_write and then call report. Call plan_write with your plan content now.',
-          };
-        }
-        // Plan file exists — allow report even without validation (budget fallback)
+      if (context.planReview && !context.planReview.draft?.passed) {
+        return {
+          success: false,
+          output: context.planReview.draft
+            ? 'Run plan_validate on the latest draft before submitting it.'
+            : 'Save a draft with plan_write and review it with plan_validate before submitting it.',
+        };
       }
 
       const kernel = await context.sessionMemory?.loadKernelState();

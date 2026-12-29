@@ -5,6 +5,7 @@ export interface PlanResultMapperOptions {
   task: string;
   complexity: 'simple' | 'medium' | 'complex';
   existingPlan?: TaskPlan | null;
+  reviewedDraft?: () => string | undefined;
 }
 
 export function createPlanResultMapper(options: PlanResultMapperOptions): ResultMapper {
@@ -13,7 +14,7 @@ export function createPlanResultMapper(options: PlanResultMapperOptions): Result
     map(input) {
       const sessionId = input.sessionId ?? options.existingPlan?.sessionId ?? `session-${Date.now()}`;
       const { markdown, incomplete } = extractMarkdownPlan(
-        input.answer,
+        options.reviewedDraft ? options.reviewedDraft() ?? '' : input.answer,
         options.task,
         options.existingPlan?.markdown,
       );
