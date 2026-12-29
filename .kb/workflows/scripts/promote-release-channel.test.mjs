@@ -315,7 +315,13 @@ test('platform promotion uses npm against the local policy registry before uploa
   const releaseConfig = {
     profiles: [{ id: 'default', products: { release: { flows: { platform: { platformMembers: [coreName] } } } } }],
     platform: { adapters: { storage: adapterName } },
-    marketplace: { sources: [{ kind: 'npm', url: 'https://npm.kblabs.ru' }], packages: [adapterName] },
+    marketplace: {
+      sources: [
+        { kind: 'registry', url: 'https://api.kblabs.ru/api/v1/registry' },
+        { kind: 'npm', url: 'https://registry.npmjs.org' },
+      ],
+      packages: [adapterName],
+    },
   };
   const configDir = join(temp, 'tools/kb-create/config');
   mkdirSync(configDir, { recursive: true });
@@ -324,7 +330,7 @@ test('platform promotion uses npm against the local policy registry before uploa
   const marketplaceManifestPath = join(marketplaceDir, 'marketplace-release-manifest.json');
   createMarketplaceReleaseManifest({
     artifactsDir: marketplaceDir,
-    config: { marketplacePackages: [adapterName], marketplacePlugins: [], marketplaceSources: releaseConfig.marketplace.sources,
+    config: { marketplacePackages: [adapterName], marketplacePlugins: [], marketplaceSources: [{ kind: 'npm', url: 'https://npm.kblabs.ru' }],
       adapters: releaseConfig.platform.adapters },
     candidate,
     outputPath: marketplaceManifestPath,
