@@ -57,10 +57,15 @@ export { useContainerSize, type UseContainerSizeReturn } from './use-container-s
 export {
   getStudioHostBridge,
   useHostBridge,
+  type NativeAppUpdateStatus,
   type StudioHostBridge,
   type StudioHostNotification,
   type StudioHostPlatform,
 } from './use-host-bridge.js';
+export {
+  useNativeAppUpdate,
+  type UseNativeAppUpdateResult,
+} from './use-native-app-update.js';
 
 // Ant Design theme adapter — for wrapping plugin pages with studio theme
 export { createStudioTheme, getAntDesignTokens, getAntDesignComponents, getThemeAlgorithm } from './theme-adapter.js';

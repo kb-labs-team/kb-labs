@@ -5,6 +5,8 @@
 
 import type { HttpClient } from '../client/http-client';
 import type {
+  ApplyPlatformUpdateInput,
+  ApplyPlatformUpdateResult,
   FreshGatewayHealth,
   PatchPlatformAdapterInput,
   PatchPlatformAdapterResult,
@@ -21,6 +23,8 @@ import type {
   PlatformMcpServersSnapshot,
   PlatformPendingRestart,
   PlatformRestartOperation,
+  PlatformUpdateOperation,
+  PlatformUpdatesStatus,
   RemovePlatformMcpServerInput,
   RemovePlatformMcpServerResult,
   SavePlatformMcpServerInput,
@@ -58,16 +62,43 @@ export class HttpPlatformSource implements PlatformDataSource {
     );
   }
 
-  async restartHost(input: { interrupt?: boolean } = {}): Promise<TriggerHostRestartResult> {
+  async restartHost(input: { interrupt?: boolean; targetVersion?: string; operationId?: string } = {}): Promise<TriggerHostRestartResult> {
     return this.client.fetch<TriggerHostRestartResult>('/admin/platform/restart', {
       method: 'POST',
-      data: { interrupt: Boolean(input.interrupt) },
+      data: {
+        interrupt: Boolean(input.interrupt),
+        ...(input.targetVersion ? { targetVersion: input.targetVersion } : {}),
+        ...(input.operationId ? { operationId: input.operationId } : {}),
+      },
     });
   }
 
   async getRestartOperation(operationId: string): Promise<PlatformRestartOperation> {
     return this.client.fetch<PlatformRestartOperation>(
       `/admin/platform/restart/${encodeURIComponent(operationId)}`,
+    );
+  }
+
+  async getUpdates(): Promise<PlatformUpdatesStatus> {
+    return this.client.fetch<PlatformUpdatesStatus>('/admin/platform/updates');
+  }
+
+  async checkUpdates(): Promise<PlatformUpdatesStatus> {
+    return this.client.fetch<PlatformUpdatesStatus>('/admin/platform/updates/check', {
+      method: 'POST',
+    });
+  }
+
+  async applyUpdate(input: ApplyPlatformUpdateInput): Promise<ApplyPlatformUpdateResult> {
+    return this.client.fetch<ApplyPlatformUpdateResult>('/admin/platform/updates/apply', {
+      method: 'POST',
+      data: input,
+    });
+  }
+
+  async getUpdateOperation(operationId: string): Promise<PlatformUpdateOperation> {
+    return this.client.fetch<PlatformUpdateOperation>(
+      `/admin/platform/updates/operations/${encodeURIComponent(operationId)}`,
     );
   }
 

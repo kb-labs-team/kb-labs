@@ -3688,6 +3688,39 @@
       "httpStatus": 500
     },
     {
+      "code": "KB_UPDATE_SELF_UPDATE_UNSUPPORTED",
+      "area": "update",
+      "stage": "update",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Self-update is not supported in this deployment mode.",
+      "hint": "Use the operator update command shown in Administration → Updates.",
+      "httpStatus": 409
+    },
+    {
+      "code": "KB_UPDATE_STALE_PLAN",
+      "area": "update",
+      "stage": "update",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "The release catalog changed since this update was previewed.",
+      "hint": "Refresh Administration → Updates to review the latest catalog and compatibility report before applying.",
+      "httpStatus": 409
+    },
+    {
+      "code": "KB_UPDATE_CONFLICT",
+      "area": "update",
+      "stage": "update",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "Another platform lifecycle operation is already in progress.",
+      "hint": "Wait for the active update or restart to finish before starting another.",
+      "httpStatus": 409
+    },
+    {
       "code": "KB_UPDATE_VERIFY_FAILED",
       "area": "update",
       "stage": "update",
