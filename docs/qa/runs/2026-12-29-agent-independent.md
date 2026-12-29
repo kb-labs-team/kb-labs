@@ -53,3 +53,24 @@ python3 -B ../paired.py "$RESULTS"
 | Suite | `147af3cdc74d74e6256fa86ae79eb960ad00470ae41ed4d1dee018b8c9e9a250` |
 | Installation | `d1873e7c3afb8503df7c83c7f6213956fdd5715d298947ae5cc752cf2c502a88` |
 | Codex executable | `50ab38ba21d0d9f8346f32f41848382f15b556190f3c7a07e885a4fb73e379c8` |
+
+## Follow-up experiments on the same branch
+
+H10 (`4d98e77191`) removes built-in keyword-based terminal replies and a separate history read triggered by prompt wording. A regression reproduced an unchanged Draft file after a mixed recall and edit request. It now checks the actual Ready file. H11 (`97c7446f76`) removes two overlapping keyword lists that stripped the current source requirement and working context when the user mentioned a previous run. Explicit SDK requirements still apply.
+
+H12 (`e0309db62`) removes a repeated instruction to inspect a file after an edit already supplied a matching read-back. The general instructions still require resolving outstanding questions, checking derived values and running relevant tests. The edit record still reminds the agent to run checks after compaction.
+
+The H11 versus H12 diagnostic reused E05 inputs code1, code4, platform5 and resilience5. It used the same Native trial command and grader, three repetitions in alternating order and one worker. These four familiar tasks were selected before the comparison to test the read-back hypothesis. They are excluded from the independent score.
+
+| Measurement | H11 | H12 |
+| --- | ---: | ---: |
+| Solved | 11/12 | 12/12 |
+| Tool events | 70 | 53 |
+| Reads of the target after a write in the same turn | 11 | 0 |
+| Calls to the code verifier | 8 | 6 |
+| Code trials with passing verification and hidden checks | 6/6 | 6/6 |
+| Recorded input tokens | 250,800 | 193,942 |
+| Output tokens | 5,331 | 4,473 |
+| Median seconds | 25.7 | 18.6 |
+
+Keep H12. Tool events dropped 24.3% and all written artifacts were correct in both variants. H11 missed the second report on resilience5 once. One differing report on this sample does not establish a general quality improvement. The full independent series predates these three changes.
