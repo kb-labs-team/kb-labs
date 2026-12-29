@@ -368,13 +368,15 @@ export class McpDaemonServer {
         !!activityContext && (activityContext.permissions.includes('*') ||
           activityContext.permissions.includes(activityPermissionForOperation(operation)));
 
-      const serviceToolAllowed = (serviceId: string): boolean =>
+      const serviceToolAllowed = (tool: McpServiceTool): boolean =>
         canExecuteServiceTool({
           policy: this.opts.policy,
           authCtx,
           authMode: effectiveAuthMode,
           callerPermissions,
-          serviceId,
+          serviceId: tool.serviceId,
+          toolName: tool.name,
+          method: tool.route.method,
           permits,
           hasSimulatedPermissions: simulatedPermissions !== undefined,
         });
@@ -393,7 +395,7 @@ export class McpDaemonServer {
             inputSchema: t.inputSchema as { type: 'object' },
           })),
           ...this.serviceTools
-            .filter((t) => serviceToolAllowed(t.serviceId))
+            .filter((t) => serviceToolAllowed(t))
             .map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema as { type: 'object' } })),
           ...(activityContext ? ACTIVITY_OPERATIONS.filter(activityAllowed).map(operation => ({
             name: `kb-labs__${operation.replaceAll('.', '_')}`,
@@ -506,7 +508,7 @@ export class McpDaemonServer {
                 result = mcpToolError({ code: 'KB_AUTH_REQUIRED', details: {
                   gatewayUrl: this.opts.gatewayUrl ?? process.env.GATEWAY_PUBLIC_URL ?? process.env.KB_GATEWAY_URL ?? '<url>',
                 } });
-              } else if (!serviceToolAllowed(serviceTool.serviceId)) {
+              } else if (!serviceToolAllowed(serviceTool)) {
                 result = mcpToolError({ code: 'KB_AUTH_FORBIDDEN', details: { permission: 'execute' } });
               } else if (!this.opts.serviceTransport) {
                 result = unexpectedMcpResult(new Error(`Service transport is unavailable for ${serviceTool.serviceId}.`), reqLogger);

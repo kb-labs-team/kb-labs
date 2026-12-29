@@ -102,3 +102,20 @@ export interface WSConnectionReference {
 export type WSInputReference = Omit<WSInput, 'sender'> & {
   connection: WSConnectionReference;
 };
+
+/** In-process relay namespace. Neither a request body nor a client-supplied topic
+ * can select another tenant, project, plugin or channel. */
+export function webSocketFramePrefix(
+  scope: { pluginId: string; tenantId?: string; projectId?: string },
+): string {
+  const identity = JSON.stringify([scope.tenantId?.trim() || 'local', scope.projectId?.trim() || '_platform']);
+  return `transient.ws.${encodeURIComponent(scope.pluginId)}.${encodeURIComponent(identity)}.`;
+}
+
+export function webSocketFrameTopic(
+  scope: { pluginId: string; tenantId?: string; projectId?: string },
+  channel: string,
+  key: string,
+): string {
+  return webSocketFramePrefix(scope) + encodeURIComponent(JSON.stringify([channel, key]));
+}

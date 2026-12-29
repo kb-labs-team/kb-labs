@@ -18,9 +18,10 @@ import type {
   PluginContextDescriptor,
   WebSocketHostContext,
   WSInputReference,
+  WSMessage,
 } from '@kb-labs/plugin-contracts';
-import { DEFAULT_PERMISSIONS, restrictActivityPermissions, restrictAnalyticsReadPermissions } from '@kb-labs/plugin-contracts';
-import { createErrorEnvelope, ErrorEnvelopeError, type IPlatformAdapters } from '@kb-labs/core-platform';
+import { webSocketFrameTopic, matchesPermissionPattern, DEFAULT_PERMISSIONS, restrictActivityPermissions, restrictAnalyticsReadPermissions } from '@kb-labs/plugin-contracts';
+import { withTransientEventBus, createErrorEnvelope, ErrorEnvelopeError, type IPlatformAdapters } from '@kb-labs/core-platform';
 import { createUxFailureResult } from '@kb-labs/core-platform/ux-result';
 import type { ExecutionBackend } from '../types.js';
 import { connectionRegistry } from './connection-registry.js';
@@ -480,6 +481,47 @@ export async function mountWebSocketChannels(
           void processMessage(data);
         });
 
+        // The socket lives longer than the worker that builds its initial
+        // snapshot. Keep the listener on the host and never retain its token.
+        const bufferedFrames: WSMessage[] = [];
+        let releaseRelay: (() => void) | undefined;
+        const stopRelay = () => {
+          releaseRelay?.();
+          releaseRelay = undefined;
+          bufferedFrames.length = 0;
+        };
+        const forward = async (frame: WSMessage) => {
+          if (!releaseRelay || watcher.isRevoked() || ws.readyState !== 1) { return; }
+          try {
+            await connectionRegistry.hostOperations.send(connectionId, frame);
+          } catch {
+            stopRelay();
+            ws.close(1011, 'Frame delivery failed');
+          }
+        };
+        const frameKey = channel.frameKeyParam && hostContext.params?.[channel.frameKeyParam];
+        if (frameKey) {
+          const topic = webSocketFrameTopic(descriptor, channel.path, frameKey);
+          const events = descriptor.permissions.platform?.events;
+          if (events === true || (events && events.subscribe?.some(pattern => matchesPermissionPattern(topic, pattern)))) {
+            Object.assign(hostContext, { frameRelay: true });
+            releaseRelay = withTransientEventBus(options.hostPlatform.eventBus).subscribe<WSMessage[]>(topic, async frames => {
+              if (!Array.isArray(frames) || !releaseRelay || watcher.isRevoked()) { return; }
+              for (const frame of frames) {
+                if (!frame || typeof frame.type !== 'string' || typeof frame.timestamp !== 'number') { continue; }
+                if (connectReady) { await forward(frame); }
+                else if (bufferedFrames.length < 512) { bufferedFrames.push(frame); }
+                else {
+                  stopRelay();
+                  ws.close(1013, 'Reconnect to refresh snapshot');
+                  return;
+                }
+              }
+            });
+            ws.once('close', stopRelay);
+          }
+        }
+
         // Call onConnect lifecycle
         try {
           const connectInput: WSInputReference = { event: 'connect', connection };
@@ -491,6 +533,7 @@ export async function mountWebSocketChannels(
             connectDurationMs: Date.now() - connectedHandlerAt,
           }, '[ws] connection opened');
         } catch (error) {
+          stopRelay();
           watcher.dispose();
           if (error instanceof ErrorEnvelopeError) {
             await connectionRegistry.hostOperations.send(connectionId, { type: 'error', payload: error.envelope, timestamp: Date.now() });
@@ -502,6 +545,16 @@ export async function mountWebSocketChannels(
           return;
         }
 
+        if (ws.readyState !== 1) {
+          stopRelay();
+          watcher.dispose();
+          connectionRegistry.unregister(connectionId);
+          if (idleTimer) { clearTimeout(idleTimer); }
+          return;
+        }
+        // Flush buffered events in publication order before accepting new frames.
+        for (const frame of bufferedFrames) { await forward(frame); }
+        bufferedFrames.length = 0;
         connectReady = true;
         for (const buffered of pendingMessages) {
           void processMessage(buffered);

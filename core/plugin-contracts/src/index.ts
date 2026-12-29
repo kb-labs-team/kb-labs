@@ -23,6 +23,7 @@ export type {
 } from "./host-context.js";
 
 // WebSocket types
+export { webSocketFramePrefix, webSocketFrameTopic } from './ws-types.js';
 export type {
   WSMessage,
   WSSender,

@@ -336,6 +336,8 @@ export interface SseConfig {
  * WebSocket channel declaration
  */
 export interface WebSocketChannelDecl {
+  /** Bind host-forwarded frames to one authenticated route parameter. */
+  frameKeyParam?: string;
   /** Channel path (e.g., '/live', '/chat') */
   path: string;
 

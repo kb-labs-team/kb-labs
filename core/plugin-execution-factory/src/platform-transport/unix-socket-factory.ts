@@ -33,6 +33,7 @@
 
 import { randomBytes } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
+import { matchesPermissionPattern, webSocketFramePrefix } from '@kb-labs/plugin-contracts';
 import type { PlatformServices, PluginContextDescriptor } from '@kb-labs/plugin-contracts';
 import type { IPlatformAdapters } from '@kb-labs/core-platform';
 import { UnixSocketServer, createSocketPath } from '@kb-labs/core-ipc';
@@ -109,7 +110,15 @@ export class UnixSocketPlatformTransportFactory implements PlatformTransportFact
     }
     const { governed, allowedAdapters } = createHostGovernedIpcPlatform(this.hostPlatform, descriptor);
     const executionToken = randomBytes(32).toString('hex');
+    const events = descriptor.permissions.platform?.events;
+    const framePrefix = webSocketFramePrefix(descriptor);
     this.server.registerExecutionSession(executionToken, {
+      allowTransientEvent(operation, topic) {
+        if (topic.startsWith('transient.ws.') && !topic.startsWith(framePrefix)) { return false; }
+        if (!events) { return false; }
+        if (events === true) { return true; }
+        return events[operation]?.some(pattern => matchesPermissionPattern(topic, pattern)) ?? false;
+      },
       platform: governed,
       allowedAdapters,
     });

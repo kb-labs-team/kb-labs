@@ -1066,14 +1066,14 @@ export class ProjectRuntimeManager {
     if (!runtime) {
       return;
     }
-    entry.healthTimer = setInterval(() => {
-      void (async () => {
-        if (!this.isState(entry, "ready") || entry.process !== runtime) {
-          return;
-        }
-        const healthy = await this.options.launcher
-          .probe(runtime)
-          .catch(() => false);
+    let probing = false;
+    const check = async () => {
+      if (probing || !this.isState(entry, "ready") || entry.process !== runtime) {
+        return;
+      }
+      probing = true;
+      try {
+        const healthy = await this.options.launcher.probe(runtime).catch(() => false);
         if (!this.isState(entry, "ready") || entry.process !== runtime) {
           return;
         }
@@ -1082,19 +1082,19 @@ export class ProjectRuntimeManager {
           return;
         }
         entry.healthFailures += 1;
-        if (entry.healthFailures >= threshold) {
-          this.options.logger.warn(
-            "Project runtime failed its health checks; killing it",
-            {
-              projectId: entry.project.id,
-              failures: entry.healthFailures,
-            },
-          );
-          // The exit handler takes it from here and restarts it.
-          await runtime.stop().catch(() => undefined);
-        }
-      })();
-    }, interval);
+        if (entry.healthFailures < threshold) { return; }
+        this.clearHealthMonitor(entry);
+        this.options.logger.warn(
+          "Project runtime failed its health checks; killing it",
+          { projectId: entry.project.id, failures: entry.healthFailures, inflight: entry.inflight },
+        );
+        // The exit handler takes it from here and restarts it.
+        await runtime.stop().catch(() => undefined);
+      } finally {
+        probing = false;
+      }
+    };
+    entry.healthTimer = setInterval(() => { void check(); }, interval);
     entry.healthTimer.unref();
   }
 
