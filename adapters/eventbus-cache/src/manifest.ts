@@ -39,6 +39,16 @@ export const manifest: AdapterManifest = {
       default: 1000,
       description: 'Polling interval in milliseconds',
     },
+    maxPollBackoffMs: {
+      type: 'number',
+      default: 30000,
+      description: 'Maximum polling backoff interval during cache outages in milliseconds',
+    },
+    cleanupIntervalMs: {
+      type: 'number',
+      default: 60000,
+      description: 'Interval between expired-event cleanup sweeps per topic in milliseconds',
+    },
     eventTtlMs: {
       type: 'number',
       default: 86400000,

@@ -279,6 +279,110 @@ describe('StateDaemon durability', () => {
     expect(records.some((record) => record.meta?.code === 'KB_STATE_BROKER_PERSISTENCE_CORRUPT')).toBe(true);
   });
 
+  // case: S-280.13
+  it('returns 404 after restarting when a long-TTL value was overwritten by a short-TTL value that expired', async () => {
+    const root = await makeRoot();
+    const port = await getFreePort();
+    await start(port, root);
+    expect((await setValue(port, 'overwrite-http', 'A', 60_000)).status).toBe(204);
+    expect((await setValue(port, 'overwrite-http', 'B', 25)).status).toBe(204);
+    await new Promise((resolve) => { setTimeout(resolve, 45); });
+    await activeServers.pop()?.stop();
+
+    await start(port, root);
+    expect((await getValue(port, 'overwrite-http')).status).toBe(404);
+  });
+
+  // case: S-280.14
+  it('deletes expired sorted-set ranges through DELETE /state/:key/range in one journal record', async () => {
+    const root = await makeRoot();
+    const port = await getFreePort();
+    const journal = path.join(root, 'state-broker', 'journal.jsonl');
+    await start(port, root);
+
+    const key = 'kb:eventbus:range-test';
+    const encoded = encodeURIComponent(key);
+    for (let i = 1; i <= 250; i++) {
+      const res = await fetch(`http://127.0.0.1:${port}/state/${encoded}/zset`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ score: i, member: `old-${i}` }),
+      });
+      expect(res.status).toBe(204);
+    }
+    for (let i = 1_001; i <= 1_050; i++) {
+      const res = await fetch(`http://127.0.0.1:${port}/state/${encoded}/zset`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ score: i, member: `new-${i}` }),
+      });
+      expect(res.status).toBe(204);
+    }
+
+    const linesBefore = (await readFile(journal, 'utf8')).trimEnd().split('\n').length;
+    const delRes = await fetch(`http://127.0.0.1:${port}/state/${encoded}/range?min=0&max=500`, {
+      method: 'DELETE',
+    });
+    expect(delRes.status).toBe(200);
+    await expect(delRes.json()).resolves.toEqual({ removed: 250 });
+    const linesAfterFirst = (await readFile(journal, 'utf8')).trimEnd().split('\n').length;
+    expect(linesAfterFirst - linesBefore).toBe(1);
+
+    const noopRes = await fetch(`http://127.0.0.1:${port}/state/${encoded}/range?min=0&max=500`, {
+      method: 'DELETE',
+    });
+    expect(noopRes.status).toBe(200);
+    await expect(noopRes.json()).resolves.toEqual({ removed: 0 });
+    expect((await readFile(journal, 'utf8')).trimEnd().split('\n').length).toBe(linesAfterFirst);
+
+    // Reject blank, whitespace, array, and non-numeric bounds without mutating state or journal.
+    const invalidQueries = [
+      'min=&max=500',
+      'min=%20&max=500',
+      'min=0&max=',
+      'min=abc&max=500',
+      'min=0&min=1&max=500',
+    ];
+    for (const qs of invalidQueries) {
+      const badRes = await fetch(`http://127.0.0.1:${port}/state/${encoded}/range?${qs}`, {
+        method: 'DELETE',
+      });
+      expect(badRes.status).toBe(400);
+      await expect(badRes.json()).resolves.toMatchObject({
+        ok: false,
+        error: { code: 'KB_RUNTIME_INPUT_INVALID' },
+      });
+    }
+    expect((await readFile(journal, 'utf8')).trimEnd().split('\n').length).toBe(linesAfterFirst);
+
+    // Also add a live member at score 0 and verify blank min does NOT coerce to 0 and delete it.
+    const zeroRes = await fetch(`http://127.0.0.1:${port}/state/${encoded}/zset`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ score: 0, member: 'keep-zero' }),
+    });
+    expect(zeroRes.status).toBe(204);
+    const blankMinRes = await fetch(`http://127.0.0.1:${port}/state/${encoded}/range?min=&max=10`, {
+      method: 'DELETE',
+    });
+    expect(blankMinRes.status).toBe(400);
+    await expect(blankMinRes.json()).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'KB_RUNTIME_INPUT_INVALID' },
+    });
+    const zeroCheck = await fetch(`http://127.0.0.1:${port}/state/${encoded}/range?min=0&max=0`);
+    await expect(zeroCheck.json()).resolves.toEqual(['keep-zero']);
+    expect((await fetch(`http://127.0.0.1:${port}/state/${encoded}/range?min=0&max=0`, { method: 'DELETE' })).status).toBe(200);
+
+    await activeServers.pop()?.stop();
+    await start(port, root);
+    const survivorsRes = await fetch(`http://127.0.0.1:${port}/state/${encoded}/range?min=0&max=2000`);
+    expect(survivorsRes.status).toBe(200);
+    const survivors = (await survivorsRes.json()) as string[];
+    expect(survivors).toHaveLength(50);
+    expect(survivors[0]).toBe('new-1001');
+  });
+
   // case: S-280.6
   it('closes admission and drains before a second daemon acquires the journal lock', async () => {
     const root = await makeRoot();
