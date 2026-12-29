@@ -1,15 +1,18 @@
 #!/usr/bin/env node
-// Step: Diagnose GitHub CI (PR) failure safely before spawning an isolated repair agent (S-440.8).
+// Step: Diagnose GitHub CI (PR) failure safely before spawning an isolated repair agent (S-440.8, S-440.10).
 // Env: OWNER, REPO, BRANCH, FAILED_SHA, [PR_NUMBER], [WORKFLOW_RUN_ID], [RUN_ATTEMPT],
 //      [HEAD_REPO_ID], [BASE_REPO_ID], [CI_AUTO_FIX_GIT_REMOTE], [CI_AUTO_FIX_LOGS_FILE],
-//      [CI_AUTO_FIX_LEDGER_PATH], [CI_AUTO_FIX_MAX_REPAIRS], [CI_AUTO_FIX_SKIP_GH]
+//      [CI_AUTO_FIX_LEDGER_PATH], [CI_AUTO_FIX_MAX_REPAIRS], [CI_AUTO_FIX_SKIP_GH],
+//      [KB_AGENT_GITHUB_APP_*]
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { emitKbOutput, run, writeTemp } from './lib/kb.mjs';
+import { buildGitAuthEnv, resolveGitHubAppAuth } from './lib/github-app-auth.mjs';
 import {
   DEFAULT_MAX_REPAIRS_PER_PR,
   checkRepairBudget,
   countRemoteRepairCommits,
+  isAutoFixBranch,
   isProtectedOrQueueBranch,
   isSameRepositoryPr,
   parseRemoteHeadSha,
@@ -21,7 +24,7 @@ import {
   validateSha,
 } from './ci-auto-fix-lib.mjs';
 
-export function diagnoseCiFailure({ env = process.env, runCmd = run } = {}) {
+export async function diagnoseCiFailure({ env = process.env, runCmd = run, fetchImpl = fetch } = {}) {
   sweepOrphanClones(resolveCloneBaseDir(env));
 
   const owner = (env.OWNER || '').trim();
@@ -50,6 +53,14 @@ export function diagnoseCiFailure({ env = process.env, runCmd = run } = {}) {
     };
   }
 
+  if (isAutoFixBranch(branch)) {
+    return {
+      status: 'rejected',
+      reason: 'autofix_branch_recursion',
+      summary: `Refusing recursive autonomous CI repair on auto-fix branch "${branch}".`,
+    };
+  }
+
   if (headRepoId || baseRepoId) {
     if (!isSameRepositoryPr({ headRepoId, baseRepoId })) {
       return {
@@ -67,8 +78,11 @@ export function diagnoseCiFailure({ env = process.env, runCmd = run } = {}) {
   }
 
   const remoteUrl = resolveRemoteUrl(env);
+  const auth = await resolveGitHubAppAuth({ env, repo, fetchImpl });
+  const authEnv = buildGitAuthEnv({ baseEnv: env, remoteUrl, token: auth.token, author: auth.author });
+
   const remoteRef = `refs/heads/${branch}`;
-  const lsRes = runCmd('git', ['ls-remote', remoteUrl, remoteRef], { allowFailure: true });
+  const lsRes = runCmd('git', ['ls-remote', remoteUrl, remoteRef], { env: authEnv, allowFailure: true });
   if (lsRes.status !== 0) {
     throw new Error(`Failed to query remote ref ${remoteRef}: ${(lsRes.stderr || lsRes.stdout || '').trim()}`);
   }
@@ -105,7 +119,7 @@ export function diagnoseCiFailure({ env = process.env, runCmd = run } = {}) {
         '--json',
         'number,headRefName,headRefOid,baseRefName,isCrossRepository',
       ],
-      { allowFailure: true },
+      { env: authEnv, allowFailure: true },
     );
     if (prRes.status !== 0) {
       throw new Error(`Failed to list open PRs for ${repoFull}:${branch}: ${(prRes.stderr || '').trim()}`);
@@ -156,6 +170,7 @@ export function diagnoseCiFailure({ env = process.env, runCmd = run } = {}) {
     branch,
     prNumber,
     baseDir: resolveCloneBaseDir(env),
+    env: authEnv,
     runCmd,
   });
   const effectiveAttempts = Math.max(budget.attempts, remoteAttempts);
@@ -176,7 +191,7 @@ export function diagnoseCiFailure({ env = process.env, runCmd = run } = {}) {
     if (runAttempt && /^[1-9]\d*$/.test(runAttempt)) {
       ghArgs.push('--attempt', runAttempt);
     }
-    const logRes = runCmd('gh', ghArgs, { allowFailure: true });
+    const logRes = runCmd('gh', ghArgs, { env: authEnv, allowFailure: true });
     if (logRes.status !== 0) {
       throw new Error(`Failed to fetch failed CI logs for run ${runId}: ${(logRes.stderr || '').trim()}`);
     }
@@ -200,12 +215,15 @@ export function diagnoseCiFailure({ env = process.env, runCmd = run } = {}) {
   };
 }
 
-function main() {
-  const result = diagnoseCiFailure();
+async function main() {
+  const result = await diagnoseCiFailure();
   console.log(result.summary);
   emitKbOutput(result);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main();
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
 }

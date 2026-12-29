@@ -26,20 +26,21 @@ export function verifyRepairPatch({ env = process.env, runCmd = run } = {}) {
 
   const remoteUrl = resolveRemoteUrl(env);
   const baseDir = resolveCloneBaseDir(env);
+  const safeEnv = scrubPublishingEnv(env);
   const cloneDir = createIsolatedClone({
     remoteUrl,
     sha: failedSha,
     baseDir,
     label: 'verify',
+    env: safeEnv,
     runCmd,
   });
 
   try {
-    runCmd('git', ['apply', '--check', patchFile], { cwd: cloneDir });
-    runCmd('git', ['apply', patchFile], { cwd: cloneDir });
-    runCmd('git', ['add', '-A'], { cwd: cloneDir });
+    runCmd('git', ['apply', '--check', patchFile], { cwd: cloneDir, env: safeEnv });
+    runCmd('git', ['apply', patchFile], { cwd: cloneDir, env: safeEnv });
+    runCmd('git', ['add', '-A'], { cwd: cloneDir, env: safeEnv });
 
-    const safeEnv = scrubPublishingEnv(env);
     const guardPath = resolveTrustedSecretGuardPath();
     const guardRes = runCmd('node', [guardPath, '--staged', '--cwd', cloneDir], {
       cwd: cloneDir,

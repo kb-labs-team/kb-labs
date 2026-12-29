@@ -42,6 +42,11 @@ inputs:
     type: string
     description: PR base repository ID
     required: false
+  publishMode:
+    type: string
+    description: Repair publication mode — "pr" (default stacked branded PR) or "push" (direct safe push)
+    required: false
+    default: 'pr'
 
 phases:
   diagnose:
@@ -140,9 +145,12 @@ jobs:
           FAILED_SHA: '${{ inputs.failedSha }}'
           PR_NUMBER: '${{ steps.diagnose_ci.outputs.prNumber }}'
           WORKFLOW_RUN_ID: '${{ inputs.workflowRunId }}'
+          PUBLISH_MODE: '${{ inputs.publishMode }}'
           PATCH_FILE: '${{ steps.apply_patch.outputs.patchFile }}'
           LOGS_FILE: '${{ steps.diagnose_ci.outputs.logsFile }}'
           PATCH_SUMMARY: '${{ steps.apply_patch.outputs.patchSummary }}'
+          VERIFICATION_SUMMARY: '${{ steps.verify_local.outputs.summary }}'
+          AGENT_SESSION_ID: '${{ steps.apply_patch.outputs.agentSessionId }}'
         run: node .kb/workflows/scripts/ci-auto-fix-push.mjs
 
       - id: wait_ci_green
@@ -155,7 +163,7 @@ jobs:
           match:
             'repository.owner.login': '${{ inputs.owner }}'
             'repository.name': '${{ inputs.repo }}'
-            'workflow_run.head_branch': '${{ inputs.branch }}'
+            'workflow_run.head_branch': '${{ steps.safe_push.outputs.publishBranch }}'
             'workflow_run.name': 'CI (PR)'
             'workflow_run.event': 'pull_request'
             'workflow_run.conclusion':
@@ -186,6 +194,8 @@ jobs:
             Autonomous CI repair succeeded on PR #${{ steps.diagnose_ci.outputs.prNumber }} (`${{ inputs.branch }}`).
             - Failed SHA: `${{ inputs.failedSha }}`
             - Repair SHA: `${{ steps.safe_push.outputs.headSha }}`
+            - Publish branch: `${{ steps.safe_push.outputs.publishBranch }}`
+            - Fix PR: ${{ steps.safe_push.outputs.fixPrUrl }}
             - Diagnosis: ${{ steps.diagnose_ci.outputs.summary }}
             - Patch: ${{ steps.apply_patch.outputs.patchSummary }}
             - CI (PR) conclusion: `${{ steps.wait_ci_green.outputs.payload.workflow_run.conclusion }}`

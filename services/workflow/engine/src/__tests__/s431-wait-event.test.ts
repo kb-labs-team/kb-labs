@@ -614,6 +614,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
     const waitStep = spec.jobs['auto-fix-ci']?.steps.find((s) => s.id === 'wait_ci_green')
     expect(waitStep?.uses).toBe('builtin:wait-event')
     const waitInput = WaitEventStepInputSchema.parse(waitStep!.with)
+    const publishBranch = 'kb/ci-fix-pr-42-12345678'
     const interpolateMatch = (raw: Record<string, unknown> | undefined) => {
       const out: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(raw ?? {})) {
@@ -622,6 +623,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
               .replace('${{ inputs.owner }}', 'kb-labs-team')
               .replace('${{ inputs.repo }}', 'kb-labs')
               .replace('${{ inputs.branch }}', 'kb/fix-branch')
+              .replace('${{ steps.safe_push.outputs.publishBranch }}', publishBranch)
           : v
       }
       return out
@@ -629,7 +631,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
     const scopedMatch = interpolateMatch(waitInput.match)
     expect(scopedMatch['repository.owner.login']).toBe('kb-labs-team')
     expect(scopedMatch['repository.name']).toBe('kb-labs')
-    expect(scopedMatch['workflow_run.head_branch']).toBe('kb/fix-branch')
+    expect(scopedMatch['workflow_run.head_branch']).toBe(publishBranch)
 
     const repairSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
     const regSuccess = await store.registerWait({
@@ -656,7 +658,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
         correlationKey: repairSha,
         payload: {
           repository: { owner: { login: 'kb-labs-team' }, name: 'kb-labs' },
-          workflow_run: { name: 'Docs Bot', event: 'pull_request', head_branch: 'kb/fix-branch', conclusion: 'success' },
+          workflow_run: { name: 'Docs Bot', event: 'pull_request', head_branch: publishBranch, conclusion: 'success' },
         },
       },
       BASE_NOW_MS + 1_000,
@@ -672,7 +674,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
         correlationKey: repairSha,
         payload: {
           repository: { owner: { login: 'other-org' }, name: 'kb-labs' },
-          workflow_run: { name: 'CI (PR)', event: 'pull_request', head_branch: 'kb/fix-branch', conclusion: 'success' },
+          workflow_run: { name: 'CI (PR)', event: 'pull_request', head_branch: publishBranch, conclusion: 'success' },
         },
       },
       BASE_NOW_MS + 1_200,
@@ -705,7 +707,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
         correlationKey: repairSha,
         payload: {
           repository: { owner: { login: 'kb-labs-team' }, name: 'kb-labs' },
-          workflow_run: { name: 'CI (PR)', event: 'pull_request', head_branch: 'kb/fix-branch', conclusion: 'success' },
+          workflow_run: { name: 'CI (PR)', event: 'pull_request', head_branch: publishBranch, conclusion: 'success' },
         },
       },
       BASE_NOW_MS + 2_000,
@@ -739,7 +741,7 @@ describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
         correlationKey: failSha,
         payload: {
           repository: { owner: { login: 'kb-labs-team' }, name: 'kb-labs' },
-          workflow_run: { name: 'CI (PR)', event: 'pull_request', head_branch: 'kb/fix-branch', conclusion: 'failure' },
+          workflow_run: { name: 'CI (PR)', event: 'pull_request', head_branch: publishBranch, conclusion: 'failure' },
         },
       },
       BASE_NOW_MS + 3_000,

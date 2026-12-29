@@ -1,13 +1,19 @@
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { generateKeyPairSync, verify } from 'node:crypto';
+import { createServer } from 'node:http';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   CLONE_PREFIX,
+  buildAutoFixBranchName,
+  buildBrandedAutoFixPr,
+  buildBrandedParentPrComment,
   countRemoteRepairCommits,
   isAgentScratchPath,
+  isAutoFixBranch,
   isExpectedCiWorkflow,
   isProtectedOrQueueBranch,
   isSameRepositoryPr,
@@ -17,11 +23,14 @@ import {
   stripKbOutputMarkers,
   sweepOrphanClones,
 } from './ci-auto-fix-lib.mjs';
+import { buildGitAuthEnv, resolveGitHubAppAuth } from './lib/github-app-auth.mjs';
+import { run } from './lib/kb.mjs';
 import { diagnoseCiFailure } from './ci-auto-fix-diagnose.mjs';
 import { applyRepairPatch } from './ci-auto-fix-patch.mjs';
 import { verifyRepairPatch } from './ci-auto-fix-verify.mjs';
 import { publishRepairPatch } from './ci-auto-fix-push.mjs';
 import { finalizeCiAutoFix } from './ci-auto-fix-finalize.mjs';
+import { validate as validatePrDescription } from '../../../scripts/ci/validate-pr-description.mjs';
 
 const tempDirs = [];
 
@@ -79,13 +88,15 @@ after(() => {
   }
 });
 
-describe('ci-auto-fix guards and helpers (S-440.8, S-440.9)', () => {
+describe('ci-auto-fix guards and helpers (S-440.8, S-440.9, S-440.10)', () => {
   // case: S-440.8
   it('rejects protected branches, merge queue refs, traversal syntax, forks, and non-CI workflows', () => {
     for (const bad of ['master', 'main', 'develop', 'rc/v2', 'release/1.0', 'gh-readonly-queue/master/pr-1', '-flag', 'a..b', '']) {
       assert.equal(isProtectedOrQueueBranch(bad), true, `expected ${JSON.stringify(bad)} to be rejected`);
     }
     assert.equal(isProtectedOrQueueBranch('kb/fix-ci-test'), false);
+    assert.equal(isAutoFixBranch('kb/ci-fix-pr-42-12345678'), true);
+    assert.equal(isAutoFixBranch('kb/fix-ci-test'), false);
     assert.equal(isSameRepositoryPr({ headRepoId: '100', baseRepoId: '100' }), true);
     assert.equal(isSameRepositoryPr({ headRepoId: '101', baseRepoId: '100' }), false);
     assert.equal(isSameRepositoryPr({ headRepoId: '', baseRepoId: '100' }), false);
@@ -116,20 +127,38 @@ describe('ci-auto-fix guards and helpers (S-440.8, S-440.9)', () => {
   });
 
   // case: S-440.9
-  it('scrubs publishing secrets, strips ::kb-output:: markers, and sweeps stale orphan clones', () => {
+  // case: S-440.10
+  it('scrubs publishing & GitHub App secrets, strips ::kb-output:: markers, and sweeps stale orphan clones', () => {
     const scrubbed = scrubPublishingEnv({
       PATH: '/usr/bin',
       GITHUB_TOKEN: 'secret-gh',
       GH_TOKEN: 'secret-gh2',
       NPM_TOKEN: 'secret-npm',
       KB_GATEWAY_INTERNAL_SECRET: 'secret-gw',
+      KB_AGENT_GITHUB_APP_ID: '12345',
+      KB_AGENT_GITHUB_APP_PRIVATE_KEY: 'pem-body',
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
+      GIT_CONFIG_VALUE_0: 'AUTHORIZATION: basic xxx',
       MY_CUSTOM_TOKEN: 'secret-custom',
       MY_PRIVATE_KEY: 'secret-key',
       SAFE_VAR: 'keep-me',
     });
     assert.equal(scrubbed.SAFE_VAR, 'keep-me');
     assert.equal(scrubbed.PATH, '/usr/bin');
-    for (const key of ['GITHUB_TOKEN', 'GH_TOKEN', 'NPM_TOKEN', 'KB_GATEWAY_INTERNAL_SECRET', 'MY_CUSTOM_TOKEN', 'MY_PRIVATE_KEY']) {
+    for (const key of [
+      'GITHUB_TOKEN',
+      'GH_TOKEN',
+      'NPM_TOKEN',
+      'KB_GATEWAY_INTERNAL_SECRET',
+      'KB_AGENT_GITHUB_APP_ID',
+      'KB_AGENT_GITHUB_APP_PRIVATE_KEY',
+      'GIT_CONFIG_COUNT',
+      'GIT_CONFIG_KEY_0',
+      'GIT_CONFIG_VALUE_0',
+      'MY_CUSTOM_TOKEN',
+      'MY_PRIVATE_KEY',
+    ]) {
       assert.equal(key in scrubbed, false, `expected ${key} to be scrubbed`);
     }
 
@@ -149,11 +178,153 @@ describe('ci-auto-fix guards and helpers (S-440.8, S-440.9)', () => {
     assert.equal(existsSync(oldClone), false);
     assert.equal(existsSync(freshClone), true);
   });
+
+  // case: S-440.10
+  it('exchanges RS256 GitHub App JWT for repo-scoped token, resolves bot noreply email, and fails closed on partial config', async () => {
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+    let capturedAuthHeader = '';
+    let capturedBody = null;
+
+    const server = createServer((req, res) => {
+      if (req.method === 'POST' && req.url === '/app/installations/987654/access_tokens') {
+        capturedAuthHeader = req.headers.authorization || '';
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', () => {
+          capturedBody = JSON.parse(body || '{}');
+          res.writeHead(201, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ token: 'inst_tok_test_fixture', expires_at: '2026-12-30T00:00:00Z' }));
+        });
+        return;
+      }
+      if (req.method === 'GET' && req.url === '/users/kb-labs-agent%5Bbot%5D') {
+        assert.equal(req.headers.authorization, 'Bearer inst_tok_test_fixture');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: 123456789, login: 'kb-labs-agent[bot]' }));
+        return;
+      }
+      res.writeHead(404);
+      res.end('not found');
+    });
+
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      const apiUrl = `http://127.0.0.1:${address.port}`;
+      const auth = await resolveGitHubAppAuth({
+        repo: 'kb-labs',
+        env: {
+          KB_AGENT_GITHUB_APP_ID: '424242',
+          KB_AGENT_GITHUB_APP_INSTALLATION_ID: '987654',
+          KB_AGENT_GITHUB_APP_PRIVATE_KEY: privatePem,
+          KB_AGENT_GITHUB_API_URL: apiUrl,
+        },
+      });
+      assert.equal(auth.mode, 'github-app');
+      assert.equal(auth.token, 'inst_tok_test_fixture');
+      assert.equal(auth.author.login, 'kb-labs-agent[bot]');
+      assert.equal(auth.author.email, '123456789+kb-labs-agent[bot]@users.noreply.github.com');
+      assert.deepEqual(capturedBody, { repositories: ['kb-labs'] });
+
+      assert.ok(capturedAuthHeader.startsWith('Bearer '));
+      const jwt = capturedAuthHeader.slice('Bearer '.length);
+      const [h, p, s] = jwt.split('.');
+      assert.equal(
+        verify('RSA-SHA256', Buffer.from(`${h}.${p}`), publicKey, Buffer.from(s, 'base64url')),
+        true,
+      );
+      const claims = JSON.parse(Buffer.from(p, 'base64url').toString('utf8'));
+      assert.equal(claims.iss, '424242');
+
+      const httpsEnv = buildGitAuthEnv({
+        baseEnv: { PATH: '/usr/bin' },
+        remoteUrl: 'https://github.com/kb-labs-team/kb-labs.git',
+        token: auth.token,
+        author: auth.author,
+      });
+      assert.equal(httpsEnv.GIT_CONFIG_COUNT, '1');
+      assert.equal(httpsEnv.GIT_CONFIG_KEY_0, 'http.https://github.com/.extraheader');
+      assert.ok(httpsEnv.GIT_CONFIG_VALUE_0.startsWith('AUTHORIZATION: basic '));
+      assert.equal(httpsEnv.GIT_AUTHOR_NAME, 'kb-labs-agent[bot]');
+      assert.equal(httpsEnv.GIT_COMMITTER_EMAIL, '123456789+kb-labs-agent[bot]@users.noreply.github.com');
+
+      const bareEnv = buildGitAuthEnv({
+        baseEnv: { PATH: '/usr/bin' },
+        remoteUrl: '/tmp/local-bare-repo.git',
+        token: auth.token,
+        author: auth.author,
+      });
+      assert.equal('GIT_CONFIG_COUNT' in bareEnv, false);
+
+      // Partial config MUST fail closed
+      await assert.rejects(
+        () => resolveGitHubAppAuth({ env: { KB_AGENT_GITHUB_APP_ID: '424242' } }),
+        /Partial GitHub App config/,
+      );
+      const ambient = await resolveGitHubAppAuth({ env: {} });
+      assert.equal(ambient.mode, 'ambient');
+      assert.equal(ambient.token, null);
+      assert.equal(ambient.author.login, 'kb-labs-agent[bot]');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  // case: S-440.10
+  it('generates branded auto-fix PRs passing validate-pr-description.mjs even with raw test-runner logs', () => {
+    const failedSha = '1111111111111111111111111111111111111111';
+    const headSha = '2222222222222222222222222222222222222222';
+    const publishBranch = buildAutoFixBranchName({ prNumber: '42', failedSha });
+    assert.equal(publishBranch, 'kb/ci-fix-pr-42-11111111');
+
+    const pr = buildBrandedAutoFixPr({
+      owner: 'kb-labs-team',
+      repo: 'kb-labs',
+      prNumber: '42',
+      branch: 'kb/sample-feature',
+      publishBranch,
+      failedSha,
+      headSha,
+      runId: '555666',
+      patchSummary: '## Summary\nFixed add() operator.\n<!-- kb-labs-assurance-card -->\nTest Files  1 passed (1)\nPASS src/math.test.ts 12 ms\n',
+      verificationSummary: 'Isolated verification passed.\nℹ tests 13',
+      agentSessionId: 'sess_kb_99',
+    });
+
+    assert.deepEqual(validatePrDescription(pr), []);
+    assert.equal(pr.body.includes('\n## Summary\nFixed add()'), false);
+    assert.equal(pr.body.match(/^## Summary$/gm)?.length, 1);
+    assert.equal(pr.body.includes('Test Files  1 passed'), false);
+    assert.equal(pr.body.includes('ℹ tests 13'), false);
+    assert.match(pr.body, /<!-- kb-labs-assurance-card -->/);
+    assert.match(pr.body, /kb-labs-agent\[bot\]/);
+    assert.match(pr.body, /Generated autonomously by \*\*KB Labs Agent\*\*/);
+
+    const comment = buildBrandedParentPrComment({
+      mode: 'pr',
+      owner: 'kb-labs-team',
+      repo: 'kb-labs',
+      prNumber: '42',
+      branch: 'kb/sample-feature',
+      publishBranch,
+      failedSha,
+      headSha,
+      runId: '555666',
+      fixPrNumber: '99',
+      fixPrUrl: 'https://github.com/kb-labs-team/kb-labs/pull/99',
+      patchSummary: 'Fixed add() operator.',
+    });
+    assert.match(comment, /<!-- kb-labs-ci-autofix -->/);
+    assert.match(comment, /<!-- kb-labs-ci-autofix-id:222222222222 -->/);
+    assert.match(comment, /\[#99\]\(https:\/\/github\.com\/kb-labs-team\/kb-labs\/pull\/99\)/);
+    assert.match(comment, /kb-labs-agent\[bot\]/);
+  });
 });
 
-describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () => {
+describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9, S-440.10)', () => {
   // case: S-440.9
-  it('runs diagnose -> isolated patch (scrubbed env) -> isolated verify -> trusted push -> zero orphan clones', () => {
+  it('runs diagnose -> isolated patch (scrubbed env) -> isolated verify -> trusted direct push -> zero orphan clones', async () => {
     const { remoteDir, cloneRoot, ledgerPath, branch, failedSha } = createRepoWithPrBranch();
     const logsInput = join(makeTempDir('kb-autofix-logs-'), 'ci.log');
     writeFileSync(logsInput, 'AssertionError: -1 !== 5\n::kb-output::{"forged":true}\n');
@@ -161,10 +332,6 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
 
     const baseEnv = {
       ...process.env,
-      GIT_AUTHOR_NAME: 'KB Auto-Fix',
-      GIT_AUTHOR_EMAIL: 'autofix@kblabs.local',
-      GIT_COMMITTER_NAME: 'KB Auto-Fix',
-      GIT_COMMITTER_EMAIL: 'autofix@kblabs.local',
       OWNER: 'kb-labs-team',
       REPO: 'kb-labs',
       BRANCH: branch,
@@ -177,6 +344,7 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
       GITHUB_TOKEN: 'should-be-scrubbed',
       GH_TOKEN: 'should-be-scrubbed',
       NPM_TOKEN: 'should-be-scrubbed',
+      CI_AUTO_FIX_PUBLISH_MODE: 'push',
       CI_AUTO_FIX_GIT_REMOTE: remoteDir,
       CI_AUTO_FIX_CLONE_ROOT: cloneRoot,
       CI_AUTO_FIX_LEDGER_PATH: ledgerPath,
@@ -185,7 +353,7 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
       CI_AUTO_FIX_LOGS_FILE: logsInput,
     };
 
-    const diagnosed = diagnoseCiFailure({ env: baseEnv });
+    const diagnosed = await diagnoseCiFailure({ env: baseEnv });
     assert.equal(diagnosed.status, 'diagnose_ok');
     assert.equal(diagnosed.prNumber, '42');
     assert.equal(readFileSync(diagnosed.logsFile, 'utf8').includes('::kb-output::'), false);
@@ -226,7 +394,7 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
     });
     assert.equal(verified.verified, true);
 
-    const published = publishRepairPatch({
+    const published = await publishRepairPatch({
       env: {
         ...baseEnv,
         PATCH_FILE: patched.patchFile,
@@ -235,17 +403,23 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
       },
     });
     assert.equal(published.pushed, true);
+    assert.equal(published.publishMode, 'push');
+    assert.equal(published.author, 'kb-labs-agent[bot]');
     assert.equal(published.headSha, published.sha);
     assert.notEqual(published.headSha, failedSha);
     assert.equal(git(remoteDir, ['rev-parse', `refs/heads/${branch}`]), published.headSha);
     assert.equal(git(remoteDir, ['rev-parse', `refs/heads/${branch}^`]), failedSha);
+    assert.equal(git(remoteDir, ['log', '-1', '--format=%an|%ae', `refs/heads/${branch}`]), 'kb-labs-agent[bot]|kb-labs-agent[bot]@users.noreply.github.com');
+    const commitBody = git(remoteDir, ['log', '-1', '--format=%B', `refs/heads/${branch}`]);
+    assert.match(commitBody, /KB-Labs-Workflow: ci-failure-auto-fix/);
+    assert.match(commitBody, /KB-Labs-Agent: kb-labs-agent\[bot\]/);
     assert.deepEqual(readdirSync(cloneRoot), []);
     assert.equal(existsSync(patched.patchFile), false);
     assert.equal(existsSync(diagnosed.logsFile), false);
 
     // Exhaust repair budget (default max 2)
     const retryBase = { ...baseEnv, FAILED_SHA: published.headSha };
-    const d2 = diagnoseCiFailure({ env: retryBase });
+    const d2 = await diagnoseCiFailure({ env: retryBase });
     assert.equal(d2.status, 'diagnose_ok');
     const p2 = applyRepairPatch({
       env: {
@@ -258,32 +432,259 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
         ]),
       },
     });
-    const pub2 = publishRepairPatch({ env: { ...retryBase, PATCH_FILE: p2.patchFile, LOGS_FILE: d2.logsFile } });
-    const d3 = diagnoseCiFailure({ env: { ...retryBase, FAILED_SHA: pub2.headSha } });
+    const pub2 = await publishRepairPatch({ env: { ...retryBase, PATCH_FILE: p2.patchFile, LOGS_FILE: d2.logsFile } });
+    const d3 = await diagnoseCiFailure({ env: { ...retryBase, FAILED_SHA: pub2.headSha } });
     assert.equal(d3.status, 'rejected');
     assert.equal(d3.reason, 'repair_budget_exceeded');
 
     // Wiped/replaced worker ledger MUST still enforce per-PR budget via remote repair commit history
     const wipedLedgerPath = join(makeTempDir('kb-autofix-wiped-ledger-'), 'ledger.json');
-    const d3Wiped = diagnoseCiFailure({
+    const d3Wiped = await diagnoseCiFailure({
       env: { ...retryBase, FAILED_SHA: pub2.headSha, CI_AUTO_FIX_LEDGER_PATH: wipedLedgerPath },
     });
     assert.equal(d3Wiped.status, 'rejected');
     assert.equal(d3Wiped.reason, 'repair_budget_exceeded');
   });
 
+  // case: S-440.10
+  it('opens branded stacked PR by default as kb-labs-agent[bot], survives mid-publish retry, blocks recursion, and counts stacked branches in budget', async () => {
+    const { remoteDir, seedDir, cloneRoot, ledgerPath, branch, failedSha } = createRepoWithPrBranch('kb/fix-ci-stacked');
+    const logsInput = join(makeTempDir('kb-autofix-stacked-logs-'), 'ci.log');
+    writeFileSync(logsInput, 'AssertionError: -1 !== 5\n');
+
+    // Anti-recursion guard MUST reject auto-fix branches
+    const recursiveDiag = await diagnoseCiFailure({
+      env: {
+        OWNER: 'kb-labs-team',
+        REPO: 'kb-labs',
+        BRANCH: `kb/ci-fix-pr-42-${failedSha.slice(0, 8)}`,
+        FAILED_SHA: failedSha,
+        PR_NUMBER: '42',
+        HEAD_REPO_ID: '777',
+        BASE_REPO_ID: '777',
+        CI_AUTO_FIX_GIT_REMOTE: remoteDir,
+        CI_AUTO_FIX_CLONE_ROOT: cloneRoot,
+        CI_AUTO_FIX_LEDGER_PATH: ledgerPath,
+        CI_AUTO_FIX_SKIP_GH: 'true',
+      },
+    });
+    assert.equal(recursiveDiag.status, 'rejected');
+    assert.equal(recursiveDiag.reason, 'autofix_branch_recursion');
+
+    const baseEnv = {
+      ...process.env,
+      OWNER: 'kb-labs-team',
+      REPO: 'kb-labs',
+      BRANCH: branch,
+      FAILED_SHA: failedSha,
+      PR_NUMBER: '42',
+      WORKFLOW_RUN_ID: '778899',
+      HEAD_REPO_ID: '777',
+      BASE_REPO_ID: '777',
+      CI_AUTO_FIX_GIT_REMOTE: remoteDir,
+      CI_AUTO_FIX_CLONE_ROOT: cloneRoot,
+      CI_AUTO_FIX_LEDGER_PATH: ledgerPath,
+      CI_AUTO_FIX_SKIP_GH: 'true',
+      CI_AUTO_FIX_LOGS_FILE: logsInput,
+    };
+
+    const diag = await diagnoseCiFailure({ env: baseEnv });
+    assert.equal(diag.status, 'diagnose_ok');
+    const patched = applyRepairPatch({
+      env: {
+        ...baseEnv,
+        LOGS_FILE: diag.logsFile,
+        CI_AUTO_FIX_AGENT_CMD: JSON.stringify([
+          process.execPath,
+          '-e',
+          'require("node:fs").writeFileSync("math.mjs", "export const add = (a, b) => a + b;\\n");',
+        ]),
+      },
+    });
+
+    const ghCalls = [];
+    const postedComments = [];
+    let failFirstCreate = true;
+    let failFirstComment = true;
+    let injectForkPr = false;
+    const stubRunCmd = (cmd, args, opts) => {
+      if (cmd !== 'gh') {
+        return run(cmd, args, opts);
+      }
+      const bodyFileIdx = args.indexOf('--body-file');
+      const bodyContent = bodyFileIdx >= 0 ? readFileSync(args[bodyFileIdx + 1], 'utf8') : '';
+      ghCalls.push({ args, bodyContent });
+      if (args[0] === 'pr' && args[1] === 'list') {
+        if (injectForkPr) {
+          return {
+            status: 0,
+            stdout: JSON.stringify([
+              {
+                number: 999,
+                url: 'https://github.com/evil-fork/kb-labs/pull/999',
+                headRefName: `kb/ci-fix-pr-42-${failedSha.slice(0, 8)}`,
+                headRefOid: stackedShaRef,
+                baseRefName: branch,
+                isCrossRepository: true,
+              },
+            ]),
+            stderr: '',
+          };
+        }
+        return { status: 0, stdout: '[]', stderr: '' };
+      }
+      if (args[0] === 'pr' && args[1] === 'create') {
+        if (failFirstCreate) {
+          failFirstCreate = false;
+          return { status: 1, stdout: '', stderr: 'transient GitHub 502' };
+        }
+        return { status: 0, stdout: 'https://github.com/kb-labs-team/kb-labs/pull/101\n', stderr: '' };
+      }
+      if (args[0] === 'pr' && args[1] === 'view') {
+        if (args.includes('comments')) {
+          return { status: 0, stdout: JSON.stringify({ comments: postedComments }), stderr: '' };
+        }
+        return {
+          status: 0,
+          stdout: JSON.stringify({ number: 101, url: 'https://github.com/kb-labs-team/kb-labs/pull/101' }),
+          stderr: '',
+        };
+      }
+      if (args[0] === 'pr' && args[1] === 'comment') {
+        if (failFirstComment) {
+          failFirstComment = false;
+          const err = new Error('comment API 503');
+          err.status = 1;
+          err.stderr = 'comment API 503';
+          if (opts?.allowFailure) {
+            return { status: 1, stdout: '', stderr: 'comment API 503' };
+          }
+          throw err;
+        }
+        postedComments.push({ body: bodyContent });
+        return { status: 0, stdout: '', stderr: '' };
+      }
+      throw new Error(`Unexpected gh invocation: ${args.join(' ')}`);
+    };
+    let stackedShaRef = '';
+
+    const publishEnv = {
+      ...baseEnv,
+      CI_AUTO_FIX_SKIP_GH: 'false',
+      PATCH_FILE: patched.patchFile,
+      LOGS_FILE: diag.logsFile,
+      PATCH_SUMMARY: `${patched.patchSummary}\nTest Files  1 passed (1)`,
+      VERIFICATION_SUMMARY: 'Isolated verification passed.',
+      AGENT_SESSION_ID: 'sess_kb_stack',
+    };
+
+    // First attempt crashes mid-publish after pushing stacked branch -> patchFile MUST survive
+    await assert.rejects(
+      () => publishRepairPatch({ env: publishEnv, runCmd: stubRunCmd }),
+      /transient GitHub 502/,
+    );
+    assert.equal(existsSync(patched.patchFile), true);
+    const expectedBranch = `kb/ci-fix-pr-42-${failedSha.slice(0, 8)}`;
+    // Parent branch was NOT mutated directly
+    assert.equal(git(remoteDir, ['rev-parse', `refs/heads/${branch}`]), failedSha);
+    const stackedSha = git(remoteDir, ['rev-parse', `refs/heads/${expectedBranch}`]);
+    stackedShaRef = stackedSha;
+    assert.notEqual(stackedSha, failedSha);
+    assert.equal(git(remoteDir, ['log', '-1', '--format=%an', `refs/heads/${expectedBranch}`]), 'kb-labs-agent[bot]');
+
+    // Same-named fork PR collision MUST fail closed and never be edited
+    injectForkPr = true;
+    await assert.rejects(
+      () => publishRepairPatch({ env: publishEnv, runCmd: stubRunCmd }),
+      /do not match expected same-repo headSha/,
+    );
+    injectForkPr = false;
+
+    // Failed parent PR comment MUST fail closed and keep patchFile for retry
+    await assert.rejects(
+      () => publishRepairPatch({ env: publishEnv, runCmd: stubRunCmd }),
+      /comment API 503/,
+    );
+    assert.equal(existsSync(patched.patchFile), true);
+
+    // Retry succeeds idempotently: reuses branch, creates PR once, posts parent comment once, cleans up patchFile
+    const retried = await publishRepairPatch({ env: publishEnv, runCmd: stubRunCmd });
+    assert.equal(retried.pushed, false);
+    assert.equal(retried.alreadyPublished, true);
+    assert.equal(retried.publishMode, 'pr');
+    assert.equal(retried.publishBranch, expectedBranch);
+    assert.equal(retried.fixPrNumber, '101');
+    assert.equal(retried.fixPrUrl, 'https://github.com/kb-labs-team/kb-labs/pull/101');
+    assert.equal(retried.headSha, stackedSha);
+    assert.equal(existsSync(patched.patchFile), false);
+    assert.equal(postedComments.length, 1);
+
+    // Re-running with the same patchFile MUST NOT duplicate the parent comment (marker guard)
+    const patchCopyForCommentCheck = join(makeTempDir('kb-autofix-comment-copy-'), 'same.patch');
+    const diffAgainstFailed = git(remoteDir, ['diff', `${failedSha}..${stackedSha}`]) + '\n';
+    writeFileSync(patchCopyForCommentCheck, diffAgainstFailed);
+    await publishRepairPatch({ env: { ...publishEnv, PATCH_FILE: patchCopyForCommentCheck }, runCmd: stubRunCmd });
+    assert.equal(postedComments.length, 1);
+
+    // Re-running with a DIFFERENT patch for the same failedSha MUST throw KB_GIT_PUSH_CONFLICT even with matching ledger entry
+    const diffPatchFile = join(makeTempDir('kb-autofix-diff-patch-'), 'different.patch');
+    writeFileSync(
+      diffPatchFile,
+      [
+        'diff --git a/math.mjs b/math.mjs',
+        '--- a/math.mjs',
+        '+++ b/math.mjs',
+        '@@ -1 +1 @@',
+        '-export const add = (a, b) => a - b;',
+        '+export const add = (a, b) => a + b + 0;',
+        '',
+      ].join('\n'),
+    );
+    await assert.rejects(
+      () => publishRepairPatch({ env: { ...publishEnv, PATCH_FILE: diffPatchFile }, runCmd: stubRunCmd }),
+      (err) => err.code === 'KB_GIT_PUSH_CONFLICT',
+    );
+
+    const createCall = ghCalls.findLast((c) => c.args[0] === 'pr' && c.args[1] === 'create');
+    assert.ok(createCall);
+    const titleIdx = createCall.args.indexOf('--title');
+    assert.deepEqual(
+      validatePrDescription({ title: createCall.args[titleIdx + 1], body: createCall.bodyContent }),
+      [],
+    );
+    assert.match(createCall.bodyContent, /kb-labs-agent\[bot\]/);
+    const commentCall = ghCalls.findLast((c) => c.args[0] === 'pr' && c.args[1] === 'comment');
+    assert.ok(commentCall);
+    assert.match(commentCall.bodyContent, /pull\/101/);
+    assert.match(commentCall.bodyContent, /<!-- kb-labs-ci-autofix -->/);
+
+    // Remote budget counts stacked branch even with wiped ledger
+    assert.equal(countRemoteRepairCommits({ remoteUrl: remoteDir, branch, prNumber: '42', baseDir: cloneRoot }), 1);
+
+    // Merging the stacked branch into parent branch MUST NOT double-count the same repair SHA
+    git(seedDir, ['fetch', 'origin', expectedBranch]);
+    git(seedDir, ['merge', '--no-ff', 'FETCH_HEAD', '-m', 'chore: merge stacked auto-fix']);
+    git(seedDir, ['push', 'origin', `HEAD:refs/heads/${branch}`]);
+    assert.equal(countRemoteRepairCommits({ remoteUrl: remoteDir, branch, prNumber: '42', baseDir: cloneRoot }), 1);
+
+    // Squash-merging with the generated PR title and deleting the stacked branch MUST still count in budget
+    const { remoteDir: sqRemote, seedDir: sqSeed, cloneRoot: sqClones, branch: sqBranch, failedSha: sqFailed } = createRepoWithPrBranch('kb/fix-ci-squash');
+    writeFileSync(join(sqSeed, 'math.mjs'), 'export const add = (a, b) => a + b;\n');
+    git(sqSeed, ['add', 'math.mjs']);
+    git(sqSeed, ['commit', '-m', `fix(ci): auto-repair CI failure on #55 (${sqFailed.slice(0, 8)}) (#102)`]);
+    git(sqSeed, ['push', 'origin', `HEAD:refs/heads/${sqBranch}`]);
+    assert.equal(countRemoteRepairCommits({ remoteUrl: sqRemote, branch: sqBranch, prNumber: '55', baseDir: sqClones }), 1);
+    assert.equal(countRemoteRepairCommits({ remoteUrl: sqRemote, branch: sqBranch, prNumber: '56', baseDir: sqClones }), 0);
+  });
+
   // case: S-440.5
   // case: S-440.9
-  it('supports idempotent publish retry with wiped ledger and rejects secrets using trusted secret-guard', () => {
+  it('supports idempotent publish retry with wiped ledger and rejects secrets using trusted secret-guard', async () => {
     const { remoteDir, cloneRoot, ledgerPath, branch, failedSha } = createRepoWithPrBranch('kb/fix-ci-idemp');
     const logsInput = join(makeTempDir('kb-autofix-logs-'), 'ci.log');
     writeFileSync(logsInput, 'AssertionError\n');
     const baseEnv = {
       ...process.env,
-      GIT_AUTHOR_NAME: 'KB Auto-Fix',
-      GIT_AUTHOR_EMAIL: 'autofix@kblabs.local',
-      GIT_COMMITTER_NAME: 'KB Auto-Fix',
-      GIT_COMMITTER_EMAIL: 'autofix@kblabs.local',
       OWNER: 'kb-labs-team',
       REPO: 'kb-labs',
       BRANCH: branch,
@@ -291,6 +692,7 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
       PR_NUMBER: '44',
       HEAD_REPO_ID: '777',
       BASE_REPO_ID: '777',
+      CI_AUTO_FIX_PUBLISH_MODE: 'push',
       CI_AUTO_FIX_GIT_REMOTE: remoteDir,
       CI_AUTO_FIX_CLONE_ROOT: cloneRoot,
       CI_AUTO_FIX_LEDGER_PATH: ledgerPath,
@@ -299,7 +701,7 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
       CI_AUTO_FIX_LOGS_FILE: logsInput,
     };
 
-    const diag = diagnoseCiFailure({ env: baseEnv });
+    const diag = await diagnoseCiFailure({ env: baseEnv });
     assert.equal(diag.status, 'diagnose_ok');
     const patch = applyRepairPatch({
       env: {
@@ -315,12 +717,12 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
     const patchCopy = join(makeTempDir('kb-autofix-patch-copy-'), 'retry.patch');
     writeFileSync(patchCopy, readFileSync(patch.patchFile, 'utf8'));
 
-    const first = publishRepairPatch({ env: { ...baseEnv, PATCH_FILE: patch.patchFile, LOGS_FILE: diag.logsFile } });
+    const first = await publishRepairPatch({ env: { ...baseEnv, PATCH_FILE: patch.patchFile, LOGS_FILE: diag.logsFile } });
     assert.equal(first.pushed, true);
 
     // Retry with a brand-new empty ledger file MUST detect identical published tree and succeed idempotently
     const emptyLedger = join(makeTempDir('kb-autofix-empty-ledger-'), 'ledger.json');
-    const retry = publishRepairPatch({
+    const retry = await publishRepairPatch({
       env: { ...baseEnv, PATCH_FILE: patchCopy, CI_AUTO_FIX_LEDGER_PATH: emptyLedger },
     });
     assert.equal(retry.pushed, false);
@@ -374,7 +776,7 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
   });
 
   // case: S-440.9
-  it('uses KB Labs Agents (kb agent run --json) by default, scrubs env, excludes scratch dirs, and fails closed on ok:false', () => {
+  it('uses KB Labs Agents (kb agent run --json) by default, scrubs env, excludes scratch dirs, and fails closed on ok:false', async () => {
     const { remoteDir, cloneRoot, ledgerPath, branch, failedSha } = createRepoWithPrBranch('kb/fix-ci-kb-agent');
     const logsInput = join(makeTempDir('kb-autofix-kbagent-logs-'), 'ci.log');
     writeFileSync(logsInput, 'AssertionError: -1 !== 5\n');
@@ -434,7 +836,7 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
       CI_AUTO_FIX_AGENT_BUDGET: '250000',
     };
 
-    const diag = diagnoseCiFailure({ env: baseEnv });
+    const diag = await diagnoseCiFailure({ env: baseEnv });
     assert.equal(diag.status, 'diagnose_ok');
 
     const patched = applyRepairPatch({ env: { ...baseEnv, LOGS_FILE: diag.logsFile } });
@@ -484,7 +886,7 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
 
   // case: S-440.5
   // case: S-440.9
-  it('captures staged repairs, excludes tracked scratch files, preserves patchFile on post-push error, and enforces PR-exact remote budget', () => {
+  it('captures staged repairs, excludes tracked scratch files, preserves patchFile on post-push error, and enforces PR-exact remote budget', async () => {
     const { remoteDir, seedDir, cloneRoot, ledgerPath, branch, failedSha } = createRepoWithPrBranch('kb/fix-ci-round2');
     // Track a scratch file in the repo so we prove tracked scratch edits are ALSO excluded from patch diff
     mkdirSync(join(seedDir, '.agent-memory'), { recursive: true });
@@ -499,10 +901,6 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
     writeFileSync(logsInput, 'AssertionError\n');
     const baseEnv = {
       ...process.env,
-      GIT_AUTHOR_NAME: 'KB Auto-Fix',
-      GIT_AUTHOR_EMAIL: 'autofix@kblabs.local',
-      GIT_COMMITTER_NAME: 'KB Auto-Fix',
-      GIT_COMMITTER_EMAIL: 'autofix@kblabs.local',
       OWNER: 'kb-labs-team',
       REPO: 'kb-labs',
       BRANCH: branch,
@@ -510,6 +908,7 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
       PR_NUMBER: '77',
       HEAD_REPO_ID: '777',
       BASE_REPO_ID: '777',
+      CI_AUTO_FIX_PUBLISH_MODE: 'push',
       CI_AUTO_FIX_GIT_REMOTE: remoteDir,
       CI_AUTO_FIX_CLONE_ROOT: cloneRoot,
       CI_AUTO_FIX_LEDGER_PATH: ledgerPath,
@@ -538,14 +937,14 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
     // Simulate post-push ledger write failure: patchFile MUST survive so retry succeeds without manual copy!
     const badLedgerDir = makeTempDir('kb-autofix-bad-ledger-');
     // Point ledgerPath to an existing directory so renameSync fails AFTER git push already succeeded.
-    assert.throws(() =>
+    await assert.rejects(() =>
       publishRepairPatch({
         env: { ...baseEnv, PATCH_FILE: patched.patchFile, LOGS_FILE: logsInput, CI_AUTO_FIX_LEDGER_PATH: badLedgerDir },
       }),
     );
     assert.equal(existsSync(patched.patchFile), true, 'patchFile must survive post-push failure for retry');
 
-    const retried = publishRepairPatch({
+    const retried = await publishRepairPatch({
       env: { ...baseEnv, PATCH_FILE: patched.patchFile, LOGS_FILE: logsInput },
     });
     assert.equal(retried.pushed, false);
@@ -577,14 +976,10 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
 
   // case: S-440.8
   // case: S-440.5
-  it('rejects fork PRs, superseded SHAs, and concurrent remote pushes with KB_GIT_PUSH_CONFLICT', () => {
+  it('rejects fork PRs, superseded SHAs, and concurrent remote pushes with KB_GIT_PUSH_CONFLICT', async () => {
     const { remoteDir, seedDir, cloneRoot, ledgerPath, branch, failedSha } = createRepoWithPrBranch('kb/fix-ci-race');
     const baseEnv = {
       ...process.env,
-      GIT_AUTHOR_NAME: 'KB Auto-Fix',
-      GIT_AUTHOR_EMAIL: 'autofix@kblabs.local',
-      GIT_COMMITTER_NAME: 'KB Auto-Fix',
-      GIT_COMMITTER_EMAIL: 'autofix@kblabs.local',
       OWNER: 'kb-labs-team',
       REPO: 'kb-labs',
       BRANCH: branch,
@@ -592,6 +987,7 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
       PR_NUMBER: '43',
       HEAD_REPO_ID: '999',
       BASE_REPO_ID: '777',
+      CI_AUTO_FIX_PUBLISH_MODE: 'push',
       CI_AUTO_FIX_GIT_REMOTE: remoteDir,
       CI_AUTO_FIX_CLONE_ROOT: cloneRoot,
       CI_AUTO_FIX_LEDGER_PATH: ledgerPath,
@@ -599,7 +995,7 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
       CI_AUTO_FIX_SKIP_PR_COMMENT: 'true',
     };
 
-    const fork = diagnoseCiFailure({ env: baseEnv });
+    const fork = await diagnoseCiFailure({ env: baseEnv });
     assert.equal(fork.status, 'rejected');
     assert.equal(fork.reason, 'fork_pr_rejected');
 
@@ -625,13 +1021,13 @@ describe('ci-auto-fix real bare-git pipeline (S-440.5, S-440.8, S-440.9)', () =>
     const humanSha = git(seedDir, ['rev-parse', 'HEAD']);
     git(seedDir, ['push', 'origin', `HEAD:refs/heads/${branch}`]);
 
-    const superseded = diagnoseCiFailure({
+    const superseded = await diagnoseCiFailure({
       env: { ...baseEnv, HEAD_REPO_ID: '777' },
     });
     assert.equal(superseded.status, 'superseded');
     assert.equal(superseded.reason, 'branch_head_advanced');
 
-    assert.throws(
+    await assert.rejects(
       () => publishRepairPatch({ env: { ...baseEnv, HEAD_REPO_ID: '777', PATCH_FILE: patchFile } }),
       (err) => err.code === 'KB_GIT_PUSH_CONFLICT',
     );

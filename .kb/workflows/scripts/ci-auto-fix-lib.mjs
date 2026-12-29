@@ -24,6 +24,9 @@ export const MAX_LOG_BYTES = 64 * 1024;
 export const MAX_LOG_LINES = 300;
 export const EXPECTED_WORKFLOW_NAME = 'CI (PR)';
 export const EXPECTED_WORKFLOW_PATH = '.github/workflows/ci-pr.yml';
+export const AUTO_FIX_BRANCH_PREFIX = 'kb/ci-fix-pr-';
+
+const RAW_TEST_LOG_LINE_RE = /(?:Test Files\s+\d+\s+passed|ℹ\s+tests\s+\d+|\bPASS\b.*\d+\s*ms)/i;
 
 const PROTECTED_EXACT = new Set(['master', 'main', 'develop']);
 const PROTECTED_PREFIXES = ['rc/', 'release/', 'gh-readonly-queue/'];
@@ -127,6 +130,201 @@ export function redactAndBoundLogs(text, { maxBytes = MAX_LOG_BYTES, maxLines = 
  * Remove publishing, Vault, and Gateway credentials before spawning untrusted
  * agent or verification processes against PR-controlled code.
  */
+export function isAutoFixBranch(branch) {
+  if (typeof branch !== 'string') {
+    return false;
+  }
+  return /^kb\/ci-fix-pr-\d+-/i.test(branch.trim());
+}
+
+export function buildAutoFixBranchName({ prNumber, failedSha } = {}) {
+  const normalizedPr = prNumber === undefined || prNumber === null ? '' : String(prNumber).trim();
+  if (!/^[1-9]\d*$/.test(normalizedPr)) {
+    throw new Error('A positive numeric prNumber is required to build an auto-fix branch name.');
+  }
+  const validSha = validateSha(failedSha);
+  if (!validSha) {
+    throw new Error('A valid 40-char failedSha is required to build an auto-fix branch name.');
+  }
+  return `${AUTO_FIX_BRANCH_PREFIX}${normalizedPr}-${validSha.slice(0, 8)}`;
+}
+
+export function resolvePublishMode(env = process.env) {
+  const raw = (env.PUBLISH_MODE || env.CI_AUTO_FIX_PUBLISH_MODE || 'pr').trim().toLowerCase();
+  if (!raw || raw === 'pr') {
+    return 'pr';
+  }
+  if (raw === 'push') {
+    return 'push';
+  }
+  throw new Error(`Invalid CI auto-fix publishMode "${raw}". Expected "pr" or "push".`);
+}
+
+export function sanitizePrSummaryText(text, { maxBytes = 4096, maxLines = 40 } = {}) {
+  const redacted = redactAndBoundLogs(text, { maxBytes, maxLines });
+  return redacted
+    .replaceAll('<!-- kb-labs-assurance-card -->', '')
+    .split('\n')
+    .filter((line) => !RAW_TEST_LOG_LINE_RE.test(line))
+    .map((line) => line.replace(/^(\s*)#{1,3}\s+/, '$1#### '))
+    .join('\n')
+    .trim();
+}
+
+export function buildBrandedCommitMessage({
+  branch,
+  prNumber,
+  failedSha,
+  runId,
+  authorName = 'kb-labs-agent[bot]',
+} = {}) {
+  const subject = `fix(ci): repair CI failure on ${branch}${prNumber ? ` (#${prNumber})` : ''}`;
+  const trailers = [
+    'KB-Labs-Workflow: ci-failure-auto-fix',
+    `KB-Labs-Agent: ${authorName}`,
+    prNumber ? `KB-Labs-Target-PR: #${prNumber}` : null,
+    failedSha ? `KB-Labs-Failed-SHA: ${failedSha}` : null,
+    runId ? `KB-Labs-CI-Run-ID: ${runId}` : null,
+  ].filter(Boolean);
+  return [
+    subject,
+    '',
+    'Autonomous CI repair generated in an isolated clone and verified without publishing credentials.',
+    '',
+    ...trailers,
+  ].join('\n');
+}
+
+export function buildBrandedAutoFixPr({
+  owner,
+  repo,
+  prNumber,
+  branch,
+  publishBranch,
+  failedSha,
+  headSha,
+  runId,
+  patchSummary,
+  verificationSummary,
+  agentSessionId,
+  authorName = 'kb-labs-agent[bot]',
+} = {}) {
+  const shortFailed = String(failedSha ?? '').slice(0, 8);
+  const shortHead = String(headSha ?? '').slice(0, 10);
+  const safeSummary = sanitizePrSummaryText(patchSummary, { maxBytes: 4096, maxLines: 40 })
+    || 'Applied a minimal targeted patch to resolve the failing CI (PR) check.';
+  const safeVerify = sanitizePrSummaryText(verificationSummary, { maxBytes: 2048, maxLines: 20 })
+    || 'Verified in a fresh isolated clone with trusted `secret-guard.mjs --staged` and affected checks.';
+  const ciRunLink = runId && owner && repo
+    ? `https://github.com/${owner}/${repo}/actions/runs/${runId}`
+    : null;
+  const title = `fix(ci): auto-repair CI failure on #${prNumber} (${shortFailed})`;
+  const body = [
+    `> Automated CI repair proposed by **KB Labs Agent** (\`${authorName}\`) for #${prNumber}.`,
+    '',
+    '## Summary',
+    '',
+    `Repairs the failing \`CI (PR)\` check on #${prNumber} (\`${branch}\`) at commit \`${shortFailed}\` via stacked branch \`${publishBranch}\`.`,
+    '',
+    safeSummary,
+    '',
+    '## Product Cases & Architecture',
+    '',
+    '- Covers autonomous CI recovery flow **S-440.10** / **ADR-0071**.',
+    '- Generated inside an isolated disposable clone with publishing credentials scrubbed and pushed via non-force `pushBranchSafe`.',
+    `- Target PR branch \`${branch}\` was not modified directly; review and merge into \`${branch}\` after CI turns green.`,
+    '',
+    '## Verification Highlights',
+    '',
+    `- ${safeVerify}`,
+    '- Trusted `secret-guard.mjs --staged --cwd` passed prior to commit (no `--no-verify`).',
+    `- Commit ancestry verified: repair commit \`${shortHead}\` descends directly from failed commit \`${shortFailed}\`.`,
+    '',
+    '## Reference',
+    '',
+    `- Target PR: #${prNumber} (\`${branch}\`)`,
+    `- Failed commit: \`${failedSha}\``,
+    `- Repair commit: \`${headSha}\``,
+    ciRunLink ? `- Failed CI run: ${ciRunLink}` : null,
+    agentSessionId ? `- KB Labs Agent session: \`${agentSessionId}\`` : null,
+    '- Workflow: `ci-failure-auto-fix`',
+    '',
+    '## Assurance Card',
+    '',
+    '<!-- kb-labs-assurance-card -->',
+    '',
+    '| Field | Value |',
+    '|---|---|',
+    `| Agent | \`${authorName}\` |`,
+    '| Workflow | `ci-failure-auto-fix` |',
+    `| Target PR | #${prNumber} |`,
+    `| Branch | \`${publishBranch}\` -> \`${branch}\` |`,
+    `| Failed SHA | \`${shortFailed}\` |`,
+    `| Repair SHA | \`${shortHead}\` |`,
+    agentSessionId ? `| Agent Session | \`${agentSessionId}\` |` : null,
+    '',
+    '---',
+    `<sub>Generated autonomously by **KB Labs Agent** (\`${authorName}\`) · Workflow \`ci-failure-auto-fix\` · [KB Labs](https://github.com/kb-labs-team/kb-labs)</sub>`,
+  ]
+    .filter((line) => line !== null)
+    .join('\n');
+
+  return { title, body };
+}
+
+export function buildBrandedParentPrComment({
+  mode = 'pr',
+  owner,
+  repo,
+  prNumber,
+  branch,
+  publishBranch,
+  failedSha,
+  headSha,
+  runId,
+  fixPrNumber,
+  fixPrUrl,
+  patchSummary,
+  authorName = 'kb-labs-agent[bot]',
+} = {}) {
+  const shortFailed = String(failedSha ?? '').slice(0, 10);
+  const shortHead = String(headSha ?? '').slice(0, 10);
+  const markerKey = String(headSha ?? failedSha ?? '').slice(0, 12);
+  const safeSummary = sanitizePrSummaryText(patchSummary, { maxBytes: 4096, maxLines: 40 })
+    || 'Targeted repair patch passed isolated verification.';
+  const ciRunLink = runId && owner && repo
+    ? `[#${runId}](https://github.com/${owner}/${repo}/actions/runs/${runId})`
+    : null;
+  const fixPrDisplay = fixPrUrl
+    ? (fixPrNumber ? `[#${fixPrNumber}](${fixPrUrl})` : fixPrUrl)
+    : (fixPrNumber ? `#${fixPrNumber}` : `\`${publishBranch || branch}\``);
+
+  const lines = [
+    '<!-- kb-labs-ci-autofix -->',
+    `<!-- kb-labs-ci-autofix-id:${markerKey} -->`,
+    mode === 'pr'
+      ? '### KB Labs Agent — CI Auto-Fix PR Ready'
+      : '### KB Labs Agent — CI Auto-Fix Commit Pushed',
+    '',
+    '| Field | Value |',
+    '|---|---|',
+    `| Target PR | #${prNumber} (\`${branch}\`) |`,
+    `| Failed SHA | \`${shortFailed}\` |`,
+    `| Repair SHA | \`${shortHead}\` |`,
+    mode === 'pr'
+      ? `| Fix PR | ${fixPrDisplay} (\`${publishBranch}\` -> \`${branch}\`) |`
+      : `| Mode | Direct safe push to \`${branch}\` |`,
+    ciRunLink ? `| Failed CI Run | ${ciRunLink} |` : null,
+    '',
+    safeSummary,
+    '',
+    '---',
+    `<sub>Generated autonomously by **KB Labs Agent** (\`${authorName}\`) · Workflow \`ci-failure-auto-fix\` · [KB Labs](https://github.com/kb-labs-team/kb-labs)</sub>`,
+  ].filter((line) => line !== null);
+
+  return lines.join('\n');
+}
+
 export function scrubPublishingEnv(env = process.env) {
   const out = {};
   for (const [key, value] of Object.entries(env)) {
@@ -138,6 +336,8 @@ export function scrubPublishingEnv(env = process.env) {
     }
     if (
       key.startsWith('KB_GATEWAY_') ||
+      key.startsWith('KB_AGENT_GITHUB_APP_') ||
+      key.startsWith('GIT_CONFIG_') ||
       key.endsWith('_SECRET') ||
       key.endsWith('_TOKEN') ||
       key.endsWith('_PRIVATE_KEY')
@@ -196,6 +396,7 @@ export function createIsolatedClone({
   branch,
   baseDir = tmpdir(),
   label = 'work',
+  env,
   runCmd = run,
 }) {
   if (!remoteUrl || typeof remoteUrl !== 'string') {
@@ -203,15 +404,16 @@ export function createIsolatedClone({
   }
   mkdirSync(baseDir, { recursive: true });
   const cloneDir = mkdtempSync(join(baseDir, `${CLONE_PREFIX}${label}-`));
+  const envOpts = env ? { env } : {};
   try {
     const cloneArgs = ['clone', '--no-hardlinks'];
     if (branch) {
       cloneArgs.push('--branch', branch, '--single-branch');
     }
     cloneArgs.push(remoteUrl, cloneDir);
-    runCmd('git', cloneArgs);
+    runCmd('git', cloneArgs, envOpts);
     if (sha) {
-      runCmd('git', ['checkout', '--detach', sha], { cwd: cloneDir });
+      runCmd('git', ['checkout', '--detach', sha], { cwd: cloneDir, ...envOpts });
     }
     return cloneDir;
   } catch (err) {
@@ -324,21 +526,25 @@ export function countRemoteRepairCommits({
   branch,
   prNumber,
   baseDir = tmpdir(),
+  env,
   runCmd = run,
 }) {
   if (!remoteUrl || !branch) {
     throw new Error('remoteUrl and branch are required to count remote repair commits.');
   }
+  const envOpts = env ? { env } : {};
   const cloneDir = createIsolatedClone({
     remoteUrl,
     branch,
     baseDir,
     label: 'budget',
+    env,
     runCmd,
   });
   try {
-    const res = runCmd('git', ['log', '--format=%s'], {
+    const res = runCmd('git', ['log', '--format=%H%x09%s%x09%B%x1e'], {
       cwd: cloneDir,
+      ...envOpts,
       allowFailure: true,
     });
     if (res.status !== 0) {
@@ -347,15 +553,80 @@ export function countRemoteRepairCommits({
     }
     const baseSubject = `fix(ci): repair CI failure on ${branch}`;
     const exactPrSubject = prNumber ? `${baseSubject} (#${prNumber})` : null;
-    return String(res.stdout ?? '')
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((subject) => {
-        if (exactPrSubject) {
-          return subject === exactPrSubject;
+    const normalizedPr = prNumber === undefined || prNumber === null ? '' : String(prNumber).trim();
+    const validPrNumber = normalizedPr && /^[1-9]\d*$/.test(normalizedPr) ? normalizedPr : null;
+    const squashPrTitlePrefix = validPrNumber ? `fix(ci): auto-repair CI failure on #${validPrNumber} (` : null;
+    const squashPrTitleRe = validPrNumber
+      ? new RegExp(`^fix\\(ci\\): auto-repair CI failure on #${validPrNumber} \\(([0-9a-f]{8})\\)`, 'i')
+      : null;
+    const repairKeys = new Set();
+
+    for (const rawRecord of String(res.stdout ?? '').split('\x1e')) {
+      const record = rawRecord.replace(/^\r?\n/, '');
+      if (!record.trim()) {
+        continue;
+      }
+      const firstTab = record.indexOf('\t');
+      const secondTab = firstTab >= 0 ? record.indexOf('\t', firstTab + 1) : -1;
+      const sha = firstTab >= 0 ? validateSha(record.slice(0, firstTab)) : null;
+      const subject = firstTab >= 0 && secondTab >= 0
+        ? record.slice(firstTab + 1, secondTab).trim()
+        : record.trim();
+      const body = secondTab >= 0 ? record.slice(secondTab + 1) : '';
+
+      const matchesDirectSubject = exactPrSubject
+        ? subject === exactPrSubject
+        : subject === baseSubject || subject.startsWith(`${baseSubject} (#`);
+      const matchesSquashTitle = Boolean(squashPrTitlePrefix && subject.startsWith(squashPrTitlePrefix));
+      const matchesTrailer = Boolean(
+        validPrNumber &&
+        body.includes('KB-Labs-Workflow: ci-failure-auto-fix') &&
+        body.includes(`KB-Labs-Target-PR: #${validPrNumber}`),
+      );
+      if (!matchesDirectSubject && !matchesSquashTitle && !matchesTrailer) {
+        continue;
+      }
+
+      const failedShaMatch = /KB-Labs-Failed-SHA:\s*([0-9a-f]{40})/i.exec(body);
+      const squashShaMatch = squashPrTitleRe ? squashPrTitleRe.exec(subject) : null;
+      if (validPrNumber && failedShaMatch) {
+        repairKeys.add(`pr:${validPrNumber}:${failedShaMatch[1].slice(0, 8).toLowerCase()}`);
+      } else if (validPrNumber && squashShaMatch) {
+        repairKeys.add(`pr:${validPrNumber}:${squashShaMatch[1].toLowerCase()}`);
+      } else {
+        repairKeys.add(sha || subject);
+      }
+    }
+
+    if (validPrNumber) {
+      const pattern = `refs/heads/${AUTO_FIX_BRANCH_PREFIX}${validPrNumber}-*`;
+      const branchShortShaRe = new RegExp(`^refs/heads/${AUTO_FIX_BRANCH_PREFIX}${validPrNumber}-([0-9a-f]{8})$`, 'i');
+      const lsRes = runCmd('git', ['ls-remote', remoteUrl, pattern], {
+        cwd: cloneDir,
+        ...envOpts,
+        allowFailure: true,
+      });
+      if (lsRes.status !== 0) {
+        const detail = (lsRes.stderr || lsRes.stdout || '').trim();
+        throw new Error(`Failed to list stacked auto-fix branches for PR #${validPrNumber} (exit ${lsRes.status})${detail ? `: ${detail}` : ''}`);
+      }
+      for (const rawLine of String(lsRes.stdout ?? '').split('\n')) {
+        const line = rawLine.trim();
+        if (!line) {
+          continue;
         }
-        return subject === baseSubject || subject.startsWith(`${baseSubject} (#`);
-      }).length;
+        const [rawSha, refName] = line.split(/\s+/);
+        const sha = validateSha(rawSha);
+        const branchMatch = refName ? branchShortShaRe.exec(refName) : null;
+        if (branchMatch) {
+          repairKeys.add(`pr:${validPrNumber}:${branchMatch[1].toLowerCase()}`);
+        } else if (sha) {
+          repairKeys.add(sha);
+        }
+      }
+    }
+
+    return repairKeys.size;
   } finally {
     removeCloneSafe(cloneDir);
   }
@@ -426,6 +697,12 @@ export function recordRepairAttempt({
     botShas.add(headSha);
   }
   const records = Array.isArray(existing.records) ? [...existing.records] : [];
+  const alreadyRecorded = records.some(
+    (r) => r && r.failedSha === failedSha && r.headSha === headSha,
+  );
+  if (alreadyRecorded) {
+    return existing;
+  }
   records.push({ failedSha, headSha, runId: runId ?? null, at: nowIso });
   ledger.entries[key] = {
     attempts: Number(existing.attempts || 0) + 1,

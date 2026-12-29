@@ -315,6 +315,7 @@ describe('WorkflowsTriggers', () => {
       headRepoId: '{{event.data.workflow_run.head_repository.id}}',
       baseRepoId: '{{event.data.repository.id}}',
       prNumber: '{{event.data.workflow_run.pull_requests.0.number}}',
+      publishMode: 'pr',
     });
     expect(capturedBody?.idempotencyKeyTemplate).toBe(
       'ci-fix:{{event.data.repository.id}}:{{event.data.workflow_run.id}}:{{event.data.workflow_run.run_attempt}}',

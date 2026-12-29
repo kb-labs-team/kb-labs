@@ -32,17 +32,18 @@ export function applyRepairPatch({ env = process.env, runCmd = run } = {}) {
   const logs = logsFile ? readFileSync(logsFile, 'utf8') : '';
   const remoteUrl = resolveRemoteUrl(env);
   const baseDir = resolveCloneBaseDir(env);
+  const safeEnv = scrubPublishingEnv(env);
 
   const cloneDir = createIsolatedClone({
     remoteUrl,
     sha: failedSha,
     baseDir,
     label: 'patch',
+    env: safeEnv,
     runCmd,
   });
 
   try {
-    const safeEnv = scrubPublishingEnv(env);
     const agentCmd = parseTrustedCommand(env.CI_AUTO_FIX_AGENT_CMD);
     let agentSummary = '';
     let agentSessionId = '';
@@ -68,7 +69,7 @@ export function applyRepairPatch({ env = process.env, runCmd = run } = {}) {
     } else {
       const prompt = [
         `GitHub CI (PR) failed on PR #${prNumber || '?'} branch ${branch} at commit ${failedSha}.`,
-        'Fix only the root cause with minimal changes. Do NOT commit, do NOT push, do NOT pass --no-verify, and do NOT suppress errors with eslint-disable or @ts-ignore.',
+        'Fix only the root cause with minimal changes. Do NOT commit, do NOT push, do NOT pass --no-verify, and do NOT add lint or type suppression directives.',
         '',
         'Redacted CI failure logs:',
         logs,
@@ -124,20 +125,20 @@ export function applyRepairPatch({ env = process.env, runCmd = run } = {}) {
     }
 
     // Refuse if untrusted agent moved HEAD (committed or rewrote refs).
-    const afterHead = validateSha((runCmd('git', ['rev-parse', 'HEAD'], { cwd: cloneDir }).stdout || '').trim());
+    const afterHead = validateSha((runCmd('git', ['rev-parse', 'HEAD'], { cwd: cloneDir, env: safeEnv }).stdout || '').trim());
     if (afterHead !== failedSha) {
       throw new Error(`Isolated patch clone HEAD changed from ${failedSha} to ${afterHead}; refusing patch.`);
     }
 
     const untrackedRaw = (
-      runCmd('git', ['ls-files', '--others', '--exclude-standard'], { cwd: cloneDir }).stdout || ''
+      runCmd('git', ['ls-files', '--others', '--exclude-standard'], { cwd: cloneDir, env: safeEnv }).stdout || ''
     ).trim();
     if (untrackedRaw) {
       for (const file of untrackedRaw.split('\n').filter(Boolean)) {
         if (isAgentScratchPath(file)) {
           continue;
         }
-        runCmd('git', ['add', '--intent-to-add', '--', file], { cwd: cloneDir });
+        runCmd('git', ['add', '--intent-to-add', '--', file], { cwd: cloneDir, env: safeEnv });
       }
     }
 
@@ -150,9 +151,9 @@ export function applyRepairPatch({ env = process.env, runCmd = run } = {}) {
       ':(exclude).kb/traces/**',
     ];
     // Include both staged and unstaged repairs against HEAD while excluding agent scratch paths from the exported diff.
-    const diff = runCmd('git', ['diff', 'HEAD', '--binary', '--no-ext-diff', ...scratchExcludes], { cwd: cloneDir }).stdout || '';
+    const diff = runCmd('git', ['diff', 'HEAD', '--binary', '--no-ext-diff', ...scratchExcludes], { cwd: cloneDir, env: safeEnv }).stdout || '';
     const changedFiles = (
-      runCmd('git', ['diff', 'HEAD', '--name-only', ...scratchExcludes], { cwd: cloneDir }).stdout || ''
+      runCmd('git', ['diff', 'HEAD', '--name-only', ...scratchExcludes], { cwd: cloneDir, env: safeEnv }).stdout || ''
     )
       .split('\n')
       .map((line) => line.trim())

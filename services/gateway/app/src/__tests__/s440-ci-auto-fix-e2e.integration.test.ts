@@ -382,14 +382,22 @@ describe('Red-CI Auto-Fix trigger end-to-end (S-440.6, S-440.8, S-440.9)', () =>
       PATCH_FILE: String(patch.patchFile),
       LOGS_FILE: String(diag.logsFile),
     });
+    expect(push.publishMode).toBe('pr');
+    const publishBranch = String(push.publishBranch);
+    expect(publishBranch).toMatch(/^kb\/ci-fix-pr-42-/);
     const newHeadSha = String(push.headSha);
     expect(newHeadSha).toMatch(/^[0-9a-f]{40}$/);
     expect(newHeadSha).not.toBe(s.failedSha);
+    // Target PR branch remains untouched at failedSha; stacked repair commit is authored by kb-labs-agent[bot].
+    expect(runGit(s.remoteDir, ['rev-parse', `refs/heads/${s.branch}`])).toBe(s.failedSha);
+    expect(runGit(s.remoteDir, ['rev-parse', `refs/heads/${publishBranch}`])).toBe(newHeadSha);
+    expect(runGit(s.remoteDir, ['rev-parse', `refs/heads/${publishBranch}^`])).toBe(s.failedSha);
+    expect(runGit(s.remoteDir, ['log', '-1', '--format=%an', `refs/heads/${publishBranch}`])).toBe('kb-labs-agent[bot]');
 
     // Clear obligations captured during the initial failing webhooks
     s.forwardedObligations.length = 0;
 
-    // Docs Bot success and CI (PR) success on the repaired SHA both forward with semantic correlationKey = newHeadSha
+    // Docs Bot success and CI (PR) success on the stacked publishBranch + repaired SHA both forward with semantic correlationKey = newHeadSha
     await s.sendGithubWebhook('deliv-docs-green', {
       action: 'completed',
       repository: { id: 777, name: 'kb-labs', owner: { login: 'kb-labs-team' } },
@@ -399,7 +407,7 @@ describe('Red-CI Auto-Fix trigger end-to-end (S-440.6, S-440.8, S-440.9)', () =>
         name: 'Docs Bot',
         event: 'pull_request',
         conclusion: 'success',
-        head_branch: s.branch,
+        head_branch: publishBranch,
         head_sha: newHeadSha,
         head_repository: { id: 777 },
       },
@@ -413,7 +421,7 @@ describe('Red-CI Auto-Fix trigger end-to-end (S-440.6, S-440.8, S-440.9)', () =>
         name: 'CI (PR)',
         event: 'pull_request',
         conclusion: 'success',
-        head_branch: s.branch,
+        head_branch: publishBranch,
         head_sha: newHeadSha,
         head_repository: { id: 777 },
       },

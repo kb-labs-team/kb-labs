@@ -25,13 +25,17 @@ export function pushBranchSafe({
   expectedHead,
   remote = 'origin',
   cwd,
+  env,
   runCmd = run,
 } = {}) {
   if (!branchName || typeof branchName !== 'string') {
     throw new Error('branchName is required for pushBranchSafe');
   }
 
-  const execOpts = cwd ? { cwd } : {};
+  const execOpts = {
+    ...(cwd ? { cwd } : {}),
+    ...(env ? { env } : {}),
+  };
   const remoteRef = `refs/heads/${branchName}`;
   const localSha = (runCmd('git', ['rev-parse', 'HEAD'], execOpts).stdout || '').trim();
   if (!localSha) {

@@ -193,11 +193,11 @@ const STARTER_RECIPES: readonly StarterRecipe[] = [
     source: 'conn:github',
     event: 'workflow_run.completed',
     workflowRef: 'ci-failure-auto-fix',
-    match: {
-      'workflow_run.conclusion': 'failure',
-      'workflow_run.event': 'pull_request',
-      'workflow_run.name': 'CI (PR)',
-    },
+    match: Object.fromEntries([
+      ['workflow_run.conclusion', 'failure'],
+      ['workflow_run.event', 'pull_request'],
+      ['workflow_run.name', 'CI (PR)'],
+    ]),
     inputMap: {
       owner: '{{event.data.repository.owner.login}}',
       repo: '{{event.data.repository.name}}',
@@ -208,6 +208,7 @@ const STARTER_RECIPES: readonly StarterRecipe[] = [
       headRepoId: '{{event.data.workflow_run.head_repository.id}}',
       baseRepoId: '{{event.data.repository.id}}',
       prNumber: '{{event.data.workflow_run.pull_requests.0.number}}',
+      publishMode: 'pr',
     },
     idempotencyKeyTemplate: 'ci-fix:{{event.data.repository.id}}:{{event.data.workflow_run.id}}:{{event.data.workflow_run.run_attempt}}',
     concurrencyGroupTemplate: 'ci-fix:{{event.data.repository.id}}:{{event.data.workflow_run.head_branch}}',
