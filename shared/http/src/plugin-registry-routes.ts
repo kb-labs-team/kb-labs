@@ -646,7 +646,6 @@ const studioRegistrySchema = {
               attentionEntry: { type: 'string' },
               requiredPermissions: { type: 'array', items: { type: 'string' } },
             },
-            required: ['entry'],
             additionalProperties: false,
           },
           settings: {

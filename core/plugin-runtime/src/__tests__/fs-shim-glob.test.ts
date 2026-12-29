@@ -598,5 +598,49 @@ describe('fs-shim glob pattern matching', () => {
       expect(matches).not.toContain('.env');
       expect(matches).not.toContain(path.join('config', 'api.key'));
     });
+
+    // case: S-468.1
+    it('allows reading Markdown docs under docs/ whose filenames mention password or credentials while still blocking non-doc or symlinked credential files', async () => {
+      await fs.mkdir(path.join(testDir, 'docs', 'qa', 'scenarios'), { recursive: true });
+      await fs.writeFile(
+        path.join(testDir, 'docs', 'qa', 'scenarios', 'S-101-change-own-password.md'),
+        '# S-101',
+      );
+      await fs.writeFile(
+        path.join(testDir, 'docs', 'qa', 'scenarios', 'S-216-cli-credentials-per-gateway.md'),
+        '# S-216',
+      );
+      await fs.writeFile(path.join(testDir, 'config', 'credentials.json'), '{"secret":true}');
+      await fs.writeFile(path.join(testDir, 'docs', 'password.json'), '{"secret":true}');
+      await fs.symlink(
+        path.join(testDir, 'config', 'credentials.json'),
+        path.join(testDir, 'docs', 'qa', 'scenarios', 'S-999-password-escape.md'),
+      );
+
+      const runtime = createRuntimeAPI({
+        pluginId: 'test-plugin',
+        permissions: { fs: { read: ['docs/**'] } },
+        cwd: testDir,
+        strictFilesystemPermissions: true,
+      });
+
+      await expect(
+        runtime.fs.readFile('docs/qa/scenarios/S-101-change-own-password.md'),
+      ).resolves.toBe('# S-101');
+      await expect(
+        runtime.fs.readFile('docs/qa/scenarios/S-216-cli-credentials-per-gateway.md'),
+      ).resolves.toBe('# S-216');
+
+      const docsGlob = await runtime.fs.glob('docs/qa/scenarios/*.md');
+      expect(docsGlob).toContain(path.join('docs', 'qa', 'scenarios', 'S-101-change-own-password.md'));
+      expect(docsGlob).toContain(path.join('docs', 'qa', 'scenarios', 'S-216-cli-credentials-per-gateway.md'));
+      expect(docsGlob).not.toContain(path.join('docs', 'qa', 'scenarios', 'S-999-password-escape.md'));
+
+      await expect(runtime.fs.readFile('config/credentials.json')).rejects.toThrow(PermissionError);
+      await expect(runtime.fs.readFile('docs/password.json')).rejects.toThrow(PermissionError);
+      await expect(
+        runtime.fs.readFile('docs/qa/scenarios/S-999-password-escape.md'),
+      ).rejects.toThrow(PermissionError);
+    });
   });
 });

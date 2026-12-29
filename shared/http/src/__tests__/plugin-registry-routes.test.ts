@@ -110,6 +110,15 @@ describe('plugin registry routes', () => {
     expect(widget.statusCode).toBe(200);
     expect(widget.headers['content-type']).toContain('javascript');
     expect(widget.body).toContain('fixtureRemote');
+
+    // case: S-468.5 — headless attention-only panel (no panel.entry) serializes cleanly
+    snapshot.manifests[0]!.manifest.studio = {
+      ...snapshot.manifests[0]!.manifest.studio!,
+      panel: { attentionEntry: './Attention' },
+    };
+    const headlessStudioResponse = await app.inject({ method: 'GET', url: '/api/v1/studio/registry' });
+    expect(headlessStudioResponse.statusCode).toBe(200);
+    expect(headlessStudioResponse.json().plugins[0].panel).toEqual({ attentionEntry: './Attention' });
   });
 
   it('rejects widget symlinks that resolve outside the bundle root', async () => {

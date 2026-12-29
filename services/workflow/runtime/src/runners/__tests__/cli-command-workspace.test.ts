@@ -24,7 +24,7 @@ describe('SandboxRunner CLI command workspace routing', () => {
             permissions: {},
             configSection: 'qa',
             cli: {
-              commands: [{ path: 'qa run', handler: 'dist/cli/commands/qa-run.js' }],
+              commands: [{ path: 'qa verify run', handler: 'dist/cli/commands/qa-verify-run.js' }],
             },
           },
         }],
@@ -32,7 +32,7 @@ describe('SandboxRunner CLI command workspace routing', () => {
     } as unknown as IEntityRegistry;
     const runner = new SandboxRunner({ backend, cliApi, workspaceRoot: '/project' });
     const request: StepExecutionRequest = {
-      spec: { name: 'Run scoped QA', uses: 'command:qa run', with: { tasks: 'test' } },
+      spec: { name: 'Run scoped QA verification', uses: 'command:qa verify run', with: { base: 'HEAD' } },
       context: {
         runId: 'run-1',
         jobId: 'run-1:dogfood',
@@ -53,7 +53,7 @@ describe('SandboxRunner CLI command workspace routing', () => {
     expect(backend.execute).toHaveBeenCalledOnce();
     expect(captured?.input).toEqual({
       argv: [],
-      flags: { tasks: 'test' },
+      flags: { base: 'HEAD' },
       cwd: '/project/.worktrees/wt_run-1',
     });
     expect(captured?.workspace).toEqual({ type: 'local', cwd: '/project/.worktrees/wt_run-1' });

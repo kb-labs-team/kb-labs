@@ -1,0 +1,239 @@
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4, 16px);
+  align-items: start;
+}
+
+@container ui-page (min-width: 960px) {
+  .layout {
+    grid-template-columns: 360px minmax(0, 1fr);
+  }
+}
+
+.queueHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding-bottom: var(--space-3, 12px);
+  margin-bottom: var(--space-2, 8px);
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.queueList {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+
+.queueRow {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-3, 12px) var(--space-3, 12px);
+  margin: 0 calc(var(--space-2, 8px) * -1);
+  border: 0;
+  border-radius: var(--radius-control, 6px);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  width: calc(100% + var(--space-4, 16px));
+  transition: background-color var(--motion-fast) var(--ease-standard, ease);
+}
+
+.queueRow + .queueRow {
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.queueRow:hover {
+  background: var(--surface-hover, var(--bg-hover));
+}
+
+.queueRowSelected {
+  background: var(--surface-subtle, var(--bg-tertiary));
+}
+
+.queueRowSelected::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--text-primary);
+}
+
+.queueRow:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: -2px;
+}
+
+.queueRowTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+}
+
+.queueTarget {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queueTitle {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.queueSub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.dot {
+  color: var(--text-tertiary);
+}
+
+.detailStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 16px);
+  overscroll-behavior: contain;
+}
+
+.detailHeader {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  padding-bottom: var(--space-3, 12px);
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.detailMetaLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+}
+
+.detailContext {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.detailTitle {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-primary);
+  margin: 0;
+  text-wrap: balance;
+}
+
+.reasonBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sectionLabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.reasonText {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.diffBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+}
+
+.diffHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+}
+
+.choiceBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+}
+
+.footerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3, 12px);
+  padding-top: var(--space-3, 12px);
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.footerActions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  margin-left: auto;
+}
+
+.readOnlyNotice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.decidedMeta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
+  padding: var(--space-3, 12px);
+  border-radius: var(--radius-control, 6px);
+  background: var(--surface-subtle, var(--bg-tertiary));
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.receiptRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}

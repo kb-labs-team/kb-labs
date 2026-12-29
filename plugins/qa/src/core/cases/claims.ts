@@ -1,7 +1,22 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import type { QACase, QACaseClaim, QACaseClaimKind } from '../../contracts/index.js';
+import type { QACase, QACaseClaim, QACaseClaimKind, QAClaimTrust } from '../../contracts/index.js';
 import type { QACatalogDiagnostic } from './catalog.js';
+
+const DEFAULT_QUARANTINED_CLAIM_SOURCES = [
+  'tools/kb-journey/suites/installer/p0_core_suite.go',
+] as const;
+
+export function isQuarantinedClaimSource(source: string): boolean {
+  const normalized = source.replaceAll('\\', '/');
+  return DEFAULT_QUARANTINED_CLAIM_SOURCES.some(
+    entry => normalized === entry || normalized.endsWith(`/${entry}`),
+  );
+}
+
+export function resolveClaimTrust(claim: Pick<QACaseClaim, 'source'>): QAClaimTrust {
+  return isQuarantinedClaimSource(claim.source) ? 'untrusted' : 'trusted';
+}
 
 const CLAIM_ID = /^(?:S|PC)-\d{3}\.\d+$/;
 const CLAIM_ID_LITERAL = /["']((?:S|PC)-\d{3}\.\d+)["']/g;

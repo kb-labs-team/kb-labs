@@ -4,7 +4,8 @@ title: QA — resolve DevKit from the owning project in workflow worktrees
 persona: developer
 area: quality
 priority: P1
-status: active
+status: historical
+superseded_by: S-468
 release: false
 modes: [local]
 surfaces: [cli]

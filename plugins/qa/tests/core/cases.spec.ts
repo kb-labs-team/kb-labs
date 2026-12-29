@@ -29,7 +29,7 @@ function run(mode: QACaseRunResult['mode'], claimId: string, status: 'PASS' | 'F
 }
 
 describe('QA case catalog diagnostics', () => {
-  // case: S-333.3
+  // case: S-328.5
   it('rejects duplicate case IDs with a diagnostic on the colliding file', () => {
     const directory = fixture();
     writeFileSync(join(directory, 'S-010.md'), caseDocument('S-010'));
