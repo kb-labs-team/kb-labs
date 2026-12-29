@@ -1,7 +1,7 @@
 {
   "source": "core/platform/src/error-envelope/errors.catalog.json",
   "version": 1,
-  "totalCodes": 324,
+  "totalCodes": 327,
   "environmentVariables": [
     "KB_API_TOKEN",
     "KB_AUTH_NO_BROWSER",
@@ -3293,6 +3293,16 @@
           "hint": "Inspect the local log and the diagnostic dossier, fix the reported cause and run \"kb-create update\" again."
         },
         {
+          "code": "KB_UPDATE_CONFLICT",
+          "stage": "update",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "Another platform lifecycle operation is already in progress.",
+          "hint": "Wait for the active update or restart to finish before starting another."
+        },
+        {
           "code": "KB_UPDATE_DOWNGRADE_REFUSED",
           "stage": "update",
           "severity": "error",
@@ -3351,6 +3361,26 @@
           "httpStatus": 500,
           "message": "Update cannot change or create installation secret {secret}.",
           "hint": "Stop the host and run `kb-create apply` with the required `--secret-env` mapping."
+        },
+        {
+          "code": "KB_UPDATE_SELF_UPDATE_UNSUPPORTED",
+          "stage": "update",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "Self-update is not supported in this deployment mode.",
+          "hint": "Use the operator update command shown in Administration → Updates."
+        },
+        {
+          "code": "KB_UPDATE_STALE_PLAN",
+          "stage": "update",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The release catalog changed since this update was previewed.",
+          "hint": "Refresh Administration → Updates to review the latest catalog and compatibility report before applying."
         },
         {
           "code": "KB_UPDATE_VERIFY_FAILED",

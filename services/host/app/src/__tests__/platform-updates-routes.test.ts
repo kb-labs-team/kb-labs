@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PERMISSIONS } from '@kb-labs/core-contracts';
+import { PERMISSIONS, type AuthenticatedPrincipal } from '@kb-labs/core-contracts';
 import type { AuthContext } from '@kb-labs/gateway-contracts';
 import {
   buildCompatibilityPreflight,
@@ -39,7 +39,7 @@ function makeAuthContext(overrides: Partial<AuthContext> & { isOwner?: boolean }
   } as AuthContext;
 }
 
-function makePrincipal(auth: AuthContext): Record<string, unknown> {
+function makePrincipal(auth: AuthContext): AuthenticatedPrincipal {
   if (auth.source === 'api-token') {
     return {
       kind: 'pat',
@@ -47,6 +47,8 @@ function makePrincipal(auth: AuthContext): Record<string, unknown> {
       ownerUserId: auth.userId,
       tenantId: auth.namespaceId,
       assurance: 'none',
+      allowedProjectIds: [],
+      allowedPermissions: auth.permissions,
     };
   }
   const extra = auth as unknown as { assurance?: string; isOwner?: boolean };
@@ -54,8 +56,8 @@ function makePrincipal(auth: AuthContext): Record<string, unknown> {
     kind: 'human',
     userId: auth.userId,
     tenantId: auth.namespaceId,
-    source: auth.source ?? 'browser-session',
-    assurance: extra.assurance ?? 'browser-operator',
+    source: 'browser-session',
+    assurance: (extra.assurance ?? 'browser-operator') as 'browser-operator',
     isOwner: extra.isOwner ?? false,
   };
 }
@@ -234,7 +236,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
     app.addHook('onRequest', async (req) => {
       (req as typeof req & { authContext?: AuthContext }).authContext = makeAuthContext();
     });
-    await createPlatformUpdatesRoutes({
+    await app.register(createPlatformUpdatesRoutes({
       platformRoot: '/tmp/install/versions/2.124.0',
       bootId: 'boot-1',
       authEnabled: true,
@@ -242,7 +244,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
       platformConfig: { updates: { checkEnabled: true, indexUrl: catalogUrl, deploymentMode: 'local-managed' } },
       allowlistedMirrors: [new URL(catalogUrl).origin],
       getCurrentVersion: async () => ({ version: '2.124.0', channel: 'stable' }),
-    })(app);
+    }));
 
     const okRes = await app.inject({ method: 'GET', url: '/api/v1/admin/platform/updates' });
     expect(okRes.statusCode).toBe(200);
@@ -256,7 +258,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
       (req as typeof req & { authContext?: AuthContext }).authContext = makeAuthContext();
     });
     let cancelled = false;
-    await createPlatformUpdatesRoutes({
+    await bigApp.register(createPlatformUpdatesRoutes({
       platformRoot: '/tmp/install/versions/2.124.0',
       bootId: 'boot-1',
       authEnabled: true,
@@ -274,7 +276,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
         });
         return new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } });
       },
-    })(bigApp);
+    }));
     const bigRes = await bigApp.inject({ method: 'GET', url: '/api/v1/admin/platform/updates' });
     expect(bigRes.statusCode).toBe(200);
     expect(bigRes.json().data.lastError.code).toBe('KB_UPDATE_DOWNLOAD_FAILED');
@@ -287,7 +289,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
     staleApp.addHook('onRequest', async (req) => {
       (req as typeof req & { authContext?: AuthContext }).authContext = makeAuthContext();
     });
-    await createPlatformUpdatesRoutes({
+    await staleApp.register(createPlatformUpdatesRoutes({
       platformRoot: '/tmp/install/versions/2.124.0',
       bootId: 'boot-1',
       authEnabled: true,
@@ -299,7 +301,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
         if (shouldFail) throw new Error('network down');
         return new Response(JSON.stringify(catalogBody), { status: 200, headers: { 'content-type': 'application/json' } });
       },
-    })(staleApp);
+    }));
     await staleApp.inject({ method: 'GET', url: '/api/v1/admin/platform/updates' });
     shouldFail = true;
     const applyRes = await staleApp.inject({
@@ -333,7 +335,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
       platformConfig: { updates: { checkEnabled: false, indexUrl: catalogUrl } },
       allowlistedMirrors: [new URL(catalogUrl).origin],
     });
-    await routes(app);
+    await app.register(routes);
     const getRes = await app.inject({ method: 'GET', url: '/api/v1/admin/platform/updates' });
     const postRes = await app.inject({ method: 'POST', url: '/api/v1/admin/platform/updates/check' });
     expect(getRes.statusCode).toBe(200);
@@ -377,14 +379,14 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
     containerApp.addHook('onRequest', async (req) => {
       (req as typeof req & { authContext?: AuthContext }).authContext = makeAuthContext();
     });
-    await createPlatformUpdatesRoutes({
+    await containerApp.register(createPlatformUpdatesRoutes({
       platformRoot: '/app',
       bootId: 'boot-1',
       authEnabled: true,
       launcherClient: makeStubLauncher({ isAvailable: async () => false }),
       platformConfig: { updates: { checkEnabled: true, indexUrl: catalogUrl, deploymentMode: 'container' } },
       allowlistedMirrors: [new URL(catalogUrl).origin],
-    })(containerApp);
+    }));
 
     const containerApply = await containerApp.inject({
       method: 'POST',
@@ -405,7 +407,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
       r.authContext = currentAuth;
       r.principal = makePrincipal(currentAuth);
     });
-    await createPlatformUpdatesRoutes({
+    await localApp.register(createPlatformUpdatesRoutes({
       platformRoot: '/tmp/install/versions/2.124.0',
       bootId: 'boot-1',
       authEnabled: true,
@@ -414,7 +416,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
       platformConfig: { updates: { checkEnabled: true, indexUrl: catalogUrl, deploymentMode: 'local-managed' } },
       allowlistedMirrors: [new URL(catalogUrl).origin],
       listInstalledExtensions: async () => installedExts,
-    })(localApp);
+    }));
 
     const statusRes = await localApp.inject({ method: 'GET', url: '/api/v1/admin/platform/updates' });
     expect(statusRes.statusCode).toBe(200);
@@ -529,7 +531,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
     conflictApp.addHook('onRequest', async (req) => {
       (req as typeof req & { authContext?: AuthContext }).authContext = makeAuthContext();
     });
-    await createPlatformUpdatesRoutes({
+    await conflictApp.register(createPlatformUpdatesRoutes({
       platformRoot: '/tmp/install/versions/2.124.0',
       bootId: 'boot-1',
       authEnabled: true,
@@ -540,7 +542,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
       }),
       platformConfig: { updates: { checkEnabled: true, indexUrl: catalogUrl, deploymentMode: 'local-managed' } },
       allowlistedMirrors: [new URL(catalogUrl).origin],
-    })(conflictApp);
+    }));
     const conflictRes = await conflictApp.inject({
       method: 'POST',
       url: '/api/v1/admin/platform/updates/apply',
@@ -573,7 +575,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
     const tmpRoot = mkdtempSync(path.join(tmpdir(), 'kb-upd-restart-'));
     mkdirSync(path.join(tmpRoot, '.kb'), { recursive: true });
     let capturedUpdateOperationId: string | undefined;
-    await createPlatformAdaptersRoutes({
+    await app.register(createPlatformAdaptersRoutes({
       platformRoot: tmpRoot,
       bootId: 'boot-1',
       authEnabled: true,
@@ -605,7 +607,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
           updatedAt: '2026-12-29T00:00:00Z',
         }),
       }),
-    })(app);
+    }));
 
     // Caller omits targetVersion and lacks PLATFORM_UPDATES_MANAGE -> STILL DENIED 403!
     const downgraded = await app.inject({
@@ -782,7 +784,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
         badLockApp.addHook('onRequest', async (req) => {
           (req as typeof req & { authContext?: AuthContext }).authContext = makeAuthContext();
         });
-        await createPlatformUpdatesRoutes({
+        await badLockApp.register(createPlatformUpdatesRoutes({
           platformRoot: badLockRoot,
           bootId: 'boot-1',
           authEnabled: true,
@@ -790,7 +792,7 @@ describe('platform-updates-routes (ADR-0073 / S-474)', () => {
           platformConfig: { updates: { checkEnabled: true, indexUrl: catalogUrl, deploymentMode: 'local-managed' } },
           allowlistedMirrors: [new URL(catalogUrl).origin],
           listInstalledExtensions: async () => readMarketplaceV3InstalledPlugins(badLockRoot),
-        })(badLockApp);
+        }));
         catalogBody = {
           digest: 'sha256:bad-lock',
           platforms: [{ version: '2.125.0', channel: 'stable', releaseNotes: 'Patch' }],

@@ -2,10 +2,20 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
+  gap: 8px 14px;
   margin-bottom: 16px;
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+.checkBtn {
+  margin-left: auto;
+}
+
+@media (max-width: 767px) {
+  .checkBtn {
+    margin-left: 0;
+  }
 }
 
 .versionMono {

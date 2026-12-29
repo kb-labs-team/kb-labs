@@ -332,26 +332,20 @@ export function UpdatesPage({ onReloadAssets }: UpdatesPageProps = {}) {
             <UITimestamp value={data.lastSuccessfulCheckAt} />
           </span>
         )}
-        <UIButton
-          size="small"
-          disabled={!data.checkEnabled}
-          loading={checkMutation.isPending}
-          onClick={() => void checkMutation.mutateAsync()}
-        >
-          {t('admin.updates.checkNow', undefined, 'Check now')}
-        </UIButton>
+        {!(data.lastError && !available && !data.pendingRestart) && (
+          <UIButton
+            className={styles.checkBtn}
+            size="small"
+            disabled={!data.checkEnabled}
+            loading={checkMutation.isPending}
+            onClick={() => void checkMutation.mutateAsync()}
+          >
+            {t('admin.updates.checkNow', undefined, 'Check now')}
+          </UIButton>
+        )}
       </div>
 
-      {!data.checkEnabled && (
-        <UIAlert
-          variant="info"
-          showIcon
-          message={t('admin.updates.checksDisabled', undefined, 'Update checks are disabled by configuration.')}
-          style={{ marginBottom: 16 }}
-        />
-      )}
-
-      {data.lastError && (
+      {data.lastError && (available || data.pendingRestart) && (
         <UIAlert
           variant="warning"
           showIcon
@@ -599,10 +593,12 @@ export function UpdatesPage({ onReloadAssets }: UpdatesPageProps = {}) {
           <div className={styles.panelHeader}>
             <div>
               <h2 className={styles.panelTitle}>
+                <span className={`${styles.marker} ${styles.markerWarning}`} />
                 {t('admin.updates.unavailableTitle', undefined, 'Update status unavailable')}
               </h2>
               <p className={styles.panelDesc}>
                 {data.lastError.message}
+                {data.lastError.hint ? ` ${data.lastError.hint}` : ''}
               </p>
             </div>
             <UIButton size="small" onClick={() => void checkMutation.mutateAsync()}>

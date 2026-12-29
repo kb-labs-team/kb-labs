@@ -9067,8 +9067,8 @@
 
 **`e2e/studio/scenarios/default/cases/platform-updates.spec.ts`**
 
-- Navigation settings reorders pinned apps via arrows and drag-and-drop and persists across reload @S-395.9
-- Administration -> Updates renders honestly across desktop, tablet, mobile and EN/RU @S-474.1 @S-474.7 @S-474.15
+- Navigation settings reorders pinned apps via buttons and persists across reload @S-395.9
+- Administration -> Updates executes real check API and renders cleanly across viewports, themes, and locales @S-474.1 @S-474.7 @S-474.15
 
 **`e2e/studio/scenarios/default/cases/project-create-empty.spec.ts`**
 
