@@ -9,6 +9,7 @@ import {
 import { IPC_ADAPTER_ROUTES, resolveIPCAdapter, resolveIPCMethod } from '../ipc/adapter-route.js';
 import { DocumentDatabaseProxy } from '../proxy/document-database-proxy.js';
 import { KVStoreProxy } from '../proxy/kv-store-proxy.js';
+import { CacheProxy } from '../proxy/cache-proxy.js';
 import { createProxyPlatform } from '../proxy/create-proxy-platform.js';
 import type { ITransport } from '../transport/transport.js';
 
@@ -122,5 +123,61 @@ describe('IPC adapter routes', () => {
   it('omits processExecutor from createProxyPlatform', () => {
     const platform = createProxyPlatform({ transport });
     expect(platform.processExecutor).toBeUndefined();
+  });
+
+  it('maps unsupported remote cache zremrangebyscore to UnsupportedCacheOperationError without masking real errors', async () => {
+    const unsupportedTransport: ITransport = {
+      ...transport,
+      send: async () => ({
+        version: 1,
+        type: 'adapter:response',
+        requestId: '1',
+        error: {
+          __type: 'Error',
+          name: 'Error',
+          message: "Method 'zremrangebyscore' not found on adapter 'cache'",
+        },
+      }),
+    };
+    const unsupportedProxy = new CacheProxy(unsupportedTransport);
+    await expect(unsupportedProxy.zremrangebyscore('events:t', 0, 100)).rejects.toMatchObject({
+      name: 'UnsupportedCacheOperationError',
+    });
+
+    const unexposedTransport: ITransport = {
+      ...transport,
+      send: async () => ({
+        version: 1,
+        type: 'adapter:response',
+        requestId: '1b',
+        error: {
+          __type: 'Error',
+          name: 'Error',
+          message: "Method 'zremrangebyscore' is not exposed on adapter 'cache'",
+        },
+      }),
+    };
+    const unexposedProxy = new CacheProxy(unexposedTransport);
+    await expect(unexposedProxy.zremrangebyscore('events:t', 0, 100)).rejects.toMatchObject({
+      name: 'UnsupportedCacheOperationError',
+    });
+
+    const transientTransport: ITransport = {
+      ...transport,
+      send: async () => ({
+        version: 1,
+        type: 'adapter:response',
+        requestId: '2',
+        error: {
+          __type: 'Error',
+          name: 'Error',
+          message: 'broker connection reset',
+        },
+      }),
+    };
+    const transientProxy = new CacheProxy(transientTransport);
+    await expect(transientProxy.zremrangebyscore('events:t', 0, 100)).rejects.toThrow(
+      'broker connection reset',
+    );
   });
 });
