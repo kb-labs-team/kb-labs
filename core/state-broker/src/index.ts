@@ -99,6 +99,7 @@ export interface StateBroker {
   zadd(key: string, score: number, member: string): Promise<void>;
   zrangebyscore(key: string, min: number, max: number): Promise<string[]>;
   zrem(key: string, member: string): Promise<void>;
+  zremrangebyscore(key: string, min: number, max: number): Promise<number>;
 
   /**
    * Get broker statistics

@@ -28,11 +28,17 @@ type JournalRecord =
 
 const DEFAULT_TTL_MS = 300_000;
 const DEFAULT_SORTED_SET_TTL_MS = 24 * 60 * 60 * 1000;
-const COMPACT_AFTER_RECORDS = 1_000;
+const DEFAULT_COMPACT_AFTER_RECORDS = 1_000;
+const DEFAULT_COMPACT_AFTER_BYTES = 32 * 1024 * 1024;
+const COMPACTION_FAILURE_COOLDOWN_MS = 30_000;
 const processKernelWriterLocks = new Set<string>();
 
 export interface AppendOnlyJournalOptions {
   sortedSetTtlMs?: number;
+  /** Minimum appended records since last compaction before compacting. */
+  compactAfterRecords?: number;
+  /** Minimum appended UTF-8 bytes since last compaction before compacting. */
+  compactAfterBytes?: number;
 }
 
 /** StateBroker backend that syncs every resolved mutation to a local journal. */
@@ -42,9 +48,16 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
   private readonly kernelLockPath: string;
   private readonly ownerToken: string;
   private readonly sortedSetTtlMs: number;
+  private readonly compactAfterRecords: number;
+  private readonly compactAfterBytes: number;
   private readonly keyExpiries = new Map<string, number>();
   private writeQueue: Promise<void> = Promise.resolve();
-  private journalRecords = 0;
+  private appendedRecords = 0;
+  private appendedBytes = 0;
+  private snapshotRecordCount = 0;
+  private snapshotBytes = 0;
+  private compactionCount = 0;
+  private nextCompactionRetryAt = 0;
   private corrupted = false;
   private corruptionKind: JournalCorruptionKind | null = null;
   private lockOwned = false;
@@ -63,6 +76,16 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
       typeof configuredSortedSetTtl === 'number' && Number.isFinite(configuredSortedSetTtl) && configuredSortedSetTtl > 0
         ? configuredSortedSetTtl
         : DEFAULT_SORTED_SET_TTL_MS;
+    const configuredRecords = options?.compactAfterRecords;
+    this.compactAfterRecords =
+      typeof configuredRecords === 'number' && Number.isFinite(configuredRecords) && configuredRecords > 0
+        ? Math.floor(configuredRecords)
+        : DEFAULT_COMPACT_AFTER_RECORDS;
+    const configuredBytes = options?.compactAfterBytes;
+    this.compactAfterBytes =
+      typeof configuredBytes === 'number' && Number.isFinite(configuredBytes) && configuredBytes > 0
+        ? Math.floor(configuredBytes)
+        : DEFAULT_COMPACT_AFTER_BYTES;
   }
 
   static async open(
@@ -90,6 +113,10 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
 
   get journalCorruptionKind(): JournalCorruptionKind | null {
     return this.corruptionKind;
+  }
+
+  get compactions(): number {
+    return this.compactionCount;
   }
 
   override async set<T>(key: string, value: T, ttl = DEFAULT_TTL_MS): Promise<void> {
@@ -140,12 +167,24 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
       const next = entries.filter((entry) => entry.member !== member);
       next.push({ score, member });
       next.sort((left, right) => left.score - right.score || left.member.localeCompare(right.member));
-      return next;
+      return { next, changed: true, removed: 0 };
     });
   }
 
   override async zrem(key: string, member: string): Promise<void> {
-    await this.mutateSortedSet(key, (entries) => entries.filter((entry) => entry.member !== member));
+    await this.mutateSortedSet(key, (entries) => {
+      const next = entries.filter((entry) => entry.member !== member);
+      const removed = entries.length - next.length;
+      return { next, changed: removed > 0, removed };
+    });
+  }
+
+  override async zremrangebyscore(key: string, min: number, max: number): Promise<number> {
+    return this.mutateSortedSet(key, (entries) => {
+      const next = entries.filter((entry) => entry.score < min || entry.score > max);
+      const removed = entries.length - next.length;
+      return { next, changed: removed > 0, removed };
+    });
   }
 
   override async stop(): Promise<void> {
@@ -325,11 +364,18 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
 
   private async mutateSortedSet(
     key: string,
-    update: (entries: Array<{ score: number; member: string }>) => Array<{ score: number; member: string }>,
-  ): Promise<void> {
-    await this.enqueue(async () => {
+    update: (entries: Array<{ score: number; member: string }>) => {
+      next: Array<{ score: number; member: string }>;
+      changed: boolean;
+      removed: number;
+    },
+  ): Promise<number> {
+    return this.enqueue(async () => {
       const entries = (await super.get<Array<{ score: number; member: string }>>(key)) ?? [];
-      const next = update(entries);
+      const { next, changed, removed } = update(entries);
+      if (!changed) {
+        return removed;
+      }
       const now = Date.now();
       const existingExpiresAt = this.keyExpiries.get(key);
       const minExpiresAt = now + this.sortedSetTtlMs;
@@ -342,6 +388,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
       // This mutation already runs inside writeQueue; bypass the public set override.
       await super.set(key, next, Math.max(0, expiresAt - Date.now()));
       await this.compactIfNeeded();
+      return removed;
     });
   }
 
@@ -360,6 +407,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
 
   private async append(record: JournalRecord): Promise<void> {
     const line = `${JSON.stringify(record)}\n`;
+    const lineBytes = Buffer.byteLength(line, 'utf8');
     if (this.journalWriteFailure !== undefined) {
       throw this.journalWriteFailure;
     }
@@ -380,7 +428,8 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
         await handle.close();
       }
       if (created) {await syncDirectoryChain(path.dirname(this.journalPath));}
-      this.journalRecords++;
+      this.appendedRecords++;
+      this.appendedBytes += lineBytes;
     } catch (error) {
       this.journalWriteFailure = error;
       throw error;
@@ -397,6 +446,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
     }
 
     let verifiedBytes = 0;
+    let replayedRecords = 0;
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let lineStart = 0;
     while (lineStart < contents.length) {
@@ -431,7 +481,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
       }
       await this.apply(parsed);
       verifiedBytes = lineEnd + 1;
-      this.journalRecords++;
+      replayedRecords++;
       lineStart = lineEnd + 1;
     }
 
@@ -444,6 +494,24 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
         await handle.close();
       }
     }
+
+    // Seed frozen compaction baseline from the live state once after replay.
+    const liveEntries = this.snapshotEntries();
+    let liveBytes = 0;
+    for (const entry of liveEntries) {
+      const serialized = `${JSON.stringify({
+        version: 1,
+        operation: 'set',
+        key: entry.key,
+        value: entry.value,
+        expiresAt: entry.expiresAt,
+      })}\n`;
+      liveBytes += Buffer.byteLength(serialized, 'utf8');
+    }
+    this.snapshotRecordCount = liveEntries.length;
+    this.snapshotBytes = liveBytes;
+    this.appendedRecords = Math.max(0, replayedRecords - liveEntries.length);
+    this.appendedBytes = Math.max(0, verifiedBytes - liveBytes);
   }
 
   private async apply(record: JournalRecord): Promise<void> {
@@ -453,6 +521,10 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
         if (ttl > 0) {
           this.keyExpiries.set(record.key, record.expiresAt);
           await super.set(record.key, record.value, ttl);
+        } else {
+          // A newer expired write supersedes any earlier live value for this key.
+          this.keyExpiries.delete(record.key);
+          await super.delete(record.key);
         }
         return;
       }
@@ -468,37 +540,60 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
   }
 
   private async compactIfNeeded(): Promise<void> {
-    if (this.journalRecords < COMPACT_AFTER_RECORDS) {return;}
+    const recordBudget = Math.max(this.compactAfterRecords, this.snapshotRecordCount);
+    const byteBudget = Math.max(this.compactAfterBytes, this.snapshotBytes);
+    if (this.appendedRecords < recordBudget && this.appendedBytes < byteBudget) {return;}
+    if (Date.now() < this.nextCompactionRetryAt) {return;}
+
     const entries = this.snapshotEntries();
     this.keyExpiries.clear();
     for (const entry of entries) {
       this.keyExpiries.set(entry.key, entry.expiresAt);
     }
     const temporaryPath = `${this.journalPath}.${process.pid}.${Date.now()}.tmp`;
-    const handle = await open(temporaryPath, 'w');
+    let renamed = false;
+    let writtenBytes = 0;
     try {
-      for (const entry of entries) {
-        const record: JournalRecord = {
-          version: 1,
-          operation: 'set',
-          key: entry.key,
-          value: entry.value,
-          expiresAt: entry.expiresAt,
-        };
-        await handle.writeFile(`${JSON.stringify(record)}\n`, 'utf8');
+      const handle = await open(temporaryPath, 'w');
+      try {
+        for (const entry of entries) {
+          const line = `${JSON.stringify({
+            version: 1,
+            operation: 'set',
+            key: entry.key,
+            value: entry.value,
+            expiresAt: entry.expiresAt,
+          })}\n`;
+          await handle.writeFile(line, 'utf8');
+          writtenBytes += Buffer.byteLength(line, 'utf8');
+        }
+        await handle.sync();
+      } finally {
+        await handle.close();
       }
-      await handle.sync();
-    } finally {
-      await handle.close();
+      await rename(temporaryPath, this.journalPath);
+      renamed = true;
+      const directory = await open(path.dirname(this.journalPath), 'r');
+      try {
+        await directory.sync();
+      } finally {
+        await directory.close();
+      }
+      this.snapshotRecordCount = entries.length;
+      this.snapshotBytes = writtenBytes;
+      this.appendedRecords = 0;
+      this.appendedBytes = 0;
+      this.compactionCount++;
+      this.nextCompactionRetryAt = 0;
+    } catch (error) {
+      if (renamed) {
+        // Journal file was already replaced; directory durability is uncertain, latch failure.
+        this.journalWriteFailure = error;
+        throw error;
+      }
+      await rm(temporaryPath, { force: true }).catch(() => undefined);
+      this.nextCompactionRetryAt = Date.now() + COMPACTION_FAILURE_COOLDOWN_MS;
     }
-    await rename(temporaryPath, this.journalPath);
-    const directory = await open(path.dirname(this.journalPath), 'r');
-    try {
-      await directory.sync();
-    } finally {
-      await directory.close();
-    }
-    this.journalRecords = entries.length;
   }
 }
 
