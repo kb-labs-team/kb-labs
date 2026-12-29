@@ -105,6 +105,7 @@ export function callClaude({
   noSessionPersistence = false,
   mergeStderr = false,
   cwd,
+  env,
 } = {}) {
   const args = [];
   if (!viaStdin) args.push('-p', prompt);
@@ -114,6 +115,7 @@ export function callClaude({
 
   const res = spawnSync('claude', args, {
     cwd,
+    env: env ?? process.env,
     input: viaStdin ? prompt : undefined,
     encoding: 'utf8',
     maxBuffer: 1024 * 1024 * 256,

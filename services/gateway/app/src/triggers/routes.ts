@@ -1165,8 +1165,15 @@ export function registerTriggerRoutes(
           : null;
         const allowedPluginIds = asStringArray(body.derivedGrant.allowedPluginIds) ?? [];
         const allowedPermissions = asStringArray(body.derivedGrant.allowedPermissions) ?? [];
+        const hasExplicitShell = Object.prototype.hasOwnProperty.call(body.derivedGrant, 'shell');
         const shellRaw = isRecord(body.derivedGrant.shell) ? body.derivedGrant.shell : undefined;
         const shellAllow = shellRaw ? asStringArray(shellRaw.allow) : undefined;
+        const nextShell =
+          shellAllow !== undefined
+            ? { allow: shellAllow, runtime: 'sandbox' as const }
+            : hasExplicitShell && body.derivedGrant.shell === null
+              ? undefined
+              : previousGrant?.shell;
         const grantInput: UpsertAutomationGrantParams = {
           grantId: targetGrantId,
           tenantId: auth.namespaceId,
@@ -1175,14 +1182,7 @@ export function registerTriggerRoutes(
           trigger: 'event',
           allowedPluginIds,
           allowedPermissions,
-          ...(shellAllow
-            ? {
-                shell: {
-                  allow: shellAllow,
-                  runtime: 'sandbox' as const,
-                },
-              }
-            : {}),
+          ...(nextShell ? { shell: nextShell } : {}),
           configuredByUserId: auth.userId,
         };
         if (previousGrant) {
@@ -1549,7 +1549,7 @@ export function registerTriggerRoutes(
       };
 
       const matched = evaluateEventMatch(subscription, event);
-      const renderedInputs = renderTriggerInputs(subscription.inputMap, event, subscription);
+      const renderedInputs = renderTriggerInputs(subscription.inputMap ?? subscription.inputs, event, subscription);
       const idempotencyKey = computeTriggerIdempotencyKey(subscription, event, {
         deliveryId: 'dlv_dry_run',
       });

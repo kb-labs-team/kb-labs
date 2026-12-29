@@ -300,9 +300,45 @@ describe('WorkflowsTriggers', () => {
     });
     expect(capturedBody?.source).toBe('conn:qa-review-github');
     expect(capturedBody?.workflowRef).toBe('ci-failure-auto-fix');
+    expect(capturedBody?.match).toEqual({
+      'workflow_run.conclusion': 'failure',
+      'workflow_run.event': 'pull_request',
+      'workflow_run.name': 'CI (PR)',
+    });
+    expect(capturedBody?.inputMap).toEqual({
+      owner: '{{event.data.repository.owner.login}}',
+      repo: '{{event.data.repository.name}}',
+      branch: '{{event.data.workflow_run.head_branch}}',
+      failedSha: '{{event.data.workflow_run.head_sha}}',
+      workflowRunId: '{{event.data.workflow_run.id}}',
+      runAttempt: '{{event.data.workflow_run.run_attempt}}',
+      headRepoId: '{{event.data.workflow_run.head_repository.id}}',
+      baseRepoId: '{{event.data.repository.id}}',
+      prNumber: '{{event.data.workflow_run.pull_requests.0.number}}',
+    });
+    expect(capturedBody?.idempotencyKeyTemplate).toBe(
+      'ci-fix:{{event.data.repository.id}}:{{event.data.workflow_run.id}}:{{event.data.workflow_run.run_attempt}}',
+    );
+    expect(capturedBody?.concurrencyGroupTemplate).toBe(
+      'ci-fix:{{event.data.repository.id}}:{{event.data.workflow_run.head_branch}}',
+    );
+    expect(capturedBody?.concurrencyPolicy).toBe('skip');
+    expect(capturedBody?.cooldownMs).toBe(300000);
+    expect(capturedBody?.maxRunsPerWindow).toBe(3);
+    expect(capturedBody?.windowMs).toBe(3600000);
     expect(capturedBody?.derivedGrant).toEqual({
       allowedPluginIds: [],
       allowedPermissions: ['workflows:read', 'workflows:write', 'projects:read'],
+      shell: {
+        runtime: 'sandbox',
+        allow: [
+          'node .kb/workflows/scripts/ci-auto-fix-diagnose.mjs',
+          'node .kb/workflows/scripts/ci-auto-fix-patch.mjs',
+          'node .kb/workflows/scripts/ci-auto-fix-verify.mjs',
+          'node .kb/workflows/scripts/ci-auto-fix-push.mjs',
+          'node .kb/workflows/scripts/ci-auto-fix-finalize.mjs',
+        ],
+      },
     });
   });
 

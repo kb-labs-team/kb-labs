@@ -1,6 +1,6 @@
 name: ci-failure-auto-fix
-version: 1.0.0
-description: Template workflow to diagnose a CI failure, apply and verify a patch, safely push, wait for CI green via builtin:wait-event, and request operator review (S-440). Bind project check, agent, and push commands before unattended enablement.
+version: 2.0.0
+description: Diagnose a same-repository CI (PR) failure, apply and verify a patch via KB Labs @kb-labs/agents in isolated disposable clones with publishing credentials scrubbed, push safely via pushBranchSafe, wait for correlated CI (PR) completion via builtin:wait-event, and route success to approval or failure to immediate escalation (S-440).
 
 on:
   manual: true
@@ -16,116 +16,191 @@ inputs:
     required: true
   branch:
     type: string
-    description: Target PR branch name
+    description: Target PR branch name (non-protected, non-queue)
     required: true
   failedSha:
     type: string
-    description: Commit SHA whose CI run failed
+    description: Commit SHA whose CI (PR) run failed
     required: true
   prNumber:
-    type: number
-    description: Associated pull request number
-    required: true
+    type: string
+    description: Associated open PR number (resolved via GitHub when omitted or empty)
+    required: false
+  workflowRunId:
+    type: string
+    description: Failed GitHub workflow_run ID
+    required: false
+  runAttempt:
+    type: string
+    description: Failed GitHub workflow_run attempt number
+    required: false
+  headRepoId:
+    type: string
+    description: PR head repository ID (must match baseRepoId)
+    required: false
+  baseRepoId:
+    type: string
+    description: PR base repository ID
+    required: false
 
 phases:
   diagnose:
     label: Diagnose CI Failure
-    description: Inspect failing check logs and pinpoint root cause.
+    description: Enforce branch/fork/budget guards and fetch redacted failing CI logs.
   fix:
     label: Patch & Verify
-    description: Apply the minimal fix, run local verification, and push safely.
+    description: Apply and verify the minimal patch in isolated disposable clones, then push safely.
   wait:
     label: Await CI Recovery
-    description: Suspend durably until the pushed commit reaches a CI conclusion.
+    description: Suspend durably until the pushed commit reaches a CI (PR) conclusion.
   approve:
     label: Summary & Approval
-    description: Surface evidence summary for operator sign-off.
+    description: Surface evidence summary for operator sign-off or escalate failed repairs.
 
 jobs:
   auto-fix-ci:
     runsOn: sandbox
     steps:
       - id: diagnose_ci
-        name: Template review — bind CI failure diagnosis command
+        name: Diagnose failing CI (PR) run
         phase: diagnose
         env:
           OWNER: '${{ inputs.owner }}'
           REPO: '${{ inputs.repo }}'
+          BRANCH: '${{ inputs.branch }}'
           FAILED_SHA: '${{ inputs.failedSha }}'
           PR_NUMBER: '${{ inputs.prNumber }}'
+          WORKFLOW_RUN_ID: '${{ inputs.workflowRunId }}'
+          RUN_ATTEMPT: '${{ inputs.runAttempt }}'
+          HEAD_REPO_ID: '${{ inputs.headRepoId }}'
+          BASE_REPO_ID: '${{ inputs.baseRepoId }}'
         artifacts:
           diagnosisReport:
             type: markdown
             source: outputs.summary
             label: CI Failure Diagnosis
             showInSummary: true
-        run: |
-          node -e '
-            const { execFileSync } = require("node:child_process");
-            const sha = (process.env.FAILED_SHA || "").trim();
-            if (!sha) {
-              console.error("Missing FAILED_SHA input.");
-              process.exit(1);
-            }
-            const status = execFileSync("git", ["status", "--short"], { encoding: "utf8" }).trim();
-            console.log("Working tree status:", status || "(clean)");
-            const summary = `TEMPLATE_ACTION_REQUIRED: bind CI log diagnosis command for ${process.env.OWNER}/${process.env.REPO}#${process.env.PR_NUMBER} (${sha}) before unattended enablement.`;
-            console.error(summary);
-            console.log("::kb-output::" + JSON.stringify({ status: "TEMPLATE_ACTION_REQUIRED", summary }));
-            process.exit(1);
-          '
+        run: node .kb/workflows/scripts/ci-auto-fix-diagnose.mjs
+
+      - name: Admission & Freshness Gate
+        uses: builtin:gate
+        with:
+          decision: '${{ steps.diagnose_ci.outputs.status }}'
+          routes:
+            diagnose_ok: continue
+          default:
+            skipTo: finish_skipped
 
       - id: apply_patch
-        name: Template review — bind patch application command
+        name: Apply repair patch via KB Labs Agent in isolated clone
         phase: fix
         env:
           BRANCH: '${{ inputs.branch }}'
-        run: |
-          node -e '
-            const branch = (process.env.BRANCH || "").trim();
-            console.error(`TEMPLATE_ACTION_REQUIRED: bind patch-application command for branch ${branch || "<unset>"} before unattended enablement.`);
-            console.log("::kb-output::" + JSON.stringify({ status: "TEMPLATE_ACTION_REQUIRED" }));
-            process.exit(1);
-          '
+          FAILED_SHA: '${{ inputs.failedSha }}'
+          PR_NUMBER: '${{ steps.diagnose_ci.outputs.prNumber }}'
+          LOGS_FILE: '${{ steps.diagnose_ci.outputs.logsFile }}'
+        artifacts:
+          patchSummary:
+            type: markdown
+            source: outputs.patchSummary
+            label: Repair Patch Summary
+            showInSummary: true
+        run: node .kb/workflows/scripts/ci-auto-fix-patch.mjs
+
+      - name: Patch Changes Gate
+        uses: builtin:gate
+        with:
+          decision: '${{ steps.apply_patch.outputs.hasChanges }}'
+          routes:
+            'true': continue
+          default:
+            skipTo: finish_skipped
 
       - id: verify_local
-        name: Run local verification checks
-        phase: fix
-        run: pnpm check
-
-      - id: safe_push
-        name: Template review — bind safe push command
+        name: Verify patch in fresh isolated clone
         phase: fix
         env:
+          FAILED_SHA: '${{ inputs.failedSha }}'
+          PATCH_FILE: '${{ steps.apply_patch.outputs.patchFile }}'
+        artifacts:
+          verificationReport:
+            type: markdown
+            source: outputs.summary
+            label: Isolated Verification
+            showInSummary: true
+        run: node .kb/workflows/scripts/ci-auto-fix-verify.mjs
+
+      - id: safe_push
+        name: Publish verified patch safely
+        phase: fix
+        env:
+          OWNER: '${{ inputs.owner }}'
+          REPO: '${{ inputs.repo }}'
           BRANCH: '${{ inputs.branch }}'
-        run: |
-          node -e '
-            const branch = (process.env.BRANCH || "").trim();
-            console.error(`TEMPLATE_ACTION_REQUIRED: bind safe push (e.g. node .kb/workflows/scripts/commit-push.mjs with BRANCH_NAME and EXPECTED_HEAD) for ${branch || "<unset>"} before unattended enablement.`);
-            console.log("::kb-output::" + JSON.stringify({ status: "TEMPLATE_ACTION_REQUIRED" }));
-            process.exit(1);
-          '
+          FAILED_SHA: '${{ inputs.failedSha }}'
+          PR_NUMBER: '${{ steps.diagnose_ci.outputs.prNumber }}'
+          WORKFLOW_RUN_ID: '${{ inputs.workflowRunId }}'
+          PATCH_FILE: '${{ steps.apply_patch.outputs.patchFile }}'
+          LOGS_FILE: '${{ steps.diagnose_ci.outputs.logsFile }}'
+          PATCH_SUMMARY: '${{ steps.apply_patch.outputs.patchSummary }}'
+        run: node .kb/workflows/scripts/ci-auto-fix-push.mjs
 
       - id: wait_ci_green
-        name: Wait for CI check suite completion
+        name: Wait for CI (PR) workflow completion
         phase: wait
         uses: builtin:wait-event
         with:
-          event: ci.check_suite.completed
+          event: workflow_run.completed
           correlationKey: '${{ steps.safe_push.outputs.headSha }}'
           match:
-            'check_suite.conclusion':
+            'repository.owner.login': '${{ inputs.owner }}'
+            'repository.name': '${{ inputs.repo }}'
+            'workflow_run.head_branch': '${{ inputs.branch }}'
+            'workflow_run.name': 'CI (PR)'
+            'workflow_run.event': 'pull_request'
+            'workflow_run.conclusion':
               - success
-              - neutral
+              - failure
+              - cancelled
+              - timed_out
           timeoutMs: 3600000
-          lookbackMs: 60000
+          lookbackMs: 600000
           onTimeout: fail
 
+      - name: CI Conclusion Gate
+        uses: builtin:gate
+        with:
+          decision: '${{ steps.wait_ci_green.outputs.payload.workflow_run.conclusion }}'
+          routes:
+            success: continue
+          default:
+            skipTo: escalate_failed_repair
+
       - id: final_approval
-        name: Template review — operator sign-off
+        name: Operator sign-off on green repair
         phase: approve
+        if: "${{ steps.diagnose_ci.outputs.status == 'diagnose_ok' && steps.apply_patch.outputs.hasChanges == 'true' && steps.wait_ci_green.outputs.payload.workflow_run.conclusion == 'success' }}"
         uses: builtin:approval
         with:
           message: |
-            Template review — bind project check command before unattended enablement.
-            Verify real CI check suite logs and git diff evidence for PR #${{ inputs.prNumber }} on branch `${{ inputs.branch }}` before merging.
+            Autonomous CI repair succeeded on PR #${{ steps.diagnose_ci.outputs.prNumber }} (`${{ inputs.branch }}`).
+            - Failed SHA: `${{ inputs.failedSha }}`
+            - Repair SHA: `${{ steps.safe_push.outputs.headSha }}`
+            - Diagnosis: ${{ steps.diagnose_ci.outputs.summary }}
+            - Patch: ${{ steps.apply_patch.outputs.patchSummary }}
+            - CI (PR) conclusion: `${{ steps.wait_ci_green.outputs.payload.workflow_run.conclusion }}`
+
+      - id: finish_skipped
+        name: Finish skipped repair cleanly
+        phase: approve
+        if: "${{ steps.diagnose_ci.outputs.status != 'diagnose_ok' || steps.apply_patch.outputs.hasChanges != 'true' }}"
+        run: node .kb/workflows/scripts/ci-auto-fix-finalize.mjs --outcome skipped
+
+      - id: escalate_failed_repair
+        name: Escalate failed CI repair immediately
+        phase: approve
+        if: "${{ steps.diagnose_ci.outputs.status == 'diagnose_ok' && steps.apply_patch.outputs.hasChanges == 'true' && steps.wait_ci_green.outputs.payload.workflow_run.conclusion != 'success' }}"
+        env:
+          CONCLUSION: '${{ steps.wait_ci_green.outputs.payload.workflow_run.conclusion }}'
+          REPAIR_SHA: '${{ steps.safe_push.outputs.headSha }}'
+        run: node .kb/workflows/scripts/ci-auto-fix-finalize.mjs --outcome failed

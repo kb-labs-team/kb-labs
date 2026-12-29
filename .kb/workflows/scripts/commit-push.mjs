@@ -24,19 +24,21 @@ export function pushBranchSafe({
   branchName,
   expectedHead,
   remote = 'origin',
+  cwd,
   runCmd = run,
 } = {}) {
   if (!branchName || typeof branchName !== 'string') {
     throw new Error('branchName is required for pushBranchSafe');
   }
 
+  const execOpts = cwd ? { cwd } : {};
   const remoteRef = `refs/heads/${branchName}`;
-  const localSha = (runCmd('git', ['rev-parse', 'HEAD']).stdout || '').trim();
+  const localSha = (runCmd('git', ['rev-parse', 'HEAD'], execOpts).stdout || '').trim();
   if (!localSha) {
     throw new Error('Failed to resolve local HEAD commit SHA');
   }
 
-  const lsRes = runCmd('git', ['ls-remote', remote, remoteRef], { allowFailure: true });
+  const lsRes = runCmd('git', ['ls-remote', remote, remoteRef], { ...execOpts, allowFailure: true });
   if (lsRes.status !== 0) {
     const detail = (lsRes.stderr || lsRes.stdout || '').trim();
     const err = new Error(
@@ -50,7 +52,7 @@ export function pushBranchSafe({
   const remoteSha = parseRemoteRefSha(lsRes.stdout, remoteRef);
 
   if (remoteSha && remoteSha === localSha) {
-    return { pushed: false, alreadyPublished: true, sha: localSha };
+    return { pushed: false, alreadyPublished: true, sha: localSha, headSha: localSha };
   }
 
   const normalizedExpectedHead =
@@ -73,20 +75,41 @@ export function pushBranchSafe({
     throw err;
   }
 
-  if (!remoteSha) {
-    runCmd('git', ['push', remote, `HEAD:${remoteRef}`, `--force-with-lease=${remoteRef}:`]);
-  } else if (normalizedExpectedHead) {
-    runCmd('git', [
-      'push',
-      remote,
-      `HEAD:${remoteRef}`,
-      `--force-with-lease=${remoteRef}:${normalizedExpectedHead}`,
-    ]);
-  } else {
-    runCmd('git', ['push', remote, `HEAD:${remoteRef}`]);
+  const pushArgs = !remoteSha
+    ? ['push', remote, `HEAD:${remoteRef}`, `--force-with-lease=${remoteRef}:`]
+    : normalizedExpectedHead
+      ? [
+          'push',
+          remote,
+          `HEAD:${remoteRef}`,
+          `--force-with-lease=${remoteRef}:${normalizedExpectedHead}`,
+        ]
+      : ['push', remote, `HEAD:${remoteRef}`];
+
+  const pushRes = runCmd('git', pushArgs, { ...execOpts, allowFailure: true });
+  if (pushRes.status !== 0) {
+    const detail = (pushRes.stderr || pushRes.stdout || '').trim();
+    const isLeaseConflict = /stale info|rejected|non-fast-forward|fetch first/i.test(detail);
+    const err = new Error(
+      isLeaseConflict
+        ? `Push to ${branchName} rejected due to concurrent remote update${detail ? `: ${detail}` : ''}`
+        : `git ${pushArgs.join(' ')} exited ${pushRes.status}${detail ? `\n${detail}` : ''}`,
+    );
+    err.status = pushRes.status;
+    err.stderr = pushRes.stderr;
+    err.stdout = pushRes.stdout;
+    if (isLeaseConflict) {
+      err.code = 'KB_GIT_PUSH_CONFLICT';
+      err.details = {
+        branchName,
+        expectedHead: normalizedExpectedHead ?? null,
+        remoteSha,
+      };
+    }
+    throw err;
   }
 
-  return { pushed: true, alreadyPublished: false, sha: localSha };
+  return { pushed: true, alreadyPublished: false, sha: localSha, headSha: localSha };
 }
 
 function main() {

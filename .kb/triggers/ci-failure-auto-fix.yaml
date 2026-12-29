@@ -1,0 +1,34 @@
+subscriptionId: ci-failure-auto-fix
+name: GitHub CI failure -> Auto-fix PR
+description: Diagnose failed same-repository CI (PR) runs, apply and verify an isolated patch, push safely with expectedHead, and wait for correlated CI (PR) completion (S-440). Ships disabled by default for explicit operator opt-in.
+enabled: false
+source: conn:github
+event: workflow_run.completed
+match:
+  workflow_run.conclusion: failure
+  workflow_run.event: pull_request
+  workflow_run.name: CI (PR)
+workflowRef: ci-failure-auto-fix
+grantId: grant-ci-failure-auto-fix
+grantCapabilities:
+  - workflows:read
+  - workflows:write
+  - projects:read
+trustedBranch: master
+inputs:
+  owner: '{{event.data.repository.owner.login}}'
+  repo: '{{event.data.repository.name}}'
+  branch: '{{event.data.workflow_run.head_branch}}'
+  failedSha: '{{event.data.workflow_run.head_sha}}'
+  workflowRunId: '{{event.data.workflow_run.id}}'
+  runAttempt: '{{event.data.workflow_run.run_attempt}}'
+  headRepoId: '{{event.data.workflow_run.head_repository.id}}'
+  baseRepoId: '{{event.data.repository.id}}'
+  prNumber: '{{event.data.workflow_run.pull_requests.0.number}}'
+idempotencyKeyTemplate: 'ci-fix:{{event.data.repository.id}}:{{event.data.workflow_run.id}}:{{event.data.workflow_run.run_attempt}}'
+concurrencyGroupTemplate: 'ci-fix:{{event.data.repository.id}}:{{event.data.workflow_run.head_branch}}'
+concurrencyPolicy: skip
+cooldownMs: 300000
+maxRunsPerWindow: 3
+windowMs: 3600000
+maxCausationDepth: 2

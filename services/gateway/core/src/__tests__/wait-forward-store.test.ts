@@ -263,6 +263,60 @@ describe('EventInboxStore.findRecentEvents authorized projectless routing (P0-5-
     });
     expect(transportMatches).toHaveLength(0);
   });
+
+  // case: S-440.8
+  it('ranks normalized event.correlationKey above transport correlationId and subject while honoring explicit data.correlationKey', async () => {
+    const docs = createInMemoryDocumentDatabase();
+    const inbox = new EventInboxStore({ docs });
+    const headSha = 'a'.repeat(40);
+
+    const normalizedEvent = {
+      id: 'evt_corr_normalized',
+      type: 'workflow_run.completed',
+      source: 'conn:gh-a',
+      occurredAt: '2026-12-26T00:00:00.000Z',
+      tenantId: 'tenant-1',
+      projectId: 'proj_a',
+      correlationId: 'req-99',
+      correlationKey: headSha,
+      subject: 'fallback-subject',
+      data: { workflow_run: { head_sha: headSha } },
+    };
+    expect(extractEventCorrelationKey(normalizedEvent)).toBe(headSha);
+
+    const ingested = await inbox.ingestEvent({
+      event: normalizedEvent,
+      dedupKey: 'corr:norm:1',
+    });
+    if (ingested.status !== 'accepted') {
+      throw new Error('Expected accepted event');
+    }
+
+    const bySha = await inbox.findRecentEvents({
+      tenantId: 'tenant-1',
+      projectId: 'proj_a',
+      eventType: 'workflow_run.completed',
+      correlationKey: headSha,
+    });
+    expect(bySha).toHaveLength(1);
+    expect(bySha[0]?.correlationKey).toBe(headSha);
+
+    const byTransport = await inbox.findRecentEvents({
+      tenantId: 'tenant-1',
+      projectId: 'proj_a',
+      eventType: 'workflow_run.completed',
+      correlationKey: 'req-99',
+    });
+    expect(byTransport).toHaveLength(0);
+
+    // Explicit data.correlationKey still overrides event.correlationKey
+    expect(
+      extractEventCorrelationKey({
+        ...normalizedEvent,
+        data: { correlationKey: 'explicit-override', workflow_run: { head_sha: headSha } },
+      }),
+    ).toBe('explicit-override');
+  });
 });
 
 describe('EventInboxStore.beforeMarkReconciled crash-safe ordering (P0-5-C)', () => {

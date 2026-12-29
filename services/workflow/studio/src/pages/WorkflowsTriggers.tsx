@@ -57,6 +57,13 @@ export interface TriggerItem {
   workflowRef: string;
   inputMap?: Record<string, string>;
   inputs?: Record<string, string>;
+  concurrencyPolicy?: 'skip' | 'queue' | 'cancel-in-progress';
+  concurrencyGroupTemplate?: string;
+  idempotencyKeyTemplate?: string;
+  cooldownMs?: number;
+  maxRunsPerWindow?: number;
+  windowMs?: number;
+  shell?: { runtime: 'sandbox'; allow: string[] };
   admissionPausedBy?: 'finops' | 'operator' | null;
   permissionsUpdated?: boolean;
   schemaReviewRequired?: boolean;
@@ -155,6 +162,13 @@ interface StarterRecipe {
   workflowRef: string;
   match?: Record<string, unknown>;
   inputMap: Record<string, string>;
+  concurrencyPolicy?: 'skip' | 'queue' | 'cancel-in-progress';
+  concurrencyGroupTemplate?: string;
+  idempotencyKeyTemplate?: string;
+  cooldownMs?: number;
+  maxRunsPerWindow?: number;
+  windowMs?: number;
+  shell?: { runtime: 'sandbox'; allow: string[] };
   allowedPermissions: string[];
   permissionLabels: ReadonlyArray<{ key: string; fallback: string }>;
   sourceLabelKey?: string;
@@ -179,8 +193,38 @@ const STARTER_RECIPES: readonly StarterRecipe[] = [
     source: 'conn:github',
     event: 'workflow_run.completed',
     workflowRef: 'ci-failure-auto-fix',
-    match: { conclusion: 'failure' },
-    inputMap: { repository: '{{event.data.repository.full_name}}', branch: '{{event.data.head_branch}}', sha: '{{event.data.head_sha}}' },
+    match: {
+      'workflow_run.conclusion': 'failure',
+      'workflow_run.event': 'pull_request',
+      'workflow_run.name': 'CI (PR)',
+    },
+    inputMap: {
+      owner: '{{event.data.repository.owner.login}}',
+      repo: '{{event.data.repository.name}}',
+      branch: '{{event.data.workflow_run.head_branch}}',
+      failedSha: '{{event.data.workflow_run.head_sha}}',
+      workflowRunId: '{{event.data.workflow_run.id}}',
+      runAttempt: '{{event.data.workflow_run.run_attempt}}',
+      headRepoId: '{{event.data.workflow_run.head_repository.id}}',
+      baseRepoId: '{{event.data.repository.id}}',
+      prNumber: '{{event.data.workflow_run.pull_requests.0.number}}',
+    },
+    idempotencyKeyTemplate: 'ci-fix:{{event.data.repository.id}}:{{event.data.workflow_run.id}}:{{event.data.workflow_run.run_attempt}}',
+    concurrencyGroupTemplate: 'ci-fix:{{event.data.repository.id}}:{{event.data.workflow_run.head_branch}}',
+    concurrencyPolicy: 'skip',
+    cooldownMs: 300000,
+    maxRunsPerWindow: 3,
+    windowMs: 3600000,
+    shell: {
+      runtime: 'sandbox',
+      allow: [
+        'node .kb/workflows/scripts/ci-auto-fix-diagnose.mjs',
+        'node .kb/workflows/scripts/ci-auto-fix-patch.mjs',
+        'node .kb/workflows/scripts/ci-auto-fix-verify.mjs',
+        'node .kb/workflows/scripts/ci-auto-fix-push.mjs',
+        'node .kb/workflows/scripts/ci-auto-fix-finalize.mjs',
+      ],
+    },
     allowedPermissions: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE, PERMISSIONS.PROJECTS_READ],
     permissionLabels: [
       { key: 'workflow.triggers.recipes.githubCiFix.perm1', fallback: 'Read repository metadata and checks' },
@@ -558,6 +602,15 @@ export default function WorkflowsTriggers() {
   const [filterInput, setFilterInput] = React.useState('');
   const [workflowRefInput, setWorkflowRefInput] = React.useState('');
   const [inputMapState, setInputMapState] = React.useState<Record<string, string>>({});
+  const [safetyConfig, setSafetyConfig] = React.useState<{
+    concurrencyPolicy?: 'skip' | 'queue' | 'cancel-in-progress';
+    concurrencyGroupTemplate?: string;
+    idempotencyKeyTemplate?: string;
+    cooldownMs?: number;
+    maxRunsPerWindow?: number;
+    windowMs?: number;
+    shell?: { runtime: 'sandbox'; allow: string[] };
+  }>({});
   const [mappingExpanded, setMappingExpanded] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [drawerError, setDrawerError] = React.useState<string | null>(null);
@@ -1039,6 +1092,15 @@ export default function WorkflowsTriggers() {
       setWorkflowRefInput(recipe.workflowRef);
       setFilterInput(recipe.match ? JSON.stringify(recipe.match, null, 2) : '');
       setInputMapState(recipe.inputMap);
+      setSafetyConfig({
+        ...(recipe.concurrencyPolicy ? { concurrencyPolicy: recipe.concurrencyPolicy } : {}),
+        ...(recipe.concurrencyGroupTemplate ? { concurrencyGroupTemplate: recipe.concurrencyGroupTemplate } : {}),
+        ...(recipe.idempotencyKeyTemplate ? { idempotencyKeyTemplate: recipe.idempotencyKeyTemplate } : {}),
+        ...(recipe.cooldownMs !== undefined ? { cooldownMs: recipe.cooldownMs } : {}),
+        ...(recipe.maxRunsPerWindow !== undefined ? { maxRunsPerWindow: recipe.maxRunsPerWindow } : {}),
+        ...(recipe.windowMs !== undefined ? { windowMs: recipe.windowMs } : {}),
+        ...(recipe.shell ? { shell: recipe.shell } : {}),
+      });
       setMappingExpanded(false);
     } else {
       const initialSource = sourceOptions[0]?.value ?? 'ops';
@@ -1056,6 +1118,7 @@ export default function WorkflowsTriggers() {
         setInputMapState({ eventId: '{{event.id}}', source: '{{event.source}}' });
         setMappingExpanded(false);
       }
+      setSafetyConfig({});
     }
     setDrawerOpen(true);
   };
@@ -1069,6 +1132,15 @@ export default function WorkflowsTriggers() {
     setWorkflowRefInput(trigger.workflowRef);
     setFilterInput(trigger.match ? JSON.stringify(trigger.match, null, 2) : '');
     setInputMapState(trigger.inputMap ?? trigger.inputs ?? {});
+    setSafetyConfig({
+      ...(trigger.concurrencyPolicy ? { concurrencyPolicy: trigger.concurrencyPolicy } : {}),
+      ...(trigger.concurrencyGroupTemplate ? { concurrencyGroupTemplate: trigger.concurrencyGroupTemplate } : {}),
+      ...(trigger.idempotencyKeyTemplate ? { idempotencyKeyTemplate: trigger.idempotencyKeyTemplate } : {}),
+      ...(trigger.cooldownMs !== undefined ? { cooldownMs: trigger.cooldownMs } : {}),
+      ...(trigger.maxRunsPerWindow !== undefined ? { maxRunsPerWindow: trigger.maxRunsPerWindow } : {}),
+      ...(trigger.windowMs !== undefined ? { windowMs: trigger.windowMs } : {}),
+      ...(trigger.shell ? { shell: trigger.shell } : {}),
+    });
     setMappingExpanded(false);
     setDrawerError(null);
     setDrawerOpen(true);
@@ -1112,9 +1184,17 @@ export default function WorkflowsTriggers() {
         enabled: true,
         ...(parsedMatch ? { match: parsedMatch } : {}),
         ...(Object.keys(inputMapState).length > 0 ? { inputMap: inputMapState } : {}),
+        ...(safetyConfig.concurrencyPolicy ? { concurrencyPolicy: safetyConfig.concurrencyPolicy } : {}),
+        ...(safetyConfig.concurrencyGroupTemplate ? { concurrencyGroupTemplate: safetyConfig.concurrencyGroupTemplate } : {}),
+        ...(safetyConfig.idempotencyKeyTemplate ? { idempotencyKeyTemplate: safetyConfig.idempotencyKeyTemplate } : {}),
+        ...(safetyConfig.cooldownMs !== undefined ? { cooldownMs: safetyConfig.cooldownMs } : {}),
+        ...(safetyConfig.maxRunsPerWindow !== undefined ? { maxRunsPerWindow: safetyConfig.maxRunsPerWindow } : {}),
+        ...(safetyConfig.windowMs !== undefined ? { windowMs: safetyConfig.windowMs } : {}),
         derivedGrant: {
           allowedPluginIds: [],
-          allowedPermissions } };
+          allowedPermissions,
+          ...(safetyConfig.shell ? { shell: safetyConfig.shell } : {}),
+        } };
       if (editingId) {
         await studioFetch(`/v1/projects/${encodeURIComponent(requestProjectId)}/triggers/${encodeURIComponent(editingId)}`, {
           method: 'PATCH',
