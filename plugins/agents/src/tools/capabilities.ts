@@ -60,7 +60,7 @@ export function executionCategory(name: string): string {
   }
 }
 
-export type ToolLimits = Pick<ToolPolicy, 'allowedToolNames' | 'allowedCapabilities' | 'blockedCapabilities'>;
+export type ToolLimits = Partial<ToolPolicy>;
 
 export function capabilityFilter(policy?: ToolLimits) {
   const allowed = policy?.allowedCapabilities && new Set<string>(policy.allowedCapabilities);

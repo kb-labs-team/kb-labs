@@ -118,7 +118,9 @@ export function createPlanRuntimeProfile(options?: {
     mode: 'assistant',
     description: 'Planning-first profile with read-only tool access and stricter evidence requirements.',
     toolPolicy: {
-      access: 'read-only',
+      // A writer can save the session draft. Only explicitly named tools
+      // belong here. A caller's read-only profile still takes precedence.
+      access: 'restricted',
       allowedToolNames: enableDelegation
         ? Array.from(PLAN_READ_ONLY_TOOL_NAMES)
         : Array.from(PLAN_SCOPED_TOOL_NAMES),

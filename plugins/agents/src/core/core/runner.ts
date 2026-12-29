@@ -185,7 +185,7 @@ export class SDKAgentRunner implements IAgentRunner {
       const scoped = policy?.allowedCapabilities || policy?.blockedCapabilities?.length
         ? (allowedTools ?? Object.keys(CORE_CAPABILITIES)).filter(name => permits(CORE_CAPABILITIES[name]))
         : allowedTools;
-      return this.runWithModeHandler(task, scoped);
+      return this.runWithModeHandler(task, scoped, policy?.access === 'read-only');
     }
 
     let profile: VerificationProfile | undefined;
@@ -1077,7 +1077,7 @@ export class SDKAgentRunner implements IAgentRunner {
     return decision;
   }
 
-  private async runWithModeHandler(task: string, allowedTools?: string[]): Promise<TaskResult> {
+  private async runWithModeHandler(task: string, allowedTools?: string[], readOnly = false): Promise<TaskResult> {
     const { getModeHandler } = await import('../modes/mode-handler.js');
     const { createToolRegistry } = await import('../../tools/index.js');
 
@@ -1094,6 +1094,9 @@ export class SDKAgentRunner implements IAgentRunner {
     });
 
     const pack = createCoreToolPack(toolRegistry);
+    const permitted = readOnly ? new Set(pack.tools.filter(tool => isToolPermittedByAccessProfile('read-only', {
+      name: tool.definition.function.name, capability: tool.capability, readOnly: tool.readOnly ?? false,
+    }).allowed).map(tool => tool.definition.function.name)) : undefined;
     toolRegistry.setAuthorizer(async (name, input) => {
       const tool = pack.tools.find(item => item.definition.function.name === name);
       const planDenied = this.config.mode?.mode === 'plan' && !tool?.readOnly &&
@@ -1110,11 +1113,11 @@ export class SDKAgentRunner implements IAgentRunner {
           rbacDenied = !permissionSet.has('*') && !permissionSet.has(required);
         }
       }
-      return this.authorizeToolCall(name, tool?.readOnly ?? false, tool?.capability, input, !tool || planDenied || rbacDenied);
+      return this.authorizeToolCall(name, tool?.readOnly ?? false, tool?.capability, input, !tool || planDenied || rbacDenied || Boolean(permitted && !permitted.has(name)));
     });
 
     const handler = await getModeHandler(this.config.mode);
-    return handler.execute(task, { ...this.config, allowedTools }, toolRegistry);
+    return handler.execute(task, { ...this.config, allowedTools: permitted ? [...permitted] : allowedTools }, toolRegistry);
   }
 
   private withMetrics(

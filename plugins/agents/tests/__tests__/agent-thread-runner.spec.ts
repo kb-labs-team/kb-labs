@@ -675,3 +675,30 @@ it.each(['block', 'disjoint', 'allow'] as const)('enforces explicit capability l
   expect(script.schemas.flat().includes('report')).toBe(kind !== 'disjoint');
   expect(script.schemas.flat()).not.toContain('fs_list');
 });
+
+// case: S-473.40
+it.each([true, false])('keeps read-only authority across profile composition (read-only first=%s)', async first => {
+  const workingDir = await mkdtemp(join(tmpdir(), 'profile-read-only-'));
+  roots.push(workingDir);
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir })));
+  const update = vi.fn(async () => ({ success: true, output: 'updated' }));
+  sdk.register({
+    id: 'updates', namespace: 'counter', version: '1', conflictPolicy: 'error', priority: 1,
+    tools: [{ definition: { type: 'function', function: {
+      name: 'increment', description: 'Increment', parameters: { type: 'object', properties: {} },
+    } }, readOnly: false, execute: update }],
+  });
+  const access = ['read-only', 'aggressive'] as const;
+  const allowedToolNames = ['increment', 'fs_list', 'report'];
+  for (const id of first ? access : [...access].reverse()) {
+    sdk.registerRuntimeProfile({ id, mode: 'autonomous', toolPolicy: { access: id, allowedToolNames } });
+  }
+  script.calls.push({ name: 'increment', input: {} }, { name: 'fs_list', input: {} },
+    { name: 'report', input: { answer: 'Read complete.' } });
+  await new SDKAgentRunner({
+    workingDir, maxIterations: 3, temperature: 0, toolPolicy: { mode: 'full' }, eagerToolNames: allowedToolNames,
+  }, sdk).execute('Check permitted tools.');
+  expect(update).not.toHaveBeenCalled();
+  expect(script.schemas.flat()).not.toContain('increment');
+  expect(script.schemas.flat()).toEqual(expect.arrayContaining(['fs_list', 'report']));
+});

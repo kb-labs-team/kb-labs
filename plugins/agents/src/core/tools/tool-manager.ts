@@ -1,3 +1,4 @@
+import { isToolPermittedByAccessProfile } from './access-profile.js';
 import { capabilityFilter, CORE_CAPABILITIES, type ToolLimits } from '../../tools/capabilities.js';
 import type { ToolRunScope } from '../../contracts/tool-pack.js';
 /**
@@ -462,7 +463,10 @@ export class ToolManager {
     for (const [name, tool] of this.resolvedTools) {
       const capability = tool.source === 'mcp' ? 'mcp' : tool.packId === 'core'
         ? CORE_CAPABILITIES[tool.shortName] ?? tool.capability : tool.capability;
-      if ((names && !names.has(tool.shortName)) || !permits(capability)) {
+      const readOnlyDenied = policy?.access === 'read-only' && !isToolPermittedByAccessProfile('read-only', {
+        name: tool.shortName, capability: tool.capability, readOnly: tool.readOnly, isMcp: tool.source === 'mcp',
+      }).allowed;
+      if (readOnlyDenied || (names && !names.has(tool.shortName)) || !permits(capability)) {
         this.resolvedTools.delete(name);
       }
     }

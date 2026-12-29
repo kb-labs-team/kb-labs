@@ -148,7 +148,7 @@ function mergeToolPolicies(
   }
 
   return {
-    access: next.access ?? base.access,
+    access: base.access === 'read-only' ? 'read-only' : next.access,
     allowedToolNames: mergeAllowedArrays(base.allowedToolNames, next.allowedToolNames),
     allowedCapabilities: mergeAllowedArrays(base.allowedCapabilities, next.allowedCapabilities),
     blockedCapabilities: uniqueArray([
