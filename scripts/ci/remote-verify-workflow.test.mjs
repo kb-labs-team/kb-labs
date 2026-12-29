@@ -129,7 +129,7 @@ test('candidate PR label runs full verification for the exact head without secre
   assert.equal(pr.concurrency['cancel-in-progress'], true);
   assert.equal(pr.concurrency.group, 'ci-pr-${{ github.event.pull_request.number || github.sha }}');
   assert.equal(candidate.if, "contains(github.event.pull_request.labels.*.name, 'candidate')");
-  assert.equal(candidate.needs, undefined);
+  assert.deepEqual(candidate.needs, ['pr-structure']);
   assert.equal(candidate.name, 'Full candidate verification (${{ github.event.pull_request.head.sha }})');
   assert.equal(candidate.uses, './.github/workflows/remote-verify.yml');
   assert.equal(candidate.with.profile, 'candidate');

@@ -24,7 +24,7 @@ const baseInput = () => ({
   perimeterGeneric: [],
   perimeterHasAuth: false,
   results: {
-    preflight: 'success', buildTools: 'success', workspaceStandards: 'success', lint: 'success', releasePreflight: 'skipped', build: 'skipped', checks: 'skipped', tests: 'skipped',
+    prStructure: 'success', preflight: 'success', buildTools: 'success', workspaceStandards: 'success', lint: 'success', releasePreflight: 'skipped', build: 'skipped', checks: 'skipped', tests: 'skipped',
     internalTests: 'success', plan: 'success', testPlan: 'skipped', cliQa: 'skipped', qaCaseValidation: 'skipped', e2ePrepare: 'skipped', e2eDocker: 'skipped',
     e2eAuth: 'skipped', e2eOauth: 'skipped', launcherContracts: 'skipped', launcherE2e: 'skipped',
   },
@@ -66,6 +66,9 @@ test('full execution delegates case validation to the existing CLI QA lane exact
 
 // case: S-262.25
 test('PR affected gate fails closed for missing results and SHA mismatches', () => {
+  const failedStructure = baseInput();
+  failedStructure.results.prStructure = 'failure';
+  assert.throws(() => evaluateAffectedPrGate(failedStructure), /required result prStructure is failure/);
   const missing = baseInput();
   delete missing.results.lint;
   assert.throws(() => evaluateAffectedPrGate(missing), /fast affected lint result is missing/);
