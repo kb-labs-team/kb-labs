@@ -3,6 +3,7 @@ package spec
 import (
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"reflect"
 	"sort"
 	"strconv"
@@ -248,27 +249,32 @@ func lookupInt(out map[string]any, key string) (int, bool) {
 }
 
 func valuesEqual(a, b any) bool {
-	if af, aok := asFloat64(a); aok {
-		if bf, bok := asFloat64(b); bok {
-			return af == bf
+	if ar, aok := asBigRat(a); aok {
+		if br, bok := asBigRat(b); bok {
+			return ar.Cmp(br) == 0
 		}
 	}
 	return reflect.DeepEqual(a, b)
 }
 
-func asFloat64(v any) (float64, bool) {
+func asBigRat(v any) (*big.Rat, bool) {
 	switch n := v.(type) {
+	case json.Number:
+		r, ok := new(big.Rat).SetString(strings.TrimSpace(n.String()))
+		return r, ok
 	case int:
-		return float64(n), true
+		return big.NewRat(int64(n), 1), true
 	case int64:
-		return float64(n), true
+		return big.NewRat(n, 1), true
 	case uint64:
-		return float64(n), true
+		return new(big.Rat).SetInt(new(big.Int).SetUint64(n)), true
 	case float64:
-		return n, true
+		r := new(big.Rat).SetFloat64(n)
+		return r, r != nil
 	case float32:
-		return float64(n), true
+		r := new(big.Rat).SetFloat64(float64(n))
+		return r, r != nil
 	default:
-		return 0, false
+		return nil, false
 	}
 }

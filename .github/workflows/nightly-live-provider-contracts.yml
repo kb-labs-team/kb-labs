@@ -1,0 +1,377 @@
+name: Nightly live provider contracts
+
+on:
+  schedule:
+    - cron: '30 22 * * *' # 01:30 Europe/Moscow
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: Provider contract suite to run against live sandbox credentials
+        required: false
+        type: choice
+        options: [all, openai, vibeproxy, s3, telegram, github]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  live-openai:
+    name: Live contract (openai)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.provider == 'all' || inputs.provider == 'openai' }}
+    steps:
+      - name: Check required openai live secrets
+        id: check
+        env:
+          KB_LIVE_OPENAI_API_KEY: ${{ secrets.KB_LIVE_OPENAI_API_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          SELECTED_PROVIDER: ${{ inputs.provider }}
+        run: |
+          missing=()
+          for key in KB_LIVE_OPENAI_API_KEY; do
+            val="${!key:-}"
+            trimmed="$(printf '%s' "$val" | tr -d '[:space:]')"
+            if [ -z "$trimmed" ]; then
+              missing+=("$key")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            joined="$(IFS=', '; echo "${missing[*]}")"
+            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$SELECTED_PROVIDER" = "openai" ]; then
+              echo "::error::Missing required secrets/variables for live provider contract 'openai': ${joined}"
+              exit 1
+            fi
+            echo "::notice::Skipping live provider contract 'openai' — configure ${joined} to enable nightly drift checks."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.check.outputs.run == 'true'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        if: steps.check.outputs.run == 'true'
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: steps.check.outputs.run == 'true'
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        if: steps.check.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Build testing-doubles and workspace dependencies
+        if: steps.check.outputs.run == 'true'
+        run: |
+          pnpm --filter @kb-labs/testing-doubles... build
+          pnpm --filter "@kb-labs/adapters-openai^..." build
+
+      - name: Run live openai contract suite
+        if: steps.check.outputs.run == 'true'
+        env:
+          KB_LIVE_CONTRACT: '1'
+          KB_LIVE_CONTRACT_REQUIRED: '1'
+          KB_LIVE_OPENAI_API_KEY: ${{ secrets.KB_LIVE_OPENAI_API_KEY }}
+          KB_LIVE_OPENAI_BASE_URL: ${{ vars.KB_LIVE_OPENAI_BASE_URL }}
+          KB_LIVE_OPENAI_MODEL: ${{ vars.KB_LIVE_OPENAI_MODEL }}
+          KB_LIVE_OPENAI_EMBED_MODEL: ${{ vars.KB_LIVE_OPENAI_EMBED_MODEL }}
+        run: pnpm --filter "@kb-labs/adapters-openai" exec vitest run "src/protocol-double.integration.test.ts"
+
+  live-vibeproxy:
+    name: Live contract (vibeproxy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.provider == 'all' || inputs.provider == 'vibeproxy' }}
+    steps:
+      - name: Check required vibeproxy live secrets
+        id: check
+        env:
+          KB_LIVE_VIBEPROXY_API_KEY: ${{ secrets.KB_LIVE_VIBEPROXY_API_KEY }}
+          KB_LIVE_VIBEPROXY_BASE_URL: ${{ vars.KB_LIVE_VIBEPROXY_BASE_URL }}
+          EVENT_NAME: ${{ github.event_name }}
+          SELECTED_PROVIDER: ${{ inputs.provider }}
+        run: |
+          missing=()
+          for key in KB_LIVE_VIBEPROXY_API_KEY KB_LIVE_VIBEPROXY_BASE_URL; do
+            val="${!key:-}"
+            trimmed="$(printf '%s' "$val" | tr -d '[:space:]')"
+            if [ -z "$trimmed" ]; then
+              missing+=("$key")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            joined="$(IFS=', '; echo "${missing[*]}")"
+            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$SELECTED_PROVIDER" = "vibeproxy" ]; then
+              echo "::error::Missing required secrets/variables for live provider contract 'vibeproxy': ${joined}"
+              exit 1
+            fi
+            echo "::notice::Skipping live provider contract 'vibeproxy' — configure ${joined} to enable nightly drift checks."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.check.outputs.run == 'true'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        if: steps.check.outputs.run == 'true'
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: steps.check.outputs.run == 'true'
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        if: steps.check.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Build testing-doubles and workspace dependencies
+        if: steps.check.outputs.run == 'true'
+        run: |
+          pnpm --filter @kb-labs/testing-doubles... build
+          pnpm --filter "@kb-labs/adapters-vibeproxy^..." build
+
+      - name: Run live vibeproxy contract suite
+        if: steps.check.outputs.run == 'true'
+        env:
+          KB_LIVE_CONTRACT: '1'
+          KB_LIVE_CONTRACT_REQUIRED: '1'
+          KB_LIVE_VIBEPROXY_API_KEY: ${{ secrets.KB_LIVE_VIBEPROXY_API_KEY }}
+          KB_LIVE_VIBEPROXY_BASE_URL: ${{ vars.KB_LIVE_VIBEPROXY_BASE_URL }}
+          KB_LIVE_VIBEPROXY_MODEL: ${{ vars.KB_LIVE_VIBEPROXY_MODEL }}
+        run: pnpm --filter "@kb-labs/adapters-vibeproxy" exec vitest run "src/protocol-double.integration.test.ts"
+
+  live-s3:
+    name: Live contract (s3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.provider == 'all' || inputs.provider == 's3' }}
+    steps:
+      - name: Check required s3 live secrets
+        id: check
+        env:
+          KB_LIVE_S3_BUCKET: ${{ secrets.KB_LIVE_S3_BUCKET }}
+          KB_LIVE_S3_ACCESS_KEY_ID: ${{ secrets.KB_LIVE_S3_ACCESS_KEY_ID }}
+          KB_LIVE_S3_SECRET_ACCESS_KEY: ${{ secrets.KB_LIVE_S3_SECRET_ACCESS_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          SELECTED_PROVIDER: ${{ inputs.provider }}
+        run: |
+          missing=()
+          for key in KB_LIVE_S3_BUCKET KB_LIVE_S3_ACCESS_KEY_ID KB_LIVE_S3_SECRET_ACCESS_KEY; do
+            val="${!key:-}"
+            trimmed="$(printf '%s' "$val" | tr -d '[:space:]')"
+            if [ -z "$trimmed" ]; then
+              missing+=("$key")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            joined="$(IFS=', '; echo "${missing[*]}")"
+            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$SELECTED_PROVIDER" = "s3" ]; then
+              echo "::error::Missing required secrets/variables for live provider contract 's3': ${joined}"
+              exit 1
+            fi
+            echo "::notice::Skipping live provider contract 's3' — configure ${joined} to enable nightly drift checks."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.check.outputs.run == 'true'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        if: steps.check.outputs.run == 'true'
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: steps.check.outputs.run == 'true'
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        if: steps.check.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Build testing-doubles and workspace dependencies
+        if: steps.check.outputs.run == 'true'
+        run: |
+          pnpm --filter @kb-labs/testing-doubles... build
+          pnpm --filter "@kb-labs/adapters-s3^..." build
+
+      - name: Run live s3 contract suite
+        if: steps.check.outputs.run == 'true'
+        env:
+          KB_LIVE_CONTRACT: '1'
+          KB_LIVE_CONTRACT_REQUIRED: '1'
+          KB_LIVE_S3_BUCKET: ${{ secrets.KB_LIVE_S3_BUCKET }}
+          KB_LIVE_S3_ACCESS_KEY_ID: ${{ secrets.KB_LIVE_S3_ACCESS_KEY_ID }}
+          KB_LIVE_S3_SECRET_ACCESS_KEY: ${{ secrets.KB_LIVE_S3_SECRET_ACCESS_KEY }}
+          KB_LIVE_S3_ENDPOINT: ${{ vars.KB_LIVE_S3_ENDPOINT }}
+          KB_LIVE_S3_REGION: ${{ vars.KB_LIVE_S3_REGION }}
+          KB_LIVE_S3_FORCE_PATH_STYLE: ${{ vars.KB_LIVE_S3_FORCE_PATH_STYLE }}
+        run: pnpm --filter "@kb-labs/adapters-s3" exec vitest run "src/protocol-double.integration.test.ts"
+
+  live-telegram:
+    name: Live contract (telegram)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.provider == 'all' || inputs.provider == 'telegram' }}
+    steps:
+      - name: Check required telegram live secrets
+        id: check
+        env:
+          KB_LIVE_TELEGRAM_BOT_TOKEN: ${{ secrets.KB_LIVE_TELEGRAM_BOT_TOKEN }}
+          KB_LIVE_TELEGRAM_CHAT_ID: ${{ secrets.KB_LIVE_TELEGRAM_CHAT_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          SELECTED_PROVIDER: ${{ inputs.provider }}
+        run: |
+          missing=()
+          for key in KB_LIVE_TELEGRAM_BOT_TOKEN KB_LIVE_TELEGRAM_CHAT_ID; do
+            val="${!key:-}"
+            trimmed="$(printf '%s' "$val" | tr -d '[:space:]')"
+            if [ -z "$trimmed" ]; then
+              missing+=("$key")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            joined="$(IFS=', '; echo "${missing[*]}")"
+            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$SELECTED_PROVIDER" = "telegram" ]; then
+              echo "::error::Missing required secrets/variables for live provider contract 'telegram': ${joined}"
+              exit 1
+            fi
+            echo "::notice::Skipping live provider contract 'telegram' — configure ${joined} to enable nightly drift checks."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.check.outputs.run == 'true'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        if: steps.check.outputs.run == 'true'
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: steps.check.outputs.run == 'true'
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        if: steps.check.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Build testing-doubles and workspace dependencies
+        if: steps.check.outputs.run == 'true'
+        run: |
+          pnpm --filter @kb-labs/testing-doubles... build
+          pnpm --filter "@kb-labs/adapters-telegram^..." build
+
+      - name: Run live telegram contract suite
+        if: steps.check.outputs.run == 'true'
+        env:
+          KB_LIVE_CONTRACT: '1'
+          KB_LIVE_CONTRACT_REQUIRED: '1'
+          KB_LIVE_TELEGRAM_BOT_TOKEN: ${{ secrets.KB_LIVE_TELEGRAM_BOT_TOKEN }}
+          KB_LIVE_TELEGRAM_CHAT_ID: ${{ secrets.KB_LIVE_TELEGRAM_CHAT_ID }}
+          KB_LIVE_TELEGRAM_API_BASE_URL: ${{ vars.KB_LIVE_TELEGRAM_API_BASE_URL }}
+        run: pnpm --filter "@kb-labs/adapters-telegram" exec vitest run "src/protocol-double.integration.test.ts"
+
+  live-github:
+    name: Live contract (github)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.provider == 'all' || inputs.provider == 'github' }}
+    steps:
+      - name: Check required github live secrets
+        id: check
+        env:
+          KB_LIVE_GITHUB_TOKEN: ${{ secrets.KB_LIVE_GITHUB_TOKEN }}
+          KB_LIVE_GITHUB_OWNER: ${{ secrets.KB_LIVE_GITHUB_OWNER }}
+          KB_LIVE_GITHUB_REPO: ${{ secrets.KB_LIVE_GITHUB_REPO }}
+          EVENT_NAME: ${{ github.event_name }}
+          SELECTED_PROVIDER: ${{ inputs.provider }}
+        run: |
+          missing=()
+          for key in KB_LIVE_GITHUB_TOKEN KB_LIVE_GITHUB_OWNER KB_LIVE_GITHUB_REPO; do
+            val="${!key:-}"
+            trimmed="$(printf '%s' "$val" | tr -d '[:space:]')"
+            if [ -z "$trimmed" ]; then
+              missing+=("$key")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            joined="$(IFS=', '; echo "${missing[*]}")"
+            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$SELECTED_PROVIDER" = "github" ]; then
+              echo "::error::Missing required secrets/variables for live provider contract 'github': ${joined}"
+              exit 1
+            fi
+            echo "::notice::Skipping live provider contract 'github' — configure ${joined} to enable nightly drift checks."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.check.outputs.run == 'true'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        if: steps.check.outputs.run == 'true'
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: steps.check.outputs.run == 'true'
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install dependencies
+        if: steps.check.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Build testing-doubles and workspace dependencies
+        if: steps.check.outputs.run == 'true'
+        run: |
+          pnpm --filter @kb-labs/testing-doubles... build
+          pnpm --filter "@kb-labs/github^..." build
+
+      - name: Run live github contract suite
+        if: steps.check.outputs.run == 'true'
+        env:
+          KB_LIVE_CONTRACT: '1'
+          KB_LIVE_CONTRACT_REQUIRED: '1'
+          KB_LIVE_GITHUB_TOKEN: ${{ secrets.KB_LIVE_GITHUB_TOKEN }}
+          KB_LIVE_GITHUB_OWNER: ${{ secrets.KB_LIVE_GITHUB_OWNER }}
+          KB_LIVE_GITHUB_REPO: ${{ secrets.KB_LIVE_GITHUB_REPO }}
+          KB_LIVE_GITHUB_API_URL: ${{ vars.KB_LIVE_GITHUB_API_URL }}
+        run: pnpm --filter "@kb-labs/github" exec vitest run "tests/__tests__/protocol-double.integration.test.ts"

@@ -180,3 +180,98 @@ func TestCoWCloneCreateAndRestore(t *testing.T) {
 		t.Fatalf("cow restore mismatch: err=%v data=%q", err, data)
 	}
 }
+
+func TestIsForbiddenSecretFile(t *testing.T) {
+	forbidden := []string{
+		"certs/server.key",
+		"certs/TLS.KEY",
+		".env",
+		"app/.env.local",
+		"app/.env.production",
+	}
+	for _, rel := range forbidden {
+		if !IsForbiddenSecretFile(rel) {
+			t.Errorf("expected %q to be forbidden", rel)
+		}
+	}
+	allowed := []string{
+		"state/kb.config.jsonc",
+		".env.example",
+		"app/.env.sample",
+		"app/.env.template",
+		"app/.ENV.EXAMPLE",
+		"docs/keys.md",
+	}
+	for _, rel := range allowed {
+		if IsForbiddenSecretFile(rel) {
+			t.Errorf("expected %q to be allowed", rel)
+		}
+	}
+}
+
+func TestSnapshotRejectsForbiddenSecretFiles(t *testing.T) {
+	src := buildFixtureRoot(t)
+	keyPath := filepath.Join(src, "certs/server.key")
+	if err := os.MkdirAll(filepath.Dir(keyPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, []byte("PRIVATE KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+
+	_, err := CreateArchive(context.Background(), src, filepath.Join(work, "snap.tar.zst"), filepath.Join(work, "manifest.json"), Options{})
+	if err == nil {
+		t.Fatalf("expected CreateArchive to reject certs/server.key")
+	}
+	if !strings.Contains(err.Error(), "certs/server.key") {
+		t.Errorf("expected error to name certs/server.key, got: %v", err)
+	}
+
+	_, err = CreateCoW(context.Background(), src, filepath.Join(work, "cow-clone"), filepath.Join(work, "cow-manifest.json"), Options{FallbackToTarZst: true})
+	if err == nil {
+		t.Fatalf("expected CreateCoW to reject certs/server.key")
+	}
+	if !strings.Contains(err.Error(), "certs/server.key") {
+		t.Errorf("expected error to name certs/server.key, got: %v", err)
+	}
+
+	_, err = CreateCopy(context.Background(), src, filepath.Join(work, "copy-snap"), filepath.Join(work, "copy-manifest.json"), Options{})
+	if err == nil {
+		t.Fatalf("expected CreateCopy to reject certs/server.key")
+	}
+	if !strings.Contains(err.Error(), "certs/server.key") {
+		t.Errorf("expected error to name certs/server.key, got: %v", err)
+	}
+}
+
+func TestSnapshotRejectsTemporaryPrivateStateFile(t *testing.T) {
+	src := buildFixtureRoot(t)
+	tempRel := "state/.secret-state-abc"
+	if !IsForbiddenSecretFile(tempRel) {
+		t.Fatalf("expected %q to be forbidden", tempRel)
+	}
+	tempPath := filepath.Join(src, filepath.FromSlash(tempRel))
+	if err := os.MkdirAll(filepath.Dir(tempPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tempPath, []byte(`{"temp":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+
+	_, err := CreateArchive(context.Background(), src, filepath.Join(work, "snap.tar.zst"), filepath.Join(work, "manifest.json"), Options{})
+	if err == nil || !strings.Contains(err.Error(), tempRel) {
+		t.Fatalf("expected CreateArchive to reject %s, got: %v", tempRel, err)
+	}
+
+	_, err = CreateCoW(context.Background(), src, filepath.Join(work, "cow-clone"), filepath.Join(work, "cow-manifest.json"), Options{FallbackToTarZst: true})
+	if err == nil || !strings.Contains(err.Error(), tempRel) {
+		t.Fatalf("expected CreateCoW to reject %s, got: %v", tempRel, err)
+	}
+
+	_, err = CreateCopy(context.Background(), src, filepath.Join(work, "copy-snap"), filepath.Join(work, "copy-manifest.json"), Options{})
+	if err == nil || !strings.Contains(err.Error(), tempRel) {
+		t.Fatalf("expected CreateCopy to reject %s, got: %v", tempRel, err)
+	}
+}

@@ -35,6 +35,30 @@ scenarios:
           pluginRef: "${{ vars.pluginPkg }}"
           expectedPluginId: "${{ vars.pluginPkg }}"
           cwd: "${{ vars.repoPath }}"
+      - id: write-finops-config
+        name: Write deterministic FinOps renewal fixture config in isolated project
+        fs:
+          action: write
+          path: "${{ vars.repoPath }}/.kb/kb.config.local.jsonc"
+          content: |
+            {
+              "plugins": {
+                "finops": {
+                  "baseCurrency": "USD",
+                  "items": [
+                    {
+                      "id": "journey-vps",
+                      "name": "Journey VPS",
+                      "category": "infra",
+                      "amount": 42,
+                      "currency": "USD",
+                      "cycle": "monthly",
+                      "nextDueDate": "2027-01-15"
+                    }
+                  ]
+                }
+              }
+            }
       - id: finops-help
         name: Verify finops CLI subcommands are discovered
         cli:
@@ -70,7 +94,7 @@ scenarios:
             - '"ok":'
           noSecret: true
       - id: finops-due-json
-        name: Invoke kb finops due list --json and confirm structured output without leaking secrets
+        name: Invoke kb finops due list --json and confirm configured renewal item appears
         cases:
           - S-405.5
         cli:
@@ -85,6 +109,71 @@ scenarios:
           contains:
             - "{"
             - '"ok":'
+            - journey-vps
+          noSecret: true
+      - id: finops-paid-record
+        name: Record payment for configured renewal item and confirm receipt
+        cases:
+          - S-405.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - finops
+            - paid
+            - --id
+            - journey-vps
+            - --amount
+            - "42"
+            - --note
+            - journey-payment
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"ok":true'
+            - journey-vps
+            - journey-payment
+            - '"previousDueDate"'
+            - '"nextDueDate"'
+          noSecret: true
+      - id: finops-due-after-payment
+        name: Verify recorded payment persists and advances due date in kb finops due list --json
+        cases:
+          - S-405.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - finops
+            - due
+            - list
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"ok":true'
+            - journey-vps
+            - '"lastPaidAt"'
+            - "2027-02-15"
+          noSecret: true
+      - id: finops-paid-missing
+        name: Reject payment recording for an unknown renewal item with FINOPS_ITEM_NOT_FOUND
+        cases:
+          - S-405.5
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - finops
+            - paid
+            - --id
+            - nonexistent-renewal
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          contains:
+            - FINOPS_ITEM_NOT_FOUND
           noSecret: true
       - id: finops-anomalies-json
         name: Invoke kb finops anomalies list --json and confirm structured output without leaking secrets

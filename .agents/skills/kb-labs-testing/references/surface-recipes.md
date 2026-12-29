@@ -270,3 +270,62 @@ test('broken OAuth AS surfaces visible alert and toast (no dead click) @S-437.1'
 - **Go unit/integration tests (`*_test.go`):** table-driven tests with `t.TempDir()`, real subprocess invocation where appropriate, asserting exit code, stdout/stderr, and filesystem state — zero silent `_ = err`.
 - **Canonical Journeys (`tools/kb-journey/suites/**/*.journey.yaml`, `*_suite.go`):** build contract-derived fixtures using `tools/kb-journey/internal/fixtures` (`LoadContracts`, `WriteForeignRepo`, `WritePluginFixture`, `WriteProjectsRegistry`, `WriteReleaseIndexFixture`, `StripVolatileFields`), run real `./kb` binary and unmocked Studio specs, and emit `kb.qa-case-run/v3` evidence.
 - Legacy Python `e2e/journey/` is **frozen** — never add new tests or fixtures there.
+
+---
+
+## 8. External 3rd-Party Protocol Doubles (`tools/kb-testservices` + `KB_LIVE_CONTRACT=1`)
+
+Use the shared Go pool `tools/kb-testservices` (`llm`, `github`, `s3`, `telegram`, `netproxy`) via **`@kb-labs/sdk/testing`** for adapter/plugin integration tests (boundary rules forbid direct `@kb-labs/testing-doubles` imports inside `adapters/*` and `plugins/*`), `@kb-labs/testing-doubles` inside `services/*`, and `withExternalServices` from `@kb-labs/e2e-shared/test-services.js` in Playwright. Parameterize the same positive/auth contract assertions with `resolveLiveContractTarget` so default PR runs hit `kb-testservices` and nightly runs (`.github/workflows/nightly-live-provider-contracts.yml`) hit real sandbox providers with `KB_LIVE_CONTRACT=1`:
+
+```ts
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  createTestServicesFixture,
+  resolveLiveContractTarget,
+  type InstanceInfo,
+  type TestServicesFixture,
+} from '@kb-labs/sdk/testing';
+
+const liveTarget = resolveLiveContractTarget('openai', ['KB_LIVE_OPENAI_API_KEY'] as const);
+const isLive = liveTarget.mode === 'live';
+
+describe.skipIf(liveTarget.mode === 'skip')('Provider protocol contract', () => {
+  let fixture: TestServicesFixture | undefined;
+  let instance: InstanceInfo | undefined;
+  let baseURL: string;
+  let apiKey: string;
+
+  beforeAll(async () => {
+    if (liveTarget.mode === 'live') {
+      baseURL = process.env.KB_LIVE_OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1';
+      apiKey = liveTarget.env.KB_LIVE_OPENAI_API_KEY;
+      return;
+    }
+    fixture = await createTestServicesFixture();
+    instance = await fixture.acquire({ kind: 'llm', name: 'openai-contract' });
+    baseURL = `${instance.url}/v1`;
+    apiKey = instance.env.OPENAI_API_KEY!;
+  });
+
+  afterAll(async () => {
+    // Delete any live sandbox resources created with a unique per-run prefix, surfacing sanitized errors.
+    await fixture?.dispose();
+  });
+
+  it('completes a request and rejects bad credentials with 401', async () => {
+    // Shared positive + 401 assertions (compare tokens with `expect(a === b).toBe(true)` to avoid leaking secrets in diffs).
+    expect(baseURL).toBeTruthy();
+    expect(Boolean(apiKey)).toBe(true);
+  });
+
+  it.skipIf(isLive)('recovers from one-shot injected 429 fault', async () => {
+    await fixture!.pool.client.setFaults(instance!.id, [
+      { name: 'rl-once', method: 'POST', status: 429, once: true, body: '{}' },
+    ]);
+    // Assert 429 handling + retry recovery against the double only.
+  });
+});
+```
+
+- Run live mode fail-closed in CI with `KB_LIVE_CONTRACT=1 KB_LIVE_CONTRACT_REQUIRED=1`.
+- **Drift-ratchet rule:** whenever a nightly live run or production bug exposes protocol drift, add a regression case to `tools/kb-testservices` first so the double stays faithful.

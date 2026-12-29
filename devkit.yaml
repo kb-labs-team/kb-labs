@@ -213,6 +213,7 @@ workspace:
         - "tools/kb-devkit"
         - "tools/kb-create"
         - "tools/kb-journey"
+        - "tools/kb-testservices"
         - "tools/kb-deploy"
         - "tools/kb-monitor"
         - "tools/kb-env"
@@ -723,6 +724,7 @@ tasks:
         - "kb-dev"
         - "kb-create"
         - "kb-journey"
+        - "kb-testservices"
         - "kb-deploy"
         - "kb-monitor"
         - "kb-runner"
@@ -1072,7 +1074,7 @@ custom_checks:
     scope: workspace
 
   - name: repository-script-tests
-    run: env -u KB_DEVKIT_MODE node --test "scripts/**/*.test.mjs" "sites/web/apps/docs/scripts/**/*.test.mjs" "e2e/delivery/scripts/**/*.test.mjs" 1>&2 && TMPDIR=/tmp env -u KB_DEVKIT_MODE python3 scripts/local-gate.test.py 1>&2 && node scripts/checks/lib/check-result.mjs
+    run: env -u KB_DEVKIT_MODE node --test "scripts/**/*.test.mjs" "sites/web/apps/docs/scripts/**/*.test.mjs" "e2e/delivery/scripts/**/*.test.mjs" "studio/native/scripts/**/*.test.mjs" 1>&2 && TMPDIR=/tmp env -u KB_DEVKIT_MODE python3 scripts/local-gate.test.py 1>&2 && node scripts/checks/lib/check-result.mjs
     on: [check]
     scope: workspace
     requires_build: ["@kb-labs/core-platform", "@kb-labs/core-discovery", "@kb-labs/core-workspace", "@kb-labs/core-project-registry", "@kb-labs/core-runtime", "@kb-labs/adapters-fs"]
@@ -1119,6 +1121,11 @@ custom_checks:
 
   - name: adr-uniqueness
     run: node scripts/checks/check-adr-uniqueness.mjs
+    on: [check]
+    scope: workspace
+
+  - name: qa-release-truth
+    run: node scripts/checks/check-qa-release-truth.mjs
     on: [check]
     scope: workspace
 

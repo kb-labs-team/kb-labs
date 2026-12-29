@@ -313,9 +313,10 @@ export class McpDaemonServer {
 
       const enforcePluginRbac =
         isPatCaller ||
+        (effectiveAuthMode === 'local' && simulatedPermissions !== undefined) ||
         (this.opts.enforcePluginRbac ??
           (effectiveAuthMode === 'local'
-            ? simulatedPermissions !== undefined
+            ? false
             : Boolean(
                 authCtx &&
                   (authCtx.policyRevision !== undefined ||

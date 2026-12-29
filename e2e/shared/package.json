@@ -12,7 +12,8 @@
     "./strict-oauth-loopback.js": "./src/strict-oauth-loopback.ts",
     "./studio-guards.js": "./src/studio-guards.ts",
     "./reporter.js": "./src/reporter.ts",
-    "./flaky-reporter.js": "./src/flaky-reporter.ts"
+    "./flaky-reporter.js": "./src/flaky-reporter.ts",
+    "./test-services.js": "./src/test-services.ts"
   },
   "bin": {
     "kb-labs-e2e-runner": "./bin/kb-labs-e2e-runner.mjs"
@@ -21,6 +22,7 @@
     "test": "node --test bin/*.test.mjs"
   },
   "devDependencies": {
+    "@kb-labs/testing-doubles": "workspace:*",
     "@playwright/test": "^1.52.0",
     "typescript": "^5.4.0"
   }

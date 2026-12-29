@@ -21,6 +21,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/kb-labs/clikit/secretstate"
 )
 
 const (
@@ -82,6 +84,63 @@ type Options struct {
 	ExpectedArchiveSHA256 string
 }
 
+// IsForbiddenSecretFile reports whether a relative path (slash-separated)
+// refers to a credential or secret material file that must never be included
+// in a snapshot. Matching is case-insensitive on the basename; documentation
+// templates (.env.example, .env.sample, .env.template) are allowed.
+// Launcher private state records are delegated to secretstate so ordinary
+// identity-only local installations can be snapshotted safely.
+func IsForbiddenSecretFile(rel string) bool {
+	base := strings.ToLower(filepath.Base(filepath.FromSlash(rel)))
+	if secretstate.IsPrivateRecordFile(rel) || secretstate.IsTemporaryPrivateRecordFile(rel) {
+		return true
+	}
+	if strings.HasSuffix(base, ".key") {
+		return true
+	}
+	if base == ".env" {
+		return true
+	}
+	if strings.HasPrefix(base, ".env.") {
+		switch base {
+		case ".env.example", ".env.sample", ".env.template":
+			return false
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+func checkForbiddenSecretPath(absPath, relSlash string) error {
+	if err := secretstate.CheckSnapshotPrivateFile(absPath, relSlash); err != nil {
+		return err
+	}
+	if secretstate.IsPrivateRecordFile(relSlash) {
+		return nil
+	}
+	if IsForbiddenSecretFile(relSlash) {
+		return fmt.Errorf("snapshot refuses to include forbidden secret file %q", relSlash)
+	}
+	return nil
+}
+
+func checkForbiddenSecretsInDir(root string) error {
+	return filepath.WalkDir(root, func(path string, _ fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		return checkForbiddenSecretPath(path, filepath.ToSlash(rel))
+	})
+}
+
 // ShouldStrip reports whether a relative path (slash-separated) and file mode
 // represent volatile runtime state that must not be included in snapshots.
 func ShouldStrip(rel string, mode fs.FileMode) bool {
@@ -135,6 +194,9 @@ func CreateArchive(ctx context.Context, root, archivePath, manifestPath string, 
 	}
 	if !info.IsDir() {
 		return Manifest{}, fmt.Errorf("snapshot root %q is not a directory", validRoot)
+	}
+	if err := checkForbiddenSecretsInDir(validRoot); err != nil {
+		return Manifest{}, err
 	}
 	if manifestPath == "" {
 		manifestPath = defaultManifestPath(archivePath)
@@ -319,6 +381,9 @@ func CreateCoW(ctx context.Context, srcRoot, dstDir, manifestPath string, opts O
 	if strings.TrimSpace(dstDir) == "" {
 		return Manifest{}, errors.New("destination clone directory is required")
 	}
+	if err := checkForbiddenSecretsInDir(validSrc); err != nil {
+		return Manifest{}, err
+	}
 	absDst, err := filepath.Abs(dstDir)
 	if err != nil {
 		return Manifest{}, err
@@ -346,6 +411,9 @@ func CreateCoW(ctx context.Context, srcRoot, dstDir, manifestPath string, opts O
 
 	stripped, err := stripVolatileInDir(stageDir)
 	if err != nil {
+		return Manifest{}, err
+	}
+	if err := checkForbiddenSecretsInDir(stageDir); err != nil {
 		return Manifest{}, err
 	}
 	files, fileCount, totalBytes, err := hashDir(stageDir)
@@ -499,6 +567,9 @@ func CreateCopy(_ context.Context, srcRoot, dstDir, manifestPath string, opts Op
 	if err != nil {
 		return Manifest{}, err
 	}
+	if err := checkForbiddenSecretsInDir(stageDir); err != nil {
+		return Manifest{}, err
+	}
 	files, fileCount, totalBytes, err := hashDir(stageDir)
 	if err != nil {
 		return Manifest{}, err
@@ -600,6 +671,19 @@ func writeTar(root string, dst io.Writer) (map[string]string, []string, int, int
 			return nil
 		}
 		relSlash := filepath.ToSlash(rel)
+		var privateBytes []byte
+		if secretstate.IsPrivateRecordFile(relSlash) {
+			data, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return fmt.Errorf("snapshot refuses unreadable private state record %q: %w", relSlash, readErr)
+			}
+			if checkErr := secretstate.CheckSnapshotPrivateBytes(data, relSlash); checkErr != nil {
+				return checkErr
+			}
+			privateBytes = data
+		} else if err := checkForbiddenSecretPath(path, relSlash); err != nil {
+			return err
+		}
 		info, err := os.Lstat(path)
 		if err != nil {
 			return err
@@ -623,6 +707,9 @@ func writeTar(root string, dst io.Writer) (map[string]string, []string, int, int
 			return err
 		}
 		hdr.Name = relSlash
+		if privateBytes != nil {
+			hdr.Size = int64(len(privateBytes))
+		}
 		if info.IsDir() && !strings.HasSuffix(hdr.Name, "/") {
 			hdr.Name += "/"
 		}
@@ -630,6 +717,16 @@ func writeTar(root string, dst io.Writer) (map[string]string, []string, int, int
 			return err
 		}
 		if info.Mode().IsRegular() {
+			if privateBytes != nil {
+				if _, wErr := tw.Write(privateBytes); wErr != nil {
+					return wErr
+				}
+				sum := sha256.Sum256(privateBytes)
+				files[relSlash] = hex.EncodeToString(sum[:])
+				fileCount++
+				totalBytes += int64(len(privateBytes))
+				return nil
+			}
 			f, err := os.Open(path)
 			if err != nil {
 				return err
@@ -768,6 +865,19 @@ func copyDirStrippingVolatile(srcDir, dstDir string) ([]string, error) {
 			return err
 		}
 		relSlash := filepath.ToSlash(rel)
+		var privateBytes []byte
+		if secretstate.IsPrivateRecordFile(relSlash) {
+			data, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return fmt.Errorf("snapshot refuses unreadable private state record %q: %w", relSlash, readErr)
+			}
+			if checkErr := secretstate.CheckSnapshotPrivateBytes(data, relSlash); checkErr != nil {
+				return checkErr
+			}
+			privateBytes = data
+		} else if err := checkForbiddenSecretPath(path, relSlash); err != nil {
+			return err
+		}
 		if ShouldStrip(relSlash, info.Mode()) {
 			stripped = append(stripped, relSlash)
 			if info.IsDir() {
@@ -791,6 +901,9 @@ func copyDirStrippingVolatile(srcDir, dstDir string) ([]string, error) {
 		case info.Mode().IsRegular():
 			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 				return err
+			}
+			if privateBytes != nil {
+				return os.WriteFile(target, privateBytes, info.Mode().Perm())
 			}
 			in, err := os.Open(path)
 			if err != nil {

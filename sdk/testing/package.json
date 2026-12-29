@@ -32,7 +32,8 @@
     "@kb-labs/shared-testing": "workspace:*",
     "@kb-labs/shared-testing-e2e": "workspace:*",
     "@kb-labs/shared-testing-platform": "workspace:*",
-    "@kb-labs/shared-tool-kit": "workspace:*"
+    "@kb-labs/shared-tool-kit": "workspace:*",
+    "@kb-labs/testing-doubles": "workspace:*"
   },
   "devDependencies": {
     "@kb-labs/devkit": "workspace:*",

@@ -82,6 +82,4 @@ func TestRealDistributedExecutionSuite(t *testing.T) {
 	if !res.Passed || valErr != nil {
 		t.Fatalf("distributed-execution-plane suite failed (passed=%v valErr=%v)", res.Passed, valErr)
 	}
-	// Real execution marker for guard_test.go
-	_ = exec.CommandContext
 }

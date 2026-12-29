@@ -6,12 +6,9 @@ const accessMode = process.env.KB_ACCESS_MODE ?? 'local';
 const configuredProjectId = process.env.KB_STUDIO_PROJECT_ID ?? '';
 
 const RELEASE_TRAIN_STEPS = [
-  { key: 'scope', title: 'Scope & channel', description: 'Channel, version, ref, Marketplace' },
-  { key: 'plan', title: 'Artifact plan', description: '4 tracks & breaking toggles' },
-  { key: 'changelog', title: 'Changelog & Compatibility', description: 'Notes, matrix & digest' },
-  { key: 'rehearsal', title: 'Rehearsal', description: 'Non-mutating 4-track dry-run' },
-  { key: 'approval', title: 'Approval', description: 'Confirm sealed planSha256' },
-  { key: 'execution', title: 'Live execution', description: 'Progress, resume & rollback' },
+  { key: 'plan', title: 'Plan', description: 'Channel and target version' },
+  { key: 'verify', title: 'Verify', description: 'Tracks, changelog, and dry run' },
+  { key: 'ship', title: 'Approve & Ship', description: 'Approval, live run, and rollback' },
 ] as const;
 
 interface ProjectEntry {
@@ -49,7 +46,7 @@ async function resolveProjectId(request: APIRequestContext): Promise<string> {
   return first!.id;
 }
 
-async function openReleaseTrain(page: Page): Promise<void> {
+async function openReleases(page: Page): Promise<void> {
   await signInIfSecured(page);
   const projectId = await resolveProjectId(page.request);
   await page.addInitScript((id: string) => {
@@ -57,10 +54,10 @@ async function openReleaseTrain(page: Page): Promise<void> {
     sessionStorage.removeItem('kb.release.activeTrainId');
   }, projectId);
   await page.goto(`${gateway}/p/release`, { waitUntil: 'domcontentloaded' });
-  await expect(page.getByRole('heading', { name: 'Release Manager', exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('heading', { name: 'Releases', exact: true })).toBeVisible({ timeout: 20_000 });
 }
 
-test('live Release Train page loads with 6-step wizard labels and canary safety indicator @S-396.1', async ({ page }) => {
+test('live Releases page loads and navigates cleanly across Prepare, Reliability, Settings, and legacy deep links @S-396.7', async ({ page }) => {
   test.skip(!enabled, 'Enabled only against a running installed Studio host');
   test.setTimeout(60_000);
 
@@ -73,36 +70,38 @@ test('live Release Train page loads with 6-step wizard labels and canary safety 
     pageErrors.push(err.message);
   });
 
-  await openReleaseTrain(page);
+  await openReleases(page);
   await expect(page.getByText('Plugin unavailable', { exact: false })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sync', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New release', exact: true })).toBeVisible();
 
-  await expect(page.getByRole('tab', { name: 'Overview', exact: true })).toBeVisible();
-  const trainTab = page.getByRole('tab', { name: 'Release Train', exact: true });
-  await expect(trainTab).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'History', exact: true })).toBeVisible();
-
-  await trainTab.click();
-  await expect(page).toHaveURL(/tab=flow/);
-  await expect(page.getByText('6-step Release Train', { exact: true })).toBeVisible();
-  await expect(page.getByText('Legacy Package Flow', { exact: true })).toBeVisible();
-  await expect(page.getByText('Unified Release Train', { exact: true })).toBeVisible();
+  // Navigate to Prepare via CTA and verify the 3-step Release Train stepper.
+  await page.getByRole('button', { name: 'New release', exact: true }).click();
+  await expect(page).toHaveURL(/\/p\/release\/prepare/);
+  await expect(page.getByRole('heading', { name: 'New release', exact: true })).toBeVisible({ timeout: 20_000 });
 
   for (const step of RELEASE_TRAIN_STEPS) {
     await expect(page.getByText(step.title, { exact: true }).first()).toBeVisible();
     await expect(page.getByText(step.description, { exact: true }).first()).toBeVisible();
   }
 
-  await expect(page.getByText('Configure release train scope', { exact: true })).toBeVisible();
-  await expect(page.getByText('Prerelease verification channel (no :latest).', { exact: true })).toBeVisible();
-  await expect(page.getByText('Prerelease SemVer required. Never tags :latest on GHCR or npm.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Build 4-track plan', exact: true })).toBeVisible();
-  await expect(page.getByText('Reconnect to an existing train', { exact: true })).toBeVisible();
+  // Legacy ?tab=prepare deep link redirects cleanly to /p/release/prepare.
+  await page.goto(`${gateway}/p/release?tab=prepare`, { waitUntil: 'domcontentloaded' });
+  await expect(page).toHaveURL(/\/p\/release\/prepare/);
+  await expect(page.getByRole('heading', { name: 'New release', exact: true })).toBeVisible({ timeout: 20_000 });
+
+  // Reliability and Settings routes load cleanly.
+  await page.goto(`${gateway}/p/release/reliability`, { waitUntil: 'domcontentloaded' });
+  await expect(page.getByRole('heading', { name: 'Reliability', exact: true })).toBeVisible({ timeout: 20_000 });
+
+  await page.goto(`${gateway}/p/release/settings`, { waitUntil: 'domcontentloaded' });
+  await expect(page.getByText('Plugin unavailable', { exact: false })).toHaveCount(0);
 
   expect(pageErrors, `Uncaught page errors:\n${pageErrors.join('\n')}`).toEqual([]);
   expect(consoleErrors, `Console errors:\n${consoleErrors.join('\n')}`).toEqual([]);
 });
 
-test('live Release Train wizard navigates across all 6 steps with dry-run rehearsal safety state @S-396.2', async ({ page }) => {
+test('live Release Train 3-step Prepare flow enforces plan prerequisite and canary SemVer safety @S-396.7', async ({ page }) => {
   test.skip(!enabled, 'Enabled only against a running installed Studio host');
   test.setTimeout(60_000);
 
@@ -115,46 +114,40 @@ test('live Release Train wizard navigates across all 6 steps with dry-run rehear
     pageErrors.push(err.message);
   });
 
-  await openReleaseTrain(page);
-  await page.getByRole('tab', { name: 'Release Train', exact: true }).click();
-  await expect(page.getByText('Unified Release Train', { exact: true })).toBeVisible();
+  await openReleases(page);
+  await page.getByRole('button', { name: 'New release', exact: true }).click();
+  await expect(page).toHaveURL(/\/p\/release\/prepare/);
+  await expect(page.getByRole('heading', { name: 'New release', exact: true })).toBeVisible({ timeout: 20_000 });
 
+  // Step 1 shows canary safety copy and gates Step 2 until a plan exists.
+  await expect(page.getByText('Prerelease verification channel (never moves latest).', { exact: true })).toBeVisible();
   const backButton = page.getByRole('button', { name: 'Back', exact: true });
   const nextButton = page.getByRole('button', { name: 'Next', exact: true });
   await expect(backButton).toBeDisabled();
+  await expect(nextButton).toBeDisabled();
 
-  // Step 1 -> Step 2 (Artifact plan)
-  await nextButton.click();
-  await expect(page).toHaveURL(/trainStep=plan/);
-  await expect(backButton).toBeEnabled();
-  await expect(page.getByText('No release train plan loaded', { exact: true })).toBeVisible();
-
-  // Step 2 -> Step 3 (Changelog & Compatibility)
-  await nextButton.click();
-  await expect(page).toHaveURL(/trainStep=changelog/);
-  await expect(page.getByText('Create a 4-track plan in Step 1 before generating its changelog and compatibility matrix.', { exact: true })).toBeVisible();
-
-  // Step 3 -> Step 4 (Rehearsal — non-mutating dry-run indicator)
-  await nextButton.click();
-  await expect(page).toHaveURL(/trainStep=rehearsal/);
-  await expect(page.getByText('Create a 4-track plan in Step 1 before running a non-mutating rehearsal.', { exact: true })).toBeVisible();
-
-  // Step 4 -> Step 5 (Approval)
-  await nextButton.click();
-  await expect(page).toHaveURL(/trainStep=approval/);
-  await expect(page.getByText('Create a 4-track plan in Step 1 before reviewing approval digests.', { exact: true })).toBeVisible();
-
-  // Step 5 -> Step 6 (Live execution)
-  await nextButton.click();
-  await expect(page).toHaveURL(/trainStep=execution/);
-  await expect(page.getByText('No active release train', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Next', exact: true })).toHaveCount(0);
-
-  // Return to Step 1 via empty-state CTA
+  // Direct navigation to Step 2 (verify) without a plan shows empty-state guard and returns to Step 1.
+  await page.goto(`${gateway}/p/release/prepare?trainStep=verify`, { waitUntil: 'domcontentloaded' });
+  await expect(page).toHaveURL(/trainStep=verify/);
+  await expect(page.getByText('No release plan loaded', { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('Choose a channel and target version in Step 1 to generate a release plan.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Go to Scope & channel', exact: true }).click();
-  await expect(page).toHaveURL(/trainStep=scope/);
-  await expect(page.getByText('Configure release train scope', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/trainStep=plan/);
   await expect(backButton).toBeDisabled();
+
+  // Direct navigation to Step 3 (ship / approval & execution) without a plan shows active-release guard and returns to Step 1.
+  await page.goto(`${gateway}/p/release/prepare?trainStep=ship`, { waitUntil: 'domcontentloaded' });
+  await expect(page).toHaveURL(/trainStep=ship/);
+  await expect(page.getByText('No active release', { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('Create or load a release in Step 1 to monitor progress.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Go to Scope & channel', exact: true }).click();
+  await expect(page).toHaveURL(/trainStep=plan/);
+  await expect(backButton).toBeDisabled();
+
+  // Legacy single-package flow toggle works cleanly.
+  await page.getByRole('button', { name: 'Need legacy single-package flow?', exact: true }).click();
+  await expect(page).toHaveURL(/mode=legacy/);
+  await expect(page.getByRole('heading', { name: 'Package release', exact: true })).toBeVisible();
 
   expect(pageErrors, `Uncaught page errors:\n${pageErrors.join('\n')}`).toEqual([]);
   expect(consoleErrors, `Console errors:\n${consoleErrors.join('\n')}`).toEqual([]);

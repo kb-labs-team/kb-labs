@@ -47,7 +47,9 @@
         "**/tests/**",
         "**/*_test.go",
         "e2e/**",
-        "tools/kb-journey/**"
+        "tools/kb-journey/**",
+        "tools/kb-testservices/**",
+        "shared/testing-doubles/**"
       ]
     },
     "kb-labs-troubleshoot": {},

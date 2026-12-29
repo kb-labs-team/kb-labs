@@ -1,5 +1,6 @@
 import { defineHandler, rethrowForRest } from '@kb-labs/sdk'
 import type { CreateTagInput, CreateTagOutput } from '../contracts/index.js'
+import { githubApiUrl } from '../lib/api-url.js'
 import { buildGithubHeaders } from '../lib/token.js'
 
 export default defineHandler<unknown, CreateTagInput, CreateTagOutput>({
@@ -18,7 +19,7 @@ export default defineHandler<unknown, CreateTagInput, CreateTagOutput>({
       let targetSha = sha
       if (isAnnotated) {
         const tagRes = await ctx.runtime.fetch(
-          `https://api.github.com/repos/${owner}/${repo}/git/tags`,
+          githubApiUrl(`/repos/${owner}/${repo}/git/tags`),
           {
             method: 'POST',
             headers: hdrs,
@@ -36,7 +37,7 @@ export default defineHandler<unknown, CreateTagInput, CreateTagOutput>({
       }
 
       const refRes = await ctx.runtime.fetch(
-        `https://api.github.com/repos/${owner}/${repo}/git/refs`,
+        githubApiUrl(`/repos/${owner}/${repo}/git/refs`),
         {
           method: 'POST',
           headers: hdrs,
