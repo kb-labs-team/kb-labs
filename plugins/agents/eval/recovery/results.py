@@ -95,6 +95,18 @@ def counters(usage, basis):
                 knownOutput=output)
 
 
+def attempt_usage(attempt):
+    """Native emits per-call deltas. Codex turn.completed reports session totals on resume."""
+    records = [u for turn in attempt.get('turns', []) for u in turn['usage']]
+    if attempt['engine'] != 'codex':
+        return records
+    for previous, current in zip(records, records[1:]):
+        for key in ('input_tokens', 'cached_input_tokens', 'output_tokens'):
+            if previous.get(key) is not None and current.get(key) is not None and current[key] < previous[key]:
+                raise ValueError(f'Codex session counter reset: {key}. Check the CLI and the raw usage records.')
+    return records[-1:]
+
+
 def summarize(attempts, basis):
     turns = [t for a in attempts for t in a.get('turns', [])]
     durations = [sum(t['seconds'] for t in a['turns']) for a in attempts if a.get('turns')]
@@ -112,7 +124,7 @@ def summarize(attempts, basis):
                 toolErrors=sum(u['failed'] for t in turns for u in t['tools']),
                 p50=statistics.median(durations) if durations else None,
                 p95=quantile(durations, .95),
-                usage=counters([u for t in turns for u in t['usage']], basis))
+                usage=counters([u for a in attempts for u in attempt_usage(a)], basis))
 
 
 def compute(rows, basis):

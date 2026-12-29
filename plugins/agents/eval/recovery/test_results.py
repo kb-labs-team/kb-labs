@@ -1,9 +1,22 @@
 """Regression controls for paired reporting. No models or active run needed."""
 import unittest
+from results import summarize
 from results import compute, counters, index_rows, interval
 
 
 class Analysis(unittest.TestCase):
+    def test_resume_counters_are_per_codex_thread_and_per_native_request(self):
+        def turn(n):
+            return dict(seconds=1, tools=[], usage=[dict(input_tokens=n, cached_input_tokens=n-2, output_tokens=n//2)])
+        def attempt(engine, *counts):
+            return dict(engine=engine, passed=True, turns=[turn(n) for n in counts])
+        codex = summarize([attempt('codex',10,24), attempt('codex',15)],'total')['usage']
+        self.assertEqual((codex['knownInput'],codex['knownCache'],codex['knownOutput']), (39,35,19))
+        native = summarize([attempt('kb',10,24),attempt('kb',15)],'total')['usage']
+        self.assertEqual((native['knownInput'],native['knownCache'],native['knownOutput']), (49,43,24))
+        with self.assertRaises(ValueError):
+            summarize([attempt('codex',11,10)],'total')
+
     def test_partial_pair_does_not_get_an_estimate(self):
         rows = {}
         index_rows(rows, 1, [dict(engine='kb', name='resilience1', passed=True)])

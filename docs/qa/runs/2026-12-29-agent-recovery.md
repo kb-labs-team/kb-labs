@@ -47,9 +47,9 @@ Codex completed three trials with incorrect files and two with correct files but
 | Engine | p50 per task | p95 per task | Tool calls | Reported cache reads | Input less known cache | Output |
 |---|---:|---:|---:|---:|---:|---:|
 | Native | 27.0 s | 53.9 s | 265 | 639,286 | 133,939 | 19,454 |
-| Codex | 28.7 s | 43.9 s | 139 | 2,234,235 | 176,800 | 24,871 |
+| Codex | 28.7 s | 43.9 s | 139 | 1,788,846 | 134,405 | 20,667 |
 
-The timer includes all CLI turns per attempt. Native can use several file tools where Codex uses a single shell command. The Messages adapter in H02 exported fresh input separately and omitted cache creation from the event stream. Cache reads were absent in 28 of 221 Native usage records. The Codex totals cover 48 turn records. These figures cannot establish a monetary saving. Use `--kb-input total` for the older recovery6 data or the corrected adapter from H03 onward.
+The timer includes all CLI turns per attempt. Native can use several file tools where Codex uses a single shell command. The Messages adapter in H02 exported fresh input separately and omitted cache creation from the event stream. Cache reads were absent in 28 of 221 Native usage records. The corrected Codex figures use 36 session totals. The original sum over 48 cumulative turn records counted resumed input and output twice. The final session counters agree with per-request records. These figures cannot establish a monetary saving. Use `--kb-input total` for the older recovery6 data or the corrected adapter from H03 onward.
 
 ## Follow-up changes
 

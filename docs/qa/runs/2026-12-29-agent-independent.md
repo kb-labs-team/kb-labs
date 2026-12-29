@@ -28,12 +28,14 @@ The measurements cover file work, CLI session resumption and model-visible check
 | Tool events excluding final reports | 284 | 197 |
 | Median seconds per trial | 22.8 | 22.5 |
 | P95 seconds per trial | 38.8 | 36.1 |
-| Total recorded input tokens | 1,218,250 | 5,709,196 |
-| Reported cache reads | 996,565 | 5,224,094 |
-| Input less known cache reads | 221,685 | 485,102 |
-| Output tokens | 26,856 | 43,868 |
+| Total recorded input tokens | 1,218,250 | 3,637,581 |
+| Reported cache reads | 996,565 | 3,362,559 |
+| Input less known cache reads | 221,685 | 275,022 |
+| Output tokens | 26,856 | 33,301 |
 
-Native omitted cache-read counts in 52 of 368 records. Input less known reads is an upper bound on fresh input for recorded requests. First-round values were 150,631 and 162,417. Later rounds reused the exact prompts. Native fell to 35,094 and 35,960 while Codex reported 164,563 and 158,122. Do not extrapolate warm repeats to new tasks or treat token counts as billing. Native emits a separate event for each dedicated read. One Codex command can contain several reads.
+Correction after a session-level audit — Codex reports cumulative totals across resumed turns. Summing all 135 reports counted earlier requests more than once. The final counter from each of 72 sessions matches the sum of its individual requests across all 338 request records. All trial grades and timing measurements remain unchanged.
+
+Native omitted cache-read counts in 52 of 368 records. Input less known reads is an upper bound on fresh input for recorded requests. First-round values were 150,631 and 92,343. Later rounds reused the exact prompts. Native fell to 35,094 and 35,960 while Codex reported 93,545 and 89,134. Do not extrapolate warm repeats to new tasks or treat token counts as billing. Native emits a separate event for each dedicated read. One Codex command can contain several reads.
 
 ## Reproduction
 
