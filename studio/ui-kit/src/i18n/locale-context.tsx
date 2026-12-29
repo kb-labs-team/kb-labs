@@ -52,6 +52,20 @@ export interface UIKitMessages {
     correlationIdLabel: string;
     fallback: string;
   };
+  skeleton: {
+    loadingTable: string;
+    loadingChart: string;
+    loadingList: string;
+    loadingDetails: string;
+    loadingMetrics: string;
+    loadingCards: string;
+    loadingContent: string;
+    loadingDashboard: string;
+  };
+  metricCard: {
+    trendUp: string;
+    trendDown: string;
+  };
 }
 
 const EN_MESSAGES: UIKitMessages = {
@@ -134,6 +148,20 @@ const EN_MESSAGES: UIKitMessages = {
     correlationIdLabel: 'Correlation ID',
     fallback: 'Operation failed. Please try again.',
   },
+  skeleton: {
+    loadingTable: 'Loading table',
+    loadingChart: 'Loading chart',
+    loadingList: 'Loading list',
+    loadingDetails: 'Loading details',
+    loadingMetrics: 'Loading metrics',
+    loadingCards: 'Loading cards',
+    loadingContent: 'Loading content',
+    loadingDashboard: 'Loading dashboard',
+  },
+  metricCard: {
+    trendUp: 'increased by',
+    trendDown: 'decreased by',
+  },
 };
 
 const RU_MESSAGES: UIKitMessages = {
@@ -215,6 +243,20 @@ const RU_MESSAGES: UIKitMessages = {
     codeLabel: 'Код',
     correlationIdLabel: 'Correlation ID',
     fallback: 'Операция не выполнена. Попробуйте ещё раз.',
+  },
+  skeleton: {
+    loadingTable: 'Загрузка таблицы',
+    loadingChart: 'Загрузка графика',
+    loadingList: 'Загрузка списка',
+    loadingDetails: 'Загрузка деталей',
+    loadingMetrics: 'Загрузка метрик',
+    loadingCards: 'Загрузка карточек',
+    loadingContent: 'Загрузка содержимого',
+    loadingDashboard: 'Загрузка дашборда',
+  },
+  metricCard: {
+    trendUp: 'увеличилось на',
+    trendDown: 'уменьшилось на',
   },
 };
 

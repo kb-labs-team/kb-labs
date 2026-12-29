@@ -104,7 +104,8 @@
     "errorDescription": "Installed Studio apps could not be loaded.",
     "empty": "No Studio apps installed for this project yet.",
     "footerNote": "CLI plugins and adapters live in Marketplace",
-    "openMarketplace": "Open Marketplace"
+    "openMarketplace": "Open Marketplace",
+    "loading": "Loading apps…"
   },
   "common": {
     "unavailable": "Unavailable",
@@ -149,7 +150,8 @@
     "eventLoopLag": "Event loop lag",
     "activeOperations": "Active operations",
     "topOperations": "Top Operations",
-    "noSamples": "No operation samples available"
+    "noSamples": "No operation samples available",
+    "loading": "Loading system resources…"
   },
   "timeline": {
     "title": "Project REST Request History",
@@ -178,7 +180,8 @@
     "showLess": "Show less",
     "showAll": "Show all ({count})",
     "viewInMarketplace": "View in Marketplace",
-    "jobs": "Jobs"
+    "jobs": "Jobs",
+    "loading": "Loading plugins…"
   },
   "pulse": {
     "healthy": "Platform healthy",
@@ -199,10 +202,13 @@
     "registryPartial": "Registry snapshot is partial",
     "registryDegradedHint": "Some plugins may not be fully loaded. Restart kb-dev to refresh.",
     "loadErrors": "Plugin load errors",
-    "allOperational": "All systems operational"
+    "allOperational": "All systems operational",
+    "loading": "Loading platform status…"
   },
   "metricCard": {
-    "fromPrevious": "from previous"
+    "fromPrevious": "from previous",
+    "increased": "increased by",
+    "decreased": "decreased by"
   },
   "empty": {
     "description": "No widgets added yet",
@@ -255,7 +261,7 @@
     "beta": "Beta",
     "emptyTitle": "Ask me anything about your system",
     "emptyDescription": "I can analyze costs, performance, health metrics, and suggest optimizations.",
-    "analyzing": "Analyzing...",
+    "analyzing": "Analyzing…",
     "placeholder": "Ask about costs, performance, health...",
     "suggestions": {
       "cost": "Why is LLM cost higher than usual?",
@@ -279,13 +285,15 @@
     "mock": {
       "cost": "Based on your current metrics, total costs are **${totalCost}** today.\n\n**Key findings:**\n- Your most expensive model is **{topModel}** accounting for ~65% of costs\n- Cost per 1K requests: ${costPerThousand}\n\n**Recommendations:**\n1. Consider using a smaller model for simple queries\n2. Implement response caching for repeated questions\n3. Batch similar requests to reduce API overhead",
       "latency": "Current average latency is **{avgLatency}ms**.\n\n**Analysis:**\n- P95 latency is approximately {p95Latency}ms\n- {thresholdNote}\n\n**Potential causes:**\n1. LLM API response times (external dependency)\n2. Database query complexity\n3. Network latency to vector store\n\n**Suggestions:**\n- Enable response streaming for large outputs\n- Implement request timeouts at 5s\n- Consider caching frequent queries",
-      "latencyHigh": "⚠️ Latency is above recommended threshold (200ms)",
-      "latencyOk": "✅ Latency is within acceptable range",
-      "health": "System status: **{status}**\n\n**Current metrics:**\n- Error rate: {errorRate}% {errorIndicator}\n- Total requests: {totalRequests}\n- Uptime: {uptime}%\n\n**Health breakdown:**\n- API Gateway: ✅ Healthy\n- LLM Adapter: {llmStatus}\n- Cache Layer: ✅ Healthy\n- Vector Store: ✅ Healthy",
-      "llmHealthy": "✅ Healthy",
-      "llmSlow": "⚠️ Slow",
+      "latencyHigh": "Latency is above recommended threshold (200ms)",
+      "latencyOk": "Latency is within acceptable range",
+      "health": "System status: **{status}**\n\n**Current metrics:**\n- Error rate: {errorRate}% ({errorIndicator})\n- Total requests: {totalRequests}\n- Uptime: {uptime}%\n\n**Health breakdown:**\n- API Gateway: Healthy\n- LLM Adapter: {llmStatus}\n- Cache Layer: Healthy\n- Vector Store: Healthy",
+      "llmHealthy": "Healthy",
+      "llmSlow": "Slow",
       "optimize": "Here are optimization recommendations based on your usage:\n\n**Cost Optimization:**\n1. Switch to gpt-3.5-turbo for classification tasks (-40% cost)\n2. Implement semantic caching for similar queries (-25% requests)\n3. Use shorter system prompts (-15% tokens)\n\n**Performance Optimization:**\n1. Enable connection pooling for DB queries\n2. Implement request batching for embeddings\n3. Add Redis caching for hot paths\n\n**Estimated savings:** ${savings}/day with these changes",
-      "default": "Based on your dashboard data:\n\n- **Total Requests:** {totalRequests}\n- **Error Rate:** {errorRate}%\n- **Avg Latency:** {avgLatency}ms\n- **Total Cost:** ${totalCost}\n\nIs there something specific you'd like me to analyze? Try asking about:\n- Cost breakdown and optimization\n- Performance and latency issues\n- System health status\n- Specific endpoint analysis"
+      "default": "Based on your dashboard data:\n\n- **Total Requests:** {totalRequests}\n- **Error Rate:** {errorRate}%\n- **Avg Latency:** {avgLatency}ms\n- **Total Cost:** ${totalCost}\n\nIs there something specific you'd like me to analyze? Try asking about:\n- Cost breakdown and optimization\n- Performance and latency issues\n- System health status\n- Specific endpoint analysis",
+      "errorOk": "OK",
+      "errorWarning": "Warning"
     }
   },
   "aiPage": {
@@ -294,7 +302,7 @@
     "configureContext": "Configure context",
     "emptyDescription": "Ask me anything about your system's performance, errors, or health. I'll analyze real-time metrics and provide actionable insights.",
     "suggestedQuestions": "Suggested questions:",
-    "analyzing": "Analyzing...",
+    "analyzing": "Analyzing…",
     "errorMessage": "Sorry, I encountered an error analyzing your request. Please try again.",
     "copiedToClipboard": "Copied to clipboard",
     "placeholder": "Ask about your system...",

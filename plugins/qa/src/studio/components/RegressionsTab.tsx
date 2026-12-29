@@ -3,7 +3,7 @@
  */
 
 import * as React from 'react';
-import { UIAlert, UICard, UITag, UISkeleton, UISpace, UIEmptyState, UIIcon, UIFlex, useData, useTheme, usePluginI18n } from '@kb-labs/sdk/studio';
+import { UIAlert, UICard, UITag, UISkeletonList, UISpace, UIEmptyState, UIIcon, UIFlex, useData, useTheme, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { RegressionDetection } from '../../contracts/index.js';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
 import styles from './RegressionsTab.module.css';
@@ -14,7 +14,7 @@ export function RegressionsTab() {
   const { data, isLoading } = useData<RegressionDetection>(`${QA_BASE_PATH}${QA_ROUTES.REGRESSIONS}`);
 
   if (isLoading) {
-    return <UISkeleton active lines={5} />;
+    return <UISkeletonList rows={4} trailing="badge" />;
   }
 
   if (!data) {
@@ -97,7 +97,7 @@ export function RegressionsTab() {
             <strong>{t('regressions.newFailuresLabel', undefined, 'New failures:')}</strong>
             <UIFlex wrap="wrap" gap={1} style={{ marginTop: token.marginXS }}>
               {reg.newFailures.map((pkg) => (
-                <UITag key={pkg} color="error">
+                <UITag key={pkg} variant="error">
                   {pkg}
                 </UITag>
               ))}

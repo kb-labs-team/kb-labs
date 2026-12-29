@@ -77,7 +77,7 @@
     "plan.saveMessageAria": "Save commit message",
     "plan.cancelEditAria": "Cancel editing",
     "plan.commitActionsAria": "Commit actions",
-    "plan.regenerating": "Regenerating...",
+    "plan.regenerating": "Regenerating…",
 
     "files.selectScope": "Select a scope to continue",
     "files.noFiles": "No files changed",

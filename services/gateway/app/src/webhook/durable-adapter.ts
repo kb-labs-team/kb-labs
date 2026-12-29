@@ -114,6 +114,38 @@ function normalizeHeaders(
   return out;
 }
 
+const FULL_HEX_SHA_RE = /^[0-9a-f]{40}$/i;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Derive a normalized semantic commit-SHA correlation key for verified GitHub
+ * webhook events strictly scoped to the event's own payload object.
+ * Never mutates the original webhook payload or transport `correlationId`.
+ */
+export function deriveGitHubCorrelationKey(
+  eventType: string,
+  payload: Record<string, unknown>,
+): string | undefined {
+  let rawSha: unknown;
+  if (eventType === 'workflow_run' || eventType.startsWith('workflow_run.')) {
+    rawSha = isRecord(payload.workflow_run) ? payload.workflow_run.head_sha : undefined;
+  } else if (eventType === 'check_suite' || eventType.startsWith('check_suite.')) {
+    rawSha = isRecord(payload.check_suite) ? payload.check_suite.head_sha : undefined;
+  } else if (eventType === 'check_run' || eventType.startsWith('check_run.')) {
+    rawSha = isRecord(payload.check_run) ? payload.check_run.head_sha : undefined;
+  } else {
+    return undefined;
+  }
+  if (typeof rawSha !== 'string') {
+    return undefined;
+  }
+  const normalized = rawSha.trim().toLowerCase();
+  return FULL_HEX_SHA_RE.test(normalized) ? normalized : undefined;
+}
+
 export interface DurableWebhookBridge {
   connections: IConnectionLookup;
   eventIngestor: IDurableEventIngestor;
@@ -144,6 +176,11 @@ export function createDurableWebhookBridge(deps: {
           ? (input.payload as Record<string, unknown>)
           : { raw: input.payload };
 
+      const correlationKey =
+        input.connection.provider === 'github'
+          ? deriveGitHubCorrelationKey(input.eventType, payloadData)
+          : undefined;
+
       const event: PlatformEvent = {
         id: eventId,
         type: input.eventType,
@@ -151,6 +188,7 @@ export function createDurableWebhookBridge(deps: {
         occurredAt: new Date(now()).toISOString(),
         tenantId: input.connection.tenantId,
         correlationId: input.correlationId,
+        ...(correlationKey !== undefined ? { correlationKey } : {}),
         data: payloadData,
       };
 

@@ -24,6 +24,7 @@ import {
   UIKeyValueList,
   UIModal,
   UISegmented,
+  UISkeletonDashboard,
   UISpace,
   UIStatusMark,
   UITag,
@@ -526,58 +527,12 @@ export function OverviewTab({
 
   if (scopesLoading || (selectedScope && (statusLoading || timelineLoading || historyLoading) && !historyData && !statusData)) {
     return (
-      <div className="kb-rel-stack" aria-busy="true" aria-label={t('common.loading', undefined, 'Loading')}>
-        <section className={`kb-rel-channels${isMobile ? ' kb-rel-channels--stacked' : ''}`}>
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="kb-rel-channel-cell">
-              <div className="kb-rel-channel-top">
-                <span className="kb-rel-skel" style={{ width: 68, height: 12 }} />
-                <div className="kb-rel-skel-group" style={{ gap: 6 }}>
-                  <span className="kb-rel-skel kb-rel-skel--circle" style={{ width: 7, height: 7 }} />
-                  <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 52, height: 14 }} />
-                </div>
-              </div>
-              <span className="kb-rel-skel kb-rel-skel--mt" style={{ width: i === 1 ? '62%' : '46%', height: 24 }} />
-              <span className="kb-rel-skel kb-rel-skel--mt" style={{ width: i === 2 ? '58%' : '50%', height: 12 }} />
-            </div>
-          ))}
-        </section>
-
-        <div className="kb-rel-health-strip">
-          <div className="kb-rel-health-strip-main" style={{ gap: 12 }}>
-            <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 112, height: 16 }} />
-            <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 132, height: 16 }} />
-            <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 84, height: 16 }} />
-          </div>
-          <span className="kb-rel-skel" style={{ width: 76, height: 14 }} />
-        </div>
-
-        <section className="kb-rel-surface">
-          <div className="kb-rel-surface-header">
-            <div className="kb-rel-surface-title-group">
-              <span className="kb-rel-skel" style={{ width: 124, height: 16 }} />
-              <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 64, height: 14 }} />
-            </div>
-            <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 176, height: 26 }} />
-          </div>
-          {[0, 1, 2, 3, 4].map((row) => (
-            <div key={row} className="kb-rel-skel-row">
-              <div className="kb-rel-skel-group" style={{ flex: 1 }}>
-                <span className="kb-rel-skel kb-rel-skel--circle" style={{ width: 8, height: 8 }} />
-                <span className="kb-rel-skel" style={{ width: row % 2 === 0 ? 78 : 138, height: 15 }} />
-                <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 56, height: 20 }} />
-                {row < 2 && <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 42, height: 20 }} />}
-              </div>
-              {!isMobile && (
-                <div className="kb-rel-skel-group" style={{ gap: 10 }}>
-                  <span className="kb-rel-skel" style={{ width: 62, height: 13 }} />
-                  <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 78, height: 24 }} />
-                </div>
-              )}
-            </div>
-          ))}
-        </section>
-      </div>
+      <UISkeletonDashboard
+        metrics={3}
+        chart={false}
+        tableRows={5}
+        label={t('common.loading', undefined, 'Loading')}
+      />
     );
   }
 
@@ -989,8 +944,13 @@ export function OverviewTab({
               </>
             )}
           </div>
-          <UIButton variant="text" size="small" onClick={onViewReliability}>
-            {t('reliability.health.viewDetails', undefined, 'Reliability')} →
+          <UIButton
+            variant="text"
+            size="sm"
+            icon={<UIIcon name="shield-check" size="xs" />}
+            onClick={onViewReliability}
+          >
+            {t('reliability.health.viewDetails', undefined, 'Reliability')}
           </UIButton>
         </div>
       )}

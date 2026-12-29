@@ -18,7 +18,7 @@ import {
   UIDivider,
   UIMessage,
   UIIcon,
-  UISkeleton,
+  UISkeletonList,
   useAsyncAction,
   useData,
   useMutateData,
@@ -248,7 +248,7 @@ export function ReleaseStep({ selectedScope, onReleaseComplete }: ReleaseStepPro
         className={styles.checksCard}
       >
         <UISpace direction="vertical" style={{ width: '100%' }} size="middle">
-          {checksConfigLoading && checks.length === 0 && <UISkeleton active lines={4} title={false} />}
+          {checksConfigLoading && checks.length === 0 && <UISkeletonList rows={4} secondaryLine={false} trailing="badge" bordered={false} compact />}
           {!checksConfigLoading && checks.length === 0 && (
             <UITypographyText type="secondary">{t('release.checks.noneConfigured', undefined, 'No checks configured in kb.config.json release.checks')}</UITypographyText>
           )}

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { UIAlert, UIButton, UIMessage, UIModal } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UIIcon, UIMessage, UIModal } from '@kb-labs/studio-ui-kit';
 import { useProjects } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useDataSources } from '@/providers/data-sources-provider';
@@ -153,8 +153,12 @@ export function MarketplaceRemovalDialog({ request, onClose }: {
     footer={<>
       <UIButton onClick={close}>{pending ? t('plugins.common.continueInBackground', undefined, 'Continue in background') : t('plugins.common.cancel', undefined, 'Cancel')}</UIButton>
       {hasBoundSlots && canViewPlatform && (
-        <UIButton variant="primary" onClick={() => { close(); navigate(PLATFORM_ADMIN_PATHS.ADAPTERS); }}>
-          {t('plugins.remove.openAdapterSlots', undefined, 'Open Adapter Slots')} →
+        <UIButton
+          variant="primary"
+          icon={<UIIcon name="sliders-horizontal" size="sm" />}
+          onClick={() => { close(); navigate(PLATFORM_ADMIN_PATHS.ADAPTERS); }}
+        >
+          {t('plugins.remove.openAdapterSlots', undefined, 'Open Adapter Slots')}
         </UIButton>
       )}
       <UIButton danger variant={hasBoundSlots && canViewPlatform ? 'default' : 'primary'} loading={pending} disabled={!targetReady || !canRemove || hasBoundSlots} onClick={() => { void confirm(); }}>{t('plugins.remove.confirm', undefined, 'Confirm removal')}</UIButton>

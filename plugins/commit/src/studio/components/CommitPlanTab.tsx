@@ -5,7 +5,7 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   useData, useMutateData, useNotification, usePluginI18n, useTheme, useElapsedTimer, useAsyncAction,
-  UICard, UIButton, UIEmptyState, UISpin, UISkeleton, UIAlert, UITag,
+  UICard, UIButton, UIEmptyState, UISkeletonDetail, UIAlert, UITag, type UITagVariant,
   UITooltip, UIIcon, UISpace, UICheckbox, UIInput, UIDropdown,
   UIConfirmModal, UITypographyText, UIModalConfirm, UIModalError, UIFlex,
   UISkeletonText, UIShimmerText,
@@ -48,10 +48,10 @@ interface StatusData {
 }
 
 // Semantic commit type → Ant Design token color name
-const TYPE_COLOR_MAP: Record<string, string> = {
-  feat: 'green', fix: 'red', docs: 'blue', style: 'purple',
-  refactor: 'cyan', test: 'magenta', chore: 'default', perf: 'gold',
-  ci: 'blue', build: 'geekblue',
+const TYPE_COLOR_MAP: Record<string, UITagVariant> = {
+  feat: 'success', fix: 'error', docs: 'info', style: 'info',
+  refactor: 'info', test: 'warning', chore: 'neutral', perf: 'warning',
+  ci: 'info', build: 'info',
 };
 
 const GENERATE_PHRASE_ENTRIES = [
@@ -291,7 +291,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
     return <UIEmptyState description={t('plan.selectRepo', undefined, 'Select a repository to continue')} />;
   }
   if (statusLoading) {
-    return <UISkeleton active lines={6} />;
+    return <UISkeletonDetail variant="document" />;
   }
 
   const statusDot: Record<string, string> = {
@@ -347,12 +347,12 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
             {statusData?.gitStatus && (statusData.gitStatus.staged.length > 0 || statusData.gitStatus.unstaged.length > 0 || statusData.gitStatus.untracked.length > 0) && (
               <div className={styles.gitStatusBadges}>
                 {statusData.gitStatus.staged.length > 0 && (
-                  <UITag color="green" className={styles.tabularTag}>
+                  <UITag variant="success" className={styles.tabularTag}>
                     {t('plan.badge.staged', { count: statusData.gitStatus.staged.length }, 'Staged: {count}')}
                   </UITag>
                 )}
                 {statusData.gitStatus.unstaged.length > 0 && (
-                  <UITag color="orange" className={styles.tabularTag}>
+                  <UITag variant="warning" className={styles.tabularTag}>
                     {t('plan.badge.unstaged', { count: statusData.gitStatus.unstaged.length }, 'Unstaged: {count}')}
                   </UITag>
                 )}
@@ -476,7 +476,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
         const isEditing = editingId === commit.id;
         const isRegenerating = regeneratingId === commit.id;
         const isSelected = selected.has(commit.id);
-        const typeColor = TYPE_COLOR_MAP[commit.type] ?? 'default';
+        const typeVariant: UITagVariant = TYPE_COLOR_MAP[commit.type] ?? 'neutral';
 
         return (
           <UICard key={commit.id} size="small" style={{ opacity: isRegenerating ? 0.6 : 1 }}>
@@ -494,7 +494,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
                 onClick={() => setExpanded(toggle(expanded, commit.id))}
               />
 
-              <UITag color={typeColor} className={styles.zeroMargin}>{commit.type}</UITag>
+              <UITag variant={typeVariant} className={styles.zeroMargin}>{commit.type}</UITag>
 
               <div className={styles.commitTitleArea} onClick={() => setExpanded(toggle(expanded, commit.id))}>
                 {isEditing ? (
@@ -563,8 +563,7 @@ export function CommitPlanTab({ scope }: CommitPlanTabProps) {
               <div className={styles.expandedBody} style={{ paddingTop: token.paddingSM }}>
                 {isRegenerating && (
                   <UIFlex justify="center" style={{ padding: token.paddingSM }}>
-                    <UISpin size="small" />
-                    <Text type="secondary" className={styles.regeneratingText}>{t('plan.regenerating', undefined, 'Regenerating...')}</Text>
+                    <UIShimmerText>{t('plan.regenerating', undefined, 'Regenerating…')}</UIShimmerText>
                   </UIFlex>
                 )}
                 {commit.body && (

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import styles from '../components/marketplace-detail.module.css';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { UIAlert, UIButton, UICard, UIEmptyState, UIIcon, UIMessage, UIPage, UIPageHeader, UISkeleton, UISwitch, UITable, UITabs, UITag } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UICard, UIEmptyState, UIIcon, UIMessage, UIPage, UIPageHeader, UISkeletonDetail, UISwitch, UITable, UITabs, UITag } from '@kb-labs/studio-ui-kit';
 import {
   usePlatformAdapters,
   usePlatformPlugins,
@@ -111,7 +111,7 @@ export function InstalledPackageDetailPage() {
   const failed = isPlugin
     ? !entry && ((Boolean(projectId) && projectPlugins.isError) || platformPlugins.isError)
     : adapters.isError;
-  if (loading) return <UIPage className={styles.page}><UISkeleton active avatar lines={5} /></UIPage>;
+  if (loading) return <UIPage className={styles.page}><UISkeletonDetail variant="page" /></UIPage>;
   if (failed || !entry) return <UIPage className={styles.page}>
     <UIEmptyState
       title={failed ? t('plugins.detail.installedUnavailable', undefined, 'Installed inventory unavailable') : t('plugins.detail.packageNotFound', undefined, 'Package not found')}

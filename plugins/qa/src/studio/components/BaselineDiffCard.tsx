@@ -10,7 +10,7 @@ import {
   UIAlert,
   UISpace,
   UIIcon,
-  UISkeleton,
+  UISkeletonKeyValue,
   useData,
   useTheme,
   usePluginI18n,
@@ -31,7 +31,7 @@ function IssueList({ issues, color }: { issues: CheckIssueDiff[]; color: 'error'
     <div>
       {shown.map((issue, idx) => (
         <div key={idx} style={{ marginBottom: token.marginXXS }}>
-          <UITag color={issue.severity === 'error' ? 'error' : issue.severity === 'warning' ? 'warning' : 'default'} style={{ fontSize: token.fontSizeSM }}>
+          <UITag variant={issue.severity === 'error' ? 'error' : issue.severity === 'warning' ? 'warning' : 'neutral'} style={{ fontSize: token.fontSizeSM }}>
             {issue.check}
           </UITag>
           <UITag style={{ fontSize: token.fontSizeSM }}>{issue.pkg}</UITag>
@@ -67,7 +67,7 @@ function DiffContent({ diff }: { diff: BaselineCheckDiff }) {
           {hasNewIssues && <UITag variant="error">{t('common.newIssuesCount', { count: diff.newIssueCount }, `+${diff.newIssueCount} new issues`)}</UITag>}
           {hasFixed && <UITag variant="success">{t('common.fixedCount', { count: diff.fixedIssueCount }, `${diff.fixedIssueCount} fixed`)}</UITag>}
           <span className={styles.scoreDelta} style={{ color: scoreDeltaColor }}>
-            {diff.scoreDelta > 0 ? '▲' : diff.scoreDelta < 0 ? '▼' : '–'}{' '}
+            {diff.scoreDelta > 0 ? <UIIcon name="arrow-up" size="xs" /> : diff.scoreDelta < 0 ? <UIIcon name="arrow-down" size="xs" /> : '–'}{' '}
             {t('baselineDiff.score', { value: Math.abs(diff.scoreDelta) }, `${Math.abs(diff.scoreDelta)} score`)}
             {diff.gradeDelta ? ` (${diff.gradeDelta})` : ''}
           </span>
@@ -107,7 +107,7 @@ export function BaselineDiffCard() {
   const { t } = usePluginI18n('@kb-labs/qa');
   const { data: diffData, isLoading } = useData<QABaselineDiffResponse>(`${QA_BASE_PATH}${QA_ROUTES.BASELINE_DIFF}`);
 
-  if (isLoading) { return <UISkeleton active lines={4} />; }
+  if (isLoading) { return <UISkeletonKeyValue rows={4} bordered={false} />; }
 
   if (!diffData) { return null; }
 

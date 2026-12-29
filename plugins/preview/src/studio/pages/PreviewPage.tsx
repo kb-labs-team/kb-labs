@@ -13,7 +13,7 @@ import {
   UIModal,
   UIPage,
   UIPageHeader,
-  UISkeleton,
+  UISkeletonCards,
   UIStack,
   UIStatusBadge,
   UITable,
@@ -185,7 +185,7 @@ export default function PreviewPage() {
         {actionError && <UIAlert variant="error" showIcon message={actionError} />}
 
         {tunnelsQuery.isLoading ? (
-          <UISkeleton active lines={5} />
+          <UISkeletonCards count={3} columns={3} avatar={false} lines={2} footer />
         ) : tunnelsQuery.error ? (
           <UIErrorState
             layout="panel"

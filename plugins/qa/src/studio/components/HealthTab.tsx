@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
-  UICard, UITag, UIAlert,
-  UISkeleton, UISpace, UITable,
+  UICard, UITag, type UITagVariant, UIAlert,
+  UISkeletonTable, UISpace, UITable,
   useData, useTheme, usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type { StatsSnapshot, BaselineCheckDiff } from '../../contracts/index.js';
@@ -13,9 +13,9 @@ type SummaryResponse = {
   baseline: { timestamp: string; stats: { score: number; grade: string } } | null;
 };
 
-function gradeTagColor(grade: string): string {
+function gradeTagColor(grade: string): UITagVariant {
   if (grade === 'A' || grade === 'A+') return 'success';
-  if (grade === 'B') return 'processing';
+  if (grade === 'B') return 'info';
   if (grade === 'C') return 'warning';
   return 'error';
 }
@@ -40,7 +40,7 @@ export function HealthTab() {
   );
 
   if (summaryLoading || diffLoading) {
-    return <UISkeleton active lines={5} />;
+    return <UISkeletonTable columns={['2fr', '110px', '120px', '110px']} rows={5} />;
   }
 
   const stats = summary?.latestStats?.raw;
@@ -104,16 +104,16 @@ export function HealthTab() {
           message={
             <UISpace>
               {validDiff.newIssueCount > 0 && (
-                <UITag color="error">
+                <UITag variant="error">
                   {t('common.newIssuesPlainCount', { count: validDiff.newIssueCount }, `${validDiff.newIssueCount} new issues`)}
                 </UITag>
               )}
               {validDiff.fixedIssueCount > 0 && (
-                <UITag color="success">
+                <UITag variant="success">
                   {t('common.fixedCount', { count: validDiff.fixedIssueCount }, `${validDiff.fixedIssueCount} fixed`)}
                 </UITag>
               )}
-              <UITag color={validDiff.scoreDelta >= 0 ? 'green' : 'red'}>
+              <UITag variant={validDiff.scoreDelta >= 0 ? 'success' : 'error'}>
                 {t('health.scoreBadge', { delta: `${validDiff.scoreDelta > 0 ? '+' : ''}${validDiff.scoreDelta}` }, `score ${validDiff.scoreDelta > 0 ? '+' : ''}${validDiff.scoreDelta}`)}
               </UITag>
               <UITag>{validDiff.gradeDelta}</UITag>
@@ -130,7 +130,7 @@ export function HealthTab() {
               {stats.score}
             </span>
             <span className={styles.scoreSuffix}>{t('health.scoreSuffix', undefined, '/ 100 health score')}</span>
-            <UITag color={gradeTagColor(stats.grade)}>{stats.grade}</UITag>
+            <UITag variant={gradeTagColor(stats.grade)}>{stats.grade}</UITag>
           </div>
           {[
             { key: 'healthy', label: t('health.metric.healthy', undefined, 'Healthy'), value: stats.summary.healthy, color: token.colorSuccess },
@@ -163,7 +163,7 @@ export function HealthTab() {
               dataIndex: 'grade',
               key: 'grade',
               render: (g: string) => (
-                <UITag color={gradeTagColor(g)}>{g}</UITag>
+                <UITag variant={gradeTagColor(g)}>{g}</UITag>
               ),
             },
             { title: t('health.column.healthy', undefined, 'Healthy'), dataIndex: 'healthy', key: 'healthy' },
@@ -195,7 +195,7 @@ export function HealthTab() {
                 dataIndex: 'pct',
                 key: 'pct',
                 render: (pct: number) => (
-                  <UITag color={pct >= 80 ? 'green' : pct >= 50 ? 'orange' : 'red'}>{pct}%</UITag>
+                  <UITag variant={pct >= 80 ? 'success' : pct >= 50 ? 'warning' : 'error'}>{pct}%</UITag>
                 ),
               },
             ]}
@@ -237,7 +237,7 @@ export function HealthTab() {
                 dataIndex: 'severity',
                 key: 'severity',
                 render: (s: string) => (
-                  <UITag color={s === 'error' ? 'red' : s === 'warning' ? 'orange' : 'blue'}>{severityLabel(s)}</UITag>
+                  <UITag variant={s === 'error' ? 'error' : s === 'warning' ? 'warning' : 'info'}>{severityLabel(s)}</UITag>
                 ),
               },
               { title: t('common.message', undefined, 'Message'), dataIndex: 'message', key: 'message' },

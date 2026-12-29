@@ -190,7 +190,7 @@ export function NavigationSettings() {
           {availableItems.length === 0 && !registryError && (
             <div className={styles.panelEmpty}>
               <span>{t('settings.navigation.emptyApps', undefined, 'No installed apps yet.')}</span>{' '}
-              <Link to="/marketplace">{t('settings.navigation.openMarketplace', undefined, 'Browse Marketplace →')}</Link>
+              <Link to="/marketplace">{t('settings.navigation.openMarketplace', undefined, 'Browse Marketplace')}</Link>
             </div>
           )}
           {availableItems.length > 0 && (

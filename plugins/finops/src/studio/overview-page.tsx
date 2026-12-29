@@ -10,7 +10,7 @@ import {
   UIPage,
   UIPageHeader,
   UIRow,
-  UISkeleton,
+  UISkeletonDashboard,
   UITag,
   formatErrorMessage,
   formatNumber,
@@ -96,7 +96,7 @@ export default function OverviewPage() {
     return (
       <UIPage>
         <UIPageHeader title={t('overview.title', undefined, 'FinOps')} />
-        <UISkeleton active lines={6} />
+        <UISkeletonDashboard metrics={4} chart tableRows={5} />
       </UIPage>
     );
   }
@@ -241,7 +241,7 @@ export default function OverviewPage() {
                           {item.nextDueDate} · {formatDueDelta(item.daysUntilDue, t)}
                         </div>
                       </div>
-                      <UITag color={statusTagColor(item.status)}>
+                      <UITag variant={statusTagColor(item.status)}>
                         {formatMoney(item.amount, item.currency)}
                       </UITag>
                       <UIButton variant="text" size="small" onClick={() => setConfirmItem(item)}>

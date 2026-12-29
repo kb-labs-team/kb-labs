@@ -12,7 +12,7 @@ import {
   type MarketplaceInstalledPackage,
   type PlatformMcpCatalogEntry,
 } from '@kb-labs/studio-data-client';
-import { UIAlert, UIButton, UIMessage, UISkeleton, UITooltip } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UIMessage, UISkeletonCards, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
 import { useDataSources } from '@/providers/data-sources-provider';
@@ -356,13 +356,14 @@ export function MarketplaceDiscover({ query, kind, source, returnTo }: {
       )}
       {reviewError && <UIAlert variant="error" message={reviewError} showIcon />}
       {loading && (
-        <div className={styles.grid} role="status" aria-label={t('plugins.discover.loading', undefined, 'Loading packages…')}>
-          {[0, 1, 2].map(idx => (
-            <div className={styles.card} key={idx}>
-              <UISkeleton active lines={3} />
-            </div>
-          ))}
-        </div>
+        <UISkeletonCards
+          count={6}
+          columns={3}
+          avatar
+          lines={2}
+          footer
+          label={t('plugins.discover.loading', undefined, 'Loading packages…')}
+        />
       )}
 
       {!loading && items.length === 0 && mcpEntries.length === 0 && (

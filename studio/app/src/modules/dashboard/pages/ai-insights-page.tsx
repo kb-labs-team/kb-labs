@@ -4,14 +4,16 @@ import {
   UICard,
   UIInputTextArea,
   UIButton,
+  UICopyButton,
   UIIcon,
   UITypographyText,
   UITypographyParagraph,
   UISpace,
   UISpaceCompact,
   UITag,
-  UISpin,
-  UIStatistic,
+  UIMetricStrip,
+  UIShimmerText,
+  UISkeletonText,
   UICheckbox,
   UISelect,
   UITooltip,
@@ -70,7 +72,6 @@ export function AIInsightsPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showConfig, setShowConfig] = useState(false);
   const [contextConfig, setContextConfig] = useState<ContextConfig>({
     includeMetrics: true,
@@ -167,14 +168,6 @@ export function AIInsightsPage() {
     }
   };
 
-  // Copy message to clipboard
-  const handleCopy = async (content: string, id: string) => {
-    await navigator.clipboard.writeText(content);
-    setCopiedId(id);
-    UIMessage.success(t('dashboard.aiPage.copiedToClipboard', undefined, 'Copied to clipboard'));
-    setTimeout(() => setCopiedId(null), 2000);
-  };
-
   // Handle suggested question click
   const handleSuggestion = (question: string) => {
     setInput(question);
@@ -196,7 +189,7 @@ export function AIInsightsPage() {
           <UISpace>
             <UIIcon name="bot" />
             <span>{t('dashboard.aiPage.title', undefined, 'AI Assistant')}</span>
-            {metricsLoading && <UISpin size="small" />}
+            {metricsLoading && <UISkeletonText width={84} height="14px" />}
           </UISpace>
         }
         extra={
@@ -258,10 +251,7 @@ export function AIInsightsPage() {
                       )}
                       <div className={styles.bubbleBody}>
                         {msg.thinking ? (
-                          <UISpace>
-                            <UISpin size="small" />
-                            <UITypographyText type="secondary">{t('dashboard.aiPage.analyzing', undefined, 'Analyzing...')}</UITypographyText>
-                          </UISpace>
+                          <UIShimmerText>{t('dashboard.aiPage.analyzing', undefined, 'Analyzing…')}</UIShimmerText>
                         ) : msg.role === 'assistant' ? (
                           <UIMarkdownViewer content={msg.content} className="ai-insights-markdown" />
                         ) : (
@@ -272,7 +262,7 @@ export function AIInsightsPage() {
                         {msg.context && msg.context.length > 0 && (
                           <div className={styles.contextRow}>
                             {msg.context.map(c => (
-                              <UITag key={c} color="default" className={styles.contextTag}>
+                              <UITag key={c} variant="neutral" className={styles.contextTag}>
                                 {t(`dashboard.aiPage.contextChips.${c}`, undefined, c)}
                               </UITag>
                             ))}
@@ -283,15 +273,13 @@ export function AIInsightsPage() {
                     </div>
                     {msg.role === 'assistant' && !msg.thinking && (
                       <div className={styles.copyRow}>
-                        <UIButton
+                        <UICopyButton
+                          value={msg.content}
+                          size="sm"
                           variant="text"
-                          size="small"
-                          icon={copiedId === msg.id ? <UIIcon name="check" /> : <UIIcon name="copy" />}
-                          onClick={() => handleCopy(msg.content, msg.id)}
+                          label={t('dashboard.common.copy', undefined, 'Copy')}
                           className={styles.copyButton}
-                        >
-                          {copiedId === msg.id ? t('dashboard.common.copied', undefined, 'Copied') : t('dashboard.common.copy', undefined, 'Copy')}
-                        </UIButton>
+                        />
                       </div>
                     )}
                   </div>
@@ -345,20 +333,18 @@ export function AIInsightsPage() {
         {contextSummary && (
           <div className={styles.panelSection}>
             <UITypographyText strong className={styles.sectionHeading}>{t('dashboard.aiPage.systemSummary', undefined, 'System Summary')}</UITypographyText>
-            <div className={styles.statsGrid}>
-              <UIStatistic title={t('dashboard.common.requests', undefined, 'Requests')} value={contextSummary.requests} valueStyle={{ fontSize: 18 }} />
-              <UIStatistic
-                title={t('dashboard.common.errorRate', undefined, 'Error Rate')}
-                value={contextSummary.errorRate}
-                suffix="%"
-                valueStyle={{
-                  fontSize: 18,
-                  color: parseFloat(contextSummary.errorRate) > 5 ? 'var(--error-text)' : parseFloat(contextSummary.errorRate) > 1 ? 'var(--warning-text)' : 'var(--text-primary)',
-                }}
-              />
-              <UIStatistic title={t('dashboard.aiPage.p99Latency', undefined, 'P99 Latency')} value={contextSummary.p99Latency} suffix={t('dashboard.common.ms', undefined, 'ms')} valueStyle={{ fontSize: 18 }} />
-              <UIStatistic title={t('dashboard.aiPage.incidents', undefined, 'Incidents')} value={contextSummary.incidentCount} valueStyle={{ fontSize: 18 }} />
-            </div>
+            <UIMetricStrip
+              metrics={[
+                { label: t('dashboard.common.requests', undefined, 'Requests'), value: contextSummary.requests },
+                {
+                  label: t('dashboard.common.errorRate', undefined, 'Error Rate'),
+                  value: `${contextSummary.errorRate}%`,
+                  tone: parseFloat(contextSummary.errorRate) > 5 ? 'error' : parseFloat(contextSummary.errorRate) > 1 ? 'warning' : 'default',
+                },
+                { label: t('dashboard.aiPage.p99Latency', undefined, 'P99 Latency'), value: `${contextSummary.p99Latency} ${t('dashboard.common.ms', undefined, 'ms')}` },
+                { label: t('dashboard.aiPage.incidents', undefined, 'Incidents'), value: contextSummary.incidentCount },
+              ]}
+            />
           </div>
         )}
 

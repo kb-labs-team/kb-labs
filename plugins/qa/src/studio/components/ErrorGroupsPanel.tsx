@@ -11,7 +11,7 @@ import {
   UITypographyText,
   UISpace,
   UIBadge,
-  UISkeleton,
+  UISkeletonList,
   UIIcon,
   useData,
   useTheme,
@@ -41,7 +41,7 @@ export function ErrorGroupsPanel() {
   );
 
   if (isLoading) {
-    return <UISkeleton active lines={5} />;
+    return <UISkeletonList rows={4} trailing="badge" />;
   }
 
   const latestStats = summaryData?.latestStats ?? null;
@@ -108,8 +108,8 @@ export function ErrorGroupsPanel() {
       render: (_: unknown, record: IssueTypeRow) => {
         const total = record.errors + record.warnings;
         if (total === 0) { return <UITag>{t('errorGroups.impact.clean', undefined, 'Clean')}</UITag>; }
-        if (record.errors > 0) { return <UITag color="error">{t('errorGroups.impact.high', undefined, 'High')}</UITag>; }
-        return <UITag color="warning">{t('errorGroups.impact.medium', undefined, 'Medium')}</UITag>;
+        if (record.errors > 0) { return <UITag variant="error">{t('errorGroups.impact.high', undefined, 'High')}</UITag>; }
+        return <UITag variant="warning">{t('errorGroups.impact.medium', undefined, 'Medium')}</UITag>;
       },
     },
   ];

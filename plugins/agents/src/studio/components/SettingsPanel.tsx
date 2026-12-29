@@ -1,12 +1,5 @@
 import React from 'react';
-
-export const settingsPanelStyle: React.CSSProperties = {
-  background: 'var(--bg-secondary)',
-  border: '1px solid var(--border-primary)',
-  borderRadius: 10,
-  padding: 16,
-  minWidth: 0,
-};
+import { UICard } from '@kb-labs/sdk/studio';
 
 export const settingsPanelHeaderStyle: React.CSSProperties = {
   display: 'flex',
@@ -48,5 +41,5 @@ export function SettingsPanel({
   className?: string;
   style?: React.CSSProperties;
 }) {
-  return <section className={className} style={{ ...settingsPanelStyle, ...style }}>{children}</section>;
+  return <UICard className={className} style={{ minWidth: 0, ...style }}>{children}</UICard>;
 }

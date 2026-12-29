@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UICard, UIStatistic } from '@kb-labs/studio-ui-kit';
+import { UICard, UIIcon, UIStatistic } from '@kb-labs/studio-ui-kit';
 import './AnimatedMetricCard.css';
 import styles from './AnimatedMetricCard.module.css';
 
@@ -94,7 +94,12 @@ export function AnimatedMetricCard({
           />
           {hasChange && (
             <div className={`${styles.delta} ${isIncrease ? styles.deltaUp : styles.deltaDown}`}>
-              <span>{isIncrease ? '↑' : '↓'}</span>
+              <UIIcon name={isIncrease ? 'arrow-up' : 'arrow-down'} size="xs" />
+              <span className={styles.srOnly}>
+                {isIncrease
+                  ? t('dashboard.metricCard.increased', undefined, 'increased by')
+                  : t('dashboard.metricCard.decreased', undefined, 'decreased by')}{' '}
+              </span>
               <span>{Math.abs(changePercent).toFixed(1)}%</span>
               <span className={styles.deltaLabel}>{t('dashboard.metricCard.fromPrevious', undefined, 'from previous')}</span>
             </div>

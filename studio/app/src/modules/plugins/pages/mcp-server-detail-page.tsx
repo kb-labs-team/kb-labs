@@ -10,7 +10,7 @@ import {
   UIMessage,
   UIPage,
   UIPageHeader,
-  UISkeleton,
+  UISkeletonDetail,
   UITabs,
   UITag,
   UITooltip,
@@ -149,7 +149,7 @@ export function McpServerDetailPage() {
     return (
       <UIPage className={styles.page}>
         <MarketplaceBackLink />
-        <UISkeleton active lines={6} />
+        <UISkeletonDetail variant="page" />
       </UIPage>
     );
   }
@@ -461,12 +461,12 @@ export function McpServerDetailPage() {
             {installedServer && managePath && (
               <UIButton
                 variant={catalogEntry || needsOAuthAuthorization ? 'default' : 'primary'}
+                icon={<UIIcon name="plug" size="sm" />}
                 onClick={() => navigate(managePath)}
               >
                 {installedScope === 'user'
                   ? t('plugins.mcpDetail.managePersonal', undefined, 'Manage connections')
-                  : t('plugins.mcpDetail.manageInPlatform', undefined, 'Manage in Platform MCP')}{' '}
-                <UIIcon name="arrow-right" size="xs" />
+                  : t('plugins.mcpDetail.manageInPlatform', undefined, 'Manage in Platform MCP')}
               </UIButton>
             )}
           </>

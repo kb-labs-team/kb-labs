@@ -457,20 +457,18 @@ describe('ADR-0071 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
         auditEntries.push(entry);
       },
     };
-    const grants = new Map<string, { grantId: string; allowedPermissions: string[]; allowedPluginIds: string[] }>();
+    const grants = new Map<string, { grantId: string; allowedPermissions: string[]; allowedPluginIds: string[]; shell?: { allow: readonly string[]; runtime?: 'sandbox' } }>();
     const automationGrants: IAutomationGrantUpserter = {
       async upsertGrant(input) {
         const grantId = input.grantId ?? `grant_${randomUUID().slice(0, 8)}`;
-        grants.set(grantId, {
+        const record = {
           grantId,
           allowedPermissions: [...input.allowedPermissions],
           allowedPluginIds: [...input.allowedPluginIds],
-        });
-        return {
-          grantId,
-          allowedPermissions: [...input.allowedPermissions],
-          allowedPluginIds: [...input.allowedPluginIds],
+          ...(input.shell ? { shell: { allow: [...input.shell.allow], runtime: input.shell.runtime } } : {}),
         };
+        grants.set(grantId, record);
+        return record;
       },
       async createGrantOnly(input) {
         const grantId = input.grantId ?? `grant_${randomUUID().slice(0, 8)}`;
@@ -484,6 +482,7 @@ describe('ADR-0071 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
           grantId,
           allowedPermissions: [...input.allowedPermissions],
           allowedPluginIds: [...input.allowedPluginIds],
+          ...(input.shell ? { shell: { allow: [...input.shell.allow], runtime: input.shell.runtime } } : {}),
         };
         grants.set(grantId, record);
         return record;
@@ -1355,5 +1354,156 @@ describe('ADR-0071 Phase 1 Track 3: Triggers API & TriggerDispatcher', () => {
       subscriptionId: 'sub_rollup',
     });
     expect(dlvs[0]?.status).toBe('admitted');
+  });
+
+  // case: S-440.8
+  it('supports canonical bounded integer array paths in input rendering and rejects unsafe keys', async () => {
+    const h = await setupHarness();
+    await h.subscriptions.create({
+      subscriptionId: 'sub_array_paths',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      enabled: true,
+      source: 'conn:gh',
+      event: 'workflow_run.completed',
+      workflowRef: 'ci-failure-auto-fix',
+      grantId: 'grant_array',
+      inputMap: {
+        prNumber: '{{event.data.workflow_run.pull_requests.0.number}}',
+        emptySlot: '{{event.data.workflow_run.empty_prs.0.number}}',
+        badLeadingZero: '{{event.data.workflow_run.pull_requests.01.number}}',
+        badNegative: '{{event.data.workflow_run.pull_requests.-1.number}}',
+        badLength: '{{event.data.workflow_run.pull_requests.length}}',
+        badProto: '{{event.data.workflow_run.pull_requests.__proto__}}',
+      },
+    });
+
+    await h.rawInbox.ingestEvent({
+      event: makeEvent(
+        {
+          id: 'evt_arr_1',
+          type: 'workflow_run.completed',
+          source: 'conn:gh',
+          tenantId: 'tenant-1',
+          projectId: 'proj_1',
+          data: {
+            workflow_run: {
+              pull_requests: [{ number: 42 }, { number: 99 }],
+              empty_prs: [],
+            },
+          },
+        },
+        h.now(),
+      ),
+      dedupKey: 'arr:1',
+    });
+
+    const tick = await h.dispatcher.tick();
+    expect(tick.admitted).toHaveLength(1);
+    expect(h.submitter.runs).toHaveLength(1);
+    expect(h.submitter.runs[0]?.inputs).toEqual({
+      prNumber: 42,
+      emptySlot: undefined,
+      badLeadingZero: undefined,
+      badNegative: undefined,
+      badLength: undefined,
+      badProto: undefined,
+    });
+  });
+
+  // case: S-440.8
+  it('falls back to subscription.inputs when inputMap is omitted', async () => {
+    const h = await setupHarness();
+    const subWithInputsOnly: TriggerSubscription = {
+      subscriptionId: 'sub_inputs_fallback',
+      tenantId: 'tenant-1',
+      projectId: 'proj_1',
+      enabled: true,
+      source: 'conn:gh',
+      event: 'workflow_run.completed',
+      workflowRef: 'ci-failure-auto-fix',
+      grantId: 'grant_inputs',
+      inputs: {
+        branch: '{{event.data.workflow_run.head_branch}}',
+      },
+    };
+    const fallbackDispatcher = new TriggerDispatcher({
+      eventInbox: h.eventInbox,
+      subscriptions: {
+        getById: async (id) => (id === subWithInputsOnly.subscriptionId ? subWithInputsOnly : null),
+        list: async () => [subWithInputsOnly],
+      },
+      submitAutomation: h.submitter,
+      workerId: 'dispatcher-inputs-fallback',
+      leaseMs: 30_000,
+      now: h.now,
+    });
+
+    await h.rawInbox.ingestEvent({
+      event: makeEvent(
+        {
+          id: 'evt_inputs_1',
+          type: 'workflow_run.completed',
+          source: 'conn:gh',
+          tenantId: 'tenant-1',
+          projectId: 'proj_1',
+          data: { workflow_run: { head_branch: 'kb/sample-pr' } },
+        },
+        h.now(),
+      ),
+      dedupKey: 'inputs:1',
+    });
+
+    const tick = await fallbackDispatcher.tick();
+    expect(tick.admitted).toHaveLength(1);
+    expect(h.submitter.runs[0]?.inputs).toEqual({ branch: 'kb/sample-pr' });
+  });
+
+  // case: S-440.8
+  it('preserves existing AutomationGrant.shell allowlist on PATCH when derivedGrant omits shell', async () => {
+    const h = await setupHarness();
+    const createRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/proj_1/triggers',
+      headers: { 'x-test-auth': 'operator' },
+      payload: {
+        subscriptionId: 'sub_shell_keep',
+        source: 'conn:github',
+        event: 'workflow_run.completed',
+        workflowRef: 'ci-failure-auto-fix',
+        derivedGrant: {
+          allowedPluginIds: [],
+          allowedPermissions: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE],
+          shell: {
+            runtime: 'sandbox',
+            allow: ['node .kb/workflows/scripts/ci-auto-fix-diagnose.mjs'],
+          },
+        },
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const createdGrantId = createRes.json<{ trigger: { grantId: string } }>().trigger.grantId;
+    expect(h.grants.get(createdGrantId)?.shell).toEqual({
+      runtime: 'sandbox',
+      allow: ['node .kb/workflows/scripts/ci-auto-fix-diagnose.mjs'],
+    });
+
+    const patchRes = await h.app.inject({
+      method: 'PATCH',
+      url: '/api/v1/projects/proj_1/triggers/sub_shell_keep',
+      headers: { 'x-test-auth': 'operator' },
+      payload: {
+        name: 'Updated CI auto-fix',
+        derivedGrant: {
+          allowedPluginIds: [],
+          allowedPermissions: [PERMISSIONS.WORKFLOWS_READ, PERMISSIONS.WORKFLOWS_WRITE],
+        },
+      },
+    });
+    expect(patchRes.statusCode).toBe(200);
+    expect(h.grants.get(createdGrantId)?.shell).toEqual({
+      runtime: 'sandbox',
+      allow: ['node .kb/workflows/scripts/ci-auto-fix-diagnose.mjs'],
+    });
   });
 });

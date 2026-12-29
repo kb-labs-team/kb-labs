@@ -12,7 +12,7 @@ import {
   usePlatformPlugins,
   useProjectPlugins,
 } from '@kb-labs/studio-data-client';
-import { UIAlert, UIButton, UIMessage, UISkeleton, UITag, UITooltip } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UIMessage, UISkeletonList, UITag, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
@@ -166,9 +166,12 @@ export function MarketplaceUpdates({ returnTo }: { returnTo: string }) {
 
   if (isLoading) {
     return (
-      <div className={styles.skeletonWrap} role="status" aria-label={t('plugins.updates.loading', undefined, 'Checking for updates…')}>
-        <UISkeleton active lines={3} />
-      </div>
+      <UISkeletonList
+        rows={3}
+        avatar="square"
+        trailing="action"
+        label={t('plugins.updates.loading', undefined, 'Checking for updates…')}
+      />
     );
   }
 

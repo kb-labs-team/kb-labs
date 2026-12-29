@@ -16,7 +16,8 @@ import {
   UIInput,
   UIModal,
   UISegmented,
-  UISkeleton,
+  UISkeletonKeyValue,
+  UISkeletonTable,
   UISpace,
   UIStatusMark,
   UITable,
@@ -249,7 +250,7 @@ export function VersionsTab() {
   };
 
   if (versionsLoading && !versionsData) {
-    return <UISkeleton active lines={6} />;
+    return <UISkeletonTable columns={['2fr', '120px', '120px', '100px']} rows={6} />;
   }
 
   const allVersions = versionsData?.versions ?? [];
@@ -586,7 +587,7 @@ export function VersionsTab() {
 
         {runsLoading && runs.length === 0 ? (
           <div className="kb-rel-empty-wrap">
-            <UISkeleton active lines={3} />
+            <UISkeletonKeyValue rows={3} bordered={false} />
           </div>
         ) : runs.length === 0 ? (
           <div className="kb-rel-empty-wrap">

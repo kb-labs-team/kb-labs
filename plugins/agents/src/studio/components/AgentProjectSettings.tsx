@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  UIButton, UIFlex, UIInput, UISwitch, UITypographyText, UITabs, UIList, UIListItem,
-  UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISkeleton, UIPage, UIPageHeader, UIModal, UIMarkdownEditor, useData, useMutateData, usePluginI18n, useShellBack,
+  UIButton, UIFlex, UIIcon, UIInput, UISwitch, UITypographyText, UITabs, UIList, UIListItem,
+  UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISkeletonDetail, UISkeletonList, UIPage, UIPageHeader, UIModal, UIMarkdownEditor, useData, useMutateData, usePluginI18n, useShellBack,
 } from '@kb-labs/sdk/studio';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 import type { ProjectSkill, InstructionFile, EffectiveInstructions } from '../../contracts/index.js';
@@ -62,18 +62,20 @@ export function AgentProjectSettings({ onBack, section, onSection }: {
           </div>
           <UIFlex gap={2} wrap="wrap">
             <UIButton
-              size="small"
-              variant="text"
+              size="sm"
+              variant="default"
+              icon={<UIIcon name="plug" size="xs" />}
               onClick={() => navigate('/admin/platform/mcp')}
             >
-              {t('settings.openPlatformMcp', undefined, 'MCP servers →')}
+              {t('settings.openPlatformMcp', undefined, 'MCP servers')}
             </UIButton>
             <UIButton
-              size="small"
-              variant="text"
+              size="sm"
+              variant="default"
+              icon={<UIIcon name="LinkOutlined" size="xs" />}
               onClick={() => navigate('/admin/platform/mcp?tab=connect')}
             >
-              {t('settings.openConnectExternal', undefined, 'Connect external agent →')}
+              {t('settings.openConnectExternal', undefined, 'Connect external agent')}
             </UIButton>
           </UIFlex>
         </UIStack>
@@ -101,7 +103,7 @@ function SkillsSettings() {
         <UITypographyText type="secondary">
           {t('settings.skillsHint', undefined, 'Enabled skills appear in the composer after typing $.')}
         </UITypographyText>
-        {skills.isLoading && <UISkeleton active lines={3} />}
+        {skills.isLoading && <UISkeletonList rows={4} trailing="action" compact />}
         {skills.isError && <UIAlert variant="error" showIcon message={errorText(skills.error, fallbackErr)} action={<UIButton onClick={() => void skills.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} />}
         {!skills.isLoading && !skills.isError && !skills.data?.skills?.length && (
           <UIEmptyState
@@ -125,7 +127,7 @@ function SkillsSettings() {
         </UIListItem>} />}
         <UIModal open={!!selected} title={selected ? t('settings.skillContentTitle', { name: selected }, selected + ' · Skill content') : t('settings.skillContentFallback', undefined, 'Skill content')} width="large"
           onCancel={() => setSelected(null)} footer={<UIButton autoFocus onClick={() => setSelected(null)}>{t('common.close', undefined, 'Close')}</UIButton>}>
-          {detail.isLoading ? <UISkeleton active lines={5} /> : detail.isError ? <UIAlert variant="error" message={errorText(detail.error, fallbackErr)} />
+          {detail.isLoading ? <UISkeletonDetail variant="document" /> : detail.isError ? <UIAlert variant="error" message={errorText(detail.error, fallbackErr)} />
             : <WorkspaceMarkdown content={skillMarkdown(detail.data?.skill.content ?? '')} style={{ padding: 0 }} />}
         </UIModal>
         {error && <UIAlert variant="error" showIcon message={error} />}
@@ -173,7 +175,7 @@ function InstructionsSettings() {
               {t('settings.instructionsHint', undefined, 'Standing rules loaded for the agent in matching project directories.')}
             </UITypographyText>
           </div>
-          {files.isLoading && <UISkeleton active lines={3} />}
+          {files.isLoading && <UISkeletonList rows={3} compact />}
           {files.isError && <UIAlert variant="error" showIcon message={errorText(files.error, fallbackErr)} action={<UIButton onClick={() => void files.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} />}
           {!files.isLoading && !files.isError && !files.data?.files.length && (
             <UIEmptyState
@@ -201,7 +203,7 @@ function InstructionsSettings() {
                   </UIStack>
                 </> : <>
                   <div><UIButton disabled={file.isLoading || file.isError} onClick={() => { setEditing(true); setNotice(''); }}>{t('common.edit', undefined, 'Edit')}</UIButton></div>
-                  {file.isLoading ? <UISkeleton active lines={4} /> : file.data && <WorkspaceMarkdown content={file.data.content ?? ''} style={{ padding: 0 }} />}
+                  {file.isLoading ? <UISkeletonDetail variant="document" /> : file.data && <WorkspaceMarkdown content={file.data.content ?? ''} style={{ padding: 0 }} />}
                 </>}
               </UIStack>
             </div>
@@ -228,7 +230,7 @@ function InstructionsSettings() {
           {effectivePath !== null && (
             <div style={settingsPanelDividerStyle}>
               <UIStack spacing={2}>
-                {effective.isLoading ? <UISkeleton active lines={4} /> : effective.isError ? <UIAlert variant="error" message={errorText(effective.error, fallbackErr)} /> : <>
+                {effective.isLoading ? <UISkeletonDetail variant="document" /> : effective.isError ? <UIAlert variant="error" message={errorText(effective.error, fallbackErr)} /> : <>
                   <UITypographyText strong>{t('common.tokens', { count: effective.data?.tokenEstimate ?? 0 }, '{count, plural, one {# token} other {# tokens}}')}</UITypographyText>
                   {effective.data?.files.map(item => <UITypographyText key={item.path}>{item.path}</UITypographyText>)}
                   <WorkspaceMarkdown content={effective.data?.content ?? ''} style={{ padding: 0 }} />

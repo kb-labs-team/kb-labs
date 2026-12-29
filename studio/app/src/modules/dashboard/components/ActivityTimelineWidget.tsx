@@ -4,6 +4,7 @@ import {
   UICard,
   UIEmptyState,
   UIErrorState,
+  UIIcon,
   UISegmented,
   UISkeletonChart,
   useChartColors,
@@ -181,7 +182,8 @@ export function ActivityTimelineWidget() {
       ) : (
         <div className={styles.placeholder}>
           <UIEmptyState
-            image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+            compact
+            icon={<UIIcon name="activity" size="base" />}
             description={t('dashboard.timeline.empty', undefined, 'No data available')}
           />
         </div>

@@ -11,7 +11,7 @@ import {
   UIIcon,
   UIInput,
   UIPage,
-  UISkeleton,
+  UISkeletonDetail,
   UITabs,
   UITooltip,
 } from '@kb-labs/studio-ui-kit';
@@ -199,7 +199,10 @@ export function LogDetailPage() {
       <UIPage>
         <div className={styles.pageStack}>
           <section className={styles.surface}>
-            <UISkeleton active lines={6} />
+            <UISkeletonDetail
+              variant="drawer"
+              label={t('observability.logDetail.loading', undefined, 'Loading log details…')}
+            />
           </section>
         </div>
       </UIPage>

@@ -6,7 +6,13 @@
 .skeleton,
 .skeletonText,
 .tableSkeleton,
-.chartSkeleton {
+.chartSkeleton,
+.listSkeleton,
+.kvSkeleton,
+.metricBand,
+.cardsGrid,
+.detailSkeleton,
+.dashboardSkeleton {
   --skeleton-base: color-mix(in srgb, var(--bg-tertiary) 78%, var(--bg-secondary));
   --skeleton-highlight: color-mix(in srgb, var(--skeleton-base) 86%, var(--text-secondary));
 }
@@ -14,7 +20,13 @@
 :global(.dark) .skeleton,
 :global(.dark) .skeletonText,
 :global(.dark) .tableSkeleton,
-:global(.dark) .chartSkeleton {
+:global(.dark) .chartSkeleton,
+:global(.dark) .listSkeleton,
+:global(.dark) .kvSkeleton,
+:global(.dark) .metricBand,
+:global(.dark) .cardsGrid,
+:global(.dark) .detailSkeleton,
+:global(.dark) .dashboardSkeleton {
   --skeleton-base: color-mix(in srgb, var(--bg-tertiary) 76%, var(--bg-secondary));
   --skeleton-highlight: color-mix(in srgb, var(--skeleton-base) 88%, var(--text-secondary));
 }
@@ -48,7 +60,12 @@
 .chartBar::after,
 .legendMark::after,
 .legendLabel::after,
-.axisLabel::after {
+.axisLabel::after,
+.avatarMark::after,
+.trailingAction::after,
+.trailingBadge::after,
+.detailHeroMark::after,
+.docCallout::after {
   content: '';
   position: absolute;
   inset: 0 auto 0 0;
@@ -216,6 +233,368 @@
   border: 0;
 }
 
+.surfaceBordered {
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  border-radius: var(--radius-lg, 10px);
+  background: var(--bg-secondary);
+}
+
+.barPrimary {
+  height: 13px;
+}
+
+.barSecondary {
+  height: 10px;
+  opacity: 0.72;
+}
+
+.sectionEyebrow {
+  height: 10px;
+  border-radius: 3px;
+  opacity: 0.75;
+}
+
+.avatarMark,
+.trailingAction,
+.trailingBadge,
+.detailHeroMark,
+.docCallout {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  flex-shrink: 0;
+  background-color: var(--skeleton-base);
+}
+
+.avatarCircle {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+}
+
+.avatarSquare {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md, 8px);
+}
+
+.trailingAction {
+  width: 72px;
+  height: 28px;
+  border-radius: var(--radius-md, 6px);
+}
+
+.trailingActionWide {
+  width: 96px;
+}
+
+.trailingBadge {
+  width: 58px;
+  height: 20px;
+  border-radius: 999px;
+}
+
+.trailingMeta {
+  height: 11px;
+  flex-shrink: 0;
+}
+
+.listSkeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 100%;
+}
+
+.listSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.listGroup {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.listRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-primary) 54%, transparent);
+}
+
+.listRow:last-child {
+  border-bottom: 0;
+}
+
+.listRowCompact {
+  padding: 10px 12px;
+}
+
+.listBody {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kvSkeleton {
+  display: grid;
+  grid-template-columns: 1fr;
+  overflow: hidden;
+}
+
+.kvTwoCol {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.kvRow {
+  display: grid;
+  grid-template-columns: minmax(90px, 34%) minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-primary) 54%, transparent);
+}
+
+.kvRow:last-child {
+  border-bottom: 0;
+}
+
+.metricBand {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.metricTile {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.metricEyebrow {
+  height: 10px;
+  opacity: 0.78;
+}
+
+.metricValue {
+  height: 24px;
+  border-radius: 5px;
+}
+
+.metricCaption {
+  height: 10px;
+  opacity: 0.65;
+}
+
+.cardsGrid {
+  display: grid;
+  gap: 14px;
+  width: 100%;
+}
+
+.cardsGrid1 {
+  grid-template-columns: 1fr;
+}
+
+.cardsGrid2 {
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+
+.cardsGrid3 {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+
+.cardTile {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cardTitleGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cardLines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cardFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--border-primary) 54%, transparent);
+}
+
+.detailSkeleton {
+  width: 100%;
+}
+
+.detailPage {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.detailHero {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.detailHeroMark {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-lg, 10px);
+}
+
+.detailHeroText {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.detailTitle {
+  --bar-width: 40%;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.detailHeroActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.detailTabs {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.detailTab {
+  --bar-width: 68px;
+  height: 12px;
+}
+
+.detailColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
+  gap: 16px;
+}
+
+.detailMainCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+}
+
+.detailAside {
+  min-width: 0;
+}
+
+.detailDrawer {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.detailPillRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.detailDocument {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.docSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.docCallout {
+  width: 100%;
+  height: 64px;
+  margin-top: 4px;
+  border-radius: var(--radius-md, 8px);
+}
+
+.codeSurface {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.codeRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.codeGutter {
+  --bar-width: 22px;
+  height: 10px;
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.codeLine {
+  height: 11px;
+}
+
+.dashboardSkeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.dashboardChartCard {
+  padding: 16px;
+}
+
+@media (max-width: 767px) {
+  .detailColumns,
+  .kvTwoCol {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .skeletonText::after,
   .bar::after,
@@ -223,6 +602,11 @@
   .legendMark::after,
   .legendLabel::after,
   .axisLabel::after,
+  .avatarMark::after,
+  .trailingAction::after,
+  .trailingBadge::after,
+  .detailHeroMark::after,
+  .docCallout::after,
   :global(.ant-skeleton-active .ant-skeleton-title)::after,
   :global(.ant-skeleton-active .ant-skeleton-paragraph > li)::after,
   :global(.ant-skeleton-active .ant-skeleton-avatar)::after,

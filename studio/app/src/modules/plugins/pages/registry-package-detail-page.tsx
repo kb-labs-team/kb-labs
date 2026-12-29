@@ -2,7 +2,7 @@ import { useState } from 'react';
 import styles from '../components/marketplace-detail.module.css';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { UIAlert, UIButton, UICard, UIEmptyState, UIIcon, UIPage, UIPageHeader, UISkeleton, UITabs } from '@kb-labs/studio-ui-kit';
+import { UIAlert, UIButton, UICard, UIEmptyState, UIIcon, UIPage, UIPageHeader, UISkeletonDetail, UITabs } from '@kb-labs/studio-ui-kit';
 import { usePlatformAdapters, usePlatformPlugins, useProjectPlugins, type MarketplaceInstalledPackage } from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useLocale } from '@kb-labs/studio-hooks';
@@ -48,7 +48,7 @@ export function RegistryPackageDetailPage() {
   useMarketplaceVisit(localizedDisplay?.name || pkg.data?.meta.name, pkg.data ? pkg.data.primaryKind + ':' + pkg.data.meta.identity : undefined,
     registry.plugins.find(item => item.pluginId === pkg.data?.meta.identity)?.menus?.find(menu => !menu.parentId)?.icon);
 
-  if (pkg.isLoading) return <UIPage className={styles.page}><UISkeleton active avatar lines={5} /></UIPage>;
+  if (pkg.isLoading) return <UIPage className={styles.page}><UISkeletonDetail variant="page" /></UIPage>;
   if (pkg.isError || !pkg.data) return <UIPage className={styles.page}><UIEmptyState title={t('plugins.detail.packageUnavailable', undefined, 'Package unavailable')} description={pkg.error?.message ?? t('plugins.detail.registryNotFound', undefined, 'Registry package not found.')} /><UIButton onClick={() => { void pkg.refetch(); }}>{t('plugins.common.retry', undefined, 'Retry')}</UIButton><MarketplaceBackLink /></UIPage>;
 
   const item = pkg.data;

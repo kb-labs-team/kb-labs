@@ -54,7 +54,7 @@
     "appsDescription": "Choose each App's section, pin it to the rail, or hide it from Apps. Changes are stored locally.",
     "emptyApps": "No installed apps yet.",
     "loadError": "Could not load installed apps.",
-    "openMarketplace": "Browse Marketplace →",
+    "openMarketplace": "Browse Marketplace",
     "manageSections": "Customize categories",
     "headerApp": "App",
     "headerSection": "Section",

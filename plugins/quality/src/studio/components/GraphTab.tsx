@@ -3,7 +3,7 @@
  */
 
 import * as React from 'react';
-import { useData, UICard, UISelect, UISkeleton, UIAlert, UITree, usePluginI18n, type UITreeDataNode } from '@kb-labs/sdk/studio';
+import { useData, UICard, UISelect, UISkeletonList, UIAlert, UITree, usePluginI18n, type UITreeDataNode } from '@kb-labs/sdk/studio';
 import type { GraphResponse, BuildOrderResponse, GraphMode, GraphNode } from '../../contracts/index.js';
 import styles from './GraphTab.module.css';
 
@@ -28,7 +28,7 @@ export function GraphTab() {
   const { data, isLoading, isError } = useData<GraphResponse>(graphUrl);
 
   if (isLoading) {
-    return <UISkeleton active lines={6} className={styles.loadingSkeleton} />;
+    return <UISkeletonList rows={6} secondaryLine={false} trailing="none" compact className={styles.loadingSkeleton} />;
   }
 
   if (isError) {

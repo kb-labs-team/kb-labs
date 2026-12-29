@@ -4,7 +4,7 @@
 
 import * as React from 'react';
 import {
-  UICard, UIRow, UICol, UITag, UIStatistic, UISkeleton, UIAlert, UISpace, UISelect,
+  UICard, UIRow, UICol, UITag, UIMetricStrip, UISkeletonDashboard, UIAlert, UISpace, UISelect,
   UITimeline, UITimelineItem, UIEmptyState, UIIcon, UIStatisticsChart, UIFlex,
   useData, useTheme, usePluginI18n,
 } from '@kb-labs/sdk/studio';
@@ -35,8 +35,8 @@ function getTrendTag(
   t: (key: string, params?: Record<string, string | number>, fallback?: string) => string,
 ): React.ReactNode {
   switch (direction) {
-    case 'regression': return <UITag color="error">{t('trends.direction.regression', undefined, 'Regression')}</UITag>;
-    case 'improvement': return <UITag color="success">{t('trends.direction.improvement', undefined, 'Improvement')}</UITag>;
+    case 'regression': return <UITag variant="error">{t('trends.direction.regression', undefined, 'Regression')}</UITag>;
+    case 'improvement': return <UITag variant="success">{t('trends.direction.improvement', undefined, 'Improvement')}</UITag>;
     default: return <UITag>{t('trends.direction.noChange', undefined, 'No Change')}</UITag>;
   }
 }
@@ -93,7 +93,7 @@ export function TrendsTab() {
   const { data, isLoading } = useData<TrendAnalysis>(trendsUrl);
 
   if (isLoading) {
-    return <UISkeleton active lines={6} />;
+    return <UISkeletonDashboard metrics={4} chart tableRows={0} />;
   }
 
   if (!data || data.tasks.length === 0) {
@@ -166,45 +166,36 @@ export function TrendsTab() {
                   </UISpace>
                 </UICol>
               </UIRow>
-              <UIRow gutter={[12, 12]} style={{ marginTop: token.marginSM }}>
-                <UICol xs={12} md={6}>
-                  <UIStatistic title={t('trends.previous', undefined, 'Previous')} value={trend.previous} valueStyle={{ fontSize: token.fontSizeHeading4 }} />
-                </UICol>
-                <UICol xs={12} md={6}>
-                  <UIStatistic title={t('trends.current', undefined, 'Current')} value={trend.current} valueStyle={{ fontSize: token.fontSizeHeading4 }} />
-                </UICol>
-                <UICol xs={12} md={6}>
-                  <UIStatistic
-                    title={t('trends.delta', undefined, 'Delta')}
-                    value={Math.abs(trend.delta)}
-                    prefix={getTrendIcon(trend.direction)}
-                    valueStyle={{ color: getTrendColor(trend.direction, token), fontSize: token.fontSizeHeading4 }}
-                  />
-                </UICol>
-                <UICol xs={12} md={6}>
-                  <UIStatistic
-                    title={t('trends.velocity', undefined, 'Velocity')}
-                    value={Math.abs(trend.velocity)}
-                    precision={1}
-                    prefix={
-                      trend.velocity > 0
-                        ? <UIIcon name="ArrowUpOutlined" />
-                        : trend.velocity < 0
-                          ? <UIIcon name="ArrowDownOutlined" />
-                          : <UIIcon name="MinusOutlined" />
-                    }
-                    suffix={t('trends.perRun', undefined, '/run')}
-                    valueStyle={{
-                      color: trend.velocity > 0
-                        ? token.colorError
-                        : trend.velocity < 0
-                          ? token.colorSuccess
-                          : token.colorTextSecondary,
-                      fontSize: token.fontSizeHeading4,
-                    }}
-                  />
-                </UICol>
-              </UIRow>
+              <UIMetricStrip
+                metrics={[
+                  { label: t('trends.previous', undefined, 'Previous'), value: trend.previous },
+                  { label: t('trends.current', undefined, 'Current'), value: trend.current },
+                  {
+                    label: t('trends.delta', undefined, 'Delta'),
+                    value: (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        {getTrendIcon(trend.direction)}
+                        <span>{Math.abs(trend.delta)}</span>
+                      </span>
+                    ),
+                    tone: trend.direction === 'regression' ? 'error' : trend.direction === 'improvement' ? 'success' : 'default',
+                  },
+                  {
+                    label: t('trends.velocity', undefined, 'Velocity'),
+                    value: (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        {trend.velocity > 0
+                          ? <UIIcon name="ArrowUpOutlined" size="xs" />
+                          : trend.velocity < 0
+                            ? <UIIcon name="ArrowDownOutlined" size="xs" />
+                            : <UIIcon name="MinusOutlined" size="xs" />}
+                        <span>{Math.abs(trend.velocity).toFixed(1)}{t('trends.perRun', undefined, '/run')}</span>
+                      </span>
+                    ),
+                    tone: trend.velocity > 0 ? 'error' : trend.velocity < 0 ? 'success' : 'muted',
+                  },
+                ]}
+              />
             </UICard>
           </UICol>
         ))}

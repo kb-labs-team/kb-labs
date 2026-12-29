@@ -207,8 +207,13 @@ export function PackageRow({
       {hasQuickActions && (
         <div className={styles.rowQuickActions}>
           {manageSlotsPath && (
-            <UIButton variant="default" size="sm" onClick={() => navigate(manageSlotsPath)}>
-              {t('plugins.adapters.manageSlots', undefined, 'Manage slots')} <UIIcon name="arrow-right" size="xs" />
+            <UIButton
+              variant="default"
+              size="sm"
+              icon={<UIIcon name="sliders-horizontal" size="xs" />}
+              onClick={() => navigate(manageSlotsPath)}
+            >
+              {t('plugins.adapters.manageSlots', undefined, 'Manage slots')}
             </UIButton>
           )}
           {settingsPath && (
@@ -218,7 +223,7 @@ export function PackageRow({
           )}
           {openPath && (
             <UIButton variant="default" size="sm" onClick={() => navigate(openPath)}>
-              {t('plugins.common.open', undefined, 'Open')} <UIIcon name="arrow-right" size="xs" />
+              {t('plugins.common.open', undefined, 'Open')}
             </UIButton>
           )}
         </div>

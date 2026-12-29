@@ -11,7 +11,7 @@ import {
   UIPage,
   UIPageHeader,
   UISelect,
-  UISkeleton,
+  UISkeletonDetail,
   UITag,
   useNotification,
   usePluginI18n,
@@ -297,7 +297,7 @@ export default function ViewerPage() {
       />
 
       {isLoading ? (
-        <UISkeleton active lines={8} />
+        <UISkeletonDetail variant="document" />
       ) : dataError ? (
         <div className="kb-viewer-error-wrap">
           <UIErrorState
@@ -428,7 +428,7 @@ export default function ViewerPage() {
 
             <div className="kb-viewer-reading-body">
               {fileLoading ? (
-                <UISkeleton active lines={8} />
+                <UISkeletonDetail variant="document" />
               ) : selectedFile ? (
                 renderSelected(selectedFile, file, converted, diagramHtml, mode === 'dark' ? 'dark' : 'light', convertOffice, selectDiagramNode, t)
               ) : (
@@ -484,10 +484,10 @@ function renderSelected(
     );
   }
   if (kind === 'pdf') {
-    return converted ? <PdfPreview converted={converted} t={t} /> : <UISkeleton active lines={8} />;
+    return converted ? <PdfPreview converted={converted} t={t} /> : <UISkeletonDetail variant="document" />;
   }
   if (kind === 'markdown') {
-    return file?.content ? <MarkdownWithMermaid content={file.content} mode={themeMode} t={t} /> : <UISkeleton active lines={8} />;
+    return file?.content ? <MarkdownWithMermaid content={file.content} mode={themeMode} t={t} /> : <UISkeletonDetail variant="document" />;
   }
   if (kind === 'diagram' && diagramHtml) {
     return (
@@ -499,7 +499,7 @@ function renderSelected(
     );
   }
   if (kind === 'diagram') {
-    return file?.content ? <pre className="kb-viewer-code-block">{file.content}</pre> : <UISkeleton active lines={8} />;
+    return file?.content ? <pre className="kb-viewer-code-block">{file.content}</pre> : <UISkeletonDetail variant="code" />;
   }
   return file?.content ? (
     <pre className="kb-viewer-code-block">{file.content}</pre>

@@ -40,7 +40,7 @@
     "withheld": "Withheld",
     "withheldParamsTitle": "Withheld parameters ({count})",
     "withheldParamsDesc": "Sensitive paths and internal connection settings are withheld from this read-only view. Manage active providers on the Adapters page.",
-    "configureAdaptersLink": "Open Adapters →",
+    "configureAdaptersLink": "Open Adapters",
     "noOptions": "No adapter options configured.",
     "provider": "Provider",
     "configure": "Configure",
@@ -130,7 +130,9 @@
     },
     "adapterNotInstalledTitle": "This adapter package is not installed on the platform yet.",
     "adapterNotInstalledDesc": "Install it from the Marketplace (Adapters) and reload this page to configure it.",
-    "openMarketplaceAdapters": "Open Marketplace → Adapters"
+    "openMarketplaceAdapters": "Open Marketplace → Adapters",
+    "noProviderSelected": "No provider selected.",
+    "installAdapterFromMarketplace": "Install an adapter from Marketplace"
   },
   "apiRoutes": {
     "title": "API routes",
@@ -146,7 +148,8 @@
     "routeCount": "{count} routes",
     "empty": "No API routes available.",
     "noMatchesTitle": "No matching routes",
-    "noMatchesDescription": "Adjust or clear the path and method filters."
+    "noMatchesDescription": "Adjust or clear the path and method filters.",
+    "loading": "Loading API routes…"
   },
   "invites": {
     "title": "Invites",
@@ -613,7 +616,9 @@
     "allowedDomainsHint": "Leave empty to permit any HTTPS domain passing SSRF checks. Supports exact domains and *.example.com wildcards.",
     "saveDomains": "Save",
     "reservedIdsToggle": "Reserved shared server IDs ({count})",
-    "transportStdio": "Stdio (local)"
+    "transportStdio": "Stdio (local)",
+    "loading": "Loading MCP servers…",
+    "loadingProposals": "Loading requests…"
   },
   "nodes": {
     "title": "Execution & Nodes",
@@ -681,14 +686,15 @@
       "emptyDescription": "No lifecycle or execution events match the active filters for this node.",
       "emptyScanWindow": "No matches in the scanned window. Load older logs to continue searching.",
       "rbacRedacted": "Content hidden by project or plugin access policy.",
-      "openProjectLogs": "Open {project} logs →",
+      "openProjectLogs": "Open {project} logs",
       "openProjectLogsMenu": "Open project logs",
       "noAccessibleProjectsTooltip": "No accessible project logs exist for this node yet. Platform lifecycle events remain available here.",
       "openExecutionLogs": "Open execution in Logs",
       "detailsToggle": "Details",
       "rawJsonTitle": "Log record JSON",
       "loadMore": "Load more",
-      "scanOlder": "Scan older logs"
+      "scanOlder": "Scan older logs",
+      "loading": "Loading node logs…"
     },
     "drainAction": "Drain",
     "drainingHint": "Draining…",
@@ -832,6 +838,8 @@
     "repoBindingLabel": "Repository binding",
     "repoBindingHint": "Optional. Comma-separated IDs. GitHub ping events can populate this automatically.",
     "repoBindingPlaceholder": "e.g. 123456, 789012",
-    "signatureInfo": "Signature verification: {authType}. Your signing secret will be shown once after creation."
+    "signatureInfo": "Signature verification: {authType}. Your signing secret will be shown once after creation.",
+    "loading": "Loading connections…",
+    "loadingDeliveries": "Loading deliveries…"
   }
 }

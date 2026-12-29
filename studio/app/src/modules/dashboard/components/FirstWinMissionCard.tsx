@@ -98,6 +98,22 @@ const PRESET_IDS = new Set<string>([
   'minimal',
 ]);
 
+function stepIcon(stepKey: string, stepHref: string): string {
+  if (stepKey === 'connectAgent' || stepKey === 'openAgent' || stepHref === '/p/agent') {
+    return 'bot';
+  }
+  if (stepKey === 'browseMarketplace' || stepKey === 'checkApps' || stepHref === '/marketplace') {
+    return 'store';
+  }
+  if (stepKey === 'checkActivity' || stepHref === '/p/activity') {
+    return 'activity';
+  }
+  if (stepKey === 'reviewPlatform' || stepHref === '/admin/platform/apps') {
+    return 'settings-2';
+  }
+  return 'layout';
+}
+
 function resolveMission(preset: string | undefined): MissionDefinition {
   if (preset && PRESET_IDS.has(preset)) {
     return MISSIONS[preset as OnboardingPresetId];
@@ -310,8 +326,8 @@ export function FirstWinMissionCard() {
                 </span>
               </div>
               <Link to={stepHref} className={styles.stepLink}>
+                <UIIcon name={stepIcon(stepKey, stepHref)} size="xs" />
                 <span>{t(`dashboard.firstWin.steps.${stepKey}.cta`, undefined, 'Open')}</span>
-                <UIIcon name="arrow-right" size="xs" />
               </Link>
             </div>
           ))}

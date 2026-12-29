@@ -1929,6 +1929,14 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": []
       },
       {
+        "name": "compact",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Compact layout for inset panels and dashboard widgets",
+        "kind": "boolean",
+        "options": []
+      },
+      {
         "name": "image",
         "type": "ReactNode",
         "required": false,

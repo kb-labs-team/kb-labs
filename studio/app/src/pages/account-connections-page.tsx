@@ -25,7 +25,7 @@ import {
   UIPage,
   UIPageHeader,
   UISelect,
-  UISkeleton,
+  UISkeletonList,
   UIStatusMark,
   UISwitch,
   UITag,
@@ -429,7 +429,7 @@ export function AccountConnectionsPage() {
       ) : mcpQuery.isLoading ? (
         <section className={styles.panel}>
           <div className={styles.panelBody}>
-            <UISkeleton active lines={3} />
+            <UISkeletonList rows={3} avatar="square" trailing="action" bordered={false} />
           </div>
         </section>
       ) : policyDisabledByError || !policyAllowed ? (

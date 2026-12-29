@@ -27,6 +27,7 @@ import {
   UIPageHeader,
   UISegmented,
   UISelect,
+  UISkeletonList,
   UIStatusMark,
   UISwitch,
   UITag,
@@ -348,83 +349,12 @@ function SettingsPage() {
           )}
           actions={headerActions}
         />
-        <div
-          className="kb-rel-stack"
-          data-ui="skeleton"
-          aria-busy="true"
-          aria-label={t('common.loading', undefined, 'Loading')}
-        >
-          <section className="kb-rel-surface">
-            <div className="kb-rel-surface-header">
-              <span className="kb-rel-skel" style={{ width: 104, height: 16 }} />
-              <div className="kb-rel-skel-group" style={{ gap: 12 }}>
-                <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 88, height: 16 }} />
-                <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 112, height: 16 }} />
-              </div>
-            </div>
-            <div className="kb-rel-settings-body">
-              <div className="kb-rel-skel-field" style={{ maxWidth: 420 }}>
-                <span className="kb-rel-skel" style={{ width: 82, height: 12 }} />
-                <span className="kb-rel-skel kb-rel-skel--input" style={{ width: '100%' }} />
-                <span className="kb-rel-skel" style={{ width: 196, height: 11 }} />
-              </div>
-            </div>
-          </section>
-
-          <section className="kb-rel-surface">
-            <div className="kb-rel-surface-header">
-              <span className="kb-rel-skel" style={{ width: 152, height: 16 }} />
-              <div className="kb-rel-skel-group" style={{ gap: 8 }}>
-                <span className="kb-rel-skel" style={{ width: 84, height: 30 }} />
-                <span className="kb-rel-skel" style={{ width: 156, height: 30 }} />
-              </div>
-            </div>
-            <div className="kb-rel-settings-body" style={{ gap: 10 }}>
-              {[0, 1, 2].map((row) => (
-                <div key={row} className="kb-rel-mapping-row">
-                  <span className="kb-rel-skel kb-rel-skel--input" />
-                  <span className="kb-rel-skel kb-rel-skel--input" />
-                  <span className="kb-rel-skel kb-rel-skel--input" />
-                  <span className="kb-rel-skel kb-rel-skel--input" />
-                  <span className="kb-rel-skel" style={{ width: 24, height: 24 }} />
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="kb-rel-surface">
-            <div className="kb-rel-surface-header">
-              <span className="kb-rel-skel" style={{ width: 168, height: 16 }} />
-            </div>
-            <div className="kb-rel-settings-body">
-              <div className="kb-rel-settings-grid-2">
-                {[0, 1].map((col) => (
-                  <div key={col} className="kb-rel-skel-field">
-                    <span className="kb-rel-skel" style={{ width: 96, height: 12 }} />
-                    <span className="kb-rel-skel kb-rel-skel--input" style={{ width: '100%' }} />
-                  </div>
-                ))}
-              </div>
-              <div className="kb-rel-toggle-row">
-                <div className="kb-rel-skel-group">
-                  <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 38, height: 22 }} />
-                  <span className="kb-rel-skel" style={{ width: 264, height: 14 }} />
-                </div>
-                <div className="kb-rel-skel-group">
-                  <span className="kb-rel-skel kb-rel-skel--pill" style={{ width: 38, height: 22 }} />
-                  <span className="kb-rel-skel" style={{ width: 292, height: 14 }} />
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <div className="kb-rel-disclosure">
-            <div className="kb-rel-skel-row">
-              <span className="kb-rel-skel" style={{ width: 136, height: 15 }} />
-              <span className="kb-rel-skel" style={{ width: 14, height: 14 }} />
-            </div>
-          </div>
-        </div>
+        <UISkeletonList
+          sections={3}
+          rows={3}
+          trailing="action"
+          label={t('common.loading', undefined, 'Loading')}
+        />
       </UIPage>
     );
   }
