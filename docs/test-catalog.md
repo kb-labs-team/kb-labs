@@ -16466,27 +16466,27 @@
 **`plugins/quality/tests/cli/ratchet-request.cli.test.ts`**
 
 - **S-475.6 — CLI `kb quality ratchet request`**
-  - allows `developer` to open an `operatorOnly` Activity Inbox exception request while leaving `.kb/quality.json` untouched
+  - allows `developer` to open an `operatorOnly` Activity Inbox exception request while leaving project debt ceilings untouched
   - rejects `viewer` with `KB_AUTH_FORBIDDEN` and rejects clean standards or short reasons with `KB_RUNTIME_INPUT_INVALID`
 
 **`plugins/quality/tests/cli/ratchet-sync.cli.test.ts`**
 
 - **S-475.6 — CLI `kb quality ratchet sync`**
-  - leaves `.kb/quality.json` untouched on `reject-decompose` (`cancelled`) and persists scoped ceiling + `quality.ceiling.frozen` on `approve-freeze`
-  - returns `QUALITY_POLICY_READONLY` when reconciling an approved freeze on a read-only filesystem
+  - leaves project ceilings untouched on `reject-decompose` (`cancelled`) and persists scoped ceiling + `quality.ceiling.frozen` on `approve-freeze`
+  - reconciles approved freezes cleanly into documentDatabase even when the workspace filesystem is read-only
 
 **`plugins/quality/tests/cli/ratchet-update.cli.test.ts`**
 
 - **S-475.4 — CLI `kb quality ratchet update`**
-  - executes `--action freeze|tighten|lock-strict` lifecycle and persists deterministic `.kb/quality.json`
-  - enforces viewer/developer RBAC on `freeze` with 0 `.kb/quality.json` mutations and fails with `QUALITY_POLICY_READONLY` on read-only FS
+  - executes `--action freeze|tighten|lock-strict` lifecycle in project documentDatabase without touching the Git working tree
+  - enforces viewer/developer RBAC on `freeze` with 0 mutations and succeeds even on read-only workspace filesystems
 
 #### Integration tests
 
 **`plugins/quality/tests/integration/real-cli-subprocess.integration.test.ts`**
 
-- **S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (exit codes, JSON envelopes, human output, and disk persistence)**
-  - spawns the built workspace CLI process against a disposable Git repo for overview, brief, clean/breached diff (JSON + human), debt list, and ratchet freeze -> tighten -> lock-strict
+- **S-475.2..S-475.4 — Real workspace CLI subprocess OS contract (kb.config.jsonc plugins.quality, exit codes, JSON envelopes, human output, and SQLite ratchets)**
+  - spawns the built workspace CLI against a registered Git project configured via `kb config set plugins.quality.*` with zero `.kb/quality.json` files
 
 **`plugins/quality/tests/integration/real-devkit-and-git-topologies.integration.test.ts`**
 
@@ -16506,7 +16506,7 @@
 
 - **@kb-labs/quality Manifest V3 & Contracts governance**
   - declares valid V3 manifest, RBAC defaultGrants, documentDatabase ownership, Activity references, and Studio settings route
-  - scopes writePolicyPermissions strictly to .kb, .kb/quality.json, and @kb-labs/quality Activity permissions without root ** write collision
+  - forbids workspace fs.write completely and scopes writePolicyPermissions strictly to @kb-labs/quality Activity & documentDatabase
   - complies with CLI verb naming, non-hyphenated segments, mutate --json flag, and contract parity
 
 **`plugins/quality/tests/contracts/policy.test.ts`**
@@ -16521,7 +16521,7 @@
 - **core/activity-governance — Inbox exception workflow, reference resolution, and zero-noise reads**
   - enforces SQLite DDL, validates requests, blocks machine self-approval, freezes on approve-freeze, and cancels on reject-decompose
   - fails open without Activity, resolves standard references (200 vs 404), and emits zero Activity records on reads
-  - clamps stale approvals against moved scopes, added unapproved files, threshold drift, and read-only recovery
+  - clamps stale approvals against moved scopes, added unapproved files, threshold drift, and read-only filesystems
 
 **`plugins/quality/tests/core/architecture-evaluator.test.ts`**
 
@@ -16590,9 +16590,9 @@
 
 **`plugins/quality/tests/core/policy-store.test.ts`**
 
-- **core/policy-store — budget validation, sorted serialization, EROFS patch mode, 3 previews, and anti-whack-a-mole**
+- **core/policy-store — budget validation, kb.config.jsonc plugins.quality loading, documentDatabase ratchets, 3 previews, and anti-whack-a-mole**
   - normalizes partial policies, rejects warn > error budgets, and serializes sorted nested keys
-  - persists .kb/quality.json on writable workspaces and returns patchJson on EROFS read-only workspaces
+  - merges kb.config.jsonc plugins.quality with documentDatabase ratchets & settings_state while never writing repository files
   - computes all 3 budget preview transitions and blocks anti-whack-a-mole unlisted path breaches on tighten
 
 **`plugins/quality/tests/core/polyglot-imports.test.ts`**
@@ -16654,7 +16654,7 @@
 
 - **S-475.4 — Settings 3-case preview, canonical policy persistence, anti-whack-a-mole scoped ceilings, external bridges, and RBAC**
   - evaluates side-effect-free 3-case budget previews, writes nested-sorted .kb/quality.json, blocks whack-a-mole tightening, prunes retired scopes, and reads external bridges
-  - enforces the full viewer / developer / project-admin RBAC matrix with zero side effects on 403 and verifies parsed patchJson on read-only workspaces
+  - enforces the full viewer / developer / project-admin RBAC matrix with zero side effects on 403 and supports read-only workspace filesystems
 
 **`plugins/quality/tests/rest/hotspots-handler.test.ts`**
 
@@ -16678,19 +16678,19 @@
 
 - **S-475.6 — REST `POST /v1/plugins/quality/ratchets/requests`**
   - rejects `viewer` with `403` and rejects missing or clean standards with `400` and 0 Activity records
-  - allows `developer` to create a pending `operatorOnly` Activity Inbox choice interaction without mutating `.kb/quality.json`
+  - allows `developer` to create a pending `operatorOnly` Activity Inbox choice interaction without mutating project debt ceilings
 
 **`plugins/quality/tests/rest/ratchet-requests-sync-handler.test.ts`**
 
 - **S-475.6 — REST `POST /v1/plugins/quality/ratchets/requests/sync`**
-  - blocks `viewer` with `403` and lets `developer` reconcile both `reject-decompose` and `approve-freeze` decisions
-  - returns canonical `patchJson` without mutating disk when reconciling `approve-freeze` on a read-only workspace
+  - blocks `viewer` with `403` and lets `developer` reconcile both `reject-decompose` and `approve-freeze` decisions into documentDatabase
+  - persists approved ceilings into documentDatabase without touching disk even on read-only workspace filesystems
 
 **`plugins/quality/tests/rest/ratchets-post-handler.test.ts`**
 
 - **S-475.4 & S-475.7 — REST `POST /v1/plugins/quality/ratchets`**
-  - blocks `viewer` on all actions and `developer` on `freeze` with 0 disk mutations, and rejects missing payload with `400`
-  - allows `project-admin` `freeze` and `developer` `tighten`/`lock-strict` while publishing Activity History milestones
+  - blocks `viewer` on all actions and `developer` on `freeze` with 0 mutations, and rejects missing payload with `400`
+  - allows `project-admin` `freeze` and `developer` `tighten`/`lock-strict` in documentDatabase while publishing Activity History milestones
 
 **`plugins/quality/tests/rest/reference-standard-handler.test.ts`**
 
@@ -16712,8 +16712,8 @@
 **`plugins/quality/tests/rest/settings-put-handler.test.ts`**
 
 - **S-475.4 & S-475.7 — REST `PUT /v1/plugins/quality/settings`**
-  - blocks `developer` with `403` and 0 disk mutations, and persists `.kb/quality.json` + `quality.policy.updated` event for `project-admin`
-  - returns canonical `patchJson` without mutating disk on read-only filesystems
+  - blocks `developer` with `403` and 0 mutations, and applies settings + `freeze` ceiling transition + `quality.policy.updated` event for `project-admin` without writing `.kb/quality.json`
+  - supports `persistOverride: false` after Host `/api/v1/plugins/settings` persistence while succeeding on read-only workspace filesystems
 
 **`plugins/quality/tests/rest/standards-handler.test.ts`**
 
