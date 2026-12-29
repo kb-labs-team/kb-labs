@@ -225,7 +225,7 @@ describe('glob_search', () => {
 
     const [, args] = mockExeca.mock.calls[0]!;
     expect((args as string[])[0]).toBe('./sub/dir');
-    expect(mockExeca.mock.calls[0]?.[2]).toMatchObject({cwd: '/root', reject: true});
+    expect(mockExeca).toHaveBeenCalledWith('find', args, expect.objectContaining({cwd: '/root', reject: true}));
   });
 });
 
@@ -568,7 +568,7 @@ describe('shell injection safety (array args — no shell)', () => {
 
       const [, args] = mockExeca.mock.calls[0]!;
       expect((args as string[])[0]).toBe('.');
-      expect(mockExeca.mock.calls[0]?.[2]).toMatchObject({cwd: '/proj/$(id)'});
+      expect(mockExeca).toHaveBeenCalledWith('find', args, expect.objectContaining({cwd: '/proj/$(id)'}));
     });
 
     it('passes user-supplied excludes as raw array args', async () => {
