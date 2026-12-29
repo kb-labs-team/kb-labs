@@ -10,7 +10,7 @@ import {
   UIMessage,
   UIPage,
   UIPageHeader,
-  UISkeleton,
+  UISkeletonDetail,
   UISwitch,
   UITable,
   UITabs,
@@ -103,7 +103,8 @@ function AdapterContents({
         {canViewPlatform && (
           <div>
             <Link to={PLATFORM_ADMIN_PATHS.ADAPTERS} className={styles.factLink}>
-              {t('plugins.adapters.configureInPlatform', undefined, 'Configure in Platform → Adapters')} →
+              <UIIcon name="sliders-horizontal" size="xs" />
+              <span>{t('plugins.adapters.configureInPlatform', undefined, 'Configure in Platform Adapters')}</span>
             </Link>
           </div>
         )}
@@ -346,7 +347,7 @@ export function PackageDetailPage() {
     return (
       <UIPage className={styles.page}>
         <MarketplaceBackLink />
-        <UISkeleton active lines={6} />
+        <UISkeletonDetail variant="page" />
       </UIPage>
     );
   }
@@ -746,8 +747,11 @@ export function PackageDetailPage() {
               </UIButton>
             )}
             {isAdapter && canViewPlatform && (
-              <UIButton onClick={() => navigate(PLATFORM_ADMIN_PATHS.ADAPTERS)}>
-                {t('plugins.adapters.manageSlots', undefined, 'Manage slots')} <UIIcon name="arrow-right" size="xs" />
+              <UIButton
+                icon={<UIIcon name="sliders-horizontal" size="sm" />}
+                onClick={() => navigate(PLATFORM_ADMIN_PATHS.ADAPTERS)}
+              >
+                {t('plugins.adapters.manageSlots', undefined, 'Manage slots')}
               </UIButton>
             )}
             {settingsPath && (

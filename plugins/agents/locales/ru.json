@@ -112,8 +112,8 @@
     "settings.tabCommands": "Разрешения команд",
     "settings.platformMcpTitle": "MCP и внешние агенты",
     "settings.platformMcpDescription": "MCP-серверы и подключение внешних агентов настраиваются на уровне платформы.",
-    "settings.openPlatformMcp": "MCP-серверы →",
-    "settings.openConnectExternal": "Подключить агента →",
+    "settings.openPlatformMcp": "MCP-серверы",
+    "settings.openConnectExternal": "Подключить агента",
     "settings.skillsHint": "Включённые навыки появляются в поле ввода после символа $.",
     "settings.skillsEmpty": "Навыки проекта пока не добавлены",
     "settings.skillsEmptyBefore": "Разместите инструкции в файле ",
@@ -473,7 +473,12 @@
     "workspace.profileReadOnly": "Только чтение",
     "workspace.profileAllHint": "Все инструменты, разрешённые выбранной политикой.",
     "workspace.profileDevHint": "Стандартные инструменты разработки; изменение конфигурации MCP заблокировано.",
-    "workspace.profileReadOnlyHint": "Только чтение, поиск и отчёты. Изменения и отправка сообщений в треды заблокированы."
+    "workspace.profileReadOnlyHint": "Только чтение, поиск и отчёты. Изменения и отправка сообщений в треды заблокированы.",
+
+    "todo.status.completed": "Завершено",
+    "todo.status.inProgress": "В работе",
+    "todo.status.blocked": "Заблокировано",
+    "todo.status.pending": "Ожидание"
   },
   "errors": {}
 }

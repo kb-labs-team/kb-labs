@@ -22,7 +22,7 @@ import {
   UIPage,
   UIPageHeader,
   UISegmented,
-  UISkeleton,
+  UISkeletonTable,
   UISpace,
   UIStatusMark,
   UISwitch,
@@ -742,7 +742,7 @@ function RolesMatrix() {
       )}
 
       {loading ? (
-        <UISkeleton active lines={8} />
+        <UISkeletonTable columns={['1.5fr', '2fr', '100px', '100px']} rows={5} />
       ) : (
         <div className={styles.layout}>
           {/* Left role directory */}

@@ -4,8 +4,9 @@ import {
   UICard,
   UITable,
   UITag,
+  type UITagVariant,
   UIAlert,
-  UISkeleton,
+  UISkeletonTable,
   UISpace,
   UIIcon,
   usePluginI18n,
@@ -17,8 +18,8 @@ import styles from './DebtTab.module.css';
 interface UnusedExportRow { key: string; file: string; symbol: string }
 interface UnusedDepRow { key: string; package: string; workspace: string }
 
-function gradeColor(g: string) {
-  return ({ A: 'green', B: 'blue', C: 'orange', D: 'red', F: 'volcano' } as Record<string, string>)[g] ?? 'default';
+function gradeColor(g: string): UITagVariant {
+  return ({ A: 'success', B: 'info', C: 'warning', D: 'error', F: 'error' } as Record<string, UITagVariant>)[g] ?? 'neutral';
 }
 
 export function DebtTab() {
@@ -70,7 +71,7 @@ export function DebtTab() {
   ], [t]);
 
   if (deadLoading || healthLoading) {
-    return <UISkeleton active lines={8} className={styles.loadingSkeleton} />;
+    return <UISkeletonTable columns={['2fr', '120px', '120px', '100px']} rows={6} className={styles.loadingSkeleton} />;
   }
 
   const tsDetails = healthData?.dimensions?.typescript?.details ?? [];
@@ -116,7 +117,7 @@ export function DebtTab() {
             <div key={metric.key} className={styles.metricItem}>
               {i > 0 && <span className={styles.metricDivider} />}
               <div className={styles.metricBody}>
-                {metric.tag && <UITag color={gradeColor(metric.tag)}>{metric.tag}</UITag>}
+                {metric.tag && <UITag variant={gradeColor(metric.tag)}>{metric.tag}</UITag>}
                 <span className={styles.metricValue} style={{ color: metric.color }}>
                   {metric.value}
                 </span>

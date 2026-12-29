@@ -11,7 +11,7 @@ import * as React from 'react';
 import { Routes, Route } from 'react-router-dom';
 import { PageContainer } from '@kb-labs/studio-federation';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIBox, UIButton, UIErrorState, UISkeleton } from '@kb-labs/studio-ui-kit';
+import { UIBox, UIButton, UIErrorState, UISkeletonDetail } from '@kb-labs/studio-ui-kit';
 import { useRegistryV2 } from '../providers/registry-v2-provider';
 import { NotFoundPage } from '../pages/not-found-page';
 import { useProjectContext } from '../providers/project-context-provider';
@@ -52,7 +52,7 @@ export function PluginPageV2() {
   if (loading || auth.isProjectPermissionsLoading) {
     return (
       <UIBox p={6}>
-        <UISkeleton active lines={6} />
+        <UISkeletonDetail variant="page" />
       </UIBox>
     );
   }

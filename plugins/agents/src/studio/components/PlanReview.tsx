@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  UIButton, UIIcon, UITooltip, UIModal, UISpin, UITypographyText,
+  UIButton, UIIcon, UITooltip, UIModal, UISkeletonDetail, UITypographyText,
   UIList, UIListItem, UIStack, UIFlex, useData, useMutateData, usePluginI18n, useUIMessage,
 } from '@kb-labs/sdk/studio';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
@@ -79,7 +79,7 @@ export function PlanReview({ sessionId, disabled, onStarted, access, model }: {
       setOpen(true);
     }} /></span></UITooltip>
     <UIModal open={open} title={reviewLabel} width="large" footer={null} onCancel={close}>
-      {plan.isLoading && <UISpin size="small" />}
+      {plan.isLoading && <UISkeletonDetail variant="document" />}
       {plan.isError && <UIButton onClick={() => void plan.refetch()}>{t('plan.retry', undefined, 'Retry plan')}</UIButton>}
       {!plan.isLoading && !plan.isError && !plan.data?.plan && <UITypographyText type="secondary">{t('plan.empty', undefined, 'No plan available')}</UITypographyText>}
       {plan.data?.plan && <div>

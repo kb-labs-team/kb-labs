@@ -16,7 +16,7 @@ import {
   UIProgress,
   UIRow,
   UISegmented,
-  UISkeleton,
+  UISkeletonDashboard,
   UIStack,
   UITable,
   UITag,
@@ -90,7 +90,7 @@ export default function OverviewPage() {
     return (
       <UIPage>
         <UIPageHeader title={t('overview.title', undefined, 'Ops Overview')} />
-        <UISkeleton active lines={6} />
+        <UISkeletonDashboard metrics={4} chart={false} tableRows={5} />
       </UIPage>
     );
   }

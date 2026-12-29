@@ -17,7 +17,7 @@ import {
   UIRangePicker,
   UISegmented,
   UISelect,
-  UISkeleton,
+  UISkeletonDetail,
   UISpace,
   UIStatusMark,
   type UIStatusMarkTone,
@@ -1148,7 +1148,10 @@ export function LogsPage() {
         <div className={styles.logPanel}>
           {viewMode === 'history' && historyLoading ? (
             <div className={styles.skeletonWrap}>
-              <UISkeleton active lines={5} />
+              <UISkeletonDetail
+                variant="code"
+                label={t('observability.logs.loading', undefined, 'Loading logs…')}
+              />
             </div>
           ) : filteredLogs.length === 0 ? (
             <div className={styles.emptyWrap}>

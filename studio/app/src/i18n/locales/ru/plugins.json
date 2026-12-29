@@ -246,7 +246,7 @@
     "configDescription": "Описание",
     "noDescription": "Описание адаптера не указано.",
     "configTitle": "Конфигурация и переменные окружения",
-    "configureInPlatform": "Настроить в Платформа → Адаптеры",
+    "configureInPlatform": "Настроить в адаптерах платформы",
     "envVar": "Переменная",
     "manageSlots": "Настроить слоты"
   },

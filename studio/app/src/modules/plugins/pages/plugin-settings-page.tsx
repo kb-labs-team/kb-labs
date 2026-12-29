@@ -22,7 +22,7 @@ import {
   UIPage,
   UIPageHeader,
   UISelect,
-  UISkeleton,
+  UISkeletonDetail,
   UIStatusMark,
   UISwitch,
   UITabs,
@@ -238,7 +238,7 @@ function ScopeSettingsEditor({
   }, [doc?.revision, doc?.scope, doc?.pluginId]);
 
   if (query.isLoading) {
-    return <UISkeleton active lines={6} />;
+    return <UISkeletonDetail variant="page" />;
   }
 
   if (query.isError) {
@@ -816,7 +816,7 @@ export function PluginSettingsPage() {
     return (
       <UIPage width="narrow">
         <UIPageHeader title={pageTitle} />
-        <UISkeleton active lines={5} />
+        <UISkeletonDetail variant="page" />
       </UIPage>
     );
   }

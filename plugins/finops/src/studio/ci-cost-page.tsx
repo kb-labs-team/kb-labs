@@ -8,7 +8,7 @@ import {
   UIIcon,
   UIPage,
   UIPageHeader,
-  UISkeleton,
+  UISkeletonDashboard,
   UITable,
   UITag,
   formatBytes,
@@ -75,7 +75,7 @@ export default function CiCostPage() {
     return (
       <UIPage>
         <UIPageHeader title={t('ci.title', undefined, 'CI & GitHub Actions')} />
-        <UISkeleton active lines={6} />
+        <UISkeletonDashboard metrics={4} chart tableRows={5} />
       </UIPage>
     );
   }
@@ -250,7 +250,7 @@ export default function CiCostPage() {
                     key: 'fail',
                     align: 'right',
                     render: (_, wf) => (
-                      <UITag color={wf.consecutiveScheduledFailures >= 3 ? 'error' : wf.failedRuns > 0 ? 'warning' : 'default'}>
+                      <UITag variant={wf.consecutiveScheduledFailures >= 3 ? 'error' : wf.failedRuns > 0 ? 'warning' : 'neutral'}>
                         {wf.failedRuns}/{wf.runs}
                       </UITag>
                     ),

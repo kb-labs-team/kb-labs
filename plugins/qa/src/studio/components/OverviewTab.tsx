@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
   UIAlert,
-  UISkeleton, UIIcon,
+  UISkeletonDashboard, UIIcon,
   useData, useTheme, usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import { CheckDetailDrawer } from './CheckDetailDrawer';
@@ -29,7 +29,7 @@ export function OverviewTab() {
   const [drawerOpen, setDrawerOpen] = React.useState(false);
 
   if (isLoading) {
-    return <UISkeleton active lines={6} />;
+    return <UISkeletonDashboard metrics={4} chart={false} tableRows={5} />;
   }
 
   if (!summary) {

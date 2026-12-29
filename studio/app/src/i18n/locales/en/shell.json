@@ -18,7 +18,7 @@
     "unknownError": "Unknown error",
     "noMessage": "No message",
     "clearNotification": "Clear notification {id}",
-    "viewAllLogs": "View all logs →",
+    "viewAllLogs": "View all logs",
     "unreadLogsLabel": "{count, plural, =0 {Notifications, no unread notifications} one {Notifications, # unread notification} other {Notifications, # unread notifications}}",
     "pendingApprovals": "Pending approvals",
     "profile": "Profile",
@@ -114,7 +114,7 @@
     },
     "systemHealth": {
       "buttonLabel": "System",
-      "loading": "Loading...",
+      "loading": "Loading…",
       "noData": "No health data available",
       "title": "System Status: {status}",
       "reason": "Reason: {reason}",
@@ -126,8 +126,8 @@
       "updated": "Updated {time}",
       "redisEnabled": "Redis: enabled",
       "redisDisabled": "Redis: disabled",
-      "redisHealthy": "healthy ✓",
-      "redisUnhealthy": "unhealthy ✗",
+      "redisHealthy": "healthy",
+      "redisUnhealthy": "unhealthy",
       "status": {
         "healthy": "Healthy",
         "degraded": "Degraded",

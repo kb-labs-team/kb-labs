@@ -7,6 +7,7 @@
 import * as React from 'react';
 import clsx from 'clsx';
 import { UICard } from '../core/UICard';
+import { UISkeletonMetricBand } from '../feedback/UISkeleton';
 import { formatNumber } from '../utils/formatters';
 import styles from './UIMetricStrip.module.css';
 
@@ -37,11 +38,13 @@ const TONE_CLASS: Record<UIMetricStripTone, string | undefined> = {
 };
 
 export function UIMetricStrip({ metrics, loading, className }: UIMetricStripProps) {
+  if (loading) {
+    return <UISkeletonMetricBand count={metrics.length || 4} className={className} />;
+  }
   return (
     <UICard
       className={className}
       styles={{ body: { padding: '18px 24px' } }}
-      loading={loading}
     >
       <div className={styles.strip}>
         {metrics.map((metric, i) => {

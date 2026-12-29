@@ -5,7 +5,7 @@ import {
   UITable,
   UITag,
   UIAlert,
-  UISkeleton,
+  UISkeletonDashboard,
   UISpace,
   UIIcon,
   usePluginI18n,
@@ -108,7 +108,7 @@ export function ArchitectureTab() {
   ], [t]);
 
   if (couplingLoading || layersLoading) {
-    return <UISkeleton active lines={10} className={styles.loadingSkeleton} />;
+    return <UISkeletonDashboard metrics={4} chart={false} tableRows={5} className={styles.loadingSkeleton} />;
   }
 
   const totalViolations = layersData?.totalViolations ?? 0;

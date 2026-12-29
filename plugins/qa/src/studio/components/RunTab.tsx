@@ -1,7 +1,7 @@
 import * as React from 'react';
 import {
   UIRow, UICol, UICard, UIButton, UITag, UIAlert,
-  UISpace, UIIcon, UIDivider, UITable, UIProgress, UIBadge, UISkeleton,
+  UISpace, UIIcon, UIDivider, UITable, UIProgress, UIBadge, UISkeletonTable,
   useMutateData, useData, useTheme, useNotification, usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import { QA_BASE_PATH, QA_ROUTES } from '../../contracts/index.js';
@@ -142,7 +142,12 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
                     <UIProgress percent={pct} size="small" status={failed ? 'exception' : 'success'} showInfo={false} />
                     {counts.failures.length > 0 && (
                       <div className={styles.failureList} style={{ color: token.colorError }}>
-                        {counts.failures.slice(0, 2).map(p => <div key={p}>✗ {p}</div>)}
+                        {counts.failures.slice(0, 2).map(p => (
+                          <div key={p} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <UIIcon name="x-circle" size="xs" color="error" />
+                            <span>{p}</span>
+                          </div>
+                        ))}
                         {counts.failures.length > 2 && (
                           <div style={{ color: token.colorTextSecondary }}>
                             {t('common.moreCount', { count: counts.failures.length - 2 }, `+${counts.failures.length - 2} more`)}
@@ -156,10 +161,14 @@ function TaskRunnerCard({ availableTasks, defaultTasks }: { availableTasks: stri
             })}
             <UICol xs={24}>
               <span className={styles.summaryText} style={{ color: token.colorTextSecondary }}>
-                <UITag color={result.ok ? 'success' : 'error'} className={styles.summaryTag}>
+                <UITag
+                  variant={result.ok ? 'success' : 'error'}
+                  icon={<UIIcon name={result.ok ? 'check' : 'close'} size="xs" />}
+                  className={styles.summaryTag}
+                >
                   {result.ok
-                    ? t('run.statusPassed', undefined, '✓ passed')
-                    : t('run.statusFailed', undefined, '✗ failed')}
+                    ? t('run.statusPassed', undefined, 'passed')
+                    : t('run.statusFailed', undefined, 'failed')}
                 </UITag>
                 {' '}{formatElapsed(result.raw.elapsed)} · {t('run.pkgsCount', { count: result.raw.summary.total ?? 0 }, `${result.raw.summary.total ?? 0} pkgs`)}
               </span>
@@ -292,7 +301,7 @@ function GateCard() {
                     { title: t('common.package', undefined, 'Package'), dataIndex: 'package', key: 'package', ellipsis: true },
                     { title: t('common.check', undefined, 'Check'), dataIndex: 'check', key: 'check' },
                     { title: t('common.severity', undefined, 'Severity'), dataIndex: 'severity', key: 'severity', width: 90,
-                      render: (s: string) => <UITag color={s === 'error' ? 'error' : 'warning'}>{severityLabel(s)}</UITag> },
+                      render: (s: string) => <UITag variant={s === 'error' ? 'error' : 'warning'}>{severityLabel(s)}</UITag> },
                     { title: t('common.message', undefined, 'Message'), dataIndex: 'message', key: 'message', ellipsis: true },
                   ]}
                 />
@@ -348,7 +357,7 @@ function BaselineCard() {
             description={
               <UISpace>
                 <span>{t('run.baselineScore', undefined, 'Score:')} <strong>{baseline.stats?.score}/100</strong></span>
-                <UITag color="processing">{baseline.stats?.grade}</UITag>
+                <UITag variant="info">{baseline.stats?.grade}</UITag>
                 <span style={{ color: token.colorTextSecondary, fontSize: token.fontSizeSM }}>
                   {new Date(baseline.timestamp).toLocaleString(locale)}
                   {baseline.git ? ` · ${baseline.git.branch} (${baseline.git.commit.slice(0, 7)})` : ''}
@@ -370,7 +379,7 @@ export function RunTab() {
   const { data: tasksData, isLoading } = useData<TasksResponse>(`${QA_BASE_PATH}${QA_ROUTES.TASKS}`);
 
   if (isLoading) {
-    return <UISkeleton active lines={5} />;
+    return <UISkeletonTable columns={['2fr', '110px', '120px', '110px']} rows={5} />;
   }
 
   const availableTasks = tasksData?.tasks ?? [];

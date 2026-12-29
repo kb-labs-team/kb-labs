@@ -8,6 +8,7 @@ import * as React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   UIButton,
+  UIIcon,
   UISpace,
   UISteps,
   UITag,
@@ -326,10 +327,11 @@ export function ReleaseTrainStepper() {
                 <div>
                   <UIButton
                     variant="text"
-                    size="small"
+                    size="sm"
+                    icon={<UIIcon name="arrow-left" size="xs" />}
                     onClick={() => setShowExecution(false)}
                   >
-                    ← {t('train.ship.backToApproval', undefined, 'Back to approval summary')}
+                    {t('train.ship.backToApproval', undefined, 'Back to approval summary')}
                   </UIButton>
                 </div>
               )}

@@ -6,10 +6,8 @@ import {
   UIAlert,
   UIEmptyState,
   UIIcon,
-  UISkeleton,
-  UIStatistic,
-  UIRow,
-  UICol,
+  UIMetricStrip,
+  UISkeletonKeyValue,
 } from '@kb-labs/studio-ui-kit';
 import { usePlatformHealth } from '@kb-labs/studio-data-client';
 import { useDataSources } from '../../../providers/data-sources-provider';
@@ -21,7 +19,7 @@ export function PlatformStatusWidget() {
   const { data, isLoading } = usePlatformHealth(sources.system);
 
   const isHealthy = !data || data.status === 'healthy';
-  const statusColor = isHealthy ? 'green' : 'orange';
+  const statusVariant = isHealthy ? 'success' : 'warning';
   const rawStatus = data?.status ?? 'unknown';
   const statusLabel = t(`dashboard.status.${rawStatus}`, undefined, rawStatus);
 
@@ -34,7 +32,7 @@ export function PlatformStatusWidget() {
       <UIIcon name="dashboard" />
       <span>{t('dashboard.platformStatus.title', undefined, 'Platform Status')}</span>
       {data && (
-        <UITag color={statusColor} className={styles.statusTag}>
+        <UITag variant={statusVariant} className={styles.statusTag}>
           {statusLabel}
         </UITag>
       )}
@@ -44,38 +42,27 @@ export function PlatformStatusWidget() {
   return (
     <UICard title={title} className={styles.card}>
       {isLoading ? (
-        <UISkeleton active lines={4} />
+        <UISkeletonKeyValue
+          rows={4}
+          bordered={false}
+          label={t('dashboard.platformStatus.loading', undefined, 'Loading platform status…')}
+        />
       ) : !data ? (
         <UIEmptyState
-          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          compact
+          icon={<UIIcon name="server" size="base" />}
           description={t('dashboard.platformStatus.empty', undefined, 'Platform health unavailable')}
         />
       ) : (
         <div className={styles.stack}>
           {registry && (
-            <UIRow gutter={[16, 16]}>
-              <UICol span={8}>
-                <UIStatistic
-                  title={t('dashboard.platformStatus.totalPlugins', undefined, 'Total Plugins')}
-                  value={registry.total}
-                  valueStyle={{ fontSize: 20 }}
-                />
-              </UICol>
-              <UICol span={8}>
-                <UIStatistic
-                  title={t('dashboard.platformStatus.withRest', undefined, 'With REST')}
-                  value={registry.withRest}
-                  valueStyle={{ fontSize: 20 }}
-                />
-              </UICol>
-              <UICol span={8}>
-                <UIStatistic
-                  title={t('dashboard.platformStatus.withStudio', undefined, 'With Studio')}
-                  value={registry.withStudio}
-                  valueStyle={{ fontSize: 20 }}
-                />
-              </UICol>
-            </UIRow>
+            <UIMetricStrip
+              metrics={[
+                { label: t('dashboard.platformStatus.totalPlugins', undefined, 'Total Plugins'), value: registry.total },
+                { label: t('dashboard.platformStatus.withRest', undefined, 'With REST'), value: registry.withRest },
+                { label: t('dashboard.platformStatus.withStudio', undefined, 'With Studio'), value: registry.withStudio },
+              ]}
+            />
           )}
 
           {registryDegraded && registry && (

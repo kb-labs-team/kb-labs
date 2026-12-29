@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
-import { UIButton, UIIcon, UITypographyText, UITypographyParagraph, UITitle, UIAvatar, UISpin, UITag, UICard, UIInputTextArea } from '@kb-labs/studio-ui-kit';
+import { UIButton, UICopyButton, UIIcon, UITypographyText, UITypographyParagraph, UITitle, UIAvatar, UIShimmerText, UITag, UICard, UIInputTextArea } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '../../../providers/data-sources-provider';
 import { usePrometheusMetrics, useAdaptersLLMUsage } from '@kb-labs/studio-data-client';
 import styles from './AiInsightsWidget.module.css';
@@ -61,8 +61,8 @@ const generateMockResponse = (
 
   if (q.includes('latency') || q.includes('slow') || q.includes('performance') || q.includes('задерж') || q.includes('медлен')) {
     const thresholdNote = context.avgLatency > 200
-      ? t('dashboard.aiWidget.mock.latencyHigh', undefined, '⚠️ Latency is above recommended threshold (200ms)')
-      : t('dashboard.aiWidget.mock.latencyOk', undefined, '✅ Latency is within acceptable range');
+      ? t('dashboard.aiWidget.mock.latencyHigh', undefined, 'Latency is above recommended threshold (200ms)')
+      : t('dashboard.aiWidget.mock.latencyOk', undefined, 'Latency is within acceptable range');
     return {
       content: t(
         'dashboard.aiWidget.mock.latency',
@@ -79,20 +79,23 @@ const generateMockResponse = (
   if (q.includes('health') || q.includes('status') || q.includes('ok') || q.includes('состоян') || q.includes('нормальн')) {
     const healthStatus = context.errorRate < 1 ? 'healthy' : context.errorRate < 5 ? 'degraded' : 'critical';
     const llmStatus = context.avgLatency < 300
-      ? t('dashboard.aiWidget.mock.llmHealthy', undefined, '✅ Healthy')
-      : t('dashboard.aiWidget.mock.llmSlow', undefined, '⚠️ Slow');
+      ? t('dashboard.aiWidget.mock.llmHealthy', undefined, 'Healthy')
+      : t('dashboard.aiWidget.mock.llmSlow', undefined, 'Slow');
+    const errorIndicator = context.errorRate < 1
+      ? t('dashboard.aiWidget.mock.errorOk', undefined, 'OK')
+      : t('dashboard.aiWidget.mock.errorWarning', undefined, 'Warning');
     return {
       content: t(
         'dashboard.aiWidget.mock.health',
         {
           status: t(`dashboard.status.${healthStatus}`, undefined, healthStatus).toUpperCase(),
           errorRate: context.errorRate.toFixed(2),
-          errorIndicator: context.errorRate < 1 ? '✅' : '⚠️',
+          errorIndicator,
           totalRequests: formatNumber(context.totalRequests),
           uptime: (100 - context.errorRate).toFixed(2),
           llmStatus,
         },
-        `System status: **${healthStatus.toUpperCase()}**\n\n**Current metrics:**\n- Error rate: ${context.errorRate.toFixed(2)}% ${context.errorRate < 1 ? '✅' : '⚠️'}\n- Total requests: ${formatNumber(context.totalRequests)}\n- Uptime: ${(100 - context.errorRate).toFixed(2)}%\n\n**Health breakdown:**\n- API Gateway: ✅ Healthy\n- LLM Adapter: ${llmStatus}\n- Cache Layer: ✅ Healthy\n- Vector Store: ✅ Healthy`,
+        `System status: **${healthStatus.toUpperCase()}**\n\n**Current metrics:**\n- Error rate: ${context.errorRate.toFixed(2)}%\n- Total requests: ${formatNumber(context.totalRequests)}\n- Uptime: ${(100 - context.errorRate).toFixed(2)}%\n\n**Health breakdown:**\n- API Gateway: Healthy\n- LLM Adapter: ${llmStatus}\n- Cache Layer: Healthy\n- Vector Store: Healthy`,
       ),
       contextUsed: [
         t('dashboard.aiWidget.contextLabels.systemHealth', undefined, 'System Health'),
@@ -141,7 +144,6 @@ export function AIInsightsWidget() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Auto-scroll to bottom
@@ -192,12 +194,6 @@ export function AIInsightsWidget() {
 
     setMessages(prev => [...prev, assistantMessage]);
     setIsTyping(false);
-  };
-
-  const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
   };
 
   const getCategoryColor = (category: string) => {
@@ -271,12 +267,11 @@ export function AIInsightsWidget() {
                   </div>
                 )}
                 {msg.role === 'assistant' && (
-                  <UIButton
+                  <UICopyButton
+                    value={msg.content}
+                    size="sm"
                     variant="text"
-                    size="small"
-                    icon={copiedId === msg.id ? <UIIcon name="check" /> : <UIIcon name="copy" />}
                     className={styles.copyBtn}
-                    onClick={() => copyToClipboard(msg.content, msg.id)}
                   />
                 )}
               </div>
@@ -288,7 +283,7 @@ export function AIInsightsWidget() {
           <div className={styles.typingRow}>
             <UIAvatar size={32} icon={<UIIcon name="bot" />} className={styles.avatarBot} />
             <div className={styles.typingBubble}>
-              <UISpin size="small" /> <UITypographyText type="secondary" className={styles.typingText}>{t('dashboard.aiWidget.analyzing', undefined, 'Analyzing...')}</UITypographyText>
+              <UIShimmerText>{t('dashboard.aiWidget.analyzing', undefined, 'Analyzing…')}</UIShimmerText>
             </div>
           </div>
         )}

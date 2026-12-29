@@ -32,7 +32,7 @@ import {
   UIPageHeader,
   UISegmented,
   UISelect,
-  UISkeleton,
+  UISkeletonList,
   UIStatusMark,
   UISwitch,
   UITabs,
@@ -1236,7 +1236,13 @@ export function PlatformMcpPage() {
           <section className={styles.panel}>
             {mcpQuery.isLoading ? (
               <div className={styles.panelBody}>
-                <UISkeleton active lines={3} />
+                <UISkeletonList
+                  rows={4}
+                  avatar="square"
+                  trailing="action"
+                  bordered={false}
+                  label={t('admin.mcp.loading', undefined, 'Loading MCP servers…')}
+                />
               </div>
             ) : mcpQuery.isError ? (
               <div className={styles.panelBody}>
@@ -1526,7 +1532,12 @@ export function PlatformMcpPage() {
             <section className={styles.panel}>
               {projectsQuery.isLoading ? (
                 <div className={styles.panelBody}>
-                  <UISkeleton active lines={3} />
+                  <UISkeletonList
+                    rows={3}
+                    trailing="action"
+                    bordered={false}
+                    label={t('admin.mcp.loadingProposals', undefined, 'Loading requests…')}
+                  />
                 </div>
               ) : (
                 <div className={styles.emptyState}>
@@ -1545,7 +1556,12 @@ export function PlatformMcpPage() {
             <section className={styles.panel}>
               <div className={styles.panelBody}>
                 {projectBuiltinQuery.isLoading || mcpQuery.isLoading ? (
-                  <UISkeleton active lines={3} />
+                  <UISkeletonList
+                    rows={3}
+                    trailing="action"
+                    bordered={false}
+                    label={t('admin.mcp.loadingProposals', undefined, 'Loading requests…')}
+                  />
                 ) : (
                   <UIAlert
                     variant="error"

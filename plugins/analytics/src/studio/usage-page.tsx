@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { UIAlert, UIButton, UICard, UICol, UIColumnChart, UIInput, UIPage, UIPageHeader, UIRow, UISelect, UIFlex, UISkeleton, UIStack, UIStatistic, UITable, UIText, UITitle, useData, usePluginI18n } from '@kb-labs/sdk/studio';
+import { UIAlert, UIButton, UICard, UICol, UIColumnChart, UIInput, UIPage, UIPageHeader, UIRow, UISelect, UIFlex, UISkeletonDashboard, UIStack, UIStatistic, UITable, UIText, UITitle, useData, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { LlmReport } from '../report.js';
 import styles from './usage-page.module.css';
 
@@ -112,7 +112,7 @@ export function UsagePage({ resource }: { resource: 'llm' | 'embeddings' }) {
           {model && <UIButton aria-label={t('usage.clearModelFilter', undefined, 'Clear model filter')} onClick={() => setModel('')}>{t('usage.clearModelFilter', undefined, 'Clear model filter')}</UIButton>}
         </div>
       </div>
-      {!valid ? null : result.isLoading ? <UISkeleton active lines={5} /> : result.error || !data || !current ?
+      {!valid ? null : result.isLoading ? <UISkeletonDashboard metrics={4} chart tableRows={5} /> : result.error || !data || !current ?
         <UIAlert variant="error" message={result.error?.message ?? t('usage.unavailable', undefined, 'Usage data unavailable')}
           action={<UIButton onClick={() => void result.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} /> : <>
         <UICard title={t('usage.summaryTitle', undefined, 'Usage summary')} subtitle={`${shortDate(data.from, locale)} – ${shortDate(data.to, locale)} · UTC`}>

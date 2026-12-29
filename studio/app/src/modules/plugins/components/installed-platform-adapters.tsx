@@ -1,4 +1,4 @@
-import { UIEmptyState, UIErrorState, UISkeleton, UITable, UITag, UIText, type UITableColumn } from '@kb-labs/studio-ui-kit';
+import { UIEmptyState, UIErrorState, UISkeletonTable, UITable, UITag, UIText, type UITableColumn } from '@kb-labs/studio-ui-kit';
 import { usePlatformAdapters, type MarketplaceInstalledPackage } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useDataSources } from '@/providers/data-sources-provider';
@@ -31,7 +31,7 @@ export function InstalledPlatformAdapters() {
         <UIText as="p" variant="body-sm" color="secondary" className={styles.subtitle}>{t('plugins.installed.adaptersSubtitle', undefined, 'Installed at platform scope.')}</UIText>
       </div>
       {isLoading ? (
-        <UISkeleton active lines={3} />
+        <UISkeletonTable columns={['2fr', '140px', '120px']} rows={4} />
       ) : isError ? (
         <UIErrorState
           layout="panel"

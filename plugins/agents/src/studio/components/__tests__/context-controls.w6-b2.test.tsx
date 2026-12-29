@@ -172,8 +172,8 @@ describe('agent context and workspace controls', () => {
     }
     fireEvent.click(screen.getByRole('tab', { name: 'Instructions' }));
     expect(onSection).toHaveBeenCalledWith('instructions');
-    expect(screen.getByRole('button', { name: 'MCP servers →' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Connect external agent →' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'MCP servers' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Connect external agent' })).toBeTruthy();
   });
 
   // case: S-374.2

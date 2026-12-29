@@ -11,10 +11,12 @@ import {
   UICodeBlock,
   UIDrawer,
   UIEmptyState,
+  UIIcon,
   UIKeyValueList,
   UIMarkdownViewer,
   UISegmented,
-  UISkeleton,
+  UISkeletonDetail,
+  UISkeletonKeyValue,
   UIStatusMark,
   UITable,
   UITag,
@@ -320,7 +322,7 @@ export function ReleaseDetailDrawer({
             </div>
 
             {changelogLoading ? (
-              <UISkeleton active lines={5} />
+              <UISkeletonDetail variant="document" />
             ) : changelogError ? (
               <UIAlert
                 variant="error"
@@ -371,7 +373,8 @@ export function ReleaseDetailDrawer({
                   rel="noreferrer"
                   className="kb-rel-link"
                 >
-                  {t('drawer.openRelease', undefined, 'GitHub Release')} ↗
+                  <UIIcon name="external-link" size="xs" />
+                  <span>{t('drawer.openRelease', undefined, 'GitHub Release')}</span>
                 </a>
               )}
               {entry.workflowRunUrl && (
@@ -381,7 +384,8 @@ export function ReleaseDetailDrawer({
                   rel="noreferrer"
                   className="kb-rel-link"
                 >
-                  {t('drawer.openRun', undefined, 'Workflow run')} ↗
+                  <UIIcon name="external-link" size="xs" />
+                  <span>{t('drawer.openRun', undefined, 'Workflow run')}</span>
                 </a>
               )}
             </div>
@@ -399,13 +403,13 @@ export function ReleaseDetailDrawer({
                   children: (
                     <div className="kb-rel-drawer-body">
                       {reportLoading && !reportData ? (
-                        <UISkeleton active lines={3} />
+                        <UISkeletonKeyValue rows={3} bordered={false} />
                       ) : (
                         <UIKeyValueList columns={2} items={techItems} />
                       )}
 
                       {planLoading && !planData ? (
-                        <UISkeleton active lines={3} />
+                        <UISkeletonKeyValue rows={3} bordered={false} />
                       ) : planData?.plan?.packages && planData.plan.packages.length > 0 ? (
                         <div className="kb-rel-drawer-section">
                           <span className="kb-rel-changelog-heading">

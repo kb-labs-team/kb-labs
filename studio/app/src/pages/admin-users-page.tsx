@@ -17,7 +17,7 @@ import {
   UIPage,
   UIPageHeader,
   UISelect,
-  UISkeleton,
+  UISkeletonTable,
   UISpace,
   UIStatusMark,
   UITable,
@@ -374,7 +374,7 @@ function UsersList() {
       ) : (
         <>
 
-      {loading && <UISkeleton active lines={4} />}
+      {loading && <UISkeletonTable columns={['2fr', '120px', '110px', '110px']} rows={5} />}
       {error && (
         <div className={styles.formError}>
           <UIAlert variant="error" message={error} showIcon />

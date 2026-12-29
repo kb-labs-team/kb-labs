@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIBadge } from '@kb-labs/studio-ui-kit';
+import { UIBadge, UIButton, UIIcon } from '@kb-labs/studio-ui-kit';
 import { useDevToolsStore } from '@/hooks/use-devtools-store';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { DevToolsLogFeed } from './devtools-log-feed';
@@ -94,22 +94,28 @@ function DevToolsPanelInner() {
           </div>
 
           <div className={styles.topBar}>
-            <button
+            <UIButton
+              variant="text"
+              size="sm"
               className={styles.iconBtn}
+              icon={<UIIcon name={maximized ? 'minimize-2' : 'maximize-2'} size="xs" />}
               onClick={() => setMaximized((v) => !v)}
               title={maximized
                 ? t('shell.devtools.restore', undefined, 'Restore')
                 : t('shell.devtools.maximize', undefined, 'Maximize')}
-            >
-              {maximized ? '⊡' : '⊞'}
-            </button>
-            <button
+              aria-label={maximized
+                ? t('shell.devtools.restore', undefined, 'Restore')
+                : t('shell.devtools.maximize', undefined, 'Maximize')}
+            />
+            <UIButton
+              variant="text"
+              size="sm"
               className={styles.iconBtn}
+              icon={<UIIcon name="close" size="xs" />}
               onClick={() => setOpen(false)}
               title={t('shell.devtools.closeShortcut', undefined, 'Close (Ctrl+Shift+D)')}
-            >
-              ✕
-            </button>
+              aria-label={t('shell.devtools.closeShortcut', undefined, 'Close (Ctrl+Shift+D)')}
+            />
           </div>
 
           <div className={styles.content}>

@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { useData, usePluginI18n, UIDropdown, UIButton, UITypographyText, UISpin, UITooltip, UIIcon, useUITheme } from '@kb-labs/sdk/studio';
+import { useData, usePluginI18n, UIDropdown, UIButton, UITypographyText, UISkeletonText, UITooltip, UIIcon, useUITheme } from '@kb-labs/sdk/studio';
 import type { AgentSessionInfo } from '../../contracts/index.js';
 import styles from './SessionSelector.module.css';
 
@@ -49,7 +49,7 @@ export function SessionSelector({
   const label = current ? (current.name || current.task || untitled) : t('chatList.newChat', undefined, 'New chat');
 
   const items = isLoading
-    ? [{ key: 'loading', label: <UISpin size="small" />, disabled: true }]
+    ? [{ key: 'loading', label: <UISkeletonText width={140} height="14px" />, disabled: true }]
     : sessions.length === 0
     ? [{ key: 'empty', label: <UITypographyText type="secondary">{t('sessionSelector.empty', undefined, 'No sessions yet')}</UITypographyText>, disabled: true }]
     : sessions.map((session) => ({

@@ -7,7 +7,7 @@ import {
   UIButton,
   UICard,
   UIEmptyState,
-  UISkeleton,
+  UISkeletonDetail,
   UITable,
   UITypographyText,
   UISpace,
@@ -100,7 +100,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
   };
 
   if (statusLoading) {
-    return <UICard><UISkeleton active lines={5} /></UICard>;
+    return <UICard><UISkeletonDetail variant="document" /></UICard>;
   }
 
   if (!statusData?.hasPlan && !planData?.plan) {
@@ -114,7 +114,8 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
               { tag: gitTimelineData?.lastTag ?? t('plan.lastReleaseTag', undefined, 'last release') },
               'No unreleased changes since {tag}',
             )}
-            image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+            compact
+            icon={<UIIcon name="package" size="base" />}
           />
         </UICard>
       );
@@ -123,7 +124,8 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
       <UICard>
         <UIEmptyState
           description={t('plan.empty', undefined, 'No release plan generated yet')}
-          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          compact
+          icon={<UIIcon name="package" size="base" />}
         >
           <UISpace direction="vertical" size="middle" style={{ display: 'flex', alignItems: 'center' }}>
             <UICheckbox checked={useLLM} onChange={(checked) => setUseLLM(checked)}>
@@ -150,7 +152,7 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
   }
 
   if (planLoading || !planData?.plan) {
-    return <UICard><UISkeleton active lines={5} /></UICard>;
+    return <UICard><UISkeletonDetail variant="document" /></UICard>;
   }
 
   const { plan } = planData;
@@ -160,7 +162,8 @@ export function PlanStep({ selectedScope, selectedScopePath, onPlanReady }: Plan
       <UICard>
         <UIEmptyState
           description={t('plan.emptyPackages', undefined, 'Plan exists but contains no packages')}
-          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          compact
+          icon={<UIIcon name="package" size="base" />}
         >
           <UISpace direction="vertical" size="middle" style={{ display: 'flex', alignItems: 'center' }}>
             <UITypographyText type="secondary" className={styles.hintText}>

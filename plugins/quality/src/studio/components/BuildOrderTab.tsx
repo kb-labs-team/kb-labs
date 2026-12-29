@@ -3,7 +3,7 @@
  */
 
 import * as React from 'react';
-import { useData, UICard, UITable, UITag, UISkeleton, UIAlert, UISelect, UISpace, usePluginI18n } from '@kb-labs/sdk/studio';
+import { useData, UICard, UITable, UITag, UISkeletonTable, UIAlert, UISelect, UISpace, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { UITableColumn } from '@kb-labs/sdk/studio';
 import type { BuildOrderResponse, CyclesResponse } from '../../contracts/index.js';
 import styles from './BuildOrderTab.module.css';
@@ -20,7 +20,7 @@ export function BuildOrderTab() {
   const { data: cyclesData } = useData<CyclesResponse>('/v1/plugins/quality/cycles');
 
   if (isLoading) {
-    return <UISkeleton active lines={6} className={styles.loadingSkeleton} />;
+    return <UISkeletonTable columns={['2fr', '120px', '120px', '100px']} rows={6} className={styles.loadingSkeleton} />;
   }
 
   if (isError) {

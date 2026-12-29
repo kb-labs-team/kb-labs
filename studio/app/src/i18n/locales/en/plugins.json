@@ -246,7 +246,7 @@
     "configDescription": "Description",
     "noDescription": "No adapter description provided.",
     "configTitle": "Configuration & environment variables",
-    "configureInPlatform": "Configure in Platform → Adapters",
+    "configureInPlatform": "Configure in Platform Adapters",
     "envVar": "Env",
     "manageSlots": "Manage slots"
   },

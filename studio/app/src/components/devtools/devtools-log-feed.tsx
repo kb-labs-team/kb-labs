@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { useState, useMemo, useCallback } from 'react';
 import { useLocale } from '@kb-labs/studio-hooks';
-import { UIButton, UITag, UIBadge, UIFlex, UIInput, UITypographyText } from '@kb-labs/studio-ui-kit';
+import { UIButton, UIIcon, UITag, UIBadge, UIFlex, UIInput, UIStatusMark, UITypographyText } from '@kb-labs/studio-ui-kit';
 import type { DevToolsChannel, MFEvent, EventBusEvent } from '@kb-labs/studio-devtools';
 import { useDevToolsStore } from '@/hooks/use-devtools-store';
 import styles from './devtools-log-feed.module.css';
@@ -86,17 +86,12 @@ const STATUS_LABEL: Record<LogEntry['status'], string> = {
   success: 'ok',
   warning: 'warn',
   error: 'error',
-  pending: '...',
+  pending: '…',
 };
 
 function StatusBadge({ status }: { status: LogEntry['status'] }) {
-  const cls = {
-    success: styles.statusSuccess,
-    warning: styles.statusWarning,
-    error: styles.statusError,
-    pending: styles.statusPending,
-  }[status];
-  return <span className={`${styles.statusBadge} ${cls}`}>{STATUS_LABEL[status]}</span>;
+  const tone = status === 'pending' ? 'info' : status;
+  return <UIStatusMark tone={tone} label={STATUS_LABEL[status]} />;
 }
 
 // ---------------------------------------------------------------------------
@@ -177,7 +172,7 @@ function LogRow({ entry }: { entry: LogEntry }) {
       >
         <UIFlex align="center" gap={8}>
           <span className={styles.chevron}>
-            {hasDetail ? (expanded ? '▼' : '▶') : ''}
+            {hasDetail ? <UIIcon name={expanded ? 'chevron-down' : 'chevron-right'} size="xs" /> : null}
           </span>
           <span className={styles.timestamp}>
             {time}

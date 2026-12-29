@@ -124,6 +124,8 @@
     "history.delta.score": "Оценка",
     "history.delta.violations": "Нарушения",
     "history.delta.tsIgnore": "Ts-ignore",
+    "history.delta.increased": "увеличилось на",
+    "history.delta.decreased": "уменьшилось на",
     "history.title": "История снимков ({count})",
     "history.saveSnapshot": "Сохранить снимок",
     "history.emptyTitle": "Снимков пока нет",

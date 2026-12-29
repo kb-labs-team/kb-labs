@@ -13,7 +13,7 @@ import {
   UIInput,
   UISegmented,
   UISelect,
-  UISkeleton,
+  UISkeletonDetail,
   UIStatusBadge,
   UITag,
   UITooltip,
@@ -418,13 +418,14 @@ export function NodeLogsDrawer({
       const label = projectNameById.get(pid) ?? formatCompactId(pid);
       return (
         <UIButton
-          size="small"
+          size="sm"
           variant="primary"
+          icon={<UIIcon name="scroll-text" size="xs" />}
           onClick={() =>
             navigate(`/observability/logs?projectId=${encodeURIComponent(pid)}&nodeId=${encodeURIComponent(node.hostId)}`)
           }
         >
-          {t('admin.nodes.logs.openProjectLogs', { project: label }, `Open ${label} logs →`)}
+          {t('admin.nodes.logs.openProjectLogs', { project: label }, `Open ${label} logs`)}
         </UIButton>
       );
     }
@@ -445,15 +446,14 @@ export function NodeLogsDrawer({
           />
           {selectedProjectJump && (
             <UIButton
-              size="small"
+              size="sm"
               variant="primary"
               aria-label={t('admin.nodes.logs.openProjectLogsMenu', undefined, 'Open project logs')}
+              icon={<UIIcon name="scroll-text" size="sm" />}
               onClick={() =>
                 navigate(`/observability/logs?projectId=${encodeURIComponent(selectedProjectJump)}&nodeId=${encodeURIComponent(node.hostId)}`)
               }
-            >
-              <UIIcon name="arrow-right" size="sm" />
-            </UIButton>
+            />
           )}
         </div>
       );
@@ -594,7 +594,7 @@ export function NodeLogsDrawer({
           )}
 
           {loading && logs.length === 0 ? (
-            <UISkeleton active lines={6} />
+            <UISkeletonDetail variant="code" label={t('admin.nodes.logs.loading', undefined, 'Loading node logs…')} />
           ) : logs.length === 0 ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
               <UIEmptyState

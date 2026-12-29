@@ -2,7 +2,7 @@ import { useDataSources } from '../providers/data-sources-provider';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useHealthStatus, useReadyStatus } from '@kb-labs/studio-data-client';
 import { studioConfig } from '@/config/studio.config';
-import { UIIcon } from '@kb-labs/studio-ui-kit';
+import { UIButton, UIIcon } from '@kb-labs/studio-ui-kit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { HealthStatus } from '@kb-labs/studio-data-client';
 import styles from './health-banner.module.css';
@@ -132,24 +132,26 @@ export function HealthBanner() {
         <span className={styles.message}>{message}</span>
         <span className={styles.description}>{description}</span>
         {hasDetails && (
-          <button
-            type="button"
+          <UIButton
+            variant="text"
+            size="sm"
             className={styles.detailsBtn}
             onClick={() => setShowDetails((v) => !v)}
           >
             {showDetails
               ? t('common.hideDetails', undefined, 'Hide details')
               : t('common.details', undefined, 'Details')}
-          </button>
+          </UIButton>
         )}
-        <button
-          type="button"
+        <UIButton
+          variant="text"
+          size="sm"
           className={styles.retryBtn}
+          icon={<UIIcon name="sync" size="xs" />}
           onClick={() => refetch()}
           title={t('common.retry', undefined, 'Retry')}
-        >
-          <UIIcon name="sync" size="xs" />
-        </button>
+          aria-label={t('common.retry', undefined, 'Retry')}
+        />
       </div>
 
       {showDetails && hasDetails && (

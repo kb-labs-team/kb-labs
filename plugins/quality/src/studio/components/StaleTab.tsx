@@ -3,7 +3,7 @@
  */
 
 import * as React from 'react';
-import { useData, UICard, UITable, UITag, UISkeleton, UIAlert, UISpace, UIButton, UITypographyText, UIIcon, usePluginI18n } from '@kb-labs/sdk/studio';
+import { useData, UICard, UITable, UITag, type UITagVariant, UISkeletonTable, UIAlert, UISpace, UIButton, UITypographyText, UIIcon, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { UITableColumn } from '@kb-labs/sdk/studio';
 import type { StaleResponse, StalePackage, StaleChain } from '../../contracts/index.js';
 import styles from './StaleTab.module.css';
@@ -17,20 +17,20 @@ export function StaleTab() {
   );
 
   if (isLoading) {
-    return <UISkeleton active lines={6} className={styles.loadingSkeleton} />;
+    return <UISkeletonTable columns={['2fr', '120px', '120px', '100px']} rows={6} className={styles.loadingSkeleton} />;
   }
 
   if (isError) {
     return <UIAlert message={t('stale.loadError', undefined, 'Failed to load stale packages')} variant="error" showIcon />;
   }
 
-  const getSeverityColor = (severity: string): string => {
+  const getSeverityColor = (severity: string): UITagVariant => {
     switch (severity) {
-      case 'critical': return 'red';
-      case 'high': return 'orange';
-      case 'medium': return 'gold';
-      case 'low': return 'blue';
-      default: return 'default';
+      case 'critical': return 'error';
+      case 'high': return 'warning';
+      case 'medium': return 'warning';
+      case 'low': return 'info';
+      default: return 'neutral';
     }
   };
 
@@ -53,12 +53,12 @@ export function StaleTab() {
     }
   };
 
-  const getReasonColor = (reason: string): string => {
+  const getReasonColor = (reason: string): UITagVariant => {
     switch (reason) {
-      case 'source-newer': return 'orange';
-      case 'dependency-rebuilt': return 'blue';
-      case 'missing-dist': return 'red';
-      default: return 'default';
+      case 'source-newer': return 'warning';
+      case 'dependency-rebuilt': return 'info';
+      case 'missing-dist': return 'error';
+      default: return 'neutral';
     }
   };
 
@@ -81,7 +81,7 @@ export function StaleTab() {
       ],
       onFilter: (value, record) => record.reason === value,
       render: (reason: string) => (
-        <UITag color={getReasonColor(reason)}>{getReasonText(reason)}</UITag>
+        <UITag variant={getReasonColor(reason)}>{getReasonText(reason)}</UITag>
       ),
     },
     {
@@ -100,7 +100,7 @@ export function StaleTab() {
       ],
       onFilter: (value, record) => record.severity === value,
       render: (severity: string) => (
-        <UITag color={getSeverityColor(severity)}>{getSeverityText(severity).toUpperCase()}</UITag>
+        <UITag variant={getSeverityColor(severity)}>{getSeverityText(severity).toUpperCase()}</UITag>
       ),
     },
     {
@@ -154,7 +154,7 @@ export function StaleTab() {
       key: 'depth',
       sorter: (a, b) => a.depth - b.depth,
       render: (depth: number) => (
-        <UITag color={depth > 5 ? 'red' : depth > 3 ? 'orange' : 'blue'}>
+        <UITag variant={depth > 5 ? 'error' : depth > 3 ? 'warning' : 'info'}>
           {t('stale.depthLevels', { count: depth }, `${depth} levels`)}
         </UITag>
       ),
