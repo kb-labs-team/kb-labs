@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kb-labs/clikit/command"
+	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/kb-testservices/control"
 	"github.com/kb-labs/kb-testservices/pool"
 	"github.com/kb-labs/kb-testservices/services/github"
@@ -37,22 +39,27 @@ func registerAllFactories() {
 }
 
 func main() {
+	command.Exit(run())
+}
+
+func run() diag.ExitStatus {
 	registerAllFactories()
 
 	if len(os.Args) < 2 {
 		fmt.Fprintf(os.Stderr, "usage: kb-testservices serve [--listen 127.0.0.1:0] [--spec <file>]\n")
-		os.Exit(2)
+		return diag.ExitCode(diag.New("KB_RUNTIME_INPUT_INVALID", "Missing kb-testservices subcommand.", diag.WithCauseAndReason("expected subcommand 'serve'")))
 	}
 
 	switch os.Args[1] {
 	case "serve":
 		if err := runServe(os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "kb-testservices: %v\n", err)
-			os.Exit(1)
+			return diag.ExitCode(diag.New("KB_RUNTIME_UNEXPECTED", "kb-testservices failed.", diag.WithCauseAndReason(err.Error())))
 		}
+		return diag.SuccessStatus()
 	default:
 		fmt.Fprintf(os.Stderr, "unknown subcommand %q (expected: serve)\n", os.Args[1])
-		os.Exit(2)
+		return diag.ExitCode(diag.New("KB_RUNTIME_INPUT_INVALID", fmt.Sprintf("Unknown kb-testservices subcommand %q.", os.Args[1]), diag.WithCauseAndReason("expected subcommand 'serve'")))
 	}
 }
 

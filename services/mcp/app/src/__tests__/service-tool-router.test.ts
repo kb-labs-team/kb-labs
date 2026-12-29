@@ -72,7 +72,7 @@ describe('callServiceTool', () => {
       namespaceId: 'acme',
       tier: 'pro',
       permissions: ['workflow:read'],
-      source: 'session',
+      source: 'browser-session',
     };
     const call = vi.fn<IServiceTransport['call']>().mockResolvedValue({ ok: true, statusCode: 200, payload: { ok: true } });
     await callServiceTool(tool, { 'workflow-id': 'wf-1', input: '{}' }, transport(call), logger, authCtx);
@@ -90,15 +90,14 @@ describe('callServiceTool', () => {
       namespaceId: 'beta',
       tier: 'pro',
       permissions: ['workflow:execute'],
-      source: 'session',
+      source: 'browser-session',
     };
     const call = vi.fn<IServiceTransport['call']>().mockResolvedValue({ ok: true, statusCode: 200, payload: { started: true } });
     const result = await callRegisteredServiceOperation(
       { runId: 'r-9' },
       {
         serviceId: 'workflow',
-        commandId: 'workflow.start',
-        description: 'Start workflow',
+        operationId: 'workflow.start',
         execute: async (input, send) => send({ method: 'POST', path: '/runs', payload: input }),
       },
       '/api/v1',
