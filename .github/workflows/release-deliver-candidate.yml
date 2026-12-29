@@ -307,7 +307,7 @@ jobs:
               process.stdout.write(platformFlowPolicies.platform.deliveryTargets.canary.registry ?? "");
             ')"
             if [[ -n "$canary_registry" ]]; then
-              registry_args+=(--marketplace-source-url "$canary_registry")
+              registry_args+=(--marketplace-source-url "$canary_registry" --marketplace-source-mode override-npm)
             fi
           fi
           node tools/kb-create/scripts/deliver-marketplace-candidate.mjs \

@@ -69,7 +69,11 @@ const marketplaceReleaseManifestPath = value('--marketplace-release-manifest')
   : marketplaceArtifactsDir ? join(marketplaceArtifactsDir, 'marketplace-release-manifest.json') : undefined;
 const releaseConfigPath = resolve(value('--release-config') ?? fileURLToPath(new URL('../config/platform-release.jsonc', import.meta.url)));
 const releaseConfig = readPlatformReleaseConfig(releaseConfigPath);
-const marketplaceSources = configuredMarketplaceSources(releaseConfig.marketplaceSources, value('--marketplace-source-url'));
+const marketplaceSources = configuredMarketplaceSources(
+  releaseConfig.marketplaceSources,
+  value('--marketplace-source-url'),
+  value('--marketplace-source-mode'),
+);
 const serviceSelection = flow === 'platform' ? releaseConfig.serviceSelection : undefined;
 if (serviceSelection !== undefined) {
   if (flow !== 'platform') throw new Error('release serviceSelection metadata is supported only for platform releases');

@@ -207,7 +207,7 @@ if [[ "$flow" == platform ]]; then
       process.stdout.write(platformFlowPolicies.platform.deliveryTargets.canary.registry ?? "");
     ')"
     if [[ -n "$canary_registry" ]]; then
-      marketplace_source_args=(--marketplace-source-url "$canary_registry")
+      marketplace_source_args=(--marketplace-source-url "$canary_registry" --marketplace-source-mode override-npm)
     fi
   fi
   run_step node tools/kb-create/scripts/stage-marketplace-candidate.mjs \

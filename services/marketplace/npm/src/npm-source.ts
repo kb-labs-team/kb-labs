@@ -405,14 +405,14 @@ export class NpmPackageSource implements MarketplaceSource {
     if (!/^[a-f0-9]{64}$/.test(expectedSha256)) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Marketplace candidate has an invalid SHA-256 pin.');
     }
-    await verifyCatalogTarball(pkg, expectedSha256, this.artifactCacheRoot, options?.offline, undefined, this.requireStrongIntegrity);
+    await verifyCatalogTarball(pkg, expectedSha256, this.artifactCacheRoot, options?.offline, undefined, this.requireStrongIntegrity, this.registryUrl);
   }
 
   async rehydrateArtifactSha256(pkg: ResolvedPackage, installedPackageRoot: string, options?: { offline?: boolean; expectedSha256?: string }): Promise<string> {
     if (!pkg.integrity) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Marketplace source did not provide an integrity pin for verified archive rehydration.');
     }
-    return verifyCatalogTarball(pkg, options?.expectedSha256, this.artifactCacheRoot, options?.offline, installedPackageRoot, this.requireStrongIntegrity);
+    return verifyCatalogTarball(pkg, options?.expectedSha256, this.artifactCacheRoot, options?.offline, installedPackageRoot, this.requireStrongIntegrity, this.registryUrl);
   }
 
   async verifyBootstrapStage(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies: MarketplaceBootstrapRuntimeDependency[] = [], platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts'] = [], platformRuntimeCacheRoot = path.join(root, '.kb', 'v2', 'cache')): Promise<void> {
@@ -463,7 +463,7 @@ export class NpmPackageSource implements MarketplaceSource {
     const packageURL = `${this.registryUrl}/${encodeURIComponent(id).replace('%40', '@')}`;
     let response: Response;
     try {
-      response = await globalThis.fetch(packageURL);
+      response = await fetchWithScopedCredentials(packageURL, { baseUrl: this.registryUrl });
     } catch (error) {
       throw new PackageMetadataError('TRANSPORT_FAILED', id, requestedVersion ?? 'latest',
         `Could not read package metadata for ${id}: ${error instanceof Error ? error.message : String(error)}`);
@@ -545,7 +545,7 @@ export class NpmPackageSource implements MarketplaceSource {
     const useCachedArchive = Boolean(cached && bootstrap && (bootstrap.pnpm.offline || bootstrap.preferCachedArchive));
     const artifactSha256 = bootstrap
       ? (await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive }), bootstrap.sha256)
-      : pkg.integrity ? await verifyCatalogTarball(pkg, undefined, this.artifactCacheRoot, false, undefined, this.requireStrongIntegrity) : undefined;
+      : pkg.integrity ? await verifyCatalogTarball(pkg, undefined, this.artifactCacheRoot, false, undefined, this.requireStrongIntegrity, this.registryUrl) : undefined;
     this.enforceQuarantine(pkg, opts);
     const spec = useCachedArchive && bootstrap && this.artifactCacheRoot
       ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256)).href
@@ -692,7 +692,7 @@ export class NpmPackageSource implements MarketplaceSource {
     }
     const packageURL = `${this.registryUrl}/${encodeURIComponent(dependency.package).replace('%40', '@')}`;
     let response: Response;
-    try { response = await globalThis.fetch(packageURL); }
+    try { response = await fetchWithScopedCredentials(packageURL, { baseUrl: this.registryUrl }); }
     catch (error) {
       throw new PackageInstallError('INSTALL_FAILED', `${dependency.package}@${dependency.version}`, `Could not read runtime dependency metadata: ${error instanceof Error ? error.message : String(error)}.`);
     }
@@ -708,7 +708,7 @@ export class NpmPackageSource implements MarketplaceSource {
     if (tarballURL.origin !== new URL(this.registryUrl).origin) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${dependency.package}@${dependency.version}`, 'Runtime dependency archive URL is outside the configured package registry.');
     }
-    const archiveResponse = await globalThis.fetch(tarballURL);
+    const archiveResponse = await fetchWithScopedCredentials(tarballURL, { baseUrl: this.registryUrl });
     if (!archiveResponse.ok) {
       throw new PackageInstallError('INSTALL_FAILED', `${dependency.package}@${dependency.version}`, `Could not download runtime dependency archive: HTTP ${archiveResponse.status}.`);
     }
@@ -2345,6 +2345,7 @@ async function verifyCatalogTarball(
   offline = false,
   installedPackageRoot?: string,
   requireStrongIntegrity = true,
+  baseUrl?: string,
 ): Promise<string> {
   let content = expectedSha256 ? await readCachedArtifact(artifactCacheRoot, expectedSha256) : undefined;
   if (!content) {
@@ -2353,7 +2354,7 @@ async function verifyCatalogTarball(
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`,
         `Marketplace catalog provided an integrity pin without a tarball URL for ${pkg.id}@${pkg.version}.`);
     }
-    const response = await globalThis.fetch(pkg.downloadUrl);
+    const response = await fetchWithScopedCredentials(pkg.downloadUrl, { baseUrl: baseUrl ?? pkg.downloadUrl });
     if (!response.ok) {
       throw new PackageInstallError('INSTALL_FAILED', `${pkg.id}@${pkg.version}`,
         `Could not verify the catalog tarball for ${pkg.id}@${pkg.version}: HTTP ${response.status}.`);
@@ -2527,6 +2528,196 @@ async function assertPackageTreesMatch(archiveRoot: string, installedRoot: strin
       throw new Error('Verified archive contents do not match the immutable extension-store entry.');
     }
   }
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECT_HOPS = 5;
+const CREDENTIAL_HEADER_NAMES = new Set([
+  'authorization',
+  'proxy-authorization',
+  'x-share-token',
+  'x-kb-share-token',
+  'cookie',
+]);
+
+const ENCODED_PATH_DELIMITER_RE = /%(?:2f|5c|2e)/i;
+const ENCODED_BACKSLASH_OR_DOT_RE = /%(?:5c|2e)/i;
+const SCOPED_PACKAGE_SEGMENT_RE = /^%40[A-Za-z0-9._-]+%2f[A-Za-z0-9._-]+$/i;
+
+function hasDotOrEmptyTraversal(pathname: string): boolean {
+  const segments = pathname.split('/');
+  return segments.some(segment => segment === '.' || segment === '..');
+}
+
+function hasUnsafeRawUrlPath(raw: string, isBase: boolean): boolean {
+  const schemeEnd = raw.indexOf('://');
+  if (schemeEnd < 0) { return false; }
+  const afterScheme = raw.slice(schemeEnd + 3);
+  const queryIdx = afterScheme.search(/[?#]/);
+  const authorityAndPath = queryIdx >= 0 ? afterScheme.slice(0, queryIdx) : afterScheme;
+  if (authorityAndPath.includes('\0') || authorityAndPath.includes('\\')) {
+    return true;
+  }
+  const pathStart = authorityAndPath.indexOf('/');
+  if (pathStart < 0) { return false; }
+  const rawPath = authorityAndPath.slice(pathStart);
+  if (isBase && ENCODED_PATH_DELIMITER_RE.test(rawPath)) {
+    return true;
+  }
+  if (!isBase && ENCODED_BACKSLASH_OR_DOT_RE.test(rawPath)) {
+    return true;
+  }
+  return hasDotOrEmptyTraversal(rawPath);
+}
+
+function normalizeUrlPath(pathname: string): string | null {
+  if (pathname.includes('\0') || pathname.includes('\\') || hasDotOrEmptyTraversal(pathname)) {
+    return null;
+  }
+  const resolved = path.posix.normalize(pathname);
+  const withLeadingSlash = resolved.startsWith('/') ? resolved : `/${resolved}`;
+  const trimmed = withLeadingSlash.replace(/\/+$/, '');
+  return trimmed === '' ? '/' : trimmed;
+}
+
+/**
+ * Returns true iff `targetUrl` shares the exact normalized scheme, hostname,
+ * default-normalized port, AND path-segment boundary of `baseUrl`
+ * (`targetPath === basePath || targetPath.startsWith(basePath + '/')`).
+ * Rejects prefix traps such as `/registry/private-other` for `/registry/private`,
+ * raw/decoded dot-segment escapes, and percent-encoded path delimiters/dots
+ * (`%2f`, `%5c`, `%2e`, case-insensitive) — allowing `%2f` only inside a
+ * canonical scoped-package segment (`%40scope%2Fname`) strictly after `basePath/`.
+ */
+export function isWithinBasePath(targetUrl: string | URL, baseUrl: string | URL): boolean {
+  const rawBaseStr = baseUrl instanceof URL ? baseUrl.toString() : baseUrl;
+  const rawTargetStr = targetUrl instanceof URL ? targetUrl.toString() : targetUrl;
+  if (hasUnsafeRawUrlPath(rawBaseStr, true) || hasUnsafeRawUrlPath(rawTargetStr, false)) {
+    return false;
+  }
+  let target: URL;
+  let base: URL;
+  try {
+    base = baseUrl instanceof URL ? new URL(baseUrl.toString()) : new URL(baseUrl);
+    target = targetUrl instanceof URL ? new URL(targetUrl.toString()) : new URL(targetUrl, base);
+  } catch {
+    return false;
+  }
+  if (base.protocol !== 'http:' && base.protocol !== 'https:') {
+    return false;
+  }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+    return false;
+  }
+  if (target.origin !== base.origin) {
+    return false;
+  }
+  if (ENCODED_PATH_DELIMITER_RE.test(base.pathname) || ENCODED_BACKSLASH_OR_DOT_RE.test(target.pathname)) {
+    return false;
+  }
+  const rawBasePath = normalizeUrlPath(base.pathname);
+  const rawTargetPath = normalizeUrlPath(target.pathname);
+  if (rawBasePath === null || rawTargetPath === null) {
+    return false;
+  }
+  const matchesBoundary = (targetPath: string, basePath: string): boolean =>
+    basePath === '/' || targetPath === basePath || targetPath.startsWith(`${basePath}/`);
+  if (!matchesBoundary(rawTargetPath, rawBasePath)) {
+    return false;
+  }
+  const relativeSuffix = rawBasePath === '/'
+    ? rawTargetPath.slice(1)
+    : rawTargetPath === rawBasePath ? '' : rawTargetPath.slice(rawBasePath.length + 1);
+  if (relativeSuffix) {
+    for (const segment of relativeSuffix.split('/')) {
+      if (/%2f/i.test(segment) && !SCOPED_PACKAGE_SEGMENT_RE.test(segment)) {
+        return false;
+      }
+    }
+  }
+  let decodedBasePath: string | null;
+  let decodedTargetPath: string | null;
+  try {
+    decodedBasePath = normalizeUrlPath(decodeURIComponent(base.pathname));
+    decodedTargetPath = normalizeUrlPath(decodeURIComponent(target.pathname));
+  } catch {
+    return false;
+  }
+  if (decodedBasePath === null || decodedTargetPath === null) {
+    return false;
+  }
+  return matchesBoundary(decodedTargetPath, decodedBasePath);
+}
+
+export interface ScopedFetchOptions {
+  baseUrl: string;
+  headers?: Record<string, string>;
+  maxRedirects?: number;
+  allowRedirects?: boolean;
+}
+
+function stripCredentialHeaders(headers: Record<string, string>): Record<string, string> {
+  const sanitized: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (!CREDENTIAL_HEADER_NAMES.has(key.toLowerCase())) {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+}
+
+/**
+ * Performs HTTP(S) requests with `redirect: 'manual'`, bounded hop count, and
+ * path-segment credential scoping. Credential headers are omitted on the primary
+ * request and permanently stripped on redirects whenever the target leaves
+ * `isWithinBasePath(target, baseUrl)`.
+ */
+export async function fetchWithScopedCredentials(
+  initialUrl: string | URL,
+  options: ScopedFetchOptions,
+): Promise<Response> {
+  const baseUrl = new URL(options.baseUrl);
+  let currentUrl = new URL(initialUrl.toString(), baseUrl);
+  if (currentUrl.protocol !== 'http:' && currentUrl.protocol !== 'https:') {
+    throw new Error(`Unsupported HTTP request scheme: ${currentUrl.protocol}`);
+  }
+  let currentHeaders: Record<string, string> = isWithinBasePath(currentUrl, baseUrl)
+    ? { ...(options.headers ?? {}) }
+    : stripCredentialHeaders(options.headers ?? {});
+  const maxRedirects = options.maxRedirects ?? MAX_REDIRECT_HOPS;
+  const allowRedirects = options.allowRedirects ?? true;
+
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const response = await globalThis.fetch(currentUrl.toString(), {
+      headers: currentHeaders,
+      redirect: 'manual',
+    });
+    if (!REDIRECT_STATUSES.has(response.status) || !allowRedirects) {
+      return response;
+    }
+    const location = response.headers.get('location');
+    if (!location) {
+      return response;
+    }
+    await response.body?.cancel().catch(() => undefined);
+    if (hop >= maxRedirects) {
+      throw new Error(`Too many HTTP redirects (exceeded ${maxRedirects} hops)`);
+    }
+    let nextUrl: URL;
+    try {
+      nextUrl = new URL(location, currentUrl);
+    } catch {
+      throw new Error('HTTP redirect returned an invalid Location URL');
+    }
+    if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
+      throw new Error(`HTTP redirect to unsupported scheme is rejected: ${nextUrl.protocol}`);
+    }
+    if (!isWithinBasePath(nextUrl, baseUrl)) {
+      currentHeaders = stripCredentialHeaders(currentHeaders);
+    }
+    currentUrl = nextUrl;
+  }
+  throw new Error(`Too many HTTP redirects (exceeded ${maxRedirects} hops)`);
 }
 
 function sanitizeSourceUrl(value: string): string {
