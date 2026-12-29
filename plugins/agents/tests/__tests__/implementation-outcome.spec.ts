@@ -73,7 +73,7 @@ it.each([
   ctx.run.meta.set('budget', 'tokensUsed', used);
   ctx.run.meta.set('budget', 'maxTokens', 1000);
   const end = await new LinearExecutionLoop().run(ctx);
-  expect(end).toMatchObject({result: {success: false, answer: 'partial'}});
+  expect(end).toMatchObject({result: {success: false, answer: blocker ? 'partial\n\n' + blocker : 'partial'}});
   expect(ctx.callLLM).toHaveBeenCalledTimes(turns);
 });
 

@@ -320,7 +320,8 @@ class RunReports {
       await ctx.afterIteration();
       return complete({ priority: PRIORITY.REPORT, reasonCode: 'report_incomplete', reason: 'Missing final answer.' });
     }
-    const blocker = typeof input?.blocker === 'string' && input.blocker.trim().length > 0;
+    const explanation = typeof input?.blocker === 'string' ? input.blocker.trim() : '';
+    const blocker = explanation.length > 0;
     const blocked = this.denied.blocks(input, blocker);
     const incomplete = blocked || blocker || input?.status === 'incomplete' ||
       (this.retriedIncomplete && input?.status !== 'complete');
@@ -348,7 +349,10 @@ class RunReports {
       priority: explicit ? PRIORITY.REPORT : PRIORITY.NO_TOOLS,
       reasonCode: incomplete ? 'report_incomplete' : explicit ? 'report_complete' : 'no_tool_calls',
       reason: incomplete ? 'Required work is incomplete' : 'Final answer validated',
-      answer, metadata,
+      // Include the reason before result mapping and output validation. Never
+      // attach unvalidated report fields in a transport or after settlement.
+      answer: blocker && !answer.includes(explanation) ? answer + '\n\n' + explanation : answer,
+      metadata,
     });
   }
 

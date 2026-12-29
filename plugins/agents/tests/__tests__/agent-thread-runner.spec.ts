@@ -466,3 +466,46 @@ it('does not call the model when a required checker cannot start', async () => {
   expect(script.requests).toBe(before);
   expect(close).toHaveBeenCalledOnce();
 });
+
+// case: S-473.33
+it.each(['separate', 'included', 'rejected'])('settles the blocker before publishing a failed turn (%s)', async kind => {
+  const root = await mkdtemp(join(tmpdir(), 'blocked-run-'));
+  roots.push(root);
+  const caller = await new SessionManager(root).createSession({ mode: 'execute', task: 'Caller', agentId: 'agent' });
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({workingDir: root, sessionId: caller.id})));
+  const partial = 'Two records processed.';
+  const blocker = 'Approval required to open the remaining archive.';
+  const observed: string[] = [];
+  sdk.registerRuntimeProfile({
+    id: 'terminal', mode: 'autonomous', completionPolicy: {requireValidatorsToPass: true},
+    outputValidators: [{ id: 'review', validate({answer}) {
+      observed.push(answer);
+      return { verdict: kind === 'rejected' ? 'block' : 'allow', rationale: 'Check the response.' };
+    } }],
+  });
+  script.calls.push({name: 'report', input: {
+    answer: kind === 'included' ? partial + ' ' + blocker : partial, blocker, status: 'incomplete', outcome: 'blocked',
+  }});
+  const events: AgentEvent[] = [];
+  const result = await new SDKAgentRunner({
+    mode: {mode: 'execute'}, workingDir: root, sessionId: caller.id, runId: 'blocked', maxIterations: 4, temperature: 0,
+    onEvent: event => { events.push(event); },
+  }, sdk).execute('Process the available records.');
+  expect(script.requests).toBe(1);
+  expect(result.success).toBe(false);
+  expect(observed).toHaveLength(1);
+  expect(observed[0]?.split(blocker)).toHaveLength(2);
+  expect(observed[0]).toContain(partial);
+  const terminal = events.filter(event => event.type === 'agent:end');
+  expect(terminal).toHaveLength(1);
+  expect(terminal[0]?.data).toMatchObject({success: false, summary: result.summary});
+  const assembler = new TurnAssembler();
+  const turn = events.map(event => assembler.processEvent(event)).at(-1);
+  expect(turn?.status).toBe('failed');
+  if (kind === 'rejected') {
+    for (const text of [partial, blocker]) { expect(JSON.stringify([events, result, turn])).not.toContain(text); }
+  } else {
+    expect(result.summary).toBe(observed[0]);
+    expect(turn?.error?.message).toContain(blocker);
+  }
+});
