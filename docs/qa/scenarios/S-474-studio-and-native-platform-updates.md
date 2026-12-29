@@ -7,7 +7,7 @@ priority: P1
 status: planned
 release: false
 modes: [local, secured]
-surfaces: [studio, api, cli, native]
+surfaces: [studio, api, cli]
 ---
 
 ## Goal
