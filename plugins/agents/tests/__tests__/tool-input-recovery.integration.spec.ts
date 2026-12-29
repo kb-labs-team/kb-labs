@@ -185,3 +185,32 @@ it('does not inject an offset or broad page into normalized anchor reads', async
   expect((await read({limit: 3})).output).toContain('Lines: 2-4 of');
   expect((await read({offset: 1})).success).toBe(false);
 });
+
+// case: S-473.34
+it('does not retain an output replaced externally, even after a fresh read', async () => {
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createFsReplaceTool } = await import('../../src/tools/tools/filesystem/filesystem.js');
+  const workingDir = await mkdtemp(join(tmpdir(), 'current-output-'));
+  try {
+    const context = { workingDir, filesRead: new Set<string>() };
+    const tools = new ToolRegistry(context);
+    tools.register(createFsReadTool(context));
+    tools.register(createFsReplaceTool(context));
+    const path = 'example.txt';
+    await writeFile(join(workingDir, path), 'old\nkeep\n');
+    expect((await tools.execute('fs_read', {path})).success).toBe(true);
+    expect((await tools.execute('fs_replace', {path, match: 'old', replacement: 'new'})).success).toBe(true);
+    const same = () => tools.execute('fs_replace', {path, match: 'keep', replacement: 'keep'});
+    expect((await same()).metadata?.retainedOutput).toBe(true);
+    await writeFile(join(workingDir, path), 'external edit\nkeep\n');
+    expect((await same()).errorDetails?.code).toBe('FILE_CHANGED_SINCE_READ');
+    expect((await tools.execute('fs_read', {path})).success).toBe(true);
+    const stale = await same();
+    expect(stale.errorDetails?.code).toBe('NO_CHANGE');
+    expect(stale.metadata?.retainedOutput).toBeUndefined();
+  } finally {
+    await rm(workingDir, {recursive: true, force: true});
+  }
+});

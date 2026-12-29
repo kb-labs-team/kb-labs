@@ -310,6 +310,18 @@ export function fileRevision(stats: fs.Stats): string {
   return [stats.dev, stats.ino, stats.size, stats.mtimeMs, stats.ctimeMs].join(':');
 }
 
+// Consult only paths authorized by a previous tool, never a path guessed
+// from prose. A receipt proves freshness, not the correctness of the result.
+export function currentRevision(context: ToolContext, file: string, revisions?: ReadonlyMap<string, string>): boolean {
+  const key = revisionKey(context.workingDir, file);
+  const observed = revisions?.get(key);
+  if (!observed) { return false; }
+  try {
+    const current = validatePath(context.workingDir, key);
+    return current.valid && fileRevision(fs.statSync(current.resolved)) === observed;
+  } catch { return false; }
+}
+
 /** A write permits the next edit, but never satisfies an inspection. */
 export function recordFileWrite(context: ToolContext, file: string, target: string, hash: string, scope?: ToolRunScope): void {
   const key = revisionKey(context.workingDir, file);

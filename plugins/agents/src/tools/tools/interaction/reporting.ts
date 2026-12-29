@@ -10,20 +10,8 @@ import {
   type ClaimVerificationResult,
   type KernelState,
 } from '../../../contracts/index.js';
-import { fileRevision, revisionKey, validatePath } from '../../utils.js';
+import { currentRevision } from '../../utils.js';
 import type { Tool, ToolContext, ToolResponseRequirements } from '../../types.js';
-
-// Consult only paths authorized by a previous tool, never a path guessed
-// from prose. A receipt proves freshness, not the correctness of the result.
-function currentRevision(context: ToolContext, file: string, revisions?: ReadonlyMap<string, string>): boolean {
-  const key = revisionKey(context.workingDir, file);
-  const observed = revisions?.get(key);
-  if (!observed) { return false; }
-  try {
-    const current = validatePath(context.workingDir, key);
-    return current.valid && fileRevision(fs.statSync(current.resolved)) === observed;
-  } catch { return false; }
-}
 
 function hasPendingCorrectionCommit(kernel: KernelState | null | undefined): boolean {
   if (!kernel) {

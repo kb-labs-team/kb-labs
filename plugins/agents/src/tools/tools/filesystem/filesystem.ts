@@ -17,7 +17,7 @@ import type { Tool, ToolContext } from '../../types.js';
 import { toolError } from '../shared/tool-error.js';
 import { pluginSourceBatch } from './plugin-source-batch.js';
 import { FILESYSTEM_CONFIG } from '../../config.js';
-import { fileRevision, normalizeOffsetLimit, recordFileWrite, revisionKey, validatePath, suggestDirectory } from '../../utils.js';
+import { currentRevision, fileRevision, normalizeOffsetLimit, recordFileWrite, revisionKey, validatePath, suggestDirectory } from '../../utils.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Constants (sourced from centralized config)
@@ -889,17 +889,6 @@ export function createFsReplaceTool(context: ToolContext): Tool {
         }
       }
 
-      // ── Validate: match !== replacement ──
-      if (match === replacement) {
-        return toolError({
-          code: 'NO_CHANGE',
-          message: 'The match and replacement text are identical. No changes needed.',
-          retryable: false,
-          hint: 'Provide different replacement text, or skip this edit if no change is needed.',
-          details: { filePath },
-        });
-      }
-
       // ── Validate: match exists in file ──
       if (!currentContent.includes(match)) {
         const range = whitespaceRange(currentContent, match);
@@ -935,6 +924,23 @@ export function createFsReplaceTool(context: ToolContext): Tool {
           retryable: true,
           hint: `Read a small range around the intended line and include more surrounding context to make the match unique, or set replace_all=true to replace all ${occurrences} occurrences.`,
           details: { filePath, occurrences, startLines },
+        });
+      }
+
+      if (match === replacement) {
+        // Only a current output can be left as-is without a pending edit.
+        // A missing, ambiguous or stale match never reaches this branch.
+        const retained = match.length > 0 && currentRevision(
+          context, filePath, runScope?.writeRevisions ?? context.writeRevisions,
+        );
+        return toolError({
+          code: 'NO_CHANGE',
+          message: 'Identical match and replacement. No bytes were written.',
+          retryable: false,
+          hint: retained
+            ? 'The previous edit is still current. Skip this redundant operation.'
+            : 'Provide different replacement text to make the requested edit.',
+          details: { filePath, ...(retained ? { retainedOutput: true } : {}) },
         });
       }
 

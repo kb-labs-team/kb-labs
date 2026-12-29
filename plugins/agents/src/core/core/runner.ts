@@ -651,6 +651,7 @@ export class SDKAgentRunner implements IAgentRunner {
         initial.success = false;
         initial.summary = unresolved;
         initial.error = unresolved;
+        initial.metrics = { ...initial.metrics, stopReasonCode: 'report_incomplete' };
       }
       const result = await settleRun(runtimeEngine, initial, this.config, task, runId, run.abortSignal, { ...output.metadata });
       run.meta.set('agent', 'finalAnswer', result.summary);

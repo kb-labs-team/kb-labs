@@ -509,3 +509,45 @@ it.each(['separate', 'included', 'rejected'])('settles the blocker before publis
     expect(turn?.error?.message).toContain(blocker);
   }
 });
+
+// case: S-473.34
+it.each(['current', 'unwritten', 'failed', 'missing', 'ambiguous'])('settles an identical replacement (%s target)', async kind => {
+  const root = await mkdtemp(join(tmpdir(), 'unchanged-run-'));
+  roots.push(root);
+  const { writeFile, readFile } = await import('node:fs/promises');
+  const path = 'config.txt';
+  const original = 'old\nkeep\nshared\nshared\n';
+  await writeFile(join(root, path), original);
+  const caller = await new SessionManager(root).createSession({ mode: 'execute', task: 'Caller', agentId: 'agent' });
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({workingDir: root, sessionId: caller.id})));
+  script.calls.push({name: 'fs_read', input: {path}});
+  if (kind !== 'unwritten') {
+    script.calls.push({name: 'fs_replace', input: {path, match: 'old', replacement: 'new'}});
+  }
+  if (kind === 'failed') {
+    script.calls.push({name: 'fs_replace', input: {path, match: 'absent', replacement: 'new'}});
+  }
+  const match = kind === 'missing' ? 'missing' : kind === 'ambiguous' ? 'shared' : 'keep';
+  script.calls.push(
+    {name: 'fs_replace', input: {path, match, replacement: match}},
+    {name: 'fs_read', input: {path}},
+    {name: 'report', input: {answer: 'Saved', status: 'complete'}},
+  );
+  const events: AgentEvent[] = [];
+  const result = await new SDKAgentRunner({
+    workingDir: root, sessionId: caller.id, runId: 'unchanged', maxIterations: 8, temperature: 0,
+    onEvent: event => { events.push(event); },
+  }, sdk).execute('Update the first line and preserve the rest.');
+  expect(await readFile(join(root, path), 'utf8')).toBe(kind === 'unwritten' ? original : original.replace('old', 'new'));
+  expect(result.success).toBe(kind === 'current');
+  expect(result.fileChanges ?? []).toHaveLength(kind === 'unwritten' ? 0 : 1);
+  expect(events.filter(e => e.type === 'tool:end' && e.data.toolName === 'fs_replace').at(-1)?.data)
+    .toMatchObject({success: false, metadata: {errorCode: kind === 'missing' ? 'MATCH_NOT_FOUND'
+      : kind === 'ambiguous' ? 'AMBIGUOUS_MATCH' : 'NO_CHANGE'}});
+  if (kind !== 'current') {
+    expect(result.summary).toContain('fs_replace');
+    expect(events.find(e => e.type === 'agent:end')?.data).toMatchObject({success: false, stopReason: 'report_incomplete'});
+  } else {
+    expect(result.changeVerification).toEqual({status: 'unverified'});
+  }
+});

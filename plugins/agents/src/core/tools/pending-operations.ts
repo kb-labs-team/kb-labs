@@ -47,6 +47,8 @@ export class PendingOperations {
       }
       return;
     }
+    // A verified, unchanged output neither creates nor resolves an obligation.
+    if (edits.has(tool) && !success && metadata?.retainedOutput === true) { return; }
     const paths = [String(input.path ?? '')];
     if (tool === 'fs_write' && Array.isArray(input.additionalFiles)) {
       for (const file of input.additionalFiles) {
