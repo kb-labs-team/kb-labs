@@ -289,3 +289,36 @@ describe('Messages input accounting', () => {
     }
   });
 });
+
+describe('Messages model selection', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // case: S-293.6
+  it('uses the selected effort for models routed through this adapter only', async () => {
+    const send = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({
+      model: 'routed', content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn',
+      usage: { input_tokens: 3, output_tokens: 5 },
+    })));
+    vi.stubGlobal('fetch', send);
+    const config = { model: 'default', tierMapping: {
+      small: [{ model: 'compact' }],
+      medium: [{ model: 'balanced', adapter: manifest.id }],
+      large: [{ model: 'other', adapter: 'external' }, { model: 'deep' }],
+      extra: [{ model: 'unknown' }],
+    }};
+    const enabled = new VibeProxyLLM({ ...config, reasoningEffortSupported: true });
+    const disabled = new VibeProxyLLM(config);
+    for (const model of ['default', 'compact', 'balanced', 'deep']) {
+      expect(disabled.getProtocolCapabilities({ model }).reasoningEfforts).toEqual([]);
+      expect(enabled.getProtocolCapabilities({ model }).reasoningEfforts).toContain('high');
+      await enabled.chatWithTools([{role: 'user', content: 'hello'}], { model, tools: [], reasoningEffort: 'high' });
+      expect(JSON.parse(String(send.mock.lastCall?.[1]?.body))).toMatchObject({
+        model, output_config: { effort: 'high' },
+      });
+    }
+    for (const model of ['other', 'unknown', 'absent']) {
+      await expect(enabled.complete('hello', { model, reasoningEffort: 'medium' })).rejects.toThrow('reasoning effort');
+    }
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+});

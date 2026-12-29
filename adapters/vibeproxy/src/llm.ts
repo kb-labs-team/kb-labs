@@ -19,7 +19,7 @@ import type {
 } from "@kb-labs/sdk/adapters";
 import { createErrorEnvelope } from "@kb-labs/sdk/errors";
 import { partialToolText } from './tool-text-stream.js';
-import { VIBEPROXY_MODEL_CONFIG_KEY } from './manifest.js';
+import { manifest, VIBEPROXY_MODEL_CONFIG_KEY } from './manifest.js';
 
 /**
  * Configuration for VibeProxy LLM adapter.
@@ -37,6 +37,8 @@ export interface VibeProxyLLMConfig {
   defaultMaxTokens?: number;
   /** Enable only when the proxy and all models routed through it support Messages output_config.effort. */
   reasoningEffortSupported?: boolean;
+  /** Raw model routing options passed by the platform adapter loader. */
+  tierMapping?: unknown;
 }
 
 /** Default max output tokens — avoids hitting the 4096 hardcoded limit mid-response. */
@@ -129,7 +131,7 @@ export class VibeProxyLLM implements ILLM {
   private configuredModel: string;
   private timeout: number;
   private defaultMaxTokens: number;
-  private reasoningEffortSupported: boolean;
+  private readonly effortModels = new Set<string>();
 
   constructor(config: VibeProxyLLMConfig = {}) {
     this.baseURL =
@@ -150,7 +152,22 @@ export class VibeProxyLLM implements ILLM {
     this.configuredModel = config.model;
     this.timeout = config.timeout ?? 120000;
     this.defaultMaxTokens = config.defaultMaxTokens ?? DEFAULT_MAX_TOKENS;
-    this.reasoningEffortSupported = config.reasoningEffortSupported === true;
+    if (config.reasoningEffortSupported === true) {
+      this.effortModels.add(this.configuredModel);
+      const routes = config.tierMapping;
+      if (routes && typeof routes === 'object') {
+        for (const tier of ['small', 'medium', 'large']) {
+          const entries: unknown = Object.getOwnPropertyDescriptor(routes, tier)?.value;
+          if (!Array.isArray(entries)) { continue; }
+          for (const entry of entries) {
+            if (typeof entry?.model !== 'string' || !entry.model.trim()) { continue; }
+            if (entry.adapter === undefined || entry.adapter === manifest.id) {
+              this.effortModels.add(entry.model);
+            }
+          }
+        }
+      }
+    }
   }
 
   getProtocolCapabilities(options?: LLMCapabilityOptions): LLMProtocolCapabilities {
@@ -161,7 +178,7 @@ export class VibeProxyLLM implements ILLM {
         scopes: ["prefix", "segments", "full_request"],
       },
       stream: { supported: true },
-      reasoningEfforts: this.reasoningEffortSupported && (!options?.model || options.model === this.configuredModel) ? ['low', 'medium', 'high'] : [],
+      reasoningEfforts: this.effortModels.has(options?.model ?? this.configuredModel) ? ['low', 'medium', 'high'] : [],
     };
   }
 
