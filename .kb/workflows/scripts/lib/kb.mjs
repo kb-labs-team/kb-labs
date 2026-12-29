@@ -85,10 +85,10 @@ export function parseKbOutputLine(text) {
 }
 
 /** Post (or update) a PR/issue comment body safely: secrets redacted, sent via --body-file. */
-export function ghComment({ kind = 'pr', number, repoFull, body, allowFailure = true }) {
+export function ghComment({ kind = 'pr', number, repoFull, body, allowFailure = true, env, runCmd = run }) {
   const file = writeTemp(sanitizeSecrets(body));
   const args = [kind, 'comment', String(number), '--repo', repoFull, '--body-file', file];
-  return run('gh', args, { allowFailure });
+  return runCmd('gh', args, { allowFailure, env });
 }
 
 /**
@@ -105,6 +105,7 @@ export function callClaude({
   noSessionPersistence = false,
   mergeStderr = false,
   cwd,
+  env,
 } = {}) {
   const args = [];
   if (!viaStdin) args.push('-p', prompt);
@@ -114,6 +115,7 @@ export function callClaude({
 
   const res = spawnSync('claude', args, {
     cwd,
+    env: env ?? process.env,
     input: viaStdin ? prompt : undefined,
     encoding: 'utf8',
     maxBuffer: 1024 * 1024 * 256,

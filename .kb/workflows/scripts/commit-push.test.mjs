@@ -94,7 +94,7 @@ describe('pushBranchSafe (S-440.5)', () => {
       remote: 'origin',
       runCmd: trackingRunCmd,
     });
-    assert.deepEqual(first, { pushed: true, alreadyPublished: false, sha: repairSha });
+    assert.deepEqual(first, { pushed: true, alreadyPublished: false, sha: repairSha, headSha: repairSha });
     assert.equal(pushedCommands.length, 1);
     assert.ok(!pushedCommands[0].includes('--force'), 'must never pass bare --force');
     assert.equal(git(remoteDir, ['rev-parse', 'refs/heads/main']), repairSha);
@@ -106,7 +106,7 @@ describe('pushBranchSafe (S-440.5)', () => {
       remote: 'origin',
       runCmd: trackingRunCmd,
     });
-    assert.deepEqual(retry, { pushed: false, alreadyPublished: true, sha: repairSha });
+    assert.deepEqual(retry, { pushed: false, alreadyPublished: true, sha: repairSha, headSha: repairSha });
     assert.equal(pushedCommands.length, 1, 'idempotent retry must not push again');
   });
 
@@ -180,7 +180,7 @@ describe('pushBranchSafe (S-440.5)', () => {
       remote: 'origin',
       runCmd: trackingRunCmd,
     });
-    assert.deepEqual(result, { pushed: true, alreadyPublished: false, sha: headSha });
+    assert.deepEqual(result, { pushed: true, alreadyPublished: false, sha: headSha, headSha });
     assert.equal(pushedCommands.length, 1);
     assert.ok(!pushedCommands[0].includes('--force'), 'must never pass bare --force');
     assert.equal(git(remoteDir, ['rev-parse', 'refs/heads/codex/new-branch']), headSha);
@@ -252,5 +252,45 @@ describe('pushBranchSafe (S-440.5)', () => {
       },
     );
     assert.equal(pushedCommands.length, 0, 'must not push when expectedHead ref does not exist on remote');
+  });
+
+  // case: S-440.5
+  it('supports cwd override and normalizes --force-with-lease race rejection to KB_GIT_PUSH_CONFLICT', () => {
+    const { remoteDir, workDir, initialSha } = createRepoWithBareRemote();
+    const otherDir = makeTempDir('kb-commit-push-other-');
+    writeFileSync(join(workDir, 'cwd-fix.txt'), 'fix\n');
+    git(workDir, ['add', 'cwd-fix.txt']);
+    git(workDir, ['commit', '-m', 'fix: with cwd']);
+    const headSha = git(workDir, ['rev-parse', 'HEAD']);
+
+    const baseRun = makeRunCmd(otherDir);
+    const racingRunCmd = (cmd, args = [], opts = {}) => {
+      if (cmd === 'git' && args[0] === 'push') {
+        return {
+          status: 1,
+          stdout: '',
+          stderr: '! [rejected] HEAD -> main (stale info)',
+        };
+      }
+      return baseRun(cmd, args, opts);
+    };
+
+    assert.throws(
+      () =>
+        pushBranchSafe({
+          branchName: 'main',
+          expectedHead: initialSha,
+          remote: remoteDir,
+          cwd: workDir,
+          runCmd: racingRunCmd,
+        }),
+      (err) => {
+        assert.equal(err.code, 'KB_GIT_PUSH_CONFLICT');
+        assert.equal(err.details.branchName, 'main');
+        assert.equal(err.details.expectedHead, initialSha);
+        return true;
+      },
+    );
+    assert.ok(headSha.length === 40);
   });
 });

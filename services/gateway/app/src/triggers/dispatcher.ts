@@ -234,6 +234,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const CANONICAL_ARRAY_INDEX_RE = /^(0|[1-9]\d*)$/;
+
 function getByPath(root: unknown, path: string): unknown {
   if (!path) {
     return undefined;
@@ -243,6 +245,20 @@ function getByPath(root: unknown, path: string): unknown {
   for (const segment of segments) {
     if (!segment || FORBIDDEN_KEYS.has(segment)) {
       return undefined;
+    }
+    if (Array.isArray(current)) {
+      if (!CANONICAL_ARRAY_INDEX_RE.test(segment)) {
+        return undefined;
+      }
+      const idx = Number(segment);
+      if (!Number.isSafeInteger(idx) || idx < 0 || idx >= current.length) {
+        return undefined;
+      }
+      if (!Object.prototype.hasOwnProperty.call(current, idx)) {
+        return undefined;
+      }
+      current = current[idx];
+      continue;
     }
     if (!isPlainRecord(current)) {
       return undefined;
@@ -756,7 +772,7 @@ export class TriggerDispatcher {
         }
       }
 
-      const inputs = renderTriggerInputs(subscription.inputMap, event, subscription);
+      const inputs = renderTriggerInputs(subscription.inputMap ?? subscription.inputs, event, subscription);
       const idempotencyKey = computeTriggerIdempotencyKey(subscription, event, delivery);
       const concurrencyGroup = computeTriggerConcurrencyGroup(subscription, event);
       const concurrencyPolicy: SubscriptionConcurrencyPolicy =

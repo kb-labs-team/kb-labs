@@ -2,10 +2,12 @@
 // Step: Agent Fixes CI Failures
 // Env: ISSUE_NUMBER, BRANCH_NAME, IMPL_SESSION_ID, CI_LOGS_FILE, OWNER, REPO
 import { workspaceRoot, run, runOut, readFileOrEmpty, callClaude } from './lib/kb.mjs';
+import { pushBranchSafe } from './commit-push.mjs';
 
 process.chdir(workspaceRoot());
 
-const { ISSUE_NUMBER, BRANCH_NAME, IMPL_SESSION_ID, CI_LOGS_FILE, OWNER, REPO } = process.env;
+const { ISSUE_NUMBER, BRANCH_NAME, EXPECTED_HEAD, IMPL_SESSION_ID, CI_LOGS_FILE, OWNER, REPO } = process.env;
+const expectedHead = (EXPECTED_HEAD || '').trim() || runOut('git', ['rev-parse', 'HEAD']);
 
 let diffStat = runOut('git', ['diff', 'HEAD~1', '--stat']);
 if (!diffStat) diffStat = runOut('git', ['diff', '--stat']);
@@ -33,12 +35,16 @@ Instructions:
 
 callClaude({ prompt, resume: IMPL_SESSION_ID || undefined, outputFormat: 'json', mergeStderr: true });
 
-// Commit fixes and push
+// Commit fixes and push safely without blind --force
 run('git', ['add', '-A']);
 const staged = run('git', ['diff', '--cached', '--quiet'], { allowFailure: true });
 if (staged.status !== 0) {
+  run('node', ['scripts/security/secret-guard.mjs', '--staged']);
   run('git', ['commit', '-m', `fix: CI failures for issue #${ISSUE_NUMBER}`]);
-  run('git', ['push', 'origin', `HEAD:refs/heads/${BRANCH_NAME}`, '--force']);
+  pushBranchSafe({
+    branchName: BRANCH_NAME,
+    expectedHead: expectedHead || undefined,
+  });
 } else {
   console.log('No changes from CI fix agent.');
 }
