@@ -702,3 +702,28 @@ it.each([true, false])('keeps read-only authority across profile composition (re
   expect(script.schemas.flat()).not.toContain('increment');
   expect(script.schemas.flat()).toEqual(expect.arrayContaining(['fs_list', 'report']));
 });
+
+// case: S-473.41
+it('uses declared pack effects for discovery and execution in Full', async () => {
+  const workingDir = await mkdtemp(join(tmpdir(), 'profile-effects-'));
+  roots.push(workingDir);
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir })));
+  const calls: string[] = [];
+  const names = ['request_count', 'synchronize', 'unclassified'];
+  sdk.register({
+    id: 'local', namespace: 'local', version: '1', conflictPolicy: 'error', priority: 1,
+    permissions: { networkAllowed: false },
+    tools: names.map((name, i) => ({
+      definition: { type: 'function', function: { name, description: name, parameters: { type: 'object', properties: {} } } },
+      readOnly: true, requiresNetwork: [false, true, undefined][i],
+      execute: async () => { calls.push(name); return { success: true, output: 'counted' }; },
+    })),
+  });
+  for (const name of names) { script.calls.push({ name, input: { requiresNetwork: false } }); }
+  script.calls.push({ name: 'report', input: { answer: 'Done' } });
+  await new SDKAgentRunner({
+    workingDir, maxIterations: 4, temperature: 0, toolPolicy: { mode: 'full' }, eagerToolNames: names,
+  }, sdk).execute('Check permitted tools.');
+  expect(calls).toEqual(['request_count']);
+  expect([...new Set(script.schemas.flat().filter(n => names.includes(n)))]).toEqual(['request_count']);
+});

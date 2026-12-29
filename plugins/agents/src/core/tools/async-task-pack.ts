@@ -44,6 +44,7 @@ export function createAsyncTaskToolPack(taskMw: TaskMiddleware): ToolPack {
       },
       readOnly: false,
       capability: 'delegation',
+      requiresNetwork: false,
       execute: async (input: Record<string, unknown>): Promise<ToolResult> => {
         const description = input.description as string;
         const task = input.task as string;
@@ -104,6 +105,7 @@ export function createAsyncTaskToolPack(taskMw: TaskMiddleware): ToolPack {
       },
       readOnly: true,
       capability: 'delegation',
+      requiresNetwork: false,
       execute: async (input: Record<string, unknown>): Promise<ToolResult> => {
         const taskId = input.taskId as string | undefined;
         const result = taskMw.getStatus(taskId);
@@ -143,6 +145,7 @@ export function createAsyncTaskToolPack(taskMw: TaskMiddleware): ToolPack {
       },
       readOnly: true,
       capability: 'delegation',
+      requiresNetwork: false,
       execute: async (input: Record<string, unknown>): Promise<ToolResult> => {
         const taskId = input.taskId as string;
         try {

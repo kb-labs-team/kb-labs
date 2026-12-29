@@ -73,6 +73,8 @@ export interface ToolPack {
  */
 export interface PackedTool {
   readonly mcpOperation?: McpToolIdentity['mcpOperation'];
+  /** Host-declared network requirement. A network-restricted pack must explicitly mark local operations false. */
+  readonly requiresNetwork?: boolean;
   readonly verification?: ToolVerificationRole;
   /** Advisory for discovery only. Authorization and concurrency use readOnly. */
   readonly readOnlyHint?: boolean;
@@ -151,6 +153,8 @@ export interface ToolFilter {
  * Produced by ToolManager.register() and used by ToolManager.execute().
  */
 export interface ResolvedTool extends McpToolIdentity {
+  /** Host-declared network requirement. A network-restricted pack must explicitly mark local operations false. */
+  readonly requiresNetwork?: boolean;
   readonly verification?: ToolVerificationRole;
   /** Advisory for discovery only. Authorization and concurrency use readOnly. */
   readonly readOnlyHint?: boolean;

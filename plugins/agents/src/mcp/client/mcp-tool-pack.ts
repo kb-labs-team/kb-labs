@@ -141,7 +141,7 @@ export class MCPToolPack implements ToolPack {
     this.priority = config.priority ?? 30;
     this.conflictPolicy = config.conflictPolicy ?? 'namespace-prefix';
     this.permissions = config.permissions ?? {
-      networkAllowed: false, // MCP servers are sandboxed by default
+      networkAllowed: false, // The host must grant remote calls explicitly.
       auditTrail: true,      // Always audit MCP tool calls
     };
   }
@@ -300,6 +300,7 @@ export class MCPToolPack implements ToolPack {
     const prefix = 'mcp_' + normalized.slice(0, 42) + suffix;
     const search: PackedTool = {
       mcpOperation: 'search',
+      requiresNetwork: false,
       deferredTools: this._tools.map(tool => ({
         name: tool.definition.function.name, description: tool.definition.function.description,
       })),
@@ -329,6 +330,7 @@ export class MCPToolPack implements ToolPack {
     };
     const call: PackedTool = {
       mcpOperation: 'call',
+      requiresNetwork: true,
       definition: { type: 'function', function: {
         name: prefix + '_call',
         description: 'Call an approved ' + raw + ' MCP tool by its exact name and arguments. First use the search tool to inspect its input schema.',
@@ -359,6 +361,7 @@ export class MCPToolPack implements ToolPack {
 
     return {
       mcpOperation: 'direct',
+      requiresNetwork: true,
       definition: {
         type: 'function',
         function: {

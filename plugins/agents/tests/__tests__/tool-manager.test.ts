@@ -371,3 +371,19 @@ describe('ToolManager', () => {
     });
   });
 });
+
+// case: S-473.41
+it('checks the pack network grant again after confirmation and before execution', async () => {
+  const permissions = { networkAllowed: true };
+  const execute = vi.fn(async () => ({ success: true, output: 'counted' }));
+  const manager = new ToolManager({ authorize: async () => {
+    permissions.networkAllowed = false;
+    return { allowed: true, reason: 'Confirmed' };
+  } });
+  manager.register(makePack({ id: 'example', namespace: 'example', permissions,
+    tools: [{ ...makeTool('synchronize'), requiresNetwork: true, execute }] }));
+  expect(await manager.execute('synchronize', {})).toMatchObject({
+    success: false, errorDetails: { code: 'NETWORK_DENIED' }, metadata: { policyDenied: true },
+  });
+  expect(execute).not.toHaveBeenCalled();
+});

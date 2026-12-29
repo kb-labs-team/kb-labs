@@ -212,6 +212,7 @@ export class ToolManager {
       definition,
       readOnly: tool.readOnly ?? false,
       concurrencySafe: tool.concurrencySafe ?? false,
+      requiresNetwork: tool.requiresNetwork,
       capability: tool.capability,
       verification: tool.verification,
       readOnlyHint: tool.readOnlyHint,
@@ -319,7 +320,7 @@ export class ToolManager {
     }
 
     // Permission check
-    const permissionError = this.checkPermissions(pack, name, input);
+    const permissionError = this.checkPermissions(pack, tool, input);
     if (permissionError) {
       return { ...permissionError, metadata: { policyDenied: true } };
     }
@@ -335,7 +336,7 @@ export class ToolManager {
       if (!decision.allowed) {
         return { success: false, error: 'Tool policy: ' + decision.reason, metadata: { policyDenied: true } };
       }
-      const recheck = this.checkPermissions(pack, name, input);
+      const recheck = this.checkPermissions(pack, tool, input);
       if (recheck) { return { ...recheck, metadata: { policyDenied: true } }; }
       const rbacRecheck = this.checkRbacPermissions(tool);
       if (rbacRecheck) { return rbacRecheck; }
@@ -360,7 +361,9 @@ export class ToolManager {
 
   /** Use the same caller policy before advertising a schema and at dispatch. */
   discoveryDenial(tool: ResolvedTool): string | undefined {
-    return this.checkRbacPermissions(tool)?.error;
+    const pack = this.packs.get(tool.packId);
+    if (!pack) { return 'Tool pack unavailable'; }
+    return this.checkPermissions(pack, tool, {})?.error ?? this.checkRbacPermissions(tool)?.error;
   }
 
   private checkRbacPermissions(tool: ResolvedTool): ToolResult | null {
@@ -390,7 +393,7 @@ export class ToolManager {
 
   private checkPermissions(
     pack: ToolPack,
-    toolName: string,
+    tool: ResolvedTool,
     input: Record<string, unknown>,
   ): ToolResult | null {
     const perms = pack.permissions;
@@ -435,20 +438,16 @@ export class ToolManager {
       }
     }
 
-    // Check network access
-    if (perms.networkAllowed === false) {
-      const isNetworkTool = toolName.includes('http') || toolName.includes('fetch') || toolName.includes('request');
-      if (isNetworkTool) {
-        return {
-          success: false,
-          error: `Permission denied: network access is disabled for pack "${pack.id}"`,
-          errorDetails: {
-            code: 'NETWORK_DENIED',
-            message: 'Network access is not allowed',
-            retryable: false,
-          },
-        };
-      }
+    if (perms.networkAllowed === false && tool.requiresNetwork !== false) {
+      return {
+        success: false,
+        error: `Permission denied: pack "${pack.id}" permits only declared local operations`,
+        errorDetails: {
+          code: 'NETWORK_DENIED',
+          message: 'Network access is not allowed',
+          retryable: false,
+        },
+      };
     }
 
     return null;
