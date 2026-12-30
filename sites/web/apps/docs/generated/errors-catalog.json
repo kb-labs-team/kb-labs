@@ -1,7 +1,7 @@
 {
   "source": "core/platform/src/error-envelope/errors.catalog.json",
   "version": 1,
-  "totalCodes": 328,
+  "totalCodes": 333,
   "environmentVariables": [
     "KB_API_TOKEN",
     "KB_AUTH_NO_BROWSER",
@@ -584,6 +584,16 @@
           "hint": "Inspect the recovery diagnostics and Gateway database state, then retry."
         },
         {
+          "code": "KB_HOST_ACTIVE_WORK",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The host has active or indeterminate work and cannot be restarted safely.",
+          "hint": "Wait for active work to finish, or rerun with `{interruptCommand}`."
+        },
+        {
           "code": "KB_HOST_ADAPTER_UNAVAILABLE",
           "stage": "run",
           "severity": "error",
@@ -602,6 +612,16 @@
           "httpStatus": 500,
           "message": "The KB Labs host is already running.",
           "hint": "Use `{nextCommand}` to inspect or stop the already-running host."
+        },
+        {
+          "code": "KB_HOST_CONTROL_TIMEOUT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 504,
+          "message": "The host control request timed out before confirming shutdown; no OS signal was sent.",
+          "hint": "Check host health and active work, or rerun with --interrupt to force a restart."
         },
         {
           "code": "KB_HOST_CONTROL_UNAUTHORIZED",
@@ -652,6 +672,16 @@
           "httpStatus": 500,
           "message": "The Gateway identifies as installation {actualInstallationId}, not the active platform root {expectedPlatformRoot} ({expectedInstallationId}).",
           "hint": "Run \"kb-create start --platform-root {expectedPlatformRoot}\" and retry the command."
+        },
+        {
+          "code": "KB_HOST_IDENTITY_UNVERIFIED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The target host process identity could not be verified; no OS signal was sent.",
+          "hint": "Inspect the recorded PID and platform root ownership before stopping or restarting manually."
         },
         {
           "code": "KB_HOST_OPERATION_LOCK_UNSUPPORTED",
@@ -857,6 +887,26 @@
           "httpStatus": 500,
           "message": "The operation failed and the diagnostic dossier could not be written.",
           "hint": "Inspect the local operation log."
+        },
+        {
+          "code": "KB_INSTALL_DISK_CAPACITY_UNKNOWN",
+          "stage": "preflight",
+          "severity": "warning",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 200,
+          "message": "Could not determine free disk space on volume {volume}; continuing under transactional rollback protection.",
+          "hint": "Ensure enough disk space is available on {volume}; the operation will roll back if ENOSPC occurs."
+        },
+        {
+          "code": "KB_INSTALL_DISK_INSUFFICIENT",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 507,
+          "message": "Insufficient disk space on volume {volume}: {requiredMiB} MiB required, {availableMiB} MiB available.",
+          "hint": "Free disk space on {volume} or choose another directory with --platform-root."
         },
         {
           "code": "KB_INSTALL_DOCTOR_INPUT_INVALID",

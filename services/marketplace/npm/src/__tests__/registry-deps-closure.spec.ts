@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { create as createTarball } from 'tar';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RegistryPackageError, RegistryPackageSource } from '../registry-source.js';
+import { bootstrapPnpmEnv, ensureOfflineBootstrapWorkspacePolicy, materializePackageRuntimeDependencies, preMaterializeRuntimeTarball } from '../npm-source.js';
+import { parseDocument } from 'yaml';
 
 interface FixturePackage {
   name: string;
@@ -515,5 +517,127 @@ describe('RegistryPackageSource runtime dependency closure', () => {
       await expect(fs.access(path.join(installRoot, 'node_modules', '@kb-labs', 'bad-proto'))).rejects.toThrow();
     }
     expect(npmRequests).toBe(0);
+  });
+
+  // case: S-468.10
+  it('fails closed without network spawns when offline bootstrap lacks pre-materialized deps', async () => {
+    let npmHits = 0;
+    const server = createServer((_req, res) => {
+      npmHits += 1;
+      res.writeHead(200);
+      res.end('{}');
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') { throw new Error('Expected TCP address'); }
+
+    const installRoot = await makeTempDir('kb-offline-root-');
+    const pkgRoot = path.join(installRoot, 'node_modules', '@kb-labs', 'offline-pkg');
+    await fs.mkdir(pkgRoot, { recursive: true });
+    await fs.writeFile(path.join(pkgRoot, 'package.json'), JSON.stringify({
+      name: '@kb-labs/offline-pkg',
+      version: '1.0.0',
+      dependencies: { 'missing-offline-dep': '^1.0.0' },
+    }));
+
+    await expect(materializePackageRuntimeDependencies({
+      packageRoot: pkgRoot,
+      installRoot,
+      expectedPackageId: '@kb-labs/offline-pkg',
+      expectedVersion: '1.0.0',
+      dependencyRegistryUrl: `http://127.0.0.1:${addr.port}`,
+      offline: true,
+    })).rejects.toThrow(/Offline bootstrap cannot resolve missing runtime dependencies/);
+    expect(npmHits).toBe(0);
+  });
+
+  // case: S-468.10
+  it('pre-materializes tarballs via scoped fetch with SHA-256 + SRI verification and enforces blockExoticSubdeps', async () => {
+    const dep = await buildTarball({
+      name: 'dep-premat',
+      version: '1.0.0',
+      files: { 'index.mjs': 'export const v = 1;\n' },
+    });
+    const sha256 = createHash('sha256').update(dep.bytes).digest('hex');
+    const receivedAuth: Array<string | undefined> = [];
+    const server = createServer((req, res) => {
+      receivedAuth.push(req.headers.authorization);
+      if (req.url === '/private/dep.tgz') {
+        res.writeHead(200, { 'content-type': 'application/octet-stream' });
+        res.end(dep.bytes);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') { throw new Error('Expected TCP address'); }
+    const baseUrl = `http://127.0.0.1:${addr.port}/private`;
+    const cacheRoot = await makeTempDir('kb-premat-cache-');
+
+    const cachedPath = await preMaterializeRuntimeTarball({
+      url: `${baseUrl}/dep.tgz`,
+      baseUrl,
+      headers: { Authorization: 'Bearer scoped-token' },
+      expectedSha256: sha256,
+      expectedIntegrity: dep.integrity,
+      platformRuntimeCacheRoot: cacheRoot,
+    });
+    expect(cachedPath).toBe(path.join(cacheRoot, 'marketplace', 'packages', `${sha256}.tgz`));
+    expect(receivedAuth).toEqual(['Bearer scoped-token']);
+
+    // Mismatched hash must fail closed.
+    await expect(preMaterializeRuntimeTarball({
+      url: `${baseUrl}/dep.tgz`,
+      baseUrl,
+      expectedSha256: '0'.repeat(64),
+      expectedIntegrity: dep.integrity,
+      platformRuntimeCacheRoot: cacheRoot,
+    })).rejects.toThrow(/SHA-256 does not match/);
+
+    // Workspace policy enforces blockExoticSubdeps=true and autoInstallPeers=false.
+    const wsRoot = await makeTempDir('kb-ws-policy-');
+    await ensureOfflineBootstrapWorkspacePolicy(wsRoot);
+    const doc = parseDocument(await fs.readFile(path.join(wsRoot, 'pnpm-workspace.yaml'), 'utf8'));
+    expect(doc.get('blockExoticSubdeps')).toBe(true);
+    expect(doc.get('autoInstallPeers')).toBe(false);
+  });
+
+  // case: S-468.10
+  it('constructs bootstrapPnpmEnv from a strict allowlist and strips custom Registry token env vars', () => {
+    const devNull = process.platform === 'win32' ? 'NUL' : '/dev/null';
+    const env = bootstrapPnpmEnv(
+      {
+        node: process.execPath,
+        script: '/tmp/pnpm.cjs',
+        corepackHome: '/tmp/pm/corepack',
+        offline: true,
+        cacheDir: '/tmp/pm/cache',
+        storeDir: '/tmp/pm/store',
+      },
+      {
+        PATH: '/usr/bin',
+        HOME: '/tmp/home',
+        MY_CUSTOM_REG_TOKEN: 'super-secret-custom-token',
+        NPM_TOKEN: 'super-secret-npm-token',
+        NODE_AUTH_TOKEN: 'super-secret-node-auth-token',
+        NPM_CONFIG_REGISTRY: 'https://attacker.example/',
+        KB_REGISTRY_SECRET: 'super-secret-kb-token',
+      },
+    );
+
+    expect(env.PATH).toBe('/usr/bin');
+    expect(env.HOME).toBe('/tmp/home');
+    expect(env.npm_config_offline).toBe('true');
+    expect(env.npm_config_ignore_scripts).toBe('true');
+    expect(env.npm_config_userconfig).toBe(devNull);
+    expect(env.npm_config_globalconfig).toBe(devNull);
+    expect(env.npm_config_auto_install_peers).toBe('false');
+    for (const forbidden of ['MY_CUSTOM_REG_TOKEN', 'NPM_TOKEN', 'NODE_AUTH_TOKEN', 'NPM_CONFIG_REGISTRY', 'KB_REGISTRY_SECRET']) {
+      expect(env[forbidden]).toBeUndefined();
+    }
   });
 });

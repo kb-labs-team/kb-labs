@@ -9,7 +9,7 @@ import type { MarketplaceAdapterEntry, MarketplaceEntry } from '@kb-labs/plugin-
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { toErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import { createInstallOwnedRelativePath, DiagnosticCollector, isUserOwnedLinkPath, readMarketplaceLock } from '@kb-labs/core-discovery';
-import { MarketplaceBootstrapInstallError, MarketplaceInstallRollbackError, MarketplaceService } from '../marketplace-service.js';
+import { createBootstrapProgressEmitter, MarketplaceBootstrapInstallError, MarketplaceInstallRollbackError, MarketplaceService } from '../marketplace-service.js';
 
 const sourceUrl = 'https://packages.example.test/npm';
 const archive = Buffer.from('adapter archive fixture');
@@ -90,7 +90,21 @@ class FixtureMarketplaceSource implements MarketplaceSource {
   failInstallPackage?: string;
   failVerifyPackage?: string;
   installHook?: () => Promise<void>;
-  installBatch?: MarketplaceSource['installBatch'];
+  readonly supportsMixedOfflineBatch = true;
+  installBatch?: MarketplaceSource['installBatch'] = async (items, root) => {
+    const out: InstalledPackage[] = [];
+    for (const item of items) {
+      try {
+        out.push(await this.install(item.pkg, root, item.opts));
+      } catch (err) {
+        for (const done of out) {
+          await this.rollbackInstall(done.id);
+        }
+        throw err;
+      }
+    }
+    return out;
+  };
 
   constructor(
     readonly pins: readonly FixturePin[],
@@ -167,7 +181,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     mutationLockPath = undefined;
   });
 
-  async function createService(pins: readonly FixturePin[], versionedLayout = false) {
+  async function createService(pins: readonly FixturePin[], versionedLayout = false, opts?: { allowLocalPaths?: boolean }) {
     temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-bootstrap-'));
     const platformRoot = versionedLayout ? path.join(temporaryRoot, 'versions', '2.120.1') : temporaryRoot;
     mutationLockPath = versionedLayout
@@ -206,6 +220,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       platformRoot,
       sources: [source],
       logger: new NoOpLogger(),
+      allowLocalPaths: opts?.allowLocalPaths,
       resolveSelectedAdapterSlot: async () => null,
     });
     return { service, source, root: temporaryRoot };
@@ -475,7 +490,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     const rawLocalLink = 'packages/adapters/custom-storage';
     if (!isUserOwnedLinkPath(rawLocalLink)) { throw new Error('test local link should be valid'); }
     const localLink = rawLocalLink;
-    const { service, source, root } = await createService([]);
+    const { service, source, root } = await createService([], false, { allowLocalPaths: true });
     await fs.mkdir(path.join(root, localLink), { recursive: true });
     await service.bootstrapAdapters(request([], {
       preservedEntries: [{
@@ -500,7 +515,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     if (!isUserOwnedLinkPath(existingLink) || !isUserOwnedLinkPath(missingLink)) {
       throw new Error('test local links should be valid');
     }
-    const { service, source, root } = await createService([]);
+    const { service, source, root } = await createService([], false, { allowLocalPaths: true });
     await fs.mkdir(path.join(root, existingLink), { recursive: true });
 
     const entryWithEmptyIntegrity = {
@@ -556,6 +571,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       platformRoot: stageRoot,
       sources: [source],
       logger: new NoOpLogger(),
+      allowLocalPaths: true,
       resolveSelectedAdapterSlot: async () => null,
     });
 
@@ -817,6 +833,8 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       verifyBootstrapStage: async () => {},
       resolve: async () => { throw new Error('unused'); },
       install: async (pkg) => ({ id: pkg.id, version: pkg.version, packageRoot, integrity: pkg.integrity, artifactSha256: regSha256 }),
+      ...({ supportsMixedOfflineBatch: true } as object),
+      installBatch: async (items) => items.map(({ pkg }) => ({ id: pkg.id, version: pkg.version, packageRoot, integrity: pkg.integrity, artifactSha256: regSha256 })),
       commitInstall: async () => {},
       rollbackInstall: async () => {},
       remove: async () => {},
@@ -988,6 +1006,8 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       verifyBootstrapStage: async () => {},
       resolve: async () => { throw new Error('unused'); },
       install: async (pkg) => ({ id: pkg.id, version: pkg.version, packageRoot, integrity: pkg.integrity, artifactSha256: regSha256 }),
+      ...({ supportsMixedOfflineBatch: true } as object),
+      installBatch: async (items) => items.map(({ pkg }) => ({ id: pkg.id, version: pkg.version, packageRoot, integrity: pkg.integrity, artifactSha256: regSha256 })),
       commitInstall: async () => {},
       rollbackInstall: async () => {},
       remove: async () => {},
@@ -1138,5 +1158,341 @@ describe('MarketplaceService.bootstrapAdapters', () => {
     await expect(service.bootstrapAdapters(request([], { preservedEntries: preservedEntry })))
       .rejects.toThrow(/permission denied/);
     expect(resolveSpy).not.toHaveBeenCalled();
+  });
+
+  // case: S-468.10
+  it('runs one offline batch pass across mixed Registry and npm sources and rejects cross-source collisions', async () => {
+    const regUrl = 'https://registry.example.test';
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-mixed-offline-'));
+    const guardPath = path.join(root, '.kb', 'v2', 'marketplace.lock.guard');
+    await fs.mkdir(path.dirname(guardPath), { recursive: true });
+    await fs.writeFile(guardPath, JSON.stringify({ schema: 'kb.marketplace.mutation-lock/v1', token: mutationToken, pid: process.pid }), { mode: 0o600 });
+
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    const pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const regPkg = '@kb-labs/adapters-reg';
+    const npmPkg = '@kb-labs/adapters-npm';
+    const regArchive = Buffer.from('registry-adapter-bytes');
+    const regIntegrity = `sha256-${crypto.createHash('sha256').update(regArchive).digest('base64')}`;
+    const regSha256 = crypto.createHash('sha256').update(regArchive).digest('hex');
+    const regSubject = 'kb-labs/reg-adapter';
+    const payload = Buffer.from(JSON.stringify({ integrity: regIntegrity, pkg: `${regSubject}@1.0.0` }));
+    const sig = {
+      algorithm: 'ed25519' as const,
+      value: crypto.sign(null, payload, privateKey).toString('base64'),
+      signer: 'kb-labs-platform',
+      signedAt: '2026-12-28T00:00:00.000Z',
+      verifiedChecks: ['integrity'],
+    };
+
+    const batchCalls: string[][] = [];
+    const installPkg = async (pkg: ResolvedPackage): Promise<InstalledPackage> => {
+      const pkgRoot = path.join(root, 'node_modules', ...pkg.id.split('/'));
+      await fs.mkdir(pkgRoot, { recursive: true });
+      await fs.writeFile(path.join(pkgRoot, 'package.json'), JSON.stringify({
+        name: pkg.id,
+        version: pkg.version,
+        kb: { adapter: { id: pkg.id === regPkg ? 'reg-adapter' : 'npm-adapter' } },
+      }));
+      return { id: pkg.id, version: pkg.version, packageRoot: pkgRoot, integrity: pkg.integrity, artifactSha256: pkg.id === regPkg ? regSha256 : sha256 };
+    };
+
+    const regSource: MarketplaceSource = {
+      kind: 'registry',
+      sourceUrl: regUrl,
+      verificationKey: pubPem,
+      resolveIdentity: async () => ({ status: 'not-found-unowned' }),
+      resolve: async () => { throw new Error('unused offline'); },
+      verifyArtifact: async () => undefined,
+      install: installPkg,
+      verifyBootstrapStage: async () => undefined,
+      commitInstall: async () => undefined,
+      rollbackInstall: async () => undefined,
+    };
+    const npmSource: MarketplaceSource & { supportsMixedOfflineBatch: boolean } = {
+      kind: 'npm',
+      sourceUrl,
+      supportsMixedOfflineBatch: true,
+      resolveIdentity: async () => ({ status: 'not-found-unowned' }),
+      resolve: async () => { throw new Error('unused offline'); },
+      verifyArtifact: async () => undefined,
+      install: installPkg,
+      installBatch: async (items) => {
+        batchCalls.push(items.map(i => i.pkg.id));
+        const out: InstalledPackage[] = [];
+        for (const item of items) { out.push(await installPkg(item.pkg)); }
+        return out;
+      },
+      verifyBootstrapStage: async () => undefined,
+      commitInstall: async () => undefined,
+      rollbackInstall: async () => undefined,
+    };
+
+    try {
+      const service = new MarketplaceService({
+        platformRoot: root,
+        sources: [regSource, npmSource],
+        strategies: [{
+          kind: 'adapter',
+          detectKind: async () => 'adapter',
+          resolveId: async (pkgRoot) => JSON.parse(await fs.readFile(path.join(pkgRoot, 'package.json'), 'utf8')).kb.adapter.id,
+          extractProvides: async () => ['adapter'],
+          syncConfig: async () => undefined,
+        }],
+        logger: new NoOpLogger(),
+        resolveSelectedAdapterSlot: async () => null,
+      });
+
+      const baseReq = {
+        schema: 'kb.marketplace.bootstrap/v1' as const,
+        sealedArtifacts: [{ package: '@kb-labs/core-platform', version: '1.0.0', sha256 }],
+        platformRuntimeArtifacts: [],
+        platformRuntimeCacheRoot: path.join(root, '.kb', 'v2', 'cache'),
+        pnpm: { node: process.execPath, script: path.join(root, 'pnpm.cjs'), corepackHome: path.join(root, 'corepack'), offline: true, cacheDir: path.join(root, 'cache'), storeDir: path.join(root, 'store') },
+        mutationLock: { path: guardPath, token: mutationToken },
+      };
+
+      // Cross-source collision must fail closed before batch install runs.
+      await expect(service.bootstrapAdapters({
+        ...baseReq,
+        adapters: [
+          { id: 'reg-adapter', package: regPkg, version: '1.0.0', sha256: regSha256, integrity: regIntegrity, source: { kind: 'registry', url: regUrl } },
+          { id: 'npm-adapter', package: regPkg, version: '1.0.0', sha256, integrity, source: { kind: 'npm', url: sourceUrl } },
+        ],
+      })).rejects.toThrow(/registry vs npm/);
+      expect(batchCalls).toEqual([]);
+
+      // Mixed offline batch with preserved Registry entry + npm adapter executes ONE batch pass.
+      const res = await service.bootstrapAdapters({
+        ...baseReq,
+        adapters: [
+          { id: 'npm-adapter', package: npmPkg, version: '1.0.0', sha256, integrity, source: { kind: 'npm', url: sourceUrl } },
+        ],
+        preservedEntries: [{
+          id: 'reg-adapter',
+          kind: 'adapter',
+          entry: {
+            source: 'marketplace',
+            package: regPkg,
+            version: '1.0.0',
+            integrity: regIntegrity,
+            artifactSha256: regSha256,
+            marketplaceSource: 'registry',
+            marketplaceSourceUrl: regUrl,
+            marketplaceSourceChannel: 'ordered',
+            marketplaceSourceKeyFingerprint: `sha256-${crypto.createHash('sha256').update(pubPem).digest('hex')}`,
+            marketplaceSignatureSubject: regSubject,
+            resolvedPath: 'node_modules/@kb-labs/adapters-reg',
+            signatureStatus: 'verified',
+            signature: sig,
+            enabled: true,
+          } as MarketplaceAdapterEntry,
+        }],
+      });
+      expect(batchCalls).toEqual([[npmPkg, regPkg]]);
+      expect(res.installed.map(entry => entry.id)).toEqual(['npm-adapter', 'reg-adapter']);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-468.11
+  it('emits bounded redacted kb.marketplace.bootstrap-progress/v1 NDJSON lines with heartbeat', async () => {
+    const lines: string[] = [];
+    const emitter = createBootstrapProgressEmitter(3, {
+      opId: 'op-secret\nTOKEN=supersecretvalue',
+      heartbeatMs: 25,
+      write: (line) => { lines.push(line); },
+    });
+    try {
+      emitter.emit('prepare', 'mixed', 0, 'started');
+      await new Promise((resolve) => { setTimeout(resolve, 65); });
+      emitter.emit('complete', 'mixed', 3, 'ok');
+    } finally {
+      emitter.stop();
+    }
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    for (const line of lines) {
+      expect(line.endsWith('\n')).toBe(true);
+      expect(line).not.toContain('supersecretvalue');
+      const parsed = JSON.parse(line) as { schema: string; status: string };
+      expect(parsed.schema).toBe('kb.marketplace.bootstrap-progress/v1');
+    }
+    expect(lines.some(l => JSON.parse(l).status === 'heartbeat')).toBe(true);
+  });
+
+  // case: S-468.10
+  it('separates online acquisition (preMaterializeArtifact) from mandatory single-pass --offline resolution and rejects preserved local entries when allowLocalPaths is false', async () => {
+    const regUrl = 'https://registry.example.test';
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-online-acq-offline-res-'));
+    const guardPath = path.join(root, '.kb', 'v2', 'marketplace.lock.guard');
+    await fs.mkdir(path.dirname(guardPath), { recursive: true });
+    await fs.writeFile(guardPath, JSON.stringify({ schema: 'kb.marketplace.mutation-lock/v1', token: mutationToken, pid: process.pid }), { mode: 0o600 });
+
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    const pubPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const regPkg = '@kb-labs/adapters-reg-online';
+    const npmPkg = '@kb-labs/adapters-npm-online';
+    const regSubject = 'kb-labs/reg-online';
+    const regArchive = Buffer.from('online-registry-adapter-bytes');
+    const regIntegrity = `sha256-${crypto.createHash('sha256').update(regArchive).digest('base64')}`;
+    const regSha256 = crypto.createHash('sha256').update(regArchive).digest('hex');
+    const payload = Buffer.from(JSON.stringify({ integrity: regIntegrity, pkg: `${regSubject}@1.0.0` }));
+    const sig = {
+      algorithm: 'ed25519' as const,
+      value: crypto.sign(null, payload, privateKey).toString('base64'),
+      signer: 'kb-labs-platform',
+      signedAt: '2026-12-28T00:00:00.000Z',
+      verifiedChecks: ['integrity'],
+    };
+
+    const preMaterialized: Array<{ source: string; pkg: string; offline?: boolean; cacheRoot: string }> = [];
+    const batchInvocations: Array<{ ids: string[]; offlines: boolean[]; preferCached: boolean[] }> = [];
+    const installPkg = async (pkg: ResolvedPackage): Promise<InstalledPackage> => {
+      const pkgRoot = path.join(root, 'node_modules', ...pkg.id.split('/'));
+      await fs.mkdir(pkgRoot, { recursive: true });
+      await fs.writeFile(path.join(pkgRoot, 'package.json'), JSON.stringify({
+        name: pkg.id,
+        version: pkg.version,
+        kb: { adapter: { id: pkg.id === regPkg ? 'reg-online' : 'npm-online' } },
+      }));
+      return { id: pkg.id, version: pkg.version, packageRoot: pkgRoot, integrity: pkg.integrity, artifactSha256: pkg.id === regPkg ? regSha256 : sha256 };
+    };
+
+    const regSource: MarketplaceSource & { preMaterializeArtifact: (pkg: ResolvedPackage, expectedSha256: string, opts: { platformRuntimeCacheRoot: string; offline?: boolean }) => Promise<string> } = {
+      kind: 'registry',
+      sourceUrl: regUrl,
+      verificationKey: pubPem,
+      resolveIdentity: async () => ({
+        status: 'found',
+        package: {
+          id: regPkg, canonicalIdentity: 'reg-online', version: '1.0.0', integrity: regIntegrity,
+          source: 'marketplace', primaryKind: 'adapter', signature: sig, signatureSubject: regSubject,
+        },
+      }),
+      resolve: async () => { throw new Error('unused'); },
+      verifyArtifact: async () => undefined,
+      preMaterializeArtifact: async (pkg, expectedSha256, opts) => {
+        preMaterialized.push({ source: 'registry', pkg: pkg.id, offline: opts.offline, cacheRoot: opts.platformRuntimeCacheRoot });
+        return path.join(opts.platformRuntimeCacheRoot, 'marketplace', 'packages', `${expectedSha256}.tgz`);
+      },
+      install: installPkg,
+      verifyBootstrapStage: async () => undefined,
+      commitInstall: async () => undefined,
+      rollbackInstall: async () => undefined,
+    };
+
+    const npmSource: MarketplaceSource & { supportsMixedOfflineBatch: boolean; preMaterializeArtifact: (pkg: ResolvedPackage, expectedSha256: string, opts: { platformRuntimeCacheRoot: string; offline?: boolean }) => Promise<string> } = {
+      kind: 'npm',
+      sourceUrl,
+      supportsMixedOfflineBatch: true,
+      resolveIdentity: async () => ({
+        status: 'found',
+        package: { id: npmPkg, version: '1.0.0', integrity, source: 'marketplace', primaryKind: 'adapter' },
+      }),
+      resolve: async () => { throw new Error('unused'); },
+      verifyArtifact: async () => undefined,
+      preMaterializeArtifact: async (pkg, expectedSha256, opts) => {
+        preMaterialized.push({ source: 'npm', pkg: pkg.id, offline: opts.offline, cacheRoot: opts.platformRuntimeCacheRoot });
+        return path.join(opts.platformRuntimeCacheRoot, 'marketplace', 'packages', `${expectedSha256}.tgz`);
+      },
+      install: installPkg,
+      installBatch: async (items) => {
+        batchInvocations.push({
+          ids: items.map(i => i.pkg.id),
+          offlines: items.map(i => Boolean(i.opts?.bootstrap?.pnpm.offline)),
+          preferCached: items.map(i => Boolean(i.opts?.bootstrap?.preferCachedArchive)),
+        });
+        const out: InstalledPackage[] = [];
+        for (const item of items) { out.push(await installPkg(item.pkg)); }
+        return out;
+      },
+      verifyBootstrapStage: async () => undefined,
+      commitInstall: async () => undefined,
+      rollbackInstall: async () => undefined,
+    };
+
+    try {
+      const cacheRoot = path.join(root, '.kb', 'v2', 'cache');
+      const service = new MarketplaceService({
+        platformRoot: root,
+        sources: [regSource, npmSource],
+        allowLocalPaths: false,
+        strategies: [{
+          kind: 'adapter',
+          detectKind: async () => 'adapter',
+          resolveId: async (pkgRoot) => JSON.parse(await fs.readFile(path.join(pkgRoot, 'package.json'), 'utf8')).kb.adapter.id,
+          extractProvides: async () => ['adapter'],
+          syncConfig: async () => undefined,
+        }],
+        logger: new NoOpLogger(),
+        resolveSelectedAdapterSlot: async () => null,
+      });
+
+      // Online bootstrap (offline: false) MUST pre-materialize both sources and run ONE --offline batch pass.
+      const res = await service.bootstrapAdapters({
+        schema: 'kb.marketplace.bootstrap/v1',
+        adapters: [
+          { id: 'reg-online', package: regPkg, version: '1.0.0', sha256: regSha256, integrity: regIntegrity, source: { kind: 'registry', url: regUrl } },
+          { id: 'npm-online', package: npmPkg, version: '1.0.0', sha256, integrity, source: { kind: 'npm', url: sourceUrl } },
+        ],
+        sealedArtifacts: [{ package: '@kb-labs/core-platform', version: '1.0.0', sha256 }],
+        platformRuntimeArtifacts: [],
+        platformRuntimeCacheRoot: cacheRoot,
+        pnpm: { node: process.execPath, script: path.join(root, 'pnpm.cjs'), corepackHome: path.join(root, 'corepack'), offline: false, cacheDir: path.join(root, 'cache'), storeDir: path.join(root, 'store') },
+        mutationLock: { path: guardPath, token: mutationToken },
+      });
+
+      expect(preMaterialized).toEqual([
+        { source: 'registry', pkg: regPkg, offline: false, cacheRoot },
+        { source: 'npm', pkg: npmPkg, offline: false, cacheRoot },
+      ]);
+      expect(batchInvocations).toEqual([
+        { ids: [regPkg, npmPkg], offlines: [true, true], preferCached: [true, true] },
+      ]);
+      expect(res.installed.map(entry => entry.id)).toEqual(['reg-online', 'npm-online']);
+
+      // Registry-only online bootstrap (1 item, zero npm items) MUST ALSO pre-materialize
+      // and route through ONE --offline installBatch pass without calling registrySource.install.
+      preMaterialized.length = 0;
+      batchInvocations.length = 0;
+      await fs.rm(path.join(root, '.kb', 'marketplace.lock'), { force: true });
+      const regOnlyInstall = vi.spyOn(regSource, 'install');
+      const regOnlyRes = await service.bootstrapAdapters({
+        schema: 'kb.marketplace.bootstrap/v1',
+        adapters: [
+          { id: 'reg-online', package: regPkg, version: '1.0.0', sha256: regSha256, integrity: regIntegrity, source: { kind: 'registry', url: regUrl } },
+        ],
+        sealedArtifacts: [{ package: '@kb-labs/core-platform', version: '1.0.0', sha256 }],
+        platformRuntimeArtifacts: [],
+        platformRuntimeCacheRoot: cacheRoot,
+        pnpm: { node: process.execPath, script: path.join(root, 'pnpm.cjs'), corepackHome: path.join(root, 'corepack'), offline: false, cacheDir: path.join(root, 'cache'), storeDir: path.join(root, 'store') },
+        mutationLock: { path: guardPath, token: mutationToken },
+      });
+      expect(preMaterialized).toEqual([{ source: 'registry', pkg: regPkg, offline: false, cacheRoot }]);
+      expect(batchInvocations).toEqual([{ ids: [regPkg], offlines: [true], preferCached: [true] }]);
+      expect(regOnlyInstall).not.toHaveBeenCalled();
+      expect(regOnlyRes.installed.map(entry => entry.id)).toEqual(['reg-online']);
+
+      // Preserved source: 'local' MUST fail closed when allowLocalPaths is false.
+      const localDir = path.join(root, 'packages', 'local-plugin');
+      await fs.mkdir(localDir, { recursive: true });
+      await expect(service.bootstrapAdapters({
+        schema: 'kb.marketplace.bootstrap/v1',
+        adapters: [],
+        preservedEntries: [{
+          id: 'local-plugin',
+          kind: 'adapter',
+          entry: { source: 'local', link: 'packages/local-plugin', package: '@custom/local-plugin', enabled: true },
+        }],
+        sealedArtifacts: [{ package: '@kb-labs/core-platform', version: '1.0.0', sha256 }],
+        platformRuntimeArtifacts: [],
+        platformRuntimeCacheRoot: cacheRoot,
+        pnpm: { node: process.execPath, script: path.join(root, 'pnpm.cjs'), corepackHome: path.join(root, 'corepack'), offline: false, cacheDir: path.join(root, 'cache'), storeDir: path.join(root, 'store') },
+        mutationLock: { path: guardPath, token: mutationToken },
+      })).rejects.toThrow(/outside local deployment topology/);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 });

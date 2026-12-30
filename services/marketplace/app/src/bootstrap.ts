@@ -157,7 +157,7 @@ export async function createMarketplaceService(
   const platformCfg = isRecord(cfgData.platform) ? cfgData.platform : {};
   const deploymentCfg = isRecord(platformCfg.deployment) ? platformCfg.deployment : {};
   const topology = typeof deploymentCfg.topology === 'string' ? deploymentCfg.topology : undefined;
-  const allowLocalPaths = topology === undefined || topology === 'local';
+  const allowLocalPaths = topology === 'local';
 
   const resolveAdapterSlots = async (packageId: string): Promise<string[]> => {
     const currentConfig = await loadEffectiveConfig({ platformRoot });

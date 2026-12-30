@@ -1365,3 +1365,283 @@ func TestRootConflictNamesPidWhenRootIsUnknown(t *testing.T) {
 		t.Fatalf("root conflict envelope command = %q, error = %v", envelope.Details["nextCommand"], err)
 	}
 }
+
+// case: S-468.7
+func TestQueryActiveWorkDifferentiatesStatusTimeoutAndRuntimeKinds(t *testing.T) {
+	t.Run("accepts all project-runtime kinds", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `[
+				{"kind":"project-runtime-indeterminate","id":"a","owningService":"host"},
+				{"kind":"project-runtime-startup","id":"b","owningService":"host"},
+				{"kind":"project-runtime-reload","id":"c","owningService":"host"},
+				{"kind":"project-runtime-draining","id":"d","owningService":"host"},
+				{"kind":"project-runtime-cleanup","id":"e","owningService":"host"}
+			]`)
+		}))
+		defer server.Close()
+		runner := &ProcessRunner{ControlAddress: server.URL, ControlCredential: strings.Repeat("t", 32)}
+		items, err := runner.QueryActiveWork(context.Background())
+		if err != nil || len(items) != 5 {
+			t.Fatalf("QueryActiveWork = %+v, %v; want 5 project-runtime items", items, err)
+		}
+	})
+
+	t.Run("503 maps to KB_HOST_CONTROL_UNAVAILABLE", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer server.Close()
+		runner := &ProcessRunner{ControlAddress: server.URL, ControlCredential: strings.Repeat("t", 32)}
+		_, err := runner.QueryActiveWork(context.Background())
+		if code := launcherCode(t, err); code != "KB_HOST_CONTROL_UNAVAILABLE" {
+			t.Fatalf("got code %s, want KB_HOST_CONTROL_UNAVAILABLE", code)
+		}
+	})
+
+	t.Run("timeout maps to KB_HOST_CONTROL_TIMEOUT", func(t *testing.T) {
+		release := make(chan struct{})
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			<-release
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer func() {
+			close(release)
+			server.Close()
+		}()
+		runner := &ProcessRunner{
+			ControlAddress:    server.URL,
+			ControlCredential: strings.Repeat("t", 32),
+			HTTP:              &http.Client{Timeout: 40 * time.Millisecond},
+		}
+		_, err := runner.QueryActiveWork(context.Background())
+		if code := launcherCode(t, err); code != "KB_HOST_CONTROL_TIMEOUT" {
+			t.Fatalf("got code %s, want KB_HOST_CONTROL_TIMEOUT", code)
+		}
+	})
+}
+
+// case: S-468.7
+func TestGracefulShutdownWithLeaseSendsZeroSignalsOnTimeoutOrConflict(t *testing.T) {
+	f := newRunner(t, 10, 2)
+	f.runner.ControlCredential = strings.Repeat("c", 32)
+	info, err := startProcessForTest(t, f.runner, context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var undrainCalls int
+	var mu sync.Mutex
+	hanging := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/shutdown":
+			time.Sleep(150 * time.Millisecond)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/v1/undrain":
+			mu.Lock()
+			undrainCalls++
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer hanging.Close()
+
+	savedControl := f.runner.ControlAddress
+	f.runner.ControlAddress = hanging.URL
+	f.runner.HTTP = &http.Client{Timeout: 50 * time.Millisecond}
+	defer func() {
+		f.runner.ControlAddress = savedControl
+		f.runner.HTTP = nil
+	}()
+
+	_, err = f.runner.GracefulShutdownWithLease(context.Background(), "lease-owner-1")
+	if code := launcherCode(t, err); code != "KB_HOST_CONTROL_TIMEOUT" {
+		t.Fatalf("got code %s, want KB_HOST_CONTROL_TIMEOUT", code)
+	}
+	if !processAlive(info.PID) {
+		t.Fatalf("host PID %d was killed even though /v1/shutdown timed out without 200 OK", info.PID)
+	}
+	mu.Lock()
+	gotUndrain := undrainCalls
+	mu.Unlock()
+	if gotUndrain != 1 {
+		t.Fatalf("undrain calls = %d, want 1", gotUndrain)
+	}
+
+	// 409 conflict without 200 OK must also send zero OS signals and try undrain.
+	conflict := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/shutdown":
+			w.WriteHeader(http.StatusConflict)
+		case "/v1/undrain":
+			mu.Lock()
+			undrainCalls++
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer conflict.Close()
+
+	f.runner.ControlAddress = conflict.URL
+	f.runner.HTTP = &http.Client{Timeout: time.Second}
+	_, err = f.runner.GracefulShutdownWithLease(context.Background(), "lease-owner-2")
+	if code := launcherCode(t, err); code != "KB_HOST_CONTROL_UNAVAILABLE" {
+		t.Fatalf("got code %s, want KB_HOST_CONTROL_UNAVAILABLE", code)
+	}
+	if !processAlive(info.PID) {
+		t.Fatalf("host PID %d was killed even though /v1/shutdown returned 409", info.PID)
+	}
+	mu.Lock()
+	gotUndrain = undrainCalls
+	mu.Unlock()
+	if gotUndrain != 2 {
+		t.Fatalf("undrain calls = %d, want 2", gotUndrain)
+	}
+}
+
+// case: S-468.7
+func TestGracefulShutdownWithLeaseBlocksUnverifiedIdentityWithZeroSignals(t *testing.T) {
+	f := newRunner(t, 10, 2)
+	f.runner.ControlCredential = strings.Repeat("c", 32)
+	info, err := startProcessForTest(t, f.runner, context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, ok := f.runner.readPID()
+	if !ok {
+		t.Fatal("expected pid record")
+	}
+	realIdentity := record.ProcessIdentity
+	record.ProcessIdentity = "wrong-identity-token"
+	if err := writeJSONFile(f.runner.State.HostPID(), record); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		record.ProcessIdentity = realIdentity
+		_ = writeJSONFile(f.runner.State.HostPID(), record)
+	})
+
+	_, err = f.runner.GracefulShutdownWithLease(context.Background(), "lease-owner")
+	if code := launcherCode(t, err); code != "KB_HOST_IDENTITY_UNVERIFIED" {
+		t.Fatalf("got code %s, want KB_HOST_IDENTITY_UNVERIFIED", code)
+	}
+	if !processAlive(info.PID) {
+		t.Fatalf("host PID %d was killed despite unverified identity", info.PID)
+	}
+}
+
+// case: S-468.7
+func TestGracefulShutdownWithLeaseRejectsRedirectAndMissingOrCorruptPIDWithUndrain(t *testing.T) {
+	f := newRunner(t, 10, 2)
+	f.runner.ControlCredential = strings.Repeat("c", 32)
+	info, err := startProcessForTest(t, f.runner, context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	undrainCalls := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/shutdown":
+			http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+		case "/v1/undrain":
+			mu.Lock()
+			undrainCalls++
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer control.Close()
+
+	savedAddr := f.runner.ControlAddress
+	f.runner.ControlAddress = control.URL
+	defer func() { f.runner.ControlAddress = savedAddr }()
+
+	// Redirected 307->200 must NOT count as shutdown acknowledgement.
+	_, err = f.runner.GracefulShutdownWithLease(context.Background(), "redirect-lease")
+	if code := launcherCode(t, err); code != "KB_HOST_CONTROL_UNAVAILABLE" {
+		t.Fatalf("redirect shutdown code = %s, want KB_HOST_CONTROL_UNAVAILABLE", code)
+	}
+	if !processAlive(info.PID) {
+		t.Fatalf("host PID %d was killed on redirected /v1/shutdown", info.PID)
+	}
+
+	// Corrupt PID file must fail with KB_HOST_IDENTITY_UNVERIFIED and call undrain.
+	pidPath := f.runner.State.HostPID()
+	origPID, err := os.ReadFile(pidPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.WriteFile(pidPath, origPID, 0o600) })
+	if err := os.WriteFile(pidPath, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.runner.GracefulShutdownWithLease(context.Background(), "corrupt-lease")
+	if code := launcherCode(t, err); code != "KB_HOST_IDENTITY_UNVERIFIED" {
+		t.Fatalf("corrupt pid code = %s, want KB_HOST_IDENTITY_UNVERIFIED", code)
+	}
+
+	// Missing PID file while runner child is still alive must fail closed and undrain.
+	if err := os.Remove(pidPath); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.runner.GracefulShutdownWithLease(context.Background(), "missing-lease")
+	if code := launcherCode(t, err); code != "KB_HOST_IDENTITY_UNVERIFIED" {
+		t.Fatalf("missing pid code = %s, want KB_HOST_IDENTITY_UNVERIFIED", code)
+	}
+	_ = os.WriteFile(pidPath, origPID, 0o600)
+
+	// Cancelled wait after 200 OK must NOT escalate OS signals.
+	acked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/shutdown" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer acked.Close()
+	f.runner.ControlAddress = acked.URL
+	shortCtx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	_, err = f.runner.GracefulShutdownWithLease(shortCtx, "cancel-wait-lease")
+	if code := launcherCode(t, err); code != "KB_HOST_CONTROL_TIMEOUT" {
+		t.Fatalf("cancelled wait code = %s, want KB_HOST_CONTROL_TIMEOUT", code)
+	}
+	if !processAlive(info.PID) {
+		t.Fatalf("host PID %d was killed even though wait ctx cancelled before StopGrace", info.PID)
+	}
+
+	mu.Lock()
+	gotUndrain := undrainCalls
+	mu.Unlock()
+	if gotUndrain != 3 {
+		t.Fatalf("undrain calls = %d, want 3 (redirect, corrupt pid, missing pid)", gotUndrain)
+	}
+}
+
+// case: S-468.7
+func TestStopReturnsIdentityUnverifiedInsteadOfSuccess(t *testing.T) {
+	f := newRunner(t, 10, 2)
+	info, err := startProcessForTest(t, f.runner, context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = TerminateProcessGroupVerified(info.PID, "wrong-identity-token", f.runner.PlatformRoot)
+	if code := launcherCode(t, err); code != "KB_HOST_IDENTITY_UNVERIFIED" {
+		t.Fatalf("TerminateProcessGroupVerified code = %s, want KB_HOST_IDENTITY_UNVERIFIED", code)
+	}
+	if !processAlive(info.PID) {
+		t.Fatalf("host PID %d was killed despite unverified identity", info.PID)
+	}
+}

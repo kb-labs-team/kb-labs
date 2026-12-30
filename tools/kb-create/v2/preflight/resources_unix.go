@@ -140,7 +140,56 @@ func availableDisk(root string) (uint64, error) {
 	if err := unix.Statfs(path, &stats); err != nil {
 		return 0, err
 	}
-	return uint64(stats.Bavail) * uint64(stats.Bsize), nil
+	bsize := uint64(0)
+	if stats.Bsize > 0 {
+		bsize = uint64(stats.Bsize)
+	}
+	return mulUint64Saturated(stats.Bavail, bsize), nil
+}
+
+func statVolume(root string) (VolumeStat, error) {
+	resolved, err := existingParent(root)
+	if err != nil {
+		return VolumeStat{}, err
+	}
+	if realPath, evalErr := filepath.EvalSymlinks(resolved); evalErr == nil {
+		resolved = realPath
+	} else if absPath, absErr := filepath.Abs(resolved); absErr == nil {
+		resolved = absPath
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(resolved, &st); err != nil {
+		return VolumeStat{}, err
+	}
+	var stats unix.Statfs_t
+	if err := unix.Statfs(resolved, &stats); err != nil {
+		return VolumeStat{}, err
+	}
+	bsize := uint64(0)
+	if stats.Bsize > 0 {
+		bsize = uint64(stats.Bsize)
+	}
+	return VolumeStat{
+		VolumeID:       fmt.Sprintf("dev:%d", uint64(st.Dev)),
+		VolumePath:     unixMountPoint(resolved, uint64(st.Dev)),
+		AvailableBytes: mulUint64Saturated(stats.Bavail, bsize),
+		TotalBytes:     mulUint64Saturated(stats.Blocks, bsize),
+	}, nil
+}
+
+func unixMountPoint(path string, dev uint64) string {
+	current := filepath.Clean(path)
+	for {
+		parent := filepath.Dir(current)
+		if parent == current {
+			return current
+		}
+		var parentStat unix.Stat_t
+		if err := unix.Stat(parent, &parentStat); err != nil || uint64(parentStat.Dev) != dev {
+			return current
+		}
+		current = parent
+	}
 }
 
 func existingParent(path string) (string, error) {

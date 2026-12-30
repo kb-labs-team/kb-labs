@@ -75,13 +75,16 @@ export type CatalogErrorCode =
   | "KB_DEVKIT_TASK_LOG_UNAVAILABLE"
   | "KB_ENV_PROFILE_MISMATCH"
   | "KB_GATEWAY_RECOVERY_FAILED"
+  | "KB_HOST_ACTIVE_WORK"
   | "KB_HOST_ADAPTER_UNAVAILABLE"
   | "KB_HOST_ALREADY_RUNNING"
+  | "KB_HOST_CONTROL_TIMEOUT"
   | "KB_HOST_CONTROL_UNAUTHORIZED"
   | "KB_HOST_CONTROL_UNAVAILABLE"
   | "KB_HOST_EXPOSURE_REFUSED"
   | "KB_HOST_FOLDER_PICKER_UNAVAILABLE"
   | "KB_HOST_IDENTITY_MISMATCH"
+  | "KB_HOST_IDENTITY_UNVERIFIED"
   | "KB_HOST_OPERATION_LOCK_UNSUPPORTED"
   | "KB_HOST_PROCESS_IDENTITY_STALE"
   | "KB_HOST_SERVICE_ADDRESS_INVALID"
@@ -100,6 +103,8 @@ export type CatalogErrorCode =
   | "KB_INSTALL_CONFIG_REQUIRED"
   | "KB_INSTALL_CONFIRMATION_REQUIRED"
   | "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE"
+  | "KB_INSTALL_DISK_CAPACITY_UNKNOWN"
+  | "KB_INSTALL_DISK_INSUFFICIENT"
   | "KB_INSTALL_DOCTOR_INPUT_INVALID"
   | "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE"
   | "KB_INSTALL_INCOMPATIBLE_COMPONENTS"
@@ -406,13 +411,16 @@ export interface CatalogTemplateParameters {
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": { "logDirectory": string; "package": string; "task": string };
   "KB_ENV_PROFILE_MISMATCH": Record<never, never>;
   "KB_GATEWAY_RECOVERY_FAILED": Record<never, never>;
+  "KB_HOST_ACTIVE_WORK": { "interruptCommand": string };
   "KB_HOST_ADAPTER_UNAVAILABLE": { "reason": string; "slot": string };
   "KB_HOST_ALREADY_RUNNING": { "nextCommand": string };
+  "KB_HOST_CONTROL_TIMEOUT": Record<never, never>;
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<never, never>;
   "KB_HOST_CONTROL_UNAVAILABLE": Record<never, never>;
   "KB_HOST_EXPOSURE_REFUSED": Record<never, never>;
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": Record<never, never>;
   "KB_HOST_IDENTITY_MISMATCH": { "actualInstallationId": string; "expectedInstallationId": string; "expectedPlatformRoot": string };
+  "KB_HOST_IDENTITY_UNVERIFIED": Record<never, never>;
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": Record<never, never>;
   "KB_HOST_PROCESS_IDENTITY_STALE": Record<never, never>;
   "KB_HOST_SERVICE_ADDRESS_INVALID": { "service": string };
@@ -431,6 +439,8 @@ export interface CatalogTemplateParameters {
   "KB_INSTALL_CONFIG_REQUIRED": { "field": string };
   "KB_INSTALL_CONFIRMATION_REQUIRED": Record<never, never>;
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": Record<never, never>;
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": { "volume": string };
+  "KB_INSTALL_DISK_INSUFFICIENT": { "availableMiB": string; "requiredMiB": string; "volume": string };
   "KB_INSTALL_DOCTOR_INPUT_INVALID": Record<never, never>;
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": { "path": string; "reason": string; "removeCommand": string; "repairCommand": string };
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": Record<never, never>;
@@ -737,13 +747,16 @@ export interface CatalogProducerInputFor {
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": CatalogProducerCommon & ({ details: { "logDirectory": string; "package": string; "task": string; "logError"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "logDirectory"?: string; "package"?: string; "task"?: string; "logError"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "logDirectory": string; "package": string; "task": string; "logError"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "logDirectory"?: string; "package"?: string; "task"?: string; "logError"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_ENV_PROFILE_MISMATCH": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_GATEWAY_RECOVERY_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_HOST_ACTIVE_WORK": CatalogProducerCommon & ({ details: { "interruptCommand": string; "items": readonly { "kind": string; "id": string; "owningService": string }[] }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "interruptCommand"?: string; "items": readonly { "kind": string; "id": string; "owningService": string }[] }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "interruptCommand": string; "items": readonly { "kind": string; "id": string; "owningService": string }[] }; templateValues?: Record<string, never>; message: string; hint?: never } | { details: { "interruptCommand"?: string; "items": readonly { "kind": string; "id": string; "owningService": string }[] }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_ADAPTER_UNAVAILABLE": CatalogProducerCommon & ({ details: { "reason": string; "slot": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "reason": string; "slot": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "reason"?: string; "slot": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "reason"?: string; "slot"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_ALREADY_RUNNING": CatalogProducerCommon & ({ details: { "nextCommand": string; "pid"?: string; "platformRoot"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "nextCommand"?: string; "pid"?: string; "platformRoot"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "nextCommand": string; "pid"?: string; "platformRoot"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "nextCommand"?: string; "pid"?: string; "platformRoot"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_HOST_CONTROL_TIMEOUT": CatalogProducerCommon & ({ details?: { "operation"?: string; "timeoutMs"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "operation"?: string; "timeoutMs"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "operation"?: string; "timeoutMs"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "operation"?: string; "timeoutMs"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_CONTROL_UNAUTHORIZED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_CONTROL_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_EXPOSURE_REFUSED": CatalogProducerCommon & ({ details?: { "bindHost"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "bindHost"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "bindHost"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "bindHost"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_IDENTITY_MISMATCH": CatalogProducerCommon & ({ details: { "actualInstallationId": string; "expectedInstallationId": string; "expectedPlatformRoot": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "actualInstallationId": string; "expectedInstallationId": string; "expectedPlatformRoot": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "actualInstallationId"?: string; "expectedInstallationId"?: string; "expectedPlatformRoot": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "actualInstallationId"?: string; "expectedInstallationId"?: string; "expectedPlatformRoot"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_HOST_IDENTITY_UNVERIFIED": CatalogProducerCommon & ({ details?: { "pid"?: string; "platformRoot"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "pid"?: string; "platformRoot"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "pid"?: string; "platformRoot"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "pid"?: string; "platformRoot"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_PROCESS_IDENTITY_STALE": CatalogProducerCommon & ({ details?: { "gatewayUrl"?: string; "pid"?: string; "platformRoot"?: string; "record"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "gatewayUrl"?: string; "pid"?: string; "platformRoot"?: string; "record"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "gatewayUrl"?: string; "pid"?: string; "platformRoot"?: string; "record"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "gatewayUrl"?: string; "pid"?: string; "platformRoot"?: string; "record"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_HOST_SERVICE_ADDRESS_INVALID": CatalogProducerCommon & ({ details: { "service": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "service": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "service"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "service"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -762,6 +775,8 @@ export interface CatalogProducerInputFor {
   "KB_INSTALL_CONFIG_REQUIRED": CatalogProducerCommon & ({ details: { "field": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "field": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "field"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "field"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_CONFIRMATION_REQUIRED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": CatalogProducerCommon & ({ details: { "volume": string; "paths"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "volume": string; "paths"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "volume": string; "paths"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "volume"?: string; "paths"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_INSTALL_DISK_INSUFFICIENT": CatalogProducerCommon & ({ details: { "availableMiB": string; "requiredMiB": string; "volume": string; "paths"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "availableMiB": string; "requiredMiB": string; "volume": string; "paths"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "availableMiB"?: string; "requiredMiB"?: string; "volume": string; "paths"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "availableMiB"?: string; "requiredMiB"?: string; "volume"?: string; "paths"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_DOCTOR_INPUT_INVALID": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": CatalogProducerCommon & ({ details: { "path": string; "reason": string; "removeCommand": string; "repairCommand": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "path": string; "reason": string; "removeCommand"?: string; "repairCommand"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "path"?: string; "reason"?: string; "removeCommand": string; "repairCommand": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "path"?: string; "reason"?: string; "removeCommand"?: string; "repairCommand"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": CatalogProducerCommon & ({ details?: { "id"?: string; "kind"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "id"?: string; "kind"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "id"?: string; "kind"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "id"?: string; "kind"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -1070,13 +1085,16 @@ export interface CatalogDetailsFor {
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": { "logDirectory": string; "package": string; "task": string; "logError"?: string; "logPath"?: string };
   "KB_ENV_PROFILE_MISMATCH": Record<string, never>;
   "KB_GATEWAY_RECOVERY_FAILED": Record<string, never>;
+  "KB_HOST_ACTIVE_WORK": { "interruptCommand": string; "items": readonly { "kind": string; "id": string; "owningService": string }[] };
   "KB_HOST_ADAPTER_UNAVAILABLE": { "reason": string; "slot": string };
   "KB_HOST_ALREADY_RUNNING": { "nextCommand": string; "pid"?: string; "platformRoot"?: string };
+  "KB_HOST_CONTROL_TIMEOUT": { "operation"?: string; "timeoutMs"?: string };
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<string, never>;
   "KB_HOST_CONTROL_UNAVAILABLE": Record<string, never>;
   "KB_HOST_EXPOSURE_REFUSED": { "bindHost"?: string };
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": Record<string, never>;
   "KB_HOST_IDENTITY_MISMATCH": { "actualInstallationId": string; "expectedInstallationId": string; "expectedPlatformRoot": string };
+  "KB_HOST_IDENTITY_UNVERIFIED": { "pid"?: string; "platformRoot"?: string; "reason"?: string };
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": Record<string, never>;
   "KB_HOST_PROCESS_IDENTITY_STALE": { "gatewayUrl"?: string; "pid"?: string; "platformRoot"?: string; "record"?: string };
   "KB_HOST_SERVICE_ADDRESS_INVALID": { "service": string };
@@ -1095,6 +1113,8 @@ export interface CatalogDetailsFor {
   "KB_INSTALL_CONFIG_REQUIRED": { "field": string };
   "KB_INSTALL_CONFIRMATION_REQUIRED": Record<string, never>;
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": Record<string, never>;
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": { "volume": string; "paths"?: string };
+  "KB_INSTALL_DISK_INSUFFICIENT": { "availableMiB": string; "requiredMiB": string; "volume": string; "paths"?: string };
   "KB_INSTALL_DOCTOR_INPUT_INVALID": Record<string, never>;
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": { "path": string; "reason": string; "removeCommand": string; "repairCommand": string };
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": { "id"?: string; "kind"?: string; "requiredRange"?: string; "selectedVersion"?: string; "target"?: string };
@@ -1479,13 +1499,16 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": ["logDirectory","package","task"],
   "KB_ENV_PROFILE_MISMATCH": [],
   "KB_GATEWAY_RECOVERY_FAILED": [],
+  "KB_HOST_ACTIVE_WORK": ["interruptCommand"],
   "KB_HOST_ADAPTER_UNAVAILABLE": ["reason","slot"],
   "KB_HOST_ALREADY_RUNNING": ["nextCommand"],
+  "KB_HOST_CONTROL_TIMEOUT": [],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": [],
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": ["actualInstallationId","expectedInstallationId","expectedPlatformRoot"],
+  "KB_HOST_IDENTITY_UNVERIFIED": [],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": [],
   "KB_HOST_SERVICE_ADDRESS_INVALID": ["service"],
@@ -1504,6 +1527,8 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_INSTALL_CONFIG_REQUIRED": ["field"],
   "KB_INSTALL_CONFIRMATION_REQUIRED": [],
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": [],
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": ["volume"],
+  "KB_INSTALL_DISK_INSUFFICIENT": ["availableMiB","requiredMiB","volume"],
   "KB_INSTALL_DOCTOR_INPUT_INVALID": [],
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": ["path","reason","removeCommand","repairCommand"],
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": [],
@@ -1810,13 +1835,16 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": [],
   "KB_ENV_PROFILE_MISMATCH": [],
   "KB_GATEWAY_RECOVERY_FAILED": [],
+  "KB_HOST_ACTIVE_WORK": [],
   "KB_HOST_ADAPTER_UNAVAILABLE": ["reason","slot"],
   "KB_HOST_ALREADY_RUNNING": [],
+  "KB_HOST_CONTROL_TIMEOUT": [],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": [],
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": ["actualInstallationId","expectedInstallationId","expectedPlatformRoot"],
+  "KB_HOST_IDENTITY_UNVERIFIED": [],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": [],
   "KB_HOST_SERVICE_ADDRESS_INVALID": ["service"],
@@ -1835,6 +1863,8 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_INSTALL_CONFIG_REQUIRED": ["field"],
   "KB_INSTALL_CONFIRMATION_REQUIRED": [],
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": [],
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": ["volume"],
+  "KB_INSTALL_DISK_INSUFFICIENT": ["availableMiB","requiredMiB","volume"],
   "KB_INSTALL_DOCTOR_INPUT_INVALID": [],
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": ["path","reason"],
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": [],
@@ -2141,13 +2171,16 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": ["logDirectory","package","task"],
   "KB_ENV_PROFILE_MISMATCH": [],
   "KB_GATEWAY_RECOVERY_FAILED": [],
+  "KB_HOST_ACTIVE_WORK": ["interruptCommand"],
   "KB_HOST_ADAPTER_UNAVAILABLE": ["slot"],
   "KB_HOST_ALREADY_RUNNING": ["nextCommand"],
+  "KB_HOST_CONTROL_TIMEOUT": [],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": [],
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": ["expectedPlatformRoot"],
+  "KB_HOST_IDENTITY_UNVERIFIED": [],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": [],
   "KB_HOST_SERVICE_ADDRESS_INVALID": [],
@@ -2166,6 +2199,8 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_INSTALL_CONFIG_REQUIRED": [],
   "KB_INSTALL_CONFIRMATION_REQUIRED": [],
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": [],
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": ["volume"],
+  "KB_INSTALL_DISK_INSUFFICIENT": ["volume"],
   "KB_INSTALL_DOCTOR_INPUT_INVALID": [],
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": ["removeCommand","repairCommand"],
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": [],
@@ -2472,13 +2507,16 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": ["logDirectory","package","task"],
   "KB_ENV_PROFILE_MISMATCH": [],
   "KB_GATEWAY_RECOVERY_FAILED": [],
+  "KB_HOST_ACTIVE_WORK": ["interruptCommand"],
   "KB_HOST_ADAPTER_UNAVAILABLE": ["reason","slot"],
   "KB_HOST_ALREADY_RUNNING": ["nextCommand"],
+  "KB_HOST_CONTROL_TIMEOUT": [],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": [],
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": ["actualInstallationId","expectedInstallationId","expectedPlatformRoot"],
+  "KB_HOST_IDENTITY_UNVERIFIED": [],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": [],
   "KB_HOST_SERVICE_ADDRESS_INVALID": ["service"],
@@ -2497,6 +2535,8 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_INSTALL_CONFIG_REQUIRED": ["field"],
   "KB_INSTALL_CONFIRMATION_REQUIRED": [],
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": [],
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": ["volume"],
+  "KB_INSTALL_DISK_INSUFFICIENT": ["availableMiB","requiredMiB","volume"],
   "KB_INSTALL_DOCTOR_INPUT_INVALID": [],
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": ["path","reason","removeCommand","repairCommand"],
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": [],
@@ -2803,13 +2843,16 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": [],
   "KB_ENV_PROFILE_MISMATCH": [],
   "KB_GATEWAY_RECOVERY_FAILED": [],
+  "KB_HOST_ACTIVE_WORK": [],
   "KB_HOST_ADAPTER_UNAVAILABLE": ["reason","slot"],
   "KB_HOST_ALREADY_RUNNING": [],
+  "KB_HOST_CONTROL_TIMEOUT": [],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": [],
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": ["actualInstallationId","expectedInstallationId","expectedPlatformRoot"],
+  "KB_HOST_IDENTITY_UNVERIFIED": [],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": [],
   "KB_HOST_SERVICE_ADDRESS_INVALID": ["service"],
@@ -2828,6 +2871,8 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_INSTALL_CONFIG_REQUIRED": ["field"],
   "KB_INSTALL_CONFIRMATION_REQUIRED": [],
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": [],
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": ["volume"],
+  "KB_INSTALL_DISK_INSUFFICIENT": ["availableMiB","requiredMiB","volume"],
   "KB_INSTALL_DOCTOR_INPUT_INVALID": [],
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": ["path","reason"],
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": [],
@@ -3134,13 +3179,16 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": ["logDirectory","package","task"],
   "KB_ENV_PROFILE_MISMATCH": [],
   "KB_GATEWAY_RECOVERY_FAILED": [],
+  "KB_HOST_ACTIVE_WORK": ["interruptCommand"],
   "KB_HOST_ADAPTER_UNAVAILABLE": ["slot"],
   "KB_HOST_ALREADY_RUNNING": ["nextCommand"],
+  "KB_HOST_CONTROL_TIMEOUT": [],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": [],
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": ["expectedPlatformRoot"],
+  "KB_HOST_IDENTITY_UNVERIFIED": [],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": [],
   "KB_HOST_SERVICE_ADDRESS_INVALID": [],
@@ -3159,6 +3207,8 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_INSTALL_CONFIG_REQUIRED": [],
   "KB_INSTALL_CONFIRMATION_REQUIRED": [],
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": [],
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": ["volume"],
+  "KB_INSTALL_DISK_INSUFFICIENT": ["volume"],
   "KB_INSTALL_DOCTOR_INPUT_INVALID": [],
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": ["removeCommand","repairCommand"],
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": [],
@@ -3465,13 +3515,16 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": ["logError","logPath"],
   "KB_ENV_PROFILE_MISMATCH": [],
   "KB_GATEWAY_RECOVERY_FAILED": [],
+  "KB_HOST_ACTIVE_WORK": ["items"],
   "KB_HOST_ADAPTER_UNAVAILABLE": [],
   "KB_HOST_ALREADY_RUNNING": ["pid","platformRoot"],
+  "KB_HOST_CONTROL_TIMEOUT": ["operation","timeoutMs"],
   "KB_HOST_CONTROL_UNAUTHORIZED": [],
   "KB_HOST_CONTROL_UNAVAILABLE": [],
   "KB_HOST_EXPOSURE_REFUSED": ["bindHost"],
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": [],
   "KB_HOST_IDENTITY_MISMATCH": [],
+  "KB_HOST_IDENTITY_UNVERIFIED": ["pid","platformRoot","reason"],
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": [],
   "KB_HOST_PROCESS_IDENTITY_STALE": ["gatewayUrl","pid","platformRoot","record"],
   "KB_HOST_SERVICE_ADDRESS_INVALID": [],
@@ -3490,6 +3543,8 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_INSTALL_CONFIG_REQUIRED": [],
   "KB_INSTALL_CONFIRMATION_REQUIRED": [],
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": [],
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": ["volume","paths"],
+  "KB_INSTALL_DISK_INSUFFICIENT": ["volume","requiredMiB","availableMiB","paths"],
   "KB_INSTALL_DOCTOR_INPUT_INVALID": [],
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": [],
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": ["id","kind","requiredRange","selectedVersion","target"],
@@ -3796,13 +3851,16 @@ export interface CatalogMessageTemplateParameters {
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": Record<never, never>;
   "KB_ENV_PROFILE_MISMATCH": Record<never, never>;
   "KB_GATEWAY_RECOVERY_FAILED": Record<never, never>;
+  "KB_HOST_ACTIVE_WORK": Record<never, never>;
   "KB_HOST_ADAPTER_UNAVAILABLE": { "reason": string; "slot": string };
   "KB_HOST_ALREADY_RUNNING": Record<never, never>;
+  "KB_HOST_CONTROL_TIMEOUT": Record<never, never>;
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<never, never>;
   "KB_HOST_CONTROL_UNAVAILABLE": Record<never, never>;
   "KB_HOST_EXPOSURE_REFUSED": Record<never, never>;
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": Record<never, never>;
   "KB_HOST_IDENTITY_MISMATCH": { "actualInstallationId": string; "expectedInstallationId": string; "expectedPlatformRoot": string };
+  "KB_HOST_IDENTITY_UNVERIFIED": Record<never, never>;
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": Record<never, never>;
   "KB_HOST_PROCESS_IDENTITY_STALE": Record<never, never>;
   "KB_HOST_SERVICE_ADDRESS_INVALID": { "service": string };
@@ -3821,6 +3879,8 @@ export interface CatalogMessageTemplateParameters {
   "KB_INSTALL_CONFIG_REQUIRED": { "field": string };
   "KB_INSTALL_CONFIRMATION_REQUIRED": Record<never, never>;
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": Record<never, never>;
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": { "volume": string };
+  "KB_INSTALL_DISK_INSUFFICIENT": { "availableMiB": string; "requiredMiB": string; "volume": string };
   "KB_INSTALL_DOCTOR_INPUT_INVALID": Record<never, never>;
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": { "path": string; "reason": string };
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": Record<never, never>;
@@ -4127,13 +4187,16 @@ export interface CatalogHintTemplateParameters {
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": { "logDirectory": string; "package": string; "task": string };
   "KB_ENV_PROFILE_MISMATCH": Record<never, never>;
   "KB_GATEWAY_RECOVERY_FAILED": Record<never, never>;
+  "KB_HOST_ACTIVE_WORK": { "interruptCommand": string };
   "KB_HOST_ADAPTER_UNAVAILABLE": { "slot": string };
   "KB_HOST_ALREADY_RUNNING": { "nextCommand": string };
+  "KB_HOST_CONTROL_TIMEOUT": Record<never, never>;
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<never, never>;
   "KB_HOST_CONTROL_UNAVAILABLE": Record<never, never>;
   "KB_HOST_EXPOSURE_REFUSED": Record<never, never>;
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": Record<never, never>;
   "KB_HOST_IDENTITY_MISMATCH": { "expectedPlatformRoot": string };
+  "KB_HOST_IDENTITY_UNVERIFIED": Record<never, never>;
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": Record<never, never>;
   "KB_HOST_PROCESS_IDENTITY_STALE": Record<never, never>;
   "KB_HOST_SERVICE_ADDRESS_INVALID": Record<never, never>;
@@ -4152,6 +4215,8 @@ export interface CatalogHintTemplateParameters {
   "KB_INSTALL_CONFIG_REQUIRED": Record<never, never>;
   "KB_INSTALL_CONFIRMATION_REQUIRED": Record<never, never>;
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": Record<never, never>;
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": { "volume": string };
+  "KB_INSTALL_DISK_INSUFFICIENT": { "volume": string };
   "KB_INSTALL_DOCTOR_INPUT_INVALID": Record<never, never>;
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": { "removeCommand": string; "repairCommand": string };
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": Record<never, never>;
@@ -4458,13 +4523,16 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_DEVKIT_TASK_LOG_UNAVAILABLE": Record<never, never>;
   "KB_ENV_PROFILE_MISMATCH": Record<never, never>;
   "KB_GATEWAY_RECOVERY_FAILED": Record<never, never>;
+  "KB_HOST_ACTIVE_WORK": Record<never, never>;
   "KB_HOST_ADAPTER_UNAVAILABLE": Record<never, never>;
   "KB_HOST_ALREADY_RUNNING": Record<never, never>;
+  "KB_HOST_CONTROL_TIMEOUT": Record<never, never>;
   "KB_HOST_CONTROL_UNAUTHORIZED": Record<never, never>;
   "KB_HOST_CONTROL_UNAVAILABLE": Record<never, never>;
   "KB_HOST_EXPOSURE_REFUSED": Record<never, never>;
   "KB_HOST_FOLDER_PICKER_UNAVAILABLE": Record<never, never>;
   "KB_HOST_IDENTITY_MISMATCH": Record<never, never>;
+  "KB_HOST_IDENTITY_UNVERIFIED": Record<never, never>;
   "KB_HOST_OPERATION_LOCK_UNSUPPORTED": Record<never, never>;
   "KB_HOST_PROCESS_IDENTITY_STALE": Record<never, never>;
   "KB_HOST_SERVICE_ADDRESS_INVALID": Record<never, never>;
@@ -4483,6 +4551,8 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_INSTALL_CONFIG_REQUIRED": Record<never, never>;
   "KB_INSTALL_CONFIRMATION_REQUIRED": Record<never, never>;
   "KB_INSTALL_DIAGNOSTIC_UNAVAILABLE": Record<never, never>;
+  "KB_INSTALL_DISK_CAPACITY_UNKNOWN": Record<never, never>;
+  "KB_INSTALL_DISK_INSUFFICIENT": Record<never, never>;
   "KB_INSTALL_DOCTOR_INPUT_INVALID": Record<never, never>;
   "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE": Record<never, never>;
   "KB_INSTALL_INCOMPATIBLE_COMPONENTS": Record<never, never>;

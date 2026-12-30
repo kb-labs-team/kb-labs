@@ -85,8 +85,8 @@ func TestAsyncRestartActiveWorkConflictAndFailClosed(t *testing.T) {
 
 	_, err := s.prepareRestart(context.Background(), control.PrepareRestartRequest{Interrupt: false})
 	var typed *diag.Diag
-	if !errors.As(err, &typed) || typed.Code != contracts.CodeRestartWorkInFlight {
-		t.Fatalf("got err=%v, want %s", err, contracts.CodeRestartWorkInFlight)
+	if !errors.As(err, &typed) || typed.Code != "KB_HOST_ACTIVE_WORK" {
+		t.Fatalf("got err=%v, want KB_HOST_ACTIVE_WORK", err)
 	}
 
 	s.QueryActiveWork = func(context.Context) ([]host.ActiveWorkItem, error) {
@@ -239,4 +239,27 @@ func mustRead(t *testing.T, p string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// case: S-468.7
+func TestAsyncRestartDrainsAndUndrainsOnActiveWork(t *testing.T) {
+	sup, previous := activeWorkSupervisor(t, `[{"kind":"project-runtime-draining","id":"proj-d","owningService":"host"}]`)
+	initial, err := previous.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = sup.prepareRestart(context.Background(), control.PrepareRestartRequest{Interrupt: false})
+	var typed *diag.Diag
+	if !errors.As(err, &typed) || typed.Code != "KB_HOST_ACTIVE_WORK" {
+		t.Fatalf("got err=%v, want KB_HOST_ACTIVE_WORK", err)
+	}
+	// Lease must have been released on active-work refusal.
+	if err := previous.Drain(context.Background(), "second-owner"); err != nil {
+		t.Fatalf("expected drain lease to be released: %v", err)
+	}
+	_ = previous.Undrain(context.Background(), "second-owner")
+	status, err := previous.Status(context.Background())
+	if err != nil || status.State != host.StateRunning || status.PID != initial.PID {
+		t.Fatalf("host after refusal = %+v, %v; want PID %d still running", status, err, initial.PID)
+	}
 }

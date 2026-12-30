@@ -24,6 +24,7 @@ type asyncRestartState struct {
 	prepareTimer  *time.Timer
 	lifecycleCtx  context.Context
 	inFlightPhase bool
+	drainToken    string
 }
 
 func newOperationID() (string, error) {
@@ -140,27 +141,73 @@ func (s *Supervisor) prepareRestart(ctx context.Context, req control.PrepareRest
 		}, nil
 	}
 
+	var drainToken string
 	if !req.Interrupt {
-		items, queryErr := s.queryActiveWork(ctx)
-		if queryErr != nil {
-			release()
-			return control.PrepareRestartResponse{}, queryErr
-		}
-		if len(items) > 0 {
-			release()
-			interruptCommand := contracts.ShellCommand("kb-create", "restart", "--platform-root", s.PlatformRoot, "--interrupt")
-			failure, buildErr := host.RestartWorkInFlight(items, interruptCommand)
-			if buildErr != nil {
-				return control.PrepareRestartResponse{}, buildErr
+		if s.QueryActiveWork != nil {
+			items, queryErr := s.QueryActiveWork(ctx)
+			if queryErr != nil {
+				release()
+				return control.PrepareRestartResponse{}, queryErr
 			}
-			return control.PrepareRestartResponse{}, failure
+			if len(items) > 0 {
+				release()
+				interruptCommand := contracts.ShellCommand("kb-create", "restart", "--platform-root", s.PlatformRoot, "--interrupt")
+				failure, buildErr := host.HostActiveWork(items, interruptCommand)
+				if buildErr != nil {
+					return control.PrepareRestartResponse{}, buildErr
+				}
+				return control.PrepareRestartResponse{}, failure
+			}
+		} else if process, ok := s.Runner.(*host.ProcessRunner); ok && !childExited(process) {
+			token, tokenErr := host.NewDrainToken()
+			if tokenErr != nil {
+				release()
+				return control.PrepareRestartResponse{}, tokenErr
+			}
+			if drainErr := process.Drain(ctx, token); drainErr != nil {
+				release()
+				return control.PrepareRestartResponse{}, drainErr
+			}
+			drainToken = token
+			items, queryErr := process.QueryActiveWork(ctx)
+			if queryErr != nil {
+				undrainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = process.Undrain(undrainCtx, drainToken)
+				cancel()
+				release()
+				return control.PrepareRestartResponse{}, queryErr
+			}
+			if len(items) > 0 {
+				undrainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = process.Undrain(undrainCtx, drainToken)
+				cancel()
+				release()
+				interruptCommand := contracts.ShellCommand("kb-create", "restart", "--platform-root", s.PlatformRoot, "--interrupt")
+				failure, buildErr := host.HostActiveWork(items, interruptCommand)
+				if buildErr != nil {
+					return control.PrepareRestartResponse{}, buildErr
+				}
+				return control.PrepareRestartResponse{}, failure
+			}
 		}
+	}
+
+	releaseWithUndrain := func() {
+		if drainToken != "" {
+			if process, ok := s.Runner.(*host.ProcessRunner); ok {
+				undrainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = process.Undrain(undrainCtx, drainToken)
+				cancel()
+			}
+			drainToken = ""
+		}
+		release()
 	}
 
 	_ = s.reconcileUpdateOpLocked()
 	_ = s.reconcileAbandonedStagingLocked(true)
 	if s.updateOp != nil && s.updateOp.Phase == "staging" && s.updateInFlight {
-		release()
+		releaseWithUndrain()
 		return control.PrepareRestartResponse{}, contracts.NewDiag(
 			"KB_UPDATE_CONFLICT",
 			fmt.Sprintf("Cannot restart while platform update %s is staging.", s.updateOp.OperationID),
@@ -172,7 +219,7 @@ func (s *Supervisor) prepareRestart(ctx context.Context, req control.PrepareRest
 	targetVersion := strings.TrimSpace(req.TargetVersion)
 	if reqUpdateOpID != "" {
 		if s.updateOp == nil || s.updateOp.OperationID != reqUpdateOpID || s.updateOp.Phase != "pendingRestart" {
-			release()
+			releaseWithUndrain()
 			return control.PrepareRestartResponse{}, contracts.NewDiag(
 				"KB_UPDATE_CONFLICT",
 				fmt.Sprintf("Update operation %s is no longer pending restart.", reqUpdateOpID),
@@ -189,7 +236,7 @@ func (s *Supervisor) prepareRestart(ctx context.Context, req control.PrepareRest
 			}
 		}
 	} else if s.updateOp != nil && s.updateOp.Phase == "pendingRestart" {
-		release()
+		releaseWithUndrain()
 		return control.PrepareRestartResponse{}, contracts.NewDiag(
 			"KB_UPDATE_CONFLICT",
 			fmt.Sprintf("Platform update %s is pending restart and must be bound by updateOperationId.", s.updateOp.OperationID),
@@ -200,7 +247,7 @@ func (s *Supervisor) prepareRestart(ctx context.Context, req control.PrepareRest
 
 	opID, err := newOperationID()
 	if err != nil {
-		release()
+		releaseWithUndrain()
 		return control.PrepareRestartResponse{}, err
 	}
 	now := time.Now().UTC()
@@ -223,10 +270,11 @@ func (s *Supervisor) prepareRestart(ctx context.Context, req control.PrepareRest
 		UpdatedAt:            now,
 	}
 	if err := s.persistRestartOperation(op); err != nil {
-		release()
+		releaseWithUndrain()
 		return control.PrepareRestartResponse{}, err
 	}
 	s.async.releaseLock = release
+	s.async.drainToken = drainToken
 	s.async.inFlightPhase = true
 	s.async.prepareTimer = time.AfterFunc(prepareExpiryWindow, func() {
 		s.expirePreparedRestart(opID)
@@ -252,6 +300,14 @@ func (s *Supervisor) expirePreparedRestart(operationID string) {
 	op.UpdatedAt = now
 	op.FinishedAt = &now
 	_ = s.persistRestartOperation(op)
+	if s.async.drainToken != "" {
+		if process, ok := s.Runner.(*host.ProcessRunner); ok {
+			undrainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = process.Undrain(undrainCtx, s.async.drainToken)
+			cancel()
+		}
+		s.async.drainToken = ""
+	}
 	if s.async.releaseLock != nil {
 		s.async.releaseLock()
 		s.async.releaseLock = nil
@@ -286,12 +342,14 @@ func (s *Supervisor) commitRestart(_ context.Context, req control.CommitRestartR
 		return control.CommitRestartResponse{}, err
 	}
 	release := s.async.releaseLock
+	drainToken := s.async.drainToken
 	s.async.releaseLock = nil
+	s.async.drainToken = ""
 	lifecycleCtx := s.async.lifecycleCtx
 	if lifecycleCtx == nil {
 		lifecycleCtx = context.Background()
 	}
-	go s.runAsyncRestart(lifecycleCtx, op, release)
+	go s.runAsyncRestart(lifecycleCtx, op, drainToken, release)
 	return control.CommitRestartResponse{OK: true, Protocol: control.ProtocolVersion, Operation: op}, nil
 }
 
@@ -312,21 +370,55 @@ func (s *Supervisor) finishRestartOperation(op control.RestartOperation, status 
 	s.mu.Unlock()
 }
 
-func (s *Supervisor) runAsyncRestart(ctx context.Context, op control.RestartOperation, release func()) {
+func (s *Supervisor) runAsyncRestart(ctx context.Context, op control.RestartOperation, drainToken string, release func()) {
 	if release != nil {
 		defer release()
 	}
 
-	// Re-check active work immediately before stopping the host (S-426.1).
+	undrainIfLeased := func() {
+		if drainToken == "" {
+			return
+		}
+		s.mu.Lock()
+		runner := s.Runner
+		s.mu.Unlock()
+		if process, ok := runner.(*host.ProcessRunner); ok {
+			undrainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = process.Undrain(undrainCtx, drainToken)
+			cancel()
+		}
+		drainToken = ""
+	}
+
+	// Re-check active work immediately before stopping the host (S-426.1 / S-468.7).
 	if !op.Interrupt {
 		s.mu.Lock()
+		hasHook := s.QueryActiveWork != nil
+		runner := s.Runner
 		items, queryErr := s.queryActiveWork(ctx)
 		s.mu.Unlock()
+		if !hasHook {
+			if process, ok := runner.(*host.ProcessRunner); ok && !childExited(process) && drainToken == "" {
+				token, tokenErr := host.NewDrainToken()
+				if tokenErr != nil {
+					s.finishRestartOperation(op, "failed", host.SanitizeRestartFailure(tokenErr, nil), false)
+					return
+				}
+				if drainErr := process.Drain(ctx, token); drainErr != nil {
+					s.finishRestartOperation(op, "failed", host.SanitizeRestartFailure(drainErr, nil), false)
+					return
+				}
+				drainToken = token
+				items, queryErr = process.QueryActiveWork(ctx)
+			}
+		}
 		if queryErr != nil {
+			undrainIfLeased()
 			s.finishRestartOperation(op, "failed", host.SanitizeRestartFailure(queryErr, nil), false)
 			return
 		}
 		if len(items) > 0 {
+			undrainIfLeased()
 			s.finishRestartOperation(op, "failed", "Active work started before restart stopped the host.", false)
 			return
 		}
@@ -334,6 +426,7 @@ func (s *Supervisor) runAsyncRestart(ctx context.Context, op control.RestartOper
 
 	activation, actErr := host.ActivateStagedConfig(s.PlatformRoot)
 	if actErr != nil {
+		undrainIfLeased()
 		s.finishRestartOperation(op, "failed", host.SanitizeRestartFailure(actErr, nil), false)
 		return
 	}
@@ -341,8 +434,11 @@ func (s *Supervisor) runAsyncRestart(ctx context.Context, op control.RestartOper
 		op.TargetConfigRevision = activation.TargetRevision
 	}
 
+	firstStop := true
+	shutdownRefusedWithoutSignal := false
 	startTarget := func(targetCtx context.Context) (host.Info, host.Runner, error) {
 		if s.RestartHost != nil {
+			firstStop = false
 			return s.RestartHost(targetCtx)
 		}
 		s.mu.Lock()
@@ -352,8 +448,19 @@ func (s *Supervisor) runAsyncRestart(ctx context.Context, op control.RestartOper
 		if !ok {
 			return host.Info{}, nil, fmt.Errorf("async restart requires the platform process runner")
 		}
-		if _, stopErr := process.Stop(targetCtx); stopErr != nil {
-			return host.Info{}, nil, stopErr
+		useLease := firstStop && !op.Interrupt && drainToken != ""
+		firstStop = false
+		if useLease {
+			_, stopErr := process.GracefulShutdownWithLease(targetCtx, drainToken)
+			drainToken = ""
+			if stopErr != nil {
+				shutdownRefusedWithoutSignal = true
+				return host.Info{}, nil, stopErr
+			}
+		} else {
+			if _, stopErr := process.Stop(targetCtx); stopErr != nil {
+				return host.Info{}, nil, stopErr
+			}
 		}
 		nextRunner, runnerErr := host.NewRunner(s.PlatformRoot)
 		if runnerErr != nil {
@@ -373,6 +480,14 @@ func (s *Supervisor) runAsyncRestart(ctx context.Context, op control.RestartOper
 	}
 
 	info, nextRunner, startErr := startTarget(ctx)
+	if shutdownRefusedWithoutSignal && startErr != nil {
+		// The live host was never signaled because /v1/shutdown did not return 200 OK.
+		if activation.Activated {
+			_ = host.RestoreLastKnownGoodConfig(s.PlatformRoot, activation)
+		}
+		s.finishRestartOperation(op, "failed", host.SanitizeRestartFailure(startErr, nil), false)
+		return
+	}
 	if startErr == nil {
 		op.Status = "verifying"
 		op.UpdatedAt = time.Now().UTC()

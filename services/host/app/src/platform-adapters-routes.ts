@@ -907,7 +907,7 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
           );
         }
         if (error instanceof LauncherControlError) {
-          if (error.code === "KB_RESTART_WORK_IN_FLIGHT") {
+          if (error.code === "KB_RESTART_WORK_IN_FLIGHT" || error.code === "KB_HOST_ACTIVE_WORK") {
             const items = Array.isArray(error.details?.items)
               ? (error.details.items as Array<{ kind: string; id: string; owningService: string }>)
               : [];
@@ -917,7 +917,7 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
                 : "kb-create restart --interrupt";
             return reply.code(409).send({
               ok: false,
-              error: createErrorEnvelope("KB_RESTART_WORK_IN_FLIGHT", {
+              error: createErrorEnvelope(error.code, {
                 details: { interruptCommand, items },
                 message: error.message,
                 ...(error.hint ? { hint: error.hint } : {}),

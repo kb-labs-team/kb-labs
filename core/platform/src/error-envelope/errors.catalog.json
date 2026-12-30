@@ -943,6 +943,48 @@
       "httpStatus": 500
     },
     {
+      "code": "KB_HOST_ACTIVE_WORK",
+      "area": "host",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "The host has active or indeterminate work and cannot be restarted safely.",
+      "hint": "Wait for active work to finish, or rerun with `{interruptCommand}`.",
+      "structuredDetailFields": [
+        "items"
+      ],
+      "requiredStructuredDetailFields": [
+        "items"
+      ],
+      "structuredDetailSchemas": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "id",
+              "owningService"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "owningService": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "httpStatus": 409
+    },
+    {
       "code": "KB_HOST_ALREADY_RUNNING",
       "area": "host",
       "stage": "start",
@@ -1009,6 +1051,21 @@
       "structuredDetailFields": ["paths"]
     },
     {
+      "code": "KB_HOST_CONTROL_TIMEOUT",
+      "area": "host",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "The host control request timed out before confirming shutdown; no OS signal was sent.",
+      "hint": "Check host health and active work, or rerun with --interrupt to force a restart.",
+      "structuredDetailFields": [
+        "operation",
+        "timeoutMs"
+      ],
+      "httpStatus": 504
+    },
+    {
       "code": "KB_HOST_CONTROL_UNAUTHORIZED",
       "area": "host",
       "stage": "run",
@@ -1054,6 +1111,22 @@
       "message": "The Gateway identifies as installation {actualInstallationId}, not the active platform root {expectedPlatformRoot} ({expectedInstallationId}).",
       "hint": "Run \"kb-create start --platform-root {expectedPlatformRoot}\" and retry the command.",
       "httpStatus": 500
+    },
+    {
+      "code": "KB_HOST_IDENTITY_UNVERIFIED",
+      "area": "host",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The target host process identity could not be verified; no OS signal was sent.",
+      "hint": "Inspect the recorded PID and platform root ownership before stopping or restarting manually.",
+      "structuredDetailFields": [
+        "pid",
+        "platformRoot",
+        "reason"
+      ],
+      "httpStatus": 409
     },
     {
       "code": "KB_HOST_PROCESS_IDENTITY_STALE",
@@ -1256,6 +1329,38 @@
       "message": "The launcher or CLI version {client} does not match the host version {host}.",
       "hint": "Run \"kb-create update\".",
       "httpStatus": 500
+    },
+    {
+      "code": "KB_INSTALL_DISK_CAPACITY_UNKNOWN",
+      "area": "install",
+      "stage": "preflight",
+      "severity": "warning",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Could not determine free disk space on volume {volume}; continuing under transactional rollback protection.",
+      "hint": "Ensure enough disk space is available on {volume}; the operation will roll back if ENOSPC occurs.",
+      "structuredDetailFields": [
+        "volume",
+        "paths"
+      ],
+      "httpStatus": 200
+    },
+    {
+      "code": "KB_INSTALL_DISK_INSUFFICIENT",
+      "area": "install",
+      "stage": "preflight",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Insufficient disk space on volume {volume}: {requiredMiB} MiB required, {availableMiB} MiB available.",
+      "hint": "Free disk space on {volume} or choose another directory with --platform-root.",
+      "structuredDetailFields": [
+        "volume",
+        "requiredMiB",
+        "availableMiB",
+        "paths"
+      ],
+      "httpStatus": 507
     },
     {
       "code": "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE",

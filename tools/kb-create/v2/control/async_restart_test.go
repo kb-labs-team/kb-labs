@@ -60,6 +60,34 @@ func TestAsyncRestartEndpointsAndConflictStatus(t *testing.T) {
 		t.Fatalf("conflict prepare: status=%d body=%s", status, body)
 	}
 
+	server.PrepareRestart = func(_ context.Context, _ PrepareRestartRequest) (PrepareRestartResponse, error) {
+		failure, err := host.HostActiveWork(
+			[]host.ActiveWorkItem{{Kind: host.ActiveWorkProjectRuntimeReload, ID: "proj-1", OwningService: "host"}},
+			"kb-create restart --interrupt",
+		)
+		if err != nil {
+			return PrepareRestartResponse{}, err
+		}
+		return PrepareRestartResponse{}, failure
+	}
+	status, body, _ = call(t, server, http.MethodPost, "/v1/host/restart/prepare", server.Token(), PrepareRestartRequest{Interrupt: false}, nil)
+	if status != http.StatusConflict || !strings.Contains(string(body), "KB_HOST_ACTIVE_WORK") {
+		t.Fatalf("host active work conflict prepare: status=%d body=%s", status, body)
+	}
+	server.PrepareRestart = func(_ context.Context, req PrepareRestartRequest) (PrepareRestartResponse, error) {
+		return PrepareRestartResponse{
+			OK:       true,
+			Protocol: ProtocolVersion,
+			Operation: RestartOperation{
+				OperationID: "rst_test_1",
+				Status:      "prepared",
+				Interrupt:   true,
+				StartedAt:   now,
+				UpdatedAt:   now,
+			},
+		}, nil
+	}
+
 	client, err := Connect(state)
 	if err != nil {
 		t.Fatal(err)

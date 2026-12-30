@@ -109,7 +109,7 @@ import { discoverAdapters } from "@kb-labs/core-runtime";
 import { createOnboardingRoute } from "./onboarding-route.js";
 import { createPluginEnableProposalService } from "./plugin-enable-proposals.js";
 import { sendData, sendEnvelope } from "./envelope.js";
-import { startHostActiveWorkControl } from "./active-work-control.js";
+import { shouldRejectWhileDraining, startHostActiveWorkControl } from "./active-work-control.js";
 import {
   parseHostSettings,
   type HostModuleId,
@@ -725,13 +725,41 @@ export async function createHostConfig(
       });
       const hostControlCredential =
         process.env[catalogEnvironmentVariables.KB_HOST_CONTROL_TOKEN];
+      let hostDraining = false;
       const activeWorkControl = hostControlCredential
         ? await startHostActiveWorkControl(
             hostControlCredential,
             ctx.activeWork,
             manager,
+            {
+              onDrainStart: () => {
+                hostDraining = true;
+                manager.beginDrain();
+              },
+              onDrainEnd: () => {
+                hostDraining = false;
+                manager.endDrain();
+              },
+              onShutdown: () => {
+                hostDraining = true;
+                process.emit("SIGTERM", "SIGTERM");
+              },
+            },
           )
         : undefined;
+      const drainGateRoutes: HostRoutes = Object.assign(
+        async (app: Parameters<HostRoutes>[0]) => {
+          app.addHook("onRequest", async (request, reply) => {
+            if (hostDraining && shouldRejectWhileDraining(request.method, request.url)) {
+              return reply.code(503).send({
+                ok: false,
+                error: "Host is draining for restart.",
+              });
+            }
+          });
+        },
+        { [Symbol.for("skip-override")]: true },
+      );
       const refreshScheduledProjects = async (): Promise<void> => {
         const scheduled = await findScheduledProjects(registry);
         await manager.syncScheduledProjects(scheduled);
@@ -1280,6 +1308,7 @@ export async function createHostConfig(
           projectServiceTransport:
             createProjectServiceTransport(projectRouting),
           hostRoutes: combineHostRoutes(
+            drainGateRoutes,
             createProjectsRoutes({ registry, manager, authEnabled, getRbac }),
             createOnboardingRoute({ platformRoot: ctx.platformRoot }),
             pluginRegistryRoutes,

@@ -769,7 +769,7 @@ func TestRestartRefusesActiveWorkBeforeStoppingUnlessInterrupted(t *testing.T) {
 	}
 	pid := started["host"].(map[string]any)["pid"].(float64)
 	refused, code, output := inst.run("restart", "--json")
-	if code != 1 || errorCode(refused) != "KB_RESTART_WORK_IN_FLIGHT" {
+	if code != 1 || errorCode(refused) != "KB_HOST_ACTIVE_WORK" {
 		t.Fatalf("restart with active work: code=%d payload=%#v output=%s", code, refused, output)
 	}
 	failure := refused["error"].(map[string]any)

@@ -10,19 +10,35 @@ import (
 )
 
 func TerminateProcessIfIdentity(pid int, processIdentity string) bool {
-	return signalWithProcessIdentity(pid, processIdentity, func() error { return syscall.Kill(pid, syscall.SIGTERM) })
+	return signalPIDWithIdentity(pid, processIdentity, "", syscall.SIGTERM) == nil
 }
 
 func KillProcessIfIdentity(pid int, processIdentity string) bool {
-	return signalWithProcessIdentity(pid, processIdentity, func() error { return syscall.Kill(pid, syscall.SIGKILL) })
+	return signalPIDWithIdentity(pid, processIdentity, "", syscall.SIGKILL) == nil
 }
 
 func TerminateProcessGroupIfIdentity(pid int, processIdentity string) bool {
-	return signalWithProcessIdentity(pid, processIdentity, func() error { return child.TerminateTree(pid) })
+	return signalProcessGroupWithIdentity(pid, processIdentity, "", syscall.SIGTERM, func() error { return child.TerminateTree(pid) }) == nil
 }
 
 func KillProcessGroupIfIdentity(pid int, processIdentity string) bool {
-	return signalWithProcessIdentity(pid, processIdentity, func() error { return child.KillTree(pid) })
+	return signalProcessGroupWithIdentity(pid, processIdentity, "", syscall.SIGKILL, func() error { return child.KillTree(pid) }) == nil
+}
+
+func TerminateProcessGroupVerified(pid int, processIdentity, platformRoot string) error {
+	return signalProcessGroupWithIdentity(pid, processIdentity, platformRoot, syscall.SIGTERM, func() error { return child.TerminateTree(pid) })
+}
+
+func KillProcessGroupVerified(pid int, processIdentity, platformRoot string) error {
+	return signalProcessGroupWithIdentity(pid, processIdentity, platformRoot, syscall.SIGKILL, func() error { return child.KillTree(pid) })
+}
+
+func TerminateProcessVerified(pid int, processIdentity, platformRoot string) error {
+	return signalPIDWithIdentity(pid, processIdentity, platformRoot, syscall.SIGTERM)
+}
+
+func KillProcessVerified(pid int, processIdentity, platformRoot string) error {
+	return signalPIDWithIdentity(pid, processIdentity, platformRoot, syscall.SIGKILL)
 }
 
 // ProcessAlive reports whether pid is a running process (EPERM still means it exists; an unreaped zombie does not count).

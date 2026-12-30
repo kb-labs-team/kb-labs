@@ -365,6 +365,7 @@ func (s *Server) failWith(w http.ResponseWriter, err error) {
 		if typed.Code == contracts.CodeHostAlreadyRunning ||
 			typed.Code == contracts.CodeOperationInProgress ||
 			typed.Code == contracts.CodeRestartWorkInFlight ||
+			typed.Code == "KB_HOST_ACTIVE_WORK" ||
 			typed.Code == "KB_UPDATE_CONFLICT" ||
 			typed.Code == "KB_UPDATE_STALE_PLAN" ||
 			typed.Code == "KB_UPDATE_INCOMPATIBLE" {
