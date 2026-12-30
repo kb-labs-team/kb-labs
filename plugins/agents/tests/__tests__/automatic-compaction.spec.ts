@@ -245,7 +245,29 @@ it.each([false, true])('bounds file evidence before automatic batching and prote
   expect(source).toMatch(/archive.txt.*first section.*excerpt.*last section.*Visible conclusion/s);
   expect(source).not.toMatch(/internal draft|buried-data|fileContent/);
   const state = await ContextHistory.read(root, id);
-  expect(state.summary?.text).toBe(changed ? summary.text : 'Bounded recap');
+  expect(state.summary?.text).toBe(changed ? summary.text : summary.text + '\n\nBounded recap');
   expect(state.proposal).toBeUndefined();
   expect((await manager.getTurns(id)).find(t => t.sequence === 2)?.steps).toEqual(record(changed ? updated : output).steps);
+});
+
+// case: S-370.112
+it.each(['append', 'consolidate', 'empty'] as const)('protects prior summary during an automatic merge (%s)', async mode => {
+  const {root, id, manager, runner} = await setup();
+  const previous = {throughSequence: 1, text: mode === 'consolidate' ? 'a'.repeat(3200) : 'Retain the original format.'};
+  await ContextHistory.copySummary(root, id, previous);
+  await manager.storeTurnSnapshot(id, userTurn(2, 'Change one field. ' + 'x'.repeat(7500)));
+  vi.mocked(summarizeContext).mockResolvedValueOnce(mode === 'empty' ? '  ' : 'Later correction.');
+  const result = await runner['loadConversationMessages']();
+  expect(summarizeContext).toHaveBeenCalledOnce();
+  const [, , items, , , prior] = vi.mocked(summarizeContext).mock.calls[0]!;
+  expect(prior).toBe(mode === 'consolidate' ? previous.text : undefined);
+  expect(items.map(item => item.sequence)).toEqual([2]);
+  const {summary} = await ContextHistory.read(root, id);
+  if (mode === 'empty') {
+    expect(summary).toEqual(previous);
+  } else {
+    expect(summary?.throughSequence).toBe(2);
+    expect(summary?.text).toBe(mode === 'append' ? previous.text + '\n\nLater correction.' : 'Later correction.');
+    expect(result.messages[0]?.content).toContain(summary!.text);
+  }
 });

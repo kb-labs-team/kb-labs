@@ -868,13 +868,23 @@ export class SDKAgentRunner implements IAgentRunner {
           const eligible = automaticCompactionPrefix(turns);
           const before = replayTokens(eligible, context.summary?.throughSequence ?? 0) +
             (context.summary ? Math.ceil(context.summary.text.length / 4) : 0);
-          const target = Math.min(3200, Math.max(100, before * 2));
+          const minimum = 100;
+          const target = Math.min(3200, Math.max(minimum, before * 2));
           const proposal = await ContextHistory.propose(root, sessionId, eligible,
-            `Automatic compaction. Target ${target} characters. Use concise notes. Avoid repeating boilerplate or archived file data.`,
+            'Use concise notes. Avoid repeating boilerplate or archived file data.',
             async (items, instructions, previous) => {
-              const summary = await summarizeContext(root, sessionId, items, instructions, this.config.runId, previous?.text,
-                delta => { this.totalTokens += delta; });
-              return retainPreFallbackAnswer(summary, items, eligible, previous);
+              // Preserve completed history verbatim while the new segment has room.
+              // Consolidate when full, or when continuing a split oversized turn.
+              const prior = previous ? previous.text + '\n\n' : '';
+              const append = previous && previous.throughSequence === context.summary?.throughSequence &&
+                target - prior.length >= minimum;
+              const prefix = append ? prior : '';
+              const guidance = `Automatic compaction. Target ${target - prefix.length} characters. ${instructions}` +
+                (append ? ' Record only these later events, including relative updates in their original terms.' : '');
+              const summary = await summarizeContext(root, sessionId, items, guidance, this.config.runId,
+                append ? undefined : previous?.text, delta => { this.totalTokens += delta; });
+              if (!summary.trim()) {return summary;}
+              return prefix + retainPreFallbackAnswer(summary, items, eligible, previous);
             }, 'automatic');
           pendingProposalId = proposal.proposalId;
           turns = await manager.getTurns(sessionId);
