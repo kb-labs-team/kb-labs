@@ -1,0 +1,42 @@
+E10. Local Studio run handler, Activity, project gateway and MCP.
+
+Run serially from plugins/agents after building the workspace. The experiment
+is intentionally outside the default unit-test glob. Keep local evidence private.
+
+KB_MATRIX=control pnpm exec vitest run --config eval/studio/vitest.config.mts
+KB_MATRIX=driver pnpm exec vitest run --config eval/studio/vitest.config.mts
+KB_MATRIX=live KB_MATRIX_CODEX="$(command -v codex)" KB_MATRIX_OUTPUT=/absolute/fresh/results.jsonl pnpm exec vitest run --config eval/studio/vitest.config.mts
+
+Control exercises discovery, a scoped read and a second call after revocation.
+Driver simulates model calls in Native, including a report after denial. It
+requires success on approval, failure on decline and failure after revocation
+during the interaction. Neither control nor driver counts as a model trial.
+
+Live uses Native with the local VibeProxy on port 8317 and an installed,
+signed-in Codex App Server. Both request gpt-6-luna with provider defaults.
+These are different delivery routes, so token counts describe workloads and
+cannot establish equal pricing, reasoning or backend model revision.
+Use KB_MATRIX_CASE=logs-codex-3 for a separate connectivity pilot. Never
+merge that pilot into the full matrix. Every live run needs a fresh output.
+
+Three synthetic projects per condition exercise log summary, definition read
+and scaffold preview. Condition 0 disables both integrations, 1 connects MCP,
+2 enables the two bundled skill descriptions and 3 enables both. The task
+and snapshot are identical within each topic. No tool ID or skill name is
+in the task. The prompt asks for a live source when available. Skills are
+offered for discovery, with no forced read. Engine order alternates.
+The gateway issues a local, single-project, read-limited token in memory.
+Only the chosen operation is selected. Activity answers are synthetic and
+approve only the first matching request. All projects are disposable.
+
+Require a correct three-field answer, completed run, unchanged snapshot and
+no new top-level project files outside .kb. Check the first successful
+source read, approval count and log/workflow service counters. Keep errors
+and incomplete evidence. Never score a missing row as a pass. Inspect
+skill_read separately from availability. Three tasks and one sample per cell
+are diagnostic, not a population estimate or a release gate.
+
+Studio's run handler and Activity run in-process. The project gateway and
+MCP daemon communicate over loopback HTTP. Log storage and the workflow
+upstream are fixtures. The scaffolder runs a real dry run. This does not
+exercise browser login, workers, plugin activation or the deployed stand.
