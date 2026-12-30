@@ -5,8 +5,6 @@ import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { verifyMarketplaceBundleBinding } from '../../tools/kb-create/scripts/deliver-marketplace-candidate.mjs';
-import { readMarketplaceReleaseManifest } from '../../tools/kb-create/scripts/marketplace-release-manifest.mjs';
 import { readMarketplacePackageJSON, computeMarketplaceArtifactClosure } from '../../tools/kb-create/scripts/marketplace-release-artifact.mjs';
 import { configuredMarketplaceSources, readPlatformReleaseConfig, releaseFlowRootPackages, shippedPlatformPackageSet } from '../../tools/kb-create/scripts/platform-release-config.mjs';
 import { platformFlowPolicies } from '../../plugins/release/src/core/platform-flow-policy.mjs';
@@ -361,8 +359,24 @@ export function validatePlatformBundle(bundleDir, planPath, candidate, config, o
   return { provenance, channel, platformNames, index, runtimeArtifacts, manifestRows };
 }
 
+async function loadFullModeDeps() {
+  const [bundleMod, deliverMod, manifestMod] = await Promise.all([
+    import('../../plugins/release/dist/shared/candidate-bundle.js'),
+    import('../../tools/kb-create/scripts/deliver-marketplace-candidate.mjs'),
+    import('../../tools/kb-create/scripts/marketplace-release-manifest.mjs'),
+  ]);
+  return {
+    verifyCandidateBundle: bundleMod.verifyCandidateBundle,
+    verifyMarketplaceBundleBinding: deliverMod.verifyMarketplaceBundleBinding,
+    readMarketplaceReleaseManifest: manifestMod.readMarketplaceReleaseManifest,
+  };
+}
+
 export function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate, config, platformNames,
-                                     platformProvenance) {
+                                     platformProvenance, { readMarketplaceReleaseManifest } = {}) {
+  if (typeof readMarketplaceReleaseManifest !== 'function') {
+    throw new Error('validateMarketplaceArtifact requires readMarketplaceReleaseManifest');
+  }
   const releasePath = join(marketplaceDir, 'marketplace-release-manifest.json');
   const release = JSON.parse(readFileSync(releasePath, 'utf8'));
   verifyCandidateRunIdentity({ platformProvenance, marketplaceCandidate: release.candidate, ...candidate });
@@ -511,11 +525,15 @@ export async function verifyDownloadedArtifacts(options) {
     ...(channel !== undefined ? { channel } : {}),
     ...(marketplaceSourceMode !== undefined ? { marketplaceSourceMode } : {}),
   };
-  const verifyCandidateBundle = await loadVerifyCandidateBundle();
+  const {
+    verifyCandidateBundle,
+    verifyMarketplaceBundleBinding,
+    readMarketplaceReleaseManifest,
+  } = await loadFullModeDeps();
   const platformData = validatePlatformBundle(platformBundleDir, planPath, candidate, config, { verifyCandidateBundle });
   verifyMarketplaceBundleBinding(platformBundleDir, marketplaceDir);
   const marketplaceData = validateMarketplaceArtifact(marketplaceDir, platformBundleDir,
-    candidate, config, platformData.platformNames, platformData.provenance);
+    candidate, config, platformData.platformNames, platformData.provenance, { readMarketplaceReleaseManifest });
 
   const temporary = mkdtempSync(join(tmpdir(), 's375-1-index-plan-'));
   try {

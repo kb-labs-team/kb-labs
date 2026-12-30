@@ -22,6 +22,7 @@ import {
   writeEvidenceFile,
 } from './verify_release_candidate_artifacts.mjs';
 import { createMarketplaceReleaseManifest } from '../kb-create/scripts/marketplace-release-artifact.mjs';
+import { readMarketplaceReleaseManifest } from '../kb-create/scripts/marketplace-release-manifest.mjs';
 import { createCandidateBundle, verifyCandidateBundle } from '../../plugins/release/dist/shared/candidate-bundle.js';
 
 const candidateId = 'candidate-353';
@@ -398,6 +399,7 @@ test('S-375.1 validateMarketplaceArtifact accepts canary source on canary and fa
       canaryOk.marketplaceDir, canaryOk.bundleDir,
       { candidateId, commitSha, runId, version: canaryVersion, channel: 'canary' },
       canaryOk.config, new Set(), { candidateId, commit: commitSha, flow: 'platform', version: canaryVersion, workflowRunId: runId, channel: 'canary' },
+      { readMarketplaceReleaseManifest },
     );
     assert.equal(canaryResult.marketplaceDefaults[0].source.url, 'https://npm.kblabs.ru');
 
@@ -405,12 +407,14 @@ test('S-375.1 validateMarketplaceArtifact accepts canary source on canary and fa
       canaryWrong.marketplaceDir, canaryWrong.bundleDir,
       { candidateId, commitSha, runId, version: canaryVersion, channel: 'canary' },
       canaryWrong.config, new Set(), { candidateId, commit: commitSha, flow: 'platform', version: canaryVersion, workflowRunId: runId, channel: 'canary' },
+      { readMarketplaceReleaseManifest },
     ), /source is not declared in platform marketplace\.sources/);
 
     const stableResult = validateMarketplaceArtifact(
       stableOk.marketplaceDir, stableOk.bundleDir,
       { candidateId, commitSha, runId, version: stableVersion, channel: 'stable' },
       stableOk.config, new Set(), { candidateId, commit: commitSha, flow: 'platform', version: stableVersion, workflowRunId: runId, channel: 'stable' },
+      { readMarketplaceReleaseManifest },
     );
     assert.equal(stableResult.marketplaceDefaults[0].source.url, 'https://registry.npmjs.org');
 
@@ -418,6 +422,7 @@ test('S-375.1 validateMarketplaceArtifact accepts canary source on canary and fa
       stableWrong.marketplaceDir, stableWrong.bundleDir,
       { candidateId, commitSha, runId, version: stableVersion, channel: 'stable' },
       stableWrong.config, new Set(), { candidateId, commit: commitSha, flow: 'platform', version: stableVersion, workflowRunId: runId, channel: 'stable' },
+      { readMarketplaceReleaseManifest },
     ), /source is not declared in platform marketplace\.sources/);
   } finally {
     for (const dir of createdRoots) rmSync(dir, { recursive: true, force: true });
