@@ -19,8 +19,32 @@ import (
 )
 
 const (
-	BootstrapSchema       = "kb.marketplace.bootstrap/v1"
-	BootstrapResultSchema = "kb.marketplace.bootstrap-result/v1"
+	BootstrapSchema         = "kb.marketplace.bootstrap/v1"
+	BootstrapResultSchema   = "kb.marketplace.bootstrap-result/v1"
+	BootstrapProgressSchema = "kb.marketplace.bootstrap-progress/v1"
+)
+
+type BootstrapProgressEvent struct {
+	Schema     string `json:"schema"`
+	OpID       string `json:"opId"`
+	Stage      string `json:"stage"`
+	SourceKind string `json:"sourceKind,omitempty"`
+	Completed  int    `json:"completed"`
+	Total      int    `json:"total"`
+	ElapsedMs  int64  `json:"elapsedMs"`
+	Status     string `json:"status"`
+}
+
+var (
+	safeProgressStages = map[string]struct{}{
+		"validate": {}, "prepare": {}, "materialize": {}, "resolve": {}, "verify": {}, "commit": {}, "rollback": {}, "complete": {}, "heartbeat": {},
+	}
+	safeProgressSourceKinds = map[string]struct{}{
+		"": {}, "registry": {}, "npm": {}, "mixed": {}, "local": {}, "cache": {},
+	}
+	safeProgressStatuses = map[string]struct{}{
+		"started": {}, "running": {}, "ok": {}, "failed": {}, "heartbeat": {},
+	}
 )
 
 var (
@@ -213,6 +237,11 @@ type MachineBootstrapper struct {
 	Offline            bool
 	MutationLock       MutationLockToken
 	MarketplaceSources *contracts.MarketplaceSources
+	// ProgressWriter receives validated, redacted kb.marketplace.bootstrap-progress/v1
+	// NDJSON lines streamed live from stderr while the bootstrap subprocess runs.
+	ProgressWriter io.Writer
+	// ProgressHandler receives each validated, redacted bootstrap progress event live.
+	ProgressHandler func(BootstrapProgressEvent)
 }
 
 // bootstrapInstallFailure carries only values checked against the local enum
@@ -371,11 +400,18 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 		runner = toolchain.Run
 	}
 	env := bootstrapEnvironment(request.Pnpm, kbHome, bootstrapper.MarketplaceSources)
+	var liveStderr func(string)
+	if bootstrapper.ProgressWriter != nil || bootstrapper.ProgressHandler != nil {
+		redactions := collectBootstrapRedactions(bootstrapper.MarketplaceSources, env)
+		liveStderr = newBootstrapProgressForwarder(bootstrapper.ProgressWriter, bootstrapper.ProgressHandler, redactions)
+	}
 	command, runErr := runner(ctx, toolchain.Invocation{
 		Tool: "Marketplace bootstrap", Executable: nodePath,
 		Args: []string{entrypoint, "bootstrap-adapters", "--json"}, Dir: stageRoot,
 		Operation: toolchain.OperationPackageManager, Env: env, SafeCaptureOutput: true,
 		MaxCapturedOutputBytes: 64 * 1024, Stdin: bytes.NewReader(input),
+		LiveStderrLineWriter: liveStderr,
+		Redactions:           collectBootstrapRedactions(bootstrapper.MarketplaceSources, env),
 	})
 	var envelope BootstrapEnvelope
 	if err := json.Unmarshal([]byte(command.Stdout), &envelope); err != nil {
@@ -977,6 +1013,8 @@ func bootstrapEnvironment(pnpm BootstrapPnpm, kbHome string, sources *contracts.
 		"npm_config_store_dir=" + pnpm.StoreDir,
 		"npm_config_offline=" + fmt.Sprintf("%t", pnpm.Offline),
 		"npm_config_auto_install_peers=false",
+		"npm_config_userconfig=" + os.DevNull,
+		"npm_config_globalconfig=" + os.DevNull,
 		"PNPM_HOME=" + pnpm.CacheDir,
 		"PNPM_STORE_DIR=" + pnpm.StoreDir,
 		"PATH=" + strings.Join([]string{filepath.Dir(pnpm.Node), "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}, string(os.PathListSeparator)),
@@ -988,7 +1026,13 @@ func bootstrapEnvironment(pnpm BootstrapPnpm, kbHome string, sources *contracts.
 	}
 	if sources != nil {
 		for _, name := range []string{sources.SigningPublicKeyEnv, sources.RegistryTokenEnv} {
+			if pnpm.Offline && name == sources.RegistryTokenEnv {
+				continue
+			}
 			if validBootstrapEnvironmentName(name) && name != contracts.InternalMarketplaceRegistryPublicKeyEnv {
+				if strings.EqualFold(name, "NPM_TOKEN") || strings.EqualFold(name, "NODE_AUTH_TOKEN") {
+					continue
+				}
 				allowed[name] = struct{}{}
 			}
 		}
@@ -997,7 +1041,9 @@ func bootstrapEnvironment(pnpm BootstrapPnpm, kbHome string, sources *contracts.
 		contracts.InternalMarketplaceRegistryPublicKeyEnv: {},
 		"KB_HOME": {}, "COREPACK_HOME": {}, "XDG_CACHE_HOME": {}, "XDG_DATA_HOME": {}, "XDG_STATE_HOME": {},
 		"npm_config_cache": {}, "npm_config_devdir": {}, "npm_config_store_dir": {}, "npm_config_offline": {},
-		"npm_config_auto_install_peers": {}, "PNPM_HOME": {}, "PNPM_STORE_DIR": {}, "PATH": {},
+		"npm_config_auto_install_peers": {}, "npm_config_userconfig": {}, "npm_config_globalconfig": {},
+		"NPM_TOKEN": {}, "NODE_AUTH_TOKEN": {},
+		"PNPM_HOME": {}, "PNPM_STORE_DIR": {}, "PATH": {},
 	}
 	if sources != nil && sources.SigningPublicKey != "" {
 		if canonicalPEM, err := contracts.CanonicalizeEd25519PublicKeyPEM(sources.SigningPublicKey); err == nil {
@@ -1018,6 +1064,104 @@ func bootstrapEnvironment(pnpm BootstrapPnpm, kbHome string, sources *contracts.
 		entries = append(entries, item)
 	}
 	return entries
+}
+
+func collectBootstrapRedactions(sources *contracts.MarketplaceSources, env []string) []string {
+	var secrets []string
+	seen := map[string]struct{}{}
+	add := func(value string) {
+		if value == "" {
+			return
+		}
+		if _, ok := seen[value]; !ok {
+			seen[value] = struct{}{}
+			secrets = append(secrets, value)
+		}
+	}
+	if sources != nil {
+		add(sources.RegistryTokenEnv)
+		envMap := make(map[string]string, len(env))
+		for _, item := range env {
+			if k, v, ok := strings.Cut(item, "="); ok {
+				envMap[k] = v
+			}
+		}
+		if sources.RegistryTokenEnv != "" {
+			add(envMap[sources.RegistryTokenEnv])
+		}
+		if sources.SigningPublicKey != "" {
+			add(sources.SigningPublicKey)
+		}
+	}
+	return secrets
+}
+
+func newBootstrapProgressForwarder(writer io.Writer, handler func(BootstrapProgressEvent), redactions []string) func(string) {
+	return func(line string) {
+		event, ok := parseBootstrapProgressLine(line, redactions)
+		if !ok {
+			return
+		}
+		if writer != nil {
+			if encoded, err := json.Marshal(event); err == nil {
+				_, _ = writer.Write(append(encoded, '\n'))
+			}
+		}
+		if handler != nil {
+			handler(event)
+		}
+	}
+}
+
+func parseBootstrapProgressLine(line string, redactions []string) (BootstrapProgressEvent, bool) {
+	trimmed := strings.TrimSpace(line)
+	if len(trimmed) == 0 || len(trimmed) > 4096 || trimmed[0] != '{' {
+		return BootstrapProgressEvent{}, false
+	}
+	var event BootstrapProgressEvent
+	if err := json.Unmarshal([]byte(trimmed), &event); err != nil {
+		return BootstrapProgressEvent{}, false
+	}
+	if event.Schema != BootstrapProgressSchema {
+		return BootstrapProgressEvent{}, false
+	}
+	if _, ok := safeProgressStages[event.Stage]; !ok {
+		return BootstrapProgressEvent{}, false
+	}
+	if _, ok := safeProgressSourceKinds[event.SourceKind]; !ok {
+		event.SourceKind = ""
+	}
+	if _, ok := safeProgressStatuses[event.Status]; !ok {
+		return BootstrapProgressEvent{}, false
+	}
+	opID := sanitizeDiagnosticString(event.OpID, 128)
+	for _, secret := range redactions {
+		if secret != "" {
+			opID = strings.ReplaceAll(opID, secret, "[REDACTED]")
+		}
+	}
+	if opID == "" {
+		return BootstrapProgressEvent{}, false
+	}
+	if event.Completed < 0 {
+		event.Completed = 0
+	}
+	if event.Total < 0 {
+		event.Total = 0
+	}
+	if event.ElapsedMs < 0 {
+		event.ElapsedMs = 0
+	}
+	return BootstrapProgressEvent{
+		Schema:     BootstrapProgressSchema,
+		OpID:       opID,
+		Stage:      event.Stage,
+		SourceKind: event.SourceKind,
+		Completed:  event.Completed,
+		Total:      event.Total,
+		ElapsedMs:  event.ElapsedMs,
+		Status:     event.Status,
+	}, true
 }
 
 func validBootstrapEnvironmentName(name string) bool {

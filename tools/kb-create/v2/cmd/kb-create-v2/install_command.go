@@ -22,7 +22,6 @@ import (
 	"github.com/kb-labs/create/v2/catalog"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/host"
-	"github.com/kb-labs/create/v2/preflight"
 	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/scenario"
 	"github.com/kb-labs/create/v2/secrets"
@@ -110,8 +109,15 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		if failure := validateInstallTarget(root); failure != nil {
 			return applyCommandResult{}, failure
 		}
-		if err := preflight.CheckInstallResources(root); err != nil {
-			return applyCommandResult{}, asDiag(err)
+		if pathExists(filepath.Join(root, "ownership.json")) {
+			if layout, layoutErr := versionroot.ForPlatformPath(root); layoutErr == nil {
+				if _, recoverErr := layout.RecoverInstallerTx(); recoverErr != nil {
+					return applyCommandResult{}, asDiag(recoverErr)
+				}
+			}
+		}
+		if _, preflightErr := checkCommandDiskPreflight(root); preflightErr != nil {
+			return applyCommandResult{}, preflightErr
 		}
 		bootstrapCompleted, err = (secrets.Store{PlatformRoot: root}).BootstrapCompleted()
 		if err != nil {
@@ -137,8 +143,15 @@ func install(ctx context.Context, input installCommandInput, deps commandDepende
 		if failure := validateInstallTarget(root); failure != nil {
 			return applyCommandResult{}, failure
 		}
-		if err := preflight.CheckInstallResources(root); err != nil {
-			return applyCommandResult{}, asDiag(err)
+		if pathExists(filepath.Join(root, "ownership.json")) {
+			if layout, layoutErr := versionroot.ForPlatformPath(root); layoutErr == nil {
+				if _, recoverErr := layout.RecoverInstallerTx(); recoverErr != nil {
+					return applyCommandResult{}, asDiag(recoverErr)
+				}
+			}
+		}
+		if _, preflightErr := checkCommandDiskPreflight(root); preflightErr != nil {
+			return applyCommandResult{}, preflightErr
 		}
 		source, err := catalog.LoadReleaseIndex(index, input.Index != "")
 		if err != nil {

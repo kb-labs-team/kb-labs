@@ -33,10 +33,11 @@ type Response struct {
 	PendingRestart   *contracts.PendingRestart `json:"pendingRestart,omitempty"`
 	Retention        *RetentionReport          `json:"retention,omitempty"`
 	Profile          string                    `json:"profile,omitempty"`
-	Installation     *Section                  `json:"installation,omitempty"`
-	Platform         *Section                  `json:"platform,omitempty"`
-	Findings         []Finding                 `json:"findings"`
-	Repair           RepairPlan                `json:"repair"`
+	Installation        *Section                       `json:"installation,omitempty"`
+	Platform            *Section                       `json:"platform,omitempty"`
+	MarketplaceLoopback []MarketplaceLockLoopbackEntry `json:"marketplaceLoopback,omitempty"`
+	Findings            []Finding                      `json:"findings"`
+	Repair              RepairPlan                     `json:"repair"`
 }
 
 type RetentionReport struct {

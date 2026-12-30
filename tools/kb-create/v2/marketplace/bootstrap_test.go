@@ -1,6 +1,7 @@
 package marketplace
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -951,5 +952,64 @@ func TestVerifyStagedBootstrapStateRejectsChangedLocalRowResolvedPathOrLink(t *t
 				t.Fatalf("got error %v, want %q", err, want)
 			}
 		})
+	}
+}
+
+// case: S-468.10
+func TestBootstrapEnvironmentOfflineIsolatesConfigAndTokens(t *testing.T) {
+	t.Setenv("NPM_TOKEN", "ambient-npm-token-sentinel")
+	t.Setenv("NODE_AUTH_TOKEN", "ambient-node-auth-sentinel")
+	t.Setenv("MY_CUSTOM_REG_TOKEN", "ambient-custom-reg-token-sentinel")
+	t.Setenv("npm_token", "ambient-lower-npm-token-sentinel")
+	t.Setenv("KB_FIXTURE_REG_TOKEN", "registry-token-sentinel")
+
+	environment := bootstrapEnvironment(BootstrapPnpm{
+		Node: "/opt/node/bin/node", CorepackHome: "/platform/state/corepack",
+		CacheDir: "/platform/state/pnpm-cache", StoreDir: "/platform/state/pnpm-store",
+		Offline: true,
+	}, "/platform/.kb", &contracts.MarketplaceSources{
+		RegistryTokenEnv: "KB_FIXTURE_REG_TOKEN",
+	})
+	got := make(map[string]string, len(environment))
+	for _, item := range environment {
+		k, v, ok := strings.Cut(item, "=")
+		if ok {
+			got[k] = v
+		}
+	}
+	if got["npm_config_offline"] != "true" {
+		t.Fatalf("npm_config_offline = %q, want true", got["npm_config_offline"])
+	}
+	if got["npm_config_userconfig"] != os.DevNull || got["npm_config_globalconfig"] != os.DevNull {
+		t.Fatalf("user/global npm configs not isolated: %q / %q", got["npm_config_userconfig"], got["npm_config_globalconfig"])
+	}
+	for _, forbidden := range []string{"NPM_TOKEN", "NODE_AUTH_TOKEN", "npm_token", "MY_CUSTOM_REG_TOKEN", "KB_FIXTURE_REG_TOKEN"} {
+		if _, leaked := got[forbidden]; leaked {
+			t.Fatalf("offline bootstrap environment leaked %s", forbidden)
+		}
+	}
+}
+
+// case: S-468.11
+func TestBootstrapProgressForwarderFiltersAndRedactsEvents(t *testing.T) {
+	var out bytes.Buffer
+	var events []BootstrapProgressEvent
+	forward := newBootstrapProgressForwarder(&out, func(e BootstrapProgressEvent) {
+		events = append(events, e)
+	}, []string{"top-secret-op"})
+
+	forward("not json noise")
+	forward(`{"schema":"wrong","opId":"op-1","stage":"prepare","status":"started"}`)
+	forward(`{"schema":"kb.marketplace.bootstrap-progress/v1","opId":"op-top-secret-op","stage":"materialize","sourceKind":"mixed","completed":2,"total":5,"elapsedMs":120,"status":"running"}`)
+	forward(`{"schema":"kb.marketplace.bootstrap-progress/v1","opId":"op-bad-stage","stage":"evil","status":"running"}`)
+
+	if len(events) != 1 {
+		t.Fatalf("expected 1 valid progress event, got %#v", events)
+	}
+	if events[0].OpID != "op-[REDACTED]" || events[0].Stage != "materialize" || events[0].SourceKind != "mixed" || events[0].Completed != 2 || events[0].Total != 5 {
+		t.Fatalf("unexpected forwarded event: %#v", events[0])
+	}
+	if strings.Contains(out.String(), "top-secret-op") || !strings.HasSuffix(out.String(), "\n") {
+		t.Fatalf("unexpected NDJSON output: %q", out.String())
 	}
 }

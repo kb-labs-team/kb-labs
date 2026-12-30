@@ -8,11 +8,28 @@ import (
 	"time"
 )
 
+// DefaultControlHTTPTimeout ensures the control client never times out before
+// the host's 1500ms global active-work deadline completes.
+const DefaultControlHTTPTimeout = 5 * time.Second
+
 func newLoopbackHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:   timeout,
 		Transport: loopbackBypassTransport(),
 	}
+}
+
+func newControlHTTPClient(timeout time.Duration) *http.Client {
+	if timeout < DefaultControlHTTPTimeout {
+		timeout = DefaultControlHTTPTimeout
+	}
+	client := newLoopbackHTTPClient(timeout)
+	// Control requests must never follow redirects; shutdown confirmation
+	// requires HTTP 200 directly from the original loopback endpoint.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return client
 }
 
 func loopbackBypassTransport() *http.Transport {

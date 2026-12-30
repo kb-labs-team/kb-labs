@@ -63,6 +63,8 @@ func (r CommandRunner) Run(ctx context.Context, output io.Writer, name string, a
 	var env []string
 	if len(r.environment) > 0 {
 		env = packageManagerEnvironment(os.Environ(), r.environment)
+	} else if r.offline {
+		env = packageManagerEnvironment(os.Environ(), offlineIsolationEnvironment())
 	}
 	var executable string
 	if name == "pnpm" {
@@ -181,8 +183,20 @@ func tailText(content []byte, limit int) string {
 	return strings.TrimRight(string(data), "\r\n")
 }
 
+func offlineIsolationEnvironment() []string {
+	return []string{
+		"npm_config_offline=true",
+		"npm_config_userconfig=" + os.DevNull,
+		"npm_config_globalconfig=" + os.DevNull,
+	}
+}
+
 func packageManagerEnvironment(base, overrides []string) []string {
-	owned := map[string]struct{}{"pnpm_home": {}}
+	owned := map[string]struct{}{
+		"pnpm_home":       {},
+		"npm_token":       {},
+		"node_auth_token": {},
+	}
 	for _, entry := range overrides {
 		name, _, _ := strings.Cut(entry, "=")
 		owned[strings.ToLower(name)] = struct{}{}
@@ -1039,6 +1053,11 @@ func (p Pnpm) packageManagerEnvironment() []string {
 		"npm_config_store_dir=" + contracts.PackageManagerPnpmStoreDirectory(root),
 		"PNPM_HOME=" + contracts.PackageManagerPnpmCacheDirectory(root),
 		"PNPM_STORE_DIR=" + contracts.PackageManagerPnpmStoreDirectory(root),
+	}
+	if p.config.Offline {
+		env = append(env, offlineIsolationEnvironment()...)
+	} else {
+		env = append(env, "npm_config_userconfig="+os.DevNull, "npm_config_globalconfig="+os.DevNull)
 	}
 	return env
 }

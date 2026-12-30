@@ -247,6 +247,31 @@ func (r *ProcessRunner) client() *http.Client {
 	return newLoopbackHTTPClient(time.Second)
 }
 
+func (r *ProcessRunner) controlClient() *http.Client {
+	if r.HTTP != nil {
+		return r.HTTP
+	}
+	return newControlHTTPClient(DefaultControlHTTPTimeout)
+}
+
+func (r *ProcessRunner) controlTimeout() time.Duration {
+	if r.HTTP != nil && r.HTTP.Timeout > 0 {
+		return r.HTTP.Timeout
+	}
+	return DefaultControlHTTPTimeout
+}
+
+func isTimeoutError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
 // Start launches the host and returns once its health URL answers 2xx.
 func (r *ProcessRunner) Start(ctx context.Context) (Info, error) {
 	if r.Identity.InstallationID == "" || r.Identity.PlatformVersion == "" || r.Identity.ReceiptID == "" || len(r.Identity.ServiceIDs) == 0 || r.Identity.TreeRoot == "" || filepath.Clean(r.Identity.TreeRoot) != filepath.Clean(r.TreeRoot) {
@@ -724,34 +749,177 @@ func validControlAddress(address string) bool {
 
 func (r *ProcessRunner) QueryActiveWork(ctx context.Context) ([]ActiveWorkItem, error) {
 	if r.ControlAddress == "" || r.ControlCredential == "" {
-		return nil, HostUnreachable(r.ControlAddress, errors.New("host control endpoint is unavailable"))
+		return nil, HostControlUnavailable(r.ControlAddress, errors.New("host control endpoint is unavailable"))
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, r.ControlAddress+"/v1/active-work", nil)
 	if err != nil {
-		return nil, HostUnreachable(r.ControlAddress, err)
+		return nil, HostControlUnavailable(r.ControlAddress, err)
 	}
 	request.Header.Set("Authorization", "Bearer "+r.ControlCredential)
-	response, err := r.client().Do(request)
+	response, err := r.controlClient().Do(request)
 	if err != nil {
-		return nil, HostUnreachable(r.ControlAddress, err)
+		if isTimeoutError(err) {
+			return nil, HostControlTimeout("active-work", r.controlTimeout(), err)
+		}
+		return nil, HostControlUnavailable(r.ControlAddress, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, HostUnreachable(r.ControlAddress, fmt.Errorf("active-work endpoint returned HTTP %d", response.StatusCode))
+		return nil, HostControlUnavailable(r.ControlAddress, fmt.Errorf("active-work endpoint returned HTTP %d", response.StatusCode))
 	}
 	var items []ActiveWorkItem
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&items); err != nil || items == nil {
 		if err == nil {
 			err = errors.New("active-work endpoint returned a non-array response")
 		}
-		return nil, HostUnreachable(r.ControlAddress, err)
+		return nil, HostControlUnavailable(r.ControlAddress, err)
 	}
 	for _, item := range items {
 		if item.ID == "" || item.OwningService == "" || !validActiveWorkKind(item.Kind) {
-			return nil, HostUnreachable(r.ControlAddress, errors.New("active-work endpoint returned an incomplete item"))
+			return nil, HostControlUnavailable(r.ControlAddress, errors.New("active-work endpoint returned an incomplete item"))
 		}
 	}
 	return items, nil
+}
+
+func (r *ProcessRunner) postControlLease(ctx context.Context, operation, path, drainToken string) error {
+	if drainToken == "" {
+		return HostControlUnavailable(r.ControlAddress, fmt.Errorf("%s requires a non-empty drain token", operation))
+	}
+	if r.ControlAddress == "" || r.ControlCredential == "" {
+		return HostControlUnavailable(r.ControlAddress, errors.New("host control endpoint is unavailable"))
+	}
+	payload, err := json.Marshal(struct {
+		DrainToken string `json:"drainToken"`
+	}{DrainToken: drainToken})
+	if err != nil {
+		return HostControlUnavailable(r.ControlAddress, err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, r.ControlAddress+path, bytes.NewReader(payload))
+	if err != nil {
+		return HostControlUnavailable(r.ControlAddress, err)
+	}
+	request.Header.Set("Authorization", "Bearer "+r.ControlCredential)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := r.controlClient().Do(request)
+	if err != nil {
+		if isTimeoutError(err) {
+			return HostControlTimeout(operation, r.controlTimeout(), err)
+		}
+		return HostControlUnavailable(r.ControlAddress, err)
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 16*1024))
+	if response.StatusCode >= 300 && response.StatusCode < 400 {
+		return HostControlUnavailable(r.ControlAddress, fmt.Errorf("%s endpoint returned unexpected redirect HTTP %d", operation, response.StatusCode))
+	}
+	if response.StatusCode != http.StatusOK {
+		return HostControlUnavailable(r.ControlAddress, fmt.Errorf("%s endpoint returned HTTP %d", operation, response.StatusCode))
+	}
+	return nil
+}
+
+func (r *ProcessRunner) Drain(ctx context.Context, drainToken string) error {
+	return r.postControlLease(ctx, "drain", "/v1/drain", drainToken)
+}
+
+func (r *ProcessRunner) Undrain(ctx context.Context, drainToken string) error {
+	return r.postControlLease(ctx, "undrain", "/v1/undrain", drainToken)
+}
+
+func (r *ProcessRunner) Shutdown(ctx context.Context, drainToken string) error {
+	return r.postControlLease(ctx, "shutdown", "/v1/shutdown", drainToken)
+}
+
+// GracefulShutdownWithLease requests leased shutdown via POST /v1/shutdown.
+// Automatic OS signal escalation happens ONLY after HTTP 200 OK from /v1/shutdown
+// and ONLY after the full grace period elapses (never on ctx cancellation).
+// On any error, identity failure, missing/corrupt PID record, or timeout before
+// 200 OK, it attempts best-effort idempotent undrain and sends ZERO OS signals.
+func (r *ProcessRunner) GracefulShutdownWithLease(ctx context.Context, drainToken string) (StopResult, error) {
+	result := StopResult{Runner: r.Name()}
+	shutdownAcked := false
+	defer func() {
+		if !shutdownAcked {
+			undrainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = r.Undrain(undrainCtx, drainToken)
+		}
+	}()
+
+	record, exists, readErr := r.readPIDStrict()
+	if readErr != nil {
+		return result, HostIdentityUnverified(0, r.PlatformRoot, fmt.Sprintf("recorded host PID file is unreadable or corrupt: %v", readErr))
+	}
+	if !exists {
+		r.mu.Lock()
+		exited := r.exited
+		r.mu.Unlock()
+		if exited != nil {
+			select {
+			case <-exited:
+				return result, nil
+			default:
+			}
+		}
+		return result, HostIdentityUnverified(0, r.PlatformRoot, "recorded host PID file is missing; cannot verify previous host exited")
+	}
+	if !processAlive(record.PID) {
+		_ = os.Remove(r.State.HostPID())
+		return result, nil
+	}
+	if record.InstallationID == "" || record.InstallationID != r.InstallationID {
+		return result, HostIdentityUnverified(record.PID, r.PlatformRoot, "recorded host PID does not match installation ownership")
+	}
+	switch ProcessIdentityOf(record.PID, record.ProcessIdentity) {
+	case ProcessIdentityMatch:
+	case ProcessIdentityMismatch:
+		return result, HostIdentityUnverified(record.PID, r.PlatformRoot, "recorded host process identity mismatch")
+	default:
+		return result, HostIdentityUnverified(record.PID, r.PlatformRoot, "recorded host process identity could not be verified")
+	}
+
+	if err := r.Shutdown(ctx, drainToken); err != nil {
+		return result, err
+	}
+	shutdownAcked = true
+
+	result.WasRunning, result.PID = true, record.PID
+	gone, canceled := r.waitGoneCtxWithReason(ctx, record.PID, record.ProcessIdentity, r.Spec.StopGrace)
+	if gone {
+		result.Graceful = true
+		_ = os.Remove(r.State.HostPID())
+		return result, nil
+	}
+	if canceled {
+		return result, HostControlTimeout("shutdown-wait", r.Spec.StopGrace, ctx.Err())
+	}
+
+	if err := TerminateProcessVerified(record.PID, record.ProcessIdentity, r.PlatformRoot); err != nil {
+		return result, err
+	}
+	gone, canceled = r.waitGoneCtxWithReason(ctx, record.PID, record.ProcessIdentity, r.Spec.StopGrace)
+	if gone {
+		result.Graceful = true
+		_ = os.Remove(r.State.HostPID())
+		return result, nil
+	}
+	if canceled {
+		return result, HostControlTimeout("shutdown-wait", r.Spec.StopGrace, ctx.Err())
+	}
+	if err := KillProcessVerified(record.PID, record.ProcessIdentity, r.PlatformRoot); err != nil {
+		return result, err
+	}
+	result.Forced = true
+	gone, canceled = r.waitGoneCtxWithReason(ctx, record.PID, record.ProcessIdentity, 5*time.Second)
+	if canceled {
+		return result, HostControlTimeout("shutdown-wait", 5*time.Second, ctx.Err())
+	}
+	if !gone {
+		return result, hostError("KB_HOST_STOP_FAILED", fmt.Sprintf("The host process %d did not stop.", record.PID), "Run `"+contracts.ShellCommand("kb-create", "stop", "--platform-root", r.PlatformRoot)+"` again, then check its status.", nil, pidDetail(record.PID))
+	}
+	_ = os.Remove(r.State.HostPID())
+	return result, nil
 }
 
 func HostUnreachable(address string, cause error) error {
@@ -1319,25 +1487,36 @@ func (r *ProcessRunner) Stop(ctx context.Context) (StopResult, error) {
 		return result, nil
 	}
 	result.WasRunning, result.PID = true, record.PID
-	TerminateProcessGroupIfIdentity(record.PID, record.ProcessIdentity)
-	if r.waitGoneCtx(ctx, record.PID, record.ProcessIdentity, r.Spec.StopGrace) {
+	if err := TerminateProcessGroupVerified(record.PID, record.ProcessIdentity, r.PlatformRoot); err != nil {
+		return result, err
+	}
+	gone, canceled := r.waitGoneCtxWithReason(ctx, record.PID, record.ProcessIdentity, r.Spec.StopGrace)
+	if gone {
 		result.Graceful = true
 		_ = os.Remove(r.State.HostPID())
 		return result, nil
 	}
+	if canceled {
+		return result, HostControlTimeout("stop-wait", r.Spec.StopGrace, ctx.Err())
+	}
 	switch ProcessIdentityOf(record.PID, record.ProcessIdentity) {
 	case ProcessIdentityMatch:
 	case ProcessIdentityMismatch:
-		_ = os.Remove(r.State.HostPID())
-		return result, nil
+		return result, HostIdentityUnverified(record.PID, r.PlatformRoot, "recorded host process identity mismatch before SIGKILL")
 	case ProcessIdentityUndetermined:
 		return result, UndeterminedProcessIdentityFailure(r.State.HostPID(), "host", record.PID, r.PlatformRoot, record.HealthURL)
 	default:
 		return result, UndeterminedProcessIdentityFailure(r.State.HostPID(), "host", record.PID, r.PlatformRoot, record.HealthURL)
 	}
-	KillProcessGroupIfIdentity(record.PID, record.ProcessIdentity)
+	if err := KillProcessGroupVerified(record.PID, record.ProcessIdentity, r.PlatformRoot); err != nil {
+		return result, err
+	}
 	result.Forced = true
-	if !r.waitGoneCtx(ctx, record.PID, record.ProcessIdentity, 5*time.Second) {
+	gone, canceled = r.waitGoneCtxWithReason(ctx, record.PID, record.ProcessIdentity, 5*time.Second)
+	if canceled {
+		return result, HostControlTimeout("stop-wait", 5*time.Second, ctx.Err())
+	}
+	if !gone {
 		return result, hostError("KB_HOST_STOP_FAILED", fmt.Sprintf("The host process %d did not stop.", record.PID), "Run `"+contracts.ShellCommand("kb-create", "stop", "--platform-root", r.PlatformRoot)+"` again, then check its status.", nil, pidDetail(record.PID))
 	}
 	_ = os.Remove(r.State.HostPID())
@@ -1348,10 +1527,15 @@ func (r *ProcessRunner) waitGone(pid int, processIdentity string, timeout time.D
 	return r.waitGoneCtx(context.Background(), pid, processIdentity, timeout)
 }
 
-// waitGoneCtx waits for pid to disappear. When this runner spawned the process
-// its own Wait goroutine reaps it, so the exit channel is authoritative;
-// otherwise the pid is polled (the owner of the child reaps it).
 func (r *ProcessRunner) waitGoneCtx(ctx context.Context, pid int, processIdentity string, timeout time.Duration) bool {
+	gone, _ := r.waitGoneCtxWithReason(ctx, pid, processIdentity, timeout)
+	return gone
+}
+
+// waitGoneCtxWithReason waits for pid to disappear and distinguishes context
+// cancellation from an elapsed grace deadline so callers never escalate signals
+// when ctx is cancelled early.
+func (r *ProcessRunner) waitGoneCtxWithReason(ctx context.Context, pid int, processIdentity string, timeout time.Duration) (gone bool, canceled bool) {
 	r.mu.Lock()
 	var exited chan struct{}
 	if r.pid == pid {
@@ -1366,29 +1550,29 @@ func (r *ProcessRunner) waitGoneCtx(ctx context.Context, pid int, processIdentit
 		if exited != nil {
 			select {
 			case <-exited:
-				return true
+				return true, false
 			default:
 			}
 		} else {
 			switch ProcessIdentityOf(pid, processIdentity) {
 			case ProcessIdentityMatch:
 			case ProcessIdentityMismatch:
-				return true
+				return true, false
 			case ProcessIdentityUndetermined:
 				if !processAlive(pid) {
-					return true
+					return true, false
 				}
 			default:
 				if !processAlive(pid) {
-					return true
+					return true, false
 				}
 			}
 		}
 		select {
 		case <-deadline.C:
-			return false
+			return false, false
 		case <-ctx.Done():
-			return false
+			return false, true
 		case <-ticker.C:
 		}
 	}
@@ -1488,6 +1672,24 @@ func (r *ProcessRunner) Wait(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (r *ProcessRunner) readPIDStrict() (pidRecord, bool, error) {
+	data, err := os.ReadFile(r.State.HostPID())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return pidRecord{}, false, nil
+		}
+		return pidRecord{}, false, err
+	}
+	var record pidRecord
+	if err := json.Unmarshal(data, &record); err != nil || record.PID <= 0 {
+		if err == nil {
+			err = errors.New("pid record contains invalid PID")
+		}
+		return pidRecord{}, true, err
+	}
+	return record, true, nil
 }
 
 func (r *ProcessRunner) readPID() (pidRecord, bool) {

@@ -457,3 +457,53 @@ func TestCommandFailureDiagnosticIncludesSafeStderr(t *testing.T) {
 		t.Fatalf("diagnostic reason is missing safe bounded stderr: %q", diagnostic.Reason)
 	}
 }
+
+// case: S-468.11
+func TestSafeCaptureLiveStderrStreamsRedactedLinesBeforeChildExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture requires POSIX")
+	}
+	dir := t.TempDir()
+	gate := filepath.Join(dir, "release-gate")
+	tool := filepath.Join(dir, "streaming-tool")
+	const secret = "live-stream-secret-sentinel"
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' '{\"schema\":\"kb.marketplace.bootstrap-progress/v1\",\"opId\":\"op-1\",\"stage\":\"materialize\",\"token\":\"" + secret + "\"}' >&2\n" +
+		"while [ ! -f \"" + gate + "\" ]; do sleep 0.01; done\n" +
+		"printf '%s' '{\"ok\":true}' >&1\n"
+	if err := os.WriteFile(tool, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var lines []string
+	var gateReleased bool
+	result, err := Run(ctx, Invocation{
+		Tool:                   "fixture",
+		Executable:             tool,
+		Operation:              OperationPackageManager,
+		SafeCaptureOutput:      true,
+		MaxCapturedOutputBytes: 64 * 1024,
+		Redactions:             []string{secret},
+		LiveStderrLineWriter: func(line string) {
+			lines = append(lines, line)
+			if !gateReleased {
+				gateReleased = true
+				_ = os.WriteFile(gate, []byte("go"), 0o600)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run failed (likely live stderr did not arrive before exit): %v", err)
+	}
+	if !gateReleased || len(lines) != 1 {
+		t.Fatalf("expected 1 live stderr line before child exit, got lines=%#v released=%v", lines, gateReleased)
+	}
+	if strings.Contains(lines[0], secret) || !strings.Contains(lines[0], "[REDACTED]") {
+		t.Fatalf("live stderr line leaked secret or lacked redaction: %q", lines[0])
+	}
+	if result.Stdout != `{"ok":true}` {
+		t.Fatalf("stdout envelope corrupted: %q", result.Stdout)
+	}
+}

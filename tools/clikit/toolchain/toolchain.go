@@ -114,6 +114,10 @@ type Invocation struct {
 	// SafeCaptureOutput buffers each stream up to MaxCapturedOutputBytes,
 	// redacts the complete stream, then exposes only the sanitized result.
 	SafeCaptureOutput bool
+	// LiveStderrLineWriter, when set alongside SafeCaptureOutput, receives each
+	// redacted stderr line in real time while the child process is still running.
+	// stdout remains strictly buffered for single JSON envelope decoding.
+	LiveStderrLineWriter func(line string)
 	// Redactions are known secret values replaced before pattern redaction.
 	Redactions []string
 	// MaxCapturedOutputBytes may lower the default safe capture limit; larger
@@ -251,6 +255,7 @@ type runningInvocation struct {
 	stderr     tailBuffer
 	safeStdout *boundedCapture
 	safeStderr *boundedCapture
+	liveStderr *liveLineWriter
 	waitDone   chan struct{}
 	waitErr    error
 }
@@ -273,7 +278,14 @@ func startInvocation(ctx context.Context, invocation Invocation) (*runningInvoca
 		}
 		running.safeStdout = &boundedCapture{limit: limit, stream: "stdout"}
 		running.safeStderr = &boundedCapture{limit: limit, stream: "stderr"}
-		command.Stdout, command.Stderr = running.safeStdout, running.safeStderr
+		command.Stdout = running.safeStdout
+		if invocation.LiveStderrLineWriter != nil {
+			redactions := sortedRedactions(invocation.Redactions)
+			running.liveStderr = newLiveLineWriter(redactions, maxLiveStderrLineBytes, invocation.LiveStderrLineWriter)
+			command.Stderr = io.MultiWriter(running.safeStderr, running.liveStderr)
+		} else {
+			command.Stderr = running.safeStderr
+		}
 	} else {
 		command.Stdout, command.Stderr = &running.stdout, &running.stderr
 		if invocation.Stdout != nil {
@@ -307,11 +319,13 @@ func (r *runningInvocation) finish(started time.Time, operationTimeout time.Dura
 	defer timer.Stop()
 	defer r.cancel(context.Canceled)
 	<-r.waitDone
+	if r.liveStderr != nil {
+		r.liveStderr.Flush()
+	}
 	err := r.waitErr
 	result := Result{Stdout: r.stdout.String(), Stderr: r.stderr.String(), Elapsed: time.Since(started)}
 	if r.invocation.SafeCaptureOutput {
-		redactions := append([]string(nil), r.invocation.Redactions...)
-		sort.SliceStable(redactions, func(i, j int) bool { return len(redactions[i]) > len(redactions[j]) })
+		redactions := sortedRedactions(r.invocation.Redactions)
 		result.Stdout = r.safeStdout.String(redactions)
 		result.Stderr = r.safeStderr.String(redactions)
 		result.StdoutOmitted = r.safeStdout.exceeded
@@ -380,6 +394,106 @@ func appendCaptureOmissionNotice(stderrTail string, stdoutOmitted, stderrOmitted
 }
 
 const safeOutputCaptureLimitBytes = 1 << 20
+const maxLiveStderrLineBytes = 16 * 1024
+
+func sortedRedactions(items []string) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	redactions := append([]string(nil), items...)
+	sort.SliceStable(redactions, func(i, j int) bool { return len(redactions[i]) > len(redactions[j]) })
+	return redactions
+}
+
+func redactLine(value string, redactions []string) string {
+	for _, secret := range redactions {
+		if secret != "" {
+			value = strings.ReplaceAll(value, secret, "[REDACTED]")
+		}
+	}
+	value = diag.RedactText(value)
+	value = strings.ToValidUTF8(value, "")
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, value)
+}
+
+type liveLineWriter struct {
+	mu         sync.Mutex
+	buf        []byte
+	limit      int
+	dropping   bool
+	redactions []string
+	emit       func(line string)
+}
+
+func newLiveLineWriter(redactions []string, limit int, emit func(line string)) *liveLineWriter {
+	if limit <= 0 || limit > maxLiveStderrLineBytes {
+		limit = maxLiveStderrLineBytes
+	}
+	return &liveLineWriter{limit: limit, redactions: redactions, emit: emit}
+}
+
+func (w *liveLineWriter) Write(p []byte) (int, error) {
+	total := len(p)
+	var lines []string
+	w.mu.Lock()
+	for len(p) > 0 {
+		idx := bytes.IndexByte(p, '\n')
+		if idx < 0 {
+			if !w.dropping {
+				if len(w.buf)+len(p) > w.limit {
+					clear(w.buf)
+					w.buf = nil
+					w.dropping = true
+				} else {
+					w.buf = append(w.buf, p...)
+				}
+			}
+			break
+		}
+		chunk := p[:idx]
+		p = p[idx+1:]
+		if w.dropping {
+			w.dropping = false
+			continue
+		}
+		if len(w.buf)+len(chunk) > w.limit {
+			clear(w.buf)
+			w.buf = nil
+			continue
+		}
+		w.buf = append(w.buf, chunk...)
+		raw := strings.TrimSuffix(string(w.buf), "\r")
+		clear(w.buf)
+		w.buf = w.buf[:0]
+		lines = append(lines, raw)
+	}
+	w.mu.Unlock()
+	for _, raw := range lines {
+		w.emit(redactLine(raw, w.redactions))
+	}
+	return total, nil
+}
+
+func (w *liveLineWriter) Flush() {
+	w.mu.Lock()
+	if w.dropping || len(w.buf) == 0 {
+		clear(w.buf)
+		w.buf = nil
+		w.dropping = false
+		w.mu.Unlock()
+		return
+	}
+	raw := strings.TrimSuffix(string(w.buf), "\r")
+	clear(w.buf)
+	w.buf = nil
+	w.mu.Unlock()
+	w.emit(redactLine(raw, w.redactions))
+}
 
 type boundedCapture struct {
 	data     []byte

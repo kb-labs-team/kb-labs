@@ -14,6 +14,7 @@ import (
 )
 
 type RestartStart func(context.Context, *ProcessRunner) (Info, error)
+type RestartStop func(context.Context, *ProcessRunner) (StopResult, error)
 
 type RestartOutcome struct {
 	Stopped StopResult
@@ -22,9 +23,15 @@ type RestartOutcome struct {
 }
 
 func RestartWithRecovery(ctx context.Context, root string, previous *ProcessRunner, start RestartStart) (RestartOutcome, error) {
-	stopped, err := previous.Stop(ctx)
+	return RestartWithRecoveryUsingStop(ctx, root, previous, func(stopCtx context.Context, runner *ProcessRunner) (StopResult, error) {
+		return runner.Stop(stopCtx)
+	}, start)
+}
+
+func RestartWithRecoveryUsingStop(ctx context.Context, root string, previous *ProcessRunner, stop RestartStop, start RestartStart) (RestartOutcome, error) {
+	stopped, err := stop(ctx, previous)
 	if err != nil {
-		return RestartOutcome{}, recoveryFailure(root, root, "stop previous host", "", "", err, nil, "", false)
+		return RestartOutcome{}, err
 	}
 	active, err := NewRunner(root)
 	if err != nil {

@@ -328,18 +328,85 @@ func (s *Supervisor) restart(ctx context.Context, interrupt bool) (control.Resta
 		return control.RestartResponse{}, fmt.Errorf("supervisor restart requires the platform process runner")
 	}
 	if !interrupt && !childExited(previous) {
+		drainToken, tokenErr := host.NewDrainToken()
+		if tokenErr != nil {
+			return control.RestartResponse{}, tokenErr
+		}
+		if drainErr := previous.Drain(ctx, drainToken); drainErr != nil {
+			return control.RestartResponse{}, drainErr
+		}
+		undrainNeeded := true
+		defer func() {
+			if undrainNeeded {
+				undrainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = previous.Undrain(undrainCtx, drainToken)
+			}
+		}()
 		items, queryErr := previous.QueryActiveWork(ctx)
 		if queryErr != nil {
 			return control.RestartResponse{}, queryErr
 		}
 		if len(items) > 0 {
 			interruptCommand := contracts.ShellCommand("kb-create", "restart", "--platform-root", s.PlatformRoot, "--interrupt")
-			failure, err := host.RestartWorkInFlight(items, interruptCommand)
+			failure, err := host.HostActiveWork(items, interruptCommand)
 			if err != nil {
 				return control.RestartResponse{}, err
 			}
 			return control.RestartResponse{}, failure
 		}
+		_ = s.reconcileUpdateOpLocked()
+		_ = s.reconcileAbandonedStagingLocked(true)
+		if s.updateOp != nil && s.updateOp.Phase == "staging" && s.updateInFlight {
+			return control.RestartResponse{}, contracts.NewDiag(
+				"KB_UPDATE_CONFLICT",
+				fmt.Sprintf("Cannot restart while platform update %s is staging.", s.updateOp.OperationID),
+				"Wait for staging to finish before restarting.",
+				nil,
+			)
+		}
+		pendingUpdateID := ""
+		pendingTargetVersion := ""
+		priorBootID := ""
+		if s.updateOp != nil && s.updateOp.Phase == "pendingRestart" {
+			pendingUpdateID = s.updateOp.OperationID
+			if s.updateOp.InstalledVersion != "" {
+				pendingTargetVersion = s.updateOp.InstalledVersion
+			} else {
+				pendingTargetVersion = s.updateOp.TargetVersion
+			}
+			if previous.Spec.HealthURL != "" {
+				if priorDetails, pErr := host.ProbeHealthDetails(ctx, nil, previous.Spec.HealthURL); pErr == nil {
+					priorBootID = priorDetails.BootID
+				}
+			}
+		}
+		savedExit, retired := s.exit, childExited(previous)
+		if retired {
+			s.retireExit()
+		}
+		outcome, err := host.RestartWithRecoveryUsingStop(ctx, s.PlatformRoot, previous,
+			func(stopCtx context.Context, runner *host.ProcessRunner) (host.StopResult, error) {
+				stopped, stopErr := runner.GracefulShutdownWithLease(stopCtx, drainToken)
+				if stopErr == nil {
+					// Once /v1/shutdown returned 200 OK the host is permanently shutting down.
+					undrainNeeded = false
+				} else {
+					// GracefulShutdownWithLease already attempted best-effort undrain without OS signals.
+					undrainNeeded = false
+				}
+				return stopped, stopErr
+			},
+			func(ctx context.Context, runner *host.ProcessRunner) (host.Info, error) {
+				if prepareErr := s.prepareHostStart(runner); prepareErr != nil {
+					return host.Info{}, prepareErr
+				}
+				if pendingUpdateID != "" {
+					runner.DeferHealthyRecord = true
+				}
+				return runner.Start(ctx)
+			})
+		return s.finishRestart(ctx, outcome, err, pendingUpdateID, pendingTargetVersion, priorBootID, savedExit, retired)
 	}
 	_ = s.reconcileUpdateOpLocked()
 	_ = s.reconcileAbandonedStagingLocked(true)
@@ -381,6 +448,17 @@ func (s *Supervisor) restart(ctx context.Context, interrupt bool) (control.Resta
 			}
 			return runner.Start(ctx)
 		})
+	return s.finishRestart(ctx, outcome, err, pendingUpdateID, pendingTargetVersion, priorBootID, savedExit, retired)
+}
+
+func (s *Supervisor) finishRestart(
+	ctx context.Context,
+	outcome host.RestartOutcome,
+	err error,
+	pendingUpdateID, pendingTargetVersion, priorBootID string,
+	savedExit ExitRecord,
+	retired bool,
+) (control.RestartResponse, error) {
 	if pendingUpdateID != "" && err == nil {
 		details, probeErr := host.ProbeHealthDetails(ctx, nil, outcome.Info.HealthURL)
 		bootUnchanged := priorBootID != "" && details.BootID == priorBootID

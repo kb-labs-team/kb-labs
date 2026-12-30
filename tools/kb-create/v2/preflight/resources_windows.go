@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -42,6 +43,40 @@ func availableDisk(root string) (uint64, error) {
 		return 0, err
 	}
 	return available, nil
+}
+
+func statVolume(root string) (VolumeStat, error) {
+	resolved, err := existingParent(root)
+	if err != nil {
+		return VolumeStat{}, err
+	}
+	name, err := windows.UTF16PtrFromString(resolved)
+	if err != nil {
+		return VolumeStat{}, err
+	}
+	bufLen := uint32(len(resolved) + 2)
+	if bufLen < windows.MAX_PATH+1 {
+		bufLen = windows.MAX_PATH + 1
+	}
+	buf := make([]uint16, bufLen)
+	if err := windows.GetVolumePathName(name, &buf[0], bufLen); err != nil {
+		return VolumeStat{}, err
+	}
+	volPath := windows.UTF16ToString(buf)
+	volPtr, err := windows.UTF16PtrFromString(volPath)
+	if err != nil {
+		return VolumeStat{}, err
+	}
+	var available, total, free uint64
+	if err := windows.GetDiskFreeSpaceEx(volPtr, &available, &total, &free); err != nil {
+		return VolumeStat{}, err
+	}
+	return VolumeStat{
+		VolumeID:       strings.ToUpper(strings.TrimSpace(volPath)),
+		VolumePath:     volPath,
+		AvailableBytes: available,
+		TotalBytes:     total,
+	}, nil
 }
 
 func existingParent(path string) (string, error) {

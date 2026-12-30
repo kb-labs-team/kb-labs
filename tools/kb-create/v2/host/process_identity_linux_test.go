@@ -33,3 +33,35 @@ func TestLinuxEnvironmentWithoutLaunchTokenIsNotVerified(t *testing.T) {
 		t.Fatalf("signals sent = %d, want 0", signals)
 	}
 }
+
+// case: S-468.7
+func TestVerifyLinuxEnvironForPidfdFailsClosed(t *testing.T) {
+	if err := verifyLinuxEnvironForPidfd(42, "expected-token", func(int) ([]byte, error) {
+		return []byte(ProcessIdentityEnv + "=expected-token\x00"), nil
+	}); err != nil {
+		t.Fatalf("matching token failed: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		read func(int) ([]byte, error)
+	}{
+		{
+			name: "missing token",
+			read: func(int) ([]byte, error) { return []byte("PATH=/bin\x00"), nil },
+		},
+		{
+			name: "mismatched token",
+			read: func(int) ([]byte, error) { return []byte(ProcessIdentityEnv + "=other-token\x00"), nil },
+		},
+		{
+			name: "unreadable environ",
+			read: func(int) ([]byte, error) { return nil, errors.New("permission denied") },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := verifyLinuxEnvironForPidfd(42, "expected-token", tc.read); err == nil {
+				t.Fatalf("expected failure for %s", tc.name)
+			}
+		})
+	}
+}

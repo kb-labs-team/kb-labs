@@ -165,9 +165,22 @@ const ACTIVE_WORK_KINDS = [
   "job",
   "service-job",
   "long-command",
+  "project-runtime-indeterminate",
+  "project-runtime-startup",
+  "project-runtime-reload",
+  "project-runtime-draining",
+  "project-runtime-cleanup",
 ] as const;
 
-function isActiveWorkItem(value: unknown): value is ActiveWorkItem {
+export type HostActiveWorkKind = (typeof ACTIVE_WORK_KINDS)[number];
+
+export interface HostActiveWorkItem {
+  kind: HostActiveWorkKind;
+  id: string;
+  owningService: string;
+}
+
+function isActiveWorkItem(value: unknown): value is ActiveWorkItem | HostActiveWorkItem {
   if (
     typeof value !== "object" ||
     value === null ||
@@ -243,6 +256,8 @@ interface FailureRecord {
   at: number;
   error: string;
   restarts: number;
+  process: RuntimeProcess | null;
+  cleanupCompleted: boolean;
 }
 
 function sleep(ms: number, entry: Entry): Promise<void> {
@@ -275,6 +290,7 @@ export class ProjectRuntimeManager {
   private readonly now: () => number;
   private sweepTimer: NodeJS.Timeout | undefined;
   private closed = false;
+  private draining = false;
   /** Serializes the creation of entries so the limit check cannot race. */
   private creation: Promise<unknown> = Promise.resolve();
 
@@ -297,17 +313,44 @@ export class ProjectRuntimeManager {
     }
   }
 
+  beginDrain(): void {
+    this.draining = true;
+  }
+
+  endDrain(): void {
+    if (!this.closed) {
+      this.draining = false;
+    }
+  }
+
+  isDraining(): boolean {
+    return this.draining;
+  }
+
+  private intakeClosedReason(projectId: string): Error | undefined {
+    if (this.closed) {
+      return runtimeStartFailed(projectId, "the host is shutting down");
+    }
+    if (this.draining) {
+      return runtimeStartFailed(projectId, "the host is draining for restart");
+    }
+    return undefined;
+  }
+
   /**
    * Returns a lease on the runtime of the project, starting it if needed. The
    * request counts as in flight until `release()`.
    */
   async acquire(project: RuntimeProject): Promise<RuntimeLease> {
+    const blocked = this.intakeClosedReason(project.id);
+    if (blocked) { throw blocked; }
     const bound = await this.bindRegistration(project);
     return this.acquireBound(bound);
   }
 
   private async bindRegistration(project: RuntimeProject): Promise<RuntimeProject> {
-    if (this.closed) { throw runtimeStartFailed(project.id, "the host is shutting down"); }
+    const blocked = this.intakeClosedReason(project.id);
+    if (blocked) { throw blocked; }
     if (project.registrationId !== undefined || !this.options.bindRegistration) { return project; }
     const { registrationId } = await this.options.bindRegistration(project.id, project.root, null);
     return { ...project, registrationId };
@@ -322,8 +365,9 @@ export class ProjectRuntimeManager {
 
   private async acquireBound(project: RuntimeProject): Promise<RuntimeLease> {
     for (;;) {
-      if (this.closed) {
-        throw runtimeStartFailed(project.id, "the host is shutting down");
+      const blocked = this.intakeClosedReason(project.id);
+      if (blocked) {
+        throw blocked;
       }
       const existing = this.entries.get(project.id);
       if (!existing) {
@@ -358,7 +402,7 @@ export class ProjectRuntimeManager {
           }
           const acquired: { lease?: RuntimeLease } = {};
           const result = await this.authorize(project, () => {
-            if (this.entries.get(project.id) !== entry || entry.state !== "ready" || this.closed) {
+            if (this.entries.get(project.id) !== entry || entry.state !== "ready" || this.closed || this.draining) {
               return undefined;
             }
             if (digest !== undefined && digest !== entry.pluginSetDigest) {
@@ -390,6 +434,9 @@ export class ProjectRuntimeManager {
 
   /** Start scheduled projects and refresh the warm-lease count for every runtime. */
   async syncScheduledProjects(projects: RuntimeProject[]): Promise<void> {
+    if (this.closed || this.draining) {
+      return;
+    }
     const schedules = new Map(projects.map((project) => [project.id, project]));
     for (const entry of this.entries.values()) {
       const scheduled = schedules.get(entry.project.id);
@@ -398,6 +445,9 @@ export class ProjectRuntimeManager {
       }
     }
     await Promise.all(projects.map(async (project) => {
+      if (this.closed || this.draining) {
+        return;
+      }
       const existing = this.entries.get(project.id);
       if (existing && existing.project.registrationId === project.registrationId) {
         await this.authorize(project, () => {
@@ -412,60 +462,134 @@ export class ProjectRuntimeManager {
     }));
   }
 
-  async listActiveWork(): Promise<ActiveWorkItem[]> {
-    const active = [...this.entries.values()].filter(
-      (entry) => entry.state !== "stopping",
-    );
+  async listActiveWork(signal?: AbortSignal): Promise<HostActiveWorkItem[]> {
+    const entries = [...this.entries.values()];
     const grouped = await Promise.all(
-      active.map(async (entry) => {
-        // A process is exposed as soon as it launches, before its startup probe
-        // completes. Wait for readiness so port 0 is never queried.
-        await this.awaitReady(entry);
-        if (
-          this.entries.get(entry.project.id) !== entry ||
-          entry.state === "stopping"
-        ) {
-          return [];
+      entries.map(async (entry): Promise<HostActiveWorkItem[]> => {
+        if (entry.state === "starting" || entry.state === "restarting") {
+          return [
+            {
+              kind: "project-runtime-startup",
+              id: entry.project.id,
+              owningService: "host",
+            },
+          ];
+        }
+        if (entry.state === "reloading") {
+          return [
+            {
+              kind: "project-runtime-reload",
+              id: entry.project.id,
+              owningService: "host",
+            },
+          ];
+        }
+        if (entry.state === "stopping") {
+          return [
+            {
+              kind: "project-runtime-draining",
+              id: entry.project.id,
+              owningService: "host",
+            },
+          ];
         }
         const runtime = entry.process;
-        if (!runtime || !hasValidRuntimeAddress(runtime.address)) {
-          throw runtimeStartFailed(
-            entry.project.id,
-            "the runtime address is not ready for active-work query",
-          );
+        const preDrainInflight: HostActiveWorkItem[] =
+          this.draining && entry.inflight > 0
+            ? [
+                {
+                  kind: "project-runtime-draining",
+                  id: `${entry.project.id}:inflight`,
+                  owningService: "host",
+                },
+              ]
+            : [];
+        if (!runtime || !hasValidRuntimeAddress(runtime.address) || signal?.aborted) {
+          return [
+            ...preDrainInflight,
+            {
+              kind: "project-runtime-indeterminate",
+              id: entry.project.id,
+              owningService: "host",
+            },
+          ];
         }
-        const response = await fetch(
-          `http://${runtime.address.host}:${runtime.address.port}${RUNTIME_ACTIVE_WORK_PATH}`,
-          {
-            headers: { [RUNTIME_TOKEN_HEADER]: runtime.token },
-            signal: AbortSignal.timeout(2000),
-          },
-        );
-        if (!response.ok) {
-          throw new Error(
-            `Project runtime ${entry.project.id} active-work query returned HTTP ${response.status}.`,
+        try {
+          const fetchSignal = signal ?? AbortSignal.timeout(1500);
+          const response = await fetch(
+            `http://${runtime.address.host}:${runtime.address.port}${RUNTIME_ACTIVE_WORK_PATH}`,
+            {
+              headers: { [RUNTIME_TOKEN_HEADER]: runtime.token },
+              signal: fetchSignal,
+            },
           );
-        }
-        const items: unknown = await response.json();
-        if (!Array.isArray(items)) {
-          throw new Error(
-            `Project runtime ${entry.project.id} returned an invalid active-work response.`,
-          );
-        }
-        return items.map((value): ActiveWorkItem => {
-          if (!isActiveWorkItem(value)) {
-            throw new Error(
-              `Project runtime ${entry.project.id} returned an invalid active-work item.`,
-            );
+          if (!response.ok) {
+            return [
+              ...preDrainInflight,
+              {
+                kind: "project-runtime-indeterminate",
+                id: entry.project.id,
+                owningService: "host",
+              },
+            ];
           }
-          return {
-            ...value,
-            owningService: `project:${entry.project.id}/${value.owningService}`,
-          };
-        });
+          const items: unknown = await response.json();
+          if (!Array.isArray(items)) {
+            return [
+              ...preDrainInflight,
+              {
+                kind: "project-runtime-indeterminate",
+                id: entry.project.id,
+                owningService: "host",
+              },
+            ];
+          }
+          const normalized: HostActiveWorkItem[] = [...preDrainInflight];
+          for (const value of items) {
+            if (!isActiveWorkItem(value)) {
+              return [
+                ...preDrainInflight,
+                {
+                  kind: "project-runtime-indeterminate",
+                  id: entry.project.id,
+                  owningService: "host",
+                },
+              ];
+            }
+            normalized.push({
+              ...value,
+              owningService: `project:${entry.project.id}/${value.owningService}`,
+            });
+          }
+          return normalized;
+        } catch {
+          return [
+            ...preDrainInflight,
+            {
+              kind: "project-runtime-indeterminate",
+              id: entry.project.id,
+              owningService: "host",
+            },
+          ];
+        }
       }),
     );
-    return grouped.flat();
+    const cleanupItems: HostActiveWorkItem[] = [];
+    for (const [projectId, failure] of [...this.failures.entries()]) {
+      if (this.entries.has(projectId)) {
+        continue;
+      }
+      if (failure.process === null && failure.cleanupCompleted === true) {
+        this.failures.delete(projectId);
+        continue;
+      }
+      cleanupItems.push({
+        kind: "project-runtime-cleanup",
+        id: projectId,
+        owningService: "host",
+      });
+    }
+    return [...grouped.flat(), ...cleanupItems];
   }
 
   status(): ManagerSnapshot {
@@ -514,7 +638,7 @@ export class ProjectRuntimeManager {
     | { status: "ready"; lease: RuntimeLease }
     | { status: "inactive"; runtimeState: RuntimeState | "stopped" | "failed" }
   > {
-    if (this.closed) {
+    if (this.closed || this.draining) {
       return { status: "inactive", runtimeState: "stopped" };
     }
     return this.authorize(project, () => {
@@ -528,7 +652,7 @@ export class ProjectRuntimeManager {
       if (entry.project.registrationId !== project.registrationId) {
         return { status: "inactive" as const, runtimeState: "stopped" as const };
       }
-      if (entry.state !== "ready" || !entry.process || this.closed) {
+      if (entry.state !== "ready" || !entry.process || this.closed || this.draining) {
         return { status: "inactive" as const, runtimeState: entry.state };
       }
       return { status: "ready" as const, lease: this.lease(entry) };
@@ -568,6 +692,8 @@ export class ProjectRuntimeManager {
   }
 
   private async controlProject(project: RuntimeProject, kind: "start" | "restart"): Promise<void> {
+    const blocked = this.intakeClosedReason(project.id);
+    if (blocked) { throw blocked; }
     const bound = await this.bindRegistration(project);
     const pending = this.controls.get(bound.id);
     if (pending) {
@@ -612,6 +738,25 @@ export class ProjectRuntimeManager {
         this.stopEntry(entry, "host shutdown"),
       ),
     );
+    await Promise.all(
+      [...this.failures.entries()].map(async ([projectId, failure]) => {
+        if (failure.process === null && failure.cleanupCompleted) {
+          this.failures.delete(projectId);
+          return;
+        }
+        try {
+          await failure.process?.stop();
+          failure.process = null;
+          failure.cleanupCompleted = true;
+          this.failures.delete(projectId);
+        } catch (error) {
+          this.options.logger.warn("Cleanup of failed project runtime failed during shutdown", {
+            projectId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }),
+    );
   }
 
   /**
@@ -634,15 +779,22 @@ export class ProjectRuntimeManager {
   private async createLocked(
     project: RuntimeProject,
   ): Promise<Entry | undefined> {
-    if (this.closed || this.entries.has(project.id)) {
+    if (this.closed || this.draining || this.entries.has(project.id)) {
       return undefined;
+    }
+    const priorFailure = this.failures.get(project.id);
+    if (priorFailure && (priorFailure.process !== null || !priorFailure.cleanupCompleted)) {
+      throw runtimeStartFailed(
+        project.id,
+        "previous runtime process cleanup has not completed",
+      );
     }
     while (
       this.entries.size >= this.options.maxActiveProjects &&
       (project.keptRunningSchedules ?? 0) === 0
     ) {
       const { stopped } = await this.authorize(project, () => {
-        if (this.closed || this.entries.size < this.options.maxActiveProjects) { return { stopped: undefined }; }
+        if (this.closed || this.draining || this.entries.size < this.options.maxActiveProjects) { return { stopped: undefined }; }
         const victim = this.leastRecentlyUsedIdle();
         if (!victim) {
           throw runtimeLimitReached(this.options.maxActiveProjects);
@@ -654,7 +806,7 @@ export class ProjectRuntimeManager {
         });
         return { stopped: this.stopEntry(victim, "evicted") };
       });
-      if (this.closed) { return undefined; }
+      if (this.closed || this.draining) { return undefined; }
       await stopped;
     }
     this.failures.delete(project.id);
@@ -835,13 +987,23 @@ export class ProjectRuntimeManager {
       }
       const cause = error instanceof Error ? error.message : String(error);
       this.clearHealthMonitor(entry);
-      await entry.process?.stop().catch(() => undefined);
-      entry.process = undefined;
+      const runtime = entry.process ?? null;
+      let cleanupCompleted = true;
+      try {
+        await runtime?.stop();
+      } catch {
+        cleanupCompleted = false;
+      }
+      if (cleanupCompleted) {
+        entry.process = undefined;
+      }
       entry.state = "stopping";
       this.failures.set(entry.project.id, {
         at: this.now(),
         error: cause,
         restarts: entry.restarts,
+        process: entry.process ?? null,
+        cleanupCompleted,
       });
       if (this.entries.get(entry.project.id) === entry) {
         this.entries.delete(entry.project.id);
@@ -964,15 +1126,39 @@ export class ProjectRuntimeManager {
   ): Promise<void> {
     const project = entry.project;
     const starting: { launch?: Promise<RuntimeProcess> } = {};
+    let launchBlockedError: Error | undefined;
     await this.authorize(project, () => {
-      if (this.isState(entry, "stopping") || this.closed) { return; }
+      if (this.isState(entry, "stopping")) { return; }
+      const blocked = this.intakeClosedReason(project.id);
+      if (blocked) {
+        launchBlockedError = blocked;
+        return;
+      }
       starting.launch = this.options.launcher.launch(project, previousExitCause);
       // Startup can fail before the registry lock finishes releasing.
       void starting.launch.catch(() => undefined);
     }).catch(async (error: unknown) => {
-      await starting.launch?.then((runtime) => runtime.stop()).catch(() => undefined);
+      if (starting.launch) {
+        const launched = await starting.launch.catch(() => undefined);
+        if (launched) {
+          try {
+            await launched.stop();
+          } catch (stopError) {
+            this.failures.set(entry.project.id, {
+              at: this.now(),
+              error: stopError instanceof Error ? stopError.message : String(stopError),
+              restarts: entry.restarts,
+              process: launched,
+              cleanupCompleted: false,
+            });
+          }
+        }
+      }
       throw error;
     });
+    if (launchBlockedError) {
+      throw launchBlockedError;
+    }
     if (!starting.launch) { return; }
     const runtime = await starting.launch;
     entry.process = runtime;
@@ -1003,11 +1189,29 @@ export class ProjectRuntimeManager {
         return;
       }
       if (this.now() >= deadline) {
-        await runtime.stop().catch(() => undefined);
+        let stopError: unknown;
+        try {
+          await runtime.stop();
+          entry.process = undefined;
+        } catch (err) {
+          stopError = err;
+          // Retain entry.process and record unresolved cleanup so stopAll() and
+          // listActiveWork() continue tracking it until cleanup actually completes.
+          this.failures.set(entry.project.id, {
+            at: this.now(),
+            error: err instanceof Error ? err.message : String(err),
+            restarts: entry.restarts,
+            process: runtime,
+            cleanupCompleted: false,
+          });
+        }
         const healthStatus = runtime.lastHealthStatus?.();
         const healthDetail = healthStatus ? `; health: ${healthStatus}` : "";
+        const cleanupDetail = stopError
+          ? `; cleanup failed: ${stopError instanceof Error ? stopError.message : String(stopError)}`
+          : "";
         throw new Error(
-          `the runtime was not healthy within ${this.options.startTimeoutMs} ms${healthDetail}${this.tail(runtime)}`,
+          `the runtime was not healthy within ${this.options.startTimeoutMs} ms${healthDetail}${cleanupDetail}${this.tail(runtime)}`,
         );
       }
       await new Promise<void>((resolve) => {
@@ -1022,6 +1226,9 @@ export class ProjectRuntimeManager {
   }
 
   private markReady(entry: Entry): void {
+    if (!entry.process) {
+      throw runtimeStartFailed(entry.project.id, "cannot mark runtime ready without a live process");
+    }
     entry.state = "ready";
     entry.readySince = this.now();
     entry.healthFailures = 0;
@@ -1047,18 +1254,32 @@ export class ProjectRuntimeManager {
         healthStatus: entry.process?.lastHealthStatus?.(),
       },
     );
+    const runtime = entry.process ?? null;
     this.failures.set(entry.project.id, {
       at: this.now(),
       error: cause,
       restarts: entry.restarts,
+      process: runtime,
+      cleanupCompleted: false,
     });
     this.clearHealthMonitor(entry);
-    const runtime = entry.process;
     entry.state = "stopping";
     // A concurrent stopAll() waits on this: no process may outlive it.
     entry.stopped = (async () => {
-      await runtime?.stop().catch(() => undefined);
-      entry.process = undefined;
+      let cleanupCompleted = true;
+      try {
+        await runtime?.stop();
+      } catch {
+        cleanupCompleted = false;
+      }
+      if (cleanupCompleted) {
+        entry.process = undefined;
+      }
+      const record = this.failures.get(entry.project.id);
+      if (record) {
+        record.process = entry.process ?? null;
+        record.cleanupCompleted = cleanupCompleted;
+      }
       if (this.entries.get(entry.project.id) === entry) {
         this.entries.delete(entry.project.id);
       }
@@ -1202,7 +1423,15 @@ export class ProjectRuntimeManager {
         await entry.task;
         await entry.reloadTask?.catch(() => undefined);
         await entry.process?.stop();
+        entry.process = undefined;
       } catch (error) {
+        this.failures.set(entry.project.id, {
+          at: this.now(),
+          error: error instanceof Error ? error.message : String(error),
+          restarts: entry.restarts,
+          process: entry.process ?? null,
+          cleanupCompleted: false,
+        });
         this.options.logger.warn("Stopping a project runtime failed", {
           projectId: entry.project.id,
           error: error instanceof Error ? error.message : String(error),

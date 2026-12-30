@@ -297,7 +297,7 @@ export function UpdatesPage({ onReloadAssets }: UpdatesPageProps = {}) {
       setInFlightWork(null);
       setRestartOpId(result.operationId);
     } catch (error) {
-      if (error instanceof KBError && error.code === 'KB_RESTART_WORK_IN_FLIGHT') {
+      if (error instanceof KBError && (error.code === 'KB_RESTART_WORK_IN_FLIGHT' || error.code === 'KB_HOST_ACTIVE_WORK')) {
         const details = error.envelope?.details as { items?: Array<{ kind: string; id: string; owningService: string }>; interruptCommand?: string } | undefined;
         setInFlightWork({
           items: details?.items ?? [],

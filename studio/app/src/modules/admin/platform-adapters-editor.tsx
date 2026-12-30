@@ -423,7 +423,7 @@ export function PlatformAdaptersEditor() {
         phase: 'waiting-boot',
       });
     } catch (error) {
-      if (error instanceof KBError && error.code === 'KB_RESTART_WORK_IN_FLIGHT') {
+      if (error instanceof KBError && (error.code === 'KB_RESTART_WORK_IN_FLIGHT' || error.code === 'KB_HOST_ACTIVE_WORK')) {
         const rawItems = error.envelope?.details?.items;
         const items: ActiveWorkItem[] = Array.isArray(rawItems)
           ? rawItems.filter(

@@ -342,6 +342,7 @@ function safePackageManagerOutput(output: string): string {
 
 export class NpmPackageSource implements MarketplaceSource {
   readonly kind = 'npm' as const;
+  readonly supportsMixedOfflineBatch = true;
   readonly sourceUrl: string;
   readonly dependencyRegistryUrl: string;
   private readonly registryUrl: string;
@@ -422,12 +423,48 @@ export class NpmPackageSource implements MarketplaceSource {
     await verifyInstalledRuntimeDependencyEdges(root, runtimeDependencies, platformRuntimeCacheRoot);
   }
 
+  async preMaterializeArtifact(
+    pkg: ResolvedPackage,
+    expectedSha256: string,
+    options: { platformRuntimeCacheRoot: string; offline?: boolean },
+  ): Promise<string> {
+    const cached = await readCachedArtifact(this.artifactCacheRoot, expectedSha256);
+    if (cached) {
+      verifyArchiveBytesPin(cached, pkg, expectedSha256);
+      const targetDir = path.join(options.platformRuntimeCacheRoot, 'marketplace', 'packages');
+      const targetPath = path.join(targetDir, `${expectedSha256}.tgz`);
+      await fs.mkdir(targetDir, { recursive: true });
+      const tmpPath = path.join(targetDir, `.${expectedSha256}.${crypto.randomUUID()}.tmp`);
+      try {
+        await fs.writeFile(tmpPath, cached, { mode: 0o600 });
+        await fs.rename(tmpPath, targetPath);
+      } catch (err) {
+        await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+        throw err;
+      }
+      return targetPath;
+    }
+    const baseRegistry = this.registryUrl.replace(/\/+$/, '');
+    const downloadUrl = pkg.downloadUrl ?? `${baseRegistry}/${encodeURIComponent(pkg.id).replace('%40', '@')}/-/${encodeURIComponent(pkg.id.split('/').pop()!)}-${encodeURIComponent(pkg.version)}.tgz`;
+    const targetPath = await preMaterializeRuntimeTarball({
+      url: downloadUrl,
+      baseUrl: this.registryUrl,
+      expectedSha256,
+      expectedIntegrity: pkg.integrity,
+      platformRuntimeCacheRoot: options.platformRuntimeCacheRoot,
+      offline: options.offline,
+    });
+    const bytes = await fs.readFile(targetPath);
+    await writeCachedArtifact(this.artifactCacheRoot, expectedSha256, bytes);
+    return targetPath;
+  }
+
   async prepareRuntimeDependency(dependency: MarketplaceBootstrapRuntimeDependency, root: string, options: { offline: boolean; pnpm: BootstrapPnpmRuntime; platformRuntimeCacheRoot: string; materializeProvider?: boolean }): Promise<void> {
     if (dependency.owner !== 'marketplace' || dependency.source?.kind !== 'npm' ||
       sanitizeSourceUrl(dependency.source.url) !== this.sourceUrl) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${dependency.package}@${dependency.version}`, 'This package source cannot materialize the pinned runtime dependency.');
     }
-    const resolved = await this.resolveRuntimeDependencyArchive(dependency, options.offline);
+    const resolved = await this.resolveRuntimeDependencyArchive(dependency, options.offline, options.platformRuntimeCacheRoot);
     await fs.mkdir(options.pnpm.cacheDir, { recursive: true });
     const tempRoot = await fs.mkdtemp(path.join(options.pnpm.cacheDir, 'marketplace-runtime-'));
     try {
@@ -541,14 +578,24 @@ export class NpmPackageSource implements MarketplaceSource {
     const storeDir = opts?.bootstrap?.pnpm.storeDir ?? managedPlatformStoreDir;
     await assertSealedPlatformOverrides(root, pkg.id, pkg.version, expectedArtifacts, opts?.bootstrap?.platformRuntimeCacheRoot);
     const bootstrap = opts?.bootstrap;
-    const cached = bootstrap ? await readCachedArtifact(this.artifactCacheRoot, bootstrap.sha256) : undefined;
+    const runtimeCacheArchivePath = bootstrap
+      ? path.join(bootstrap.platformRuntimeCacheRoot, 'marketplace', 'packages', `${bootstrap.sha256}.tgz`)
+      : undefined;
+    const runtimeCachedBytes = runtimeCacheArchivePath ? await fs.readFile(runtimeCacheArchivePath).catch(() => undefined) : undefined;
+    const cached = runtimeCachedBytes ?? (bootstrap ? await readCachedArtifact(this.artifactCacheRoot, bootstrap.sha256) : undefined);
     const useCachedArchive = Boolean(cached && bootstrap && (bootstrap.pnpm.offline || bootstrap.preferCachedArchive));
     const artifactSha256 = bootstrap
-      ? (await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive }), bootstrap.sha256)
+      ? (runtimeCachedBytes && pkg.integrity
+          ? verifyArchiveBytesPin(runtimeCachedBytes, pkg, bootstrap.sha256)
+          : await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive }),
+        bootstrap.sha256)
       : pkg.integrity ? await verifyCatalogTarball(pkg, undefined, this.artifactCacheRoot, false, undefined, this.requireStrongIntegrity, this.registryUrl) : undefined;
     this.enforceQuarantine(pkg, opts);
-    const spec = useCachedArchive && bootstrap && this.artifactCacheRoot
-      ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256)).href
+    const specPath = runtimeCachedBytes && runtimeCacheArchivePath
+      ? runtimeCacheArchivePath
+      : bootstrap && this.artifactCacheRoot ? cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256) : undefined;
+    const spec = useCachedArchive && specPath
+      ? pathToFileURL(specPath).href
       : pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
     // Keep local artifact-cache paths out of public errors. The pnpm invocation still
     // receives `spec`; diagnostics identify the resolved package independently.
@@ -574,8 +621,9 @@ export class NpmPackageSource implements MarketplaceSource {
       pnpmStarted = true;
       try {
         if (opts?.bootstrap) {
+          await ensureOfflineBootstrapWorkspacePolicy(root);
           await execa(opts.bootstrap.pnpm.node, [opts.bootstrap.pnpm.script, ...args], {
-            cwd: root, timeout: 5 * 60 * 1000, env: bootstrapPnpmEnv(opts.bootstrap.pnpm),
+            cwd: root, timeout: 5 * 60 * 1000, extendEnv: false, env: bootstrapPnpmEnv(opts.bootstrap.pnpm),
           });
         } else {
           await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000, ...(storeDir ? { env: pnpmStoreEnvironment(storeDir) } : {}) });
@@ -680,7 +728,21 @@ export class NpmPackageSource implements MarketplaceSource {
     }
   }
 
-  private async resolveRuntimeDependencyArchive(dependency: MarketplaceBootstrapRuntimeDependency, offline: boolean): Promise<string> {
+  private async resolveRuntimeDependencyArchive(
+    dependency: MarketplaceBootstrapRuntimeDependency,
+    offline: boolean,
+    platformRuntimeCacheRoot?: string,
+  ): Promise<string> {
+    const runtimeCacheTarget = platformRuntimeCacheRoot
+      ? path.join(platformRuntimeCacheRoot, 'marketplace', 'packages', `${dependency.sha256}.tgz`)
+      : undefined;
+    if (runtimeCacheTarget) {
+      const existingRuntime = await fs.readFile(runtimeCacheTarget).catch(() => undefined);
+      if (existingRuntime) {
+        verifyRuntimeBytes(existingRuntime, dependency);
+        return runtimeCacheTarget;
+      }
+    }
     const cachedPath = cachedArtifactPath(this.artifactCacheRoot ?? '', dependency.sha256);
     const cached = await readCachedArtifact(this.artifactCacheRoot, dependency.sha256);
     if (cached) {
@@ -707,6 +769,20 @@ export class NpmPackageSource implements MarketplaceSource {
     const tarballURL = new URL(dist.tarball, `${this.registryUrl}/`);
     if (tarballURL.origin !== new URL(this.registryUrl).origin) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${dependency.package}@${dependency.version}`, 'Runtime dependency archive URL is outside the configured package registry.');
+    }
+    if (platformRuntimeCacheRoot) {
+      const targetPath = await preMaterializeRuntimeTarball({
+        url: tarballURL.toString(),
+        baseUrl: this.registryUrl,
+        expectedSha256: dependency.sha256,
+        expectedIntegrity: dependency.integrity,
+        platformRuntimeCacheRoot,
+        offline,
+      });
+      const bytes = await fs.readFile(targetPath);
+      verifyRuntimeBytes(bytes, dependency);
+      await writeCachedArtifact(this.artifactCacheRoot, dependency.sha256, bytes);
+      return targetPath;
     }
     const archiveResponse = await fetchWithScopedCredentials(tarballURL, { baseUrl: this.registryUrl });
     if (!archiveResponse.ok) {
@@ -765,12 +841,21 @@ export class NpmPackageSource implements MarketplaceSource {
       );
       validateBootstrapPeerPins(bootstrap.runtimeDependencies ?? [], expectedArtifacts ?? []);
       await assertSealedPlatformOverrides(root, pkg.id, pkg.version, expectedArtifacts, bootstrap.platformRuntimeCacheRoot);
-      const cached = await readCachedArtifact(this.artifactCacheRoot, bootstrap.sha256);
+      const runtimeCacheArchivePath = path.join(bootstrap.platformRuntimeCacheRoot, 'marketplace', 'packages', `${bootstrap.sha256}.tgz`);
+      const runtimeCachedBytes = await fs.readFile(runtimeCacheArchivePath).catch(() => undefined);
+      const cached = runtimeCachedBytes ?? await readCachedArtifact(this.artifactCacheRoot, bootstrap.sha256);
       const useCachedArchive = Boolean(cached && (bootstrap.pnpm.offline || bootstrap.preferCachedArchive));
-      await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive });
+      if (runtimeCachedBytes && pkg.integrity) {
+        verifyArchiveBytesPin(runtimeCachedBytes, pkg, bootstrap.sha256);
+      } else {
+        await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive });
+      }
       this.enforceQuarantine(pkg, opts);
-      const spec = useCachedArchive && this.artifactCacheRoot
-        ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256)).href
+      const specPath = runtimeCachedBytes
+        ? runtimeCacheArchivePath
+        : this.artifactCacheRoot ? cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256) : undefined;
+      const spec = useCachedArchive && specPath
+        ? pathToFileURL(specPath).href
         : pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
       const errorSpec = pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
       return { pkg, bootstrap, useCachedArchive, spec, errorSpec, artifactSha256: bootstrap.sha256 };
@@ -790,6 +875,7 @@ export class NpmPackageSource implements MarketplaceSource {
     let postAddStage: PackageManagerFailureStage | undefined;
     let failingErrorSpec = batchErrorSpec;
     try {
+      await ensureOfflineBootstrapWorkspacePolicy(root);
       for (const item of prepared) {
         if (item.pkg.integrity) {
           await mergeMinimumReleaseAgeExclude(root, item.pkg.id, item.pkg.version);
@@ -800,6 +886,7 @@ export class NpmPackageSource implements MarketplaceSource {
         await execa(sharedPnpm!.node, [sharedPnpm!.script, ...args], {
           cwd: root,
           timeout: 5 * 60 * 1000,
+          extendEnv: false,
           env: bootstrapPnpmEnv(sharedPnpm!),
         });
       } catch (err) {
@@ -1228,10 +1315,31 @@ function installKey(root: string, packageId: string): string {
 
 type BootstrapPnpmRuntime = { node: string; script: string; corepackHome: string; offline: boolean; cacheDir: string; storeDir: string };
 
-function bootstrapPnpmEnv(pnpm: BootstrapPnpmRuntime): NodeJS.ProcessEnv {
+const ALLOWED_PNPM_ENV_KEYS = new Set([
+  'PATH', 'HOME', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL',
+  'SystemRoot', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+]);
+
+/**
+ * Construct a strict-allowlist environment for the isolated pnpm resolver
+ * subprocess. Never spreads process.env, so ambient or custom Registry token
+ * variables cannot leak into pnpm.
+ */
+export function bootstrapPnpmEnv(
+  pnpm: BootstrapPnpmRuntime,
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
   const packageManagerRoot = path.dirname(pnpm.corepackHome);
+  const devNull = process.platform === 'win32' ? 'NUL' : '/dev/null';
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of ALLOWED_PNPM_ENV_KEYS) {
+    const value = sourceEnv[key];
+    if (value !== undefined) {
+      env[key] = value;
+    }
+  }
   return {
-    ...pnpmStoreEnvironment(pnpm.storeDir),
+    ...env,
     COREPACK_HOME: pnpm.corepackHome,
     XDG_CACHE_HOME: path.join(packageManagerRoot, 'xdg-cache'),
     XDG_DATA_HOME: path.join(packageManagerRoot, 'xdg-data'),
@@ -1239,11 +1347,115 @@ function bootstrapPnpmEnv(pnpm: BootstrapPnpmRuntime): NodeJS.ProcessEnv {
     npm_config_cache: path.join(packageManagerRoot, 'npm-cache'),
     npm_config_devdir: path.join(packageManagerRoot, 'node-gyp'),
     npm_config_store_dir: pnpm.storeDir,
+    NPM_CONFIG_STORE_DIR: pnpm.storeDir,
     npm_config_offline: String(pnpm.offline),
+    npm_config_ignore_scripts: 'true',
+    npm_config_userconfig: devNull,
+    npm_config_globalconfig: devNull,
     npm_config_auto_install_peers: 'false',
     PNPM_STORE_DIR: pnpm.storeDir,
     PNPM_HOME: pnpm.cacheDir,
   };
+}
+
+/**
+ * Ensure the staged pnpm-workspace.yaml enforces blockExoticSubdeps=true and
+ * autoInstallPeers=false before running an isolated bootstrap pnpm pass.
+ */
+export async function ensureOfflineBootstrapWorkspacePolicy(root: string): Promise<void> {
+  const workspacePath = path.join(root, 'pnpm-workspace.yaml');
+  let source: string;
+  try {
+    source = await fs.readFile(workspacePath, 'utf8');
+  } catch (error) {
+    if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') { throw error; }
+    source = '{}\n';
+  }
+  const document = parseDocument(source);
+  if (document.errors.length > 0 || !isMap(document.contents)) {
+    throw new Error(`Invalid ${workspacePath} while applying offline bootstrap policy.`);
+  }
+  let changed = false;
+  if (document.get('blockExoticSubdeps') !== true) {
+    document.set('blockExoticSubdeps', true);
+    changed = true;
+  }
+  if (document.get('autoInstallPeers') !== false) {
+    document.set('autoInstallPeers', false);
+    changed = true;
+  }
+  if (changed) {
+    await fs.writeFile(workspacePath, document.toString(), { mode: 0o600 });
+  }
+}
+
+function verifyArchiveBytesPin(bytes: Buffer, pkg: ResolvedPackage, expectedSha256: string): void {
+  const actualSha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  if (actualSha256 !== expectedSha256) {
+    throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Pre-materialized archive SHA-256 does not match pin.');
+  }
+  if (pkg.integrity) {
+    const tokens = pkg.integrity.split(/\s+/).filter(Boolean);
+    const matched = tokens.some(token => {
+      const sep = token.indexOf('-');
+      if (sep <= 0) { return false; }
+      const algo = token.slice(0, sep);
+      if (algo !== 'sha256' && algo !== 'sha384' && algo !== 'sha512') { return false; }
+      return crypto.createHash(algo).update(bytes).digest('base64') === token.slice(sep + 1);
+    });
+    if (!matched) {
+      throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Pre-materialized archive SRI integrity does not match pin.');
+    }
+  }
+}
+
+/**
+ * Pre-materialize a tarball via fetchWithScopedCredentials into
+ * `<platformRuntimeCacheRoot>/marketplace/packages/<sha256>.tgz`, verifying
+ * both SHA-256 and SRI integrity before atomically committing the cache file.
+ */
+export async function preMaterializeRuntimeTarball(opts: {
+  url: string;
+  baseUrl: string;
+  headers?: Record<string, string>;
+  expectedSha256: string;
+  expectedIntegrity?: string;
+  platformRuntimeCacheRoot: string;
+  offline?: boolean;
+}): Promise<string> {
+  if (!/^[a-f0-9]{64}$/.test(opts.expectedSha256)) {
+    throw new Error('preMaterializeRuntimeTarball requires a valid lowercase 64-hex SHA-256.');
+  }
+  const targetDir = path.join(opts.platformRuntimeCacheRoot, 'marketplace', 'packages');
+  const targetPath = path.join(targetDir, `${opts.expectedSha256}.tgz`);
+  const existing = await fs.readFile(targetPath).catch(() => undefined);
+  if (existing) {
+    verifyArchiveBytesPin(existing, { id: opts.expectedSha256, version: '0.0.0', integrity: opts.expectedIntegrity ?? '', source: 'marketplace' }, opts.expectedSha256);
+    return targetPath;
+  }
+  if (opts.offline) {
+    throw new Error(`Offline bootstrap archive ${opts.expectedSha256}.tgz is missing from the local cache.`);
+  }
+  const response = await fetchWithScopedCredentials(opts.url, {
+    baseUrl: opts.baseUrl,
+    headers: opts.headers,
+    allowRedirects: true,
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to pre-materialize tarball: HTTP ${response.status}`);
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  verifyArchiveBytesPin(bytes, { id: opts.expectedSha256, version: '0.0.0', integrity: opts.expectedIntegrity ?? '', source: 'marketplace' }, opts.expectedSha256);
+  await fs.mkdir(targetDir, { recursive: true });
+  const tmpPath = path.join(targetDir, `.${opts.expectedSha256}.${crypto.randomUUID()}.tmp`);
+  try {
+    await fs.writeFile(tmpPath, bytes, { mode: 0o600 });
+    await fs.rename(tmpPath, targetPath);
+  } catch (err) {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
+  return targetPath;
 }
 
 /** Check that kb-create owns and has written every sealed archive override. */
@@ -2206,22 +2418,29 @@ async function reconcilePackageManagerState(
   const resolvedStoreDir = pnpm?.storeDir ?? storeDir;
   if (resolvedStoreDir) { args.push(`--store-dir=${resolvedStoreDir}`); }
   if (pnpm) {
-    await execa(pnpm.node, [pnpm.script, ...args], { cwd: root, timeout: 5 * 60 * 1000, env: bootstrapPnpmEnv(pnpm) });
+    await execa(pnpm.node, [pnpm.script, ...args], { cwd: root, timeout: 5 * 60 * 1000, extendEnv: false, env: bootstrapPnpmEnv(pnpm) });
   } else {
-    await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000, ...(resolvedStoreDir ? { env: pnpmStoreEnvironment(resolvedStoreDir) } : {}) });
+    await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000, ...(resolvedStoreDir ? { extendEnv: false, env: pnpmStoreEnvironment(resolvedStoreDir) } : {}) });
   }
 }
 
-function pnpmStoreEnvironment(storeDir: string): NodeJS.ProcessEnv {
-  const environment = { ...process.env };
-  delete environment.npm_config_store_dir;
-  delete environment.NPM_CONFIG_STORE_DIR;
-  delete environment.PNPM_STORE_DIR;
+function pnpmStoreEnvironment(storeDir: string, sourceEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const devNull = process.platform === 'win32' ? 'NUL' : '/dev/null';
+  const environment: NodeJS.ProcessEnv = {};
+  for (const key of ALLOWED_PNPM_ENV_KEYS) {
+    const value = sourceEnv[key];
+    if (value !== undefined) {
+      environment[key] = value;
+    }
+  }
   return {
     ...environment,
     npm_config_store_dir: storeDir,
     NPM_CONFIG_STORE_DIR: storeDir,
     PNPM_STORE_DIR: storeDir,
+    npm_config_userconfig: devNull,
+    npm_config_globalconfig: devNull,
+    npm_config_ignore_scripts: 'true',
   };
 }
 
@@ -2943,6 +3162,16 @@ export async function materializePackageRuntimeDependencies(
   const missingNames = Object.keys(missingDependencies);
   if (missingNames.length === 0 || !options.dependencyRegistryUrl) {
     return { installed: [] };
+  }
+
+  const isOffline = Boolean(options.bootstrapPnpm?.offline ?? options.offline);
+  if (isOffline) {
+    // Offline bootstrap must never spawn a network pnpm install in os.tmpdir().
+    // Every missing production dependency must already be satisfied from the
+    // install root or pre-materialized by the single offline bootstrap pass.
+    throw new Error(
+      `Offline bootstrap cannot resolve missing runtime dependencies for ${options.expectedPackageId}@${options.expectedVersion} (${missingNames.join(', ')}) without pre-materialized cache tarballs.`,
+    );
   }
 
   const stageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-registry-deps-'));

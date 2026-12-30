@@ -49,7 +49,8 @@ type applyCommandResult struct {
 	Services                  []contracts.Service      `json:"services"`
 	Shim                      *shim.EnsureResult       `json:"shim,omitempty"`
 	FirstAdmin                *firstAdminCredential    `json:"firstAdmin,omitempty"`
-	ProjectRegistrationNotice string                   `json:"projectRegistrationNotice,omitempty"`
+	ProjectRegistrationNotice string                           `json:"projectRegistrationNotice,omitempty"`
+	Warnings                  []preflight.DiskPreflightWarning `json:"warnings,omitempty"`
 	disclosureStoreRoot       string
 }
 

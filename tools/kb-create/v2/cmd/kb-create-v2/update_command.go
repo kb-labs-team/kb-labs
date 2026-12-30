@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/kb-labs/create/v2/host"
 	"github.com/kb-labs/create/v2/logs"
 	"github.com/kb-labs/create/v2/marketplace"
+	"github.com/kb-labs/create/v2/preflight"
 	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/resolve"
 	kbruntime "github.com/kb-labs/create/v2/runtime"
@@ -43,8 +45,9 @@ type updateCommandResult struct {
 	UpdateSummary             *contracts.UpdateSummary  `json:"updateSummary,omitempty"`
 	PendingRestart            *contracts.PendingRestart `json:"pendingRestart,omitempty"`
 	LogPath                   string                    `json:"logPath"`
-	ProjectRegistrationNotice string                    `json:"projectRegistrationNotice,omitempty"`
-	LauncherUpdate            *launcherUpdateResult     `json:"launcherUpdate,omitempty"`
+	ProjectRegistrationNotice string                           `json:"projectRegistrationNotice,omitempty"`
+	LauncherUpdate            *launcherUpdateResult            `json:"launcherUpdate,omitempty"`
+	Warnings                  []preflight.DiskPreflightWarning `json:"warnings,omitempty"`
 }
 
 type updateCommandInput struct {
@@ -115,6 +118,23 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 	}
 	layout, layoutErr := versionroot.ForPlatformPath(plan.Request.PlatformRoot)
 	if layoutErr == nil {
+		if _, txErr := os.Stat(layout.InstallerTxPath()); txErr == nil {
+			txState, stateErr := host.StateForRoot(layout.InstallRoot())
+			if stateErr != nil {
+				return updateCommandResult{}, asDiag(stateErr)
+			}
+			releaseTx, lockErr := txState.AcquireOperation("update")
+			if lockErr != nil {
+				return updateCommandResult{}, asDiag(lockErr)
+			}
+			_, recoverErr := layout.RecoverInstallerTx()
+			releaseTx()
+			if recoverErr != nil {
+				return updateCommandResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+					"the previous interrupted update could not be recovered",
+					"inspect state/installer-tx.json and rerun `kb-create update`", recoverErr)
+			}
+		}
 		layoutErr = layout.ValidateFast()
 	}
 	if layoutErr != nil {
@@ -395,21 +415,39 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	if err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeInstallLayoutUnsupported, "The install root cannot use the required atomic layout.", "Run `"+contracts.ShellCommand("kb-create", "install", "--platform-root", "NEW_ROOT")+"` on Linux or macOS.", err)
 	}
-	// A missing receipt is a read-only failure. Check before acquiring the
-	// persistent lifecycle lock, then read again under the lock below.
-	if _, err := receipt.Read(layout.PlatformRoot()); err != nil {
-		return updateCommandResult{}, contracts.NewDiag(contracts.CodeReceiptUnavailable, "active V2 receipt could not be read", "run apply first or restore a named V2 snapshot", err)
+	// If there is no pending transaction journal and the receipt is missing,
+	// fail read-only before acquiring the persistent lifecycle lock.
+	_, txStatErr := os.Stat(layout.InstallerTxPath())
+	hasPendingTx := txStatErr == nil
+	if !hasPendingTx {
+		if _, err := receipt.Read(layout.PlatformRoot()); err != nil {
+			return updateCommandResult{}, contracts.NewDiag(contracts.CodeReceiptUnavailable, "active V2 receipt could not be read", "run apply first or restore a named V2 snapshot", err)
+		}
 	}
 	release, err := state.AcquireOperation("update")
 	if err != nil {
 		return updateCommandResult{}, asDiag(err)
 	}
 	defer release()
+	// Recover any interrupted prior transaction BEFORE requiring a healthy current receipt.
+	if _, recoverErr := layout.RecoverInstallerTx(); recoverErr != nil {
+		return updateCommandResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"the previous interrupted update could not be recovered",
+			"inspect state/installer-tx.json and rerun `kb-create update`", recoverErr)
+	}
+	preflightWarnings, preflightErr := checkCommandDiskPreflight(installRoot)
+	if preflightErr != nil {
+		return updateCommandResult{}, preflightErr
+	}
 	root := layout.PlatformRoot()
 	previousReceipt, err := receipt.Read(root)
 	if err != nil {
 		failure := contracts.NewDiag(contracts.CodeReceiptUnavailable, "active V2 receipt could not be read", "run apply first or restore a named V2 snapshot", err)
 		return updateCommandResult{}, failure
+	}
+	activeRoot, err := layout.Active()
+	if err != nil || strings.TrimSpace(activeRoot) == "" {
+		return updateCommandResult{}, contracts.NewDiag(contracts.CodeInstallLayoutUnsupported, "The active version root could not be resolved for update transaction journaling.", "Run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` before retrying the update.", err)
 	}
 	runner, err := host.NewRunner(installRoot)
 	if err != nil {
@@ -436,22 +474,59 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	if err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeOperationFailed, "the update could not create an isolated version root", "free disk space or fix platform-root permissions, then rerun `kb-create update`", err)
 	}
+	txBackups := make([]versionroot.InstallerTxFileBackup, 0, 2)
+	for _, metaPath := range []string{
+		filepath.Join(layout.InstallerStateDir(), "layout.json"),
+		filepath.Join(layout.InstallerStateDir(), "update-operation.json"),
+	} {
+		backup, backupErr := layout.BackupTxFile(correlationID, metaPath)
+		if backupErr != nil {
+			_ = os.RemoveAll(stage)
+			return updateCommandResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+				"the update could not back up installer metadata before staging",
+				"check platform-root permissions and disk space, then rerun `kb-create update`", backupErr)
+		}
+		txBackups = append(txBackups, backup)
+	}
+	txActive := false
+	if txErr := layout.BeginInstallerTx(versionroot.InstallerTxRecord{
+		OperationID:         correlationID,
+		State:               versionroot.InstallerTxStateStaging,
+		StageRoot:           stage,
+		PreviousVersionRoot: activeRoot,
+		Files:               txBackups,
+	}); txErr != nil {
+		_ = os.RemoveAll(stage)
+		return updateCommandResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"the update could not record its recovery transaction journal",
+			"check platform-root permissions and disk space, then rerun `kb-create update`", txErr)
+	}
+	txActive = true
 	activated := false
 	defer func() {
 		if !activated {
+			if txActive {
+				if rec, readErr := layout.ReadInstallerTx(); readErr == nil && rec != nil && rec.State != versionroot.InstallerTxStateStaging {
+					if _, recoverErr := layout.RecoverInstallerTx(); recoverErr != nil {
+						failure = contracts.NewDiag(contracts.CodeOperationFailed,
+							"the failed update could not recover its transaction journal",
+							updateActivationRetryHint(input), errors.Join(failure, recoverErr))
+						commandResult = updateCommandResult{}
+					}
+					return
+				}
+			}
 			if cleanupErr := os.RemoveAll(stage); cleanupErr != nil {
 				failure = contracts.NewDiag(contracts.CodeOperationFailed,
 					"the failed update could not remove its staged version root",
 					updateActivationRetryHint(input), errors.Join(failure, cleanupErr))
 				commandResult = updateCommandResult{}
+			} else if txActive {
+				_ = layout.ClearInstallerTx()
 			}
 		}
 	}()
 	plan.Request.PlatformRoot = stage
-	activeRoot, err := layout.Active()
-	if err != nil {
-		return updateCommandResult{}, contracts.NewDiag(contracts.CodeInstallLayoutUnsupported, "The active version root could not be resolved for read-only update inputs.", "Run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` before retrying the update.", err)
-	}
 	leaseCtx := ctx
 	if leaseCtx == nil {
 		leaseCtx = context.Background()
@@ -514,7 +589,7 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	if err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeInstallLayoutUnsupported, "the shared artifact cache path could not be resolved", "run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` before retrying the update", err)
 	}
-	deps := kbruntime.Dependencies{Context: ctx, Artifacts: installer, CorrelationID: correlationID, Secrets: &store, MarketplaceBootstrap: marketplace.MachineBootstrapper{Offline: offline, MutationLock: marketplaceLease.Token(), MarketplaceSources: plan.Request.MarketplaceSources}}
+	deps := kbruntime.Dependencies{Context: ctx, Artifacts: installer, CorrelationID: correlationID, Secrets: &store, MarketplaceBootstrap: marketplace.MachineBootstrapper{Offline: offline, MutationLock: marketplaceLease.Token(), MarketplaceSources: plan.Request.MarketplaceSources, ProgressWriter: os.Stderr}}
 	deps.SnapshotSourceRoot = activeRoot
 	deps.MarketplaceLockSourceRoot = activeRoot
 	preservedEntries, err := marketplace.SnapshotPreservedEntries(activeRoot)
@@ -595,37 +670,69 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 		return updateCommandResult{}, asDiag(err)
 	}
 	running := runningTruth.Status
-	activate := func() error {
-		currentEntries, snapshotErr := marketplace.SnapshotPreservedEntries(activeRoot)
-		if snapshotErr != nil {
-			return contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "unchanged active lock and receipt", snapshotErr)
+	if err := func() error {
+		var activateErr error
+		activate := func() error {
+			currentEntries, snapshotErr := marketplace.SnapshotPreservedEntries(activeRoot)
+			if snapshotErr != nil {
+				return contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "unchanged active lock and receipt", snapshotErr)
+			}
+			if !reflect.DeepEqual(preservedEntries, currentEntries) {
+				return contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "unchanged active lock and receipt", fmt.Errorf("active Marketplace entries changed while the update was staged"))
+			}
+			if _, txErr := layout.TransitionInstallerTx(versionroot.InstallerTxStateActivating); txErr != nil {
+				return contracts.NewDiag(contracts.CodeApplyFailed, "the update could not transition its recovery journal to activating", updateActivationRetryHint(input), txErr)
+			}
+			_, err := layout.ActivateUpdate(stage, updated.Plan.ServiceGraph.PlatformVersion, updated.Plan.PlanHash, runningRoot,
+				versionroot.UpdateMetadata{SnapshotID: snapshot.ID, LogPath: logRelative})
+			if err != nil {
+				return err
+			}
+			// ActivateUpdate returns the previous/recovery root; resolve the new
+			// active target root via layout.Active() so TargetVersionRoot is exact.
+			newActiveRoot, activeErr := layout.Active()
+			if activeErr != nil {
+				return activeErr
+			}
+			if rec, readErr := layout.ReadInstallerTx(); readErr == nil && rec != nil {
+				rec.TargetVersionRoot = newActiveRoot
+				rec.State = versionroot.InstallerTxStateActivating
+				if writeErr := layout.WriteInstallerTx(*rec); writeErr != nil {
+					return writeErr
+				}
+			}
+			return nil
 		}
-		if !reflect.DeepEqual(preservedEntries, currentEntries) {
-			return contracts.MarketplaceInstallDiagnostic("the active Marketplace installation", "unchanged active lock and receipt", fmt.Errorf("active Marketplace entries changed while the update was staged"))
+		if updated.Plan.Host != nil {
+			origin, originErr := gateway.OriginFromHealthURL(updated.Verification.HostHealthURL)
+			if originErr != nil {
+				return contracts.HostSpecDiagnostic("the updated Gateway address could not be recorded", "rerun `"+contracts.ShellCommand("kb-create", "update", "--platform-root", installRoot)+"` after checking the receipt", originErr.Error(), originErr)
+			}
+			registry := gateway.Registry{OperationRoot: installRoot}
+			activateErr = registry.Writer(gateway.Update).RegisterForTransaction(root, origin, activate)
+		} else {
+			activateErr = activate()
 		}
-		_, activateErr := layout.ActivateUpdate(stage, updated.Plan.ServiceGraph.PlatformVersion, updated.Plan.PlanHash, runningRoot,
-			versionroot.UpdateMetadata{SnapshotID: snapshot.ID, LogPath: logRelative})
 		return activateErr
-	}
-	if updated.Plan.Host != nil {
-		origin, originErr := gateway.OriginFromHealthURL(updated.Verification.HostHealthURL)
-		if originErr != nil {
-			return updateCommandResult{}, contracts.HostSpecDiagnostic("the updated Gateway address could not be recorded", "rerun `"+contracts.ShellCommand("kb-create", "update", "--platform-root", installRoot)+"` after checking the receipt", originErr.Error(), originErr)
-		}
-		registry := gateway.Registry{OperationRoot: installRoot}
-		err = registry.Writer(gateway.Update).RegisterForTransaction(root, origin, activate)
-	} else {
-		err = activate()
-	}
-	if err != nil {
+	}(); err != nil {
 		return updateCommandResult{}, contracts.NewDiag(contracts.CodeApplyFailed, "the verified update could not be atomically activated", updateActivationRetryHint(input), err)
 	}
 	activated = true
+	if _, txErr := layout.TransitionInstallerTx(versionroot.InstallerTxStateCommitted); txErr != nil {
+		return updateCommandResult{}, contracts.NewDiag(contracts.CodeApplyFailed,
+			"the update activated but failed to durably commit its recovery journal; recovery is required",
+			"run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` and rerun `kb-create update` to complete recovery",
+			txErr)
+	}
+	if clearErr := layout.ClearInstallerTx(); clearErr != nil {
+		fmt.Fprintf(transcript, "Clear committed installer transaction journal: %v\n", clearErr)
+	}
+	txActive = false
 	if err := layout.Retain(runningRoot); err != nil {
 		fmt.Fprintf(transcript, "Prune obsolete version roots: %v\n", err)
 	}
 	outcome, errorCode = "success", ""
 	return updateCommandResult{OK: true, Operation: "update", Receipt: updated, Snapshot: snapshotSummary(snapshot), HostRestarted: false,
 		PendingRestart: pendingRestart(updated, running, installRoot), LogPath: transcriptPath,
-		ProjectRegistrationNotice: registrationNotice}, nil
+		ProjectRegistrationNotice: registrationNotice, Warnings: preflightWarnings}, nil
 }
