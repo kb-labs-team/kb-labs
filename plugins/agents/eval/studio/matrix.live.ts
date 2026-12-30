@@ -83,7 +83,11 @@ for (const row of cases) {
       source: 'persistence', total: logs.length, hasMore: false, logs,
     });
     const transport = mockServiceTransport({ call: async (service, request) => {
-      if (service !== 'workflow' || request.path !== '/api/v1/workflows/' + definition.id) {
+      // The workflow HTTP route matches the pathname. The MCP schema
+      // also accepts the CLI's optional boolean output flag.
+      const path = '/api/v1/workflows/' + definition.id;
+      if (service !== 'workflow' || request.metadata?.['http-method'] !== 'GET' ||
+          ![path, path + '?json=true', path + '?json=false'].includes(request.path)) {
         throw new Error('Unexpected service request');
       }
       return { ok: true, statusCode: 200, payload: definition };
@@ -140,11 +144,19 @@ for (const row of cases) {
             expect(data.data ?? data).toMatchObject({ cliCommands: expect.arrayContaining(['review-pulse hello', 'review-pulse ping']),
               menuTargets: expect.arrayContaining(['review-pulse.overview']) });
           }
+          if (topic === 'workflow') {
+            for (const json of [true, false]) {
+              const formatted = await tools[0]!.execute({ ...scenario.input, json });
+              expect(formatted.success, formatted.error).toBe(true);
+              const body = JSON.parse(formatted.output || '{}');
+              expect(body.data ?? body).toMatchObject(definition);
+            }
+          }
           expect(await gateway!.revoke()).toBe(true);
           const denied = await tools[0]!.execute(scenario.input);
           expect(denied.success).toBe(false);
           expect(logQuery.mock.calls.length).toBe(Number(topic === 'logs'));
-          expect(transport.call.mock.calls.length).toBe(Number(topic === 'workflow'));
+          expect(transport.call.mock.calls.length).toBe(topic === 'workflow' ? 3 : 0);
         } finally { await Promise.all(packs.map(pack => pack.dispose())); }
         return;
       }
@@ -206,7 +218,9 @@ for (const row of cases) {
       const events = await state.sessionManager.getSessionEvents(sessionId);
       const usage = await usageHandler.execute(context, { params: { sessionId }, query: { runId } } as Parameters<typeof usageHandler.execute>[1]);
       const tools = events.flatMap(e => e.type === 'tool:end' ? [{ name: e.data.toolName, success: e.data.success }] : []);
-      const correct = state.summary?.trim().split('|').map(s => s.trim()).join('|') === scenario.expected;
+      const values = state.summary?.trim().split('|').map(s => s.trim());
+      const correct = values?.join('|') === scenario.expected;
+      const fieldMatches = scenario.expected.split('|').map((field, index) => values?.[index] === field);
       const firstSource = tools.find(t => t.success && (t.name === 'fs_read' || t.name === scenario.name));
       const observed = firstSource?.name === (mcp ? scenario.name : 'fs_read');
       const counts = Array.from(decisions.values());
@@ -218,7 +232,7 @@ for (const row of cases) {
       const matchedReads = logReads === Number(mcp && topic === 'logs') && workflowReads === Number(mcp && topic === 'workflow');
       const passed = matchedReads && state.status === 'completed' && observed && correct && sourceOk && approved === Number(mcp) && counts.length === approved;
       const metrics = { ...row, requests: usage.measurements.filter(m => m.granularity === 'request').length || null,
-        skillReads: tools.filter(t => t.name === 'skill_read' && t.success).length, label, model, passed, correct, observed, sourceOk, status: state.status, tools,
+        skillReads: tools.filter(t => t.name === 'skill_read' && t.success).length, label, model, passed, correct, fieldMatches, fieldCount: values?.length ?? 0, observed, sourceOk, status: state.status, tools,
         elapsedMs: Date.now() - started, approvals: counts.length, approved, logReads, workflowReads, usage: usage.totals };
       if (mode === 'driver' && engine !== 'approve') {
         expect(metrics, JSON.stringify(metrics)).toMatchObject({
