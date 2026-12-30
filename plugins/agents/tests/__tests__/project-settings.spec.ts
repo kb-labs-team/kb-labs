@@ -32,6 +32,7 @@ describe('project agent settings', () => {
     expect(JSON.stringify(initial)).not.toContain('kb scaffold run plugin');
     expect(JSON.stringify(initial)).not.toContain('kb workflow runs logs');
     const workflow = await registry.execute('skill_read', { name: 'kb-labs-workflow' });
+    expect(workflow.output).toContain('hello.yml');
     expect(workflow.output).toContain('kb workflow lint');
     expect(workflow.output).toContain('workflow__workflow_runs_logs');
     expect(workflow.output).toContain('kb workflow runs logs');

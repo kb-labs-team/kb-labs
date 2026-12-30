@@ -8,6 +8,7 @@ test('discover and disable a platform skill in a clean project @S-374.10', async
   await settings.click();
   await page.getByRole('button', { name: 'View skill kb-labs-workflow' }).click();
   const workflow = page.getByRole('dialog', { name: /kb-labs-workflow/i });
+  await expect(workflow).toContainText('hello.yml');
   await expect(workflow).toContainText('kb workflow lint');
   await expect(workflow).toContainText('kb workflow runs logs');
   await workflow.getByRole('button', { name: 'Close', exact: true }).first().click();

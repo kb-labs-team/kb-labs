@@ -17,7 +17,9 @@ For a definition use `workflow__workflow_defs_view` or `kb workflow defs view --
 
 ## Create a standalone workflow
 
-Check for an existing `.kb/workflows/<id>.yaml` or `.yml`. A minimal manual definition looks like this.
+Check `.kb/workflows` for the requested ID in both `.yaml` and `.yml` files. A missing directory is normal in a new project. Write the requested file directly. `kb workflow create` generates a separate `hello.yml` example and is only useful when the user wants a starter.
+
+Use this shape for a manual workflow.
 
 ```yaml
 id: example
@@ -40,4 +42,4 @@ jobs:
           printf '%s\n' "$MESSAGE"
 ```
 
-Pass inputs as environment variables and quote them in shell commands. Run `kb workflow lint --strict --json` first. Once validation succeeds, inspect the definition by ID to confirm registration. Report validation, registration and actual execution separately.
+Pass inputs as environment variables and quote them in shell commands. Validate with `kb workflow lint --strict --json`. Then check registration with `kb workflow defs view --id <id> --json`. A matching ID with `status: active` confirms the definition is available to Studio. Report validation, registration and actual execution separately.
