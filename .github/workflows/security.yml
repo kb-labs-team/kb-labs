@@ -32,7 +32,7 @@ permissions:
 jobs:
   # ── 0. Fast supply-chain & golden Dockerfile policy checks (PRs & pushes) ─
   security-policy:
-    name: Security policy checks
+    name: Security / Policy checks
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -58,7 +58,7 @@ jobs:
   # ── 1. npm / pnpm dependency CVEs ─────────────────────────────────────────
   audit-npm:
     if: github.event_name != 'push' && github.event_name != 'pull_request'
-    name: Dependency audit
+    name: Security / Dependency audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -82,7 +82,7 @@ jobs:
 
   prepare-cooldown-cleanup:
     if: github.event_name != 'push' && github.event_name != 'pull_request'
-    name: Prepare expired dependency exception cleanup
+    name: Security / Prepare cooldown cleanup
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -120,7 +120,7 @@ jobs:
           retention-days: 7
 
   publish-cooldown-cleanup:
-    name: Open or refresh dependency exception cleanup PR
+    name: Security / Publish cooldown cleanup PR
     needs: prepare-cooldown-cleanup
     if: >-
       github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch &&
@@ -164,7 +164,7 @@ jobs:
   # ── 2. Go dependency CVEs ─────────────────────────────────────────────────
   discover-go-modules:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    name: Discover Go modules
+    name: Security / Discover Go modules
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -190,7 +190,7 @@ jobs:
   audit-go:
     needs: discover-go-modules
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    name: Go dependency audit
+    name: Security / Go dependency audit
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false   # report every module's vulns, don't cancel siblings
@@ -225,7 +225,7 @@ jobs:
   # ── 3. Secrets in code and git history ────────────────────────────────────
   secrets:
     if: github.event_name != 'pull_request'
-    name: Secret scan
+    name: Security / Secret scan (full)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -254,7 +254,7 @@ jobs:
   # ── 4. SAST — injections, path traversal, info disclosure ─────────────────
   sast:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    name: Static analysis
+    name: Security / Static analysis
     runs-on: ubuntu-latest
     container:
       image: semgrep/semgrep:1.119.0

@@ -1548,6 +1548,7 @@ jobs:
   # ── Full E2E — opt in per PR; always runs after a successful main CI ──────
 
   e2e-platform:
+    name: E2E / Platform (full-ci)
     if: contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [build]
     uses: ./.github/workflows/e2e-platform.yml

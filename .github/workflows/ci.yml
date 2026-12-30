@@ -322,7 +322,7 @@ jobs:
 
   # ── 7. Immutable kb.source-verification/v1 verdict ─────────────────────────
   source-verification:
-    name: Source verification verdict
+    name: Gate / Source verification
     runs-on: ubuntu-latest
     needs: [deps, build, unit-shards, devkit-checks, go-module-suite]
     steps:

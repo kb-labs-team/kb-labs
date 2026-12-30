@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   affected:
-    name: detect affected services
+    name: Preview / Detect affected services
     if: contains(github.event.pull_request.labels.*.name, 'preview') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     outputs:
@@ -97,7 +97,7 @@ jobs:
           echo "affected services: ${AFFECTED[*]}"
 
   deploy:
-    name: deploy preview
+    name: Preview / Deploy preview
     needs: affected
     if: needs.affected.outputs.has-any == 'true' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
