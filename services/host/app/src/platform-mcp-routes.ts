@@ -68,7 +68,7 @@ import {
 import type { AuthContext } from "@kb-labs/gateway-contracts";
 import { invalidBody, sendData, sendEnvelope } from "./envelope.js";
 import { McpCatalogService } from "./mcp-catalog-service.js";
-import { discoverMcpTools, executeHostMcpRpc, sanitizeMcpValue } from "./mcp-discovery-client.js";
+import { discoverMcpTools, executeHostMcpRpc, McpUpstreamAuthError, sanitizeMcpValue } from "./mcp-discovery-client.js";
 import {
   McpOAuthError,
   McpOAuthService,
@@ -1205,6 +1205,16 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
               createErrorEnvelope("KB_AUTH_FORBIDDEN", {
                 details: { permission: "external MCP target" },
                 message: error.message,
+              }),
+            );
+          }
+          if (error instanceof McpUpstreamAuthError) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_SERVICE_UNAVAILABLE", {
+                message: error.status === 401
+                  ? "MCP server requires authorization. Authorize the MCP connection and test again."
+                  : "MCP server denied access. Check the MCP connection credentials and permissions, then test again.",
               }),
             );
           }

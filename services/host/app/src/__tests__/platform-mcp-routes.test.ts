@@ -353,6 +353,41 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
     }
   });
 
+  // case: S-374.18
+  it.each([401, 403])('reports upstream HTTP %i without expiring the Studio session or exposing response details', async (status) => {
+    const { app } = await setupHost({ authEnabled: false });
+    const http = await import('node:http');
+    const server = http.createServer((_req, res) => {
+      res.writeHead(status, { 'content-type': 'text/plain', 'www-authenticate': 'Bearer secret-challenge' });
+      res.end('secret-upstream-response');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('No address');
+    try {
+      const result = await app.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/test',
+        headers: { origin: 'http://localhost' },
+        payload: {
+          scope: 'platform',
+          config: {
+            id: 'auth-test', name: 'Auth test', transport: 'http',
+            url: `http://127.0.0.1:${addr.port}/mcp`, enabled: false, allowedTools: [],
+          },
+        },
+      });
+      expect(result.statusCode).toBe(503);
+      expect(result.json().error.code).toBe('KB_SERVICE_UNAVAILABLE');
+      expect(result.json().error.message).toMatch(/authorize.*MCP|MCP.*permissions/i);
+      expect(result.body).not.toContain('secret-upstream-response');
+      expect(result.body).not.toContain('secret-challenge');
+    } finally {
+      await app.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it('paginates tools/list cursors and isolates stdio env from Host secrets', async () => {
     const { app } = await setupHost({ authEnabled: false });
     const http = await import('node:http');

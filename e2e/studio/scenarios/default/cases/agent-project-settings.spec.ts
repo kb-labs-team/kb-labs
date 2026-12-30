@@ -137,6 +137,39 @@ test('live MCP settings keep the full form reachable at a short viewport @S-374.
   await expect(save).toBeInViewport();
 });
 
+test('MCP connection confirmation is actionable above the editor and explains required access @S-374.17 @S-374.18', async ({ page }) => {
+  const projectId = process.env.KB_STUDIO_PROJECT_ID ?? process.env.KB_PROJECT_ID;
+  test.skip(!projectId || process.env.KB_ACCESS_MODE === 'secured', 'Requires an installed local project with default MCP authentication');
+  await openInstalledStudio(page, '/admin/platform/mcp?scope=project');
+  const endpoint = new URL('/api/v1/projects/' + encodeURIComponent(projectId!) + '/mcp', page.url()).href;
+  await page.getByRole('button', { name: 'Add server' }).click();
+  const editor = page.getByRole('dialog').filter({ hasText: 'Add MCP server' });
+  await editor.getByPlaceholder('Linear', { exact: true }).fill('Connection test');
+  await editor.getByPlaceholder('linear', { exact: true }).fill('connection-test');
+  await editor.getByText('Stdio (local)', { exact: true }).click();
+  await page.getByText('Streamable HTTP', { exact: true }).filter({ visible: true }).click();
+  await editor.getByLabel('Endpoint URL').fill(endpoint);
+  await editor.getByRole('button', { name: 'Test connection' }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Test this MCP connection?' });
+  await expect(confirmation).toBeVisible();
+  const testRequests: string[] = [];
+  page.on('request', req => {
+    if (new URL(req.url()).pathname === '/api/v1/platform/mcp/test' && req.method() === 'POST') testRequests.push(req.url());
+  });
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirmation).toBeHidden();
+  expect(testRequests).toHaveLength(0);
+  await expect(editor.getByLabel('Endpoint URL')).toHaveValue(endpoint);
+  await editor.getByRole('button', { name: 'Test connection' }).click();
+  const response = page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/platform/mcp/test' && res.request().method() === 'POST');
+  await confirmation.getByRole('button', { name: 'Confirm connection' }).click();
+  expect((await response).status()).toBe(503);
+  expect(testRequests).toHaveLength(1);
+  await expect(editor).toContainText('MCP server requires authorization');
+  await expect(editor.getByLabel('Endpoint URL')).toHaveValue(endpoint);
+  await expect(page.getByRole('button', { name: /Active project:/ })).toBeVisible();
+});
+
 test('live MCP discovery filters a large catalog before saving @S-374.3', async ({ page }) => {
   const endpoint = process.env.KB_LIVE_LARGE_MCP_URL;
   test.skip(!endpoint, 'Requires a disposable large-catalog MCP endpoint');
