@@ -34,7 +34,7 @@ test('ci.yml triggers on master, rc/*, and release/* pushes and absorbs devkit-c
   assert.equal(ci.permissions.contents, 'read');
   assert.match(ci.concurrency.group, /github\.ref/);
   assert.equal(existsSync(join(root, '.github/workflows/devkit-cas-seed.yml')), false);
-  assert.deepEqual(workflow('deploy.yml').on.push.branches, ['master']);
+  assert.equal(existsSync(join(root, '.github/workflows/deploy.yml')), false);
   assert.equal(workflow('nightly-user-journey.yml').on.push, undefined);
 });
 
