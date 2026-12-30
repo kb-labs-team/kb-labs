@@ -15,13 +15,15 @@ import {
   validateMarketplaceArtifact,
   validatePlatformBundle,
   verifyArtifactAPIRecords,
+  verifyConfigParity,
   buildS3531Evidence,
   verifyCandidateRunIdentity,
   verifyPlanPackageSet,
   writeEvidenceFile,
 } from './verify_release_candidate_artifacts.mjs';
 import { createMarketplaceReleaseManifest } from '../kb-create/scripts/marketplace-release-artifact.mjs';
-import { createCandidateBundle } from '../../plugins/release/dist/shared/candidate-bundle.js';
+import { readMarketplaceReleaseManifest } from '../kb-create/scripts/marketplace-release-manifest.mjs';
+import { createCandidateBundle, verifyCandidateBundle } from '../../plugins/release/dist/shared/candidate-bundle.js';
 
 const candidateId = 'candidate-353';
 const runId = '987654321';
@@ -397,6 +399,7 @@ test('S-375.1 validateMarketplaceArtifact accepts canary source on canary and fa
       canaryOk.marketplaceDir, canaryOk.bundleDir,
       { candidateId, commitSha, runId, version: canaryVersion, channel: 'canary' },
       canaryOk.config, new Set(), { candidateId, commit: commitSha, flow: 'platform', version: canaryVersion, workflowRunId: runId, channel: 'canary' },
+      { readMarketplaceReleaseManifest },
     );
     assert.equal(canaryResult.marketplaceDefaults[0].source.url, 'https://npm.kblabs.ru');
 
@@ -404,12 +407,14 @@ test('S-375.1 validateMarketplaceArtifact accepts canary source on canary and fa
       canaryWrong.marketplaceDir, canaryWrong.bundleDir,
       { candidateId, commitSha, runId, version: canaryVersion, channel: 'canary' },
       canaryWrong.config, new Set(), { candidateId, commit: commitSha, flow: 'platform', version: canaryVersion, workflowRunId: runId, channel: 'canary' },
+      { readMarketplaceReleaseManifest },
     ), /source is not declared in platform marketplace\.sources/);
 
     const stableResult = validateMarketplaceArtifact(
       stableOk.marketplaceDir, stableOk.bundleDir,
       { candidateId, commitSha, runId, version: stableVersion, channel: 'stable' },
       stableOk.config, new Set(), { candidateId, commit: commitSha, flow: 'platform', version: stableVersion, workflowRunId: runId, channel: 'stable' },
+      { readMarketplaceReleaseManifest },
     );
     assert.equal(stableResult.marketplaceDefaults[0].source.url, 'https://registry.npmjs.org');
 
@@ -417,6 +422,7 @@ test('S-375.1 validateMarketplaceArtifact accepts canary source on canary and fa
       stableWrong.marketplaceDir, stableWrong.bundleDir,
       { candidateId, commitSha, runId, version: stableVersion, channel: 'stable' },
       stableWrong.config, new Set(), { candidateId, commit: commitSha, flow: 'platform', version: stableVersion, workflowRunId: runId, channel: 'stable' },
+      { readMarketplaceReleaseManifest },
     ), /source is not declared in platform marketplace\.sources/);
   } finally {
     for (const dir of createdRoots) rmSync(dir, { recursive: true, force: true });
@@ -508,14 +514,82 @@ test('S-375.1 validatePlatformBundle checks runtime tarball URLs against the can
     const stableOk = makeBundleFixture({ targetVersion: stableVersion, channel: 'stable', tarballRegistry: 'https://registry.npmjs.org' });
     const stableWrong = makeBundleFixture({ targetVersion: stableVersion, channel: 'stable', tarballRegistry: 'https://npm.kblabs.ru' });
 
-    const cResult = validatePlatformBundle(canaryOk.bundleDir, canaryOk.planPath, { candidateId, commitSha, runId, version: canaryVersion, channel: 'canary' }, canaryOk.config);
+    const cResult = validatePlatformBundle(canaryOk.bundleDir, canaryOk.planPath, { candidateId, commitSha, runId, version: canaryVersion, channel: 'canary' }, canaryOk.config, { verifyCandidateBundle });
     assert.equal(cResult.channel, 'canary');
-    assert.throws(() => validatePlatformBundle(canaryWrong.bundleDir, canaryWrong.planPath, { candidateId, commitSha, runId, version: canaryVersion, channel: 'canary' }, canaryWrong.config), /tarball URL differs/);
+    assert.throws(() => validatePlatformBundle(canaryWrong.bundleDir, canaryWrong.planPath, { candidateId, commitSha, runId, version: canaryVersion, channel: 'canary' }, canaryWrong.config, { verifyCandidateBundle }), /tarball URL differs/);
 
-    const sResult = validatePlatformBundle(stableOk.bundleDir, stableOk.planPath, { candidateId, commitSha, runId, version: stableVersion, channel: 'stable' }, stableOk.config);
+    const sResult = validatePlatformBundle(stableOk.bundleDir, stableOk.planPath, { candidateId, commitSha, runId, version: stableVersion, channel: 'stable' }, stableOk.config, { verifyCandidateBundle });
     assert.equal(sResult.channel, 'stable');
-    assert.throws(() => validatePlatformBundle(stableWrong.bundleDir, stableWrong.planPath, { candidateId, commitSha, runId, version: stableVersion, channel: 'stable' }, stableWrong.config), /tarball URL differs/);
+    assert.throws(() => validatePlatformBundle(stableWrong.bundleDir, stableWrong.planPath, { candidateId, commitSha, runId, version: stableVersion, channel: 'stable' }, stableWrong.config, { verifyCandidateBundle }), /tarball URL differs/);
   } finally {
     for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('S-375.1 --mode config-parity verifies repo platform-release.jsonc without plugins/release/dist', () => {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const scriptPath = join(repoRoot, 'tools/release/verify_release_candidate_artifacts.mjs');
+  const output = execFileSync(process.execPath, [scriptPath, '--mode', 'config-parity'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  const parsed = JSON.parse(output.trim());
+  assert.equal(parsed.status, 'PASS');
+  assert.equal(parsed.mode, 'config-parity');
+  assert.equal(parsed.plugins.length, 8);
+  assert.ok(parsed.adapters.includes('@kb-labs/adapters-fs'));
+});
+
+test('S-375.1 --mode config-parity fails closed when an approved plugin or adapter root is missing', () => {
+  const validConfig = {
+    adapters: { storage: '@kb-labs/adapters-fs', kvStore: '@kb-labs/adapters-sqlite/kv' },
+    marketplacePackages: ['@kb-labs/adapters-fs', '@kb-labs/adapters-sqlite'],
+    marketplacePlugins: [
+      '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/commit',
+      '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/workflow-studio',
+      '@kb-labs/quality',
+    ],
+  };
+  assert.equal(verifyConfigParity(validConfig).status, 'PASS');
+  assert.throws(
+    () => verifyConfigParity({
+      ...validConfig,
+      marketplacePlugins: validConfig.marketplacePlugins.filter(name => name !== '@kb-labs/quality'),
+    }),
+    /missing=\[@kb-labs\/quality\]/,
+  );
+  assert.throws(
+    () => verifyConfigParity({
+      ...validConfig,
+      marketplacePackages: ['@kb-labs/adapters-fs'],
+    }),
+    /missing from marketplace\.packages: @kb-labs\/adapters-sqlite/,
+  );
+  const root = mkdtempSync(join(tmpdir(), 's375-1-config-parity-'));
+  try {
+    const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+    const scriptPath = join(repoRoot, 'tools/release/verify_release_candidate_artifacts.mjs');
+    const badConfigPath = join(root, 'platform-release.jsonc');
+    writeFileSync(badConfigPath, JSON.stringify({
+      platform: { adapters: validConfig.adapters },
+      marketplace: {
+        packages: validConfig.marketplacePackages,
+        plugins: validConfig.marketplacePlugins.filter(name => name !== '@kb-labs/mind'),
+      },
+      profiles: [{
+        id: 'default',
+        products: { release: { flows: { platform: { platformMembers: ['@kb-labs/cli-bin'] } } } },
+      }],
+    }));
+    assert.throws(
+      () => execFileSync(process.execPath, [scriptPath, '--mode', 'config-parity', '--release-config', badConfigPath], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: 'pipe',
+      }),
+      error => /missing=\[@kb-labs\/mind\]/.test(error.stderr ?? ''),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

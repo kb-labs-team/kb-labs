@@ -30,7 +30,8 @@ test('master smoke runs from nightly and on demand without replacing master CI',
   assert.equal(ci.name, 'CI');
   assert.deepEqual(ci.on.push.branches, ['master', 'rc/*', 'release/*']);
   assert.equal(ci.jobs.deps.if, undefined);
-  assert.match(ci.jobs.checks.if, /workflow_dispatch/);
+  assert.equal(ci.jobs['unit-shards'].if, undefined);
+  assert.ok(ci.jobs['source-verification']);
   assert.ok(!Object.values(ci.jobs).some((job) => (job.steps ?? []).some((step) => /e2e\/journey\//.test(step.run ?? ''))));
 });
 

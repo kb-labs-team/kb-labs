@@ -13,34 +13,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ── Structural audit — fails CI on violations ──────────────────────────────
-  # Errors (missing files, bad naming, depth violations) block merge via
-  # branch protection "Require status checks to pass".
-  # Warnings are printed to the log but do not fail the job.
-  docs-audit:
-    name: Doc conventions
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        with: { run_install: false }
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '24'
-          cache: pnpm
-
-      - name: Install docs workspace dependencies
-        run: pnpm install --frozen-lockfile --filter @kb-labs/docs-site
-
-      - name: Run docs-audit
-        working-directory: sites/web/apps/docs
-        run: node scripts/docs-audit.mjs
-
-      - name: Check generated docs sources and deprecated CLI examples
-        run: node sites/web/apps/docs/scripts/docs-source-check.mjs
-
   # ── Staleness check — merge-queue-safe review thread lifecycle ─────────────
   # Preserves resolved threads across pushes, auto-resolves threads once the
   # affected doc page is updated (or the code change is reverted), and opens

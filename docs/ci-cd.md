@@ -52,9 +52,7 @@ release policy requires it. Full workspace checks run in Nightly, release
 verification, and manual full CI dispatches. Branch protection is configured
 separately from the workflow files.
 
-[Affected E2E](../.github/workflows/e2e-affected.yml) can also be started by a
-label or manual dispatch for a PR snapshot. Its automatic `workflow_run`
-follow-up is disabled; manual and labeled runs identify their own PR snapshot.
+Targeted perimeter E2E runs automatically inside [CI (PR)](../.github/workflows/ci-pr.yml) on non-draft PRs; full platform E2E runs via the `full-ci` label or [Platform E2E](../.github/workflows/e2e-platform.yml).
 
 The workspace DevKit standards check runs in Nightly and manual full CI dispatches;
 it is not part of the ordinary PR gate or the partial master-push run. Runs on
@@ -97,7 +95,7 @@ description lint and Docs Bot run separately.
 | [Platform E2E](../.github/workflows/e2e-platform.yml) | Weekly on Monday, by manual dispatch, after the `Release Binaries` workflow, and when called by Nightly or release-candidate verification. |
 | [Nightly user journeys](../.github/workflows/nightly-user-journey.yml) | Daily at 21:00 UTC and by manual dispatch. Pins the triggering SHA across installer journeys, full platform E2E, master installed smoke, and full workspace checks; the report records each lane's actual outcome. |
 | [Journey batch](../.github/workflows/journey-batch.yml) | Pushes to `batch/**` and manual dispatch. The workflow retains full installed runs and targeted diagnostics. |
-| [Installer journey](../.github/workflows/installer-journey.yml) | Manual dispatch. Releases and Nightly call the reusable installer workflow. |
+| [Installer journey (reusable)](../.github/workflows/reusable-installer-journey.yml) | Called by Releases and Nightly (`workflow_call`). |
 | [Security scan](../.github/workflows/security.yml) and [Deploy](../.github/workflows/deploy.yml) | Their respective schedules, deployment paths, and manual triggers are in the workflow files. |
 
 `Master integration smoke` runs the local installed smoke for PC-001.2, PC-002.3,

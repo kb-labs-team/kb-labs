@@ -19,7 +19,9 @@ test('platform E2E reusable interface pins the immutable source SHA on every sui
   for (const id of ['prepare', 'e2e', 'e2e-mcp', 'e2e-auth', 'e2e-oauth']) {
     assert.equal(platform.jobs[id].with['checkout-ref'], '${{ inputs.checkout-ref }}', `${id} must use caller SHA`);
   }
-  assert.equal(platform.jobs.prepare.with['cache-mode'], "${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}");
+  assert.equal(platform.on.workflow_call.inputs['use-cache'].type, 'boolean');
+  assert.equal(platform.on.workflow_call.inputs['use-cache'].default, false);
+  assert.equal(platform.jobs.prepare.with['cache-mode'], "${{ inputs.use-cache && inputs.checkout-ref == '' && 'read-write' || 'off' }}");
   assert.equal(platform.jobs.aggregate.steps[0].with.ref, "${{ inputs.checkout-ref || github.sha }}");
   assert.match(platform.jobs['validate-source-sha'].steps[0].run, /40-character/);
 });
@@ -38,7 +40,7 @@ test('platform aggregate fails closed across services, MCP, auth, and OAuth', ()
 test('candidate caller does not inherit the ci-data writer job', () => {
   const platform = workflow('e2e-platform.yml');
   assert.equal(platform.jobs['flaky-history'], undefined);
-  assert.deepEqual(platform.permissions, { contents: 'read' });
+  assert.deepEqual(platform.permissions, { contents: 'read', actions: 'read' });
   const history = workflow('e2e-platform-flaky-history.yml');
   assert.equal(history.on.workflow_run.workflows[0], platform.name);
   assert.match(history.jobs['detect-suite-run'].if, /head_repository\.full_name == github\.repository/);
@@ -58,9 +60,10 @@ test('nightly pins installer and platform E2E to its triggering commit', () => {
   assert.equal(nightly.jobs.installer.with.ref, '${{ github.sha }}');
   assert.equal(nightly.jobs['platform-e2e'].with['checkout-ref'], '${{ github.sha }}');
   const platform = workflow('e2e-platform.yml');
-  assert.deepEqual(platform.on.workflow_run.workflows, ['Release Binaries'],
-    'ordinary CI completion must not start another full platform run on each master push');
-  assert.equal(platform.on.schedule, undefined, 'duplicate Monday platform E2E cron is replaced by the tiered nightly schedule');
+  assert.equal(platform.on.workflow_run, undefined,
+    'dead Release Binaries workflow_run trigger must be removed');
+  assert.deepEqual(platform.on.schedule, [{ cron: '0 */6 * * *' }],
+    'platform E2E runs on a 6-hour schedule instead of the dead workflow_run trigger');
   assert.ok(nightly.jobs.report.needs.includes('platform-e2e'), 'the scheduled run remains fail-closed on platform E2E');
   assert.ok(nightly.jobs.report.needs.includes('platform-e2e'));
   const installer = workflow('reusable-installer-journey.yml');

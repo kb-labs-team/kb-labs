@@ -11,6 +11,7 @@ import {
   useShellBack,
 } from '@kb-labs/sdk/studio';
 import type {
+  CiReliabilityOverview,
   QACatalogDefaultScope,
   QAOverviewResponse,
 } from '../../contracts/index.js';
@@ -26,9 +27,10 @@ interface QAWorkspaceFrameProps {
   urlState: QAUrlState;
   updateUrl: (patch: QAUrlPatch) => void;
   overviewQuery: ReturnType<typeof useData<QAOverviewResponse>>;
+  ciOverviewQuery: ReturnType<typeof useData<CiReliabilityOverview>>;
 }
 
-function QAWorkspaceFrame({ urlState, updateUrl, overviewQuery }: QAWorkspaceFrameProps) {
+function QAWorkspaceFrame({ urlState, updateUrl, overviewQuery, ciOverviewQuery }: QAWorkspaceFrameProps) {
   const { t } = usePluginI18n('@kb-labs/qa');
   useShellBack(null);
 
@@ -43,6 +45,7 @@ function QAWorkspaceFrame({ urlState, updateUrl, overviewQuery }: QAWorkspaceFra
   const handleRefresh = () => {
     setRefreshNonce((prev) => prev + 1);
     void overviewQuery.refetch();
+    void ciOverviewQuery.refetch();
   };
 
   const actions = (
@@ -93,6 +96,7 @@ function QAWorkspaceFrame({ urlState, updateUrl, overviewQuery }: QAWorkspaceFra
           children: (
             <OverviewView
               data={overviewQuery.data}
+              ciOverview={ciOverviewQuery.data}
               isLoading={overviewQuery.isLoading}
               isError={overviewQuery.isError}
               error={overviewQuery.error}
@@ -165,6 +169,7 @@ function QAWorkspaceFrame({ urlState, updateUrl, overviewQuery }: QAWorkspaceFra
 export default function QAPage() {
   const { state, updateUrl } = useQAUrlState();
   const overviewQuery = useData<QAOverviewResponse>('/v1/plugins/qa/overview');
+  const ciOverviewQuery = useData<CiReliabilityOverview>('/v1/plugins/qa/ci/overview');
 
   if (state.view === 'settings') {
     return (
@@ -180,6 +185,7 @@ export default function QAPage() {
       urlState={state}
       updateUrl={updateUrl}
       overviewQuery={overviewQuery}
+      ciOverviewQuery={ciOverviewQuery}
     />
   );
 }

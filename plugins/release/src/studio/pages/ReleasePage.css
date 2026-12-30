@@ -566,6 +566,30 @@
   font-variant-numeric: tabular-nums;
 }
 
+.kb-rel-slo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 1px;
+  background: var(--border-hairline);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.kb-rel-slo-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  background: var(--bg-secondary);
+  min-width: 0;
+}
+
+.kb-rel-slo-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 /* ── Click-to-filter matrix & taxonomy rows ───────────────────────────────── */
 
 .kb-rel-matrix-row--clickable {

@@ -22,6 +22,7 @@ import {
   UISegmented,
   UISelect,
   UISkeletonDashboard,
+  UISkeletonList,
   UIStatusMark,
   UITable,
   UITag,
@@ -48,6 +49,7 @@ import type {
   ReleaseTrack,
 } from '../../contracts/schema/reliability.schema.js';
 import {
+  extractReleaseSloSlice,
   failureClassBarColor,
   failureClassTagVariant,
   formatDeltaBadge,
@@ -55,6 +57,8 @@ import {
   formatRateWithDenominator,
   formatRollbackSummary,
   outcomeTone,
+  type ReleaseSloSnapshotInput,
+  type ReleaseSloStatus,
 } from './reliability-logic';
 import { ReleaseExecutionDrawer } from './ReleaseExecutionDrawer';
 import {
@@ -126,6 +130,40 @@ export function ReliabilityTab() {
     error,
     refetch,
   } = useData<ReliabilityAnalyticsResponse>(`/v1/plugins/release/reliability?${queryParams}`);
+
+  const { data: ciOverview, isLoading: ciOverviewLoading, error: ciOverviewError } = useData<{ slo?: ReleaseSloSnapshotInput | null }>(
+    '/v1/plugins/qa/ci/overview',
+  );
+  const releaseSlo = React.useMemo(
+    () => extractReleaseSloSlice(ciOverview?.slo),
+    [ciOverview?.slo],
+  );
+
+  const sloStatusLabel = React.useCallback(
+    (status: ReleaseSloStatus) => {
+      const fallbacks: Record<ReleaseSloStatus, string> = {
+        GREEN: 'Healthy',
+        WARN: 'Warning',
+        BREACH: 'Breach',
+        NO_DATA: 'No data',
+      };
+      return t(`reliability.slo.status.${status}`, undefined, fallbacks[status]);
+    },
+    [t],
+  );
+
+  const sloStatusVariant = (status: ReleaseSloStatus): 'success' | 'warning' | 'error' | 'default' => {
+    switch (status) {
+      case 'GREEN':
+        return 'success';
+      case 'WARN':
+        return 'warning';
+      case 'BREACH':
+        return 'error';
+      default:
+        return 'default';
+    }
+  };
 
   const { mutateAsync: triggerSync } = useMutateData<ReliabilitySyncRequest, ReliabilitySyncResponse>(
     '/v1/plugins/release/reliability/sync',
@@ -653,6 +691,89 @@ export function ReliabilityTab() {
           </div>
         </div>
       )}
+
+      {/* Per-(operation × track) UITable — click row to filter */}
+      <section className="kb-rel-surface">
+        <div className="kb-rel-surface-header">
+          <div className="kb-rel-surface-title-group">
+            <h2 className="kb-rel-surface-title">
+              {t('reliability.slo.title', undefined, 'Release SLOs')}
+            </h2>
+            {releaseSlo && (
+              <span className="kb-rel-surface-count">
+                {t(
+                  'reliability.slo.window',
+                  { days: releaseSlo.windowDays },
+                  '{days}d window',
+                )}
+              </span>
+            )}
+          </div>
+          {releaseSlo && (
+            <div className="kb-rel-header-actions">
+              <UITag variant={sloStatusVariant(releaseSlo.overallStatus)}>
+                {sloStatusLabel(releaseSlo.overallStatus)}
+              </UITag>
+              <UITimestamp value={releaseSlo.generatedAt} mode="relative" />
+            </div>
+          )}
+        </div>
+
+        {ciOverviewLoading ? (
+          <UISkeletonList rows={3} />
+        ) : ciOverviewError ? (
+          <div className="kb-rel-empty-wrap">
+            <UIEmptyState
+              title={t('reliability.slo.emptyTitle', undefined, 'No Release SLO snapshot imported yet')}
+              description={t(
+                'reliability.slo.emptyDesc',
+                undefined,
+                'Run `kb qa ci evidence update --slo-snapshot ci-slo-snapshot.json` to populate release SLO targets.',
+              )}
+            />
+          </div>
+        ) : !releaseSlo ? (
+          <div className="kb-rel-empty-wrap">
+            <UIEmptyState
+              title={t('reliability.slo.emptyTitle', undefined, 'No Release SLO snapshot imported yet')}
+              description={t(
+                'reliability.slo.emptyDesc',
+                undefined,
+                'Run `kb qa ci evidence update --slo-snapshot ci-slo-snapshot.json` to populate release SLO targets.',
+              )}
+            />
+          </div>
+        ) : (
+          <div className="kb-rel-slo-grid">
+            {releaseSlo.tiles.map((tile) => (
+              <div key={tile.id} className="kb-rel-slo-tile">
+                <div className="kb-rel-slo-tile-top">
+                  <span
+                    className={`kb-rel-kpi-value${tile.tone !== 'muted' ? ` kb-rel-kpi-value--${tile.tone}` : ' kb-rel-kpi-value--muted'}`}
+                  >
+                    {tile.valueText}
+                  </span>
+                  <UIStatusMark
+                    tone={tile.tone === 'muted' ? 'default' : tile.tone}
+                    muted={tile.status === 'NO_DATA'}
+                    ariaLabel={sloStatusLabel(tile.status)}
+                  />
+                </div>
+                <span className="kb-rel-kpi-label">
+                  {t(`reliability.slo.metric.${tile.id}`, undefined, tile.label)}
+                </span>
+                <span className="kb-rel-kpi-hint">
+                  {t(
+                    'reliability.slo.targetHint',
+                    { target: tile.targetText },
+                    'Target {target}',
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Per-(operation × track) UITable — click row to filter */}
       <section className="kb-rel-surface">

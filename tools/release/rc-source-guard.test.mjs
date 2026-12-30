@@ -13,10 +13,13 @@ test('RC source is checked before any checkout or execution of candidate code', 
   assert.ok(guard);
   assert.equal(guard.if, "inputs.experimental_rc_tag != ''");
   assert.ok(steps.indexOf(guard) < steps.findIndex(step => step.uses));
-  for (const name of ['journey-gate', 'unit-test-gate', 'platform-e2e-gate']) {
-    assert.equal(jobs[name].needs, 'resolve-gate-policy');
+  for (const name of ['unit-test-gate', 'platform-e2e-gate', 'prepare-candidate']) {
+    assert.deepEqual([].concat(jobs[name].needs), ['resolve-gate-policy']);
   }
+  assert.equal(jobs['journey-gate'], undefined, 'redundant pre-build validate journey-gate is removed');
+  assert.ok(jobs['candidate-acceptance'], 'candidate-acceptance barrier must gate signing');
   assert.match(jobs.build.if, /needs\.resolve-gate-policy\.result == 'success'/);
+  assert.match(jobs.build.if, /needs\.candidate-acceptance\.result == 'success'/);
   assert.match(jobs['rc-aggregate-gate'].steps[0].run, /"\$POLICY" == success/);
 });
 

@@ -35,6 +35,12 @@ id = "generic-api-key"
     '''^tools/kb-journey/internal/cases/cases_test\.go$''',
     '''^tools/kb-journey/internal/diag/card_test\.go$''',
     '''^tools/kb-journey/suites/projects/corruption_and_races_test\.go$''',
+    '''^core/plugin-execution-factory/src/__tests__/plugin-handler-failure\.test\.ts$''',
+    '''^plugins/agents/tests/__tests__/mcp-tool-pack\.test\.ts$''',
+    '''^plugins/agents/tests/core/tracer/incremental-trace-writer\.test\.ts$''',
+    '''^scripts/ci/delivery-metrics\.test\.mjs$''',
+    '''^tools/clikit/diag/diag_test\.go$''',
+    '''^tools/kb-create/v2/cmd/kb-create-v2/host_test\.go$''',
   ]
 
 # These redaction tests use the public jwt.io example HS256 token
@@ -78,6 +84,20 @@ regex = '''AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}'''
 id = "kb-labs-token"
 description = "KB Labs platform/app/host/PAT/runtime secret token"
 regex = '''(?:kb_(?:app|live|sec|pat)_[A-Za-z0-9_-]{24,}|kbl_(?:pat|app|host|enroll)_[A-Za-z0-9_-]{20,}|kbrt_[A-Za-z0-9_-]{20,})'''
+
+  [[rules.allowlists]]
+  description = "Synthetic KB Labs tokens in unit/integration tests"
+  paths = [
+    '''^adapters/state-broker/src/__tests__/broker-share-token\.test\.ts$''',
+    '''^cli/commands/src/__tests__/auth-login\.test\.ts$''',
+    '''^sdk/sdk/src/__tests__/gateway/sso-device-and-pat\.test\.ts$''',
+    '''^services/host-agent/app/src/__tests__/s421-host-log-shipper\.test\.ts$''',
+    '''^services/state/daemon/src/__tests__/server\.test\.ts$''',
+    '''^services/workflow/daemon/src/__tests__/worker-secret-redaction\.test\.ts$''',
+    '''^services/marketplace-registry/core/src/__tests__/registry-service\.test\.ts$''',
+    '''^services/workflow/entry/src/__tests__/cli/runs-view\.cli\.test\.ts$''',
+    '''^tools/kb-create/v2/cmd/kb-create-v2/doctor_recovery_test\.go$''',
+  ]
 
 # Allowlist of intentional test fixtures, e2e certificates, fake test secrets,
 # and committed build artifacts — NOT real credentials. Path-based so it stays

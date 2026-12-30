@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { load } from 'js-yaml';
-import { discoverModules } from './go-module-suite.mjs';
+import { buildTmpPlans, discoverModules, parseShard, selectShard } from './go-module-suite.mjs';
 import { resolveCorepackHome } from './resolve-corepack-home.mjs';
 import { runExternalCheck } from '../checks/lib/run-external-check.mjs';
 
@@ -330,9 +330,107 @@ test('reusable installer journey delegates to Go kb-journey gates with zero lega
   assert.doesNotMatch(readFileSync(path.join(root, '.github/workflows/reusable-installer-journey.yml'), 'utf8'), /e2e\/journey\//);
 
   const releaseCaller = load(readFileSync(path.join(root, '.github/workflows/release-build-candidate.yml'), 'utf8'));
-  assert.equal(releaseCaller.jobs['journey-gate'].with.ref, '${{ inputs.commit_sha }}');
+  assert.equal(releaseCaller.jobs['live-journey-gate'].uses, './.github/workflows/kb-journey-live-gate.yml');
+  assert.equal(releaseCaller.jobs['journey-gate'], undefined, 'redundant pre-build validate journey-gate is removed');
   const nightly = load(readFileSync(path.join(root, '.github/workflows/nightly-user-journey.yml'), 'utf8'));
   const nightlyJob = Object.values(nightly.jobs).find((candidate) => candidate.uses === './.github/workflows/reusable-installer-journey.yml');
   assert.ok(nightlyJob, 'nightly caller invokes the reusable installer journey');
   assert.equal(nightlyJob.with?.ref, '${{ github.sha }}', 'nightly caller pins installer verification to its triggering SHA');
+});
+
+test('buildTmpPlans deduplicates canonical /tmp bases and preserves distinct TMPDIR roots', () => {
+  const realTmp = realpathSync('/tmp');
+  assert.deepEqual(buildTmpPlans('/tmp'), [['one', '/tmp', 'kg-']]);
+  assert.deepEqual(buildTmpPlans(realTmp), [['one', '/tmp', 'kg-']]);
+
+  const distinct = temporaryDirectory('go-module-suite-distinct-tmp-');
+  assert.deepEqual(buildTmpPlans(distinct), [
+    ['one', '/tmp', 'kg-'],
+    ['two', distinct, 'g-'],
+  ]);
+});
+
+test('parseShard and selectShard partition modules deterministically and validate bounds', () => {
+  assert.deepEqual(parseShard('1/3'), { index: 1, total: 3 });
+  assert.deepEqual(parseShard('3/3'), { index: 3, total: 3 });
+  for (const invalid of ['0/3', '4/3', '1/0', '01/3', 'abc', '1/3/1', '']) {
+    assert.throws(() => parseShard(invalid), /Invalid --shard value/);
+  }
+
+  const modules = ['e', 'c', 'a', 'd', 'b'];
+  const shards = [
+    selectShard(modules, parseShard('1/3')),
+    selectShard(modules, parseShard('2/3')),
+    selectShard(modules, parseShard('3/3')),
+  ];
+  assert.deepEqual(shards, [['a', 'd'], ['b', 'e'], ['c']]);
+  assert.deepEqual(shards.flat().sort(), ['a', 'b', 'c', 'd', 'e']);
+});
+
+test('suite runs once when TMPDIR resolves to /tmp and partitions modules with --shard', () => {
+  const fixture = temporaryDirectory('go-module-suite-dedup-shard-');
+  const moduleNames = ['alpha', 'beta', 'gamma'];
+  for (const name of moduleNames) {
+    const dir = path.join(fixture, 'modules', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'go.mod'), `module fixture/${name}\n\ngo 1.22\n`);
+  }
+  const registry = path.join(fixture, 'devkit.yaml');
+  writeFileSync(registry, `workspace:\n  categories:\n    go-binary:\n      language: go\n      match:\n        - "modules/*"\n`);
+  const invocations = path.join(fixture, 'go-invocations.jsonl');
+  const fakeGo = path.join(fixture, 'go');
+  writeFileSync(fakeGo, `#!/bin/sh\nmod=$(basename "$PWD")\nprintf '%s\\n' "{\\"args\\":\\"$*\\",\\"mod\\":\\"$mod\\",\\"goos\\":\\"$GOOS\\",\\"tmpdir\\":\\"$TMPDIR\\"}" >> "$GO_SUITE_LOG"\nif [ "$1" = list ]; then printf '%s\\n' "fixture/$mod"; fi\n`);
+  assert.equal(spawnSync('chmod', ['+x', fakeGo]).status, 0);
+
+  // With TMPDIR=/tmp, each module runs only once (no redundant variant two), while linux vet still runs.
+  const dedup = spawnSync(process.execPath, [suite, '--registry', registry, '--root', fixture, '--go', fakeGo], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, TMPDIR: '/tmp', GO_SUITE_LOG: invocations },
+  });
+  assert.equal(dedup.status, 0, dedup.stderr || dedup.stdout);
+  const calls = readFileSync(invocations, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(calls.filter((c) => c.args.startsWith('test ')).map((c) => c.mod), ['alpha', 'beta', 'gamma']);
+  assert.deepEqual(calls.filter((c) => c.args.startsWith('vet ')).map((c) => c.mod), ['alpha', 'beta', 'gamma']);
+  assert.ok(calls.filter((c) => c.args.startsWith('vet ')).every((c) => c.goos === 'linux'));
+
+  // Sharding 1/2 and 2/2 partitions all 3 modules without overlap.
+  const shardLog1 = path.join(fixture, 'shard1.jsonl');
+  const shard1 = spawnSync(process.execPath, [suite, '--registry', registry, '--root', fixture, '--go', fakeGo, '--shard', '1/2'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, TMPDIR: '/tmp', GO_SUITE_LOG: shardLog1 },
+  });
+  assert.equal(shard1.status, 0, shard1.stderr || shard1.stdout);
+  const shard2Log = path.join(fixture, 'shard2.jsonl');
+  const shard2 = spawnSync(process.execPath, [suite, '--registry', registry, '--root', fixture, '--go', fakeGo, '--shard', '2/2'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, TMPDIR: '/tmp', GO_SUITE_LOG: shard2Log },
+  });
+  assert.equal(shard2.status, 0, shard2.stderr || shard2.stdout);
+  const mods1 = readFileSync(shardLog1, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((c) => c.args.startsWith('test ')).map((c) => c.mod);
+  const mods2 = readFileSync(shard2Log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((c) => c.args.startsWith('test ')).map((c) => c.mod);
+  assert.deepEqual(mods1, ['alpha', 'gamma']);
+  assert.deepEqual(mods2, ['beta']);
+
+  // Empty shard (more shards than modules) succeeds cleanly without invoking go.
+  const emptyLog = path.join(fixture, 'shard-empty.jsonl');
+  const emptyShard = spawnSync(process.execPath, [suite, '--registry', registry, '--root', fixture, '--go', fakeGo, '--shard', '4/4'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, TMPDIR: '/tmp', GO_SUITE_LOG: emptyLog },
+  });
+  assert.equal(emptyShard.status, 0, emptyShard.stderr || emptyShard.stdout);
+  assert.match(emptyShard.stdout, /No Go modules assigned to shard 4\/4/);
+  assert.equal(existsSync(emptyLog), false);
+
+  // Invalid shard fails before running go.
+  const badShard = spawnSync(process.execPath, [suite, '--registry', registry, '--root', fixture, '--go', fakeGo, '--shard', '3/2'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...process.env, TMPDIR: '/tmp', GO_SUITE_LOG: emptyLog },
+  });
+  assert.notEqual(badShard.status, 0);
+  assert.match(badShard.stderr, /Invalid --shard value/);
 });

@@ -16,7 +16,7 @@ export function evaluateAffectedPrGate(input) {
     throw new Error(`tested base SHA mismatch: expected ${expectedBaseSha || '(missing)'}, verified base ${actualBaseSha || '(missing)'}`);
   }
 
-  const required = ['prStructure', 'preflight', 'buildTools', 'internalTests', 'plan'];
+  const required = ['prStructure', 'preflight', 'buildTools', 'agentGuidanceSync', 'internalTests', 'plan'];
   for (const name of required) {
     if (input.results?.[name] !== 'success') {
       throw new Error(`required result ${name} is ${input.results?.[name] || 'missing'}, expected success`);
@@ -25,6 +25,8 @@ export function evaluateAffectedPrGate(input) {
   if (typeof input.fullExecution !== 'boolean') throw new Error('fullExecution is missing or malformed');
   if (typeof input.qaCasesChanged !== 'boolean') throw new Error('qaCasesChanged is missing or malformed');
   if (typeof input.docsOnly !== 'boolean') throw new Error('docsOnly is missing or malformed');
+  if (typeof input.isDraft !== 'boolean') throw new Error('isDraft is missing or malformed');
+  if (typeof input.releaseContractsRequired !== 'boolean') throw new Error('releaseContractsRequired is missing or malformed');
   if (input.eventName !== 'pull_request' && input.eventName !== 'merge_group') {
     throw new Error(`eventName is ${input.eventName || 'missing'}, expected pull_request or merge_group`);
   }
@@ -73,13 +75,16 @@ export function evaluateAffectedPrGate(input) {
   }
 
   const { results } = input;
-  const perimeterE2eActive = input.eventName === 'pull_request' && !input.fullCi && input.perimeterAutoE2e;
+  const perimeterE2eActive = input.eventName === 'pull_request' && !input.fullCi && !input.isDraft && input.perimeterAutoE2e;
   if (input.fullCi) {
-    const e2eSelected = input.selectedDocker.length > 0 || input.selectedAuth || input.selectedOauth;
-    requireSelectedResult('E2E preparation', results.e2ePrepare, e2eSelected);
-    requireSelectedResult('Docker E2E', results.e2eDocker, input.selectedDocker.length > 0);
-    requireSelectedResult('Auth E2E', results.e2eAuth, input.selectedAuth);
-    requireSelectedResult('OAuth E2E', results.e2eOauth, input.selectedOauth);
+    // On full-ci PRs, e2e-platform runs all 13 suites once; affected-e2e-* must stay skipped.
+    for (const [label, result] of [
+      ['E2E preparation', results.e2ePrepare],
+      ['Docker E2E', results.e2eDocker],
+      ['Auth E2E', results.e2eAuth],
+      ['OAuth E2E', results.e2eOauth],
+    ]) requireSelectedResult(label, result, false);
+    requireSelectedResult('Platform E2E', results.e2ePlatform, true);
     requireSelectedResult('release build preflight', results.releasePreflight, input.releasePreflightRequired);
   } else if (perimeterE2eActive) {
     const e2eSelected = input.perimeterGeneric.length > 0 || input.perimeterHasAuth;
@@ -87,6 +92,7 @@ export function evaluateAffectedPrGate(input) {
     requireSelectedResult('Docker E2E', results.e2eDocker, input.perimeterGeneric.length > 0);
     requireSelectedResult('Auth E2E', results.e2eAuth, input.perimeterHasAuth);
     requireSelectedResult('OAuth E2E', results.e2eOauth, false);
+    requireSelectedResult('Platform E2E', results.e2ePlatform, false);
     requireSelectedResult('release build preflight', results.releasePreflight, false);
     requireSelectedResult('launcher E2E', results.launcherE2e, false);
   } else {
@@ -95,11 +101,13 @@ export function evaluateAffectedPrGate(input) {
       ['Docker E2E', results.e2eDocker],
       ['Auth E2E', results.e2eAuth],
       ['OAuth E2E', results.e2eOauth],
+      ['Platform E2E', results.e2ePlatform],
       ['release build preflight', results.releasePreflight],
       ['launcher E2E', results.launcherE2e],
     ]) requireSelectedResult(label, result, false);
   }
 
+  requireSelectedResult('release tooling contracts', results.releaseToolingContracts, input.releaseContractsRequired);
   const launcherContractsSelected = input.launcherChanged || input.selectedLauncherContracts;
   requireSelectedResult('launcher contracts', results.launcherContracts, launcherContractsSelected);
   if (input.fullCi) requireSelectedResult('launcher E2E', results.launcherE2e, input.launcherChanged || input.selectedLauncher);
@@ -143,6 +151,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       expectedBaseSha: process.env.EXPECTED_BASE_SHA,
       eventName: process.env.EVENT_NAME,
       docsOnly: flag('DOCS_ONLY'),
+      isDraft: flag('IS_DRAFT') ?? false,
       fullCi: flag('FULL_CI'),
       fullExecution: flag('FULL_EXECUTION'),
       actualSha,
@@ -155,6 +164,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       launcherChanged: flag('LAUNCHER_CHANGED'),
       qaCasesChanged: flag('QA_CASES_CHANGED'),
       releasePreflightRequired: flag('RELEASE_PREFLIGHT_REQUIRED'),
+      releaseContractsRequired: flag('RELEASE_CONTRACTS_REQUIRED') ?? false,
       perimeterAutoE2e: flag('PERIMETER_AUTO_E2E'),
       perimeterGeneric,
       perimeterHasAuth: flag('PERIMETER_HAS_AUTH'),
@@ -162,9 +172,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         prStructure: process.env.PR_STRUCTURE_RESULT,
         preflight: process.env.PREFLIGHT_RESULT,
         buildTools: process.env.BUILD_TOOLS_RESULT,
+        agentGuidanceSync: process.env.AGENT_GUIDANCE_SYNC_RESULT,
         workspaceStandards: process.env.WORKSPACE_STANDARDS_RESULT,
         lint: process.env.LINT_RESULT,
         releasePreflight: process.env.RELEASE_PREFLIGHT_RESULT,
+        releaseToolingContracts: process.env.RELEASE_TOOLING_CONTRACTS_RESULT,
         build: process.env.BUILD_RESULT,
         checks: process.env.CHECKS_RESULT,
         tests: process.env.TESTS_RESULT,
@@ -177,6 +189,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         e2eDocker: process.env.E2E_DOCKER_RESULT,
         e2eAuth: process.env.E2E_AUTH_RESULT,
         e2eOauth: process.env.E2E_OAUTH_RESULT,
+        e2ePlatform: process.env.E2E_PLATFORM_RESULT,
         launcherContracts: process.env.LAUNCHER_CONTRACTS_RESULT,
         launcherE2e: process.env.LAUNCHER_E2E_RESULT,
       },

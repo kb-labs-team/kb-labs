@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { globSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { globSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +9,42 @@ const workspaceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)),
 const registryReader = path.join(workspaceRoot, 'scripts/read-go-binary-registry.mjs');
 
 function usage() {
-  return 'Usage: node scripts/ci/go-module-suite.mjs [--registry <devkit.yaml>] [--root <workspace>] [--go <go-command>] [--module <path> ...]';
+  return 'Usage: node scripts/ci/go-module-suite.mjs [--registry <devkit.yaml>] [--root <workspace>] [--go <go-command>] [--module <path> ...] [--shard <index>/<total>]';
+}
+
+function parseShard(raw) {
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(String(raw ?? ''));
+  if (!match) {
+    throw new Error(`${usage()}\nInvalid --shard value: ${raw} (expected <index>/<total> with 1 <= index <= total)`);
+  }
+  const index = Number(match[1]);
+  const total = Number(match[2]);
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(total) || index < 1 || index > total) {
+    throw new Error(`${usage()}\nInvalid --shard value: ${raw} (expected 1 <= index <= total)`);
+  }
+  return { index, total };
+}
+
+function selectShard(modules, shard) {
+  const sorted = [...modules].sort();
+  if (!shard) return sorted;
+  return sorted.filter((_, idx) => idx % shard.total === shard.index - 1);
+}
+
+function canonicalTmpBase(base) {
+  try {
+    return realpathSync(base);
+  } catch {
+    return path.resolve(base);
+  }
+}
+
+function buildTmpPlans(defaultTmpDir = os.tmpdir()) {
+  const plans = [['one', '/tmp', 'kg-']];
+  if (canonicalTmpBase(defaultTmpDir) !== canonicalTmpBase('/tmp')) {
+    plans.push(['two', defaultTmpDir, 'g-']);
+  }
+  return plans;
 }
 
 function parseArgs(args) {
@@ -17,11 +52,12 @@ function parseArgs(args) {
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
     if (flag === '--help') return { help: true };
-    if (!['--registry', '--root', '--go', '--module'].includes(flag) || !args[index + 1]) {
+    if (!['--registry', '--root', '--go', '--module', '--shard'].includes(flag) || !args[index + 1]) {
       throw new Error(`${usage()}\nInvalid or incomplete argument: ${flag}`);
     }
     const value = args[++index];
     if (flag === '--module') options.modules.push(value);
+    else if (flag === '--shard') options.shard = parseShard(value);
     else options[flag.slice(2)] = value;
   }
   return options;
@@ -190,13 +226,19 @@ function tmpdirRerunCommand(tmpdir) {
   return `Rerun with: TMPDIR=${shellQuote(tmpdir)} ${invocation}`;
 }
 
-function runSuite({ root = workspaceRoot, registry, go = 'go', modules = [] } = {}) {
+function runSuite({ root = workspaceRoot, registry, go = 'go', modules = [], shard } = {}) {
   const registryPath = registry ?? path.join(root, 'devkit.yaml');
   const discovered = discoverModules(root, registryPath);
-  const selected = modules.length ? discovered.filter((module) => modules.includes(module)) : discovered;
+  const filtered = modules.length ? discovered.filter((module) => modules.includes(module)) : discovered;
   const unknown = modules.filter((module) => !discovered.includes(module));
   if (unknown.length) throw new Error(`Requested Go modules are not in the devkit registry: ${unknown.join(', ')}`);
-  if (selected.length === 0) throw new Error('Go module registry selection returned an empty set');
+  if (filtered.length === 0) throw new Error('Go module registry selection returned an empty set');
+  const normalizedShard = typeof shard === 'string' ? parseShard(shard) : shard;
+  const selected = selectShard(filtered, normalizedShard);
+  if (selected.length === 0) {
+    process.stdout.write(`No Go modules assigned to shard ${normalizedShard.index}/${normalizedShard.total} (${filtered.length} modules total)\n`);
+    return 0;
+  }
 
   const moduleCache = process.env.GOMODCACHE ?? path.join(os.homedir(), 'go', 'pkg', 'mod');
   const buildCache = process.env.GOCACHE ?? path.join(
@@ -206,10 +248,7 @@ function runSuite({ root = workspaceRoot, registry, go = 'go', modules = [] } = 
   const homes = [];
   let failed = false;
   try {
-    const plans = [
-      ['one', '/tmp', 'kg-'],
-      ['two', os.tmpdir(), 'g-'],
-    ];
+    const plans = buildTmpPlans(os.tmpdir());
     for (const [variant, base, prefix] of plans) {
       for (const module of selected) {
         temporaryRoots.push({ variant, module, directory: mkdtempSync(path.join(base, prefix)) });
@@ -274,4 +313,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
 }
 
-export { discoverModules, runSuite };
+export { buildTmpPlans, discoverModules, parseShard, runSuite, selectShard };

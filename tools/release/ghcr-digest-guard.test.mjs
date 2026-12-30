@@ -275,6 +275,9 @@ test('publish-platform-images.yml enforces idempotent revision guard, --require-
   assert.match(wf, /github\.event_name == 'release'/);
   assert.doesNotMatch(wf, /secrets\.(?!GITHUB_TOKEN\b)[A-Z0-9_]+/);
   const guardIdx = wf.indexOf('Guard immutable version tag against conflicting revision');
-  const pushIdx = wf.indexOf('- name: Build and push image');
-  assert.ok(guardIdx > 0 && pushIdx > guardIdx, 'digest guard must run before Build and push image');
+  const buildIdx = wf.indexOf('- name: Build image once with OCI labels (load for smoke check)');
+  const smokeIdx = wf.indexOf('- name: Smoke-test container module resolution');
+  const pushIdx = wf.indexOf('- name: Push smoke-verified image');
+  assert.ok(guardIdx > 0 && buildIdx > guardIdx && smokeIdx > buildIdx && pushIdx > smokeIdx,
+    'digest guard must run before single build, smoke check, and push');
 });

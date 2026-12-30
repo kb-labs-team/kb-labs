@@ -99,7 +99,10 @@ export async function runStage({
     if (!Array.isArray(packageNames) || packageNames.length === 0 || packageNames.some((packageName) => typeof packageName !== 'string' || !packageName)) throw new Error(`${profile.packageTestStage} requires packages selected by kb-devkit affected --json.`);
     if (!Number.isSafeInteger(shard) || shard < 1) throw new Error(`${profile.packageTestStage} requires a positive shard number from the remote verification plan.`);
     command = './tools/kb-devkit/kb-devkit';
-    args = ['run', 'test', '--packages', packageNames.join(','), '--concurrency', '1', '--json'];
+    const prebuiltDist = process.env.REMOTE_PREBUILT_DIST === '1';
+    args = prebuiltDist
+      ? ['run', 'test', '--packages', packageNames.join(','), '--no-deps', '--concurrency', '2', '--json']
+      : ['run', 'test', '--packages', packageNames.join(','), '--concurrency', '1', '--json'];
     name = `${stage}:shard-${shard}`;
   } else if (internalToolStage) {
     if (!Array.isArray(packageNames) || packageNames.length === 0 || packageNames.some((packageName) => typeof packageName !== 'string' || !packageName)) throw new Error('internal-tool-tests requires packages selected by the kb-devkit release classification.');

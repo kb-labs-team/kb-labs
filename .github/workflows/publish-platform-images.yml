@@ -1,13 +1,10 @@
 name: Publish platform images
 
 # Images, the digest-pinned platform-images.json manifest, and the compose
-# distribution artifact are built from a single 8-image matrix. Published
-# GitHub Releases (`platform-v*`) keep image tags, compose file, and npm
-# package versions in lockstep; workflow_dispatch / workflow_call support
-# canary and candidate-bound release promotion without overwriting :latest.
+# distribution artifact are built from a single 8-image matrix.
+# `workflow_dispatch` / `workflow_call` are the sole triggers (no dual
+# `on: release` trigger) so release-train orchestrates image publishing once.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       ref:
@@ -124,6 +121,7 @@ jobs:
     name: Prepare deploy artifacts
     if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'platform-v')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -284,6 +282,7 @@ jobs:
     needs: prepare
     if: needs.prepare.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -355,20 +354,6 @@ jobs:
             fi
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
-      - name: Build local image for smoke check
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
-        with:
-          context: .
-          file: ${{ matrix.dockerfile }}
-          push: false
-          load: true
-          tags: kb-smoke/${{ matrix.image }}:verify
-      - name: Smoke-test container module resolution
-        env:
-          IMAGE_NAME: ${{ matrix.image }}
-        run: |
-          set -euo pipefail
-          bash tools/release/smoke-test-platform-image.sh "$IMAGE_NAME" "kb-smoke/${IMAGE_NAME}:verify"
       - name: Guard immutable version tag against conflicting revision
         id: guard
         if: needs.prepare.outputs.push_images == 'true'
@@ -385,14 +370,15 @@ jobs:
           existing_digest="$(node -e 'const r = JSON.parse(process.argv[1]); console.log(r.existingDigest ?? "");' "$out")"
           echo "status=$status" >> "$GITHUB_OUTPUT"
           echo "existing_digest=$existing_digest" >> "$GITHUB_OUTPUT"
-      - name: Build and push image
+      - name: Build image once with OCI labels (load for smoke check)
         id: build
         if: needs.prepare.outputs.push_images != 'true' || steps.guard.outputs.status != 'match-revision'
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          push: ${{ needs.prepare.outputs.push_images == 'true' }}
+          push: false
+          load: true
           tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -403,11 +389,42 @@ jobs:
             io.kblabs.release.orchestrator=kb-labs
             io.kblabs.release.tool=@kb-labs/release
             io.kblabs.release.channel=${{ inputs.channel || 'stable' }}
+      - name: Smoke-test container module resolution
+        if: needs.prepare.outputs.push_images != 'true' || steps.guard.outputs.status != 'match-revision'
+        env:
+          IMAGE_NAME: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          bash tools/release/smoke-test-platform-image.sh "$IMAGE_NAME" "ghcr.io/kb-labs-team/${IMAGE_NAME}:${IMAGE_TAG}"
+      - name: Push smoke-verified image
+        id: push
+        if: needs.prepare.outputs.push_images == 'true' && steps.guard.outputs.status != 'match-revision'
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+          IMAGE_NAME: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          pushed_digest=""
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            docker push "$tag"
+            if [ -z "$pushed_digest" ]; then
+              repo_digest="$(docker inspect --format='{{range .RepoDigests}}{{println .}}{{end}}' "$tag" | grep "^ghcr.io/kb-labs-team/${IMAGE_NAME}@" | head -n1 || true)"
+              if [ -n "$repo_digest" ]; then
+                pushed_digest="${repo_digest#*@}"
+              fi
+            fi
+          done <<< "$TAGS"
+          if ! [[ "$pushed_digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "Failed to capture pushed digest for $IMAGE_NAME: $pushed_digest" >&2
+            exit 1
+          fi
+          echo "digest=$pushed_digest" >> "$GITHUB_OUTPUT"
       - name: Record image digest
         if: needs.prepare.outputs.push_images == 'true'
         env:
           IMAGE_NAME: ${{ matrix.image }}
-          PUSHED_DIGEST: ${{ steps.build.outputs.digest }}
+          PUSHED_DIGEST: ${{ steps.push.outputs.digest }}
           EXISTING_DIGEST: ${{ steps.guard.outputs.existing_digest }}
         run: |
           set -euo pipefail
@@ -625,6 +642,7 @@ jobs:
     needs: [prepare, images]
     if: needs.prepare.result == 'success' && needs.images.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
