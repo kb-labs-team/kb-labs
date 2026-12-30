@@ -58,9 +58,7 @@ test('kb-journey-live-gate and all its callers grant actions:read for reusable w
   const callers = [
     ['reusable-installer-journey.yml', 'kb-journey-live'],
     ['nightly-user-journey.yml', 'installer'],
-    ['installer-journey.yml', 'journey'],
     ['journey-batch.yml', 'kb-journey-live'],
-    ['release-build-candidate.yml', 'journey-gate'],
     ['release-build-candidate.yml', 'live-journey-gate'],
   ];
   for (const [file, jobId] of callers) {

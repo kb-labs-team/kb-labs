@@ -26,6 +26,7 @@ type RunOptions struct {
 	Tasks       []string // task names to run (in order)
 	Packages    []workspace.Package
 	NoCache     bool
+	NoDeps      bool // run only requested task(s) on selected packages without expanding task dependencies
 	LiveOutput  bool // stream stdout/stderr while running (disables parallel output)
 	Concurrency int  // upper bound on parallel tasks; memory admission may run fewer
 	WSRoot      string
@@ -174,12 +175,15 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 	if len(opts.Tasks) == 0 {
 		return RunResult{}, fmt.Errorf("no tasks specified")
 	}
+	if opts.NoDeps && opts.Affected {
+		return RunResult{}, fmt.Errorf("--no-deps cannot be combined with --affected")
+	}
 
 	pkgs := opts.Packages
 	if len(pkgs) == 0 {
 		pkgs = ws.Packages
 	}
-	if containsTask(opts.Tasks, "build") {
+	if !opts.NoDeps && containsTask(opts.Tasks, "build") {
 		expanded, err := expandBuildDependencyClosure(pkgs, ws.Packages)
 		if err != nil {
 			return RunResult{}, err
@@ -229,7 +233,9 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 	}
 	var nodes map[nodeKey]dagNode
 	var err error
-	if containsTask(opts.Tasks, "test") || containsTask(opts.Tasks, "test:cli") {
+	if opts.NoDeps {
+		nodes, err = buildDAGNoDeps(pkgs, opts.Tasks, cfg, ws, seed)
+	} else if containsTask(opts.Tasks, "test") || containsTask(opts.Tasks, "test:cli") {
 		// A targeted test run still needs every upstream build artifact. Keep
 		// test nodes limited to the requested packages, while letting their
 		// build prerequisites traverse the full workspace dependency closure.
@@ -244,7 +250,9 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 	if err != nil {
 		return RunResult{}, err
 	}
-	addBuildBeforeTestBarrier(nodes, opts.Tasks)
+	if !opts.NoDeps {
+		addBuildBeforeTestBarrier(nodes, opts.Tasks)
+	}
 	if err := validateTaskGraph(nodes); err != nil {
 		return RunResult{}, err
 	}
@@ -265,7 +273,11 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 		if opts.Affected {
 			accountedPackages = ws.Packages
 		}
-		allNodes, err = buildDAG(accountedPackages, opts.Tasks, cfg, ws)
+		if opts.NoDeps {
+			allNodes, err = buildDAGNoDeps(accountedPackages, opts.Tasks, cfg, ws, nil)
+		} else {
+			allNodes, err = buildDAG(accountedPackages, opts.Tasks, cfg, ws)
+		}
 		if err != nil {
 			return RunResult{}, err
 		}
@@ -387,10 +399,10 @@ func Run(ws *workspace.Workspace, cfg *config.DevkitConfig, opts RunOptions) (Ru
 		}
 	}
 
-	gate := newAdmission(concurrency, cfg.Run.TaskMemoryMB, opts.MemoryProbe, opts.AdmissionPollInterval, opts.AdmissionSettle)
+	gate := newAdmissionWithCategories(concurrency, cfg.Run.TaskMemoryMB, cfg.Run.CategoryMemoryMB, opts.MemoryProbe, opts.AdmissionPollInterval, opts.AdmissionSettle)
 	executor.gate = gate
 	// Samples describe memory admission; without a per-task estimate there is none.
-	if opts.OnSample != nil && opts.SampleInterval > 0 && gate.taskBytes > 0 {
+	if opts.OnSample != nil && opts.SampleInterval > 0 && gate.hasMemoryLimit() {
 		stopSampling := make(chan struct{})
 		sampled := make(chan struct{})
 		go func() {
@@ -713,6 +725,32 @@ func addBuildBeforeTestBarrier(nodes map[nodeKey]dagNode, requestedTasks []strin
 			}
 		}
 	}
+}
+
+func buildDAGNoDeps(
+	pkgs []workspace.Package,
+	taskNames []string,
+	cfg *config.DevkitConfig,
+	ws *workspace.Workspace,
+	omit seedFilter,
+) (map[nodeKey]dagNode, error) {
+	nodes := make(map[nodeKey]dagNode)
+	for _, p := range pkgs {
+		for _, taskName := range taskNames {
+			if omit != nil && omit(p, taskName) {
+				continue
+			}
+			def := ResolvePackageTaskDef(ws, cfg, taskName, p)
+			if def == nil {
+				continue
+			}
+			if err := validatePackageScriptTask(p, taskName, def.Command); err != nil {
+				return nil, err
+			}
+			nodes[nodeKey{p.Name, taskName}] = dagNode{pkg: p, task: taskName}
+		}
+	}
+	return nodes, nil
 }
 
 func buildDAG(

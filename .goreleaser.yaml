@@ -14,13 +14,7 @@ project_name: kb-labs-binaries
 snapshot:
   version_template: '{{ with index .Env "KBLABS_CANDIDATE_BINARY_VERSION" }}{{ . }}{{ else }}{{ .Version }}-SNAPSHOT-{{ .ShortCommit }}{{ end }}'
 
-before:
-  hooks:
-    - sh -c "cd tools/kb-create && go mod tidy"
-    - sh -c "cd tools/kb-dev && go mod tidy"
-    - sh -c "cd tools/kb-devkit && go mod tidy"
-    - sh -c "cd tools/kb-deploy && go mod tidy"
-    - sh -c "cd tools/kb-monitor && go mod tidy"
+# `go mod tidy` is verified in PR/CI (go-module-suite), not during release packaging.
 
 builds:
   - id: kb-create

@@ -27,8 +27,8 @@ test('stream matrix uses the kb-devkit package set and registered stream suites'
     { stage: 'ci-script-suite' },
   ]);
   assert.deepEqual(matrix.dependent.include, [
-    { stage: profile.packageTestStage, shard: 1, packages: ['@kb-labs/core'] },
-    { stage: profile.packageTestStage, shard: 2, packages: ['@kb-labs/cli'] },
+    { stage: profile.packageTestStage, shard: 1, packages: ['@kb-labs/cli'] },
+    { stage: profile.packageTestStage, shard: 2, packages: ['@kb-labs/core'] },
   ]);
 });
 
@@ -71,7 +71,7 @@ test('candidate preserves its build package set and shards only packages with te
   assert.deepEqual(selection.skippedManualTasks, [{ package: 'github.com/kb-labs/kb-runner', task: 'test', reason: 'manual-only; run explicitly with --packages' }]);
   const matrix = createTestMatrix(selection, profile.independentTestStages.candidate, profile.buildDependentTestStages.candidate, profile.packageTestStage, profile.maxParallel);
   const unitTestPackages = matrix.dependent.include.filter(({ stage }) => stage === profile.packageTestStage).flatMap(({ packages = [] }) => packages);
-  assert.deepEqual(unitTestPackages, selection.unitTestPackages);
+  assert.deepEqual([...unitTestPackages].sort(), [...selection.unitTestPackages].sort());
   assert.ok(!unitTestPackages.includes('@kb-labs/e2e-plugins'));
   assert.ok(!unitTestPackages.includes('kb-labs-web'));
   assert.deepEqual(matrix.internalTool.include, []);

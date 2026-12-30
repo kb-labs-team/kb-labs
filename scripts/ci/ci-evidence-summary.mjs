@@ -160,7 +160,7 @@ export function readArtifactLogForJob(root, jobName) {
       .filter(name => name.includes(`e2e-${suite}-platform-logs-`) || name.endsWith(`-${suite}`))
       .map(name => join(root, name));
     return artifactDirs.flatMap(directory => files(directory))
-      .filter(path => path.endsWith('.log'))
+      .filter(path => path.endsWith('.log') || path.endsWith('.summary.json') || path.endsWith('platform-log-summary.json'))
       .map(path => readFileSync(path, 'utf8'))
       .join('\n');
   } catch { return ''; }

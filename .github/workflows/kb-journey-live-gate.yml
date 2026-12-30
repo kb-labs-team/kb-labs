@@ -187,22 +187,78 @@ jobs:
             --os-filter "$OS_FILTER" \
             --github-output >> "$GITHUB_OUTPUT"
 
-      - name: Cross-compile kb-journey and kb-create for linux/amd64 and darwin/arm64
+      - name: Cross-compile kb-journey and kb-create (reuse candidate kb-create when live)
         env:
           OUT_DIR: ${{ runner.temp }}/kb-journey-bins
+          MODE: ${{ steps.mode.outputs.mode }}
+          OS_FILTER: ${{ inputs.os_filter || 'all' }}
+          CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          plan_script="$RUNNER_TEMP/cross-compile.sh"
-          node scripts/ci/kb-journey-prepare-snapshot.mjs cross-compile-plan --out-dir "$OUT_DIR" --format shell > "$plan_script"
-          bash "$plan_script"
-          for bin in \
-            "$OUT_DIR/linux/kb-journey" \
-            "$OUT_DIR/linux/kb-create" \
-            "$OUT_DIR/darwin/kb-journey" \
-            "$OUT_DIR/darwin/kb-create"; do
-            test -s "$bin"
-            chmod +x "$bin"
-          done
-          ls -lh "$OUT_DIR/linux" "$OUT_DIR/darwin"
+          set -euo pipefail
+          need_darwin=true
+          if [[ "$OS_FILTER" == "linux" || "$MODE" == "validate" ]]; then
+            need_darwin=false
+          fi
+          mkdir -p "$OUT_DIR/linux"
+          if [[ "$need_darwin" == "true" ]]; then
+            mkdir -p "$OUT_DIR/darwin"
+          fi
+
+          # Always cross-compile kb-journey for requested OS target(s).
+          (cd tools/kb-journey && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$OUT_DIR/linux/kb-journey" ./cmd/kb-journey)
+          if [[ "$need_darwin" == "true" ]]; then
+            (cd tools/kb-journey && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$OUT_DIR/darwin/kb-journey" ./cmd/kb-journey)
+          fi
+
+          # Reuse kb-create from candidate_artifact in live mode when available.
+          reused_linux=false
+          reused_darwin=false
+          if [[ "$MODE" == "live" && -n "$CANDIDATE_ARTIFACT" ]]; then
+            cand_dir="$RUNNER_TEMP/candidate-bin-probe"
+            rm -rf "$cand_dir"
+            mkdir -p "$cand_dir"
+            dl_args=(--name "$CANDIDATE_ARTIFACT" --dir "$cand_dir")
+            if [[ -n "$CANDIDATE_RUN_ID" ]]; then
+              dl_args+=(--run "$CANDIDATE_RUN_ID")
+            else
+              dl_args+=(--run "$GITHUB_RUN_ID")
+            fi
+            if gh run download "${dl_args[@]}" 2>/dev/null || true; then
+              found_linux="$(find "$cand_dir" -type f -name 'kb-create-linux-amd64' | head -n1 || true)"
+              if [[ -n "$found_linux" && -s "$found_linux" ]]; then
+                cp "$found_linux" "$OUT_DIR/linux/kb-create"
+                reused_linux=true
+                echo "Reused kb-create-linux-amd64 from candidate artifact."
+              fi
+              if [[ "$need_darwin" == "true" ]]; then
+                found_darwin="$(find "$cand_dir" -type f -name 'kb-create-darwin-arm64' | head -n1 || true)"
+                if [[ -n "$found_darwin" && -s "$found_darwin" ]]; then
+                  cp "$found_darwin" "$OUT_DIR/darwin/kb-create"
+                  reused_darwin=true
+                  echo "Reused kb-create-darwin-arm64 from candidate artifact."
+                fi
+              fi
+            fi
+            rm -rf "$cand_dir"
+          fi
+
+          if [[ "$reused_linux" != "true" ]]; then
+            (cd tools/kb-create && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$OUT_DIR/linux/kb-create" .)
+          fi
+          if [[ "$need_darwin" == "true" && "$reused_darwin" != "true" ]]; then
+            (cd tools/kb-create && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$OUT_DIR/darwin/kb-create" .)
+          fi
+
+          chmod +x "$OUT_DIR/linux/kb-journey" "$OUT_DIR/linux/kb-create"
+          ls -lh "$OUT_DIR/linux"
+          if [[ "$need_darwin" == "true" ]]; then
+            chmod +x "$OUT_DIR/darwin/kb-journey" "$OUT_DIR/darwin/kb-create"
+            ls -lh "$OUT_DIR/darwin"
+          else
+            echo "Skipped darwin/arm64 cross-compile (mode=$MODE, os_filter=$OS_FILTER)."
+          fi
 
       - name: Upload Linux binaries
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -213,6 +269,7 @@ jobs:
           retention-days: 1
 
       - name: Upload Darwin binaries
+        if: inputs.os_filter != 'linux' && steps.mode.outputs.mode == 'live'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: kb-journey-bins-darwin

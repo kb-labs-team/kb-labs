@@ -4,8 +4,7 @@
 # either to the public npm registry or to your own Nexus/Artifactory instance.
 # No monorepo build, no Verdaccio, no pack step — just kb-deploy apply.
 #
-# Compare with deploy-platform.yml (the internal dogfood workflow that builds
-# from source and publishes to a private Verdaccio on the target host).
+# Builds nothing — just kb-deploy apply against the published registry images.
 name: Deploy from Registry
 
 on:

@@ -235,8 +235,9 @@ type yamlSyncTarget struct {
 }
 
 type yamlRun struct {
-	Concurrency  int `yaml:"concurrency"`
-	TaskMemoryMB int `yaml:"task_memory_mb"`
+	Concurrency      int            `yaml:"concurrency"`
+	TaskMemoryMB     int            `yaml:"task_memory_mb"`
+	CategoryMemoryMB map[string]int `yaml:"category_memory_mb"`
 }
 
 type yamlCustomCheck struct {
@@ -418,8 +419,9 @@ func mapYAML(raw yamlConfig) *DevkitConfig {
 			Exclude:        raw.Workspace.Exclude,
 		},
 		Run: RunConfig{
-			Concurrency:  raw.Run.Concurrency,
-			TaskMemoryMB: raw.Run.TaskMemoryMB,
+			Concurrency:      raw.Run.Concurrency,
+			TaskMemoryMB:     raw.Run.TaskMemoryMB,
+			CategoryMemoryMB: raw.Run.CategoryMemoryMB,
 		},
 		Affected: AffectedConfig{
 			Strategy:   raw.Affected.Strategy,

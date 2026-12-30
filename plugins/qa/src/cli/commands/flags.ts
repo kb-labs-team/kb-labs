@@ -229,6 +229,10 @@ export const qaCiEvidenceSyncFlags = defineFlags({
     description: 'Local evidence cache directory',
     default: '.kb/qa/ci/evidence',
   },
+  'slo-snapshot': {
+    type: 'string',
+    description: 'Optional path to a kb.ci-slo-snapshot/v1 JSON file to ingest into documentDatabase',
+  },
   'dry-run': {
     type: 'boolean',
     description: 'Preview sync target without writing files',

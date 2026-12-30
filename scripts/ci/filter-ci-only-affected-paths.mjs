@@ -4,8 +4,15 @@ import { pathToFileURL } from 'node:url';
 
 const ciOnlyPaths = new Set([
   '.github/actions/devkit-cas/action.yml',
+  '.github/actions/setup-gitleaks/action.yml',
   '.github/workflows/ci-pr.yml',
+  '.github/workflows/ci-metrics-report.yml',
+  '.github/workflows/docs-bot.yml',
   '.github/workflows/e2e-platform.yml',
+  '.github/workflows/e2e-platform-flaky-history.yml',
+  '.github/workflows/preview.yml',
+  '.github/workflows/preview-teardown.yml',
+  '.github/workflows/sweep-verify-refs.yml',
   '.devkit/affected.sh',
   'scripts/ci/affected-pr-gate.mjs',
   'scripts/ci/affected-pr-gate.test.mjs',
@@ -13,15 +20,49 @@ const ciOnlyPaths = new Set([
   'scripts/ci/affected-check-zones.test.mjs',
   'scripts/ci/affected-test-shards.mjs',
   'scripts/ci/affected-test-shards.test.mjs',
+  'scripts/ci/ci-clean-machine-lanes-check.mjs',
+  'scripts/ci/ci-clean-machine-lanes-check.test.mjs',
+  'scripts/ci/ci-evidence-summary.mjs',
+  'scripts/ci/ci-evidence-summary.test.mjs',
+  'scripts/ci/ci-job-metrics.mjs',
+  'scripts/ci/ci-job-metrics.test.mjs',
   'scripts/ci/ci-pr-lanes.test.mjs',
+  'scripts/ci/ci-slo.json',
+  'scripts/ci/devkit-cas-build-only.mjs',
+  'scripts/ci/draft-pr-route.mjs',
+  'scripts/ci/draft-pr-route.test.mjs',
   'scripts/ci/filter-ci-only-affected-paths.mjs',
   'scripts/ci/filter-ci-only-affected-paths.test.mjs',
+  'scripts/ci/go-module-suite.mjs',
+  'scripts/ci/go-module-suite.test.mjs',
+  'scripts/ci/import-warm-build.mjs',
+  'scripts/ci/launcher-contract-selector.cjs',
+  'scripts/ci/launcher-contract-selector.test.mjs',
+  'scripts/ci/qa-case-validation.mjs',
   'scripts/ci/remote-verify-workflow.test.mjs',
+  'scripts/ci/resolve-e2e-zones.mjs',
+  'scripts/ci/resolve-e2e-zones.test.mjs',
+  'scripts/ci/run-affected-advisory.mjs',
+  'scripts/ci/sweep-verify-refs.mjs',
+  'scripts/ci/sweep-verify-refs.test.mjs',
+  'scripts/ci/warm-build-artifact.mjs',
+  'scripts/ci/warm-build-lookup.cjs',
   'docs/ci-cd.md',
   'docs/DEVELOPMENT-PROCESS.md',
 ]);
 
-export function isBuildRelevantPath(file) {
+// Known release-tooling paths are routed to the mandatory
+// `release-tooling-contracts` job (verifier tests + source-only S-375.1 parity)
+// instead of triggering a full-workspace unowned-path fallback.
+const releaseToolingPatterns = [
+  /^tools\/release\/[^/]+$/,
+  /^\.kb\/workflows\/scripts\/[^/]+$/,
+  /^scripts\/release-[^/]+$/,
+  /^scripts\/(?:canary-delivery|deliver-canary-ci|promote-canary-candidate|prepare-candidate-binaries)\.(?:mjs|sh)$/,
+  /^tools\/kb-create\/config\/platform-release\.jsonc$/,
+];
+
+function normalizeRelativePath(file) {
   if (typeof file !== 'string' || file.length === 0) {
     throw new Error('affected path must be a non-empty repository-relative path');
   }
@@ -29,7 +70,38 @@ export function isBuildRelevantPath(file) {
   if (normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized) || normalized.split('/').includes('..')) {
     throw new Error('affected path must be a non-empty repository-relative path');
   }
-  return !ciOnlyPaths.has(normalized);
+  return normalized;
+}
+
+export function isReleaseToolingPath(file) {
+  const normalized = normalizeRelativePath(file);
+  return releaseToolingPatterns.some((pattern) => pattern.test(normalized));
+}
+
+export function isBuildRelevantPath(file) {
+  const normalized = normalizeRelativePath(file);
+  if (ciOnlyPaths.has(normalized)) return false;
+  if (isReleaseToolingPath(normalized)) return false;
+  return true;
+}
+
+export function classifyAffectedPaths(files) {
+  if (!Array.isArray(files)) throw new Error('affected paths must be an array');
+  const buildRelevant = [];
+  const releaseTooling = [];
+  const ciOnly = [];
+  for (const file of files) {
+    const normalized = normalizeRelativePath(file);
+    if (ciOnlyPaths.has(normalized)) ciOnly.push(normalized);
+    else if (releaseToolingPatterns.some((pattern) => pattern.test(normalized))) releaseTooling.push(normalized);
+    else buildRelevant.push(normalized);
+  }
+  return {
+    buildRelevant,
+    releaseTooling,
+    ciOnly,
+    releaseContractsRequired: releaseTooling.length > 0,
+  };
 }
 
 export function filterBuildRelevantPaths(files) {

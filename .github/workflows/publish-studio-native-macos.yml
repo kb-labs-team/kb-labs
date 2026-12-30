@@ -2,12 +2,9 @@ name: Publish Studio native macOS
 
 # Builds, tests, signs, and packages the KB Labs Studio Tauri v2 macOS app
 # (.app, .dmg, .tar.gz), emits a SHA-256 manifest, and attaches assets to a
-# GitHub Release only for published `platform-v*` releases or explicit
-# `upload_release: true` dispatch/call runs. Uses free built-in GitHub
-# actions/cache for Cargo and Rust build artifacts.
+# GitHub Release only for explicit `upload_release: true` dispatch/call runs
+# (no dual `on: release` trigger so release-train owns invocation once).
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       ref:
@@ -82,6 +79,10 @@ on:
         type: boolean
         required: false
         default: false
+    secrets:
+      APPLE_SIGNING_IDENTITY:
+        description: Developer ID Application signing identity for macOS Studio builds
+        required: false
     outputs:
       manifest_artifact:
         description: Name of the uploaded macOS native Studio artifact
@@ -108,6 +109,7 @@ jobs:
     name: Build macOS native Studio
     if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'platform-v')
     runs-on: macos-latest
+    timeout-minutes: 60
     permissions:
       contents: read
     outputs:
@@ -302,6 +304,7 @@ jobs:
       needs.build.result == 'success' &&
       (github.event_name == 'release' || needs.build.outputs.should_upload_release == 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:

@@ -32,8 +32,9 @@ permissions:
 jobs:
   # ── 0. Fast supply-chain & golden Dockerfile policy checks (PRs & pushes) ─
   security-policy:
-    name: Security policy checks
+    name: Security / Policy checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -58,8 +59,9 @@ jobs:
   # ── 1. npm / pnpm dependency CVEs ─────────────────────────────────────────
   audit-npm:
     if: github.event_name != 'push' && github.event_name != 'pull_request'
-    name: Dependency audit
+    name: Security / Dependency audit
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -82,7 +84,7 @@ jobs:
 
   prepare-cooldown-cleanup:
     if: github.event_name != 'push' && github.event_name != 'pull_request'
-    name: Prepare expired dependency exception cleanup
+    name: Security / Prepare cooldown cleanup
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -120,8 +122,9 @@ jobs:
           retention-days: 7
 
   publish-cooldown-cleanup:
-    name: Open or refresh dependency exception cleanup PR
+    name: Security / Publish cooldown cleanup PR
     needs: prepare-cooldown-cleanup
+    timeout-minutes: 10
     if: >-
       github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch &&
       needs.prepare-cooldown-cleanup.outputs.changed == 'true' &&
@@ -145,7 +148,7 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
-      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: dependency-cooldown-patch
           path: ${{ runner.temp }}
@@ -162,27 +165,42 @@ jobs:
           bash scripts/ci/publish-dependency-cooldown.sh "$RUNNER_TEMP/dependency-cooldown.patch"
 
   # ── 2. Go dependency CVEs ─────────────────────────────────────────────────
-  audit-go:
-    if: github.event_name != 'pull_request'
-    name: Go dependency audit
+  discover-go-modules:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: Security / Discover Go modules
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      modules: ${{ steps.discover.outputs.modules }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: discover
+        name: Discover valid Go modules
+        run: |
+          set -euo pipefail
+          modules="$(find . -name go.mod \
+            -not -path './node_modules/*' \
+            -not -path './.worktrees/*' \
+            -not -path './templates/*' \
+            -not -path './.git/*' \
+            -exec dirname {} \; | sed 's|^\./||' | sort | jq -R . | jq -sc .)"
+          echo "Discovered Go modules: ${modules}"
+          echo "modules=${modules}" >> "$GITHUB_OUTPUT"
+
+  audit-go:
+    needs: discover-go-modules
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: Security / Go dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false   # report every module's vulns, don't cancel siblings
       matrix:
-        module:
-          - tools/kb-create
-          - tools/kb-dev
-          - tools/kb-devkit
-          - tools/kb-env
-          - tools/kb-monitor
-          - tools/kb-deploy
-          - tools/clikit
-          - tools/kb-runner
-          - tools/kb-journey
-          - infra/devkit/cmd/kb-devkit
-          - e2e/delivery
-          # templates/go-binary/go.mod uses Go template syntax ({{.ShortName}}),
-          # so it is not a valid Go module for govulncheck.
+        module: ${{ fromJson(needs.discover-go-modules.outputs.modules) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -202,7 +220,7 @@ jobs:
           # modules still pin `toolchain go1.26.12`, which is compatible with
           # this newer scanning toolchain.
           go-version: '1.26.12'
-          cache-dependency-path: ${{ matrix.module }}/go.sum
+          cache: false
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
       - name: Run govulncheck
@@ -212,38 +230,39 @@ jobs:
   # ── 3. Secrets in code and git history ────────────────────────────────────
   secrets:
     if: github.event_name != 'pull_request'
-    name: Secret scan
+    name: Security / Secret scan (full)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0   # full history — gitleaks scans all commits
+          fetch-depth: 0   # push: diff range; schedule/dispatch: full history
           persist-credentials: false
-      # Use the OSS gitleaks binary directly: gitleaks-action@v2 demands a paid
-      # GITLEAKS_LICENSE for organization repos; the binary does not. Scans with
-      # .gitleaks.toml (default rules + path allowlist of known test fixtures).
-      - name: Install gitleaks
+      - uses: ./.github/actions/setup-gitleaks
+      - name: Run gitleaks (diff on push, full history on schedule/dispatch)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
-          VERSION=8.30.1
-          ARCHIVE="gitleaks_${VERSION}_linux_x64.tar.gz"
-          CHECKSUMS="gitleaks_${VERSION}_checksums.txt"
-          BASE_URL="https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}"
-          curl -sSfL "${BASE_URL}/${ARCHIVE}" -o "$RUNNER_TEMP/${ARCHIVE}"
-          curl -sSfL "${BASE_URL}/${CHECKSUMS}" -o "$RUNNER_TEMP/${CHECKSUMS}"
-          EXPECTED_SHA="$(grep " ${ARCHIVE}\$" "$RUNNER_TEMP/${CHECKSUMS}" | awk '{print $1}')"
-          test -n "$EXPECTED_SHA"
-          echo "${EXPECTED_SHA}  $RUNNER_TEMP/${ARCHIVE}" | sha256sum -c -
-          sudo tar -xzf "$RUNNER_TEMP/${ARCHIVE}" -C /usr/local/bin gitleaks
-          rm -f "$RUNNER_TEMP/${ARCHIVE}" "$RUNNER_TEMP/${CHECKSUMS}"
-          gitleaks version
-      - name: Run gitleaks
-        run: gitleaks detect --source . --config .gitleaks.toml --redact --no-banner
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              LOG_OPTS="${BEFORE_SHA}..${HEAD_SHA}"
+            else
+              LOG_OPTS="-1"
+            fi
+            gitleaks git --config .gitleaks.toml --redact --no-banner --log-opts="$LOG_OPTS"
+          else
+            gitleaks detect --source . --config .gitleaks.toml --redact --no-banner
+          fi
 
   # ── 4. SAST — injections, path traversal, info disclosure ─────────────────
   sast:
-    if: github.event_name != 'pull_request'
-    name: Static analysis
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: Security / Static analysis
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container:
       image: semgrep/semgrep:1.119.0
     steps:

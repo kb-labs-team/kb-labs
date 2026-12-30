@@ -18,6 +18,7 @@ import {
   type UITableColumn,
 } from '@kb-labs/sdk/studio';
 import type {
+  CiReliabilityOverview,
   QACatalogDefaultScope,
   QAModuleSummary,
   QAOverviewResponse,
@@ -33,10 +34,12 @@ import {
   stripRedundantTargetPrefix,
 } from '../utils/qa-presentation.js';
 import type { QAUrlPatch } from '../utils/url-state.js';
+import { CiSloSummaryCard } from './CiSloSummaryCard.js';
 import styles from './OverviewView.module.css';
 
 export interface OverviewViewProps {
   data: QAOverviewResponse | undefined;
+  ciOverview?: CiReliabilityOverview | undefined;
   isLoading: boolean;
   isError: boolean;
   error: Error | null;
@@ -49,6 +52,7 @@ const PREVIEW_MODULE_LIMIT = 6;
 
 export function OverviewView({
   data,
+  ciOverview,
   isLoading,
   isError,
   error,
@@ -421,6 +425,8 @@ export function OverviewView({
           />
         )}
       </UICard>
+
+      {ciOverview?.slo && <CiSloSummaryCard slo={ciOverview.slo} />}
     </div>
   );
 }

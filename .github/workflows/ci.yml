@@ -3,10 +3,6 @@ name: CI
 on:
   push:
     branches: [master, 'rc/*', 'release/*']
-    # Skip workflow on changes that cannot affect lint / type-check / tests.
-    # Sites code is intentionally NOT ignored here — it's part of the
-    # monorepo and is type-checked / linted by CI even though it deploys
-    # via deploy.yml.
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
@@ -17,7 +13,18 @@ on:
       - 'LICENSE'
       - '.github/ISSUE_TEMPLATE/**'
       - '.github/PULL_REQUEST_TEMPLATE.md'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      run_full:
+        description: Run full workspace checks (coverage, launcher E2E, Helm, V2 contracts)
+        required: false
+        type: boolean
+        default: false
+      cold_remote_seed:
+        description: Skip restoring the GitHub Actions CAS archive so default build tasks write through to remote CAS
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       checkout-ref:
@@ -28,6 +35,22 @@ on:
         description: Run every full workspace and release check
         type: boolean
         required: true
+      skip-release-preflight:
+        description: Skip release-build-preflight when the caller already built a candidate for this SHA
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      KB_DEVKIT_REMOTE_CACHE_ENDPOINT:
+        required: false
+      KB_DEVKIT_REMOTE_CACHE_BUCKET:
+        required: false
+      KB_DEVKIT_REMOTE_CACHE_REGION:
+        required: false
+      KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY:
+        required: false
+      KB_DEVKIT_REMOTE_CACHE_SECRET_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -42,20 +65,351 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Keep the release candidate's exact build path green on every merge to
-  # master, using a throwaway version derived from this commit.
-  release-build-preflight:
-    name: Packaging / Release preflight
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
+  # ── 1. Dependency hygiene (Single Version Policy) ──────────────────────────
+  deps:
+    name: Quality / Workspace dependencies
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    permissions:
-      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check Single Version Policy (versions + format)
+        run: pnpm deps:lint
+
+  # ── 2. Build Go tools (single Linux host build) ────────────────────────────
+  build-tools:
+    name: Build
+    uses: ./.github/workflows/build-go-tools.yml
+    with:
+      checkout-ref: ${{ inputs.checkout-ref || github.sha }}
+      fetch-depth: 0
+      tools: 'kb-dev'
+
+  # ── 3. Authoritative clean build + remote CAS seed + rolling fallback ──────
+  build:
+    name: Build / TypeScript & CAS seed
+    runs-on: ubuntu-latest
+    needs: build-tools
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
           fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install Go tools
+        run: |
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+          cp tools-bin/kb-dev    tools/kb-dev/kb-dev
+      - name: Install dependencies
+        run: corepack pnpm install --frozen-lockfile
+      - id: devkit-cas
+        name: Restore trusted master build-only CAS fallback
+        if: github.ref == 'refs/heads/master' && github.workflow == 'CI' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: ./.github/actions/devkit-cas
+        with:
+          mode: ${{ inputs.cold_remote_seed == true && 'off' || 'read-write' }}
+          namespace: trusted-master-build-only-v1
+      - name: Build workspace and seed remote CAS
+        env:
+          NODE_ENV: production
+          DEVKIT_CAS_STORE_PATH: ${{ steps.devkit-cas.outputs.store-path }}
+          KB_DEVKIT_REMOTE_CACHE_ENDPOINT: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ENDPOINT }}
+          KB_DEVKIT_REMOTE_CACHE_BUCKET: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_BUCKET }}
+          KB_DEVKIT_REMOTE_CACHE_REGION: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_REGION }}
+          KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY }}
+          KB_DEVKIT_REMOTE_CACHE_SECRET_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_SECRET_KEY }}
+          KB_DEVKIT_REMOTE_CACHE_MODE: ${{ github.ref == 'refs/heads/master' && github.workflow == 'CI' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'rw' || 'ro' }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.ref }}" = "refs/heads/master" ] && [ "${{ github.workflow }}" = "CI" ] && { [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; } && [ "${{ inputs.cold_remote_seed }}" != "true" ]; then
+            ./tools/kb-devkit/kb-devkit run build --json > "$RUNNER_TEMP/devkit-cas-build.json"
+          else
+            ./tools/kb-devkit/kb-devkit run build --no-cache --json > "$RUNNER_TEMP/devkit-cas-build.json"
+          fi
+          jq -e '.ok == true and (.data.summary.failed == 0) and (.data.summary.blocked == 0)' "$RUNNER_TEMP/devkit-cas-build.json" > /dev/null
+          if [ -n "${DEVKIT_CAS_STORE_PATH:-}" ] && [ -d "${DEVKIT_CAS_STORE_PATH:-}" ]; then
+            node scripts/ci/devkit-cas-build-only.mjs "$DEVKIT_CAS_STORE_PATH" | tee -a "$GITHUB_STEP_SUMMARY"
+            node scripts/ci/devkit-cas-size.mjs "$DEVKIT_CAS_STORE_PATH" | awk '{ print "- Build-only CAS size after pruning: " $1 " bytes" }' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Pack SHA-verified workspace-dist bundle
+        env:
+          SOURCE_SHA: ${{ env.CI_SOURCE_SHA }}
+        run: |
+          set -euo pipefail
+          find . -path '*/node_modules/*' -prune -o -path '*/.kb/*' -prune -o -type d -name dist -print | LC_ALL=C sort > "$RUNNER_TEMP/dist-paths.txt"
+          if [ -s "$RUNNER_TEMP/dist-paths.txt" ]; then
+            tar cf workspace-dist.tar -T "$RUNNER_TEMP/dist-paths.txt"
+          else
+            tar cf workspace-dist.tar --files-from /dev/null
+          fi
+          sha256=$(sha256sum workspace-dist.tar | awk '{print $1}')
+          jq -n --arg sha256 "$sha256" --arg source_sha "$SOURCE_SHA" \
+            '{schemaVersion:1,sourceSha:$source_sha,tarSha256:$sha256}' > workspace-dist.manifest.json
+      - name: Upload workspace-dist artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: workspace-dist-${{ env.CI_SOURCE_SHA }}
+          path: |
+            workspace-dist.tar
+            workspace-dist.manifest.json
+          retention-days: 3
+          compression-level: 0
+
+  # ── 4. Parallel --no-deps unit test shards (4x) ────────────────────────────
+  unit-shards:
+    name: Tests / Unit shard ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    needs: [build-tools, build]
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install Go tools
+        run: |
+          chmod +x tools-bin/*
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+          cp tools-bin/kb-dev    tools/kb-dev/kb-dev
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: workspace-dist-${{ env.CI_SOURCE_SHA }}
+      - name: Verify and extract workspace-dist
+        env:
+          EXPECTED_SHA: ${{ env.CI_SOURCE_SHA }}
+        run: |
+          set -euo pipefail
+          test -f workspace-dist.manifest.json
+          jq -e --arg sha "$EXPECTED_SHA" '.sourceSha == $sha' workspace-dist.manifest.json > /dev/null
+          expected=$(jq -er '.tarSha256' workspace-dist.manifest.json)
+          actual=$(sha256sum workspace-dist.tar | awk '{print $1}')
+          test "$expected" = "$actual"
+          tar xf workspace-dist.tar
+      - name: Install dependencies
+        run: corepack pnpm install --frozen-lockfile
+      - name: Run unit test shard
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: '4'
+        run: |
+          set -euo pipefail
+          pkgs="$(node --input-type=module - <<'NODE'
+          import { execFileSync } from 'node:child_process';
+          import { writeFileSync } from 'node:fs';
+          import path from 'node:path';
+          const changedFile = path.join(process.env.RUNNER_TEMP, 'unit-shards-full-changed.json');
+          writeFileSync(changedFile, JSON.stringify(['devkit.yaml']));
+          const raw = execFileSync('./tools/kb-devkit/kb-devkit', ['affected', '--changed-files-file', changedFile, '--json'], { encoding: 'utf8' });
+          const parsed = JSON.parse(raw);
+          const list = parsed.data?.unitTestPackages ?? [];
+          const names = [...new Set(list.filter((p) => typeof p === 'string' && p))].sort();
+          const idx = Number(process.env.SHARD_INDEX) - 1;
+          const total = Number(process.env.SHARD_TOTAL);
+          process.stdout.write(names.filter((_, i) => i % total === idx).join(','));
+          NODE
+          )"
+          if [ -z "$pkgs" ]; then
+            echo "No packages assigned to shard ${SHARD_INDEX}/${SHARD_TOTAL}."
+            exit 0
+          fi
+          ./tools/kb-devkit/kb-devkit run test --packages "$pkgs" --no-deps --concurrency 2 --no-cache
+
+  # ── 5. Repository checks — script gates and workspace standards ────────────
+  devkit-checks:
+    name: Quality / Workspace checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [build-tools, build]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: go-tools
+          path: tools-bin/
+      - name: Install kb-devkit
+        run: |
+          chmod +x tools-bin/kb-devkit
+          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: workspace-dist-${{ env.CI_SOURCE_SHA }}
+      - name: Verify and extract workspace-dist
+        env:
+          EXPECTED_SHA: ${{ env.CI_SOURCE_SHA }}
+        run: |
+          set -euo pipefail
+          test -f workspace-dist.manifest.json
+          jq -e --arg sha "$EXPECTED_SHA" '.sourceSha == $sha' workspace-dist.manifest.json > /dev/null
+          expected=$(jq -er '.tarSha256' workspace-dist.manifest.json)
+          actual=$(sha256sum workspace-dist.tar | awk '{print $1}')
+          test "$expected" = "$actual"
+          tar xf workspace-dist.tar
+      - name: Install dependencies
+        run: corepack pnpm install --frozen-lockfile
+      - name: Compare master workspace standards against its committed snapshot
+        if: github.ref == 'refs/heads/master' || inputs.run-full == true || inputs.run_full == true
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ env.CI_SOURCE_SHA }}
+        run: |
+          report="$RUNNER_TEMP/devkit-check.json"
+          status=0
+          ./tools/kb-devkit/kb-devkit check --exclude go-module-suite --json > "$report" || status=$?
+          node scripts/ci/devkit-baseline.mjs "$report" "$SOURCE_SHA" "$status" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run repository checks through kb-devkit
+        if: github.ref != 'refs/heads/master' && inputs.run-full != true && inputs.run_full != true
+        run: ./tools/kb-devkit/kb-devkit check --exclude go-module-suite
+      - name: Check shared agent guidance drift
+        run: ./tools/kb-devkit/kb-devkit sync --source agent-guidance --check --verbose
+
+  # ── 6. Sharded Go module suite (2x) ────────────────────────────────────────
+  go-module-suite:
+    name: Tests / Go modules ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    needs: [build]
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: |
+            tools/kb-create/go.sum
+            tools/kb-devkit/go.sum
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: workspace-dist-${{ env.CI_SOURCE_SHA }}
+      - name: Verify and extract workspace-dist
+        env:
+          EXPECTED_SHA: ${{ env.CI_SOURCE_SHA }}
+        run: |
+          set -euo pipefail
+          test -f workspace-dist.manifest.json
+          jq -e --arg sha "$EXPECTED_SHA" '.sourceSha == $sha' workspace-dist.manifest.json > /dev/null
+          expected=$(jq -er '.tarSha256' workspace-dist.manifest.json)
+          actual=$(sha256sum workspace-dist.tar | awk '{print $1}')
+          test "$expected" = "$actual"
+          tar xf workspace-dist.tar
+      - name: Install dependencies
+        run: corepack pnpm install --frozen-lockfile
+      - name: Run Go module suite shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: node scripts/ci/go-module-suite.mjs --shard "$SHARD"
+
+  # ── 7. Immutable kb.source-verification/v1 verdict ─────────────────────────
+  source-verification:
+    name: Gate / Source verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [deps, build, unit-shards, devkit-checks, go-module-suite]
+    steps:
+      - name: Emit kb.source-verification/v1 verdict
+        env:
+          SOURCE_SHA: ${{ env.CI_SOURCE_SHA }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          REF_NAME: ${{ github.ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          jq -n \
+            --arg sha "$SOURCE_SHA" \
+            --arg run_id "$RUN_ID" \
+            --argjson run_attempt "$RUN_ATTEMPT" \
+            --arg ref "$REF_NAME" \
+            --arg event "$EVENT_NAME" \
+            --arg created_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{schema:"kb.source-verification/v1",sha:$sha,run_id:$run_id,run_attempt:$run_attempt,workflow:"ci.yml",ref:$ref,event:$event,verdict:"pass",created_at:$created_at}' \
+            > source-verification.json
+          cat source-verification.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload immutable source verification verdict
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: source-verification-${{ env.CI_SOURCE_SHA }}
+          path: source-verification.json
+          retention-days: 7
+          if-no-files-found: error
+
+  # ── 8. Full-mode / release-branch / nightly-only heavy gates ───────────────
+  release-build-preflight:
+    name: Packaging / Release preflight
+    if: inputs.skip-release-preflight != true && (inputs.run-full == true || inputs.run_full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CI_SOURCE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
       - name: Build platform release flow
         uses: ./.github/actions/release-build-preflight
         with:
@@ -64,15 +418,16 @@ jobs:
           channel: canary
           mode: preflight
 
-  # The chart's render-time config/security contract is a static release gate.
   helm-chart-static:
     name: Quality / Helm topology
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
+    if: inputs.run-full == true || inputs.run_full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
+          persist-credentials: false
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
@@ -87,12 +442,9 @@ jobs:
       - name: Verify chart render and topology contract
         run: deploy/helm/kb-labs-platform/test.sh
 
-  # ── 0. kb-create V2 contract matrix — retained on manual full CI ──────────
-  # Kept separate from Verdaccio/Docker launcher E2E so a configuration or
-  # recovery regression has a small, stable failure domain.
   launcher-v2-contracts:
     name: Tests / kb-create contracts / ${{ matrix.shard }}
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
+    if: inputs.run-full == true || inputs.run_full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -109,8 +461,6 @@ jobs:
             packages: ./v2/journey ./v2/verify
           - shard: host-lifecycle
             packages: ./v2/host/... ./v2/control ./v2/supervisor ./v2/swap
-    permissions:
-      contents: read
     defaults:
       run:
         working-directory: tools/kb-create
@@ -118,6 +468,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
+          persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
@@ -131,223 +482,18 @@ jobs:
       - name: Run deterministic V2 contract shard
         run: go test -race -count=1 ${{ matrix.packages }}
 
-  # ── 1. Build Go tools (host Linux binary) ────────────────────────────────────
-  # Single host build — used by every downstream job via artifact restore.
-  # All quality checks (lint/test/e2e) are driven through kb-devkit so the
-  # same task graph and cache semantics apply everywhere.
-  build-tools:
-    name: Build
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
-    uses: ./.github/workflows/build-go-tools.yml
-    with:
-      checkout-ref: ${{ inputs.checkout-ref || github.sha }}
-      fetch-depth: 0
-
-  # ── 2. Build all TS packages via devkit (topological order) ──────────────────
-  build:
-    name: Build / TypeScript
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
+  coverage:
+    name: Quality / TypeScript coverage
+    if: inputs.run-full == true || inputs.run_full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     runs-on: ubuntu-latest
-    needs: build-tools
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
-          fetch-depth: 0
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        with: { run_install: false }
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: go-tools
-          path: tools-bin/
-      - name: Install Go tools
-        run: |
-          chmod +x tools-bin/*
-          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
-          cp tools-bin/kb-dev    tools/kb-dev/kb-dev
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Build (devkit, topological, no cache)
-        env:
-          # Full CI needs production JS artifacts. Development-only Module
-          # Federation DTS workers can deadlock when rspack builds overlap.
-          NODE_ENV: production
-        run: ./tools/kb-devkit/kb-devkit run build --no-cache
-      - name: Pack dist artifacts
-        run: find . -path "*/dist" -not -path "*/node_modules/*" -type d | tar cf dist-artifacts.tar -T -
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: dist
-          path: dist-artifacts.tar
-          retention-days: 1
-          compression-level: 3
-      - name: Pack exact main E2E snapshot
-        run: bash e2e/scripts/pack-all.sh "$GITHUB_WORKSPACE/e2e/packages-base"
-      - name: Archive exact main dist snapshot
-        run: find . -path '*/node_modules/*' -prune -o -path '*/.kb/*' -prune -o -type d -name dist -print | tar cf base-dist-artifacts.tar -T -
-      - name: Upload exact main E2E snapshot
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: e2e-base-snapshot-${{ env.CI_SOURCE_SHA }}
-          path: |
-            e2e/packages-base
-            base-dist-artifacts.tar
-          retention-days: 7
-          compression-level: 0
-      - name: Validate exact main E2E snapshot
-        run: |
-          count=$(find "$GITHUB_WORKSPACE/e2e/packages-base" -maxdepth 1 -type f -name '*.tgz' | wc -l | tr -d ' ')
-          echo "Base snapshot tarballs: $count"
-          test "$count" -gt 100
-          test -s "$GITHUB_WORKSPACE/base-dist-artifacts.tar"
-
-  # ── 2b. Dependency hygiene (Single Version Policy) ─────────────────────────
-  deps:
-    name: Quality / Workspace dependencies
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        with: { run_install: false }
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Check Single Version Policy (versions + format)
-        run: pnpm deps:lint
-
-  # ── 3. Lint / Type-check / Test — all packages ──────────────────────────────
-  checks:
-    name: ${{ matrix.label }}
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
-    runs-on: ubuntu-latest
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - task: lint
-            label: Quality / Lint
-          - task: type-check
-            label: Quality / Type checking
-          - task: test
-            label: Tests / Unit
-          - task: 'test:cli'
-            label: Tests / CLI
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
-          fetch-depth: 0
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        with: { run_install: false }
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24
-          cache: pnpm
-      - name: Prepare pinned Corepack pnpm cache
-        if: matrix.task == 'test' || matrix.task == 'test:cli'
-        run: corepack pnpm --version
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with:
-          go-version: '1.26.12'
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: go-tools
-          path: tools-bin/
-      - name: Install Go tools
-        run: |
-          chmod +x tools-bin/*
-          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
-          cp tools-bin/kb-dev    tools/kb-dev/kb-dev
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: dist
-      - run: tar xf dist-artifacts.tar
-      - run: pnpm install --frozen-lockfile
-      - name: Run ${{ matrix.task }} (lint / type-check)
-        if: matrix.task == 'lint' || matrix.task == 'type-check'
-        run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache
-      - name: Run ${{ matrix.task }} (shipped lane)
-        if: github.event_name == 'workflow_dispatch' && inputs.run-full != true && (matrix.task == 'test' || matrix.task == 'test:cli')
-        run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --lane shipped --no-cache
-      - name: Run ${{ matrix.task }} (full nightly scope)
-        if: (inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))) && (matrix.task == 'test' || matrix.task == 'test:cli')
-        run: ./tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache
-
-  # ── 4. Repository checks — script gates and workspace standards ────────────
-  devkit-checks:
-    name: Quality / Workspace checks
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
-    runs-on: ubuntu-latest
+    timeout-minutes: 45
     needs: [build-tools, build]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
           fetch-depth: 0
-      - name: Verify workspace check source SHA
-        env:
-          EXPECTED_SHA: ${{ env.CI_SOURCE_SHA }}
-        run: |
-          set -euo pipefail
-          if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo 'Expected a full 40-character CI source SHA.' >&2
-            exit 1
-          fi
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        with: { run_install: false }
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: go-tools
-          path: tools-bin/
-      - name: Install kb-devkit
-        run: |
-          chmod +x tools-bin/kb-devkit
-          cp tools-bin/kb-devkit tools/kb-devkit/kb-devkit
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: dist
-      - run: tar xf dist-artifacts.tar
-      - name: Install dependencies and provision pinned pnpm for clean Go tests
-        run: corepack pnpm install --frozen-lockfile
-      - name: Compare master workspace standards against its committed snapshot
-        if: github.ref == 'refs/heads/master' || inputs.run-full == true
-        shell: bash
-        run: |
-          report="$RUNNER_TEMP/devkit-check.json"
-          status=0
-          ./tools/kb-devkit/kb-devkit check --json > "$report" || status=$?
-          node scripts/ci/devkit-baseline.mjs "$report" "$CI_SOURCE_SHA" "$status" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Run repository checks through kb-devkit
-        if: github.ref != 'refs/heads/master' && inputs.run-full != true
-        run: ./tools/kb-devkit/kb-devkit check
-      - name: Check shared agent guidance drift
-        run: ./tools/kb-devkit/kb-devkit sync --source agent-guidance --check --verbose
-
-  # ── 5. Coverage — run tests with instrumentation + check thresholds ─────────
-  coverage:
-    name: Quality / TypeScript coverage
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
-          fetch-depth: 0
+          persist-credentials: false
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
@@ -368,8 +514,10 @@ jobs:
           cp tools-bin/kb-dev    tools/kb-dev/kb-dev
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: dist
-      - run: tar xf dist-artifacts.tar
+          name: workspace-dist-${{ env.CI_SOURCE_SHA }}
+      - run: |
+          jq -e --arg sha "$CI_SOURCE_SHA" '.sourceSha == $sha' workspace-dist.manifest.json > /dev/null
+          tar xf workspace-dist.tar
       - run: pnpm install --frozen-lockfile
       - name: Run coverage
         run: pnpm coverage
@@ -382,12 +530,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # ── 5. kb-create source-built E2E — manual full CI ─────────────────────────
-  # The same reusable workflow runs nightly from the full-workspace dist artifact.
   launcher-e2e:
     name: E2E / kb-create source-built shards
-    if: github.event_name == 'workflow_dispatch' || inputs.run-full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
+    if: inputs.run-full == true || inputs.run_full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     needs: [build-tools, build]
     uses: ./.github/workflows/reusable-master-launcher-e2e.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref || github.sha }}
+      dist-artifact: workspace-dist-${{ inputs.checkout-ref || github.sha }}

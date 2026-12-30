@@ -234,7 +234,7 @@ test('bundle-macos.sh rejects invalid versions, channels, and partial candidate 
 });
 
 test('publish-studio-native-macos.yml defines safe triggers, guards, caching, and SHA-pinned actions', () => {
-  assert.match(workflow, /release:\n\s+types: \[published\]/);
+  assert.doesNotMatch(workflow, /release:\n\s+types: \[published\]/, 'no dual on: release trigger');
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /workflow_call:/);
 

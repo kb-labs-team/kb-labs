@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "description": "Internal CI/CD SLO contract for KB Labs (single source of truth for ci-metrics-report.yml, @kb-labs/qa, and @kb-labs/release).",
+  "windowDays": 7,
+  "breachConsecutiveDaysForAlert": 2,
+  "workflows": [
+    "ci-pr.yml",
+    "ci.yml",
+    "release-build-candidate.yml",
+    "release-deliver-canary.yml",
+    "release-train.yml",
+    "nightly-user-journey.yml",
+    "security.yml",
+    "sweep-verify-refs.yml",
+    "kb-journey-live-gate.yml"
+  ],
+  "metrics": {
+    "pr_small_p50_min": { "group": "ci", "label": "PR (≤15 pkgs) p50 wall time", "unit": "min", "direction": "lte", "target": 3, "warn": 5, "breach": 8 },
+    "pr_small_p95_min": { "group": "ci", "label": "PR (≤15 pkgs) p95 wall time", "unit": "min", "direction": "lte", "target": 6, "warn": 9, "breach": 12 },
+    "pr_tooling_p95_min": { "group": "ci", "label": "PR (docs/tooling) p95 wall time", "unit": "min", "direction": "lte", "target": 2, "warn": 3, "breach": 5 },
+    "mq_p50_min": { "group": "ci", "label": "Merge Queue p50 wall time", "unit": "min", "direction": "lte", "target": 5, "warn": 7, "breach": 10 },
+    "mq_p95_min": { "group": "ci", "label": "Merge Queue p95 wall time", "unit": "min", "direction": "lte", "target": 9, "warn": 12, "breach": 15 },
+    "mq_wait_p95_min": { "group": "ci", "label": "Merge Queue wait p95", "unit": "min", "direction": "lte", "target": 10, "warn": 15, "breach": 25 },
+    "master_p50_min": { "group": "ci", "label": "Master push p50 wall time", "unit": "min", "direction": "lte", "target": 10, "warn": 13, "breach": 16 },
+    "master_p95_min": { "group": "ci", "label": "Master push p95 wall time", "unit": "min", "direction": "lte", "target": 15, "warn": 18, "breach": 22 },
+    "nightly_p95_min": { "group": "ci", "label": "Nightly p95 wall time", "unit": "min", "direction": "lte", "target": 30, "warn": 40, "breach": 50 },
+
+    "canary_e2e_p50_min": { "group": "release", "label": "Canary end-to-end p50", "unit": "min", "direction": "lte", "target": 18, "warn": 22, "breach": 30 },
+    "canary_e2e_p95_min": { "group": "release", "label": "Canary end-to-end p95", "unit": "min", "direction": "lte", "target": 25, "warn": 30, "breach": 40 },
+    "rc_p50_min": { "group": "release", "label": "RC (stable policy) p50", "unit": "min", "direction": "lte", "target": 30, "warn": 38, "breach": 45 },
+    "rc_p95_min": { "group": "release", "label": "RC (stable policy) p95", "unit": "min", "direction": "lte", "target": 40, "warn": 50, "breach": 60 },
+    "stable_p50_min": { "group": "release", "label": "Stable train p50", "unit": "min", "direction": "lte", "target": 25, "warn": 35, "breach": 45 },
+    "stable_p95_min": { "group": "release", "label": "Stable train p95", "unit": "min", "direction": "lte", "target": 35, "warn": 45, "breach": 60 },
+    "canary_deliver_p95_min": { "group": "release", "label": "Canary delivery p95", "unit": "min", "direction": "lte", "target": 4, "warn": 7, "breach": 10 },
+    "canary_success_rate_pct": { "group": "release", "label": "Canary first-pass success rate", "unit": "pct", "direction": "gte", "target": 95, "warn": 90, "breach": 80 },
+    "rollback_mttr_min": { "group": "release", "label": "Rollback MTTR", "unit": "min", "direction": "lte", "target": 2, "warn": 5, "breach": 10 },
+
+    "mq_first_pass_rate_pct": { "group": "ci", "label": "Merge Queue first-attempt pass rate", "unit": "pct", "direction": "gte", "target": 95, "warn": 92, "breach": 88 },
+    "flake_rate_pct": { "group": "ci", "label": "Flake rate", "unit": "pct", "direction": "lte", "target": 1, "warn": 1.5, "breach": 3 },
+    "master_green_uptime_pct": { "group": "ci", "label": "Master green uptime", "unit": "pct", "direction": "gte", "target": 95, "warn": 90, "breach": 85 },
+    "cron_failures_consecutive": { "group": "ci", "label": "Background cron consecutive failures", "unit": "count", "direction": "lte", "target": 0, "warn": 1, "breach": 2 },
+    "expired_quarantine_entries": { "group": "ci", "label": "Expired flake-quarantine entries", "unit": "count", "direction": "lte", "target": 0, "warn": 0, "breach": 1 },
+
+    "cache_usage_gb": { "group": "resources", "label": "GitHub Actions cache usage (10 GB cap)", "unit": "gb", "direction": "lte", "target": 5.0, "warn": 6.5, "breach": 8.0 },
+    "pr_runner_min": { "group": "resources", "label": "Runner-minutes per ordinary PR", "unit": "min", "direction": "lte", "target": 12, "warn": 20, "breach": 30 },
+    "mq_runner_min": { "group": "resources", "label": "Runner-minutes per Merge Queue run", "unit": "min", "direction": "lte", "target": 25, "warn": 35, "breach": 50 },
+    "canary_runner_min": { "group": "resources", "label": "Runner-minutes per Canary cycle", "unit": "min", "direction": "lte", "target": 65, "warn": 90, "breach": 120 },
+    "pr_artifact_mb": { "group": "resources", "label": "Artifacts per PR run", "unit": "mb", "direction": "lte", "target": 100, "warn": 200, "breach": 350 },
+    "e2e_bundle_mb": { "group": "resources", "label": "E2E prebuilt bundle size", "unit": "mb", "direction": "lte", "target": 350, "warn": 500, "breach": 700 },
+    "macos_billing_share_pct": { "group": "resources", "label": "macOS share of billable minutes (10x)", "unit": "pct", "direction": "lte", "target": 25, "warn": 30, "breach": 35 },
+    "unowned_fallback_pct": { "group": "resources", "label": "full: unowned path fallback rate", "unit": "pct", "direction": "lte", "target": 5, "warn": 10, "breach": 15 },
+    "remote_cas_hit_rate_pct": { "group": "resources", "label": "S3/R2 Remote CAS hit rate", "unit": "pct", "direction": "gte", "target": 80, "warn": 65, "breach": 50 }
+  }
+}

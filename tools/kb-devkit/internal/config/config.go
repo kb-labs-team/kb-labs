@@ -308,8 +308,21 @@ type RunConfig struct {
 	Concurrency int `yaml:"concurrency"`
 	// TaskMemoryMB is the expected peak memory of one running task. The
 	// scheduler starts a task only while running tasks plus this estimate fit
-	// the host memory budget. Zero disables memory admission.
+	// the host memory budget. Zero disables memory admission unless a package
+	// matches CategoryMemoryMB.
 	TaskMemoryMB int `yaml:"task_memory_mb"`
+	// CategoryMemoryMB overrides TaskMemoryMB for specific workspace categories.
+	// Missing or non-positive entries fall back to TaskMemoryMB.
+	CategoryMemoryMB map[string]int `yaml:"category_memory_mb"`
+}
+
+// TaskMemoryForCategory returns the configured memory estimate in MiB for
+// category, falling back to TaskMemoryMB when no positive override exists.
+func (r RunConfig) TaskMemoryForCategory(category string) int {
+	if mb, ok := r.CategoryMemoryMB[category]; ok && mb > 0 {
+		return mb
+	}
+	return r.TaskMemoryMB
 }
 
 // ─── Custom checks ────────────────────────────────────────────────────────────

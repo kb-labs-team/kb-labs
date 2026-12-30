@@ -28,6 +28,7 @@ var (
 	runDiffOnly    bool
 	runPackages    []string
 	runNoCache     bool
+	runNoDeps      bool
 	runLive        bool
 	runConcurrency int
 	runLane        string
@@ -102,6 +103,11 @@ Examples:
 
 		cacheRoot := filepath.Join(ws.Root, ".kb", "devkit")
 
+		if runNoDeps && runAffected {
+			return diag.New("KB_RUNTIME_INPUT_INVALID", "--no-deps cannot be combined with --affected.",
+				diag.WithHint("Pass --packages to run specific task(s) without expanding dependencies."))
+		}
+
 		// Resolve package filter.
 		var pkgs []workspace.Package
 		switch {
@@ -146,6 +152,7 @@ Examples:
 
 			DefaultSelection: !runAffected && len(runPackages) == 0,
 			NoCache:          runNoCache,
+			NoDeps:           runNoDeps,
 			LiveOutput:       runLive,
 			Concurrency:      runConcurrency,
 			WSRoot:           ws.Root,
@@ -169,7 +176,7 @@ Examples:
 			// Admission is never silently off: say so before anything runs.
 			// JSON mode keeps its output contract and stays unannotated.
 			progressWriter := clikitcommand.FromCommand(cmd).ProgressWriter()
-			if cfg.Run.TaskMemoryMB <= 0 {
+			if cfg.Run.TaskMemoryMB <= 0 && len(cfg.Run.CategoryMemoryMB) == 0 {
 				fmt.Fprintln(progressWriter, "memory admission: off (run.task_memory_mb not set)")
 			}
 			clikitcommand.Println()
@@ -290,6 +297,7 @@ func init() {
 	runCmd.Flags().StringSliceVar(&runPackages, "packages", nil, "run specific packages (comma-separated)")
 	runCmd.Flags().StringVar(&runLane, "lane", "", "run only one release lane: shipped or internal-tool (devkit.yaml releaseLane)")
 	runCmd.Flags().BoolVar(&runNoCache, "no-cache", false, "bypass cache lookup (still stores result)")
+	runCmd.Flags().BoolVar(&runNoDeps, "no-deps", false, "run only the requested task(s) on selected packages without expanding task dependencies")
 	runCmd.Flags().BoolVar(&runLive, "live", false, "stream output while running (forces concurrency=1)")
 	runCmd.Flags().IntVar(&runConcurrency, "concurrency", 0, "upper bound on parallel tasks; memory admission may run fewer (default: NumCPU-1)")
 	rootCmd.AddCommand(runCmd)

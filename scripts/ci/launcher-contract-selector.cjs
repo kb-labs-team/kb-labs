@@ -19,16 +19,20 @@ const relevantPatterns = [
 const unrelatedPackageRoots = new Set([
   'core', 'shared', 'sdk', 'cli', 'adapters', 'plugins', 'services', 'studio', 'sites',
 ]);
+const unrelatedTopLevelRoots = new Set([
+  'docs', 'infra', 'templates', '.agents', '.claude', '.kb', '.vscode', '.idea',
+]);
 const unrelatedE2ERoots = new Set([
-  'auth', 'gateway', 'journey', 'marketplace', 'marketplace-registry', 'mcp', 'mind',
+  'auth', 'gateway', 'marketplace', 'marketplace-registry', 'mcp', 'mind',
   'oidc-idp', 'packages', 'plugins', 'rest-api', 'services', 'studio', 'testbed',
   'tests', 'verdaccio', 'workflows', 'fixtures',
 ]);
 
 function isKnownUnrelated(file) {
-  if (/^(?:docs\/|\.github\/ISSUE_TEMPLATE\/)/.test(file)) return true;
+  if (/^(?:docs\/|\.github\/ISSUE_TEMPLATE\/|\.github\/PULL_REQUEST_TEMPLATE\.md$|scripts\/checks\/|tools\/release\/|\.kb\/workflows\/)/.test(file)) return true;
+  if (/\.md$/i.test(file) && !/^tools\/(?:kb-create|kb-dev|clikit)\//.test(file)) return true;
   const packageRoot = file.match(/^([^/]+)\//)?.[1];
-  if (unrelatedPackageRoots.has(packageRoot)) return true;
+  if (unrelatedPackageRoots.has(packageRoot) || unrelatedTopLevelRoots.has(packageRoot)) return true;
   const e2eRoot = file.match(/^e2e\/([^/]+)\//)?.[1];
   return unrelatedE2ERoots.has(e2eRoot);
 }
@@ -46,8 +50,7 @@ function selectLauncherContracts(plan) {
     paths.push(...change.paths);
   }
 
-  if (plan.warnings.length > 0) return true;
-  return paths.some((file) => relevantPatterns.some((pattern) => pattern.test(file)) || !isKnownUnrelated(file));
+  return plan.warnings.length > 0 || paths.some((file) => relevantPatterns.some((pattern) => pattern.test(file)) || !isKnownUnrelated(file));
 }
 
 exports.selectLauncherContracts = selectLauncherContracts;

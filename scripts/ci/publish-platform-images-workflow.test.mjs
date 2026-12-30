@@ -8,9 +8,8 @@ const workflow = yaml.load(
   readFileSync(new URL('../../.github/workflows/publish-platform-images.yml', import.meta.url), 'utf8'),
 );
 
-test('publish-platform-images workflow supports release, workflow_dispatch, and workflow_call triggers', () => {
-  assert.ok(Object.hasOwn(workflow.on, 'release'));
-  assert.deepEqual(workflow.on.release.types, ['published']);
+test('publish-platform-images workflow supports workflow_dispatch and workflow_call without dual release trigger', () => {
+  assert.equal(Object.hasOwn(workflow.on, 'release'), false, 'no dual on: release trigger');
   assert.ok(Object.hasOwn(workflow.on, 'workflow_dispatch'));
   assert.ok(Object.hasOwn(workflow.on, 'workflow_call'));
   assert.equal(workflow.on.workflow_dispatch.inputs.channel.default, 'canary');

@@ -35,10 +35,15 @@ on:
         required: true
         type: string
       channel:
-        description: Candidate release channel selected by the workflow engine
+        description: Candidate release channel selected by the workflow engine (stable only; use release-deliver-canary.yml for canary)
         required: true
         type: choice
-        options: [canary, stable]
+        options: [stable]
+      promote_channel_pointer:
+        description: Promote signed-v3 release-pointers/<channel> via Git CAS after asset upload (set false when release-promote-rollback.yml owns pointer promotion)
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -55,10 +60,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Reject RC candidates on legacy delivery
+      - name: Reject RC and canary candidates on stable delivery workflow
         env:
           CANDIDATE_ID: ${{ inputs.candidate_id }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
+          if [[ "$CHANNEL" == "canary" ]]; then
+            echo "Canary candidates must be delivered via .github/workflows/release-deliver-canary.yml." >&2
+            exit 1
+          fi
           if [[ "$CANDIDATE_ID" =~ ^platform-[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ ]]; then
             echo "RC candidates require a verified isolated release receipt." >&2
             exit 1
@@ -593,7 +603,7 @@ jobs:
 
       - name: Promote channel pointer via Git CAS (signed v3 only)
         id: promote-v3
-        if: inputs.flow == 'platform' && steps.signing-gate.outputs.signed == 'true'
+        if: inputs.flow == 'platform' && inputs.promote_channel_pointer != false && steps.signing-gate.outputs.signed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
@@ -663,7 +673,7 @@ jobs:
 
       - name: Run post-promotion public-channel zero-override consumer smoke
         id: post-promo-smoke
-        if: inputs.flow == 'platform' && inputs.channel == 'stable'
+        if: inputs.flow == 'platform' && inputs.channel == 'stable' && inputs.promote_channel_pointer != false
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}

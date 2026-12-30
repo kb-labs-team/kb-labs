@@ -14,8 +14,8 @@ jq '.incidents[] | {fingerprint, failedStep, evidence, jobs}' "$evidence_dir/ci-
 
 If evidence is missing or inconclusive, inspect the failed job's log. For a Docker startup failure, download that zone's diagnostics and look at `platform-bootstrap.log`, the affected service's log under `project-kb-dir/logs/tmp/`, and the rendered runtime configuration if available. A downstream service can have no log because its prerequisite failed before it started. Keep config and log excerpts secret-free when reporting.
 
-An authorized manual dispatch of Affected E2E needs the PR number and evaluates the PR's current head snapshot. Use the run's source summary to verify both its PR and tested SHA. The latest run in the workflow list may belong to a different PR.
+An authorized full E2E run evaluates a commit SHA via `e2e-platform.yml` (or by adding the `full-ci` label to the PR):
 
 ```bash
-gh workflow run e2e-affected.yml --repo kb-labs-team/kb-labs -f pr-number=790
+gh workflow run e2e-platform.yml --repo kb-labs-team/kb-labs -f checkout-ref=<40-char-sha>
 ```

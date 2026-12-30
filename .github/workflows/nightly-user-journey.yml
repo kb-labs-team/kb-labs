@@ -124,6 +124,7 @@ jobs:
       checkout-ref: ${{ github.sha }}
     permissions:
       contents: read
+      actions: read
 
   master-ci:
     name: Full master CI checks
@@ -133,6 +134,7 @@ jobs:
     with:
       checkout-ref: ${{ github.sha }}
       run-full: true
+      skip-release-preflight: ${{ needs.schedule-gate.outputs.journey_mode == 'live' }}
     permissions:
       contents: read
 

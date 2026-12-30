@@ -12,6 +12,7 @@ export const QA_COLLECTIONS = {
   RUNS: 'qa_runs',
   FLAKY: 'qa_flaky',
   APPROVALS: 'qa_approvals',
+  CI_SLO: 'qa_ci_slo',
 } as const;
 
 export const QA_ERROR_CODES = {

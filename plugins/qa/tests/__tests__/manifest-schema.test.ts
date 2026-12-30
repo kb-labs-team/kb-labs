@@ -50,7 +50,7 @@ describe('QA V3 manifest', () => {
   });
 
   // case: S-477.6
-  it('grants scoped platform.activity permissions and declares qa-proposal and qa-case activityReferences backed by GET routes', () => {
+  it('grants scoped platform.activity permissions and declares qa-proposal, qa-case, and qa-ci-slo activityReferences backed by GET routes', () => {
     expect(manifest.permissions.platform?.activity).toEqual({
       read: true,
       publish: true,
@@ -69,12 +69,19 @@ describe('QA V3 manifest', () => {
         route: '/cases/:caseId',
         href: '/p/qa?tab=cases&case={id}',
       },
+      {
+        kind: 'qa-ci-slo',
+        permission: 'activity:read',
+        route: '/ci/overview',
+        href: '/p/qa?tab=ci',
+      },
     ]);
     const getRoutePaths = manifest.rest.routes
       .filter((r) => r.method === 'GET')
       .map((r) => r.path);
     expect(getRoutePaths).toContain('/proposals/:proposalId');
     expect(getRoutePaths).toContain('/cases/:caseId');
+    expect(getRoutePaths).toContain('/ci/overview');
   });
 
   // case: S-203.21
