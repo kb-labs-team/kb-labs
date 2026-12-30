@@ -12,6 +12,7 @@ import { MarketplaceInstalled } from '../components/marketplace-installed';
 import {
   countPendingTrustPackages,
   evaluatePackageTrustState,
+  type TrustCapableEntry,
   type TrustStoreData,
 } from '../model/marketplace-trust';
 
@@ -56,7 +57,7 @@ const BASE_TRUST_STORE: TrustStoreData = {
   ],
 };
 
-function makeEntry(overrides: Record<string, unknown>) {
+function makeEntry(overrides: Partial<TrustCapableEntry> = {}): TrustCapableEntry {
   return {
     id: '@kb-labs/clickup',
     version: '2.121.0',
@@ -131,7 +132,11 @@ function renderWithMarketplace(ui: React.ReactElement, trustStore: TrustStoreDat
         id: '@kb-labs/agents',
         version: '2.124.0',
         display: { name: 'Agent System', description: 'Granted agents' },
-        studio: { pages: [{ id: 'agents-home', title: 'Agents', route: '/p/agents' }] },
+        studio: {
+          version: 2,
+          remoteName: 'agentsPlugin',
+          pages: [{ id: 'agents-home', title: 'Agents', route: '/p/agents', entry: './AgentsPage' }],
+        },
       },
       pluginRoot: '/plugins/agents',
       source: 'gateway',
@@ -143,7 +148,11 @@ function renderWithMarketplace(ui: React.ReactElement, trustStore: TrustStoreDat
         id: '@kb-labs/clickup',
         version: '2.121.0',
         display: { name: 'ClickUp', description: 'Paused until trusted' },
-        studio: { pages: [{ id: 'clickup-home', title: 'ClickUp', route: '/p/clickup' }] },
+        studio: {
+          version: 2,
+          remoteName: 'clickupPlugin',
+          pages: [{ id: 'clickup-home', title: 'ClickUp', route: '/p/clickup', entry: './ClickUpPage' }],
+        },
       },
       pluginRoot: '/plugins/clickup',
       source: 'gateway',
@@ -225,7 +234,7 @@ describe('Marketplace trust visibility', () => {
     expect(screen.getByRole('link', { name: 'ClickUp' })).toBeDefined();
   });
 
-  // case: S-433.3 S-433.5
+  // case: S-433.3, S-433.5
   it('flags permission drift in countPendingTrustPackages and never hides MCP servers behind onlyNeedsTrust', async () => {
     const countWithDrift = countPendingTrustPackages({
       projectPlugins: [],

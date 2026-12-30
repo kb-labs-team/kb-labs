@@ -33,7 +33,7 @@ function methodBadgeClass(method: string): string {
     case 'DELETE':
       return `${styles.method} ${styles.methodDelete}`;
     default:
-      return styles.method;
+      return styles.method ?? '';
   }
 }
 

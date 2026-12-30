@@ -43,7 +43,14 @@ describe('Studio administration access', () => {
   it('opens the first platform destination for local users', () => {
     const state = auth('local-admin', new Set(['platform-settings:read', 'users:read', 'invites:read']), 'local');
     expect(getStudioAccess(state)).toEqual({
-      canAdminister: true, canViewPlatform: true, canViewUsers: false, canViewInvites: false, isMachine: true,
+      canAdminister: true,
+      canViewMarketplace: false,
+      canManageMarketplaceTrust: false,
+      canViewPlatform: true,
+      canViewMcp: true,
+      canViewUsers: false,
+      canViewInvites: false,
+      isMachine: true,
     });
     renderAdministration(state);
     expect(screen.getByText('/admin/platform/overview')).toBeDefined();
@@ -100,7 +107,14 @@ describe('Studio administration access', () => {
 
     const machine = auth('automation', new Set(['platform-settings:read', 'users:read', 'invites:read']), 'team');
     expect(getStudioAccess(machine)).toEqual({
-      canAdminister: true, canViewPlatform: true, canViewUsers: false, canViewInvites: false, isMachine: true,
+      canAdminister: true,
+      canViewMarketplace: false,
+      canManageMarketplaceTrust: false,
+      canViewPlatform: true,
+      canViewMcp: true,
+      canViewUsers: false,
+      canViewInvites: false,
+      isMachine: true,
     });
     renderPage(machine, <><UserAdministrationGuard><p>User records</p></UserAdministrationGuard><AccountGuard><p>Account records</p></AccountGuard></>);
     expect(screen.getAllByText(/requires a human account/i)).toHaveLength(2);

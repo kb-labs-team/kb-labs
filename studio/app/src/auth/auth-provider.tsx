@@ -90,7 +90,7 @@ interface LoadingState extends SharedAuthFields {
   user?: undefined;
 }
 
-interface AuthenticatedState extends SharedAuthFields {
+export interface AuthenticatedState extends SharedAuthFields {
   status: 'authenticated';
   user: PublicUser;
 }

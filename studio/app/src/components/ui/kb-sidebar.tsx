@@ -733,7 +733,7 @@ export function KBSidebar({
               <div role="menu" aria-label={t('shell.adminAndSettings', undefined, 'Administration and settings')}>{settingsItems.map(railButton)}</div>
               <UIDropdown
                 trigger={['click']}
-                placement="rightBottom"
+                placement="topLeft"
                 open={helpOpen}
                 onOpenChange={setHelpOpen}
                 overlayStyle={{ zIndex: 1300 }}
