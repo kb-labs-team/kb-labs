@@ -7,7 +7,6 @@ import { RuntimeEngine } from '../../src/runtime/index.js';
 import { AgentSDK } from '../../src/sdk/sdk.js';
 import { SessionArtifactStore } from '../../src/store/index.js';
 import { describe, expect, it, vi } from 'vitest';
-import { createDefaultTurnInterpreter } from '../../src/runtime/default-turn-interpreter.js';
 import { createKernelState } from '../../src/kernel/index.js';
 
 const calls = vi.hoisted(() => ({ complete: vi.fn(), chatWithTools: vi.fn() }));
@@ -17,7 +16,6 @@ describe('first response preparation', () => {
   // case: S-364.20
   it('prepares arbitrary turns without auxiliary provider requests', async () => {
     const state = createKernelState({ sessionId: 'session', workingDir: '/tmp/project', mode: 'execute', task: 'Investigate the unexpected behavior in the service' });
-    await createDefaultTurnInterpreter().interpret({ mode: 'assistant', message: 'Investigate the unexpected behavior in the service', kernel: state });
     const requirements = await createDefaultResponseRequirementsSelector().select({ state, messages: [], task: 'Investigate the unexpected behavior in the service' });
     await createDefaultPromptContextSelector().select({ state, messages: [{ role: 'user', content: 'Investigate the unexpected behavior in the service' }], responseRequirements: requirements });
     expect(calls.chatWithTools).not.toHaveBeenCalled();
@@ -93,7 +91,7 @@ describe('first response preparation', () => {
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
   // case: S-364.20
-  it('uses the default turn interpreter only when registered interpreters decline', async () => {
+  it('respects a registered interpreter that declines persistence', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'agent-interpreter-precedence-'));
     try {
       const sdk = new AgentSDK();
@@ -118,16 +116,6 @@ describe('first response preparation', () => {
       expect(calls.complete).not.toHaveBeenCalled();
       expect(runtime.getKernel()?.rollup?.summary).toBeTruthy();
     } finally { await rm(dir, { recursive: true, force: true }); }
-  });
-  // case: S-364.20
-  it('does not persist incidental words in ordinary follow-ups as lasting instructions', async () => {
-    const interpreter = createDefaultTurnInterpreter();
-    for (const message of ['Теперь расскажи только про второй вариант', 'Do not include the first example in this answer.']) {
-      const result = await interpreter.interpret({ mode: 'assistant', message, kernel: null });
-      expect(result?.shouldPersist).toBe(false);
-    }
-    const explicit = await interpreter.interpret({ mode: 'assistant', message: 'From now on, do not modify files without asking.', kernel: null });
-    expect(explicit).toMatchObject({ shouldPersist: true, persistenceKind: 'constraint' });
   });
   // case: S-364.18
   it('does not persist kernel state for each streamed chunk', async () => {
@@ -158,4 +146,50 @@ it('retains the active source requirement and decisions in mixed follow-ups', as
   expect(projection).toMatchObject({
     includeEvidence:true, includeWorkingSummary:true, includeDecisions:true, includePreviousRunHandoff:true,
   });
+});
+
+// case: S-370.109
+it.each([
+  ['What is the current status?', 'Теперь расскажи только про второй вариант'],
+  ['Discuss the draft.', 'Correction: use Mondays instead.'],
+  ['Translate the next line. From now on, use Fridays.', 'Correction: use Mondays instead.'],
+  ['Переведи слоган. Запомни код на экране.', 'Уточнение: нужен короткий вариант.'],
+  ['From now on, use the metric system.', 'Do not round this value.'],
+])('keeps first and resumed messages as user turns without inferring memory operations (%s)', async (first, next) => {
+  const workingDir = await mkdtemp(join(tmpdir(), 'agent-user-history-'));
+  try {
+    const store = new SessionArtifactStore(workingDir);
+    const turns = vi.spyOn(store, 'appendTurn');
+    for (const task of [first, next]) {
+      const runtime = new RuntimeEngine(new AgentSDK(), store);
+      const state = await runtime.loadOrCreateKernel({ sessionId: 'session', workingDir, task });
+      expect(state.currentTask).toBe(task);
+      expect(state.constraints).toEqual([]);
+      expect(state.memory.corrections).toEqual([]);
+      expect(state.memory.pendingActions).toEqual([]);
+    }
+    expect(turns.mock.calls.map(([, turn]) => [turn.role, turn.content, turn.metadata])).toEqual([
+      ['user', first, undefined], ['user', next, undefined],
+    ]);
+    expect(await store.countArtifactLines('session', 'turns.jsonl')).toBe(2);
+    expect(calls.chatWithTools).not.toHaveBeenCalled();
+    expect(calls.complete).not.toHaveBeenCalled();
+  } finally { await rm(workingDir, { recursive: true, force: true }); }
+});
+
+// case: S-370.109
+it('keeps a structured correction pending when the registered interpreter requires a commit', async () => {
+  const workingDir = await mkdtemp(join(tmpdir(), 'agent-pending-correction-'));
+  try {
+    const store = new SessionArtifactStore(workingDir);
+    const sdk = new AgentSDK();
+    sdk.registerTurnInterpreter({ id: 'editor', supports: () => true, interpret: () => ({
+      kind: 'correction', shouldPersist: true, persistenceKind: 'correction', content: 'New date',
+      persistStrategy: 'explicit_commit', confidence: 1, rationale: 'Explicit editor action',
+    }) });
+    const runtime = new RuntimeEngine(sdk, store);
+    const state = await runtime.loadOrCreateKernel({ sessionId: 'session', workingDir, task: 'Confirm' });
+    expect(state.memory.pendingActions).toEqual([expect.objectContaining({ content: expect.stringContaining('New date') })]);
+    expect(state.memory.corrections).toEqual([]);
+  } finally { await rm(workingDir, { recursive: true, force: true }); }
 });

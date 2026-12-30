@@ -39,7 +39,6 @@ import { createDefaultResponseRequirementsSelector } from './default-response-re
 import { createDefaultToolCapabilityResolver } from './default-tool-capability-resolver.js';
 import { resolveRuntimeProfile, resolveRuntimeMode } from './profiles.js';
 import type { RuntimeResponseRequirements } from './response-requirements.js';
-import { createDefaultTurnInterpreter } from './default-turn-interpreter.js';
 
 export { createDefaultResponseRequirementsSelector } from './default-response-requirements-selector.js';
 export { resolveRuntimeMode, resolveRuntimeProfile } from './profiles.js';
@@ -431,7 +430,9 @@ export class RuntimeEngine {
         return result;
       }
     }
-    return best ?? createDefaultTurnInterpreter().interpret(input);
+    // Ordinary chat stays in the user turn ledger. Only a registered
+    // interpreter can request a separate memory action or routing hint.
+    return best;
   }
 
   private async selectPromptContext(
