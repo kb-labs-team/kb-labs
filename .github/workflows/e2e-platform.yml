@@ -18,6 +18,11 @@ on:
         type: string
         required: false
         default: ''
+      use-cache:
+        description: Enable read-write build/BuildKit cache for PR full-ci runs (off for authoritative master/nightly/release runs)
+        type: boolean
+        required: false
+        default: false
     secrets:
       KB_DEVKIT_REMOTE_CACHE_ENDPOINT:
         required: false
@@ -47,6 +52,7 @@ jobs:
   validate-source-sha:
     name: Validate source revision
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -61,14 +67,15 @@ jobs:
           fi
 
   prepare:
+    name: Prepare bundle
     uses: ./.github/workflows/reusable-e2e-platform-build.yml
     needs: [validate-source-sha]
     with:
       checkout-ref: ${{ inputs.checkout-ref }}
       artifact-name: e2e-platform-prebuilt-${{ github.run_id }}
-      # PR callers opt into the fast, addressable CAS. Main, scheduled, and
-      # release-triggered runs are authoritative cold builds.
-      cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
+      # PR callers opt into the fast, addressable CAS via use-cache: true.
+      # Main, scheduled, and release-triggered runs are authoritative cold builds.
+      cache-mode: ${{ inputs.use-cache && inputs.checkout-ref == '' && 'read-write' || 'off' }}
       prebuilt-dist-run-id: ${{ inputs.prebuilt-dist-run-id }}
       prebuilt-dist-artifact: ${{ inputs.prebuilt-dist-artifact }}
     secrets:
@@ -82,6 +89,7 @@ jobs:
       actions: read
 
   e2e:
+    name: Docker (${{ matrix.suite }})
     needs: prepare
     strategy:
       fail-fast: false
@@ -97,11 +105,12 @@ jobs:
       playwright-dir: ${{ matrix.suite == 'studio' && 'e2e/studio' || '' }}
       compose-project: kb-e2e-ci-${{ matrix.suite }}
       prebuilt-artifact: e2e-platform-prebuilt-${{ github.run_id }}
-      cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
+      cache-mode: ${{ inputs.use-cache && inputs.checkout-ref == '' && 'read-write' || 'off' }}
     permissions:
       contents: read
 
   e2e-mcp:
+    name: Docker (mcp)
     needs: prepare
     uses: ./.github/workflows/reusable-e2e-docker.yml
     with:
@@ -112,7 +121,7 @@ jobs:
       health-steps: 120
       compose-project: kb-e2e-ci-mcp
       prebuilt-artifact: e2e-platform-prebuilt-${{ github.run_id }}
-      cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
+      cache-mode: ${{ inputs.use-cache && inputs.checkout-ref == '' && 'read-write' || 'off' }}
     permissions:
       contents: read
 
@@ -120,6 +129,7 @@ jobs:
   # pull-request gate. It remains available in a PR through the `full-ci`
   # label, which calls this workflow.
   e2e-auth:
+    name: Playwright (auth)
     needs: prepare
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
@@ -133,13 +143,14 @@ jobs:
       studio: true
       studio-https: false
       idp: false
-      cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
+      cache-mode: ${{ inputs.use-cache && inputs.checkout-ref == '' && 'read-write' || 'off' }}
       prebuilt-artifact: e2e-platform-prebuilt-${{ github.run_id }}
       health-steps: 120
     permissions:
       contents: read
 
   e2e-oauth:
+    name: Playwright (oauth)
     needs: prepare
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
@@ -154,7 +165,7 @@ jobs:
       studio-https: true
       idp: true
       hosts-entry: "127.0.0.1 kb-cloud.kblabs.ru"
-      cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
+      cache-mode: ${{ inputs.use-cache && inputs.checkout-ref == '' && 'read-write' || 'off' }}
       prebuilt-artifact: e2e-platform-prebuilt-${{ github.run_id }}
       health-steps: 120
     permissions:
@@ -165,6 +176,7 @@ jobs:
     needs: [e2e, e2e-mcp, e2e-auth, e2e-oauth]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:

@@ -34,6 +34,7 @@ jobs:
   security-policy:
     name: Security / Policy checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -60,6 +61,7 @@ jobs:
     if: github.event_name != 'push' && github.event_name != 'pull_request'
     name: Security / Dependency audit
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -122,6 +124,7 @@ jobs:
   publish-cooldown-cleanup:
     name: Security / Publish cooldown cleanup PR
     needs: prepare-cooldown-cleanup
+    timeout-minutes: 10
     if: >-
       github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch &&
       needs.prepare-cooldown-cleanup.outputs.changed == 'true' &&
@@ -145,7 +148,7 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
-      - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: dependency-cooldown-patch
           path: ${{ runner.temp }}
@@ -166,6 +169,7 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: Security / Discover Go modules
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -192,6 +196,7 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: Security / Go dependency audit
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false   # report every module's vulns, don't cancel siblings
       matrix:
@@ -215,7 +220,7 @@ jobs:
           # modules still pin `toolchain go1.26.12`, which is compatible with
           # this newer scanning toolchain.
           go-version: '1.26.12'
-          cache-dependency-path: ${{ matrix.module }}/go.sum
+          cache: false
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
       - name: Run govulncheck
@@ -227,6 +232,7 @@ jobs:
     if: github.event_name != 'pull_request'
     name: Security / Secret scan (full)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -256,6 +262,7 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: Security / Static analysis
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container:
       image: semgrep/semgrep:1.119.0
     steps:

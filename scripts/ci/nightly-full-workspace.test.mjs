@@ -34,7 +34,7 @@ test('nightly master CI builds once, seeds CAS on master, and runs sharded unit 
   assert.match(standardsCompare.run, /devkit-baseline\.mjs "\$report" "\$SOURCE_SHA"/);
   const strictCheck = standardsSteps.find((step) => step.name === 'Run repository checks through kb-devkit');
   assert.equal(strictCheck.if, "github.ref != 'refs/heads/master' && inputs.run-full != true && inputs.run_full != true");
-  assert.equal(strictCheck.run, './tools/kb-devkit/kb-devkit check');
+  assert.equal(strictCheck.run, './tools/kb-devkit/kb-devkit check --exclude go-module-suite');
   assert.equal(run(ci.jobs.coverage.steps, 'Run coverage'), 'pnpm coverage');
 });
 

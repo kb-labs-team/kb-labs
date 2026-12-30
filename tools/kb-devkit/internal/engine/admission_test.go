@@ -546,3 +546,16 @@ func TestAdmissionCategoryLimitWorksWithZeroDefault(t *testing.T) {
 	gate.release(lib)
 	gate.release(spa2)
 }
+
+func TestAdmissionNegativeTaskMemoryDoesNotUnderflow(t *testing.T) {
+	probe := func() (MemoryReading, error) {
+		return MemoryReading{TotalBytes: 4 * gib, AvailableBytes: 4 * gib}, nil
+	}
+	gate := newAdmissionWithCategories(4, -512, nil, probe, time.Second, 10*time.Second)
+	if gate.taskBytes != 0 {
+		t.Fatalf("expected negative taskMemoryMB to clamp to 0 bytes, got %d", gate.taskBytes)
+	}
+	if gate.hasMemoryLimit() {
+		t.Fatal("expected hasMemoryLimit() false when taskMemoryMB <= 0 and no category overrides")
+	}
+}

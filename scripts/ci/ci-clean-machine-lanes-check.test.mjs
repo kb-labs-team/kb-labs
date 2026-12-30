@@ -169,3 +169,35 @@ test('checkWorkflowHygiene flags run_id caches, dual release triggers, and PR ma
   assert.equal(byRule('no-run-id-rw-cache').length, 3);
   assert.ok(byRule('no-run-id-rw-cache').every((f) => f.file.endsWith('pr-bad.yml')));
 });
+
+test('checkWorkflowHygiene flags workflow_call event_name, macos without timeout, script without checkout, and cache/save run_id', (t) => {
+  const fixture = mkdtempSync(path.join(os.tmpdir(), 'wf-hygiene-ext-'));
+  const workflowsDir = path.join(fixture, '.github/workflows');
+  mkdirSync(workflowsDir, { recursive: true });
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+
+  writeFileSync(path.join(workflowsDir, 'bad-semantics.yml'), [
+    'name: Bad Semantics',
+    'on: workflow_dispatch',
+    'jobs:',
+    '  no-checkout:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - run: node scripts/ci/sweep-verify-refs.mjs --repo a/b',
+    '  mac-no-timeout:',
+    '    runs-on: macos-15',
+    '    steps:',
+    '      - uses: actions/cache/save@v4',
+    '        with:',
+    '          key: k-${{ github.run_id }}',
+    '      - run: echo "${{ github.event_name == \'workflow_call\' }}"',
+    '',
+  ].join('\n'));
+
+  const findings = checkWorkflowHygiene(workflowsDir);
+  const byRule = (rule) => findings.filter((f) => f.rule === rule);
+  assert.equal(byRule('no-repo-script-without-checkout').length, 1);
+  assert.equal(byRule('no-macos-without-timeout').length, 1);
+  assert.equal(byRule('no-run-id-rw-cache').length, 1);
+  assert.equal(byRule('no-event-name-workflow-call').length, 1);
+});

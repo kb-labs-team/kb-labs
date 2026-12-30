@@ -126,13 +126,35 @@ describe('ci slo-store', () => {
     expect(latest?.consecutiveBreachAlerts).toEqual(['cache_usage_gb']);
     expect(latest?.metrics[0]?.consecutiveBreaches).toBe(2);
 
-    // Recovery resets consecutive breach counter
+    // Out-of-order older backfill must not increment on top of newer streaks
+    const olderBackfill = makeSnapshot({
+      generatedAt: '2026-12-28T10:00:00.000Z',
+      overallStatus: 'BREACH',
+      metrics: breachSnap1.metrics,
+    });
+    const rOlder = await ingestCiSloSnapshot(ctx, olderBackfill);
+    expect(rOlder.consecutiveBreachAlerts).toEqual([]);
+    expect(createActivity).toHaveBeenCalledTimes(1);
+
+    // Entity ref id must be sanitized (no slash)
+    const createArgs = createActivity.mock.calls[0]?.[0] as { references?: Array<{ entityRef?: { kind: string; id: string } }> };
+    expect(createArgs.references?.[0]?.entityRef).toEqual({
+      kind: 'qa-ci-slo',
+      id: 'kb-labs-team_kb-labs',
+    });
+
+    // Recovery resets consecutive breach counter and closes the open activity
     const greenSnap = makeSnapshot({
       generatedAt: '2026-12-31T10:00:00.000Z',
       overallStatus: 'GREEN',
     });
     const r3 = await ingestCiSloSnapshot(ctx, greenSnap);
     expect(r3.consecutiveBreachAlerts).toEqual([]);
+    expect(updateActivity).toHaveBeenCalledTimes(2);
+    expect(updateActivity.mock.calls[1]?.[0]).toMatchObject({
+      id: 'act-1',
+      patch: { status: 'completed' },
+    });
     const latestAfter = await getLatestCiSloSummary(ctx);
     expect(latestAfter?.metrics.find((m) => m.id === 'cache_usage_gb')?.consecutiveBreaches).toBe(0);
   });

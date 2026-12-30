@@ -22,6 +22,7 @@ import {
   UISegmented,
   UISelect,
   UISkeletonDashboard,
+  UISkeletonList,
   UIStatusMark,
   UITable,
   UITag,
@@ -130,7 +131,7 @@ export function ReliabilityTab() {
     refetch,
   } = useData<ReliabilityAnalyticsResponse>(`/v1/plugins/release/reliability?${queryParams}`);
 
-  const { data: ciOverview } = useData<{ slo?: ReleaseSloSnapshotInput | null }>(
+  const { data: ciOverview, isLoading: ciOverviewLoading, error: ciOverviewError } = useData<{ slo?: ReleaseSloSnapshotInput | null }>(
     '/v1/plugins/qa/ci/overview',
   );
   const releaseSlo = React.useMemo(
@@ -718,7 +719,20 @@ export function ReliabilityTab() {
           )}
         </div>
 
-        {!releaseSlo ? (
+        {ciOverviewLoading ? (
+          <UISkeletonList rows={3} />
+        ) : ciOverviewError ? (
+          <div className="kb-rel-empty-wrap">
+            <UIEmptyState
+              title={t('reliability.slo.emptyTitle', undefined, 'No Release SLO snapshot imported yet')}
+              description={t(
+                'reliability.slo.emptyDesc',
+                undefined,
+                'Run `kb qa ci evidence update --slo-snapshot ci-slo-snapshot.json` to populate release SLO targets.',
+              )}
+            />
+          </div>
+        ) : !releaseSlo ? (
           <div className="kb-rel-empty-wrap">
             <UIEmptyState
               title={t('reliability.slo.emptyTitle', undefined, 'No Release SLO snapshot imported yet')}

@@ -84,6 +84,10 @@ const verifyPermissions = combinePermissions()
 const ciIngestPermissions = combinePermissions()
   .with(kbPlatformPreset)
   .withFs({
+    mode: 'read',
+    allow: ['**'],
+  })
+  .withFs({
     mode: 'readWrite',
     allow: ['.kb/qa/**'],
   })
@@ -167,6 +171,12 @@ export const manifest = {
       permission: 'activity:read',
       route: QA_ROUTES.CASE_DETAIL,
       href: '/p/qa?tab=cases&case={id}',
+    },
+    {
+      kind: 'qa-ci-slo',
+      permission: 'activity:read',
+      route: QA_ROUTES.CI_OVERVIEW,
+      href: '/p/qa?tab=ci',
     },
   ],
 

@@ -252,7 +252,7 @@ test('trusted master cache seed is merged into master CI, builds through shared 
   assert.ok(Object.hasOwn(workflow.on, 'workflow_dispatch'));
   assert.deepEqual(workflow.on.push.branches, ['master', 'rc/*', 'release/*']);
   assert.equal(readYaml('.github/workflows/security.yml').concurrency?.['cancel-in-progress'], true);
-  assert.equal(cas.if, "github.ref == 'refs/heads/master'");
+  assert.equal(cas.if, "github.ref == 'refs/heads/master' && github.workflow == 'CI' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')");
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.ok(steps.indexOf(cas) < steps.indexOf(build));
   assert.equal(cas.uses, './.github/actions/devkit-cas');
@@ -278,7 +278,7 @@ test('trusted master cache seed is merged into master CI, builds through shared 
   const goBuildTask = devkitConfig.tasks.build.find((definition) => definition.categories.includes('go-binary'));
   assert.equal(goBuildTask.cache, false, 'make build embeds VCS version, commit, and date not present in the input fingerprint');
   const authoritativeE2E = readYaml('.github/workflows/e2e-platform.yml');
-  assert.equal(authoritativeE2E.jobs.prepare.with['cache-mode'], "${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}");
+  assert.equal(authoritativeE2E.jobs.prepare.with['cache-mode'], "${{ inputs.use-cache && inputs.checkout-ref == '' && 'read-write' || 'off' }}");
 });
 
 test('CAS roles isolate the sole master writer from concurrent fast-lane jobs', () => {
@@ -365,7 +365,7 @@ test('remote CAS readers are single-producer, Tier-2 behind GitHub Actions CAS, 
           assert.equal(job.if, "github.ref == 'refs/heads/master'", `${loc} rw writer must be master-only`);
         } else if (mode.includes("'rw'")) {
           rwLocations.push(loc);
-          assert.match(mode, /github\.ref == 'refs\/heads\/master' && 'rw' \|\| 'ro'/, `${loc} conditional rw must be master-only`);
+          assert.match(mode, /github\.ref == 'refs\/heads\/master'.*&& 'rw' \|\| 'ro'/, `${loc} conditional rw must be master-only`);
         } else {
           assert.ok(casStep?.id, `${loc} must have a preceding Tier-1 devkit-cas step with an id`);
           assert.ok((job.steps ?? []).indexOf(casStep) < (job.steps ?? []).indexOf(step), `${loc} must run after Tier-1 devkit-cas`);

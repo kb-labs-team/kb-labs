@@ -40,6 +40,17 @@ on:
         type: boolean
         required: false
         default: false
+    secrets:
+      KB_DEVKIT_REMOTE_CACHE_ENDPOINT:
+        required: false
+      KB_DEVKIT_REMOTE_CACHE_BUCKET:
+        required: false
+      KB_DEVKIT_REMOTE_CACHE_REGION:
+        required: false
+      KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY:
+        required: false
+      KB_DEVKIT_REMOTE_CACHE_SECRET_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -58,6 +69,7 @@ jobs:
   deps:
     name: Quality / Workspace dependencies
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -80,6 +92,7 @@ jobs:
     with:
       checkout-ref: ${{ inputs.checkout-ref || github.sha }}
       fetch-depth: 0
+      tools: 'kb-dev'
 
   # ── 3. Authoritative clean build + remote CAS seed + rolling fallback ──────
   build:
@@ -99,6 +112,9 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
@@ -112,7 +128,7 @@ jobs:
         run: corepack pnpm install --frozen-lockfile
       - id: devkit-cas
         name: Restore trusted master build-only CAS fallback
-        if: github.ref == 'refs/heads/master'
+        if: github.ref == 'refs/heads/master' && github.workflow == 'CI' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: ./.github/actions/devkit-cas
         with:
           mode: ${{ inputs.cold_remote_seed == true && 'off' || 'read-write' }}
@@ -126,10 +142,10 @@ jobs:
           KB_DEVKIT_REMOTE_CACHE_REGION: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_REGION }}
           KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY }}
           KB_DEVKIT_REMOTE_CACHE_SECRET_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_SECRET_KEY }}
-          KB_DEVKIT_REMOTE_CACHE_MODE: ${{ github.ref == 'refs/heads/master' && 'rw' || 'ro' }}
+          KB_DEVKIT_REMOTE_CACHE_MODE: ${{ github.ref == 'refs/heads/master' && github.workflow == 'CI' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'rw' || 'ro' }}
         run: |
           set -euo pipefail
-          if [ "${{ github.ref }}" = "refs/heads/master" ] && [ "${{ inputs.cold_remote_seed }}" != "true" ]; then
+          if [ "${{ github.ref }}" = "refs/heads/master" ] && [ "${{ github.workflow }}" = "CI" ] && { [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; } && [ "${{ inputs.cold_remote_seed }}" != "true" ]; then
             ./tools/kb-devkit/kb-devkit run build --json > "$RUNNER_TEMP/devkit-cas-build.json"
           else
             ./tools/kb-devkit/kb-devkit run build --no-cache --json > "$RUNNER_TEMP/devkit-cas-build.json"
@@ -220,10 +236,14 @@ jobs:
           set -euo pipefail
           pkgs="$(node --input-type=module - <<'NODE'
           import { execFileSync } from 'node:child_process';
-          const raw = execFileSync('./tools/kb-devkit/kb-devkit', ['packages', 'list', '--json'], { encoding: 'utf8' });
+          import { writeFileSync } from 'node:fs';
+          import path from 'node:path';
+          const changedFile = path.join(process.env.RUNNER_TEMP, 'unit-shards-full-changed.json');
+          writeFileSync(changedFile, JSON.stringify(['devkit.yaml']));
+          const raw = execFileSync('./tools/kb-devkit/kb-devkit', ['affected', '--changed-files-file', changedFile, '--json'], { encoding: 'utf8' });
           const parsed = JSON.parse(raw);
-          const list = Array.isArray(parsed) ? parsed : (parsed.data?.packages ?? parsed.packages ?? parsed.data ?? []);
-          const names = [...new Set(list.map((p) => (typeof p === 'string' ? p : p?.name)).filter(Boolean))].sort();
+          const list = parsed.data?.unitTestPackages ?? [];
+          const names = [...new Set(list.filter((p) => typeof p === 'string' && p))].sort();
           const idx = Number(process.env.SHARD_INDEX) - 1;
           const total = Number(process.env.SHARD_TOTAL);
           process.stdout.write(names.filter((_, i) => i % total === idx).join(','));
@@ -239,6 +259,7 @@ jobs:
   devkit-checks:
     name: Quality / Workspace checks
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     needs: [build-tools, build]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -252,6 +273,9 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
@@ -284,11 +308,11 @@ jobs:
         run: |
           report="$RUNNER_TEMP/devkit-check.json"
           status=0
-          ./tools/kb-devkit/kb-devkit check --json > "$report" || status=$?
+          ./tools/kb-devkit/kb-devkit check --exclude go-module-suite --json > "$report" || status=$?
           node scripts/ci/devkit-baseline.mjs "$report" "$SOURCE_SHA" "$status" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run repository checks through kb-devkit
         if: github.ref != 'refs/heads/master' && inputs.run-full != true && inputs.run_full != true
-        run: ./tools/kb-devkit/kb-devkit check
+        run: ./tools/kb-devkit/kb-devkit check --exclude go-module-suite
       - name: Check shared agent guidance drift
         run: ./tools/kb-devkit/kb-devkit sync --source agent-guidance --check --verbose
 
@@ -296,6 +320,7 @@ jobs:
   go-module-suite:
     name: Tests / Go modules ${{ matrix.shard }}
     runs-on: ubuntu-latest
+    needs: [build]
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -306,15 +331,34 @@ jobs:
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
           persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 24
+          cache: pnpm
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
           cache-dependency-path: |
             tools/kb-create/go.sum
             tools/kb-devkit/go.sum
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: workspace-dist-${{ env.CI_SOURCE_SHA }}
+      - name: Verify and extract workspace-dist
+        env:
+          EXPECTED_SHA: ${{ env.CI_SOURCE_SHA }}
+        run: |
+          set -euo pipefail
+          test -f workspace-dist.manifest.json
+          jq -e --arg sha "$EXPECTED_SHA" '.sourceSha == $sha' workspace-dist.manifest.json > /dev/null
+          expected=$(jq -er '.tarSha256' workspace-dist.manifest.json)
+          actual=$(sha256sum workspace-dist.tar | awk '{print $1}')
+          test "$expected" = "$actual"
+          tar xf workspace-dist.tar
+      - name: Install dependencies
+        run: corepack pnpm install --frozen-lockfile
       - name: Run Go module suite shard
         env:
           SHARD: ${{ matrix.shard }}
@@ -324,6 +368,7 @@ jobs:
   source-verification:
     name: Gate / Source verification
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: [deps, build, unit-shards, devkit-checks, go-module-suite]
     steps:
       - name: Emit kb.source-verification/v1 verdict
@@ -377,6 +422,7 @@ jobs:
     name: Quality / Helm topology
     if: inputs.run-full == true || inputs.run_full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -440,6 +486,7 @@ jobs:
     name: Quality / TypeScript coverage
     if: inputs.run-full == true || inputs.run_full == true || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/release/')))
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     needs: [build-tools, build]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

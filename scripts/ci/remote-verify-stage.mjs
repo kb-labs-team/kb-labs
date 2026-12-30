@@ -154,7 +154,7 @@ export async function runStage({
   persistPartial();
   let result;
   try {
-    if (stage === profile.packageTestStage && process.env.REMOTE_PREBUILT_DIST !== '1') {
+    if (stage === profile.packageTestStage) {
       const prerequisites = buildPrerequisitesForTestPackages(packageNames);
       if (prerequisites.length > 0) {
         const fixtureBuild = await runCommand(devkitExecutable ?? './tools/kb-devkit/kb-devkit', [

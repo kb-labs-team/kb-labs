@@ -93,9 +93,13 @@ func newAdmissionWithCategories(cap int, taskMemoryMB int, categoryMemoryMB map[
 			categoryBytes[cat] = uint64(mb) * 1024 * 1024
 		}
 	}
+	var taskBytes uint64
+	if taskMemoryMB > 0 {
+		taskBytes = uint64(taskMemoryMB) * 1024 * 1024
+	}
 	return &admission{
 		cap:           cap,
-		taskBytes:     uint64(taskMemoryMB) * 1024 * 1024,
+		taskBytes:     taskBytes,
 		categoryBytes: categoryBytes,
 		probe:         probe,
 		pollInterval:  poll,

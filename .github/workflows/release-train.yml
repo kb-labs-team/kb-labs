@@ -757,6 +757,8 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/publish-studio-native-macos.yml
+    secrets:
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
     with:
       ref: ${{ needs.plan.outputs.source_sha }}
       version: ${{ needs.plan.outputs.version }}
@@ -769,8 +771,9 @@ jobs:
   aggregate:
     name: Assemble release train manifest
     needs: [plan, verify_scorecard, marketplace, images, native_macos]
-    if: always() && needs.plan.result == 'success'
+    if: "!cancelled() && needs.plan.result == 'success'"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read

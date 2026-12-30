@@ -89,6 +89,26 @@ export function CiSloSummaryCard({ slo }: CiSloSummaryCardProps) {
     () => slo.metrics.filter((m) => m.group === 'resources'),
     [slo.metrics],
   );
+  const cardMetrics = React.useMemo(
+    () => [...ciMetrics, ...resourceMetrics],
+    [ciMetrics, resourceMetrics],
+  );
+  const cardOverallStatus: CiSloStatus = React.useMemo(() => {
+    if (cardMetrics.some((m) => m.status === 'BREACH')) {
+      return 'BREACH';
+    }
+    if (cardMetrics.some((m) => m.status === 'WARN')) {
+      return 'WARN';
+    }
+    if (cardMetrics.some((m) => m.status === 'GREEN')) {
+      return 'GREEN';
+    }
+    return 'NO_DATA';
+  }, [cardMetrics]);
+  const cardBreachAlerts = React.useMemo(() => {
+    const allowedIds = new Set(cardMetrics.map((m) => m.id));
+    return slo.consecutiveBreachAlerts.filter((id) => allowedIds.has(id));
+  }, [cardMetrics, slo.consecutiveBreachAlerts]);
 
   if (ciMetrics.length === 0 && resourceMetrics.length === 0 && !slo.cacheUsage) {
     return null;
@@ -146,8 +166,8 @@ export function CiSloSummaryCard({ slo }: CiSloSummaryCardProps) {
       )}
       extra={
         <div className={styles.headerMeta}>
-          <UITag variant={statusTagVariant(slo.overallStatus)}>
-            {statusLabel(slo.overallStatus)}
+          <UITag variant={statusTagVariant(cardOverallStatus)}>
+            {statusLabel(cardOverallStatus)}
           </UITag>
           <span className={styles.metaDot} aria-hidden="true">·</span>
           <UITimestamp value={slo.generatedAt} mode="relative" />
@@ -155,18 +175,25 @@ export function CiSloSummaryCard({ slo }: CiSloSummaryCardProps) {
       }
     >
       <div className={styles.stack}>
-        {slo.consecutiveBreachAlerts.length > 0 && (
+        {cardBreachAlerts.length > 0 && (
           <UIAlert
             variant="error"
             showIcon
             title={t(
               'ciSlo.alert.title',
-              { count: slo.consecutiveBreachAlerts.length },
+              { count: cardBreachAlerts.length },
               '{count, plural, one {# metric breached consecutively} other {# metrics breached consecutively}}',
             )}
             message={t(
               'ciSlo.alert.description',
-              { metrics: slo.consecutiveBreachAlerts.join(', ') },
+              {
+                metrics: cardBreachAlerts
+                  .map((id) => {
+                    const fallback = cardMetrics.find((m) => m.id === id)?.label ?? id;
+                    return t(`ciSlo.metric.${id}`, undefined, fallback);
+                  })
+                  .join(', '),
+              },
               'Sustained breach across 2+ consecutive snapshots: {metrics}',
             )}
           />

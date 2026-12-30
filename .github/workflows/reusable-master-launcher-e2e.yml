@@ -197,8 +197,9 @@ jobs:
 
       - name: Run kb-create e2e via devkit
         run: |
+          set -o pipefail
           cd tools/kb-create
-          go test -v -race -count=1 -run "$E2E_RUN" ./v2/e2e/... ./v2/journey/...
+          go test -v -race -count=1 -run "$E2E_RUN" ./v2/e2e/... ./v2/journey/... 2>&1 | tee /tmp/kb-create-e2e-devkit.log
         env:
           KB_REGISTRY_URL: http://localhost:4873
           GITHUB_TOKEN: ${{ github.token }}
@@ -211,8 +212,9 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: kb-create-e2e-log-${{ github.run_id }}
+          name: kb-create-e2e-log-${{ github.run_id }}-${{ matrix.shard }}
           path: /tmp/kb-create-e2e-devkit.log
+          if-no-files-found: ignore
           retention-days: 14
 
       - name: Stop Verdaccio

@@ -3,6 +3,7 @@ name: Sweep remote verification refs
 on:
   schedule:
     - cron: '17 4 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -10,11 +11,20 @@ permissions:
 
 jobs:
   sweep-verify-refs:
+    name: Sweep / Expired verify refs
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
       actions: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
       - name: Delete verification refs older than three days
         env:
           GH_TOKEN: ${{ github.token }}

@@ -27,19 +27,34 @@ function hasPullRequestTrigger(onSection) {
   return Object.hasOwn(onSection, 'pull_request') || Object.hasOwn(onSection, 'pull_request_target');
 }
 
-function usesMacosLatest(runsOn) {
-  if (typeof runsOn === 'string') return runsOn === 'macos-latest';
-  if (Array.isArray(runsOn)) return runsOn.some((label) => label === 'macos-latest');
+function usesMacosRunner(runsOn) {
+  const isMac = (label) => typeof label === 'string' && /^macos-/i.test(label);
+  if (typeof runsOn === 'string') return isMac(runsOn);
+  if (Array.isArray(runsOn)) return runsOn.some(isMac);
   return false;
 }
 
+const DELETED_WORKFLOWS = [
+  'deploy-platform.yml',
+  'e2e-affected.yml',
+  'installer-journey.yml',
+  'pr-description-lint.yml',
+  'reusable-launcher-e2e.yml',
+  'reusable-nightly-workspace.yml',
+  'devkit-cas-seed.yml',
+];
+
 /**
  * Preventive static hygiene checks across GitHub Actions workflows:
- * - `no-run-id-rw-cache`: forbids `github.run_id` inside `actions/cache` `key:` or
- *   `devkit-cas` `namespace:` when `mode` is `read-write` (including default).
+ * - `no-run-id-rw-cache`: forbids `github.run_id` inside `actions/cache` / `actions/cache/save`
+ *   `key:` or `devkit-cas` `namespace:` when `mode` is `read-write` (including default).
  * - `no-dual-release-trigger`: forbids `on.release.types: [published]` on workflows
  *   already invoked via `workflow_call` from `release-train.yml`.
- * - `no-pr-dryrun-macos`: forbids `macos-latest` on `pull_request`-triggered workflows.
+ * - `no-pr-dryrun-macos`: forbids `macos-*` on `pull_request`-triggered workflows.
+ * - `no-event-name-workflow-call`: forbids `github.event_name == 'workflow_call'` (always false).
+ * - `no-macos-without-timeout`: requires `timeout-minutes` on every `macos-*` job.
+ * - `no-repo-script-without-checkout`: requires `actions/checkout` before running `node scripts/` or `./tools/`.
+ * - `no-dangling-workflow-refs`: ensures `docs/ci-cd.md` and `.agents/skills/kb-labs-ci/` do not reference deleted workflows.
  */
 export function checkWorkflowHygiene(workflowsDir) {
   if (!existsSync(workflowsDir)) return [];
@@ -51,7 +66,15 @@ export function checkWorkflowHygiene(workflowsDir) {
 
   for (const file of files) {
     const fullPath = path.join(workflowsDir, file);
-    const doc = load(readFileSync(fullPath, 'utf8'));
+    const raw = readFileSync(fullPath, 'utf8');
+    if (/github\.event_name\s*==\s*['"]workflow_call['"]/.test(raw)) {
+      findings.push({
+        rule: 'no-event-name-workflow-call',
+        file: fullPath,
+        message: `${file} checks github.event_name == 'workflow_call', which is always false inside reusable workflows.`,
+      });
+    }
+    const doc = load(raw);
     if (!doc || typeof doc !== 'object') continue;
 
     const onSection = doc.on;
@@ -73,20 +96,39 @@ export function checkWorkflowHygiene(workflowsDir) {
     for (const [jobId, job] of Object.entries(doc.jobs ?? {})) {
       if (!job || typeof job !== 'object') continue;
 
-      if (isPrTriggered && usesMacosLatest(job['runs-on'])) {
+      if (isPrTriggered && usesMacosRunner(job['runs-on'])) {
         findings.push({
           rule: 'no-pr-dryrun-macos',
           file: fullPath,
-          message: `${file}#${jobId} runs on macos-latest in a pull_request-triggered workflow.`,
+          message: `${file}#${jobId} runs on macos runner in a pull_request-triggered workflow.`,
         });
       }
 
+      if (usesMacosRunner(job['runs-on']) && typeof job['timeout-minutes'] !== 'number') {
+        findings.push({
+          rule: 'no-macos-without-timeout',
+          file: fullPath,
+          message: `${file}#${jobId} runs on a macos runner without timeout-minutes.`,
+        });
+      }
+
+      let hasCheckout = false;
       for (const step of job.steps ?? []) {
         if (!step || typeof step !== 'object') continue;
         const uses = typeof step.uses === 'string' ? step.uses : '';
         const stepLabel = step.name || step.id || uses || 'step';
+        if (/^actions\/checkout(@|$)/.test(uses)) hasCheckout = true;
 
-        if (/^actions\/cache(@|$)/.test(uses)) {
+        const runCmd = typeof step.run === 'string' ? step.run : '';
+        if (!hasCheckout && /(?:^|[\s;&|])(?:node\s+scripts\/|\.\/tools\/)/.test(runCmd)) {
+          findings.push({
+            rule: 'no-repo-script-without-checkout',
+            file: fullPath,
+            message: `${file}#${jobId} (${stepLabel}) runs a repository script before actions/checkout.`,
+          });
+        }
+
+        if (/^actions\/cache(?:\/save)?(@|$)/.test(uses)) {
           const key = typeof step.with?.key === 'string' ? step.with.key : '';
           if (key.includes('github.run_id')) {
             findings.push({
@@ -113,15 +155,40 @@ export function checkWorkflowHygiene(workflowsDir) {
     }
   }
 
+  const workspaceRoot = path.resolve(workflowsDir, '../..');
+  const docTargets = [
+    path.join(workspaceRoot, 'docs/ci-cd.md'),
+    path.join(workspaceRoot, '.agents/skills/kb-labs-ci/SKILL.md'),
+    path.join(workspaceRoot, '.agents/skills/kb-labs-ci/references/failure-diagnostics.md'),
+  ];
+  for (const docFile of docTargets) {
+    if (!existsSync(docFile)) continue;
+    const text = readFileSync(docFile, 'utf8');
+    for (const deleted of DELETED_WORKFLOWS) {
+      const escaped = deleted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?:^|[\\s/(\`"'])${escaped}(?=$|[\\s)\`"':.,;])`);
+      if (re.test(text)) {
+        findings.push({
+          rule: 'no-dangling-workflow-refs',
+          file: docFile,
+          message: `${path.relative(workspaceRoot, docFile)} references deleted workflow ${deleted}.`,
+        });
+      }
+    }
+  }
+
   return findings;
 }
 
 function runMain() {
-  const checks = [
-    ['Go suite and workflow contract tests', [process.execPath, '--test', 'scripts/ci/go-module-suite.test.mjs']],
-    ['Journey unit tests', ['bash', '-c', 'cd tools/kb-journey && go test ./...']],
-  ];
-  const checkName = process.env.KB_DEVKIT_CHECK_NAME;
+  const hygieneOnly = process.argv.includes('--hygiene-only');
+  const checks = hygieneOnly
+    ? []
+    : [
+        ['Go suite and workflow contract tests', [process.execPath, '--test', 'scripts/ci/go-module-suite.test.mjs']],
+        ['Journey unit tests', ['bash', '-c', 'cd tools/kb-journey && go test ./...']],
+      ];
+  const checkName = process.env.KB_DEVKIT_CHECK_NAME ?? 'ci-clean-machine-lanes';
   const workspaceRoot = process.env.KB_DEVKIT_WORKSPACE_ROOT ?? process.cwd();
   const issues = [];
 

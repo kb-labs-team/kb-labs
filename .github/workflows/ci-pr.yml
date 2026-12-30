@@ -27,6 +27,7 @@ jobs:
   pr-structure:
     name: Preflight / PR structure
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -64,6 +65,7 @@ jobs:
   preflight:
     name: Quality / Workspace dependencies
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [pr-structure]
     outputs:
       docs_only: ${{ steps.draft-route.outputs.docs_only }}
@@ -100,6 +102,9 @@ jobs:
       - name: Check Single Version Policy (versions + format)
         if: steps.draft-route.outputs.docs_only != 'true'
         run: pnpm deps:lint
+      - name: Run live workflow hygiene check
+        if: steps.draft-route.outputs.docs_only != 'true'
+        run: node scripts/ci/ci-clean-machine-lanes-check.mjs --hygiene-only
       - name: Run CI workflow and affected-selection regression tests
         if: steps.draft-route.outputs.docs_only != 'true'
         run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/nightly-schedule-gate.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs scripts/ci/ci-job-metrics.test.mjs scripts/ci/ci-clean-machine-lanes-check.test.mjs scripts/ci/sweep-verify-refs.test.mjs
@@ -136,6 +141,7 @@ jobs:
   e2e-test-plan:
     name: E2E / Test plan
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [pr-structure]
     outputs:
       effective_base: ${{ steps.source.outputs.effective_base }}
@@ -249,6 +255,7 @@ jobs:
     needs: e2e-test-plan
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pull-requests: write
     steps:
@@ -280,6 +287,7 @@ jobs:
   affected-test-plan:
     name: Tests / Affected unit and CLI plan
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [build-tools, e2e-test-plan]
     outputs:
@@ -349,8 +357,9 @@ jobs:
   affected-check-zone-plan:
     name: Quality / Affected zone plan
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [build-tools, e2e-test-plan, affected-test-plan]
-    if: always() && needs.build-tools.result == 'success' && needs.e2e-test-plan.result == 'success'
+    if: "!cancelled() && needs.build-tools.result == 'success' && needs.e2e-test-plan.result == 'success'"
     outputs:
       quality_matrix: ${{ steps.plan.outputs.quality_matrix }}
       lint_matrix: ${{ steps.plan.outputs.lint_matrix }}
@@ -527,7 +536,7 @@ jobs:
           set -euo pipefail
           ./tools/kb-devkit/kb-devkit run build --affected --diff-only
           if [ -n "$REQUIRED_PLUGINS" ]; then
-            KB_CHECK_REQUIRED_MANIFEST_PACKAGES="$REQUIRED_PLUGINS" node scripts/checks/check-manifest-command-naming.mjs
+            KB_CHECK_REQUIRED_MANIFEST_PACKAGES="$REQUIRED_PLUGINS" ./tools/kb-devkit/kb-devkit check --only manifest-command-naming --json > /dev/null
           fi
           ./tools/kb-devkit/kb-devkit run type-check --affected --diff-only --no-cache
           ./tools/kb-devkit/kb-devkit run test --affected --diff-only --no-cache
@@ -592,6 +601,7 @@ jobs:
   agent-guidance-sync:
     name: Quality / Shared agent guidance
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: [build-tools]
     permissions:
       contents: read
@@ -615,6 +625,7 @@ jobs:
   workspace-standards:
     name: Quality / Workspace standards
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: [preflight, build-tools]
     if: needs.preflight.outputs.docs_only != 'true'
     permissions:
@@ -688,6 +699,7 @@ jobs:
   build:
     name: Build / TypeScript (affected)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: build-tools
     permissions:
@@ -755,7 +767,8 @@ jobs:
   affected-lint:
     name: Quality / Lint / ${{ matrix.zone }}
     runs-on: ubuntu-latest
-    if: always() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.build-tools.result == 'success' && needs.affected-check-zone-plan.result == 'success'
+    timeout-minutes: 20
+    if: "!cancelled() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.build-tools.result == 'success' && needs.affected-check-zone-plan.result == 'success'"
     needs: [build-tools, affected-check-zone-plan]
     strategy:
       fail-fast: false
@@ -785,6 +798,10 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        if: matrix.empty != true && matrix.zone == 'go-tools'
+        with:
+          go-version: '1.26.12'
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         if: matrix.empty != true
         with:
@@ -840,7 +857,8 @@ jobs:
   checks:
     name: Quality / ${{ matrix.zone }}
     runs-on: ubuntu-latest
-    if: always() && (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && needs.build-tools.result == 'success' && needs.build.result == 'success' && needs.affected-check-zone-plan.result == 'success'
+    timeout-minutes: 30
+    if: "!cancelled() && (github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && needs.build-tools.result == 'success' && needs.build.result == 'success' && needs.affected-check-zone-plan.result == 'success'"
     needs: [build-tools, build, affected-check-zone-plan]
     permissions:
       contents: read
@@ -866,6 +884,10 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        if: matrix.empty != true && matrix.zone == 'go-tools'
+        with:
+          go-version: '1.26.12'
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         if: matrix.empty != true
         with:
@@ -942,6 +964,7 @@ jobs:
   internal-tool-tests:
     name: Tests / Internal Go tools
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: build-tools
     permissions:
       contents: read
@@ -1062,6 +1085,7 @@ jobs:
   affected-cli-qa:
     name: Tests / CLI build and QA validation
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     if: github.event_name == 'merge_group' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [build-tools, build]
     permissions:
@@ -1124,6 +1148,7 @@ jobs:
   qa-case-validation:
     name: Tests / QA case and claims validation
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.e2e-test-plan.outputs.qa_cases_changed == 'true'
     needs: [e2e-test-plan]
     permissions:
@@ -1229,6 +1254,7 @@ jobs:
   affected-gate:
     name: PR gate / Affected
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: [pr-structure, preflight, build-tools, agent-guidance-sync, workspace-standards, affected-lint, affected-release-preflight, release-tooling-contracts, build, checks, affected-tests, affected-cli-qa, qa-case-validation, internal-tool-tests, e2e-test-plan, affected-test-plan, affected-check-zone-plan, affected-e2e-prepare, affected-e2e-docker, affected-e2e-auth, affected-e2e-oauth, e2e-platform, launcher-v2-contracts, launcher-e2e]
     if: always()
     permissions:
@@ -1552,6 +1578,8 @@ jobs:
     if: contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [build]
     uses: ./.github/workflows/e2e-platform.yml
+    with:
+      use-cache: true
     secrets:
       KB_DEVKIT_REMOTE_CACHE_ENDPOINT: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ENDPOINT }}
       KB_DEVKIT_REMOTE_CACHE_BUCKET: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_BUCKET }}

@@ -75,7 +75,50 @@ describe('CiSloSummaryCard', () => {
     expect(html).toContain('SLO CI и ресурсов');
     expect(html).toContain('8.4 / 10 GB');
     expect(html).toContain('96%');
-    expect(html).toContain('cache_usage_gb');
+    expect(html).toContain('Кэш GitHub Actions');
     expect(html).toContain('Нарушение');
+  });
+
+  it('scopes badge status and breach banner strictly to ci/resources metrics', () => {
+    const slo: CiSloSnapshotSummary = {
+      schemaVersion: CI_SLO_SCHEMA_VERSION,
+      generatedAt: '2026-12-30T10:00:00.000Z',
+      repo: 'kb-labs-team/kb-labs',
+      windowDays: 7,
+      overallStatus: 'BREACH',
+      breachCount: 1,
+      warnCount: 0,
+      consecutiveBreachAlerts: ['canary_e2e_p50_min'],
+      metrics: [
+        {
+          id: 'pr_small_p95_min',
+          group: 'ci',
+          label: 'PR (<=15 pkgs) p95 wall time',
+          value: 4.5,
+          unit: 'min',
+          status: 'GREEN',
+          target: 6,
+          warn: 9,
+          breach: 12,
+        },
+        {
+          id: 'canary_e2e_p50_min',
+          group: 'release',
+          label: 'Canary end-to-end p50',
+          value: 45,
+          unit: 'min',
+          status: 'BREACH',
+          target: 18,
+          warn: 22,
+          breach: 30,
+          consecutiveBreaches: 2,
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(<CiSloSummaryCard slo={slo} />);
+    expect(html).toContain('В норме');
+    expect(html).not.toContain('Нарушение');
+    expect(html).not.toContain('canary_e2e_p50_min');
   });
 });

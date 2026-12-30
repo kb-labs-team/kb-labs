@@ -88,7 +88,7 @@ export default defineCommand<unknown, CLIInput<QaCiEvidenceSyncFlags>, unknown>(
         }
       }
 
-      if (!repository) {
+      if (!repository || (sloSnapshotFlag && !input.flags.repository)) {
         if (input.flags.json) {
           return sloIngest!;
         }

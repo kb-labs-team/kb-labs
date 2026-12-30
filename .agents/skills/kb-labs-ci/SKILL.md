@@ -14,7 +14,7 @@ description: Route and diagnose GitHub Actions checks in KB Labs. Use when choos
 | Verify the latest push to a working branch | A push to `verify/**` starts Remote agent verification. Check the concurrency policy in the branch's copy of `remote-verify.yml` before relying on auto-cancellation. |
 | Collect a verdict for an exact commit | Use the remote verification CLI. It creates a unique ref for the current HEAD and waits for the matching SHA. Request `--profile candidate` when you need the full candidate gates. |
 | Run a hosted installed Journey batch | Use `batch/<tag>` for an intentional full batch or use the declared `cases` or `areas` ref selection for a focused run. A push to `batch/**` triggers Journey independently of the PR and can run a full batch even for a Markdown diff. |
-| Run the `kb-journey` gates or public canary | Dispatch [kb-journey gate](../../../.github/workflows/kb-journey-gate.yml), [kb-journey live gate](../../../.github/workflows/kb-journey-live-gate.yml) (cross-compiled Linux + macOS shards; explicit `mode: validate\|live` and `shard_filter`/`os_filter` inputs are pending in open PRs #920 and #923), or [public registry canary](../../../.github/workflows/release-public-canary.yml) (against `https://registry.npmjs.org`, optional `run_live_llm`). [Installer journey gate](../../../.github/workflows/installer-journey.yml) is `workflow_dispatch` only; use `verify/*` for [Remote verification](../../../.github/workflows/remote-verify.yml) and delete temporary `verify/*` branches after CI finishes (`sweep-verify-refs.yml` also sweeps timestamped refs older than 3 days). |
+| Run the `kb-journey` gates or public canary | Dispatch [kb-journey gate](../../../.github/workflows/kb-journey-gate.yml), [kb-journey live gate](../../../.github/workflows/kb-journey-live-gate.yml) (cross-compiled Linux + macOS shards; explicit `mode: validate\|live` and `shard_filter`/`os_filter` inputs are pending in open PRs #920 and #923), or [public registry canary](../../../.github/workflows/release-public-canary.yml) (against `https://registry.npmjs.org`, optional `run_live_llm`). Releases and Nightly call [reusable installer journey](../../../.github/workflows/reusable-installer-journey.yml); use `verify/*` for [Remote verification](../../../.github/workflows/remote-verify.yml) and delete temporary `verify/*` branches after CI finishes (`sweep-verify-refs.yml` also sweeps timestamped refs older than 3 days). |
 
 macOS runners cost 10x Linux minutes on GitHub Actions, so keep macOS shards minimal (currently `foundation`, `foreign-repo-smoke`, and `studio-live` in `scripts/ci/kb-journey-prepare-snapshot.mjs`). *(Note: `ci-metrics-report.yml` and `scripts/ci/ci-job-metrics.mjs` are pending in open PR #919 and not yet on `origin/master`.)*
 
@@ -39,7 +39,7 @@ For a failed run, start with the run’s CI evidence where available. [Failure d
 
 ## PR structure and merge queue
 
-[PR description lint](../../../.github/workflows/pr-description-lint.yml) runs `scripts/ci/validate-pr-description.mjs`:
+`Preflight / PR structure` in [CI (PR)](../../../.github/workflows/ci-pr.yml) runs `scripts/ci/validate-pr-description.mjs`:
 
 - **PR title:** `<type>(<scope>): <message>` using only `feat`, `fix`, `chore`, `refactor`, `perf`, `test`, or `docs` (never `ci`).
 - **PR body:** include all five `##` headings verbatim: `## What`, `## Why`, `## How verified`, `## Plan / Reference`, `## Checklist`.

@@ -222,6 +222,7 @@ jobs:
 
       - name: Create immutable E2E files bundle
         run: |
+          mkdir -p .kb/devkit
           find . -path '*/node_modules/*' -prune -o -type d -name dist -print > /tmp/dist-paths
           tar czf /tmp/e2e-files.tar.gz \
             .kb/devkit \
@@ -246,7 +247,12 @@ jobs:
           elapsed=$(( $(date +%s) - started ))
           tarball_count=$(find e2e/packages -maxdepth 1 -type f -name '*.tgz' | wc -l | tr -d ' ')
           tarball_digest=$(find e2e/packages -maxdepth 1 -type f -name '*.tgz' -exec sha256sum {} \; | LC_ALL=C sort | sha256sum | awk '{print $1}')
-          cas_size_bytes=$(node scripts/ci/devkit-cas-size.mjs "${{ steps.devkit-cas.outputs.store-path }}")
+          cas_store="${{ steps.devkit-cas.outputs.store-path }}"
+          if [ -n "$cas_store" ] && [ -d "$cas_store" ]; then
+            cas_size_bytes=$(node scripts/ci/devkit-cas-size.mjs "$cas_store")
+          else
+            cas_size_bytes=0
+          fi
           jq -n \
             --arg source_sha "$SOURCE_REVISION" \
             --arg cache_mode "${{ inputs.cache-mode }}" \

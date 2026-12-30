@@ -19,7 +19,9 @@ test('platform E2E reusable interface pins the immutable source SHA on every sui
   for (const id of ['prepare', 'e2e', 'e2e-mcp', 'e2e-auth', 'e2e-oauth']) {
     assert.equal(platform.jobs[id].with['checkout-ref'], '${{ inputs.checkout-ref }}', `${id} must use caller SHA`);
   }
-  assert.equal(platform.jobs.prepare.with['cache-mode'], "${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}");
+  assert.equal(platform.on.workflow_call.inputs['use-cache'].type, 'boolean');
+  assert.equal(platform.on.workflow_call.inputs['use-cache'].default, false);
+  assert.equal(platform.jobs.prepare.with['cache-mode'], "${{ inputs.use-cache && inputs.checkout-ref == '' && 'read-write' || 'off' }}");
   assert.equal(platform.jobs.aggregate.steps[0].with.ref, "${{ inputs.checkout-ref || github.sha }}");
   assert.match(platform.jobs['validate-source-sha'].steps[0].run, /40-character/);
 });

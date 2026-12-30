@@ -67,7 +67,7 @@ function main(argv) {
   const expired = selectExpiredVerifyRefs(refs, { maxAgeDays });
   let deleted = 0;
   for (const branch of expired) {
-    const encoded = branch.split('/').map(encodeURIComponent).join('%2F');
+    const encoded = branch.split('/').map(encodeURIComponent).join('/');
     execFileSync('gh', ['api', '-X', 'DELETE', `repos/${repo}/git/refs/heads/${encoded}`], { stdio: 'inherit' });
     deleted += 1;
   }

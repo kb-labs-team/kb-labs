@@ -59,6 +59,7 @@ jobs:
   resolve-gate-policy:
     name: Resolve declared release gate policy
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       required: ${{ steps.policy.outputs.required }}
       policy: ${{ steps.policy.outputs.policy }}
@@ -229,8 +230,9 @@ jobs:
   candidate-acceptance:
     name: Candidate acceptance
     needs: [resolve-gate-policy, unit-test-gate, platform-e2e-gate, prepare-candidate]
-    if: always()
+    if: "!cancelled()"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Require all acceptance gates before signing
         env:
@@ -256,7 +258,7 @@ jobs:
     outputs:
       signed: ${{ steps.sign-and-seal.outputs.signed }}
       signing-mode: ${{ steps.sign-and-seal.outputs.mode }}
-      bundle-digest: ${{ steps.oci-build.outputs.bundle-digest }}
+      bundle-digest: ${{ steps.bundle-meta.outputs.bundle-digest || steps.oci-build.outputs.bundle-digest }}
       index-digest: ${{ steps.oci-build.outputs.index-digest }}
       image-map: ${{ steps.oci-build.outputs.image-map }}
       platform-id: ${{ steps.upload-candidate.outputs.artifact-id }}
@@ -347,6 +349,15 @@ jobs:
             --channel "$CHANNEL" \
             ${manifest_args[@]+"${manifest_args[@]}"} \
             ${v3_index_args[@]+"${v3_index_args[@]}"}
+
+      - name: Export verified bundle digest
+        id: bundle-meta
+        if: inputs.flow == 'platform'
+        run: |
+          set -euo pipefail
+          digest="$(node -p "require('./.kb/release/bundle/provenance.json').bundleDigest")"
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          echo "bundle-digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Upload same-run Marketplace candidate artifact
         id: upload-marketplace-candidate
@@ -495,6 +506,22 @@ jobs:
           RELEASE_PREFLIGHT_COVERAGE: hosted-only
           RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Prepares the hosted Docker builder for OCI archive export.
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
+
+      - name: Setup Node & pnpm for OCI sidecar
+        if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+
+      - name: Setup Node 24 for OCI sidecar
+        if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies for OCI sidecar
+        if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
+        run: corepack pnpm install --frozen-lockfile
 
       - name: Download prebuilt workspace dist for OCI sidecar (when available)
         if: inputs.experimental_oci_sidecar && inputs.flow == 'platform' && needs.resolve-gate-policy.outputs.master_dist_artifact != ''
@@ -687,6 +714,7 @@ jobs:
   rc-aggregate-gate:
     name: RC aggregate release gate
     if: always() && inputs.experimental_rc_tag != ''
+    timeout-minutes: 15
     needs: [resolve-gate-policy, candidate-acceptance, unit-test-gate, platform-e2e-gate, build, live-journey-gate]
     runs-on: ubuntu-latest
     steps:

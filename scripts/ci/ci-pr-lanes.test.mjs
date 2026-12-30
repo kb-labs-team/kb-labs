@@ -190,9 +190,10 @@ test('PR affected gate is an always-running SHA-bound check with pr-structure, a
   assert.match(qaStep.run, /qa-case-validation\.mjs/);
   assert.match(qaStep.run, /set -euo pipefail/);
 
-  // affected-lint must not set up Go
-  assert.ok(!ciPr.jobs['affected-lint'].steps.some((s) => s.uses?.startsWith('actions/setup-go@')),
-    'affected-lint must not install Go');
+  // affected-lint must only install Go for the go-tools zone
+  const lintGoSteps = ciPr.jobs['affected-lint'].steps.filter((s) => s.uses?.startsWith('actions/setup-go@'));
+  assert.equal(lintGoSteps.length, 1, 'affected-lint should install Go only conditionally for go-tools');
+  assert.match(String(lintGoSteps[0].if), /matrix\.zone == 'go-tools'/);
 
   // ci-pr.yml top-level permissions must be contents: read
   assert.deepEqual(ciPr.permissions, { contents: 'read' });
@@ -292,7 +293,7 @@ test('master checks its own snapshot and release candidate keeps strict workspac
   const steps = runs(ci.jobs['devkit-checks']);
   const compare = steps.find((step) => step.run.includes('scripts/ci/devkit-baseline.mjs'));
   assert.match(compare.run, /devkit-baseline\.mjs "\$report" "\$SOURCE_SHA"/);
-  assert.ok(steps.some((step) => step.run === './tools/kb-devkit/kb-devkit check'));
+  assert.ok(steps.some((step) => step.run === './tools/kb-devkit/kb-devkit check --exclude go-module-suite'));
   assert.deepEqual(profile.stages['kb-devkit-check'].args, ['check', '--exclude', 'ci-clean-machine-lanes,go-module-suite']);
   assert.deepEqual(profile.stages['go-module-suite'].args, ['check', '--only', 'go-module-suite']);
 });

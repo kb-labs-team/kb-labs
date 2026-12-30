@@ -123,4 +123,41 @@ describe('qa CI SLO CLI & REST integration', () => {
       slo: { overallStatus: 'WARN', metrics: [{ id: 'mq_first_pass_rate_pct' }, { id: 'cache_usage_gb' }] },
     });
   });
+
+  it('exits after --slo-snapshot ingest even when GITHUB_REPOSITORY is set', async () => {
+    process.env.GITHUB_REPOSITORY = 'kb-labs-team/kb-labs';
+    const db = new InMemoryDocumentDatabase();
+    const { ui } = createCapturedUI();
+    const base = createMockContext({ ui, cwd });
+    let shellCalled = false;
+    const ctx = {
+      ...base,
+      host: 'cli',
+      cwd,
+      ui,
+      tenantId: 't1',
+      projectId: 'p1',
+      platform: { ...base.platform, documentDatabase: db },
+      api: {
+        shell: {
+          exec: async () => {
+            shellCalled = true;
+            return { ok: false, code: 1, stdout: '', stderr: 'should not invoke gh' };
+          },
+        },
+      },
+    } as unknown as PluginCommandContextV3;
+
+    const snapPath = join(cwd, 'ci-slo-snapshot.json');
+    writeFileSync(snapPath, JSON.stringify(sampleSnapshot));
+
+    const res = await qaCiEvidenceSyncCommand.execute(
+      ctx,
+      mockCLIInput<QaCiEvidenceSyncFlags>({
+        flags: { workflow: 'ci.yml', limit: 5, output: '.kb/qa/ci/evidence', 'slo-snapshot': snapPath, json: true },
+      }),
+    );
+    expect(shellCalled).toBe(false);
+    expect(res).toMatchObject({ overallStatus: 'WARN', metricsCount: 2, duplicate: false });
+  });
 });
