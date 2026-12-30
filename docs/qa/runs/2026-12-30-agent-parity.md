@@ -110,3 +110,43 @@ python3 -B run_parity.py controls
 python3 -B run_parity.py run "$KB_INSTALL" "$RESULTS"
 python3 -B run_parity.py summary "$RESULTS"
 ```
+
+## E13 final build regression
+
+The final H39 build at `5b528cbba3` solved 45 of 48 previously seen tasks.
+This is one Native-only repetition on both published suites. It cannot
+replace the independent paired estimate above. The suites ran serially
+in the order E09, E12, with new projects and sessions. The frozen graders,
+fixtures and command settings stayed unchanged. The launcher verified the
+task hashes against the original manifests and installation digests before
+and after each suite. There were no replacements.
+
+| Family | Earlier E09 inputs | E12 inputs | Combined |
+| --- | ---: | ---: | ---: |
+| Code | 6/6 | 6/6 | 12/12 |
+| Memory | 5/6 | 6/6 | 11/12 |
+| Platform files | 6/6 | 5/6 | 11/12 |
+| Recovery | 5/6 | 6/6 | 11/12 |
+| All | 22/24 | 23/24 | 45/48 |
+
+Native recovered from a failed public code check, edited again and reran
+the check successfully. All 12 final code checks passed independent tests.
+Another 21 turns had unverified edits. On one memory task the agent tried
+to persist a conversation update. Policy denied the operation, the file
+remained unchanged and the agent returned incomplete. One revision count
+was wrong despite a correct edit. The cache configuration task still returned
+the original value without making the requested change. Both wrong answers
+ended normally. E13 counted both as failures.
+
+The builds differ in quality reporting, inherited instruction verification
+and [automatic compaction](2026-12-30-agent-compaction.md). The broader
+regression run passed 534 tests across 37 files. The focused TypeScript
+check covered 336 files with the branch's SDK and contracts resolved from
+source. The local case scan reported zero issues. These checks used an
+isolated build and the available local dependency store. They excluded
+the complete workspace build and the installed Studio Playwright case.
+
+The [Studio matrix](2026-12-30-agent-studio-matrix.md) measured project reads
+and scaffold previews. The [earlier rendered plugin comparison](2026-12-29-studio-agent-iteration-7.md)
+used guided inputs and a different build. Neither establishes parity for
+unassisted plugin creation and activation on a fresh installation.
