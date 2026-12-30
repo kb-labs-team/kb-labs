@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { studioFetch, UIButton, usePluginI18n } from '@kb-labs/sdk/studio';
+import type { Turn } from '../../contracts/turn.js';
+import { builtPlugin } from '../built-plugin.js';
 import styles from './LocalPluginOffer.module.css';
 
 interface Review {
@@ -17,12 +19,13 @@ function inTurn(item: Review, start: number, end: number) {
   return item.builtAt >= start && item.builtAt <= item.finishedAt && item.finishedAt <= end;
 }
 
-export function LocalPluginOffer({ projectId, slug, buildWindow }: {
+export function LocalPluginOffer({ projectId, slug, turn }: {
   projectId: string;
   slug: string;
-  buildWindow: readonly [number, number];
+  turn: Turn;
 }) {
-  const [start, end] = buildWindow;
+  const start = Date.parse(turn.startedAt);
+  const end = Date.parse(turn.completedAt ?? '');
   const { t } = usePluginI18n('@kb-labs/agents');
   const [review, setReview] = useState<Review>();
   const [busy, setBusy] = useState(false);
@@ -50,7 +53,7 @@ export function LocalPluginOffer({ projectId, slug, buildWindow }: {
     return () => controller.abort();
   }, [endpoint, registry, start, end]);
 
-  if (!review || dismissed) { return null; }
+  if (!review || dismissed || builtPlugin(turn, review.path) !== slug) { return null; }
   async function connect(shown: Review) {
     const signal = active.current?.signal;
     if (!signal || signal.aborted || busy) { return; }

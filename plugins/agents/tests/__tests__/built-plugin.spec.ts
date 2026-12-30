@@ -13,6 +13,13 @@ it('requires a current successful project build with recorded changes', () => {
     steps: [build], metadata: { agentId: 'native', projectRootChanges: true,
       fileChanges: [{ changeId: 'a', filePath, operation: 'write', timestamp: '', isNew: true, sizeAfter: 30 }] } };
   expect(builtPlugin(turn)).toBe('queue');
+  const absolute = (dir: string) => builtPlugin({ ...turn,
+    steps: [{ ...build, input: { cwd: dir, command: 'npm install && npm run verify' } }] }, '/project/' + cwd);
+  expect(absolute('/project/' + cwd)).toBe('queue');
+  expect(absolute('/elsewhere/' + cwd)).toBeUndefined();
+  expect(absolute('/project/../elsewhere/' + cwd)).toBeUndefined();
+  expect(absolute('/project/' + cwd + '-other')).toBeUndefined();
+  expect(builtPlugin({ ...turn, steps: [build, { ...build, toolName: 'fs_patch', input: { path: '/project/' + filePath } }] }, '/project/' + cwd)).toBeUndefined();
   const candidate = (command: string, success = true) => builtPlugin({ ...turn,
     steps: [{ ...build, success, input: { cwd, command } }] });
   expect(candidate('pnpm install && npm run verify')).toBe('queue');

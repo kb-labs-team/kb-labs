@@ -1,4 +1,4 @@
-import { builtPlugin } from '../built-plugin';
+import { changedPlugin } from '../built-plugin';
 import { LocalPluginOffer } from '../components/LocalPluginOffer';
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, useReducer, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -820,7 +820,7 @@ function AgentsPage() {
   }, [isRunning, turns]);
 
   const lastTurn = turns.at(-1);
-  const offeredPlugin = !isRunning && !isSwitchingSession && workspace.mode === 'local' && backendsQuery.data?.securedMode === false ? builtPlugin(lastTurn) : undefined;
+  const offeredPlugin = !isRunning && !isSwitchingSession && workspace.mode === 'local' && backendsQuery.data?.securedMode === false ? changedPlugin(lastTurn) : undefined;
   const isLoading = isSwitchingSession || (turnsFetching && turns.length === 0 && !!currentSessionId);
   const canSend = (!!task.trim() || attachments.length > 0) && !startRunMutation.isLoading;
 
@@ -912,7 +912,7 @@ function AgentsPage() {
       {projectId && currentSessionId && offeredPlugin && lastTurn?.completedAt && <LocalPluginOffer
         key={[projectId, currentSessionId, lastTurn.id].join('/')}
         projectId={projectId} slug={offeredPlugin}
-        buildWindow={[Date.parse(lastTurn.startedAt), Date.parse(lastTurn.completedAt)]}
+        turn={lastTurn}
       />}
       <UIModal open={helpOpen} title={t('page.composerCommandsTitle', undefined, 'Composer commands')} footer={null} onCancel={() => setHelpOpen(false)}>
         <div className={styles.modalGrid}>

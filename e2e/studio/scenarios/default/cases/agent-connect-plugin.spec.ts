@@ -71,6 +71,8 @@ test('open a verified plugin from a clean installed chat @S-468.13', async ({ pa
   await openInstalledStudio(page, '/p/agent?session=' + encodeURIComponent(sessionId!));
   const offer = page.getByRole('region', { name: 'Plugin activation' });
   await expect(offer).toContainText('.kb/plugins/' + slug, { timeout: 25000 });
+  await page.reload();
+  await expect(offer).toContainText('.kb/plugins/' + slug, { timeout: 25000 });
   expect(writes).toEqual([]);
   await offer.getByRole('button', { name: 'Connect plugin' }).click();
   await offer.getByRole('link', { name: 'Open plugin' }).click({ timeout: 25000 });
