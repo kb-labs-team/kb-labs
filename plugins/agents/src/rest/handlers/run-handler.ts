@@ -30,7 +30,7 @@ import {
 } from '../../contracts/index.js';
 import { RunManager } from '../run-manager.js';
 import { SessionControls } from '../session-controls.js';
-import { resolveModelSettings, selectInitialTier, validateTierLimit } from '../model-routing.js';
+import { resolveModelSettings, selectInitialTier } from '../../model-routing.js';
 import type { TurnModelInfo } from '../../contracts/index.js';
 import { validateEffort } from '../model-capabilities.js';
 import { agentSessionNotFound } from './session-errors.js';
@@ -243,10 +243,9 @@ const runHandler = defineHandler({
       effort: body.effort ?? savedSettings?.effort,
     });
     const initial = effectiveBackendId === 'native'
-      ? selectInitialTier(settings.tier, body.task)
+      ? selectInitialTier(settings.tier, body.maxTier)
       : { tier: settings.tier === 'auto' ? 'medium' as const : settings.tier, reason: `backend:${effectiveBackendId}` };
     if (effectiveBackendId === 'native') {
-      validateTierLimit(initial.tier, body.maxTier);
       await validateEffort(initial.tier, settings.effort);
       if (body.tier !== undefined || body.effort !== undefined) {
         await SessionControls.saveModelSettings(ctx.cwd, sessionId, settings);

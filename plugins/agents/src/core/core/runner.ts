@@ -454,7 +454,8 @@ export class SDKAgentRunner implements IAgentRunner {
         if (!safe) { return; }
         event = safe;
       }
-      if (this.config.parentAgentId && !event.metadata?.modelRouting) {
+      const initialRoute = event.type === 'agent:start' && tier === this.config.tier && this.config.modelRoutingReason;
+      if ((this.config.parentAgentId || initialRoute) && !event.metadata?.modelRouting) {
         event = { ...event, metadata: { ...event.metadata, modelRouting: {
           tier, effort: this.config.reasoningEffort ?? 'default',
           reason: this.config.modelRoutingReason ?? 'Inherited from parent',

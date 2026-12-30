@@ -19,6 +19,7 @@ import type { AgentConfig, ModeConfig, AgentMode, AgentEvent, AgentsPluginConfig
 import type { TaskPlan } from '../../contracts/index.js';
 import { promises as fs } from 'node:fs';
 import { createAgentActivityPublisher } from '../../activity/agent-activity.js';
+import { selectInitialTier } from '../../model-routing.js';
 import { validateEffort } from '../../rest/model-capabilities.js';
 import { approvePlan, approvedExecutionTask, isApprovedRevision, readPlanSpec } from '../../rest/plan-revision.js';
 import type { TaskSpec } from '../../contracts/index.js';
@@ -36,7 +37,7 @@ type RunInput = {
   quiet?: boolean;
   detailed?: boolean;
   sessionId?: string;
-  tier?: 'small' | 'medium' | 'large';
+  tier?: 'auto' | 'small' | 'medium' | 'large';
   'verify-go'?: string;
   'verify-node'?: string;
   'reasoning-effort'?: 'default' | 'low' | 'medium' | 'high';
@@ -97,7 +98,7 @@ export default defineCommand({
         quiet: quietRaw = false,
         detailed: detailedRaw = false,
         sessionId,
-        tier = 'medium',
+        tier: requestedTier = 'auto',
         'reasoning-effort': requestedEffort = 'default',
         'tool-policy': toolPolicy = DEFAULT_RUN_SETTINGS.toolPolicy,
         complexity,
@@ -113,10 +114,11 @@ export default defineCommand({
         json: jsonOutput = false,
       } = flags;
 
-      if (!['small', 'medium', 'large'].includes(tier) || !['default', 'low', 'medium', 'high'].includes(requestedEffort)) {
+      if (!['auto', 'small', 'medium', 'large'].includes(requestedTier) || !['default', 'low', 'medium', 'high'].includes(requestedEffort)) {
         return { ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID', message: 'Invalid model tier or reasoning effort.',
-          hint: 'Use --tier small|medium|large and --reasoning-effort default|low|medium|high.' } };
+          hint: 'Use --tier auto|small|medium|large and --reasoning-effort default|low|medium|high.' } };
       }
+      const { tier, reason: modelRoutingReason } = selectInitialTier(requestedTier);
       try {
         await validateEffort(tier, requestedEffort);
       } catch (error) {
@@ -466,6 +468,7 @@ export default defineCommand({
           temperature,
           sessionId: effectiveSessionId,
           tier,
+          modelRoutingReason,
           reasoningEffort,
           analytics,
           tokenBudget: effectiveBudget,

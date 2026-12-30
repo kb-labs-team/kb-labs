@@ -190,3 +190,23 @@ it('keeps follow-ups in the selected checkout regardless of previously visited p
   }
   expect(jobs).toHaveLength(3);
 });
+
+// case: S-368.6
+it('routes equivalent Studio questions to the standard tier without classifying the wording', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'thread-route-')));
+  roots.push(root);
+  const jobs: Promise<unknown>[] = [];
+  const ctx = { ...context(root), waitUntil: (job: Promise<unknown>) => { jobs.push(job); } } as unknown as Parameters<typeof run.execute>[0];
+  const manager = new SessionManager(root);
+  const routes = [];
+  for (const task of ['Explain this result.', 'Объясни результат.', 'Explica el resultado.', 'Explain ' + 'the result '.repeat(30)]) {
+    const next = provider.calls.length;
+    const turn = await run.execute(ctx, { body: { task, tier: 'auto' } } as Parameters<typeof run.execute>[1]);
+    await vi.waitFor(() => expect(provider.calls).toHaveLength(next + 1));
+    provider.calls[next]!.resolve(response('report', { answer: 'Done' }));
+    await Promise.all(jobs);
+    const events = await manager.getSessionEvents(turn.sessionId);
+    routes.push(events.find(e => e.type === 'agent:start')?.metadata?.modelRouting);
+  }
+  expect(routes).toEqual(Array(4).fill(expect.objectContaining({ tier: 'medium', reason: expect.any(String) })));
+});

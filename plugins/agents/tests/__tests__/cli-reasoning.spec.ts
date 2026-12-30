@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const harness = vi.hoisted(() => ({
   supported: [] as string[],
   turnRunId: undefined as string | undefined,
-  runnerConfig: undefined as { reasoningEffort?: string; runId?: string; verification?: {selection: string; open: unknown}; deadlineMs?: number } | undefined,
+  runnerConfig: undefined as { tier?: string; modelRoutingReason?: string; reasoningEffort?: string; runId?: string; verification?: {selection: string; open: unknown}; deadlineMs?: number } | undefined,
   starts: 0,
   delayMs: 0,
   lateSuccess: false,
@@ -60,6 +60,14 @@ import command from '../../src/cli/commands/run.js';
 
 describe('agent run reasoning effort', () => {
   beforeEach(() => { harness.supported = []; harness.runnerConfig = undefined; harness.starts = 0; harness.probes = []; });
+  // case: S-368.6
+  it.each([undefined, 'auto', 'small'] as const)('uses the shared route for --tier %s', async tier => {
+    await command.execute({ host: 'cli', cwd: process.cwd() } as never,
+      { task: 'Explain this result.', tier, json: true } as never);
+    expect(harness.runnerConfig).toMatchObject({
+      tier: tier === 'small' ? 'small' : 'medium', modelRoutingReason: expect.any(String),
+    });
+  });
   // case: S-372.9
   it('passes the persisted user turn identity to the runner', async () => {
     const ids = new Set<string>();

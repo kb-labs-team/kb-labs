@@ -1,7 +1,7 @@
 import { RunManager } from './run-manager.js';
 import { SessionControls } from './session-controls.js';
 import type { AgentSessionInfo } from '../contracts/index.js';
-import { DEFAULT_MODEL_SETTINGS } from './model-routing.js';
+import { DEFAULT_MODEL_SETTINGS } from '../model-routing.js';
 
 export async function describeSession(root: string, session: AgentSessionInfo): Promise<AgentSessionInfo> {
   const state = await SessionControls.read(root, session.id);

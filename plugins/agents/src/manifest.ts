@@ -29,7 +29,7 @@ const runFlags = {
   },
   tier: {
     type: 'string',
-    description: 'Model tier: small, medium, or large',
+    description: 'Model tier: auto (default), small, medium, or large',
   },
   'verify-node': {
     type: 'string',
