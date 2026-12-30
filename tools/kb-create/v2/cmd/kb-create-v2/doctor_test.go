@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kb-labs/clikit/operationlock"
@@ -637,9 +638,9 @@ func TestDoctorReportsLoopbackLockClassificationsWithoutCredentialsOrMutation(t 
 	t.Setenv("NPM_TOKEN", npmSentinel)
 	t.Setenv("NODE_AUTH_TOKEN", nodeSentinel)
 
-	liveRequests := 0
+	var liveRequests atomic.Int64
 	liveServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		liveRequests++
+		liveRequests.Add(1)
 		for _, header := range []string{"Authorization", "Proxy-Authorization", "Cookie"} {
 			if value := r.Header.Get(header); value != "" {
 				t.Errorf("doctor loopback probe sent %s=%q", header, value)
@@ -783,8 +784,8 @@ func TestDoctorReportsLoopbackLockClassificationsWithoutCredentialsOrMutation(t 
 			t.Fatalf("classification for %s = %q, want %q (all=%v)", id, gotClass[id], want, gotClass)
 		}
 	}
-	if liveRequests != 1 {
-		t.Fatalf("expected live loopback listener to receive 1 probe, got %d", liveRequests)
+	if got := liveRequests.Load(); got != 1 {
+		t.Fatalf("expected live loopback listener to receive 1 probe, got %d", got)
 	}
 
 	_, humanCode, humanRaw := inst.run("doctor")
