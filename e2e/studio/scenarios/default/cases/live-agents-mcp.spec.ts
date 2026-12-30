@@ -244,3 +244,56 @@ test('healthcheck exposes the effective failure policy through project MCP @S-04
     })),
   }]);
 });
+
+test('project log summaries respect scoped grants and revocation @S-374.16', async ({ request }) => {
+  const projectId = requireActiveProjectId();
+  await connectToInstalledStudio(request);
+  test.skip(process.env.KB_ACCESS_MODE === 'secured', 'S-374.16 exercises local MCP tokens');
+  const base = new URL(GATEWAY);
+  expect(['localhost', '127.0.0.1', '[::1]']).toContain(base.hostname);
+  const endpoint = new URL('/api/v1/projects/' + encodeURIComponent(projectId) + '/mcp', base);
+  const name = 'kb-labs__logs_summary';
+  const now = Date.now();
+  const args = { from: new Date(now - 60000).toISOString(), to: new Date(now).toISOString() };
+  // Keep the ephemeral local token outside Playwright trace attachments.
+  for (const granted of [false, true]) {
+    const created = await fetch(new URL('/auth/tokens', base), {
+      method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Journey log summary', purpose: 'mcp', expiresInDays: 1,
+        allowedProjectIds: [projectId], allowedPermissions: granted
+          ? ['projects:read', 'project-log-summary:read'] : ['projects:read'] }),
+    });
+    expect(created.status).toBe(201);
+    const { token, tokenRecord } = await created.json();
+    const rpc = (method: string) => fetch(endpoint, {
+      method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json',
+        accept: 'application/json, text/event-stream', authorization: 'Bearer ' + token },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method,
+        ...(method === 'tools/call' ? { params: { name, arguments: args } } : {}) }),
+    });
+    const read = async (method: string) => {
+      const response = await rpc(method);
+      expect(response.status).toBe(200);
+      const raw = await response.text();
+      return JSON.parse(raw.split(/\r?\n/).find(line => line.startsWith('data:'))?.slice(5) ?? raw).result;
+    };
+    try {
+      const list = await read('tools/list');
+      expect(list.tools.some((tool: { name: string }) => tool.name === name)).toBe(granted);
+      const result = await read('tools/call');
+      if (granted) {
+        expect(result.structuredContent).toMatchObject({ ok: true, data: { ...args, counts: { error: expect.any(Number) } } });
+        expect(result.structuredContent.data.example ?? {}).not.toHaveProperty('message');
+      } else {
+        expect(result.structuredContent).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
+      }
+    } finally {
+      const revoked = await fetch(new URL('/auth/tokens/' + encodeURIComponent(tokenRecord.tokenId) + '/revoke', base),
+        { method: 'POST', redirect: 'error' });
+      expect(revoked.ok).toBe(true);
+    }
+    const after = await rpc('tools/call');
+    await after.body?.cancel();
+    expect(after.status).toBe(401);
+  }
+});

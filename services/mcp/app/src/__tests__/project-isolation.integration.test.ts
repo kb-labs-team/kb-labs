@@ -102,7 +102,7 @@ describe('project-scoped MCP tool catalog isolation', () => {
     return Number(new URL(address).port);
   }
 
-  // case: S-374.15, S-374.13, S-473.20
+  // case: S-374.15, S-374.13, S-473.20, S-374.16
   it('only summarizes scoped events, checks grants on direct calls and rejects invalid intervals', async () => {
     const logs = new UnavailableLogReader();
     const from = '2026-12-28T20:00:00.000Z';
@@ -147,9 +147,23 @@ describe('project-scoped MCP tool catalog isolation', () => {
     expect(await listTools(denied, 3)).not.toContain(name);
     expect(await call(denied, { from, to })).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
     expect(query).toHaveBeenCalledTimes(1);
+    for (const grant of ['projects:read', 'project-log-summary:read']) {
+      const partial = await startProjectMcp(await mkdtemp(join(tmpdir(), 'kb-mcp-partial-')), [],
+        { projectId: 'A', logs, localSimulatePermissions: [grant] });
+      expect(await listTools(partial, 3)).not.toContain(name);
+      expect(await call(partial, { from, to })).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
+    }
+    expect(query).toHaveBeenCalledTimes(1);
+    const scoped = await startProjectMcp(await mkdtemp(join(tmpdir(), 'kb-mcp-summary-')), [],
+      { projectId: 'A', logs, localSimulatePermissions: ['projects:read', 'project-log-summary:read'] });
+    expect(await listTools(scoped, 4)).toContain(name);
+    query.mockResolvedValueOnce({ source: 'persistence', total: 2, hasMore: false, logs: [
+      { ...record, id: 'a' }, { ...record, id: 'b', fields: { projectId: 'A' } },
+    ] });
+    expect(await call(scoped, { from, to })).toMatchObject({ ok: true, data: { counts: { warn: 1 } } });
     query.mockResolvedValueOnce({ source: 'persistence', total: 1400, hasMore: true, logs: [{ ...record, id: '6' }] });
     expect(await call(port, { from, to })).toMatchObject({ ok: true, data: { complete: false, counts: { warn: 1 } } });
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenCalledTimes(3);
     expect(await call(port, { from, to, source: 'other' })).toMatchObject({
       ok: true, data: { counts: { warn: 0, error: 0 }, errorSources: [] },
     });

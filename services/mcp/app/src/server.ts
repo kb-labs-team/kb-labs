@@ -336,10 +336,14 @@ export class McpDaemonServer {
       });
 
       const effectiveProjectId = this.opts.projectId ?? authCtx?.projectId;
-      // Match the REST logs operator gate and bind the scope to the hosting project.
+      // Raw REST logs remain operator-only. Summary readers need both project
+      // access and the dedicated grant, and only see explicitly tagged events.
+      const logsOperator = permissionSetAllows(callerPermissions, PERMISSIONS.USERS_READ);
+      const summaryReader = permissionSetAllows(callerPermissions, PERMISSIONS.PROJECTS_READ)
+        && permissionSetAllows(callerPermissions, PERMISSIONS.PROJECT_LOG_SUMMARY_READ);
       const logsAllowed = this.opts.projectId && (!authCtx?.projectId || authCtx.projectId === this.opts.projectId)
         && authCtx?.source !== 'host-runner' && authCtx?.source !== 'platform-app'
-        && permissionSetAllows(callerPermissions, PERMISSIONS.USERS_READ)
+        && (logsOperator || summaryReader)
         && permits?.('read', LOG_SUMMARY_TOOL.name);
       const identityCacheKey =
         authCtx || effectiveAuthMode === 'local'
@@ -455,8 +459,8 @@ export class McpDaemonServer {
           } else if (params.name === LOG_SUMMARY_TOOL.name) {
             result = logsAllowed && this.opts.projectId
               ? await projectLogSummary(params.arguments ?? {}, this.resolvePlatform(callerDescriptor.tenantId).logs,
-                this.opts.projectId, callerDescriptor.tenantId, effectiveAuthMode === 'local')
-              : mcpToolError({ code: 'KB_AUTH_FORBIDDEN', details: { permission: PERMISSIONS.USERS_READ } });
+                this.opts.projectId, callerDescriptor.tenantId, logsOperator && effectiveAuthMode === 'local')
+              : mcpToolError({ code: 'KB_AUTH_FORBIDDEN', details: { permission: PERMISSIONS.PROJECT_LOG_SUMMARY_READ } });
           } else if (isAuthTokenToolName(params.name)) {
             result = await executeAuthTokenToolCall({
               name: params.name,

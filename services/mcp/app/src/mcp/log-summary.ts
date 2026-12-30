@@ -28,7 +28,7 @@ function utc(value: unknown): number {
 
 /** Never expose adapter totals, unscoped records, arbitrary log fields or message bodies. */
 export async function projectLogSummary(
-  args: Record<string, unknown>, reader: ILogReader, projectId: string, tenantId: string, local: boolean,
+  args: Record<string, unknown>, reader: ILogReader, projectId: string, tenantId: string, allowUntaggedLocalTenant: boolean,
 ) {
   const invalid = validateToolArguments(LOG_SUMMARY_TOOL.inputSchema, args);
   if (invalid) {return invalidMcpToolArguments(invalid);}
@@ -54,7 +54,7 @@ export async function projectLogSummary(
   const complete = !result.hasMore && result.total === result.logs.length;
   for (const log of result.logs) {
     if (log.fields.projectId !== projectId || (log.fields.tenantId !== tenantId &&
-      !(local && log.fields.tenantId === undefined))) {continue;}
+      !(allowUntaggedLocalTenant && log.fields.tenantId === undefined))) {continue;}
     if (args.source !== undefined && log.source !== args.source) { continue; }
     if (log.timestamp < from || log.timestamp > to) {continue;}
     const level = log.level;

@@ -40,6 +40,8 @@ export const PERMISSIONS = Object.freeze({
   ACTIVITY_ADMIN: 'activity:admin',
   PROJECTS_READ: 'projects:read',
   PROJECTS_WRITE: 'projects:write',
+  /** Read bounded project log aggregates without raw messages, fields or directory access. */
+  PROJECT_LOG_SUMMARY_READ: 'project-log-summary:read',
   PLUGINS_READ: 'plugins:read',
   PLUGINS_WRITE: 'plugins:write',
   /** Read Marketplace catalog and installed package inventories in Studio/API. */
