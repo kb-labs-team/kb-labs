@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -431,5 +432,203 @@ describe("Host /api/v1/plugins/settings (ADR-0065)", () => {
     });
     expect(reset.statusCode).toBe(200);
     expect(reset.json().data.effective).toEqual({ llm: { temperature: 0.4 } });
+  });
+
+  // case: S-477.4
+  it("enforces shipped @kb-labs/qa manifest.settings contract in kb.config.jsonc, blocks credential keys, persists casesPath/profiles/gates, and isolates userOverridable preferences", async () => {
+    const shippedManifestUrl = pathToFileURL(
+      path.resolve(import.meta.dirname, "../../../../../plugins/qa/dist/manifest.js"),
+    ).href;
+    const shippedQaModule = (await import(shippedManifestUrl)) as {
+      manifest: PluginSettingsManifestEntry["manifest"] & { id: string };
+    };
+    expect(shippedQaModule.manifest.id).toBe("@kb-labs/qa");
+    expect(shippedQaModule.manifest.configSection).toBe("qa");
+
+    const qaManifest: PluginSettingsManifestEntry = {
+      pluginId: shippedQaModule.manifest.id,
+      manifest: {
+        configSection: shippedQaModule.manifest.configSection,
+        settings: shippedQaModule.manifest.settings,
+      },
+    };
+
+    const { app, projA, platformRoot } = await setupFixture({
+      authEnabled: true,
+      manifests: [...baseManifests, qaManifest],
+    });
+    await writeFile(
+      path.join(platformRoot, ".kb", "kb.config.jsonc"),
+      JSON.stringify({
+        plugins: {
+          qa: {
+            ci: {
+              provider: "github-actions",
+              repository: "kb-labs-team/kb-labs",
+              dataBranch: "ci-data",
+            },
+          },
+        },
+      }),
+    );
+
+    const qaAccess = pluginAccessPermissionId("@kb-labs/qa");
+    const adminHeaders = {
+      "x-test-auth": JSON.stringify({
+        userId: "admin-qa",
+        permissions: [PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLUGINS_READ, PERMISSIONS.PLUGINS_WRITE, qaAccess],
+      }),
+    };
+    const devHeaders = {
+      "x-test-auth": JSON.stringify({
+        userId: "dev-qa",
+        permissions: [PERMISSIONS.PROJECTS_READ, PERMISSIONS.PLUGINS_READ, qaAccess],
+      }),
+    };
+
+    // Developer cannot read or mutate project-scoped QA release policy
+    const devProjectGet = await app.inject({
+      method: "GET",
+      url: `/api/v1/plugins/settings?projectId=${encodeURIComponent(projA.id)}&pluginId=${encodeURIComponent("@kb-labs/qa")}&scope=project`,
+      headers: devHeaders,
+    });
+    expect(devProjectGet.statusCode).toBe(403);
+    expect(devProjectGet.json().error.code).toBe("KB_AUTH_FORBIDDEN");
+
+    // Admin reads merged kb.config.jsonc + manifest defaults
+    const adminGet = await app.inject({
+      method: "GET",
+      url: `/api/v1/plugins/settings?projectId=${encodeURIComponent(projA.id)}&pluginId=${encodeURIComponent("@kb-labs/qa")}&scope=project`,
+      headers: adminHeaders,
+    });
+    expect(adminGet.statusCode).toBe(200);
+    const initial = adminGet.json().data;
+    expect(initial.configSection).toBe("qa");
+    expect(initial.effective.ci.repository).toBe("kb-labs-team/kb-labs");
+    expect(initial.effective.gates.requireCaseForNewSurfaces).toBe(true);
+
+    // Reject plaintext secrets (KB_CONFIG_SECRET_PLAINTEXT) AND env-ref credential keys (KB_PLUGIN_SETTINGS_INVALID)
+    const secretAttempt = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/plugins/settings",
+      headers: adminHeaders,
+      payload: {
+        projectId: projA.id,
+        pluginId: "@kb-labs/qa",
+        scope: "project",
+        expectedRevision: initial.expectedRevision,
+        set: { githubToken: "plain-test-credential-fixture" },
+      },
+    });
+    expect(secretAttempt.statusCode).toBe(400);
+    expect(secretAttempt.json().error.code).toBe("KB_CONFIG_SECRET_PLAINTEXT");
+
+    const bypassSkipAttempt = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/plugins/settings",
+      headers: adminHeaders,
+      payload: {
+        projectId: projA.id,
+        pluginId: "@kb-labs/qa",
+        scope: "project",
+        expectedRevision: initial.expectedRevision,
+        set: { "gates.failOnSkipped": false },
+      },
+    });
+    expect(bypassSkipAttempt.statusCode).toBe(400);
+    expect(bypassSkipAttempt.json().error.code).toBe("KB_PLUGIN_SETTINGS_INVALID");
+
+    // Admin updates project casesPath, profiles, and gates cleanly, while stale revision conflicts with 409
+    const adminPatch = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/plugins/settings",
+      headers: adminHeaders,
+      payload: {
+        projectId: projA.id,
+        pluginId: "@kb-labs/qa",
+        scope: "project",
+        expectedRevision: initial.expectedRevision,
+        registrationId: initial.registrationId,
+        set: {
+          casesPath: "docs/qa/product-cases",
+          profiles: {
+            "local-linux": { mode: "local", os: "linux", topology: "local", required: true },
+            "local-macos": { mode: "local", os: "macos", topology: "local", required: false },
+            "secured-linux": { mode: "secured", os: "linux", topology: "self-hosted", required: true },
+          },
+          gates: {
+            requireCaseForNewSurfaces: true,
+            requireFailureProofForNewE2e: false,
+            autoAllowTestAdditions: true,
+          },
+        },
+      },
+    });
+    expect(adminPatch.statusCode).toBe(200);
+    expect(adminPatch.json().data.effective.casesPath).toBe("docs/qa/product-cases");
+    expect(adminPatch.json().data.effective.profiles["local-macos"].required).toBe(false);
+    expect(adminPatch.json().data.effective.gates.requireFailureProofForNewE2e).toBe(false);
+
+    const stalePatch = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/plugins/settings",
+      headers: adminHeaders,
+      payload: {
+        projectId: projA.id,
+        pluginId: "@kb-labs/qa",
+        scope: "project",
+        expectedRevision: initial.expectedRevision,
+        set: { casesPath: "docs/qa/other" },
+      },
+    });
+    expect(stalePatch.statusCode).toBe(409);
+    expect(stalePatch.json().error.code).toBe("KB_CONFIG_CONFLICT");
+
+    // Developer cannot override release gates via scope=user, but can save defaultScope and attentionMode
+    const forbiddenGateOverride = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/plugins/settings",
+      headers: devHeaders,
+      payload: {
+        projectId: projA.id,
+        pluginId: "@kb-labs/qa",
+        scope: "user",
+        set: { "gates.requireCaseForNewSurfaces": false },
+      },
+    });
+    expect(forbiddenGateOverride.statusCode).toBe(403);
+    expect(forbiddenGateOverride.json().error.code).toBe("KB_PLUGIN_SETTINGS_USER_OVERRIDE_FORBIDDEN");
+
+    const devUserGet = await app.inject({
+      method: "GET",
+      url: `/api/v1/plugins/settings?projectId=${encodeURIComponent(projA.id)}&pluginId=${encodeURIComponent("@kb-labs/qa")}&scope=user`,
+      headers: devHeaders,
+    });
+    expect(devUserGet.statusCode).toBe(200);
+    expect(devUserGet.json().data.effective).toEqual({
+      defaultScope: "release",
+      attentionMode: "pending",
+    });
+
+    const devUserSave = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/plugins/settings",
+      headers: devHeaders,
+      payload: {
+        projectId: projA.id,
+        pluginId: "@kb-labs/qa",
+        scope: "user",
+        expectedRevision: devUserGet.json().data.expectedRevision,
+        set: {
+          defaultScope: "all",
+          attentionMode: "pending_and_failures",
+        },
+      },
+    });
+    expect(devUserSave.statusCode).toBe(200);
+    expect(devUserSave.json().data.effective).toEqual({
+      defaultScope: "all",
+      attentionMode: "pending_and_failures",
+    });
   });
 });

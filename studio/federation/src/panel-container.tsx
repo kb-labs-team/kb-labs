@@ -49,10 +49,11 @@ export function PluginPanelContainer({
 
   React.useEffect(() => {
     let active = true;
-    if (plugin.panel) {
+    const panelEntry = plugin.panel?.entry;
+    if (panelEntry) {
       void loadPluginModule<{ default: PanelComponent }>(
         plugin.remoteName,
-        plugin.panel.entry,
+        panelEntry,
         plugin.remoteEntryUrl,
       ).then((module) => {
         if (!module.default) {

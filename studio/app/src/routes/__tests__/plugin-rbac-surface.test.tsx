@@ -76,10 +76,11 @@ vi.mock('@kb-labs/studio-federation', async (importOriginal) => {
     }> | null>(null);
     React.useEffect(() => {
       let active = true;
-      if (plugin.panel) {
+      const panelEntry = plugin.panel?.entry;
+      if (panelEntry) {
         void federationMocks.loadPluginModule(
           plugin.remoteName,
-          plugin.panel.entry,
+          panelEntry,
           plugin.remoteEntryUrl,
         ).then((mod: {
           default: React.ComponentType<{

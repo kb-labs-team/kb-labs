@@ -1,10 +1,10 @@
 # Native CLI-command dogfood loop. Requires a workspace adapter and the
 # command-step worktree routing from PR #711. The patch step snapshots agent
-# output before QA runs, so failed QA still leaves a reviewable artifact. Files
-# created or changed by QA are outside that snapshot.
+# output before QA verification runs, so failed QA still leaves a reviewable
+# artifact. Files created or changed after the snapshot are outside it.
 name: native-agent-qa-dogfood
-version: 1.0.0
-description: Run one agent task, then the project's QA test task in the task worktree
+version: 2.0.0
+description: Run one agent task, then QA product-truth verification in the task worktree
 on:
   manual: true
 
@@ -15,12 +15,12 @@ inputs:
     required: true
   run_review:
     type: boolean
-    description: Run the optional heuristic review after tests pass
+    description: Run the optional heuristic review after QA verification passes
     default: false
-  qa_packages:
+  qa_base:
     type: string
-    description: Optional comma-separated package names to test
-    required: false
+    description: Optional Git base ref for asymmetric QA verification
+    default: HEAD
 
 phases:
   implement:
@@ -28,10 +28,10 @@ phases:
     description: Implement the requested task in the workflow task worktree
   verify:
     label: QA
-    description: Run the project's test task
+    description: Verify product-case protection and catalog integrity
   review:
     label: Review
-    description: Optionally review changed files after tests pass
+    description: Optionally review changed files after verification passes
 
 jobs:
   dogfood:
@@ -53,13 +53,12 @@ jobs:
         phase: implement
         uses: builtin:workspace-patch
 
-      - name: Run QA tests
+      - name: Verify QA product truth
         id: qa
         phase: verify
-        uses: command:qa run
+        uses: command:qa verify run
         with:
-          tasks: test
-          packages: "${{ inputs.qa_packages }}"
+          base: "${{ inputs.qa_base }}"
           json: true
 
       - name: Review changes (optional)

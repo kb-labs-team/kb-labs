@@ -4,8 +4,9 @@ title: QA run preserves DevKit results and failures
 persona: developer
 area: quality
 priority: P1
-status: active
+status: historical
 release: false
+superseded_by: S-477
 modes: [local]
 surfaces: [cli]
 ---

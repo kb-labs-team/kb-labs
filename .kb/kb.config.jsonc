@@ -460,107 +460,7 @@
             "linesPerTurn": 500
           }
         },
-        "qa": {
-          "packages": {
-            "paths": [
-              "core/*",
-              "sdk/*",
-              "cli/*",
-              "shared/*",
-              "plugins/*",
-              "adapters/*",
-              "studio/*"
-            ]
-          },
-          "checks": [
-            {
-              "id": "build",
-              "command": "pnpm",
-              "args": [
-                "run",
-                "build"
-              ],
-              "runIn": "perPackage",
-              "timeoutMs": 120000,
-              "ordered": true
-            },
-            {
-              "id": "lint",
-              "command": "pnpm",
-              "args": [
-                "run",
-                "lint"
-              ],
-              "runIn": "perPackage",
-              "timeoutMs": 60000
-            },
-            {
-              "id": "typecheck",
-              "command": "pnpm",
-              "args": [
-                "run",
-                "type-check"
-              ],
-              "runIn": "perPackage",
-              "timeoutMs": 60000
-            },
-            {
-              "id": "test",
-              "command": "pnpm",
-              "args": [
-                "run",
-                "test"
-              ],
-              "runIn": "perPackage",
-              "timeoutMs": 60000
-            }
-          ],
-          "categories": {
-            "core": {
-              "label": "Core",
-              "packages": [
-                "core/*"
-              ]
-            },
-            "sdk": {
-              "label": "SDK & Shared",
-              "packages": [
-                "sdk/*",
-                "shared/*"
-              ]
-            },
-            "cli": {
-              "label": "CLI",
-              "packages": [
-                "cli/*"
-              ]
-            },
-            "adapters": {
-              "label": "Adapters",
-              "packages": [
-                "adapters/*"
-              ]
-            },
-            "plugins": {
-              "label": "Plugins",
-              "packages": [
-                "plugins/*"
-              ]
-            },
-            "studio": {
-              "label": "Studio",
-              "packages": [
-                "studio/*"
-              ]
-            },
-            "templates": {
-              "label": "Templates",
-              "packages": [
-                "templates/*/*"
-              ]
-            }
-          }
-        },
+        "qa": {},
         "commit": {}
       }
     }
@@ -637,6 +537,18 @@
           "command": "pnpm kb mind rag-index --scope default"
         }
       ]
+    },
+    "qa": {
+      "casesPath": "docs/qa/scenarios",
+      "ci": {
+        "provider": "github-actions",
+        "repository": "kb-labs-team/kb-labs",
+        "dataBranch": "ci-data",
+        "artifactRetentionDays": 90,
+        "workflows": [
+          "e2e-platform.yml"
+        ]
+      }
     }
   },
   "marketplace": {
@@ -660,17 +572,6 @@
     "registry": {
       "url": "http://localhost:5071",
       "comment": "Set KB_REGISTRY_TOKEN env var (gateway JWT) for publish auth. For prod: https://registry.kblabs.ru"
-    }
-  },
-  "qa": {
-    "ci": {
-      "provider": "github-actions",
-      "repository": "kb-labs-team/kb-labs",
-      "dataBranch": "ci-data",
-      "artifactRetentionDays": 90,
-      "workflows": [
-        "e2e-platform.yml"
-      ]
     }
   }
 }

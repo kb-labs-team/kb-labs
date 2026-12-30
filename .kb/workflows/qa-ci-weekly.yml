@@ -31,7 +31,8 @@ jobs:
         run: |
           WEEK=$(date -u +%G-W%V)
           REPORT=".kb/qa/weekly/${WEEK}.json"
-          kb qa ci overview show --input .kb/qa/ci/evidence --output "$REPORT" --json
+          mkdir -p "$(dirname "$REPORT")"
+          kb qa ci overview show --input .kb/qa/ci/evidence --json > "$REPORT"
           echo "::kb-output::$(cat "$REPORT")"
         artifacts:
           weekly-ci-brief:

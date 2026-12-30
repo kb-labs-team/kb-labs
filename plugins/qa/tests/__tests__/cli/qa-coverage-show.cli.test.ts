@@ -1,13 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('@kb-labs/sdk', async (importOriginal) => {
-  void importOriginal;
-  return {
-    defineCommand: (command: unknown) => command,
-    useConfig: vi.fn().mockResolvedValue(null),
-  };
-});
-
 import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -46,8 +37,9 @@ function writeEvidence(root: string, claim: Record<string, unknown>): { run: str
 }
 
 function executeCoverageCommand(context: unknown, input: unknown): unknown {
-  const executable = command as unknown as { handler: { execute: (context: unknown, input: unknown) => unknown } };
-  return executable.handler.execute(context, input);
+  const ctxRecord = (context && typeof context === 'object' ? context : {}) as Record<string, unknown>;
+  const withHost = 'host' in ctxRecord ? ctxRecord : { host: 'cli', ...ctxRecord };
+  return command.execute(withHost as never, input as never);
 }
 
 afterEach(() => { for (const dir of dirs.splice(0)) { rmSync(dir, { recursive: true, force: true }); } });

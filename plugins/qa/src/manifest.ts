@@ -1,59 +1,148 @@
 import {
   combinePermissions,
-  kbPlatformPreset,
   defineCommandFlags,
+  kbPlatformPreset,
 } from '@kb-labs/sdk';
 import {
-  qaRunFlags,
-  qaCheckFlags,
-  qaStatsFlags,
-  qaGateFlags,
-  qaHistoryFlags,
-  qaTrendsFlags,
-  qaE2eFlakyFlags,
+  qaBriefShowFlags,
+  qaCasesCoverageFlags,
+  qaCasesInventoryFlags,
+  qaCasesListFlags,
+  qaCasesValidateFlags,
   qaCiEvidenceCaptureFlags,
   qaCiEvidenceSyncFlags,
   qaCiOverviewFlags,
-  qaRegressionsFlags,
-  baselineUpdateFlags,
-  baselineStatusFlags,
-  baselineDiffFlags,
-  qaCasesListFlags,
-  qaCasesInventoryFlags,
-  qaCasesValidateFlags,
-  qaCasesCoverageFlags,
+  qaE2eFlakyListFlags,
+  qaE2eFlakyUpdateFlags,
+  qaProposalCreateFlags,
+  qaProposalListFlags,
+  qaVerifyRunFlags,
 } from './cli/commands/flags.js';
-import { QA_BASE_PATH, QA_ROUTES } from './contracts/index.js';
+import {
+  QA_BASE_PATH,
+  QA_CACHE_PREFIX,
+  QA_COLLECTIONS,
+  QA_PLUGIN_ID,
+  QA_ROUTES,
+  QA_USER_OVERRIDABLE_SETTINGS,
+  defaultQAConfig,
+  qaSettingsSchema,
+} from './contracts/index.js';
 
-const pluginPermissions = combinePermissions()
+const qaCollections = [
+  QA_COLLECTIONS.PROPOSALS,
+  QA_COLLECTIONS.RUNS,
+  QA_COLLECTIONS.FLAKY,
+  QA_COLLECTIONS.APPROVALS,
+];
+
+const platformServices = {
+  cache: [QA_CACHE_PREFIX],
+  database: {
+    document: {
+      collections: qaCollections,
+    },
+  },
+  activity: {
+    read: true,
+    publish: true,
+    update: true,
+  },
+  analytics: true,
+};
+
+const readPermissions = combinePermissions()
+  .with(kbPlatformPreset)
+  .withFs({
+    mode: 'read',
+    allow: ['**'],
+  })
+  .withPlatform(platformServices)
+  .withQuotas({
+    timeoutMs: 120_000,
+    memoryMb: 512,
+  })
+  .build();
+
+const verifyPermissions = combinePermissions()
+  .with(kbPlatformPreset)
+  .withFs({
+    mode: 'read',
+    allow: ['**'],
+  })
+  .withPlatform(platformServices)
+  .withShell({
+    allow: ['git'],
+  })
+  .withQuotas({
+    timeoutMs: 120_000,
+    memoryMb: 512,
+  })
+  .build();
+
+const ciIngestPermissions = combinePermissions()
   .with(kbPlatformPreset)
   .withFs({
     mode: 'readWrite',
-    allow: ['**'],
+    allow: ['.kb/qa/**'],
   })
+  .withPlatform(platformServices)
   .withShell({
-    allow: ['kb-devkit', 'git', 'gh'],
-  })
-  .withPlatform({
-    analytics: true,
+    allow: ['git', 'gh'],
   })
   .withQuotas({
-    timeoutMs: 600_000,
+    timeoutMs: 300_000,
     memoryMb: 512,
   })
   .build();
 
 export const manifest = {
   schema: 'kb.plugin/3',
-  id: '@kb-labs/qa',
-  version: '0.1.0',
+  id: QA_PLUGIN_ID,
+  version: '2.0.0',
 
   configSection: 'qa',
 
+  settings: {
+    defaults: defaultQAConfig,
+    userOverridable: QA_USER_OVERRIDABLE_SETTINGS,
+    schema: qaSettingsSchema,
+  },
+
+  rbac: {
+    permissions: [
+      {
+        id: 'verify',
+        title: 'Run QA product-truth verification',
+        defaultGrant: 'developer' as const,
+      },
+      {
+        id: 'propose',
+        title: 'Create QA product-case change proposals',
+        defaultGrant: 'developer' as const,
+      },
+      {
+        id: 'decide',
+        title: 'Accept or defer QA case-change proposals in Studio',
+        defaultGrant: 'admin' as const,
+      },
+      {
+        id: 'manage',
+        title: 'Manage QA release profiles and verification gates',
+        defaultGrant: 'admin' as const,
+      },
+      {
+        id: 'ingest',
+        title: 'Import CI dossiers and E2E flaky history',
+        defaultGrant: 'none' as const,
+      },
+    ],
+  },
+
   display: {
-    name: 'QA Plugin',
-    description: 'Smart wrapper around kb-devkit — history, trends, baseline diffing, and health UI',
-    tags: ['qa', 'quality', 'baseline', 'regression', 'devkit'],
+    name: 'QA',
+    description: 'Product case coverage, unmapped surface discovery, fail-closed verification, and case review',
+    tags: ['qa', 'cases', 'coverage', 'journey', 'e2e', 'release'],
   },
 
   i18n: {
@@ -62,162 +151,168 @@ export const manifest = {
 
   platform: {
     requires: [],
-    optional: ['cache', 'analytics', 'logger'],
+    optional: ['cache', 'documentDatabase', 'activity', 'analytics', 'logger'],
   },
+
+  activityReferences: [
+    {
+      kind: 'qa-proposal',
+      permission: 'activity:read',
+      route: QA_ROUTES.PROPOSAL_DETAIL,
+      href: '/p/qa?tab=review&proposal={id}',
+    },
+    {
+      kind: 'qa-case',
+      permission: 'activity:read',
+      route: QA_ROUTES.CASE_DETAIL,
+      href: '/p/qa?tab=cases&case={id}',
+    },
+  ],
 
   cli: {
     groupMeta: [
-      { path: 'qa', describe: 'Quality assurance powered by kb-devkit' },
-      { path: 'qa baseline', describe: 'Baseline management' },
-      { path: 'qa ci', describe: 'CI evidence and reliability analysis' },
-      { path: 'qa ci evidence', describe: 'Immutable CI evidence capture' },
-      { path: 'qa cases', describe: 'Case catalog and test coverage' },
+      { path: 'qa', describe: 'Product case truth, verification, and release readiness' },
+      { path: 'qa brief', describe: 'Pre-edit product case and surface brief' },
+      { path: 'qa verify', describe: 'Fail-closed case and protection verification' },
+      { path: 'qa proposal', describe: 'Product case change proposals' },
+      { path: 'qa cases', describe: 'Product case catalog and test claim inventory' },
+      { path: 'qa coverage', describe: 'Case coverage evaluation from claims and run evidence' },
+      { path: 'qa ci', describe: 'CI dossier reliability analysis' },
+      { path: 'qa ci evidence', describe: 'Immutable CI dossier capture and sync' },
+      { path: 'qa e2e', describe: 'E2E suite health' },
+      { path: 'qa e2e flaky', describe: 'Flaky E2E spec tracking across CI runs' },
     ],
     commands: [
       {
-        path: 'qa run',
-        category: 'Run',
-        describe: 'Run devkit tasks and record results',
-        examples: ['kb qa run --tasks test --packages kb-create --json'],
-        operationType: 'execute' as const,
-        handler: './cli/commands/qa-run.js#default',
-        flags: defineCommandFlags(qaRunFlags.schema),
-        permissions: pluginPermissions,
+        path: 'qa brief show',
+        category: 'Verification',
+        describe: 'Inspect governing product cases, profile obligations, and unmapped surfaces for target paths',
+        examples: [
+          'kb qa brief show --paths tools/kb-create --json',
+          'kb qa brief show --case S-187 --json',
+        ],
+        operationType: 'read' as const,
+        handler: './cli/commands/qa-brief-show.js#default',
+        flags: defineCommandFlags(qaBriefShowFlags.schema),
+        permissions: readPermissions,
       },
       {
-        path: 'qa check run',
-        category: 'Run',
-        describe: 'Run devkit structural checks',
+        path: 'qa verify run',
+        category: 'Verification',
+        describe: 'Verify case catalog validity, asymmetric protection (base <= current), and release obligations',
+        examples: ['kb qa verify run --base HEAD --json'],
         operationType: 'analyze' as const,
-        handler: './cli/commands/qa-check.js#default',
-        flags: defineCommandFlags(qaCheckFlags.schema),
-        permissions: pluginPermissions,
+        requiredPermissions: ['verify'],
+        handler: './cli/commands/qa-verify-run.js#default',
+        flags: defineCommandFlags(qaVerifyRunFlags.schema),
+        permissions: verifyPermissions,
       },
       {
-        path: 'qa stats show',
-        category: 'Run',
-        describe: 'Show devkit health score and category breakdown',
+        path: 'qa proposal list',
+        category: 'Review',
+        describe: 'List pending and decided product-case review proposals',
+        examples: ['kb qa proposal list --status pending --json'],
         operationType: 'read' as const,
-        handler: './cli/commands/qa-stats.js#default',
-        flags: defineCommandFlags(qaStatsFlags.schema),
-        permissions: pluginPermissions,
+        handler: './cli/commands/qa-proposal-list.js#default',
+        flags: defineCommandFlags(qaProposalListFlags.schema),
+        permissions: readPermissions,
       },
       {
-        path: 'qa gate run',
-        category: 'Run',
-        describe: 'Run pre-commit gate check (exits 1 if violations found)',
+        path: 'qa proposal create',
+        category: 'Review',
+        describe: 'Create a product-case change proposal for human Studio review',
+        examples: ['kb qa proposal create --case S-187 --reason "Split repeat install case" --json'],
+        operationType: 'mutate' as const,
+        requiredPermissions: ['propose'],
+        handler: './cli/commands/qa-proposal-create.js#default',
+        flags: defineCommandFlags(qaProposalCreateFlags.schema),
+        permissions: readPermissions,
+      },
+      {
+        path: 'qa cases list',
+        category: 'Cases',
+        describe: 'List the configured product case catalog',
+        operationType: 'read' as const,
+        handler: './cli/commands/qa-cases-list.js#default',
+        flags: defineCommandFlags(qaCasesListFlags.schema),
+        permissions: readPermissions,
+      },
+      {
+        path: 'qa cases inventory show',
+        category: 'Cases',
+        describe: 'Inventory case claims, required Release 1 profiles, and trusted claim ownership',
+        examples: ['kb qa cases inventory show --json'],
         operationType: 'analyze' as const,
-        handler: './cli/commands/qa-gate.js#default',
-        flags: defineCommandFlags(qaGateFlags.schema),
-        permissions: pluginPermissions,
+        handler: './cli/commands/qa-cases-inventory.js#default',
+        flags: defineCommandFlags(qaCasesInventoryFlags.schema),
+        permissions: readPermissions,
       },
       {
-        path: 'qa history list',
-        category: 'History',
-        describe: 'Show QA run history',
-        operationType: 'read' as const,
-        handler: './cli/commands/qa-history.js#default',
-        flags: defineCommandFlags(qaHistoryFlags.schema),
-        permissions: pluginPermissions,
+        path: 'qa cases validate',
+        category: 'Cases',
+        describe: 'Validate product case catalog and test claims',
+        operationType: 'analyze' as const,
+        handler: './cli/commands/qa-cases-validate.js#default',
+        flags: defineCommandFlags(qaCasesValidateFlags.schema),
+        permissions: readPermissions,
       },
       {
-        path: 'qa trends show',
-        category: 'History',
-        describe: 'Show QA quality trends over time',
-        operationType: 'read' as const,
-        handler: './cli/commands/qa-trends.js#default',
-        flags: defineCommandFlags(qaTrendsFlags.schema),
-        permissions: pluginPermissions,
-      },
-      {
-        path: 'qa e2e flaky list',
-        category: 'History',
-        describe: 'Track flaky e2e cases across CI runs (agent-first overview + drill-down)',
-        operationType: 'read' as const,
-        handler: './cli/commands/qa-e2e-flaky.js#default',
-        flags: defineCommandFlags(qaE2eFlakyFlags.schema),
-        permissions: pluginPermissions,
+        path: 'qa coverage show',
+        category: 'Cases',
+        describe: 'Compute case coverage from test claims and run evidence',
+        examples: ['kb qa coverage show --level release --json'],
+        operationType: 'analyze' as const,
+        handler: './cli/commands/qa-coverage-show.js#default',
+        flags: defineCommandFlags(qaCasesCoverageFlags.schema),
+        permissions: readPermissions,
       },
       {
         path: 'qa ci evidence create',
         category: 'CI',
-        describe: 'Capture a GitHub Actions run dossier (CI producer command)',
-        operationType: 'execute' as const,
+        describe: 'Capture a GitHub Actions run dossier',
+        operationType: 'mutate' as const,
+        requiredPermissions: ['ingest'],
         handler: './cli/commands/qa-ci-evidence-capture.js#default',
         flags: defineCommandFlags(qaCiEvidenceCaptureFlags.schema),
-        permissions: pluginPermissions,
+        permissions: ciIngestPermissions,
       },
       {
         path: 'qa ci evidence update',
         category: 'CI',
-        describe: 'Download new CI evidence artifacts into a local cache',
-        operationType: 'execute' as const,
+        describe: 'Download new CI evidence artifacts into the local QA cache',
+        operationType: 'mutate' as const,
+        requiredPermissions: ['ingest'],
         handler: './cli/commands/qa-ci-evidence-sync.js#default',
         flags: defineCommandFlags(qaCiEvidenceSyncFlags.schema),
-        permissions: pluginPermissions,
+        permissions: ciIngestPermissions,
       },
       {
         path: 'qa ci overview show',
         category: 'CI',
-        describe: 'Show a compact CI reliability overview',
+        describe: 'Show a compact read-only CI reliability overview',
         operationType: 'read' as const,
         handler: './cli/commands/qa-ci-overview.js#default',
         flags: defineCommandFlags(qaCiOverviewFlags.schema),
-        permissions: pluginPermissions,
+        permissions: readPermissions,
       },
       {
-        path: 'qa regressions list',
-        category: 'History',
-        describe: 'Detect regressions since last run',
+        path: 'qa e2e flaky list',
+        category: 'Runs',
+        describe: 'Inspect flaky E2E specs across CI runs (read-only overview and case drill-down)',
         operationType: 'read' as const,
-        handler: './cli/commands/qa-regressions.js#default',
-        flags: defineCommandFlags(qaRegressionsFlags.schema),
-        permissions: pluginPermissions,
+        handler: './cli/commands/qa-e2e-flaky-list.js#default',
+        flags: defineCommandFlags(qaE2eFlakyListFlags.schema),
+        permissions: readPermissions,
       },
       {
-        path: 'qa cases list', category: 'Cases', describe: 'List the configured QA case catalog', operationType: 'read' as const,
-        handler: './cli/commands/qa-cases-list.js#default', flags: defineCommandFlags(qaCasesListFlags.schema), permissions: pluginPermissions,
-      },
-      {
-        path: 'qa cases inventory show', category: 'Cases', describe: 'Inventory case claims and runtime evidence matrix gaps', operationType: 'analyze' as const,
-        handler: './cli/commands/qa-cases-inventory.js#default', flags: defineCommandFlags(qaCasesInventoryFlags.schema), permissions: pluginPermissions,
-        examples: ['kb qa cases inventory show --json'],
-      },
-      {
-        path: 'qa cases validate', category: 'Cases', describe: 'Validate case catalog and test claims', operationType: 'analyze' as const,
-        handler: './cli/commands/qa-cases-validate.js#default', flags: defineCommandFlags(qaCasesValidateFlags.schema), permissions: pluginPermissions,
-      },
-      {
-        path: 'qa coverage show', category: 'Cases', describe: 'Compute case coverage from test claims and run results', operationType: 'analyze' as const,
-        handler: './cli/commands/qa-coverage-show.js#default', flags: defineCommandFlags(qaCasesCoverageFlags.schema), permissions: pluginPermissions,
-        examples: ['kb qa coverage show --level release --json'],
-      },
-      {
-        path: 'qa baseline update',
-        category: 'Baseline',
-        describe: 'Run check + stats and save as new baseline',
+        path: 'qa e2e flaky update',
+        category: 'Runs',
+        describe: 'Sync flaky E2E history from CI branch and/or ingest shard flaky reports',
         operationType: 'mutate' as const,
-        handler: './cli/commands/baseline-update.js#default',
-        flags: defineCommandFlags(baselineUpdateFlags.schema),
-        permissions: pluginPermissions,
-      },
-      {
-        path: 'qa baseline status',
-        category: 'Baseline',
-        describe: 'Show current baseline',
-        operationType: 'read' as const,
-        handler: './cli/commands/baseline-status.js#default',
-        flags: defineCommandFlags(baselineStatusFlags.schema),
-        permissions: pluginPermissions,
-      },
-      {
-        path: 'qa baseline diff',
-        category: 'Baseline',
-        describe: 'Diff current state against baseline',
-        operationType: 'read' as const,
-        handler: './cli/commands/baseline-diff.js#default',
-        flags: defineCommandFlags(baselineDiffFlags.schema),
-        permissions: pluginPermissions,
+        requiredPermissions: ['ingest'],
+        handler: './cli/commands/qa-e2e-flaky-update.js#default',
+        flags: defineCommandFlags(qaE2eFlakyUpdateFlags.schema),
+        permissions: ciIngestPermissions,
       },
     ],
   },
@@ -225,20 +320,68 @@ export const manifest = {
   rest: {
     basePath: QA_BASE_PATH,
     routes: [
-      { method: 'GET',  path: QA_ROUTES.SUMMARY,          handler: './rest/handlers/summary-handler.js#default' },
-      { method: 'POST', path: QA_ROUTES.RUN,               handler: './rest/handlers/run-handler.js#default' },
-      { method: 'POST', path: QA_ROUTES.CHECK,             handler: './rest/handlers/check-handler.js#default' },
-      { method: 'GET',  path: QA_ROUTES.STATS,             handler: './rest/handlers/stats-handler.js#default' },
-      { method: 'POST', path: QA_ROUTES.GATE,              handler: './rest/handlers/gate-handler.js#default' },
-      { method: 'GET',  path: QA_ROUTES.HISTORY,           handler: './rest/handlers/history-handler.js#default' },
-      { method: 'GET',  path: QA_ROUTES.TRENDS,            handler: './rest/handlers/trends-handler.js#default' },
-      { method: 'GET',  path: QA_ROUTES.REGRESSIONS,       handler: './rest/handlers/regressions-handler.js#default' },
-      { method: 'GET',  path: QA_ROUTES.BASELINE,          handler: './rest/handlers/baseline-handler.js#default' },
-      { method: 'POST', path: QA_ROUTES.BASELINE_UPDATE,   handler: './rest/handlers/baseline-update-handler.js#default' },
-      { method: 'GET',  path: QA_ROUTES.BASELINE_DIFF,     handler: './rest/handlers/baseline-diff-handler.js#default' },
-      { method: 'GET',  path: QA_ROUTES.PACKAGE_TIMELINE,  handler: './rest/handlers/package-timeline-handler.js#default' },
-      { method: 'GET',  path: QA_ROUTES.TASKS,             handler: './rest/handlers/tasks-handler.js#default' },
-      { method: 'GET',  path: QA_ROUTES.CI_OVERVIEW,       handler: './rest/handlers/ci-overview-handler.js#default' },
+      {
+        method: 'GET',
+        path: QA_ROUTES.OVERVIEW,
+        handler: './rest/handlers/overview-handler.js#default',
+        permissions: readPermissions,
+      },
+      {
+        method: 'GET',
+        path: QA_ROUTES.CASES,
+        handler: './rest/handlers/cases-handler.js#default',
+        permissions: readPermissions,
+      },
+      {
+        method: 'GET',
+        path: QA_ROUTES.CASE_DETAIL,
+        handler: './rest/handlers/case-detail-handler.js#default',
+        permissions: readPermissions,
+      },
+      {
+        method: 'GET',
+        path: QA_ROUTES.RUNS,
+        handler: './rest/handlers/runs-handler.js#default',
+        permissions: readPermissions,
+      },
+      {
+        method: 'GET',
+        path: QA_ROUTES.PROPOSALS,
+        handler: './rest/handlers/proposals-handler.js#default',
+        permissions: readPermissions,
+      },
+      {
+        method: 'GET',
+        path: QA_ROUTES.PROPOSAL_DETAIL,
+        handler: './rest/handlers/proposal-detail-handler.js#default',
+        permissions: readPermissions,
+      },
+      {
+        method: 'POST',
+        path: QA_ROUTES.PROPOSALS,
+        requiredPermissions: ['propose'],
+        handler: './rest/handlers/proposal-create-handler.js#default',
+        permissions: readPermissions,
+      },
+      {
+        method: 'POST',
+        path: QA_ROUTES.PROPOSAL_DECIDE,
+        requiredPermissions: ['decide'],
+        handler: './rest/handlers/proposal-decide-handler.js#default',
+        permissions: readPermissions,
+      },
+      {
+        method: 'GET',
+        path: QA_ROUTES.ATTENTION,
+        handler: './rest/handlers/attention-handler.js#default',
+        permissions: readPermissions,
+      },
+      {
+        method: 'GET',
+        path: QA_ROUTES.CI_OVERVIEW,
+        handler: './rest/handlers/ci-overview-handler.js#default',
+        permissions: readPermissions,
+      },
     ],
   },
 
@@ -246,13 +389,32 @@ export const manifest = {
     version: 2 as const,
     remoteName: 'qaPlugin',
     navigation: { section: 'delivery' as const },
+    panel: {
+      attentionEntry: './Attention',
+    },
+    settings: {
+      pageId: 'qa.overview',
+      query: { view: 'settings' },
+    },
     pages: [
       {
         id: 'qa.overview',
         title: 'QA',
         icon: 'ExperimentOutlined',
         route: '/p/qa',
-        entry: './QADashboard',
+        entry: './QAPage',
+        queryKeys: [
+          'tab',
+          'scope',
+          'slice',
+          'module',
+          'status',
+          'q',
+          'case',
+          'run',
+          'proposal',
+          'view',
+        ],
         order: 1,
       },
     ],
@@ -267,5 +429,7 @@ export const manifest = {
     ],
   },
 
-  permissions: pluginPermissions,
+  permissions: readPermissions,
 };
+
+export default manifest;
