@@ -147,6 +147,8 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
       'activity:control',
       'activity:subscribe',
       'analytics:read',
+      'audit:read',
+      'logs:read',
     ]);
     expect(byId.get(BUILTIN_ROLE_IDS.DEVELOPER)?.permissions).toEqual([
       'projects:read',

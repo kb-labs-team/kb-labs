@@ -10,6 +10,24 @@ import { ulid } from "ulid";
  */
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error" | "fatal";
 
+/** Origin of a log record, set by platform-owned loggers. */
+export type LogOrigin = "platform" | "plugin";
+
+/** Actor category separated from the executing service/plugin/worker. */
+export type LogActorType =
+  | "user"
+  | "machine"
+  | "automation"
+  | "system"
+  | "anonymous"
+  | "local";
+
+/** Terminal outcome of a logged action or event. */
+export type LogOutcome = "success" | "denied" | "failure" | "cancelled";
+
+/** Executor category responsible for running an action on behalf of an actor. */
+export type LogExecutorType = "plugin" | "service" | "worker";
+
 /**
  * Canonical structured context available on every platform-owned log record.
  * This is the single vocabulary shared by the platform, SDK, and adapters.
@@ -30,6 +48,16 @@ export const LOG_CONTEXT_FIELDS = [
   "traceId",
   "runId",
   "executionId",
+  "tenantId",
+  "projectId",
+  "actorId",
+  "actorType",
+  "actorLabel",
+  "origin",
+  "event",
+  "outcome",
+  "targetType",
+  "targetId",
 ] as const;
 
 export type LogContextField = (typeof LOG_CONTEXT_FIELDS)[number];
@@ -78,7 +106,8 @@ export interface LogRecord {
 /**
  * Query filters for log retrieval
  */
-export interface LogQuery extends Partial<Record<LogContextField, string>> {
+export interface LogQuery
+  extends Partial<Record<Exclude<LogContextField, "event" | "outcome" | "origin">, string>> {
   /** Minimum log level (inclusive) */
   level?: LogLevel;
   /** Exact set of log levels to include (takes precedence over `level` when non-empty) */
@@ -89,6 +118,12 @@ export interface LogQuery extends Partial<Record<LogContextField, string>> {
   afterCommitSeq?: number;
   /** Filter by source */
   source?: string;
+  /** Filter by origin (platform vs plugin). */
+  origin?: LogOrigin;
+  /** Filter by event name, trailing `*` prefix, or list of names/prefixes. */
+  event?: string | readonly string[];
+  /** Filter by outcome or list of outcomes. */
+  outcome?: string | readonly string[];
   /** Start timestamp (milliseconds since epoch) */
   from?: number;
   /** End timestamp (milliseconds since epoch) */

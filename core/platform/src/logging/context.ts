@@ -1,4 +1,10 @@
-import type { ILogger, LogLevel } from "../adapters/logger.js";
+import type {
+  ILogger,
+  LogActorType,
+  LogExecutorType,
+  LogLevel,
+  LogOrigin,
+} from "../adapters/logger.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { setErrorPreviewRedactor } from "../error-envelope/sensitive-redaction.js";
 import { redactSecretsOneWay } from "../wrappers/pii-detector.js";
@@ -20,6 +26,12 @@ export interface LogCorrelationContext {
   tenantId?: string;
   projectId?: string;
   nodeId?: string;
+  actorId?: string;
+  actorType?: LogActorType;
+  actorLabel?: string;
+  origin?: LogOrigin;
+  executorType?: LogExecutorType;
+  executorId?: string;
   runId?: string;
   executionId?: string;
 }
@@ -96,11 +108,29 @@ const INHERITED_FIELDS = new Set<keyof LogContext>([
   "tenantId",
   "projectId",
   "nodeId",
+  "actorId",
+  "actorType",
+  "actorLabel",
+  "origin",
+  "executorType",
+  "executorId",
   "runId",
   "executionId",
   "pluginId",
   "pluginVersion",
   "pluginKind",
+]);
+
+/** Per-event fields that must never be stored on logger context or inherited by children. */
+const EVENT_SCOPED_FIELDS = new Set<string>([
+  "event",
+  "outcome",
+  "targetType",
+  "targetId",
+  "targetLabel",
+  "errorCode",
+  "details",
+  "credentialId",
 ]);
 
 const CONTEXT_FIELDS = new Set<string>([
@@ -129,6 +159,9 @@ function mergeContext(
     if (value === undefined) {
       continue;
     }
+    if (EVENT_SCOPED_FIELDS.has(key)) {
+      continue;
+    }
     if (
       INHERITED_FIELDS.has(key as keyof LogContext) &&
       next[key] !== undefined
@@ -154,6 +187,9 @@ function mergeRecord(
       continue;
     }
     record[key] = value;
+  }
+  if (context.origin === "plugin") {
+    record.origin = "plugin";
   }
   return record;
 }
@@ -273,7 +309,12 @@ class ContextLogger implements IContextLogger {
   }
 
   public forPlugin(context: PluginLogContext): IContextLogger {
-    return this.with({ ...context });
+    const merged = mergeContext(this.context, { ...context });
+    return new ContextLogger(
+      this.base,
+      { ...merged, origin: "plugin" },
+      this.sensitiveValues,
+    );
   }
 
   public registerSensitiveValues(values: readonly string[]): void {

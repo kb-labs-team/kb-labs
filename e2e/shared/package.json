@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./urls.js": "./src/urls.ts",
     "./auth.js": "./src/auth.ts",
+    "./auth-presets.js": "./src/auth-presets.ts",
     "./project-rest.js": "./src/project-rest.ts",
     "./project-auth-setup.js": "./src/project-auth-setup.ts",
     "./strict-oauth-loopback.js": "./src/strict-oauth-loopback.ts",

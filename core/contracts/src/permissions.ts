@@ -66,6 +66,10 @@ export const PERMISSIONS = Object.freeze({
   PROJECT_AUTOMATIONS_MANAGE: 'project:automations:manage',
   /** Manage privileged installation-wide authentication providers (Owner step-up, ADR-0063). */
   AUTH_PROVIDERS_MANAGE: 'auth:providers:manage',
+  /** Read platform-originated audit trail events in allowed org/project scope. */
+  AUDIT_READ: 'audit:read',
+  /** Read technical/operational logs in allowed org/project scope. */
+  LOGS_READ: 'logs:read',
   /** Perform administrative mutations on Marketplace Registry (ADR-0063). */
   REGISTRY_ADMIN: 'registry:admin',
 } as const);

@@ -333,11 +333,63 @@ export async function registerProjectCommandExecutionRoute(
         },
       }));
       if (controller.signal.aborted) {
+        platform.logger.info('plugin.command.executed', {
+          origin: 'platform',
+          event: 'plugin.command.executed',
+          outcome: 'cancelled',
+          actorId: callerIdentity?.userId ?? 'local-admin',
+          actorType: callerIdentity?.userId ? 'user' : 'local',
+          executorType: 'plugin',
+          executorId: body.pluginId,
+          tenantId,
+          projectId: options.projectId,
+          pluginId: body.pluginId,
+          targetType: 'plugin-command',
+          targetId: body.commandPath,
+          requestId,
+          executionId,
+          durationMs: Date.now() - startedAt,
+        });
         writeEvent(reply, { type: 'execution:cancelled', requestId, executionId, reason: 'user', durationMs: Date.now() - startedAt });
         writeEvent(reply, { type: 'execution:done', requestId, executionId, exitCode: 130, durationMs: Date.now() - startedAt });
       } else if (result.ok) {
+        platform.logger.info('plugin.command.executed', {
+          origin: 'platform',
+          event: 'plugin.command.executed',
+          outcome: 'success',
+          actorId: callerIdentity?.userId ?? 'local-admin',
+          actorType: callerIdentity?.userId ? 'user' : 'local',
+          executorType: 'plugin',
+          executorId: body.pluginId,
+          tenantId,
+          projectId: options.projectId,
+          pluginId: body.pluginId,
+          targetType: 'plugin-command',
+          targetId: body.commandPath,
+          requestId,
+          executionId,
+          durationMs: Date.now() - startedAt,
+        });
         writeEvent(reply, { type: 'execution:done', requestId, executionId, exitCode: 0, durationMs: Date.now() - startedAt, metadata: { result: redactSecrets(result.data ?? null, secrets), executionOwner: 'project-runtime', projectId: options.projectId, executionMode: platform.executionBackend.executionMode } });
       } else {
+        platform.logger.warn('plugin.command.executed', {
+          origin: 'platform',
+          event: 'plugin.command.executed',
+          outcome: 'failure',
+          actorId: callerIdentity?.userId ?? 'local-admin',
+          actorType: callerIdentity?.userId ? 'user' : 'local',
+          executorType: 'plugin',
+          executorId: body.pluginId,
+          tenantId,
+          projectId: options.projectId,
+          pluginId: body.pluginId,
+          targetType: 'plugin-command',
+          targetId: body.commandPath,
+          errorCode: result.error.envelope.code,
+          requestId,
+          executionId,
+          durationMs: Date.now() - startedAt,
+        });
         writeEvent(reply, { type: 'execution:error', requestId, executionId, error: redactSecrets(result.error.envelope, secrets) });
         writeEvent(reply, { type: 'execution:done', requestId, executionId, exitCode: 1, durationMs: Date.now() - startedAt });
       }

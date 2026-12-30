@@ -7,6 +7,10 @@ import type {
   LogRecord,
   LogQuery,
   LogQueryResponse,
+  AdminAuditLogsQuery,
+  AdminAuditLogsResponse,
+  AdminAuditExportResponse,
+  AdminAuditRelatedResponse,
   LogSummarizeRequest,
   LogSummarizeResponse,
   HistoricalDataPoint,
@@ -61,6 +65,21 @@ export interface ObservabilityDataSource {
    * Query logs with filters
    */
   queryLogs(filters: LogQuery): Promise<LogQueryResponse>;
+
+  /**
+   * Query platform-wide actor-attributed audit logs via Gateway (/api/v1/admin/logs)
+   */
+  queryAdminLogs?(filters: AdminAuditLogsQuery): Promise<AdminAuditLogsResponse>;
+
+  /**
+   * Export filtered audit logs via Gateway (/api/v1/admin/logs/export)
+   */
+  exportAdminLogs?(filters: AdminAuditLogsQuery): Promise<AdminAuditExportResponse>;
+
+  /**
+   * Fetch correlated technical logs for an audit entry (requires logs:read)
+   */
+  getAdminLogRelated?(id: string): Promise<AdminAuditRelatedResponse>;
 
   /**
    * Subscribe to live log stream

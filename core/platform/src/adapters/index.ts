@@ -145,6 +145,10 @@ export type {
   LogRecord,
   LogQuery,
   LogLevel,
+  LogOrigin,
+  LogActorType,
+  LogOutcome,
+  LogExecutorType,
   LogContextField,
 } from "./logger.js";
 export { generateLogId, LOG_CONTEXT_FIELDS } from "./logger.js";
@@ -153,7 +157,16 @@ export { generateLogId, LOG_CONTEXT_FIELDS } from "./logger.js";
 export type { ILogRingBuffer, LogRingBufferConfig } from "./log-ring-buffer.js";
 
 // Log Persistence
-export { LOG_PERSISTENCE_ERROR_FLUSH_TIMEOUT_MS } from "./log-persistence.js";
+export {
+  LOG_PERSISTENCE_ERROR_FLUSH_TIMEOUT_MS,
+  DEFAULT_LOG_RETENTION_POLICY,
+  DEFAULT_HIGH_RETENTION_EVENT_PATTERNS,
+  DEFAULT_HIGH_RETENTION_MAX_AGE_MS,
+  buildDefaultLogRetentionRules,
+  matchesLogRetentionRule,
+  resolveLogRetention,
+  computeLogExpiresAt,
+} from "./log-persistence.js";
 export type {
   ILogPersistence,
   ILogIngestor,
@@ -161,6 +174,10 @@ export type {
   CommittedLogIngestResult,
   LogPersistenceConfig,
   LogRetentionPolicy,
+  LogRetentionRule,
+  LogRetentionRuleMatch,
+  LogRetentionCandidate,
+  ResolvedLogRetention,
 } from "./log-persistence.js";
 
 // Log Reader

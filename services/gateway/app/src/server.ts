@@ -96,6 +96,7 @@ import { createLlmBudgetGuard } from "./llm/budget-guard.js";
 import { registerTelemetryRoutes } from "./telemetry/routes.js";
 import { registerPlatformRoutes } from "./platform/routes.js";
 import { registerGatewayAdminRoutes, type PlatformAdminMeta } from "./platform/admin-routes.js";
+import { registerAuditLogsRoutes } from "./platform/audit-logs-routes.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { registerAggregatedDocsRoutes } from "./docs/routes.js";
 import { HostRegistry } from "./hosts/registry.js";
@@ -2908,6 +2909,7 @@ export async function createServer(
       {
         authEnabled: access.authEnabled,
         pdp: userAuth?.pdp,
+        securityAudit: userAuth?.securityAudit,
         catalog: userAuth?.catalog,
         getManifests:
           !userAuth?.catalog && webhookManifests?.length ? () => webhookManifests : undefined,
@@ -2969,6 +2971,14 @@ export async function createServer(
       ...(platformAdmin?.getAdminMeta ? { getAdminMeta: platformAdmin.getAdminMeta } : {}),
       getDocument: () => (app as unknown as { swagger(): { paths?: Record<string, unknown> } }).swagger(),
     });
+    registerAuditLogsRoutes(
+      scope as unknown as Parameters<typeof registerAuditLogsRoutes>[0],
+      {
+        docs: userAuth?.docs,
+        pdp: userAuth?.pdp,
+        authEnabled: access.authEnabled,
+      },
+    );
 
     // Aggregated docs — /openapi-merged.json + /docs-all
     registerAggregatedDocsRoutes(

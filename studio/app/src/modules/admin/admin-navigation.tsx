@@ -33,6 +33,14 @@ export function adminNavigation(
   }
 
   const accessChildren: NavigationItem[] = [];
+  if (access.canViewAudit) {
+    accessChildren.push({
+      key: 'admin-audit',
+      label: dict.audit,
+      path: '/admin/audit',
+      icon: <UIIcon name="scroll-text" size="base" />,
+    });
+  }
   if (access.canViewUsers || access.canViewInvites) {
     accessChildren.push({
       key: 'admin-users',

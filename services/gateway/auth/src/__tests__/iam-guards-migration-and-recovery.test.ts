@@ -206,6 +206,41 @@ describe('IAM Guards, Full-Impact Privilege Ceiling, Non-Guessing Migration, and
 
     const events = await audit.listByTenant(TENANT, { outcome: 'conflict' });
     expect(events.length).toBeGreaterThanOrEqual(blockedOps.length + 1);
+
+    // Unified logs doc should include resolved actorLabel & targetLabel for blocked Owner mutations
+    const rawLogs = await docs.find<{ id: string; logId: string; fields: Record<string, unknown>; [key: string]: unknown }>('logs', {
+      'fields.event': { $eq: 'owner.mutation.blocked:disable' },
+    });
+    expect(rawLogs[0]?.fields.actorLabel).toBe('admin2@corp.test');
+    expect(rawLogs[0]?.fields.targetLabel).toBe('owner@corp.test');
+
+    // System lifecycle audit entries without actorId/actorType default to actorType: 'system'
+    const sysEvent = await audit.append({
+      tenantId: TENANT,
+      action: 'auth.provider.registered',
+      outcome: 'info',
+    });
+    const sysLogs = await docs.find<{ id: string; logId: string; fields: Record<string, unknown> }>('logs', {
+      logId: { $eq: sysEvent.eventId },
+    });
+    expect(sysLogs[0]?.fields.actorType).toBe('system');
+
+    // SecurityAuditStore honors configured retention.rules instead of hardcoded 90-day TTL (P1-03)
+    const customAudit = new SecurityAuditStore(docs, {
+      now: () => now,
+      retention: {
+        rules: [{ match: { event: ['rbac.*'] }, maxAgeMs: 60_000 }],
+      },
+    });
+    const shortEv = await customAudit.append({
+      tenantId: TENANT,
+      action: 'rbac.role.created',
+      outcome: 'allow',
+    });
+    const shortLogs = await docs.find<{ id: string; logId: string; expiresAt?: number }>('logs', {
+      logId: { $eq: shortEv.eventId },
+    });
+    expect(shortLogs[0]?.expiresAt).toBe(now + 60_000);
   });
 
   // case: S-400.4

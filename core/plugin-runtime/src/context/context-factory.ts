@@ -266,6 +266,14 @@ export function createPluginContextV3<TConfig = unknown>(
 
   // 5.1. Enrich logger with host context (observability fields)
   const loggerMeta = getLoggerMetadataFromHost(sanitizedHostContext);
+  const resolvedActorType =
+    mode === 'local'
+      ? 'local'
+      : caller.principalType === 'platform-app' || caller.principalType === 'machine'
+        ? 'machine'
+        : caller.principalType === 'automation'
+          ? 'automation'
+          : 'user';
   const protectedLogger = createContextLogger(governedPlatform.logger, {
     applicationId: String(loggerMeta.applicationId ?? "plugin-runtime"),
     serviceId: String(loggerMeta.serviceId ?? "plugin-runtime"),
@@ -276,6 +284,10 @@ export function createPluginContextV3<TConfig = unknown>(
       ...loggerMeta,
       tenantId: executionScope.tenantId,
       projectId: executionScope.projectId,
+      actorId: caller.userId ?? caller.principalId,
+      actorType: resolvedActorType,
+      executorType: 'plugin',
+      executorId: descriptor.pluginId,
       requestId,
       traceId,
       spanId,

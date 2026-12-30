@@ -29,7 +29,11 @@ import {
   type ILogger,
 } from '@kb-labs/core-platform';
 import { ExecuteRequestSchema, type ExecutionEventMessage } from '@kb-labs/gateway-contracts';
-import type { IPolicyDecisionPoint, UnifiedPolicyDecisionPoint } from '@kb-labs/gateway-auth';
+import type {
+  IPolicyDecisionPoint,
+  SecurityAuditStore,
+  UnifiedPolicyDecisionPoint,
+} from '@kb-labs/gateway-auth';
 import {
   getHandlerPermissions,
   getHandlerWorkspaceMode,
@@ -60,6 +64,7 @@ export type ProjectResidencyPolicy = 'local-only' | 'prefer-local' | 'prefer-clo
 export interface ExecuteRouteOptions {
   readonly authEnabled?: boolean;
   readonly pdp?: IPolicyDecisionPoint;
+  readonly securityAudit?: SecurityAuditStore;
   readonly catalog?: IEntityRegistry;
   readonly getManifests?: () => readonly { pluginId: string; manifest: ManifestV3 }[];
   readonly leaseQueue?: ExecutionLeaseQueue;
@@ -493,6 +498,51 @@ export function registerExecuteRoutes(
 
       const isPatCaller = auth.source === 'api-token' || request.principal?.kind === 'pat';
       const enforceRbacForRequest = options.authEnabled === true || isPatCaller;
+      const actorType =
+        auth.namespaceId === 'local'
+          ? 'local'
+          : auth.source === 'api-token' || auth.type === 'user'
+            ? 'user'
+            : 'machine';
+
+      const recordExecuteAudit = async (payload: {
+        outcome: 'allow' | 'deny';
+        terminalOutcome: 'success' | 'denied' | 'failure' | 'cancelled';
+        code?: string;
+        details?: Record<string, unknown>;
+      }): Promise<void> => {
+        if (!options.securityAudit) {
+          return;
+        }
+        try {
+          await options.securityAudit.append({
+            tenantId: auth.namespaceId,
+            ...(projectId ? { projectId } : {}),
+            action: 'plugin.executed',
+            actorId: auth.userId,
+            actorType,
+            executorType: 'plugin',
+            executorId: pluginId,
+            targetType: 'plugin',
+            targetId: pluginId,
+            targetLabel: pluginId,
+            ...(auth.tokenId ? { credentialId: auth.tokenId } : {}),
+            outcome: payload.outcome,
+            terminalOutcome: payload.terminalOutcome,
+            ...(payload.code ? { code: payload.code } : {}),
+            executionId,
+            requestId,
+            details: { handlerRef, ...(payload.details ?? {}) },
+          });
+        } catch (auditErr) {
+          logger.warn('Failed to persist plugin.executed audit record', {
+            executionId,
+            pluginId,
+            terminalOutcome: payload.terminalOutcome,
+            error: auditErr instanceof Error ? auditErr.message : String(auditErr),
+          });
+        }
+      };
 
       // Fail-closed untrusted plugin execution gate (S-433.1–S-433.2, ADR-0061, S-244.4):
       // Allow untrusted code only when the host explicitly attests container isolation.
@@ -565,6 +615,11 @@ export function registerExecuteRoutes(
 
       if (enforceRbacForRequest) {
         if (!isUnifiedPdp(options.pdp)) {
+          await recordExecuteAudit({
+            outcome: 'deny',
+            terminalOutcome: 'failure',
+            code: 'KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE',
+          });
           return reply.code(503).send({
             ok: false,
             error: createErrorEnvelope('KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE', {
@@ -574,6 +629,11 @@ export function registerExecuteRoutes(
           });
         }
         if (!projectId || !projectId.trim()) {
+          await recordExecuteAudit({
+            outcome: 'deny',
+            terminalOutcome: 'denied',
+            code: 'KB_AUTH_PROJECT_SCOPE_REQUIRED',
+          });
           return reply.code(400).send({
             ok: false,
             error: createErrorEnvelope('KB_AUTH_PROJECT_SCOPE_REQUIRED', {
@@ -920,6 +980,7 @@ export function registerExecuteRoutes(
             { executionId, requestId, signal, config: undefined, write: writeEvent },
             () => options.controlPlaneExecutor!(dispatchPayload),
           );
+          await recordExecuteAudit({ outcome: 'allow', terminalOutcome: 'success' });
           writeEvent({
             type: 'execution:done',
             requestId,
@@ -933,6 +994,7 @@ export function registerExecuteRoutes(
           });
         } catch (err) {
           if (err instanceof CancelledError) {
+            await recordExecuteAudit({ outcome: 'allow', terminalOutcome: 'cancelled' });
             writeEvent({
               type: 'execution:cancelled',
               requestId,
@@ -952,6 +1014,11 @@ export function registerExecuteRoutes(
               err instanceof ErrorEnvelopeError
                 ? err.envelope
                 : createErrorEnvelope('KB_RUNTIME_UNEXPECTED', { correlationId: requestId });
+            await recordExecuteAudit({
+              outcome: 'allow',
+              terminalOutcome: 'failure',
+              code: envelope.code,
+            });
             writeEvent({
               type: 'execution:error',
               requestId,

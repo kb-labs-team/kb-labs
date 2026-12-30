@@ -253,6 +253,33 @@ function isLocalStudioRequest(request: FastifyRequest): boolean {
   }
 }
 
+function attachActorToRequestLogger(request: FastifyRequest, auth: AuthContext | undefined): void {
+  if (!auth || !request.kbLogger) {
+    return;
+  }
+  const actorType =
+    auth.namespaceId === 'local'
+      ? 'local'
+      : auth.source === 'api-token' || auth.type === 'user'
+        ? 'user'
+        : 'machine';
+  const bindings: Record<string, unknown> = {
+    tenantId: auth.namespaceId,
+    actorId: auth.userId,
+    actorType,
+    ...(auth.projectId ? { projectId: auth.projectId } : {}),
+  };
+  const logger = request.kbLogger as {
+    with?: (ctx: Record<string, unknown>) => FastifyRequest['kbLogger'];
+    child?: (ctx: Record<string, unknown>) => FastifyRequest['kbLogger'];
+  };
+  if (typeof logger.with === 'function') {
+    request.kbLogger = logger.with(bindings);
+  } else if (typeof logger.child === 'function') {
+    request.kbLogger = logger.child(bindings);
+  }
+}
+
 /** The single gateway authentication hook. It authenticates users first, then machine tokens. */
 export function createAuthMiddleware(
   cache: ICache,
@@ -427,6 +454,7 @@ export function createAuthMiddleware(
         : isLocalOp
           ? { ...baseCtx, assurance: 'owner-reauthenticated' }
           : { ...baseCtx, assurance: 'none' };
+      attachActorToRequestLogger(request, request.authContext);
       Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
       return;
     }

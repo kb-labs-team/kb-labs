@@ -3,7 +3,7 @@
  * Bootstrap workflow daemon - initialize platform, engine, worker, and HTTP server
  */
 
-import { createConfiguredActivityService } from "@kb-labs/core-platform";
+import { createConfiguredActivityService, type LogRetentionPolicy } from "@kb-labs/core-platform";
 import { makeAssemblyHook } from "@kb-labs/plugin-runtime";
 import {
   WaitEventStore,
@@ -187,6 +187,15 @@ export async function setup({
   const activityService = await createConfiguredActivityService(platform.documentDatabase, platform.config);
   const activityProducers = new WorkflowAdmission();
   const leaseRenewals = new WorkflowAdmission();
+  const workflowLogRetention = (
+    runtime.effectiveConfig as {
+      platform?: {
+        adapterOptions?: {
+          logPersistence?: { retention?: LogRetentionPolicy };
+        };
+      };
+    }
+  )?.platform?.adapterOptions?.logPersistence?.retention;
   const engine = new WorkflowEngine({
     activityService,
     // Standalone local installations have a single trusted namespace.
@@ -194,6 +203,7 @@ export async function setup({
     cache: platform.cache,
     storage: platform.storage,
     documentDatabase: platform.documentDatabase,
+    ...(workflowLogRetention ? { logRetention: workflowLogRetention } : {}),
     events: platform.eventBus,
     logger: createWorkflowLogger("engine", "workflow.engine"),
     analytics: platform.analytics,

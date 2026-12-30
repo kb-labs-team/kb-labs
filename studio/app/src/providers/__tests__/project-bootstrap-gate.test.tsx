@@ -35,9 +35,9 @@ function ScopedRequestProbe() {
   return <div data-testid="main-shell">Studio shell</div>;
 }
 
-function renderGate() {
+function renderGate(initialEntry = '/dashboard?tab=overview#summary') {
   return render(
-    <MemoryRouter initialEntries={['/dashboard?tab=overview#summary']}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <DataSourcesContext.Provider value={sources}>
         <ProjectContextProvider>
           <ProjectBootstrapGate><ScopedRequestProbe /></ProjectBootstrapGate>
@@ -109,6 +109,15 @@ describe('ProjectBootstrapGate', () => {
     expect(screen.queryByTestId('main-shell')).toBeNull();
     expect(query.scopedRequest).not.toHaveBeenCalled();
     await waitFor(() => expect(window.localStorage.getItem('kb-studio-active-project')).toBeNull());
+  });
+
+  it('allows org-scoped /admin/* routes to render when the user has zero accessible projects', async () => {
+    query.result = { data: [], isLoading: false, isSuccess: true, isError: false, isFetching: false };
+    renderGate('/admin/audit');
+
+    expect(screen.getByTestId('main-shell')).toBeTruthy();
+    expect(screen.queryByTestId('project-onboarding')).toBeNull();
+    expect(query.scopedRequest).toHaveBeenCalledOnce();
   });
 
   it('selects a valid project before mounting the main shell', async () => {

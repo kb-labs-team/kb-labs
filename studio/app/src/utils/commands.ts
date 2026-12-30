@@ -70,6 +70,8 @@ export function getCommands(config: CommandsConfig): Command[] {
       path: PLATFORM_ADMIN_PATHS.CONFIGURATION, icon: icon('file-json'), priority: 70 },
     { id: 'nav-api-routes', title: 'API routes', category: 'navigation',
       path: PLATFORM_ADMIN_PATHS.API_ROUTES, icon: icon('list-tree'), priority: 70 },
+    { id: 'nav-audit', title: 'Audit log', category: 'navigation', path: '/admin/audit',
+      icon: icon('scroll-text'), tags: ['audit', 'security', 'logs', 'rbac'], priority: 72 },
     { id: 'nav-users', title: 'People', category: 'navigation', path: '/admin/users',
       icon: icon('users'), tags: ['users', 'members', 'invites'], priority: 70 },
     { id: 'nav-invites', title: 'Invites', category: 'navigation', path: '/admin/invites',

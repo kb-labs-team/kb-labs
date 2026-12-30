@@ -60,5 +60,10 @@ export const manifest: AdapterManifest = {
       default: 10000,
       description: "Maximum number of buffered log records kept in memory.",
     },
+    retention: {
+      type: "object",
+      description:
+        "Declarative retention policy including ordered `rules` (first-match-wins with `match`, `maxAgeMs`, `immediateFlush`), `enableCleanup`, `cleanupIntervalMs`, and per-level fallback TTLs.",
+    },
   },
 };

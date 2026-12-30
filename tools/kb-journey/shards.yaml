@@ -23,6 +23,7 @@ shards:
       - suites/auth/access-and-invites.journey.yaml
       - suites/auth/adapter-and-identity.journey.yaml
       - suites/auth/admin-and-settings-secured.journey.yaml
+      - suites/auth/audit-and-actor-logs.journey.yaml
       - suites/auth/delegated-iam-and-project-rbac.journey.yaml
       - suites/auth/plugin-perimeter-and-capabilities.journey.yaml
   - name: marketplace
@@ -54,6 +55,7 @@ shards:
       - suites/studio/admin-and-settings-local.journey.yaml
       - suites/studio/agent-chat-experience.journey.yaml
       - suites/studio/marketplace-ux-and-adapters.journey.yaml
+      - suites/studio/audit-and-logs.journey.yaml
       - suites/studio/platform-updates.journey.yaml
       - suites/studio/release-train-and-parity.journey.yaml
       - suites/studio/responsive-i18n-and-plugins.journey.yaml

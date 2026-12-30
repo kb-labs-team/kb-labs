@@ -12,6 +12,9 @@ const config = {
     canViewMcp: false,
     canViewUsers: false,
     canViewInvites: false,
+    canViewAudit: false,
+    canViewLogs: false,
+    isLocal: false,
     isMachine: false,
   },
 };

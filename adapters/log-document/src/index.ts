@@ -23,7 +23,11 @@
  * etc.) and keep this layer simple.
  */
 
-import { LOG_CONTEXT_FIELDS } from "@kb-labs/sdk/adapters";
+import {
+  LOG_CONTEXT_FIELDS,
+  computeLogExpiresAt,
+  resolveLogRetention,
+} from "@kb-labs/sdk/adapters";
 import type {
   ILogPersistence,
   CommittedLogIngestItem,
@@ -34,6 +38,7 @@ import type {
   LogQuery,
   LogLevel,
   IDocumentDatabase,
+  IDocumentTransaction,
   DocumentFilter,
   BaseDocument,
 } from "@kb-labs/sdk/adapters";
@@ -43,6 +48,7 @@ export { manifest } from "./manifest.js";
 interface LogDoc extends BaseDocument {
   logId: string;
   timestamp: number;
+  expiresAt?: number;
   level: LogLevel;
   message: string;
   fields: Record<string, unknown>;
@@ -62,6 +68,51 @@ const DEFAULT_MAX_BUFFER_SIZE = 10_000;
 const IN_QUERY_CHUNK_SIZE = 500;
 const DEFAULT_QUERY_LIMIT = 100;
 const MAX_QUERY_LIMIT = 10_000;
+const RETENTION_BATCH_SIZE = 500;
+const MAX_CLEANUP_BATCHES_PER_RUN = 20;
+
+interface LogCursorPayload {
+  timestamp: number;
+  logId: string;
+}
+
+function encodeCursor(doc: { timestamp: number; logId: string }): string {
+  const payload: LogCursorPayload = { timestamp: doc.timestamp, logId: doc.logId };
+  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+}
+
+function decodeCursor(raw: string): LogCursorPayload | null {
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as unknown;
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      "timestamp" in parsed &&
+      "logId" in parsed &&
+      typeof (parsed as LogCursorPayload).timestamp === "number" &&
+      Number.isFinite((parsed as LogCursorPayload).timestamp) &&
+      typeof (parsed as LogCursorPayload).logId === "string" &&
+      (parsed as LogCursorPayload).logId.length > 0
+    ) {
+      return {
+        timestamp: (parsed as LogCursorPayload).timestamp,
+        logId: (parsed as LogCursorPayload).logId,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function isSqliteBusyError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "SQLITE_BUSY"
+  );
+}
 
 export interface DocumentLogPersistenceConfig extends LogPersistenceConfig {
   /** Maximum number of buffered log records kept in memory (default: 10000). */
@@ -154,7 +205,7 @@ export class DocumentLogPersistence implements ILogPersistence {
       | "maxAgeInfo"
       | "cleanupIntervalMs"
     >
-  >;
+  > & Pick<LogRetentionPolicy, "rules">;
 
   private buffer: LogRecord[] = [];
   private droppedCount = 0;
@@ -265,10 +316,17 @@ export class DocumentLogPersistence implements ILogPersistence {
         { path: "commitSeq" },
         { path: "dedupKey", unique: true, sparse: true },
         { path: "timestamp" },
+        { path: ["timestamp", "logId"] },
+        { path: "expiresAt" },
         { path: "level" },
         { path: "source" },
         { path: "fields.reasonCode" },
         { path: "fields.logKind" },
+        { path: ["fields.tenantId", "timestamp", "logId"] },
+        { path: ["fields.tenantId", "fields.projectId", "timestamp", "logId"] },
+        { path: ["fields.tenantId", "fields.actorId", "timestamp"] },
+        { path: ["fields.tenantId", "fields.event", "timestamp"] },
+        { path: ["fields.origin", "timestamp"] },
         { path: ["fields.projectId", "commitSeq"] },
         { path: ["fields.nodeId", "commitSeq"] },
         { path: ["fields.projectId", "timestamp"] },
@@ -334,16 +392,53 @@ export class DocumentLogPersistence implements ILogPersistence {
     );
   }
 
+  private toLogDoc(
+    record: LogRecord,
+    extra?: { commitSeq?: number },
+  ): Omit<LogDoc, "id" | "createdAt" | "updatedAt"> {
+    const resolved = resolveLogRetention(record, this.retention);
+    const expiresAt = computeLogExpiresAt(record.timestamp, resolved.maxAgeMs);
+    const baseFields =
+      extra?.commitSeq !== undefined
+        ? { ...record.fields, _commitSeq: extra.commitSeq }
+        : record.fields;
+    return {
+      logId: record.id,
+      timestamp: record.timestamp,
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+      level: record.level,
+      message: record.message,
+      fields:
+        expiresAt === undefined
+          ? { ...baseFields, retentionUnlimited: true }
+          : baseFields,
+      source: record.source,
+      ...(extra?.commitSeq !== undefined ? { commitSeq: extra.commitSeq } : {}),
+    };
+  }
+
   // ──────────────────────────────────────────────────────────────────────────
-  // Write path (buffered)
+  // Write paths (durable/transactional + buffered)
   // ──────────────────────────────────────────────────────────────────────────
+
+  async append(
+    record: LogRecord,
+    options?: { tx?: IDocumentTransaction },
+  ): Promise<void> {
+    if (!options?.tx) {
+      await this.ensureInitialised();
+    }
+    const target = options?.tx ?? this.docs;
+    await target.insertOne<LogDoc>(this.collection, this.toLogDoc(record));
+  }
 
   async write(record: LogRecord): Promise<void> {
     if (this.closed || this.shouldDropRecord(record)) {
       return;
     }
+    const resolved = resolveLogRetention(record, this.retention);
     this.enqueueRecords([record]);
-    if (record.level === "error" || record.level === "fatal") {
+    if (resolved.immediateFlush || record.level === "error" || record.level === "fatal") {
       await this.flush();
       return;
     }
@@ -406,18 +501,9 @@ export class DocumentLogPersistence implements ILogPersistence {
                   return;
                 }
                 const firstSeq = await this.allocateCommitSeqRangeIn(db, toWrite.length);
-                const docs = toWrite.map((r, idx) => {
-                  const commitSeq = firstSeq + idx;
-                  return {
-                    logId: r.id,
-                    timestamp: r.timestamp,
-                    level: r.level,
-                    message: r.message,
-                    fields: { ...r.fields, _commitSeq: commitSeq },
-                    source: r.source,
-                    commitSeq,
-                  };
-                });
+                const docs = toWrite.map((r, idx) =>
+                  this.toLogDoc(r, { commitSeq: firstSeq + idx }),
+                );
                 await db.insertMany<LogDoc>(this.collection, docs);
               });
               committed = true;
@@ -445,15 +531,10 @@ export class DocumentLogPersistence implements ILogPersistence {
                       return;
                     }
                     const firstSeq = await this.allocateCommitSeqRangeIn(db, 1);
-                    await db.insertOne<LogDoc>(this.collection, {
-                      logId: record.id,
-                      timestamp: record.timestamp,
-                      level: record.level,
-                      message: record.message,
-                      fields: { ...record.fields, _commitSeq: firstSeq },
-                      source: record.source,
-                      commitSeq: firstSeq,
-                    });
+                    await db.insertOne<LogDoc>(
+                      this.collection,
+                      this.toLogDoc(record, { commitSeq: firstSeq }),
+                    );
                   });
                   break;
                 } catch (singleErr) {
@@ -585,20 +666,11 @@ export class DocumentLogPersistence implements ILogPersistence {
 
           const firstSeq = await this.allocateCommitSeqRangeIn(db, pending.length);
           const docs: Array<Omit<LogDoc, "id" | "createdAt" | "updatedAt">> =
-            pending.map((entry, idx) => {
-              const commitSeq = firstSeq + idx;
-              return {
-                logId: entry.item.record.id,
-                timestamp: entry.item.record.timestamp,
-                level: entry.item.record.level,
-                message: entry.item.record.message,
-                fields: { ...entry.item.record.fields, _commitSeq: commitSeq },
-                source: entry.item.record.source,
-                commitSeq,
-                dedupKey: entry.dedupKey,
-                payloadFingerprint: entry.item.payloadFingerprint,
-              };
-            });
+            pending.map((entry, idx) => ({
+              ...this.toLogDoc(entry.item.record, { commitSeq: firstSeq + idx }),
+              dedupKey: entry.dedupKey,
+              payloadFingerprint: entry.item.payloadFingerprint,
+            }));
 
           await db.insertMany<LogDoc>(this.collection, docs);
           for (const doc of docs) {
@@ -676,13 +748,7 @@ export class DocumentLogPersistence implements ILogPersistence {
             }
             const commitSeq = await this.allocateCommitSeqRangeIn(db, 1);
             const doc: Omit<LogDoc, "id" | "createdAt" | "updatedAt"> = {
-              logId: entry.item.record.id,
-              timestamp: entry.item.record.timestamp,
-              level: entry.item.record.level,
-              message: entry.item.record.message,
-              fields: { ...entry.item.record.fields, _commitSeq: commitSeq },
-              source: entry.item.record.source,
-              commitSeq,
+              ...this.toLogDoc(entry.item.record, { commitSeq }),
               dedupKey: entry.dedupKey,
               payloadFingerprint: entry.item.payloadFingerprint,
             };
@@ -750,6 +816,48 @@ export class DocumentLogPersistence implements ILogPersistence {
   // ──────────────────────────────────────────────────────────────────────────
   // Read path
   // ──────────────────────────────────────────────────────────────────────────
+
+  async queryCursor(
+    query: LogQuery,
+    options?: { limit?: number; cursor?: string },
+  ): Promise<{ logs: LogRecord[]; nextCursor?: string; hasMore: boolean }> {
+    await this.ensureInitialised();
+    const limit = clampLimit(options?.limit);
+    const baseFilter = buildFilter(query);
+    const decoded = options?.cursor ? decodeCursor(options.cursor) : null;
+    const cursorClause: DocumentFilter<LogDoc> | null = decoded
+      ? {
+          $or: [
+            { timestamp: { $lt: decoded.timestamp } },
+            {
+              $and: [
+                { timestamp: { $eq: decoded.timestamp } },
+                { logId: { $lt: decoded.logId } },
+              ],
+            },
+          ],
+        }
+      : null;
+    const filter: DocumentFilter<LogDoc> =
+      cursorClause === null
+        ? baseFilter
+        : Object.keys(baseFilter).length === 0
+          ? cursorClause
+          : { $and: [baseFilter, cursorClause] };
+
+    const docs = await this.docs.find<LogDoc>(this.collection, filter, {
+      sort: { timestamp: -1, logId: -1 },
+      limit: limit + 1,
+    });
+    const hasMore = docs.length > limit;
+    const slice = hasMore ? docs.slice(0, limit) : docs;
+    const last = slice[slice.length - 1];
+    return {
+      logs: slice.map(toLogRecord),
+      hasMore,
+      ...(hasMore && last ? { nextCursor: encodeCursor(last) } : {}),
+    };
+  }
 
   async query(
     query: LogQuery,
@@ -920,33 +1028,126 @@ export class DocumentLogPersistence implements ILogPersistence {
   }
 
   private async executeRetention(): Promise<void> {
-    const now = Date.now();
+    await this.runRetentionOnce(Date.now());
+  }
+
+  /**
+   * Delete expired documents using indexed `expiresAt` in bounded batches,
+   * and migrate/clean legacy rows missing `expiresAt` according to their true rule.
+   */
+  async runRetentionOnce(now: number = Date.now()): Promise<number> {
     try {
-      await this.expire(["trace", "debug"], this.retention.maxAgeDebug, now);
-      // Keep node lifecycle info records longer than general execution info logs.
-      const infoCutoff = this.retention.maxAgeInfo > 0 ? now - this.retention.maxAgeInfo : now + 1;
-      await this.docs.deleteMany<LogDoc>(this.collection, {
-        $and: [
-          { level: { $eq: "info" } },
-          { ["fields.logKind"]: { $ne: "lifecycle" } } as DocumentFilter<LogDoc>,
-          { timestamp: { $lt: infoCutoff } },
-        ],
-      });
-      const lifecycleCutoff =
-        this.retention.maxAgeLifecycle > 0 ? now - this.retention.maxAgeLifecycle : now + 1;
-      await this.docs.deleteMany<LogDoc>(this.collection, {
-        $and: [
-          { level: { $eq: "info" } },
-          { ["fields.logKind"]: { $eq: "lifecycle" } } as DocumentFilter<LogDoc>,
-          { timestamp: { $lt: lifecycleCutoff } },
-        ],
-      });
-      await this.expire(["warn"], this.retention.maxAgeWarn, now);
-      await this.expire(["error"], this.retention.maxAgeError, now);
-      await this.expire(["fatal"], this.retention.maxAgeFatal, now);
-    } catch {
-      /* retention failures should not propagate — they're best-effort cleanup */
+      await this.ensureInitialised();
+    } catch (error) {
+      if (isSqliteBusyError(error)) {
+        return 0;
+      }
+      throw error;
     }
+
+    let totalDeleted = 0;
+
+    for (let batch = 0; batch < MAX_CLEANUP_BATCHES_PER_RUN; batch += 1) {
+      try {
+        const expired = await this.docs.find<LogDoc>(
+          this.collection,
+          { expiresAt: { $lte: now } },
+          { sort: { expiresAt: 1 }, limit: RETENTION_BATCH_SIZE },
+        );
+        if (expired.length === 0) {
+          break;
+        }
+        const ids = expired.map((doc) => doc.logId);
+        totalDeleted += await this.docs.deleteMany<LogDoc>(this.collection, {
+          logId: { $in: ids },
+        });
+        if (expired.length < RETENTION_BATCH_SIZE) {
+          break;
+        }
+      } catch (error) {
+        if (isSqliteBusyError(error)) {
+          break;
+        }
+        throw error;
+      }
+    }
+
+    // Legacy cleanup / migration for pre-migration docs missing `expiresAt` (bounded per run).
+    // Filter out `fields.retentionUnlimited: true` in the query so unlimited rows cannot starve cleanup,
+    // and evaluate each legacy doc against its true retention rule (never blindly applying `maxAgeInfo`).
+    try {
+      const legacyDocs = await this.docs.find<LogDoc>(
+        this.collection,
+        {
+          $and: [
+            { expiresAt: { $exists: false } },
+            { "fields.retentionUnlimited": { $ne: true } },
+          ],
+        } as DocumentFilter<LogDoc>,
+        { sort: { timestamp: 1 }, limit: RETENTION_BATCH_SIZE },
+      );
+      const deletableIds: string[] = [];
+      for (const doc of legacyDocs) {
+        if (doc.fields?.retentionUnlimited === true) {
+          continue;
+        }
+        // Keep origin/master lifecycle retention when no explicit rules override it.
+        if (
+          !this.retention.rules?.length &&
+          doc.level === "info" &&
+          doc.fields?.logKind === "lifecycle" &&
+          typeof doc.fields?.event !== "string"
+        ) {
+          const cutoff = this.retention.maxAgeLifecycle > 0 ? now - this.retention.maxAgeLifecycle : now + 1;
+          if (doc.timestamp < cutoff) {
+            deletableIds.push(doc.logId);
+          } else if (this.retention.maxAgeLifecycle > 0) {
+            await this.docs.updateOne<LogDoc>(
+              this.collection,
+              { logId: doc.logId },
+              { $set: { expiresAt: doc.timestamp + this.retention.maxAgeLifecycle } },
+            );
+          }
+          continue;
+        }
+        const record: LogRecord = {
+          id: doc.logId,
+          timestamp: doc.timestamp,
+          level: doc.level,
+          message: doc.message,
+          fields: doc.fields ?? {},
+          source: doc.source,
+        };
+        const policy = resolveLogRetention(record, this.retention);
+        const computed = computeLogExpiresAt(doc.timestamp, policy.maxAgeMs);
+        if (computed === undefined) {
+          await this.docs.updateOne<LogDoc>(
+            this.collection,
+            { logId: doc.logId },
+            { $set: { fields: { ...(doc.fields ?? {}), retentionUnlimited: true } } },
+          );
+        } else if (computed <= now) {
+          deletableIds.push(doc.logId);
+        } else {
+          await this.docs.updateOne<LogDoc>(
+            this.collection,
+            { logId: doc.logId },
+            { $set: { expiresAt: computed } },
+          );
+        }
+      }
+      if (deletableIds.length > 0) {
+        totalDeleted += await this.docs.deleteMany<LogDoc>(this.collection, {
+          logId: { $in: deletableIds },
+        });
+      }
+    } catch (error) {
+      if (!isSqliteBusyError(error)) {
+        // Ignore adapters that do not support $exists/$ne cleanly.
+      }
+    }
+
+    return totalDeleted;
   }
 
   private async expire(
@@ -959,6 +1160,34 @@ export class DocumentLogPersistence implements ILogPersistence {
       maxAge > 0 ? now - maxAge : now + 1,
     );
   }
+}
+
+function buildPatternClause(
+  fieldPath: string,
+  value: string | readonly string[] | undefined,
+): DocumentFilter<LogDoc> | null {
+  if (value === undefined) {
+    return null;
+  }
+  const list = Array.isArray(value) ? value : [value];
+  const normalized = list
+    .map((v) => (typeof v === "string" ? v.trim() : ""))
+    .filter(Boolean);
+  if (normalized.length === 0) {
+    return null;
+  }
+  const hasPrefix = normalized.some((v) => v.endsWith("*"));
+  if (!hasPrefix) {
+    return normalized.length === 1
+      ? { [fieldPath]: { $eq: normalized[0] } }
+      : { [fieldPath]: { $in: normalized } };
+  }
+  const clauses: Array<DocumentFilter<LogDoc>> = normalized.map((entry) =>
+    entry.endsWith("*")
+      ? { [fieldPath]: { $startsWith: entry.slice(0, -1) } }
+      : { [fieldPath]: { $eq: entry } },
+  );
+  return clauses.length === 1 ? clauses[0]! : { $or: clauses };
 }
 
 const buildFilter = (query: LogQuery): DocumentFilter<LogDoc> => {
@@ -988,6 +1217,27 @@ const buildFilter = (query: LogQuery): DocumentFilter<LogDoc> => {
     if (value !== undefined) {
       clauses.push({ [`fields.${field}`]: { $eq: value } });
     }
+  }
+  const ext = query as Record<string, unknown>;
+  for (const extraField of [
+    "eventId",
+    "actorId",
+    "actorType",
+    "actorLabel",
+    "origin",
+    "outcome",
+    "targetType",
+    "targetId",
+    "credentialId",
+  ]) {
+    const v = ext[extraField];
+    if (typeof v === "string" && v.length > 0 && !(LOG_CONTEXT_FIELDS as readonly string[]).includes(extraField)) {
+      clauses.push({ [`fields.${extraField}`]: { $eq: v } });
+    }
+  }
+  const eventFilter = buildPatternClause("fields.event", ext["event"] as string | readonly string[] | undefined);
+  if (eventFilter) {
+    clauses.push(eventFilter);
   }
   if (clauses.length === 0) {
     return {};

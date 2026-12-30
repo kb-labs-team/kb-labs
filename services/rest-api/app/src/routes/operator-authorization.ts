@@ -11,6 +11,73 @@ export function isSecuredRestMode(env: NodeJS.ProcessEnv = process.env): boolean
   return Boolean(env.GATEWAY_INTERNAL_SECRET) || isSecuredTopology;
 }
 
+export interface RestLogAccessScope {
+  readonly tenantId?: string;
+  readonly projectId?: string;
+  readonly userId?: string;
+  readonly permissions: readonly string[];
+}
+
+/**
+ * Authorize REST log/audit routes with explicit `logs:read` or `audit:read` permission
+ * and return the verified server-side tenant/project scope.
+ */
+export async function requireRestLogPermission(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  permission: Permission | readonly Permission[] = PERMISSIONS.LOGS_READ,
+): Promise<RestLogAccessScope | null> {
+  if (!isSecuredRestMode()) {
+    return {
+      tenantId: undefined,
+      projectId: undefined,
+      userId: 'local-admin',
+      permissions: ['*'],
+    };
+  }
+  const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
+  if (
+    identity.kind === 'identity' &&
+    identity.auth.source !== 'host-runner' &&
+    identity.auth.source !== 'platform-app'
+  ) {
+    const requiredList = Array.isArray(permission) ? permission : [permission];
+    const allowed = requiredList.some((perm) =>
+      permissionSetAllows(identity.auth.permissions, perm),
+    );
+    if (allowed) {
+      return {
+        tenantId: identity.auth.namespaceId,
+        projectId: identity.auth.projectId,
+        userId: identity.auth.userId,
+        permissions: identity.auth.permissions,
+      };
+    }
+    void reply.code(403).send({
+      error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+        correlationId: String(request.id),
+        details: { permission: requiredList[0] },
+      }),
+    });
+    return null;
+  }
+
+  const statusCode = identity.kind === 'rejected' ? 401 : 403;
+  const code = identity.kind === 'rejected' ? 'KB_AUTH_REQUIRED' : 'KB_AUTH_FORBIDDEN';
+  void reply.code(statusCode).send({
+    error: createErrorEnvelope(code, {
+      correlationId: String(request.id),
+      ...(code === 'KB_AUTH_FORBIDDEN'
+        ? { details: { permission: Array.isArray(permission) ? permission[0] : permission } }
+        : {}),
+      ...(code === 'KB_AUTH_REQUIRED'
+        ? { hint: 'Run `kb auth login --help` to configure Gateway authentication, then retry.' }
+        : {}),
+    }),
+  });
+  return null;
+}
+
 /** Require a Gateway-verified tenant administrator for REST operator surfaces in secured mode (and always deny delegated PATs lacking `USERS_READ`). */
 export async function requireRestOperator(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> {
   const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);

@@ -1,0 +1,617 @@
+schema: kb.journey-spec/v1
+name: auth-audit-and-actor-logs
+description: Linear declarative journeys covering unified actor-attributed logs and durable audit trail across auth, RBAC/IAM, plugin/CLI/MCP/workflow execution, cursor pagination, server-side export, and strict tenant/project/permission scoping (S-478.1 through S-478.8).
+cases:
+  - S-478.1
+  - S-478.2
+  - S-478.3
+  - S-478.4
+  - S-478.5
+  - S-478.6
+  - S-478.7
+  - S-478.8
+vars:
+  kbBin: kb
+  baseUrl: "http://127.0.0.1:5050"
+  tenantBBaseUrl: "${{ env.KB_JOURNEY_TENANT_B_BASE_URL }}"
+  ownerEmail: "owner@kb-labs.local"
+  ownerPasswordEnv: KB_JOURNEY_OWNER_PASSWORD
+  orgAdminEmail: "org-admin@kb-labs.local"
+  orgAdminPasswordEnv: KB_JOURNEY_ORG_ADMIN_PASSWORD
+  projectAdminEmail: "project-admin@kb-labs.local"
+  projectAdminPasswordEnv: KB_JOURNEY_PROJECT_ADMIN_PASSWORD
+  vasyaEmail: "vasya@kb-labs.local"
+  vasyaPasswordEnv: KB_JOURNEY_VASYA_PASSWORD
+  usersReadOnlyEmail: "users-reader@kb-labs.local"
+  usersReadOnlyPasswordEnv: KB_JOURNEY_USERS_READER_PASSWORD
+  tenantBAdminEmail: "admin@tenant-b.local"
+  tenantBAdminPasswordEnv: KB_JOURNEY_TENANT_B_ADMIN_PASSWORD
+  ownerUserId: "${{ env.KB_JOURNEY_OWNER_USER_ID }}"
+  vasyaUserId: "${{ env.KB_JOURNEY_VASYA_USER_ID }}"
+  vasyaPatToken: "${{ env.KB_JOURNEY_VASYA_PAT_TOKEN }}"
+  vasyaWrongPassword: "wrong-password-sentinel-not-for-logs"
+  smokeReaderPassword: "${{ env.KB_JOURNEY_SMOKE_READER_PASSWORD }}"
+  secretFlagValue: "audit-secret-flag-sentinel-not-for-logs"
+  mcpSecretArg: "audit-mcp-arg-sentinel-not-for-logs"
+  projectAlphaId: project-alpha
+  projectBetaId: project-beta
+  projectAlphaDir: "${{ env.KB_JOURNEY_PROJECT_ALPHA_DIR }}"
+  cliHome: "${{ env.KB_JOURNEY_CLI_HOME }}"
+  cliKbHome: "${{ env.KB_HOME }}"
+  cliPlatformRoot: "${{ env.KB_PLATFORM_ROOT }}"
+  gatewayHost: "${{ env.GATEWAY_HOST }}"
+  gatewayPort: "${{ env.GATEWAY_PORT }}"
+  auditPluginId: "@acme/audit-demo"
+  auditMcpTool: "acme-audit-demo__audit-demo_run"
+  customRoleSlug: "audit-release-reviewer"
+  customRoleTitle: "Audit Release Reviewer"
+  workflowId: "audit-smoke-wf"
+  automationGrantId: "${{ env.KB_JOURNEY_AUTOMATION_GRANT_ID }}"
+  automationWebhookUrl: "${{ env.KB_JOURNEY_AUTOMATION_WEBHOOK_URL }}"
+scenarios:
+  - id: auth-and-rbac-audit-trail
+    name: Record anonymous failed login, authenticated login, confirmed RBAC CRUD diffs with targetLabel, and durable post-rollback denials in logs
+    cases:
+      - S-478.1
+      - S-478.2
+      - S-478.3
+    auth:
+      role: admin
+      mode: cookie
+    steps:
+      - id: verify-health
+        name: Confirm secured gateway health before audit trail checks
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: failed-login-anonymous
+        name: Submit failed login with wrong password and confirm password is not echoed
+        cases:
+          - S-478.1
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/login"
+          useAuth: false
+          headers:
+            Content-Type: application/json
+          json:
+            email: "${{ vars.vasyaEmail }}"
+            password: "${{ vars.vasyaWrongPassword }}"
+        expect:
+          status: 401
+          notContains:
+            - "${{ vars.vasyaWrongPassword }}"
+          noSecret: true
+      - id: org-admin-login
+        name: Authenticate org-admin browser-operator session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.orgAdminEmail }}"
+          passwordEnv: "${{ vars.orgAdminPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: verify-login-audit-records
+        name: Verify failed login recorded as anonymous denial and org-admin login recorded as user success with origin platform
+        cases:
+          - S-478.1
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/logs?origin=platform&event=auth.login&limit=50"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - '"origin":"platform"'
+            - '"event":"auth.login"'
+            - '"actorType":"anonymous"'
+            - '"outcome":"denied"'
+            - '"actorType":"user"'
+            - '"outcome":"success"'
+            - '"actorLabel"'
+            - '"eventId"'
+          notContains:
+            - "${{ vars.vasyaWrongPassword }}"
+          noSecret: true
+      - id: create-custom-role
+        name: Create custom organization role as org-admin
+        cases:
+          - S-478.2
+        uses: steps/ensure-role
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+          cookieHeader: "${{ steps.org-admin-login.out.cookieHeader }}"
+          csrfToken: "${{ steps.org-admin-login.out.csrfToken }}"
+          slug: "${{ vars.customRoleSlug }}"
+          title: "${{ vars.customRoleTitle }}"
+          scope: organization
+          permissions:
+            - "projects:read"
+      - id: update-custom-role
+        name: Edit custom role permissions to verify compact added/removed diff
+        cases:
+          - S-478.2
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/auth/roles/${{ vars.customRoleSlug }}"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+            Content-Type: application/json
+          json:
+            title: "${{ vars.customRoleTitle }}"
+            permissions:
+              - "projects:read"
+              - "plugins:read"
+        expect:
+          status: 200
+          noSecret: true
+      - id: assign-role-to-vasya
+        name: Assign custom org role binding to vasya
+        cases:
+          - S-478.2
+        http:
+          method: PUT
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.vasyaUserId }}/roles"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+            Content-Type: application/json
+          json:
+            roleIds:
+              - "org-member"
+              - "${{ vars.customRoleSlug }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: provision-audit-reader
+        name: Provision a reusable least-privilege persona via invite and activate
+        cases:
+          - S-478.2
+        uses: steps/provision-user
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+          cookieHeader: "${{ steps.org-admin-login.out.cookieHeader }}"
+          csrfToken: "${{ steps.org-admin-login.out.csrfToken }}"
+          email: "audit-smoke-reader@kb-labs.local"
+          orgRoleIds:
+            - "org-member"
+          password: "${{ vars.smokeReaderPassword }}"
+      - id: delete-custom-role
+        name: Delete custom role and preserve targetLabel snapshot in audit trail
+        cases:
+          - S-478.2
+        http:
+          method: DELETE
+          url: "${{ vars.baseUrl }}/auth/roles/${{ vars.customRoleSlug }}"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: verify-rbac-audit-diffs-and-target-label
+        name: Confirm RBAC lifecycle records include actorLabel, targetLabel, and compact added/removed diff
+        cases:
+          - S-478.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/logs?origin=platform&event=rbac.*&limit=50"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - '"targetLabel":"Audit Release Reviewer"'
+            - '"added":["plugins:read"]'
+            - '"outcome":"success"'
+            - '"actorLabel"'
+          noSecret: true
+      - id: deny-disable-owner
+        name: Attempt disabling root Owner as secondary org-admin and expect 409 KB_AUTH_OWNER_PROTECTED
+        cases:
+          - S-478.3
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/auth/users/${{ vars.ownerUserId }}/disable"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+        expect:
+          status: 409
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_OWNER_PROTECTED
+          noSecret: true
+      - id: verify-denial-persisted-outside-rollback
+        name: Confirm blocked Owner mutation denial event persisted with errorCode KB_AUTH_OWNER_PROTECTED
+        cases:
+          - S-478.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/logs?origin=platform&outcome=denied&limit=50"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - KB_AUTH_OWNER_PROTECTED
+            - '"origin":"platform"'
+            - '"outcome":"denied"'
+          noSecret: true
+
+  - id: plugin-mcp-and-workflow-attribution
+    name: Separate actor from executor, suppress routine GET 200 noise, redact PAT and tool args, and record workflow start and terminal outcomes
+    cases:
+      - S-478.4
+      - S-478.5
+      - S-478.6
+    auth:
+      role: member
+      mode: secured
+    steps:
+      - id: org-admin-login
+        name: Authenticate org-admin session to inspect platform audit events
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.orgAdminEmail }}"
+          passwordEnv: "${{ vars.orgAdminPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: vasya-login
+        name: Authenticate vasya session on project-alpha
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.vasyaEmail }}"
+          passwordEnv: "${{ vars.vasyaPasswordEnv }}"
+          role: member
+          mode: secured
+      - id: plugin-get-allowed-alpha
+        name: Call read-only plugin GET route on project-alpha (operational log only, no audit flood)
+        cases:
+          - S-478.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/rest/plugins/${{ vars.auditPluginId }}/status"
+          useAuth: false
+          headers:
+            Authorization: "Bearer ${{ steps.vasya-login.out.token }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: plugin-post-mutating-alpha
+        name: Call mutating plugin POST route on project-alpha
+        cases:
+          - S-478.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/rest/plugins/${{ vars.auditPluginId }}/action"
+          useAuth: false
+          headers:
+            Authorization: "Bearer ${{ steps.vasya-login.out.token }}"
+            Content-Type: application/json
+          json:
+            mode: audit-check
+        expect:
+          status: 200
+          noSecret: true
+      - id: plugin-get-denied-beta
+        name: Call plugin GET route on forbidden project-beta and expect 403 audit denial
+        cases:
+          - S-478.4
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectBetaId }}/rest/plugins/${{ vars.auditPluginId }}/status"
+          useAuth: false
+          headers:
+            Authorization: "Bearer ${{ steps.vasya-login.out.token }}"
+        expect:
+          status: 403
+          noSecret: true
+      - id: plugin-execute-terminal
+        name: Invoke plugin via POST /api/v1/execute on project-alpha
+        cases:
+          - S-478.4
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/execute"
+          useAuth: false
+          headers:
+            Authorization: "Bearer ${{ steps.vasya-login.out.token }}"
+            Content-Type: application/json
+          json:
+            pluginId: "${{ vars.auditPluginId }}"
+            handlerRef: "./dist/commands/run.js"
+            projectId: "${{ vars.projectAlphaId }}"
+            surfaceKind: cli
+            commandPath: "audit-demo run"
+            input: {}
+        expect:
+          status: 200
+          noSecret: true
+      - id: cli-secret-flagged-command
+        name: Run plugin CLI command with secret-flagged input as vasya
+        cases:
+          - S-478.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - audit-demo
+            - run
+            - --api-secret
+            - "${{ vars.secretFlagValue }}"
+            - --json
+          cwd: "${{ vars.projectAlphaDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+            GATEWAY_HOST: "${{ vars.gatewayHost }}"
+            GATEWAY_PORT: "${{ vars.gatewayPort }}"
+        expect:
+          exitCode: 0
+          notContains:
+            - "${{ vars.secretFlagValue }}"
+          noSecret: true
+      - id: mcp-call-with-pat
+        name: Invoke project MCP tool using vasya PAT and verify zero arg/token leakage
+        cases:
+          - S-478.5
+        mcp:
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/mcp"
+          method: tools/call
+          params:
+            name: "${{ vars.auditMcpTool }}"
+            arguments:
+              secretArg: "${{ vars.mcpSecretArg }}"
+          headers:
+            Authorization: "Bearer ${{ vars.vasyaPatToken }}"
+        expect:
+          status: 200
+          notContains:
+            - "${{ vars.vasyaPatToken }}"
+            - "${{ vars.mcpSecretArg }}"
+          noSecret: true
+      - id: verify-plugin-and-mcp-audit-events
+        name: Confirm actor/executor separation, credentialId on MCP, denial on GET 403, and no secret leakage
+        cases:
+          - S-478.4
+          - S-478.5
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/logs?origin=platform&actorId=${{ vars.vasyaUserId }}&limit=100"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - '"executorType":"plugin"'
+            - '"event":"mcp.tool.call"'
+            - '"credentialId"'
+            - '"outcome":"denied"'
+          notContains:
+            - "${{ vars.vasyaPatToken }}"
+            - "${{ vars.mcpSecretArg }}"
+            - "${{ vars.secretFlagValue }}"
+            - "/status"
+          noSecret: true
+      - id: trigger-manual-workflow
+        name: Trigger workflow manually as vasya on project-alpha
+        cases:
+          - S-478.6
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/rest/workflows/${{ vars.workflowId }}/run"
+          useAuth: false
+          headers:
+            Authorization: "Bearer ${{ steps.vasya-login.out.token }}"
+            Content-Type: application/json
+          json:
+            input: {}
+        expect:
+          status: 200
+          noSecret: true
+      - id: trigger-automation-workflow
+        name: Trigger workflow via AutomationGrant webhook on project-alpha
+        cases:
+          - S-478.6
+        http:
+          method: POST
+          url: "${{ vars.automationWebhookUrl }}"
+          useAuth: false
+          headers:
+            Content-Type: application/json
+          json:
+            grantId: "${{ vars.automationGrantId }}"
+        expect:
+          status: 200
+          noSecret: true
+      - id: verify-workflow-start-and-terminal-events
+        name: Verify both workflow.triggered and workflow.completed appear with distinct user vs automation actors and worker executor
+        cases:
+          - S-478.6
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/logs?origin=platform&event=workflow.*&projectId=${{ vars.projectAlphaId }}&limit=50"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - '"event":"workflow.triggered"'
+            - '"event":"workflow.completed"'
+            - '"actorType":"user"'
+            - '"actorType":"automation"'
+            - '"executorType":"worker"'
+          noSecret: true
+
+  - id: audit-cli-export-and-scope-isolation
+    name: Verify CLI kb logs query parity, server-side export, audit:read vs logs:read vs users:read boundaries, and multi-tenant isolation
+    cases:
+      - S-478.7
+      - S-478.8
+    auth:
+      role: admin
+      mode: cookie
+    steps:
+      - id: org-admin-login
+        name: Authenticate org-admin browser-operator session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.orgAdminEmail }}"
+          passwordEnv: "${{ vars.orgAdminPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: cli-query-audit-events
+        name: Run kb logs query with actor, event, and outcome filters
+        cases:
+          - S-478.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - logs
+            - query
+            - --actor-id
+            - "${{ vars.vasyaUserId }}"
+            - --event
+            - "rbac.*"
+            - --outcome
+            - success
+            - --json
+          cwd: "${{ vars.projectAlphaDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+            GATEWAY_HOST: "${{ vars.gatewayHost }}"
+            GATEWAY_PORT: "${{ vars.gatewayPort }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"origin":"platform"'
+          noSecret: true
+      - id: export-filtered-audit-json
+        name: Export filtered audit records via server-side GET /api/v1/admin/logs/export
+        cases:
+          - S-478.7
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/logs/export?origin=platform&actorId=${{ vars.vasyaUserId }}"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          contains:
+            - '"truncated"'
+            - '"limit"'
+          noSecret: true
+      - id: unauth-admin-logs-401
+        name: Reject unauthenticated GET /api/v1/admin/logs with 401
+        cases:
+          - S-478.8
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/logs"
+          useAuth: false
+        expect:
+          status: 401
+          noSecret: true
+      - id: users-read-only-login
+        name: Authenticate user holding users:read only without audit:read or logs:read
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.usersReadOnlyEmail }}"
+          passwordEnv: "${{ vars.usersReadOnlyPasswordEnv }}"
+          role: member
+          mode: cookie
+      - id: deny-users-read-only-audit
+        name: Reject GET /api/v1/admin/logs for users:read-only user with 403 KB_AUTH_FORBIDDEN
+        cases:
+          - S-478.8
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/logs"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.users-read-only-login.out.cookieHeader }}"
+        expect:
+          status: 403
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: project-admin-login
+        name: Authenticate project-admin scoped to project-alpha only
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.projectAdminEmail }}"
+          passwordEnv: "${{ vars.projectAdminPasswordEnv }}"
+          role: member
+          mode: cookie
+      - id: deny-project-admin-other-project
+        name: Reject project-admin access to project-beta logs with 403 KB_AUTH_FORBIDDEN
+        cases:
+          - S-478.8
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectBetaId }}/rest/logs"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.project-admin-login.out.cookieHeader }}"
+        expect:
+          status: 403
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_FORBIDDEN
+          noSecret: true
+      - id: tenant-b-admin-login
+        name: Authenticate tenant-b admin session
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.tenantBBaseUrl }}"
+          email: "${{ vars.tenantBAdminEmail }}"
+          passwordEnv: "${{ vars.tenantBAdminPasswordEnv }}"
+          role: admin
+          mode: cookie
+      - id: verify-cross-tenant-isolation
+        name: Confirm tenant-b admin sees zero tenant-a records
+        cases:
+          - S-478.8
+        http:
+          method: GET
+          url: "${{ vars.tenantBBaseUrl }}/api/v1/admin/logs?origin=platform&limit=100"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.tenant-b-admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
+          notContains:
+            - "${{ vars.vasyaUserId }}"
+            - "${{ vars.ownerUserId }}"
+          noSecret: true

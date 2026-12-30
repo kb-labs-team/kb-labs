@@ -16,6 +16,10 @@ import type {
   SystemEvent,
   LogQuery,
   LogQueryResponse,
+  AdminAuditLogsQuery,
+  AdminAuditLogsResponse,
+  AdminAuditExportResponse,
+  AdminAuditRelatedResponse,
   LogRecord,
   LogSummarizeRequest,
   LogSummarizeResponse,
@@ -211,6 +215,15 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
       if (filters.runId) {params.append('runId', filters.runId);}
       if (filters.executionId) {params.append('executionId', filters.executionId);}
       if (filters.tenantId) {params.append('tenantId', filters.tenantId);}
+      if (filters.projectId) {params.append('projectId', filters.projectId);}
+      if (filters.origin) {params.append('origin', filters.origin);}
+      if (filters.actorId) {params.append('actorId', filters.actorId);}
+      if (filters.actorType) {params.append('actorType', filters.actorType);}
+      if (filters.event) {params.append('event', filters.event);}
+      if (filters.outcome) {params.append('outcome', filters.outcome);}
+      if (filters.targetId) {params.append('targetId', filters.targetId);}
+      if (filters.targetType) {params.append('targetType', filters.targetType);}
+      if (filters.cursor) {params.append('cursor', filters.cursor);}
       if (filters.search) {params.append('search', filters.search);}
       if (filters.limit !== undefined) {params.append('limit', String(filters.limit));}
       if (filters.offset !== undefined) {params.append('offset', String(filters.offset));}
@@ -228,6 +241,26 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
         error
       );
     }
+  }
+
+  async queryAdminLogs(filters: AdminAuditLogsQuery = {}): Promise<AdminAuditLogsResponse> {
+    const params = buildAdminAuditParams(filters);
+    const qs = params.toString();
+    const url = qs ? `/admin/logs?${qs}` : '/admin/logs';
+    return await this.client.fetch<AdminAuditLogsResponse>(url);
+  }
+
+  async exportAdminLogs(filters: AdminAuditLogsQuery = {}): Promise<AdminAuditExportResponse> {
+    const params = buildAdminAuditParams(filters);
+    const qs = params.toString();
+    const url = qs ? `/admin/logs/export?${qs}` : '/admin/logs/export';
+    return await this.client.fetch<AdminAuditExportResponse>(url);
+  }
+
+  async getAdminLogRelated(id: string): Promise<AdminAuditRelatedResponse> {
+    return await this.client.fetch<AdminAuditRelatedResponse>(
+      `/admin/logs/${encodeURIComponent(id)}/related`
+    );
   }
 
   subscribeToLogs(
@@ -596,6 +629,31 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
       );
     }
   }
+}
+
+function buildAdminAuditParams(filters: AdminAuditLogsQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  if (filters.origin) { params.append('origin', filters.origin); }
+  if (filters.eventId) { params.append('eventId', filters.eventId); }
+  if (filters.actorId) { params.append('actorId', filters.actorId); }
+  if (filters.actorType) { params.append('actorType', filters.actorType); }
+  if (filters.event) { params.append('event', filters.event); }
+  if (filters.outcome) { params.append('outcome', filters.outcome); }
+  if (filters.targetId) { params.append('targetId', filters.targetId); }
+  if (filters.targetType) { params.append('targetType', filters.targetType); }
+  if (filters.projectId) { params.append('projectId', filters.projectId); }
+  if (filters.plugin) { params.append('plugin', filters.plugin); }
+  if (filters.service) { params.append('service', filters.service); }
+  if (filters.level) { params.append('level', filters.level); }
+  if (filters.requestId) { params.append('requestId', filters.requestId); }
+  if (filters.traceId) { params.append('traceId', filters.traceId); }
+  if (filters.from) { params.append('from', filters.from); }
+  if (filters.to) { params.append('to', filters.to); }
+  if (filters.search) { params.append('search', filters.search); }
+  if (filters.limit !== undefined) { params.append('limit', String(filters.limit)); }
+  if (filters.cursor) { params.append('cursor', filters.cursor); }
+  if (filters.maxRecords !== undefined) { params.append('maxRecords', String(filters.maxRecords)); }
+  return params;
 }
 
 function buildIncidentQueryParams(query?: IncidentQuery): string {
