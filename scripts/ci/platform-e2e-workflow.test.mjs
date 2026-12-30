@@ -38,7 +38,7 @@ test('platform aggregate fails closed across services, MCP, auth, and OAuth', ()
 test('candidate caller does not inherit the ci-data writer job', () => {
   const platform = workflow('e2e-platform.yml');
   assert.equal(platform.jobs['flaky-history'], undefined);
-  assert.deepEqual(platform.permissions, { contents: 'read' });
+  assert.deepEqual(platform.permissions, { contents: 'read', actions: 'read' });
   const history = workflow('e2e-platform-flaky-history.yml');
   assert.equal(history.on.workflow_run.workflows[0], platform.name);
   assert.match(history.jobs['detect-suite-run'].if, /head_repository\.full_name == github\.repository/);

@@ -30,10 +30,10 @@ test('nightly master CI builds once, seeds CAS on master, and runs sharded unit 
   assert.match(run(ci.jobs['unit-shards'].steps, 'Run unit test shard'), /--no-deps --concurrency 2/);
   const standardsSteps = ci.jobs['devkit-checks'].steps;
   const standardsCompare = standardsSteps.find((step) => step.name === 'Compare master workspace standards against its committed snapshot');
-  assert.equal(standardsCompare.if, "github.ref == 'refs/heads/master' || inputs.run_full == true || inputs.run-full == true");
+  assert.equal(standardsCompare.if, "github.ref == 'refs/heads/master' || inputs.run-full == true || inputs.run_full == true");
   assert.match(standardsCompare.run, /devkit-baseline\.mjs "\$report" "\$SOURCE_SHA"/);
   const strictCheck = standardsSteps.find((step) => step.name === 'Run repository checks through kb-devkit');
-  assert.equal(strictCheck.if, "github.ref != 'refs/heads/master' && inputs.run_full != true && inputs.run-full != true");
+  assert.equal(strictCheck.if, "github.ref != 'refs/heads/master' && inputs.run-full != true && inputs.run_full != true");
   assert.equal(strictCheck.run, './tools/kb-devkit/kb-devkit check');
   assert.equal(run(ci.jobs.coverage.steps, 'Run coverage'), 'pnpm coverage');
 });

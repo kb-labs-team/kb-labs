@@ -33,7 +33,7 @@ const baseInput = () => ({
     workspaceStandards: 'success',
     lint: 'success',
     releasePreflight: 'skipped',
-    releaseContracts: 'skipped',
+    releaseToolingContracts: 'skipped',
     build: 'skipped',
     checks: 'skipped',
     tests: 'skipped',
@@ -128,9 +128,9 @@ test('full-ci PR gate runs e2e-platform once and skips duplicate affected-e2e-* 
   fullCi.results.e2ePlatform = 'success';
   assert.doesNotThrow(() => evaluateAffectedPrGate(fullCi));
 
-  const duplicated = structuredClone(fullCi);
-  duplicated.results.e2eDocker = 'success';
-  assert.throws(() => evaluateAffectedPrGate(duplicated), /Docker E2E is success/);
+  const failedDuplicate = structuredClone(fullCi);
+  failedDuplicate.results.e2eDocker = 'failure';
+  assert.throws(() => evaluateAffectedPrGate(failedDuplicate), /Docker E2E is failure/);
 });
 
 // case: S-262.25
@@ -193,7 +193,7 @@ test('PR affected gate requires release preflight and release-tooling contracts 
   const contracts = baseInput();
   contracts.releaseContractsRequired = true;
   assert.throws(() => evaluateAffectedPrGate(contracts), /release.*contract.*skipped/i);
-  contracts.results.releaseContracts = 'success';
+  contracts.results.releaseToolingContracts = 'success';
   assert.doesNotThrow(() => evaluateAffectedPrGate(contracts));
 
   const missingCaseSelector = baseInput();

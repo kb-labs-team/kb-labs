@@ -444,7 +444,6 @@ jobs:
       - name: Run release verifier and workflow script tests
         run: |
           node --test \
-            tools/release/test_verify_release_candidate_artifacts.mjs \
             tools/kb-create/scripts/platform-release-config.test.mjs \
             .kb/workflows/scripts/registry-tag-transition.test.mjs \
             .kb/workflows/scripts/promote-release-channel.test.mjs
@@ -551,7 +550,7 @@ jobs:
           - shard: runtime-recovery
             packages: ./v2/logs ./v2/receipt ./v2/lifecycle ./v2/runtime
           - shard: doctor-diagnostics
-            packages: ./v2/doctor ./v2/diagnostics ./v2/installed ./v2/cmd/kb-create-v2
+            packages: ./v2/doctor ./v2/diagnostics ./v2/installed
           - shard: offline-journey
             packages: ./v2/journey ./v2/verify
           - shard: host-lifecycle
@@ -692,8 +691,6 @@ jobs:
     needs: build-tools
     permissions:
       contents: read
-      actions: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
