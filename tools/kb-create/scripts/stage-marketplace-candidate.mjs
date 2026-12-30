@@ -80,12 +80,12 @@ function readPlatformArtifactManifest(directory) {
   return artifacts;
 }
 
-export function createMarketplaceCandidateArtifact({ repoRoot, artifactsDir, platformArtifactsDir, config, candidate, outputPath, marketplaceSourceURL }) {
+export function createMarketplaceCandidateArtifact({ repoRoot, artifactsDir, platformArtifactsDir, config, candidate, outputPath, marketplaceSourceURL, marketplaceSourceMode }) {
   const entries = createMarketplaceCandidateStage({ repoRoot, artifactsDir, platformArtifactsDir, config });
   const manifestPath = outputPath ?? join(artifactsDir, 'marketplace-release-manifest.json');
-  const effectiveConfig = marketplaceSourceURL === undefined
+  const effectiveConfig = marketplaceSourceURL === undefined && marketplaceSourceMode === undefined
     ? config
-    : { ...config, marketplaceSources: configuredMarketplaceSources(config.marketplaceSources, marketplaceSourceURL) };
+    : { ...config, marketplaceSources: configuredMarketplaceSources(config.marketplaceSources, marketplaceSourceURL, marketplaceSourceMode) };
   createMarketplaceReleaseManifest({ artifactsDir, config: effectiveConfig, candidate, outputPath: manifestPath });
   return { entries, manifestPath };
 }
@@ -142,6 +142,7 @@ function main(argv) {
     const platformArtifacts = argument(argv, '--platform-artifacts-dir');
     if (!platformArtifacts) throw new Error('--platform-artifacts-dir is required');
     const marketplaceSourceURL = argument(argv, '--marketplace-source-url');
+    const marketplaceSourceMode = argument(argv, '--marketplace-source-mode');
     const config = readPlatformReleaseConfig(configPath);
     const result = createMarketplaceCandidateArtifact({
       repoRoot,
@@ -150,6 +151,7 @@ function main(argv) {
       config,
       candidate,
       marketplaceSourceURL,
+      marketplaceSourceMode,
     });
     process.stdout.write(`${JSON.stringify({ packages: result.entries.length, manifest: relative(repoRoot, result.manifestPath) })}\n`);
     return 0;

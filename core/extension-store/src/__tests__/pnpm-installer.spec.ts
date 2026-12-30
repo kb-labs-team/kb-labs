@@ -180,13 +180,15 @@ describe('PnpmInstaller registry tarball integrity', () => {
     expect(await fs.readFile(path.join(projectDir, 'observed-spec.txt'), 'utf8')).not.toContain(shareToken);
   });
 
-  it('does not follow an authenticated tarball redirect', async () => {
+  it('strips scoped artifact headers when following a cross-origin tarball redirect', async () => {
     const { dir, pnpmPath } = await createInstallerFixture();
     const expectedIntegrity = `sha512-${crypto.createHash('sha512').update(Buffer.from('archive')).digest('base64')}`;
     const shareToken = `kbrt_${crypto.randomBytes(16).toString('hex')}`;
     const tarballUrl = 'https://registry.example.test/demo-entry-1.2.3.tgz';
     const redirectUrl = 'https://attacker.test/collect';
-    const fetchMock = vi.fn<typeof fetch>(async () => new Response('', { status: 302, headers: { Location: redirectUrl } }));
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('', { status: 302, headers: { Location: redirectUrl } }))
+      .mockResolvedValueOnce(new Response('', { status: 403 }));
     vi.stubGlobal('fetch', fetchMock);
 
     let caught: unknown;
@@ -216,13 +218,18 @@ describe('PnpmInstaller registry tarball integrity', () => {
     expect(publicError).not.toContain(shareToken);
     expect(publicError).not.toContain(redirectUrl);
 
-    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[0]?.[0]).toBeInstanceOf(URL);
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe(tarballUrl);
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
       headers: { 'X-Share-Token': shareToken },
       redirect: 'manual',
     });
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe(redirectUrl);
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({
+      redirect: 'manual',
+    });
+    expect(fetchMock.mock.calls[1]?.[1]?.headers).toBeUndefined();
   });
 
   it('rejects tarball bytes that do not match the registry integrity', async () => {

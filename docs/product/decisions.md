@@ -2,6 +2,18 @@
 
 ## 2026-12-29
 
+### Explicit marketplace source modes, registry precedence, full Registry identity, receipt split, and strict Ed25519 PEM canonicalization
+
+Building on [S-052](../qa/scenarios/S-052-platform-channels.md), [S-343](../qa/scenarios/S-343-marketplace-lock-provenance-preservation.md), and [2026-12-22 independent Marketplace signing](#official-marketplace-adapters-and-plugins-publish-independently-with-server-side-ed25519-signing):
+
+- **Explicit `--marketplace-source-mode` replaces loopback heuristics:** `kb-create` accepts an explicit `--marketplace-source-mode` (`preserve` | `override-npm` | `npm-only`) instead of inferring intent from loopback npm URLs. `preserve` retains configured Registry and npm sources, `override-npm` overrides only the npm source URL while preserving Registry sources, and `npm-only` is used explicitly by isolated local Verdaccio fixtures so production canary generation never drops configured Registry sources.
+- **Explicit `KB_CREATE_REGISTRY` precedence (ambient npm env ignored):** During `kb-create update`, only explicit `--registry` flags and `KB_CREATE_REGISTRY` override channel-resolved registry defaults. Ambient `npm_config_registry` and `NPM_CONFIG_REGISTRY` environment variables are ignored so wrapper processes such as `pnpm exec` cannot hijack registry selection.
+- **Full Registry source identity with path-segment boundary matching:** Registry sources are identified by the full tuple `(kind, normalizedBaseURLIncludingPath, canonicalSigningKeyFingerprint)`. Credential scoping and reuse enforce normalized path-segment boundary matching (for example `/registry/private` never matches `/registry/private-other`) across primary metadata requests, `30x` redirects, tarball downloads, and `pnpm` subprocess invocations.
+- **Separated `RegistryOverride` vs `ResolvedRegistry` in `installer/receipt.json`:** Installer receipts distinguish intentional operator overrides (`RegistryOverride`) from the channel-resolved registry (`ResolvedRegistry`). Legacy receipts without the split classify `https://registry.npmjs.org` and `https://npm.kblabs.ru` as channel-managed defaults, while custom URLs are preserved as intentional overrides across compatible updates.
+- **Strict Ed25519 SPKI PEM canonicalization:** `keyFingerprint` canonicalizes Ed25519 SPKI public key PEMs strictly (rejecting malformed, multi-block, private-key, and non-Ed25519 inputs) while remaining read-compatible with the four historical lock encodings (`LF+\n`, `LF-no-NL`, `CRLF+\r\n`, `CRLF-no-NL`) during `update` and `rollback`.
+
+Cases: [S-468](../qa/scenarios/S-468-zero-flag-update-and-restart-resilience.md), [S-470](../qa/scenarios/S-470-reachability-safe-gc-and-trusted-repair.md), [S-052](../qa/scenarios/S-052-platform-channels.md), [S-343](../qa/scenarios/S-343-marketplace-lock-provenance-preservation.md).
+
 ### Studio & Native Desktop platform updates reuse ADR-0066 supervisor lifecycle and isolate Tauri privileges
 
 - **Execution & rollback honesty:** Studio never spawns `kb-create update` or `kb-create restart` from `rest-api`. Local-managed updates extend [ADR-0066](../adr/0066-staged-adapter-config-and-async-host-restart.md)'s supervisor/control boundary with async `POST /v1/update/apply` + `GET /v1/update/operations/{id}`, reuse `/v1/host/restart/prepare|commit|{id}` verifying both `bootId` and `runningVersion === targetVersion`, persist durable operation records under `state/installer/host/operations/` (`0600`, keeping application `state/` outside `state/installer/host/` byte-for-byte unchanged per `S-023.12`), and distinguish `rolledBack` from `succeeded` so an automatic rollback never masquerades as success.

@@ -937,3 +937,23 @@ test('S-375.6 hosted fixture uses npm and run-owned Verdaccio for candidate deli
     }
   }
 });
+
+test('deliverMarketplaceCandidate rejects preserve mode combined with override URL even when URL matches configured', async t => {
+  const f = await fixture(t, { registryUrl: 'http://127.0.0.1:4873' });
+  await assert.rejects(
+    () => deliverMarketplaceCandidate({
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      candidate,
+      tag: `candidate-${candidate.id}`,
+      expectedRegistry: f.registry,
+      allowLoopbackRegistry: true,
+      marketplaceSourceURL: f.registry,
+      marketplaceSourceMode: 'preserve',
+      releaseConfig: f.releaseConfig,
+      retryDelayMs: 0,
+      maxAttempts: 1,
+    }),
+    /cannot be combined/,
+  );
+});

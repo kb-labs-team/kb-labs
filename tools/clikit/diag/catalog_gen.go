@@ -255,7 +255,7 @@ var catalogEntries = map[string]CatalogEntry{
 	"KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE":         {Code: "KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE", HTTPStatus: 503, Area: "runtime", Stage: "run", Severity: "error", Retryable: true, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "No execution host is connected for this namespace.", Hint: "Run \"kb logs query --correlation-id {correlationId}\" to inspect the Gateway dispatch record, then ensure a RuntimeServer is connected to the Gateway.", HintWithoutCorrelationID: "Ensure a RuntimeServer is running and connected to the Gateway, then retry the command.", TemplateParameters: []string{"correlationId"}, RequiredTemplateParameters: nil, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: map[string]string{"correlationId": "optional"}},
 	"KB_RUNTIME_FRAME_TOO_LARGE":                    {Code: "KB_RUNTIME_FRAME_TOO_LARGE", HTTPStatus: 500, Area: "runtime", Stage: "run", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "The child process sent a control frame larger than the supported limit.", Hint: "Reduce the plugin platform RPC payload, then retry the command.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: []string{"actualBytes", "maximumBytes"}, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE":           {Code: "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE", HTTPStatus: 500, Area: "runtime", Stage: "run", Severity: "error", Retryable: true, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "The Gateway returned an invalid UX result.", Hint: "Run \"kb-create doctor\" to check the Gateway, then retry the command.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: []string{"gatewayUrl", "requestStage", "httpStatus", "remoteCorrelationId", "remoteCode", "fields"}, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
-	"KB_RUNTIME_INPUT_INVALID":                      {Code: "KB_RUNTIME_INPUT_INVALID", HTTPStatus: 400, Area: "runtime", Stage: "run", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("input-refusal"), Message: "The provided input is invalid.", Hint: "Correct the reported fields and retry.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: []string{"candidates", "field", "inboxCode", "waitingSteps"}, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
+	"KB_RUNTIME_INPUT_INVALID":                      {Code: "KB_RUNTIME_INPUT_INVALID", HTTPStatus: 400, Area: "runtime", Stage: "run", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("input-refusal"), Message: "The provided input is invalid.", Hint: "Correct the reported fields and retry.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: []string{"candidates", "configuredSources", "expectedSource", "field", "inboxCode", "packageId", "reason", "version", "waitingSteps"}, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: map[string]json.RawMessage{"configuredSources": json.RawMessage("{\n          \"type\": \"array\",\n          \"items\": {\n            \"type\": \"object\",\n            \"required\": [\n              \"kind\",\n              \"url\"\n            ],\n            \"properties\": {\n              \"kind\": {\n                \"type\": \"string\"\n              },\n              \"url\": {\n                \"type\": \"string\"\n              }\n            },\n            \"additionalProperties\": false\n          }\n        }"), "expectedSource": json.RawMessage("{\n          \"type\": \"object\",\n          \"required\": [\n            \"kind\",\n            \"url\"\n          ],\n          \"properties\": {\n            \"kind\": {\n              \"type\": \"string\"\n            },\n            \"url\": {\n              \"type\": \"string\"\n            }\n          },\n          \"additionalProperties\": false\n        }")}, RuntimeTemplateParameters: nil},
 	"KB_RUNTIME_JOB_CANCEL_FAILED":                  {Code: "KB_RUNTIME_JOB_CANCEL_FAILED", HTTPStatus: 500, Area: "runtime", Stage: "run", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "The job could not be cancelled.", Hint: "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_RUNTIME_JOB_GET_FAILED":                     {Code: "KB_RUNTIME_JOB_GET_FAILED", HTTPStatus: 500, Area: "runtime", Stage: "run", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "The job could not be loaded.", Hint: "Run \"kb logs query\" to inspect the workflow service, correct the reported cause, then retry.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_RUNTIME_JOB_INPUT_INVALID":                  {Code: "KB_RUNTIME_JOB_INPUT_INVALID", HTTPStatus: 400, Area: "runtime", Stage: "run", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("input-refusal"), Message: "The job submission request is invalid.", Hint: "Correct the job submission fields, then retry.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
@@ -339,9 +339,11 @@ const (
 	KB_AUTH_NO_BROWSER                            = "KB_AUTH_NO_BROWSER"
 	KB_CREATE_BIN                                 = "KB_CREATE_BIN"
 	KB_CREATE_DOWNLOAD_BASE_URL                   = "KB_CREATE_DOWNLOAD_BASE_URL"
+	KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY        = "KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY"
 	KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO = "KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO"
 	KB_CREATE_PROCESS_IDENTITY                    = "KB_CREATE_PROCESS_IDENTITY"
 	KB_CREATE_PRODUCT_UI                          = "KB_CREATE_PRODUCT_UI"
+	KB_CREATE_REGISTRY                            = "KB_CREATE_REGISTRY"
 	KB_CREATE_RELEASE_INDEX_PUBLIC_KEY            = "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY"
 	KB_DEPLOYMENT_MODE                            = "KB_DEPLOYMENT_MODE"
 	KB_DEPLOY_BASE_REF                            = "KB_DEPLOY_BASE_REF"
@@ -407,6 +409,7 @@ const (
 	KB_TEST_REGISTRY_URL                          = "KB_TEST_REGISTRY_URL"
 	KB_UPDATES_INDEX_URL                          = "KB_UPDATES_INDEX_URL"
 	KB_URL_PASSWORD                               = "KB_URL_PASSWORD"
+	KB_ZERO_FLAG_PLATFORM_ROOT                    = "KB_ZERO_FLAG_PLATFORM_ROOT"
 )
 
 func CatalogEnvironmentVariableNames() []string {
@@ -415,9 +418,11 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_AUTH_NO_BROWSER,
 		KB_CREATE_BIN,
 		KB_CREATE_DOWNLOAD_BASE_URL,
+		KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY,
 		KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO,
 		KB_CREATE_PROCESS_IDENTITY,
 		KB_CREATE_PRODUCT_UI,
+		KB_CREATE_REGISTRY,
 		KB_CREATE_RELEASE_INDEX_PUBLIC_KEY,
 		KB_DEPLOYMENT_MODE,
 		KB_DEPLOY_BASE_REF,
@@ -483,5 +488,6 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_TEST_REGISTRY_URL,
 		KB_UPDATES_INDEX_URL,
 		KB_URL_PASSWORD,
+		KB_ZERO_FLAG_PLATFORM_ROOT,
 	}
 }

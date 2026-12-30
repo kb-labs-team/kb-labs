@@ -9,7 +9,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import type { MarketplaceSource, ResolvedPackage, InstalledPackage, MarketplaceInstallOptions, MarketplaceBootstrapRuntimeDependency, MarketplaceBootstrapRequest } from '@kb-labs/marketplace-contracts';
-import { assertArchiveMatchesInstalledPackage, assertSealedPlatformOverrides, extractTarballSafely, materializePackageRuntimeDependencies, verifyInstalledRuntimeDependencyEdges, type VerifiedPhysicalPackageRoot } from './npm-source.js';
+import { assertArchiveMatchesInstalledPackage, assertSealedPlatformOverrides, extractTarballSafely, fetchWithScopedCredentials, isWithinBasePath, materializePackageRuntimeDependencies, verifyInstalledRuntimeDependencyEdges, type VerifiedPhysicalPackageRoot } from './npm-source.js';
 import { registryEndpointUrl } from './registry-url.js';
 import { readCachedArtifact, writeCachedArtifact } from './artifact-cache.js';
 
@@ -104,7 +104,7 @@ export class RegistryPackageSource implements MarketplaceSource {
     if (channel) { query.set('channel', channel); }
     const resolveUrl = new URL(registryEndpointUrl(this.baseUrl, 'resolve'));
     resolveUrl.search = query.toString();
-    const response = await this.fetch(resolveUrl.toString(), identity);
+    const response = await this.fetch(resolveUrl.toString(), identity, { allowRedirects: false });
     if (!response.ok) {
       const code = response.status === 401 || response.status === 403
         ? 'AUTH_FAILED'
@@ -143,7 +143,7 @@ export class RegistryPackageSource implements MarketplaceSource {
         throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Candidate artifact pins are incomplete', pkg.id);
       }
       const url = this.resolveDownloadUrl(pkg.downloadUrl, pkg.id);
-      const response = await this.fetch(url, pkg.id);
+      const response = await this.fetch(url, pkg.id, { allowRedirects: true });
       if (!response.ok) {
         throw new RegistryPackageError(response.status === 401 || response.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${response.status}`, pkg.id);
       }
@@ -168,7 +168,7 @@ export class RegistryPackageSource implements MarketplaceSource {
         throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Verified Marketplace archive is missing from the offline cache.', pkg.id);
       }
       const url = this.resolveDownloadUrl(pkg.downloadUrl, pkg.id);
-      const response = await this.fetch(url, pkg.id);
+      const response = await this.fetch(url, pkg.id, { allowRedirects: true });
       if (!response.ok) {
         throw new RegistryPackageError(response.status === 401 || response.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${response.status}`, pkg.id);
       }
@@ -216,7 +216,7 @@ export class RegistryPackageSource implements MarketplaceSource {
     let tarball = cached;
     if (!tarball) {
       const downloadUrl = this.resolveDownloadUrl(pkg.downloadUrl!, pkg.id);
-      const resp = await this.fetch(downloadUrl, pkg.id);
+      const resp = await this.fetch(downloadUrl, pkg.id, { allowRedirects: true });
       if (!resp.ok) {
         throw new RegistryPackageError(resp.status === 401 || resp.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${resp.status}`, pkg.id);
       }
@@ -361,7 +361,10 @@ export class RegistryPackageSource implements MarketplaceSource {
   }
 
   getArtifactRequestHeaders(downloadUrl: string): Record<string, string> {
-    this.resolveDownloadUrl(downloadUrl, 'artifact');
+    const resolved = this.resolveDownloadUrl(downloadUrl, 'artifact');
+    if (!isWithinBasePath(resolved, this.baseUrl)) {
+      return {};
+    }
     const headers: Record<string, string> = {};
     if (this.authToken) { headers['Authorization'] = `Bearer ${this.authToken}`; }
     if (this.shareToken) { headers['X-Share-Token'] = this.shareToken; }
@@ -420,15 +423,23 @@ export class RegistryPackageSource implements MarketplaceSource {
 
   // ── Private helpers ────────────────────────────────────────────────────────
 
-  private async fetch(url: string, identity: string): Promise<Response> {
+  private async fetch(url: string, identity: string, opts?: { allowRedirects?: boolean }): Promise<Response> {
     const headers: Record<string, string> = {};
-    if (this.authToken) { headers['Authorization'] = `Bearer ${this.authToken}`; }
-    if (this.shareToken) { headers['X-Share-Token'] = this.shareToken; }
+    if (isWithinBasePath(url, this.baseUrl)) {
+      if (this.authToken) { headers['Authorization'] = `Bearer ${this.authToken}`; }
+      if (this.shareToken) { headers['X-Share-Token'] = this.shareToken; }
+    }
     try {
-      // Registry credentials are scoped to the configured source origin. Fetch's
-      // default redirect handling would forward them to an untrusted Location.
-      const response = await globalThis.fetch(url, { headers, redirect: 'manual' });
-      if (response.status >= 300 && response.status < 400) {
+      // Registry credentials are scoped to the configured (origin + basePath) boundary.
+      // Authenticated metadata resolution rejects redirects; artifact fetches follow
+      // bounded 30x redirects with credentials stripped upon leaving the boundary.
+      const allowRedirects = opts?.allowRedirects ?? false;
+      const response = await fetchWithScopedCredentials(url, {
+        baseUrl: this.baseUrl,
+        headers,
+        allowRedirects,
+      });
+      if (!allowRedirects && response.status >= 300 && response.status < 400) {
         throw new RegistryPackageError(
           'TRANSPORT_FAILED', 'Registry redirects are not followed for authenticated requests', identity,
         );

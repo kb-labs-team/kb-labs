@@ -191,13 +191,13 @@ test('release-candidate-post-build passes canary delivery registry to prepare-re
   const postBuild = readFileSync(new URL('./release-candidate-post-build.sh', import.meta.url), 'utf8');
   assert.match(postBuild, /if \[\[ "\$FLOW" == platform && "\$CHANNEL" == canary \]\]; then/);
   assert.match(postBuild, /platformFlowPolicies\.platform\.deliveryTargets\.canary\.registry/);
-  assert.match(postBuild, /--registry "\$canary_registry" --marketplace-source-url "\$canary_registry"/);
+  assert.match(postBuild, /--registry "\$canary_registry" --marketplace-source-url "\$canary_registry" --marketplace-source-mode override-npm/);
   assert.match(postBuild, /"\$\{registry_args\[@\]\}"/);
 });
 
 test('release-deliver-candidate passes canary marketplace source override for loopback delivery', () => {
   const deliverWorkflow = readFileSync(new URL('../.github/workflows/release-deliver-candidate.yml', import.meta.url), 'utf8');
-  assert.match(deliverWorkflow, /if \[\[ "\$CHANNEL" == canary \]\]; then[\s\S]*--allow-loopback-registry[\s\S]*--marketplace-source-url "\$canary_registry"/);
+  assert.match(deliverWorkflow, /if \[\[ "\$CHANNEL" == canary \]\]; then[\s\S]*--allow-loopback-registry[\s\S]*--marketplace-source-url "\$canary_registry" --marketplace-source-mode override-npm/);
 });
 
 test('release preflight runs registry transition regressions after building release tooling', () => {
@@ -439,10 +439,10 @@ printf 'goreleaser %s\\n' "$*" >> "$RELEASE_PREFLIGHT_ORDER_FILE"
     const platformStage = nodeCommands.indexOf('release artifact create --flow platform');
     const marketplaceStage = nodeCommands.indexOf('tools/kb-create/scripts/stage-marketplace-candidate.mjs');
     assert.ok(platformStage >= 0 && marketplaceStage > platformStage, nodeCommands);
-    assert.match(nodeCommands, /stage-marketplace-candidate\.mjs[^\n]*--platform-artifacts-dir \.kb\/release\/artifacts[^\n]*--marketplace-source-url https:\/\/npm\.kblabs\.ru/);
+    assert.match(nodeCommands, /stage-marketplace-candidate\.mjs[^\n]*--platform-artifacts-dir \.kb\/release\/artifacts[^\n]*--marketplace-source-url https:\/\/npm\.kblabs\.ru --marketplace-source-mode override-npm/);
     const indexPosition = nodeCommands.indexOf('tools/kb-create/scripts/prepare-release-index.mjs');
     assert.ok(indexPosition > marketplaceStage, nodeCommands);
-    assert.match(nodeCommands, /prepare-release-index\.mjs[^\n]*--registry https:\/\/npm\.kblabs\.ru --marketplace-source-url https:\/\/npm\.kblabs\.ru/);
+    assert.match(nodeCommands, /prepare-release-index\.mjs[^\n]*--registry https:\/\/npm\.kblabs\.ru --marketplace-source-url https:\/\/npm\.kblabs\.ru --marketplace-source-mode override-npm/);
     const bundlePosition = nodeCommands.indexOf('plugins/release/scripts/create-candidate-bundle.mjs');
     assert.ok(indexPosition >= 0, nodeCommands);
     assert.ok(bundlePosition > indexPosition, nodeCommands);

@@ -239,6 +239,7 @@ node -e '
     config: releaseConfig,
     candidate,
     marketplaceSourceURL: canaryURL,
+    marketplaceSourceMode: 'override-npm',
   });
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.adapters[0].tarball.startsWith(`${canaryURL}/`), true);
@@ -253,7 +254,7 @@ node -e '
     expectedMarketplacePackages: releaseConfig.marketplacePackages,
     expectedMarketplacePlugins: releaseConfig.marketplacePlugins,
     configuredAdapters: ['@kb-labs/adapters-fs'],
-    marketplaceSources: configuredMarketplaceSources(releaseConfig.marketplaceSources, canaryURL),
+    marketplaceSources: configuredMarketplaceSources(releaseConfig.marketplaceSources, canaryURL, 'override-npm'),
   });
   assert.deepEqual(verified.marketplaceDefaults[0].source, { kind: 'npm', url: canaryURL });
 });

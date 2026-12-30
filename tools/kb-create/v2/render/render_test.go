@@ -611,6 +611,42 @@ func TestBuildRendersExplicitPackageRegistryFallbackWithRegistrySource(t *testin
 	}
 }
 
+func TestBuildRendersInlineSigningPublicKeyWithReservedInternalEnvAndKeepsBundleNpm(t *testing.T) {
+	const goldenLF = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAc6RfAt8enkIaGnnfnYmzI8NnhEVnFU4lIXnzrT5IpFM=\n-----END PUBLIC KEY-----\n"
+	plan := testPlan(t.TempDir())
+	plan.ConfigPatches = []contracts.ConfigPatch{{
+		Path:  "/marketplace/sources",
+		JSON:  `[{"kind":"npm","url":"https://npm.kblabs.ru"}]`,
+		Owner: "manifest:marketplace.sources",
+	}}
+	plan.Request.MarketplaceSources = &contracts.MarketplaceSources{
+		RegistryURL:      "https://api.kblabs.ru/api/v1/registry",
+		SigningPublicKey: goldenLF,
+	}
+	plan.MarketplaceNpmURL = ""
+	output, err := Build(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Marketplace struct {
+			Sources []map[string]string `json:"sources"`
+		} `json:"marketplace"`
+	}
+	if err := json.Unmarshal(output.Config, &config); err != nil {
+		t.Fatal(err)
+	}
+	if len(config.Marketplace.Sources) != 2 {
+		t.Fatalf("expected [registry, npm], got %#v", config.Marketplace.Sources)
+	}
+	if config.Marketplace.Sources[0]["signingPublicKey"] != goldenLF {
+		t.Fatalf("signingPublicKey = %q, want canonical inline PEM %q", config.Marketplace.Sources[0]["signingPublicKey"], goldenLF)
+	}
+	if config.Marketplace.Sources[1]["kind"] != "npm" || config.Marketplace.Sources[1]["url"] != "https://npm.kblabs.ru" {
+		t.Fatalf("bundle npm source was dropped: %#v", config.Marketplace.Sources[1])
+	}
+}
+
 // case: S-381.8
 func TestBuildSetsCookieSecureFalseOnlyForLoopbackHTTPGatewayURL(t *testing.T) {
 	// Supported installation inputs are restricted to loopback http:// origins

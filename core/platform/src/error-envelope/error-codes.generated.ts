@@ -914,7 +914,7 @@ export interface CatalogProducerInputFor {
   "KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: { "correlationId"?: string }; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: { "correlationId"?: string }; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: { "correlationId"?: string }; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: { "correlationId"?: string }; message: string; hint: string });
   "KB_RUNTIME_FRAME_TOO_LARGE": CatalogProducerCommon & ({ details?: { "actualBytes"?: string; "maximumBytes"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "actualBytes"?: string; "maximumBytes"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "actualBytes"?: string; "maximumBytes"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "actualBytes"?: string; "maximumBytes"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE": CatalogProducerCommon & ({ details?: { "gatewayUrl"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string; "remoteCode"?: string; "fields"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "gatewayUrl"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string; "remoteCode"?: string; "fields"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "gatewayUrl"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string; "remoteCode"?: string; "fields"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "gatewayUrl"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string; "remoteCode"?: string; "fields"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
-  "KB_RUNTIME_INPUT_INVALID": CatalogProducerCommon & ({ details?: { "candidates"?: string; "field"?: string; "inboxCode"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "candidates"?: string; "field"?: string; "inboxCode"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "candidates"?: string; "field"?: string; "inboxCode"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "candidates"?: string; "field"?: string; "inboxCode"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_RUNTIME_INPUT_INVALID": CatalogProducerCommon & ({ details?: { "candidates"?: string; "configuredSources"?: readonly { "kind": string; "url": string }[]; "expectedSource"?: { "kind": string; "url": string }; "field"?: string; "inboxCode"?: string; "packageId"?: string; "reason"?: string; "version"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "candidates"?: string; "configuredSources"?: readonly { "kind": string; "url": string }[]; "expectedSource"?: { "kind": string; "url": string }; "field"?: string; "inboxCode"?: string; "packageId"?: string; "reason"?: string; "version"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "candidates"?: string; "configuredSources"?: readonly { "kind": string; "url": string }[]; "expectedSource"?: { "kind": string; "url": string }; "field"?: string; "inboxCode"?: string; "packageId"?: string; "reason"?: string; "version"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "candidates"?: string; "configuredSources"?: readonly { "kind": string; "url": string }[]; "expectedSource"?: { "kind": string; "url": string }; "field"?: string; "inboxCode"?: string; "packageId"?: string; "reason"?: string; "version"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNTIME_JOB_CANCEL_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNTIME_JOB_GET_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNTIME_JOB_INPUT_INVALID": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -1246,7 +1246,7 @@ export interface CatalogDetailsFor {
   "KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE": Record<string, never>;
   "KB_RUNTIME_FRAME_TOO_LARGE": { "actualBytes"?: string; "maximumBytes"?: string };
   "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE": { "gatewayUrl"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string; "remoteCode"?: string; "fields"?: string };
-  "KB_RUNTIME_INPUT_INVALID": { "candidates"?: string; "field"?: string; "inboxCode"?: string; "waitingSteps"?: string };
+  "KB_RUNTIME_INPUT_INVALID": { "candidates"?: string; "configuredSources"?: readonly { "kind": string; "url": string }[]; "expectedSource"?: { "kind": string; "url": string }; "field"?: string; "inboxCode"?: string; "packageId"?: string; "reason"?: string; "version"?: string; "waitingSteps"?: string };
   "KB_RUNTIME_JOB_CANCEL_FAILED": Record<string, never>;
   "KB_RUNTIME_JOB_GET_FAILED": Record<string, never>;
   "KB_RUNTIME_JOB_INPUT_INVALID": Record<string, never>;
@@ -1330,9 +1330,11 @@ export const catalogEnvironmentVariables = {
   "KB_AUTH_NO_BROWSER": "KB_AUTH_NO_BROWSER",
   "KB_CREATE_BIN": "KB_CREATE_BIN",
   "KB_CREATE_DOWNLOAD_BASE_URL": "KB_CREATE_DOWNLOAD_BASE_URL",
+  "KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY": "KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY",
   "KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO": "KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO",
   "KB_CREATE_PROCESS_IDENTITY": "KB_CREATE_PROCESS_IDENTITY",
   "KB_CREATE_PRODUCT_UI": "KB_CREATE_PRODUCT_UI",
+  "KB_CREATE_REGISTRY": "KB_CREATE_REGISTRY",
   "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY": "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY",
   "KB_DEPLOYMENT_MODE": "KB_DEPLOYMENT_MODE",
   "KB_DEPLOY_BASE_REF": "KB_DEPLOY_BASE_REF",
@@ -1398,6 +1400,7 @@ export const catalogEnvironmentVariables = {
   "KB_TEST_REGISTRY_URL": "KB_TEST_REGISTRY_URL",
   "KB_UPDATES_INDEX_URL": "KB_UPDATES_INDEX_URL",
   "KB_URL_PASSWORD": "KB_URL_PASSWORD",
+  "KB_ZERO_FLAG_PLATFORM_ROOT": "KB_ZERO_FLAG_PLATFORM_ROOT",
 } as const;
 
 export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode, readonly string[]>> = {
@@ -3631,7 +3634,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE": [],
   "KB_RUNTIME_FRAME_TOO_LARGE": ["actualBytes","maximumBytes"],
   "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE": ["gatewayUrl","requestStage","httpStatus","remoteCorrelationId","remoteCode","fields"],
-  "KB_RUNTIME_INPUT_INVALID": ["candidates","field","inboxCode","waitingSteps"],
+  "KB_RUNTIME_INPUT_INVALID": ["candidates","configuredSources","expectedSource","field","inboxCode","packageId","reason","version","waitingSteps"],
   "KB_RUNTIME_JOB_CANCEL_FAILED": [],
   "KB_RUNTIME_JOB_GET_FAILED": [],
   "KB_RUNTIME_JOB_INPUT_INVALID": [],

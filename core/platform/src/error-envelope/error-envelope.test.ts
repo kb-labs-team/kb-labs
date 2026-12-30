@@ -42,6 +42,47 @@ describe('structured diagnostic details', () => {
     });
     expect(invalid.code).toBe('KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE');
   });
+
+  it('validates and round-trips KB_RUNTIME_INPUT_INVALID marketplace source details', () => {
+    const details = {
+      field: 'marketplace.sources',
+      reason: 'REGISTRY_SOURCE_MISSING',
+      packageId: '@kb-labs/agents',
+      version: '2.123.0',
+      expectedSource: { kind: 'registry', url: 'https://api.kblabs.ru/api/v1/registry' },
+      configuredSources: [{ kind: 'npm', url: 'https://npm.kblabs.ru' }],
+    };
+    const envelope = createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+      message: 'Marketplace registry source is not configured.',
+      details,
+    });
+
+    expect(envelope.code).toBe('KB_RUNTIME_INPUT_INVALID');
+    expect(envelope.details).toEqual(details);
+    expect(validateErrorEnvelope(envelope)).toEqual([]);
+
+    const viaToEnvelope = toErrorEnvelope(envelope);
+    expect(viaToEnvelope.code).toBe('KB_RUNTIME_INPUT_INVALID');
+    expect(viaToEnvelope.details).toEqual(details);
+
+    const viaErrorWrapper = toErrorEnvelope(new ErrorEnvelopeError(envelope));
+    expect(viaErrorWrapper.code).toBe('KB_RUNTIME_INPUT_INVALID');
+    expect(viaErrorWrapper.details).toEqual(details);
+
+    const decoded = decodeErrorEnvelope(envelope, { presentation: 'handler' });
+    expect(decoded.code).toBe('KB_RUNTIME_INPUT_INVALID');
+    expect(decoded.message).toBe('Marketplace registry source is not configured.');
+    expect(decoded.details).toEqual(details);
+
+    const invalid = decodeErrorEnvelope({
+      ...envelope,
+      details: {
+        ...details,
+        expectedSource: { kind: 'registry', url: 'https://api.kblabs.ru/api/v1/registry', extra: 'nope' },
+      },
+    });
+    expect(invalid.code).toBe('KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE');
+  });
 });
 
 describe('mapErrorEnvelopeToExitCode', () => {
