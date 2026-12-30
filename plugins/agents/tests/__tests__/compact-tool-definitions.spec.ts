@@ -14,6 +14,8 @@ describe('repeated native tool definitions', () => {
     const write = definitions.find(def => def.function.name === 'fs_write')!.function.parameters;
     expect(write.required).toEqual(['path', 'content']);
     expect(write.properties).toHaveProperty('additionalFiles');
+    const replace = definitions.find(def => def.function.name === 'fs_replace')!.function.parameters;
+    expect(replace.properties).toHaveProperty('additionalReplacements');
     const report = definitions.find(def => def.function.name === 'report')!.function.parameters;
     expect(report.required).toEqual(['answer']);
     expect(report.properties).toHaveProperty('status');

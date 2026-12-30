@@ -185,13 +185,13 @@ export function createFsReadTool(context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'fs_read',
-        description: `Read source. For long files use anchor or offset/limit (20–40 lines) near search hits. Reuse unchanged reads.`,
+        description: `Read near a hit by anchor or offset and limit. Use continuation for more.`,
         parameters: {
           type: 'object',
           properties: {
             path: {
               type: 'string',
-              description: 'File path relative to working directory',
+              description: 'Project-relative file.',
             },
             anchor: {
               type: 'string',
@@ -199,7 +199,7 @@ export function createFsReadTool(context: ToolContext): Tool {
             },
             offset: {
               type: 'number',
-              description: 'Line number to start from (1-indexed, default: 1)',
+              description: 'First line (default 1).',
             },
             limit: {
               type: 'number',
@@ -437,13 +437,13 @@ export function createFsWriteTool(context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'fs_write',
-        description: `Create a file and parent directories. For existing files use fs_replace. Full rewrites require a current read and overwrite=true.`,
+        description: `Write whole files. For rewrites read first and set overwrite=true.`,
         parameters: {
           type: 'object',
           properties: {
             path: {
               type: 'string',
-              description: 'File path relative to working directory',
+              description: 'Project-relative file.',
             },
             content: {
               type: 'string',
@@ -623,7 +623,7 @@ export function createFsPatchTool(context: ToolContext): Tool {
           properties: {
             path: {
               type: 'string',
-              description: 'File path relative to working directory',
+              description: 'Project-relative file.',
             },
             startLine: {
               type: 'number',
@@ -805,13 +805,13 @@ export function createFsReplaceTool(context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'fs_replace',
-        description: `Edit existing files after fs_read. Match exact unique text (usually 2–4 lines), or set replace_all=true.`,
+        description: `Edit a read file using exact unique text. Use additionalReplacements for related edits in one call; replace_all applies only without them.`,
         parameters: {
           type: 'object',
           properties: {
             path: {
               type: 'string',
-              description: 'File path relative to working directory',
+              description: 'Project-relative file.',
             },
             match: {
               type: 'string',
@@ -824,6 +824,17 @@ export function createFsReplaceTool(context: ToolContext): Tool {
             replace_all: {
               type: 'boolean',
               description: 'Replace all occurrences (default: false — requires unique match)',
+            },
+            additionalReplacements: {
+              type: 'array',
+              description: 'Other unique, non-overlapping edits against the original file.',
+              maxItems: 5,
+              items: {
+                type: 'object',
+                properties: { match: { type: 'string' }, replacement: { type: 'string' } },
+                required: ['match', 'replacement'],
+                additionalProperties: false,
+              },
             },
           },
           required: ['path', 'match', 'replacement'],
@@ -889,6 +900,21 @@ export function createFsReplaceTool(context: ToolContext): Tool {
         }
       }
 
+      const extra = input.additionalReplacements;
+      if (extra !== undefined && (!Array.isArray(extra) || extra.length > 5 || replaceAll ||
+          typeof match !== 'string' || !match || typeof replacement !== 'string' ||
+          extra.some(edit => !edit || typeof edit !== 'object' ||
+            typeof edit.match !== 'string' || !edit.match ||
+            typeof edit.replacement !== 'string' || edit.match === edit.replacement))) {
+        return toolError({
+          code: 'INVALID_ARGUMENT',
+          message: 'Invalid additionalReplacements or incompatible replace_all.',
+          retryable: true,
+          hint: 'Supply unique nonempty matches and different replacement text without replace_all.',
+          details: { filePath },
+        });
+      }
+
       // ── Validate: match exists in file ──
       if (!currentContent.includes(match)) {
         const range = whitespaceRange(currentContent, match);
@@ -944,11 +970,67 @@ export function createFsReplaceTool(context: ToolContext): Tool {
         });
       }
 
-      // ── Apply replacement ──
-      const updatedContent = replaceAll
-        ? currentContent.replaceAll(match, () => replacement)
-        : currentContent.replace(match, () => replacement);
+      // Locate every edit in the original snapshot before constructing the result.
+      const edits = [{ match, replacement }, ...(Array.isArray(extra) ? extra : [])];
+      const ranges: { start: number; end: number; replacement: string }[] = [];
+      if (edits.length > 1) {
+        for (const edit of edits) {
+          const start = currentContent.indexOf(edit.match);
+          if (!edit.match || edit.match === edit.replacement || start < 0 ||
+              currentContent.indexOf(edit.match, start + 1) !== -1) {
+            return toolError({
+              code: 'INVALID_BATCH_MATCH',
+              message: 'Every batch match must occur exactly once and change the text. Nothing was written.',
+              retryable: true,
+              hint: 'Read the file and supply distinct exact matches.',
+              details: { filePath },
+            });
+          }
+          ranges.push({ start, end: start + edit.match.length, replacement: edit.replacement });
+        }
+        ranges.sort((a, b) => a.start - b.start);
+        if (ranges.some((range, i) => i > 0 && range.start < ranges[i - 1]!.end)) {
+          return toolError({
+            code: 'OVERLAPPING_MATCHES',
+            message: 'Batch matches overlap. Nothing was written.',
+            retryable: true,
+            hint: 'Choose non-overlapping exact fragments.',
+            details: { filePath },
+          });
+        }
+      }
+      const firstOffset = ranges.length ? ranges[0]!.start : currentContent.indexOf(match);
+      let updatedContent = currentContent;
+      if (ranges.length) {
+        for (const range of ranges.reverse()) {
+          updatedContent = updatedContent.slice(0, range.start) + range.replacement + updatedContent.slice(range.end);
+        }
+      } else {
+        updatedContent = replaceAll
+          ? currentContent.replaceAll(match, () => replacement)
+          : currentContent.replace(match, () => replacement);
+      }
 
+      if (ranges.length && (Buffer.byteLength(updatedContent, 'utf8') > MAX_WRITE_SIZE ||
+          edits.reduce((size, edit) => size + Buffer.byteLength(edit.match, 'utf8') +
+            Buffer.byteLength(edit.replacement, 'utf8'), 0) > MAX_WRITE_SIZE)) {
+        return toolError({
+          code: 'CONTENT_TOO_LARGE',
+          message: 'Batch edit exceeds the file or replacement size limit. Nothing was written.',
+          retryable: true,
+          hint: 'Use smaller edits.',
+          details: { filePath, maxSize: MAX_WRITE_SIZE },
+        });
+      }
+      if (ranges.length && updatedContent === currentContent) {
+        return toolError({
+          code: 'NO_CHANGE',
+          message: 'Batch produces no changes. Nothing was written.',
+          retryable: false,
+          hint: 'Provide edits that change the file.',
+          details: { filePath },
+        });
+      }
       // ── Write file ──
       fs.writeFileSync(fullPath, updatedContent, 'utf-8');
       if (fs.readFileSync(fullPath, 'utf-8') !== updatedContent) {
@@ -960,7 +1042,7 @@ export function createFsReplaceTool(context: ToolContext): Tool {
           details: { filePath },
         });
       }
-      const firstChangedLine = currentContent.slice(0, currentContent.indexOf(match)).split('\n').length;
+      const firstChangedLine = currentContent.slice(0, firstOffset).split('\n').length;
 
       // ── Update read state for chained edits ──
       const newHash = computeHash(updatedContent);
@@ -973,9 +1055,8 @@ export function createFsReplaceTool(context: ToolContext): Tool {
       const totalLinesAfter = textRows(updatedContent).length;
       const netChange = totalLinesAfter - totalLinesBefore;
 
-      const action = replaceAll
-        ? `Replaced ${occurrences} occurrence(s)`
-        : 'Replaced 1 occurrence';
+      const editCount = edits.length > 1 ? edits.length : replaceAll ? occurrences : 1;
+      const action = replaceAll || edits.length > 1 ? `Replaced ${editCount} occurrence(s)` : 'Replaced 1 occurrence';
 
       return {
         success: true,
@@ -984,7 +1065,7 @@ Read-back matched the requested edit. First replacement starts at line ${firstCh
 File now has ${totalLinesAfter} lines (was ${totalLinesBefore}), ${endOfFile(updatedContent)}`,
         metadata: {
           filePath,
-          occurrences: replaceAll ? occurrences : 1,
+          occurrences: editCount,
           matchLines,
           replacementLines,
           netChange,
@@ -992,8 +1073,8 @@ File now has ${totalLinesAfter} lines (was ${totalLinesBefore}), ${endOfFile(upd
           totalLinesAfter,
           changeSnapshot: {
             operation: 'patch' as const,
-            linesAdded: replacementLines * (replaceAll ? occurrences : 1),
-            linesRemoved: matchLines * (replaceAll ? occurrences : 1),
+            linesAdded: edits.length > 1 ? edits.reduce((n, edit) => n + textRows(edit.replacement).length, 0) : replacementLines * editCount,
+            linesRemoved: edits.length > 1 ? edits.reduce((n, edit) => n + textRows(edit.match).length, 0) : matchLines * editCount,
             beforeContent: currentContent,
             afterContent: updatedContent,
             match,
@@ -1019,21 +1100,21 @@ export function createFsListTool(context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'fs_list',
-        description: `List files and directories at a path. Non-recursive by default. Dot entries and symlinks are omitted. Use include_ignored=true to include build and dependency directories.`,
+        description: `List a directory. Dot entries and symlinks omitted.`,
         parameters: {
           type: 'object',
           properties: {
             path: {
               type: 'string',
-              description: 'Directory path relative to working directory (default: ".")',
+              description: 'Project-relative directory (default ".").',
             },
             recursive: {
               type: 'boolean',
-              description: 'Include subdirectories recursively (default: false, max depth: 3)',
+              description: 'Recurse up to depth 3 (default false).',
             },
             include_ignored: {
               type: 'boolean',
-              description: 'Show ignored directories such as node_modules, dist and build. Dot entries remain hidden.',
+              description: 'Include node_modules, dist and build.',
             },
             offset: {
               type: 'number',

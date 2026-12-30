@@ -20,6 +20,17 @@ describe('SystemPromptBuilder', () => {
   // Clear cache between tests to avoid stale static prompt
   beforeEach(() => clearSystemPromptCache());
 
+  // case: S-370.114
+  it('guides targeted exploration and grouped edits without assuming a project or specific grant', async () => {
+    const sections = await builder.buildWithSources(makeInput());
+    const core = sections.find(s => s.name === 'Core instructions')!.text;
+    expect(core).toContain('specific question');
+    expect(core).toContain('additionalFiles');
+    expect(core).toContain('additionalReplacements');
+    expect(core).toContain('within the tool');
+    expect(core).not.toMatch(/\.kb\/plugins|npm install|scaffold|review-queue/);
+  });
+
   // case: S-370.101
   it('distinguishes independent reads from dependent checks and approvals', async () => {
     const prompt = await builder.build(makeInput());

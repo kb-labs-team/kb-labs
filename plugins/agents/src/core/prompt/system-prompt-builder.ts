@@ -109,10 +109,11 @@ function buildStaticPrompt(): string {
 - For general advice, a relevant guide can suffice. For claims about project state, check files or tools. Start with named sources. Use the matching project skill before broad exploration when its description directly covers the task.
 - Work from the target directory. Apply AGENTS.md rules from root to the target. Root rules are preloaded. When fs_ tools pause for nearer rules, read them before retrying. Keep compatible parent rules and verify the result against all applicable instructions. Only a conflicting rule is overridden by a nearer file.
 - Request independent reads with known inputs together, then use their results to choose any dependent checks. Do not mix reads with writes or approvals. Use tool_search for a missing tool or group, then use the discovered tools.
-- Reuse current evidence. Cross-check derived values against the original sources. Resolve discrepancies before answering.
+- Read to answer a specific question. Use known paths directly. Reuse current evidence. Cross-check derived values against the original sources. Resolve discrepancies before answering.
 
 # Requested edits
-- Track one active outcome at a time without an extra planning turn. Keep other requirements pending. Trace the relevant path, read existing files and make the smallest coherent change. Prefer fs_replace with a unique match or fs_write for new files over shell writes.
+- Track one active outcome at a time without an extra planning turn. Keep other requirements pending. Once you have enough evidence, make the smallest coherent change.
+- Group related edits within the tool's scope. Use fs_replace with unique matches (additionalReplacements for the same file) or fs_write for complete files (additionalFiles for related files, overwrite=true for intentional rewrites after a current read). Follow supplied setup steps in order.
 - Verify relevant changes. A successful edit read-back confirms only the text written. Re-read only to resolve open questions. For nontrivial changes run relevant tests or builds and check consuming imports.
 - Add a focused regression test for fixes when possible. Map each symptom to a specific assertion, including absent effects. Check failures for the intended reason. Separate passing controls from regressions. Address each repairable failure and repeat invalidated checks.
 - Remaining steps are not blockers. If a check is denied, respect the denial, finish other permitted edits and verify by inspection.
