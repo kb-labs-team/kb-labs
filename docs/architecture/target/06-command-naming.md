@@ -46,6 +46,8 @@ kb-create <verb> [flags]
 | `logs` | получить или прочитать поток логов сущности | `kb ops container logs --name api` |
 | `diagnose` | вернуть структурированные аномалии, свидетельства и следующие шаги для поиска первопричины | `kb ops diagnose --json` |
 | `history` | показать хронологию снимков, событий и инцидентов во времени | `kb ops history --since 24h` |
+| `request` | создать запрос на решение оператора (approval/exception) без прямой мутации целевой политики | `kb quality ratchet request --standard budgets:prod-file-error --reason "..." --json` |
+| `sync` | сверить и применить уже принятые внешние/операторские решения в локальное состояние | `kb quality ratchet sync --json` |
 
 Правило пары: `add` ≠ `install`. `add` про то, о чём платформа *знает* (проект), `install` про то, что *ставится* (плагин, адаптер). Машиночитаемый источник словаря — `VERBS` в `scripts/checks/check-manifest-command-naming.mjs` (линт §6); эта таблица — его документация, новый глагол меняет оба места одним изменением.
 
