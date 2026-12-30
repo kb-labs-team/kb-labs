@@ -265,3 +265,17 @@ it('uses replayed text for automatic pressure and retains full transcript estima
   turns[2] = turn(3, 'z'.repeat(900));
   expect(shouldAutoCompact(turns, undefined, settings)).toBe(true);
 });
+
+// case: S-370.108
+it('projects only request measurements and excludes inherited calls', async () => {
+  const { eventUsage } = await import('../../src/rest/session-usage.js');
+  const event = { type: 'llm:end' as const, runId: 'run', timestamp: new Date().toISOString(),
+    sessionSeq: 4, data: { model: 'test-model', durationMs: 412, tokensUsed: 15, promptTokens: 12,
+      completionTokens: 3, hasToolCalls: false, content: 'private-response' } };
+  const usage = summarizeUsage(eventUsage([event, { ...event, metadata: { inheritedFromSessionId: 'parent' } }]));
+  expect(usage.measurements).toEqual([expect.objectContaining({
+    granularity: 'request', runId: 'run', model: 'test-model', durationMs: 412, sessionSeq: 4,
+    inputTokens: 12, outputTokens: 3, cachedTokens: null,
+  })]);
+  expect(JSON.stringify(usage)).not.toContain('private-response');
+});

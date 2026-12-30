@@ -7,6 +7,7 @@
  *  - prompt delivered strictly via stdin (`-`)
  */
 
+import { vendorUsage } from './usage.js';
 import { PluginError } from '@kb-labs/sdk';
 import { runIsolatedTurn } from './codex-interactive.js';
 import { assertCliBackendPermitted, BaseCliAgentRunner, type ParsedVendorEvent } from './base-cli-runner.js';
@@ -138,10 +139,10 @@ export class CodexCliRunner extends BaseCliAgentRunner {
       const usage = parsed.usage as Record<string, unknown>;
       return {
         turn: 'completed',
-        usage: {
-          inputTokens: typeof usage.input_tokens === 'number' ? usage.input_tokens : undefined,
-          outputTokens: typeof usage.output_tokens === 'number' ? usage.output_tokens : undefined,
-        },
+        cumulativeUsage: vendorUsage({
+          inputTokens: usage.input_tokens, outputTokens: usage.output_tokens,
+          cachedInputTokens: usage.cached_input_tokens,
+        }),
       };
     }
     if (type === 'turn.failed') {

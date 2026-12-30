@@ -11,6 +11,7 @@
  *  - Workspace- and identity-bound `vendorSessionId` validation before `--resume`.
  */
 
+import { turnDelta, type VendorUsage } from './usage.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { constants as fsConstants, accessSync, realpathSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
@@ -123,7 +124,7 @@ export interface ParsedVendorEvent {
   readonly summary?: string;
   readonly turn?: 'started' | 'completed';
   readonly error?: string;
-  readonly usage?: { inputTokens?: number; outputTokens?: number };
+  readonly cumulativeUsage?: VendorUsage;
 }
 
 export abstract class BaseCliAgentRunner implements IAgentRunner {
@@ -210,7 +211,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
       ? `${this.config.systemInstructions}\n\n---\n\n${task}`
       : task;
 
-    const emit = (type: string, data: Record<string, unknown>) => {
+    const emit = (type: string, data: Record<string, unknown>, usage?: VendorUsage) => {
       this.config.onEvent?.({
         type: type as never,
         timestamp: new Date().toISOString(),
@@ -218,7 +219,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         sessionId: this.config.sessionId,
         runId: this.config.runId,
         data,
-        metadata: { backendId: this.capabilities.id },
+        metadata: { backendId: this.capabilities.id, ...(usage ? { usage } : {}) },
       });
     };
 
@@ -232,7 +233,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
     let lastError = '';
     let vendorError = '';
     let capturedVendorSessionId = validBinding?.vendorSessionId;
-    let totalTokens = 0;
+    let cumulativeUsage: VendorUsage | undefined;
 
     const handleRedactedStdout = (chunk: string) => {
       lineRemainder += chunk;
@@ -247,6 +248,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         if (!parsed || parsed.ignore) { continue; }
         if (parsed.turn === 'started') {
           completed = false;
+          cumulativeUsage = undefined;
           finalSummary = '';
         }
         if (parsed.vendorSessionId) {
@@ -269,12 +271,12 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
           completed = false;
           finalSummary = parsed.summary;
         }
-        if (parsed.turn === 'completed') { completed = true; }
         if (parsed.error !== undefined) {
           vendorError = parsed.error.trim() || 'CLI backend reported an error.';
         }
-        if (parsed.usage) {
-          totalTokens += (parsed.usage.inputTokens ?? 0) + (parsed.usage.outputTokens ?? 0);
+        if (parsed.turn === 'completed') {
+          completed = true;
+          cumulativeUsage = parsed.cumulativeUsage;
         }
       }
     };
@@ -322,6 +324,9 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         const tailErr = stderrRedactor.flush();
         if (tailErr) { lastError += tailErr; }
 
+        const usage = validBinding && validBinding.vendorSessionId === capturedVendorSessionId
+          ? turnDelta(cumulativeUsage ?? {}, validBinding.cumulativeUsage ?? {}) : cumulativeUsage ?? {};
+        const totalTokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
         if (capturedVendorSessionId) {
           this.config.onBinding?.({
             tenantId: this.config.tenantId,
@@ -330,6 +335,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
             sessionId: this.config.sessionId,
             vendorId,
             vendorSessionId: capturedVendorSessionId,
+            cumulativeUsage,
             workspaceId: this.config.workspaceId,
             canonicalCwd,
             profileId: this.config.accessProfileId,
@@ -344,7 +350,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
           : !completed ? 'CLI closed without a completion event.' : '');
         const success = !failure;
         const summary = failure || finalSummary;
-        emit('agent:end', { success, summary, tokensUsed: totalTokens });
+        emit('agent:end', { success, summary, tokensUsed: totalTokens }, usage);
         resolve({
           success,
           summary,

@@ -5,6 +5,7 @@
  * REST, and tests share one versioned capability contract per runner.
  */
 
+import type { VendorUsage } from './usage.js';
 import type { ToolAuthorityServices, ToolPolicyMode } from '../core/tools/tool-authority.js';
 import type { ThreadAccessProfileId } from '../core/tools/access-profile.js';
 import type { AgentEvent, ToolPack } from '../contracts/index.js';
@@ -40,6 +41,7 @@ export interface VendorSessionBinding {
   readonly sessionId: string;
   readonly vendorId: Exclude<AgentBackendId, 'native'>;
   readonly vendorSessionId: string;
+  readonly cumulativeUsage?: VendorUsage;
   readonly workspaceId: string;
   readonly canonicalCwd: string;
   readonly profileId: ThreadAccessProfileId;

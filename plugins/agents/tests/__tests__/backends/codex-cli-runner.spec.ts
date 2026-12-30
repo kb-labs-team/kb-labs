@@ -9,6 +9,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { eventUsage, summarizeUsage } from '../../../src/rest/session-usage.js';
 import { CodexCliRunner } from '../../../src/backends/codex-cli-runner.js';
 import { buildCliAllowedEnv } from '../../../src/backends/env-allowlist.js';
 import { listAvailableBackends } from '../../../src/backends/registry.js';
@@ -360,6 +361,7 @@ describe('S-413.4 CodexCliRunner (deterministic mock CLI)', () => {
 });
 
 describe('Codex isolated Ask bridge', () => {
+  // case: S-370.108
   // case: S-473.42
   // case: S-413.5
   it.each(['approve', 'batch', 'decline', 'stop', 'legacy', 'unknown', 'expired', 'closed', 'progress-only'])('handles %s without granting headless write access', async scenario => {
@@ -388,17 +390,21 @@ describe('Codex isolated Ask bridge', () => {
           }}});
         }
         if (id===42 && result) {
+          send({method:'thread/tokenUsage/updated',params:{threadId:'t',turnId:'a',
+            tokenUsage:{total:{inputTokens:21,outputTokens:4,cachedInputTokens:0}}}});
           send({method:'item/completed',params:{threadId:'t',turnId:'a',item:{type:'agentMessage',text:'final',phase:scenario==='progress-only'?'commentary':'final_answer'}}});
           send({method:'turn/completed',params:{threadId:'t',turn:{status:'completed',id:'a'}}});
         }
       });
     `);
+    const events: AgentEvent[] = [];
     let writes = 0;
     let prompts = 0;
     const runner = new CodexCliRunner({
       sessionId: 's1', runId: 'r1', tenantId: 'local', projectId: 'p1', userId: 'op',
       workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
       toolPolicyMode: 'ask', accessProfileId: 'dev', policyRevision: 1, binaryPath, timeoutMs: 3000,
+      onEvent: event => events.push(event),
       interactive: {
         packs: [{ id: 'core', namespace: 'core', priority: 100, version: '1', conflictPolicy: 'error', tools: [{
           definition: { type: 'function', function: { name: 'plugin_propose_enable', description: 'propose',
@@ -424,6 +430,11 @@ describe('Codex isolated Ask bridge', () => {
     expect(writes).toBe(accepted || scenario === 'progress-only' ? 1 : 0);
     expect(prompts).toBe(['legacy', 'unknown', 'closed'].includes(scenario) ? 0 : 1);
     expect(result.success).toBe(accepted);
+    if (accepted) {
+      expect(eventUsage(events)).toEqual([expect.objectContaining({
+        granularity: 'turn', inputTokens: 21, outputTokens: 4, cachedTokens: 0, costUsd: null,
+      })]);
+    }
     if (scenario === 'batch') {
       expect(result.fileChanges).toMatchObject([{ filePath: first }, { filePath: second }]);
       expect(result.filesCreated).toEqual([first]);
@@ -467,3 +478,47 @@ it.each(['empty', 'text', 'answer', 'progress', 'end', 'failed', 'exit', 'ok', '
     if (mode === 'ok') { expect(result.summary).toBe('message'); }
     else { expect(result.error).toMatch(/final|completion|interrupted|exit/i); }
   });
+
+// case: S-370.108
+it('attributes cumulative vendor usage to the matching resumed turn only', async () => {
+  const workingDir = makeTempDir('kb-backend-counters-');
+  const events: AgentEvent[] = [];
+  let binding: VendorSessionBinding | undefined;
+  const binaryPath = makeMockCliScript(workingDir, `
+    import fs from 'node:fs';
+    const counters = JSON.parse(fs.readFileSync(0,'utf8'));
+    const send = x => console.log(JSON.stringify(x));
+    send({type:'thread.started', thread_id:'private-thread'});
+    send({type:'item.completed', item:{type:'agent_message',text:'private-output'}});
+    send({type:'turn.completed', usage:counters});
+  `);
+  async function execute(runId: string, counters?: Record<string, number>) {
+    const runner = new CodexCliRunner({
+      sessionId: 's1', runId, tenantId: 'local', projectId: 'p1', userId: 'op',
+      workspaceId: 'checkout', workingDir, securedMode: false, mode: 'plan',
+      toolPolicyMode: 'ask', accessProfileId: 'read-only', policyRevision: 1, binaryPath,
+      onEvent: e => events.push(e), onBinding: b => { binding = b; }, existingBinding: binding,
+    });
+    const result = await runner.execute(JSON.stringify(counters ?? null));
+    expect(result.success).toBe(true);
+    return result;
+  }
+  await execute('first', { input_tokens: 100, cached_input_tokens: 30, output_tokens: 9 });
+  const next = await execute('second', { input_tokens: 150, cached_input_tokens: 65, output_tokens: 15 });
+  expect(next.tokensUsed).toBe(56);
+  const records = eventUsage(events);
+  expect(records).toHaveLength(2);
+  expect(records[1]).toMatchObject({
+    granularity: 'turn', runId: 'second', inputTokens: 50, outputTokens: 6, cachedTokens: 35, costUsd: null,
+  });
+  const usage = summarizeUsage(records);
+  expect(usage.totals).toEqual({ inputTokens: 150, outputTokens: 15, cachedTokens: 65, costUsd: null });
+  expect(JSON.stringify(usage)).not.toContain('private');
+  await execute('reset', { input_tokens: 2, output_tokens: 2 });
+  await execute('gap');
+  await execute('no-base', { input_tokens: 100, cached_input_tokens: 45, output_tokens: 20 });
+  expect(eventUsage(events).slice(2)).toEqual(['reset', 'gap', 'no-base'].map(runId => expect.objectContaining({
+    runId, inputTokens: null, cachedTokens: null, outputTokens: null,
+  })));
+  expect(summarizeUsage(eventUsage(events)).totals.inputTokens).toBeNull();
+});

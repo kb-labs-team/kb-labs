@@ -414,6 +414,7 @@ describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', (
 });
 
 // case: S-369.20
+// case: S-370.108
 // case: S-413.6
 it('uses the project connections in isolated Codex Ask and checks consent and revocation at dispatch', async () => {
   const { ctx, projectRoot, service, root } = await fixture();
@@ -443,6 +444,8 @@ createInterface({ input: process.stdin }).on('line', line => {
       tool:'record_lookup',arguments:{target:'current'}}});
   }
   if (id === 42 && result) {
+    send({method:'thread/tokenUsage/updated',params:{threadId:'t',turnId:'a',
+      tokenUsage:{total:{inputTokens:154,outputTokens:20,cachedInputTokens:50}}}});
     send({method:'item/completed',params:{threadId:'t',turnId:'a',item:{type:'agentMessage',text:'done'}}});
     send({method:'turn/completed',params:{threadId:'t',turn:{status:'completed',id:'a'}}});
   }
@@ -490,6 +493,15 @@ createInterface({ input: process.stdin }).on('line', line => {
       const views = events.flatMap(e => e.type === 'tool:confirmation' && e.data.pending ? [e.data.interaction.prompt] : []);
       expect(views).toEqual(['Allow MCP records / record_lookup?']);
       expect(state?.status).toBe(action === 'approve' ? 'completed' : 'failed');
+      if (action === 'approve') {
+        const { usageHandler } = await import('../../src/rest/handlers/session-context-handler.js');
+        const usage = await usageHandler.execute(context as PluginContextV3, {
+          params: { sessionId: result.sessionId }, query: { runId: result.runId },
+        } as Parameters<typeof usageHandler.execute>[1]);
+        expect(usage.totals).toEqual({ inputTokens: 154, outputTokens: 20, cachedTokens: 50, costUsd: null });
+        expect(usage.measurements).toEqual([expect.objectContaining({ granularity: 'turn', runId: result.runId })]);
+        expect(JSON.stringify(usage)).not.toContain('record_lookup');
+      }
       expect(host.calls).toEqual([{ name: 'record_lookup', args: { target: 'current' } }]);
     }
   } finally { vi.restoreAllMocks(); test.cleanup(); }
