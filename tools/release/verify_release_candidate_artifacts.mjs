@@ -15,6 +15,7 @@ import { platformFlowPolicies } from '../../plugins/release/src/core/platform-fl
 const EXPECTED_PLUGINS = [
   '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/commit',
   '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/workflow-studio',
+  '@kb-labs/quality',
 ];
 const EXPECTED_NPM_REGISTRY = 'https://registry.npmjs.org';
 
@@ -182,7 +183,7 @@ export function buildS3531Evidence({ candidate, artifactRecords, platformDigest,
       'candidate, commit, run, and platform version provenance',
       'release plan and platform package manifest membership',
       'sealed platform runtime inventory package versions and tarball digests',
-      'Marketplace package closure, configured adapter roots, and seven product plugins',
+      'Marketplace package closure, configured adapter roots, and eight product plugins',
       'Marketplace default membership and platform-owned dependency identities',
       'downloaded sealed index accepted by the installer planner',
     ],
@@ -321,7 +322,7 @@ export function validateMarketplaceArtifact(marketplaceDir, bundleDir, candidate
   const { marketplaceSources } = resolveCandidateRegistryContext(config, channel, candidate.marketplaceSourceMode);
   if (config.marketplacePlugins.length !== EXPECTED_PLUGINS.length
       || [...config.marketplacePlugins].sort().join('\0') !== [...EXPECTED_PLUGINS].sort().join('\0')) {
-    throw new Error('platform release config no longer contains exactly the seven product plugin roots');
+    throw new Error('platform release config no longer contains exactly the eight product plugin roots');
   }
   const verified = readMarketplaceReleaseManifest({
     path: releasePath,
