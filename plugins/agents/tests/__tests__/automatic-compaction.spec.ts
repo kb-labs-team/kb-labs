@@ -249,3 +249,29 @@ it.each([false, true])('bounds file evidence before automatic batching and prote
   expect(state.proposal).toBeUndefined();
   expect((await manager.getTurns(id)).find(t => t.sequence === 2)?.steps).toEqual(record(changed ? updated : output).steps);
 });
+
+// case: S-370.112
+it('grounds a second merge in user excerpts after the last manual boundary only', async () => {
+  const {root, id, manager, runner} = await setup();
+  const original = 'Use fields phase, code. Only phases Green and Amber. ' + 'x'.repeat(6500) + ' End of record.';
+  await manager.storeTurnSnapshot(id, userTurn(2, original));
+  vi.mocked(summarizeContext).mockResolvedValueOnce('Phase pending.').mockResolvedValueOnce('Code revised.');
+  await runner['loadConversationMessages']();
+  for (let n = 7; n <= 10; n++) {await manager.storeTurnSnapshot(id, userTurn(n, 'later ' + n));}
+  const {messages} = await runner['loadConversationMessages']();
+  expect(summarizeContext).toHaveBeenCalledTimes(2);
+  const [first, second] = vi.mocked(summarizeContext).mock.calls;
+  expect(first![7]).toBeUndefined();
+  expect(second![5]).toBe('Phase pending.');
+  expect(second![7]).toContain('Only phases Green and Amber');
+  expect(second![7]).toContain('End of record.');
+  expect(second![7]).not.toContain('initial task');
+  expect(second![7]!.length).toBeLessThan(2048);
+  expect(JSON.stringify(messages)).not.toContain('Only phases');
+  const current = await ContextHistory.read(root, id);
+  expect(JSON.stringify(current.summary)).not.toContain('Only phases');
+  const turns = await manager.getTurns(id);
+  const manual = await ContextHistory.propose(root, id, turns, 'manual', async () => 'Reviewed');
+  await ContextHistory.decide(root, id, manual.proposalId, true, turns);
+  expect((await ContextHistory.read(root, id)).summary).toEqual({text: 'Reviewed', throughSequence: 10});
+});

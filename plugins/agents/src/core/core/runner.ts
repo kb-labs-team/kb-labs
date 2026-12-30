@@ -84,7 +84,7 @@ import { PendingOperations } from '../tools/pending-operations.js';
 import { ToolInputNormalizer } from '../tools/tool-input-normalizer.js';
 import { createAsyncTaskToolPack } from '../tools/async-task-pack.js';
 import { SessionManager } from '../planning/session-manager.js';
-import { automaticCompactionPrefix, retainPreFallbackAnswer, conversationTurnText, CONVERSATION_SUMMARY_HEADER, replayTokens, ContextHistory, DEFAULT_CONTEXT_SETTINGS, shouldAutoCompact } from '../planning/context-history.js';
+import { automaticCompactionPrefix, earlierUserExcerpts, retainPreFallbackAnswer, conversationTurnText, CONVERSATION_SUMMARY_HEADER, replayTokens, ContextHistory, DEFAULT_CONTEXT_SETTINGS, shouldAutoCompact } from '../planning/context-history.js';
 import { summarizeContext } from '../planning/context-summary.js';
 import { RunMetricsEmitter, getKpiBaselineKey } from '../analytics/index.js';
 import type { RunKpiPayload } from '../analytics/index.js';
@@ -873,7 +873,7 @@ export class SDKAgentRunner implements IAgentRunner {
             `Automatic compaction. Target ${target} characters. Use concise notes. Avoid repeating boilerplate or archived file data.`,
             async (items, instructions, previous) => {
               const summary = await summarizeContext(root, sessionId, items, instructions, this.config.runId, previous?.text,
-                delta => { this.totalTokens += delta; });
+                delta => { this.totalTokens += delta; }, earlierUserExcerpts(eligible, previous));
               return retainPreFallbackAnswer(summary, items, eligible, previous);
             }, 'automatic');
           pendingProposalId = proposal.proposalId;

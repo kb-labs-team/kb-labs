@@ -187,6 +187,7 @@ it('distinguishes compacted results from failed tools', async () => {
 });
 
 // case: S-370.55
+// case: S-370.112
 // case: S-370.86
 it('distinguishes partial user corrections from erroneous assistant readbacks during rollup', async () => {
   const {summarizeContext} = await import('../../src/core/planning/context-summary.js');
@@ -197,9 +198,11 @@ it('distinguishes partial user corrections from erroneous assistant readbacks du
   const reply = {content: 'corrected', usage: {promptTokens: 25, completionTokens: 4}};
   complete.mockReset().mockResolvedValue(reply);
   try {
-    await summarizeContext(root, 'sample', [], 'Continue', 'run', 'User chose unit 08.');
+    await summarizeContext(root, 'sample', [], 'Continue', 'run', 'User chose unit 08.', undefined, '["Use columns title and date."]');
     const prompt = complete.mock.lastCall![0];
     expect(prompt).toContain('User chose unit 08.');
+    expect(prompt).toContain('Use columns title and date.');
+    expect(prompt).toContain('Historical user excerpts');
     expect(prompt).toContain('only the fields explicitly changed');
     expect(prompt).toContain('Assistant readbacks');
     expect(prompt).toContain('negated');
