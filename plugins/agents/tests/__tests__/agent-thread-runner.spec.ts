@@ -67,6 +67,22 @@ describe('thread tools in an agent run', () => {
     expect(script.tails).toEqual([task]);
   });
 
+  // case: S-370.111
+  it('uses the same authority boundary for conversation corrections and edits', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'conversation-context-'));
+    roots.push(root);
+    for (const task of ['Change the date in this chat only.', 'Change the date in calendar.txt.']) {
+      const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir: root })));
+      script.calls.push({ name: 'report', input: { answer: 'Monday', confidence: 1 } });
+      await new SDKAgentRunner({ workingDir: root, maxIterations: 4, temperature: 0 }, sdk).execute(task);
+    }
+    expect(script.requests).toBe(2);
+    const core = script.systems.map(text => text.split('# Working directory')[0]);
+    expect(core[0]).toEqual(core[1]);
+    expect(core[0]).toContain('Conversation updates');
+    expect(core[0]).toContain('# Requested edits');
+  });
+
   // case: S-473.28
   // case: S-468.12
   it('does not simulate a human answer when a terminal is unavailable', async () => {

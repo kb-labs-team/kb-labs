@@ -116,7 +116,7 @@ it('bounds the edit record and redacts sensitive paths', async () => {
       });
     }
 
-    const system = facts.beforeLLMCall(makeLLMCtx(run))?.messages?.at(-1)?.content;
+    const system = facts.beforeLLMCall(makeLLMCtx(run))?.messages?.find(message => message.content.includes('# File edits recorded in this run'))?.content;
     expect(system?.match(/^- fs_write /gm)).toHaveLength(12);
     expect(system).toContain('2 earlier edit(s) omitted.');
     expect(system).not.toContain('file-0.ts');
