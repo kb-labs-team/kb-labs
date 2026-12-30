@@ -1066,32 +1066,51 @@ export class ProjectRuntimeManager {
     if (!runtime) {
       return;
     }
+    let probeInFlight = false;
     entry.healthTimer = setInterval(() => {
+      if (probeInFlight) {
+        return;
+      }
+      probeInFlight = true;
       void (async () => {
-        if (!this.isState(entry, "ready") || entry.process !== runtime) {
-          return;
-        }
-        const healthy = await this.options.launcher
-          .probe(runtime)
-          .catch(() => false);
-        if (!this.isState(entry, "ready") || entry.process !== runtime) {
-          return;
-        }
-        if (healthy) {
-          entry.healthFailures = 0;
-          return;
-        }
-        entry.healthFailures += 1;
-        if (entry.healthFailures >= threshold) {
-          this.options.logger.warn(
-            "Project runtime failed its health checks; killing it",
-            {
-              projectId: entry.project.id,
-              failures: entry.healthFailures,
-            },
-          );
-          // The exit handler takes it from here and restarts it.
-          await runtime.stop().catch(() => undefined);
+        try {
+          if (!this.isState(entry, "ready") || entry.process !== runtime) {
+            return;
+          }
+          const healthy = await this.options.launcher
+            .probe(runtime)
+            .catch(() => false);
+          if (!this.isState(entry, "ready") || entry.process !== runtime) {
+            return;
+          }
+          if (healthy) {
+            entry.healthFailures = 0;
+            return;
+          }
+          entry.healthFailures += 1;
+          const diagnostics = {
+            projectId: entry.project.id,
+            failures: entry.healthFailures,
+            threshold,
+            inflight: entry.inflight,
+            lastHealthStatus: runtime.lastHealthStatus?.(),
+          };
+          if (entry.healthFailures === 1) {
+            this.options.logger.warn(
+              "Project runtime health check failed",
+              diagnostics,
+            );
+          }
+          if (entry.healthFailures >= threshold) {
+            this.options.logger.warn(
+              "Project runtime failed its health checks; killing it",
+              diagnostics,
+            );
+            // The exit handler takes it from here and restarts it.
+            await runtime.stop().catch(() => undefined);
+          }
+        } finally {
+          probeInFlight = false;
         }
       })();
     }, interval);

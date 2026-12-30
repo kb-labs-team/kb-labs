@@ -1,5 +1,7 @@
 import { fetchStudioPluginData } from '@kb-labs/sdk/studio';
 
+const POLL_INTERVAL_MS = 30_000;
+
 /** Observe unread chats without mounting the Agents workspace. */
 export function subscribe(
   { projectId }: { projectId: string | null },
@@ -14,7 +16,15 @@ export function subscribe(
 ): () => void {
   if (!projectId) { publish(null); return () => {}; }
   const controller = new AbortController();
+  let inFlight = false;
+  const isHidden = (): boolean =>
+    typeof document !== 'undefined' && document.visibilityState === 'hidden';
+
   const refresh = async () => {
+    if (controller.signal.aborted || inFlight || isHidden()) {
+      return;
+    }
+    inFlight = true;
     try {
       const { count } = await fetchStudioPluginData<{ count: number }>(
         projectId, '/v1/plugins/agents/sessions/unread-count', controller.signal);
@@ -30,9 +40,27 @@ export function subscribe(
       }
     } catch {
       if (!controller.signal.aborted) { publish(null); }
+    } finally {
+      inFlight = false;
     }
   };
+
+  const onVisibilityChange = (): void => {
+    if (!isHidden()) {
+      void refresh();
+    }
+  };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
   void refresh();
-  const interval = setInterval(() => void refresh(), 15000);
-  return () => { controller.abort(); clearInterval(interval); };
+  const interval = setInterval(() => void refresh(), POLL_INTERVAL_MS);
+  return () => {
+    controller.abort();
+    clearInterval(interval);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+  };
 }
