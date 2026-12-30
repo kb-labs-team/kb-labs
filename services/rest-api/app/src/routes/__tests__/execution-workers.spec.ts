@@ -30,7 +30,7 @@ function makeHeaders(permissions: string[], projectId: string | null = 'prj_demo
   );
 }
 
-describe('REST execution workers routes (S-468)', () => {
+describe('REST execution workers routes (S-476)', () => {
   let app: ReturnType<typeof Fastify>;
   let originalExecutionBackendDesc: PropertyDescriptor | undefined;
   let originalHasBackendDesc: PropertyDescriptor | undefined;
@@ -152,7 +152,7 @@ describe('REST execution workers routes (S-468)', () => {
     }
   });
 
-  // case: S-468.2
+  // case: S-476.2
   it('returns kb.execution.workers/1 snapshot without calling start()', async () => {
     const res = await app.inject({
       method: 'GET',
@@ -176,7 +176,7 @@ describe('REST execution workers routes (S-468)', () => {
     expect(startSpy).not.toHaveBeenCalled();
   });
 
-  // case: S-468.3
+  // case: S-476.3
   it('warms up on matching/omitted generation and rejects stale, conflicting, or malformed generation', async () => {
     const stale = await app.inject({
       method: 'POST',
@@ -221,7 +221,7 @@ describe('REST execution workers routes (S-468)', () => {
     expect(startSpy).toHaveBeenCalledTimes(1);
   });
 
-  // case: S-468.4
+  // case: S-476.4
   it('recycles idle workers, rejects busy/stale with 409, and returns 404 for unknown worker', async () => {
     const ok = await app.inject({
       method: 'POST',
@@ -262,7 +262,7 @@ describe('REST execution workers routes (S-468)', () => {
     expect(stale.statusCode).toBe(409);
   });
 
-  // case: S-468.5
+  // case: S-476.5
   it('enforces PLATFORM_SETTINGS_READ/WRITE and matching projectId in secured mode', async () => {
     const unauth = await app.inject({
       method: 'GET',

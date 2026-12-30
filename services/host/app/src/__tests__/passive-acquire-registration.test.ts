@@ -23,8 +23,8 @@ function makeFakeProcess(port: number): RuntimeProcess {
   };
 }
 
-describe('ProjectRuntimeManager.acquireIfReady registration guard (S-468.1)', () => {
-  // case: S-468.1
+describe('ProjectRuntimeManager.acquireIfReady registration guard (S-476.1)', () => {
+  // case: S-476.1
   it('treats a live runtime from a previous registrationId as inactive without spawning', async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), 'kb-passive-reg-'));
     const projectId = deriveProjectId(projectRoot);

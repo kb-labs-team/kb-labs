@@ -1,6 +1,6 @@
 /**
  * Zero-mock integration tests for worker-pool passive inspection and atomic
- * manual recycle (S-468.2, S-468.4).
+ * manual recycle (S-476.2, S-476.4).
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -60,7 +60,7 @@ function makeRequest(delayMs: number, id: string): ExecutionRequest {
   } as unknown as ExecutionRequest;
 }
 
-describe('worker-pool inspection & atomic recycle (S-468)', () => {
+describe('worker-pool inspection & atomic recycle (S-476)', () => {
   const dirs: string[] = [];
   const backends: Array<{ shutdown(): Promise<void> }> = [];
 
@@ -95,7 +95,7 @@ describe('worker-pool inspection & atomic recycle (S-468)', () => {
     return normalized;
   }
 
-  // case: S-468.2
+  // case: S-476.2
   it('passively reports limits and empty workers before start() without spawning processes', async () => {
     const backend = await createWorkerPool(1, 3);
     const before = backend.inspectWorkers!();
@@ -124,7 +124,7 @@ describe('worker-pool inspection & atomic recycle (S-468)', () => {
     expect(after.workers[0]!.uptimeMs).toBeGreaterThanOrEqual(0);
   });
 
-  // case: S-468.4
+  // case: S-476.4
   it('atomically recycles an idle worker, rejects duplicate recycle, and replaces capacity', async () => {
     const backend = await createWorkerPool(1, 2);
     await backend.start!();
@@ -167,7 +167,7 @@ describe('worker-pool inspection & atomic recycle (S-468)', () => {
     expect(replacementId).not.toBe(initialWorker.id);
   });
 
-  // case: S-468.4
+  // case: S-476.4
   it('preserves scaled-out capacity above min when manually recycling an idle worker while another is busy', async () => {
     const backend = await createWorkerPool(1, 2);
     await backend.start!();
@@ -209,7 +209,7 @@ describe('worker-pool inspection & atomic recycle (S-468)', () => {
     expect((await p1).ok).toBe(true);
   }, 15_000);
 
-  // case: S-468.2
+  // case: S-476.2
   it('forwards start/inspectWorkers/recycleWorker through createIsolatedExecutionBackend (workspace-agent routing)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'kb-wp-iso-'));
     dirs.push(dir);
@@ -237,7 +237,7 @@ describe('worker-pool inspection & atomic recycle (S-468)', () => {
     expect(isolated.recycleWorker!('missing')).toEqual({ ok: false, reason: 'not_found' });
   });
 
-  // case: S-468.4
+  // case: S-476.4
   it('refuses to recycle a busy worker while execution is in flight', async () => {
     const backend = await createWorkerPool(1, 1);
     await backend.start!();

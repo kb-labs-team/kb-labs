@@ -76,13 +76,13 @@ function makeSnapshot(overrides: Partial<ExecutionWorkersSnapshotPayload> = {}):
   };
 }
 
-describe('Execution & Nodes Local Workers tab (S-468.6)', () => {
+describe('Execution & Nodes Local Workers tab (S-476.6)', () => {
   afterEach(() => {
     _setAuthClientForTesting(null);
     vi.restoreAllMocks();
   });
 
-  // case: S-468.6
+  // case: S-476.6
   it('renders 3 tabs, read-only limits with Configuration link, no min/max inputs, and disables Recycle on busy workers', async () => {
     const mockFetch = vi.fn(async (path: string, init?: RequestInit): Promise<unknown> => {
       if (path === '/hosts') {return { hosts: [] };}
@@ -151,7 +151,7 @@ describe('Execution & Nodes Local Workers tab (S-468.6)', () => {
     });
   });
 
-  // case: S-468.6
+  // case: S-476.6
   it('shows stopped state CTA and handles 409 conflict by refreshing latest snapshot', async () => {
     const warnSpy = vi.spyOn(UIMessage, 'warning').mockImplementation(() => ({}) as ReturnType<typeof UIMessage.warning>);
     let getCount = 0;
@@ -215,7 +215,7 @@ describe('Execution & Nodes Local Workers tab (S-468.6)', () => {
     }
   });
 
-  // case: S-468.6
+  // case: S-476.6
   it('clears Warm up loading state after a 409 conflict reload and allows retry with refreshed generation', async () => {
     const warnSpy = vi.spyOn(UIMessage, 'warning').mockImplementation(() => ({}) as ReturnType<typeof UIMessage.warning>);
     let getCount = 0;
@@ -268,7 +268,7 @@ describe('Execution & Nodes Local Workers tab (S-468.6)', () => {
     });
   });
 
-  // case: S-468.6
+  // case: S-476.6
   it('ignores out-of-order project-switch responses so stale snapshots never overwrite active project', async () => {
     let resolveAlpha!: (val: unknown) => void;
     const alphaPromise = new Promise((resolve) => { resolveAlpha = resolve; });
@@ -325,7 +325,7 @@ describe('Execution & Nodes Local Workers tab (S-468.6)', () => {
     expect(screen.queryByText('worker_alpha_stale')).toBeNull();
   });
 
-  // case: S-468.6
+  // case: S-476.6
   it('disables Warm up and Recycle for read-only admins lacking platform-settings:write', async () => {
     const mockFetch = vi.fn(async (path: string): Promise<unknown> => {
       if (path === '/v1/projects/prj-alpha/rest/execution/workers') {

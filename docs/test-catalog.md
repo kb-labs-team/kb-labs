@@ -9892,7 +9892,7 @@
 
 **`services/gateway/app/src/__tests__/execution-workers-routing.test.ts`**
 
-- **Gateway passive routing & RBAC for execution/workers (S-468)**
+- **Gateway passive routing & RBAC for execution/workers (S-476)**
   - returns passive stopped snapshot without starting runtime and 404 for unknown project
   - rejects recycle and stale-generation warm passively on stopped runtime with 409
   - forwards GET directly via acquireIfReady lease when runtime is ready
@@ -12302,7 +12302,7 @@
 
 **`services/host/app/src/__tests__/passive-acquire-registration.test.ts`**
 
-- **ProjectRuntimeManager.acquireIfReady registration guard (S-468.1)**
+- **ProjectRuntimeManager.acquireIfReady registration guard (S-476.1)**
   - treats a live runtime from a previous registrationId as inactive without spawning
 
 **`services/host/app/src/__tests__/platform-adapters-and-restart.test.ts`**
@@ -14776,7 +14776,7 @@
 
 **`core/plugin-execution-factory/src/__tests__/worker-pool-introspection-recycle.test.ts`**
 
-- **worker-pool inspection & atomic recycle (S-468)**
+- **worker-pool inspection & atomic recycle (S-476)**
   - passively reports limits and empty workers before start() without spawning processes
   - atomically recycles an idle worker, rejects duplicate recycle, and replaces capacity
   - preserves scaled-out capacity above min when manually recycling an idle worker while another is busy
@@ -17819,7 +17819,7 @@
 
 **`services/rest-api/app/src/routes/__tests__/execution-workers.spec.ts`**
 
-- **REST execution workers routes (S-468)**
+- **REST execution workers routes (S-476)**
   - returns kb.execution.workers/1 snapshot without calling start()
   - warms up on matching/omitted generation and rejects stale, conflicting, or malformed generation
   - recycles idle workers, rejects busy/stale with 409, and returns 404 for unknown worker

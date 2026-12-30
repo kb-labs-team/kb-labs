@@ -7,7 +7,7 @@ import { ProjectRoutingError, registerProjectRoutes, type ProjectRouting } from 
 
 const PROJECT_SERVICES = [{ serviceId: 'rest', rewritePrefix: '/api/v1', healthCheck: '/health' }];
 
-describe('Gateway passive routing & RBAC for execution/workers (S-468)', () => {
+describe('Gateway passive routing & RBAC for execution/workers (S-476)', () => {
   let app: FastifyInstance | undefined;
   let upstream: Server | undefined;
 
@@ -109,7 +109,7 @@ describe('Gateway passive routing & RBAC for execution/workers (S-468)', () => {
     return { app, seen, acquire, acquireIfReady, resolveProjectService };
   }
 
-  // case: S-468.1
+  // case: S-476.1
   it('returns passive stopped snapshot without starting runtime and 404 for unknown project', async () => {
     const stopped = await setup({
       runtimeState: 'stopped',
@@ -147,8 +147,8 @@ describe('Gateway passive routing & RBAC for execution/workers (S-468)', () => {
     expect(unknown.resolveProjectService).not.toHaveBeenCalled();
   });
 
-  // case: S-468.3
-  // case: S-468.4
+  // case: S-476.3
+  // case: S-476.4
   it('rejects recycle and stale-generation warm passively on stopped runtime with 409', async () => {
     const ctx = await setup({
       runtimeState: 'stopped',
@@ -215,7 +215,7 @@ describe('Gateway passive routing & RBAC for execution/workers (S-468)', () => {
     expect(ctx.resolveProjectService).toHaveBeenCalledWith('prj_cold', 'rest');
   });
 
-  // case: S-468.2
+  // case: S-476.2
   it('forwards GET directly via acquireIfReady lease when runtime is ready', async () => {
     const ctx = await setup({
       runtimeState: 'ready',
@@ -230,7 +230,7 @@ describe('Gateway passive routing & RBAC for execution/workers (S-468)', () => {
     expect(ctx.resolveProjectService).not.toHaveBeenCalled();
   });
 
-  // case: S-468.5
+  // case: S-476.5
   it('denies callers lacking PLATFORM_SETTINGS_READ/WRITE without invoking acquireIfReady', async () => {
     const ctx = await setup({
       runtimeState: 'stopped',
