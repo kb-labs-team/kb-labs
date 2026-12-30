@@ -30,6 +30,11 @@ describe('project agent settings', () => {
     const initial = await build('Review configuration');
     expect(initial.find(section => section.name === 'Available skills')?.text).toContain('$kb-labs-workflow');
     expect(JSON.stringify(initial)).not.toContain('kb scaffold run plugin');
+    expect(JSON.stringify(initial)).not.toContain('kb workflow runs logs');
+    const workflow = await registry.execute('skill_read', { name: 'kb-labs-workflow' });
+    expect(workflow.output).toContain('kb workflow lint');
+    expect(workflow.output).toContain('workflow__workflow_runs_logs');
+    expect(workflow.output).toContain('kb workflow runs logs');
     const selected = await build('$kb-labs-create-plugin and $kb-labs-create-plugin');
     expect(selected.filter(section => section.text.includes('kb scaffold run plugin'))).toHaveLength(1);
     expect((await registry.execute('skill_read', { name })).output).toContain('npm run verify');

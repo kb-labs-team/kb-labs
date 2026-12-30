@@ -1,5 +1,5 @@
 ---
-description: Inspect KB Labs workflows, explain step failures, skipped checks and job results. For GitHub Actions use kb-labs-ci.
+description: Create and validate KB Labs workflows, inspect runs and logs, explain failed or skipped steps. For GitHub Actions use kb-labs-ci.
 name: kb-labs-workflow
 ---
 

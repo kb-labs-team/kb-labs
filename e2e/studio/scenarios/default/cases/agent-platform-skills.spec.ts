@@ -6,11 +6,17 @@ test('discover and disable a platform skill in a clean project @S-374.10', async
   await openInstalledStudio(page, '/p/agent');
   const settings = page.getByRole('button', { name: 'Agent settings' });
   await settings.click();
-  await expect(page.getByRole('button', { name: 'View skill kb-labs-workflow' })).toBeVisible();
+  await page.getByRole('button', { name: 'View skill kb-labs-workflow' }).click();
+  const workflow = page.getByRole('dialog', { name: /kb-labs-workflow/i });
+  await expect(workflow).toContainText('kb workflow lint');
+  await expect(workflow).toContainText('kb workflow runs logs');
+  await workflow.getByRole('button', { name: 'Close', exact: true }).first().click();
+  await expect(workflow).toBeHidden();
   await page.getByRole('button', { name: 'View skill kb-labs-create-plugin' }).click();
   const dialog = page.getByRole('dialog', { name: /kb-labs-create-plugin/i });
   await expect(dialog).toContainText('npm run verify');
-  await page.keyboard.press('Escape');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).first().click();
+  await expect(dialog).toBeHidden();
   const enabled = page.getByRole('switch', { name: 'Enable kb-labs-create-plugin' });
   await expect(enabled).toBeChecked();
   const back = page.getByRole('button', { name: 'Back to chat' });
@@ -24,7 +30,7 @@ test('discover and disable a platform skill in a clean project @S-374.10', async
     await expect(page.getByRole('option', { name: /kb-labs-workflow/ })).toBeVisible();
     await expect(plugin).toHaveCount(0);
   } finally {
-    if (await settings.isVisible()) await settings.click();
+    if (!(await back.isVisible())) await settings.click();
     if (!(await enabled.isChecked())) await enabled.click();
     await expect(enabled).toBeChecked();
   }

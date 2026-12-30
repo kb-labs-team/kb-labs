@@ -1,13 +1,41 @@
 ---
 name: kb-labs-workflow
-description: Inspect KB Labs workflows, explain step failures, skipped checks and job results. For GitHub Actions use kb-labs-ci.
+description: Create and validate KB Labs workflows, inspect runs and logs, explain failed or skipped steps. For GitHub Actions use kb-labs-ci.
 ---
 
-# Inspect a KB Labs workflow
+# KB Labs workflows
 
-Use the smallest source that answers the question. For a known ID use `workflow__workflow_defs_view` with JSON output if listed among enabled tools. If absent, go directly to the local definition. List definitions only for unknown IDs. Check for truncation.
+Use the project checkout. In an installed project run `kb` from its root. In the platform repository use `pnpm -s kb`. Use the matching read-only MCP tool when available. Start a run only on request.
 
-- **Commands or skipped checks:** For a standalone workflow read `.kb/workflows/<id>.yaml` or `.yml` directly. The summary omits shell commands. Check conditions, command flags and exit behavior. If these explain the result, stop here. A green run alone cannot prove which commands ran.
-- **Engine semantics:** Only when requested or unresolved, check the relevant branches together under `services/workflow/`. Find `continueOnError` and job completion in `daemon/src/worker.ts`, then `checkRunCompletion` in `engine/src/engine.ts`. Distinguish step, job and run status. Follow helper calls as needed.
+## Inspect a run
 
-Without MCP start with the local definition. Cite what you inspected and flag missing evidence. Do not start a run for a read-only question.
+For a known run ID go directly to `workflow__workflow_runs_logs` or `kb workflow runs logs <runId> --json`. To find the latest failed run use `workflow__workflow_runs_list` or `kb workflow runs list --workflow <id> --status failed --limit 1 --json`. Check the run ID, inputs, step, output and exit status. Distinguish observed errors from inferred causes. Check for truncation.
+
+For a definition use `workflow__workflow_defs_view` or `kb workflow defs view --id <id> --json`. Read the local YAML for commands, conditions and exit behavior missing from the summary. List definitions only for unknown IDs. For engine questions in the platform repository check `continueOnError` and job completion under `services/workflow/daemon/src/`.
+
+## Create a standalone workflow
+
+Check for an existing `.kb/workflows/<id>.yaml` or `.yml`. A minimal manual definition looks like this.
+
+```yaml
+id: example
+name: Example
+version: '1.0'
+on:
+  manual: true
+inputs:
+  message:
+    type: string
+    required: true
+jobs:
+  show:
+    runsOn: local
+    steps:
+      - name: Show message
+        env:
+          MESSAGE: ${{ inputs.message }}
+        run: |
+          printf '%s\n' "$MESSAGE"
+```
+
+Pass inputs as environment variables and quote them in shell commands. Run `kb workflow lint --strict --json` first. Once validation succeeds, inspect the definition by ID to confirm registration. Report validation, registration and actual execution separately.
