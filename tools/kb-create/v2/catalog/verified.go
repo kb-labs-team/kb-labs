@@ -21,7 +21,7 @@ func VerifyCatalog(source Catalog) (Verified, error) {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return Verified{}, err
 	}
-	if err := Verify(snapshot); err != nil {
+	if err := VerifyAny(snapshot); err != nil {
 		return Verified{}, err
 	}
 	return Verified{data: string(data)}, nil
@@ -36,7 +36,7 @@ func (verified Verified) Catalog() (Catalog, error) {
 	if err := json.Unmarshal([]byte(verified.data), &source); err != nil {
 		return Catalog{}, err
 	}
-	if err := Verify(source); err != nil {
+	if err := VerifyAny(source); err != nil {
 		return Catalog{}, err
 	}
 	return source, nil

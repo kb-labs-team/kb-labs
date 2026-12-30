@@ -195,12 +195,14 @@ jobs:
           path: .kb/release/marketplace-artifacts
 
       - name: Verify bundle digest and run provenance (fail closed)
+        id: signing-gate
         env:
           EXPECTED_DIGEST: ${{ inputs.expected_digest }}
           CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
           CANDIDATE_ID: ${{ inputs.candidate_id }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
           VERSION: ${{ inputs.version }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           node - <<'NODE'
@@ -228,6 +230,10 @@ jobs:
             throw new Error(`flow mismatch: expected platform, got ${prov.flow}`);
           }
           NODE
+          node tools/release/sign-and-seal-candidate-index.mjs verify-consumer-gate \
+            --index .kb/release/bundle/release-index.json \
+            --sig .kb/release/bundle/release-index.json.sig \
+            --channel canary
 
       - name: Deliver canary
         env:

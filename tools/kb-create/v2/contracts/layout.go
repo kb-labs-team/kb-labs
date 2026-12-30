@@ -178,6 +178,18 @@ func InstallerStateDirectory(installRoot string) string {
 	return filepath.Join(installRoot, filepath.FromSlash(layout.InstallerStateDirectory))
 }
 
+// ChannelSequencesPath returns the persistent v3 channel sequence ledger path
+// under shared state/ (outside versions/), so it survives local rollbacks.
+func ChannelSequencesPath(installRoot string) string {
+	return filepath.Join(SharedStateDirectory(installRoot), "channel-sequences.json")
+}
+
+// ChannelSequencesLockPath returns the advisory lock path under installer/ so
+// state/ contains only channel-sequences.json.
+func ChannelSequencesLockPath(installRoot string) string {
+	return filepath.Join(InstallerStateDirectory(installRoot), "channel-sequences.lock")
+}
+
 func OwnershipRecordPath(installRoot string) string {
 	var layout platformLayout
 	if err := json.Unmarshal(platformLayoutJSON, &layout); err != nil || layout.OwnershipRecord == "" {

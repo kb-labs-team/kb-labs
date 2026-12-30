@@ -74,6 +74,15 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 		ScenarioID: input.ScenarioID, Answers: input.Answers, Resume: input.Resume, Executable: input.Executable, Arguments: input.Arguments})
 	if failure != nil {
 		if failure.Code == contracts.CodeLauncherTooOld {
+			if isSelfUpdateReexec() {
+				if failure.Meta == nil {
+					failure.Meta = map[string]any{}
+				}
+				failure.Meta["reexecRefused"] = true
+				failure.Message = "Launcher is still too old after self-update re-exec; refusing to loop."
+				failure.Hint = "Replace the kb-create binary manually and rerun `" + input.RetryCommand + "`."
+				return updateCommandResult{}, failure
+			}
 			if resolved.Offline || isOfflineUpdateInput(input) {
 				if failure.Hint == "" {
 					failure.Hint = "This update is offline, so kb-create could not self-update. Run online or replace the kb-create binary manually, then retry."
@@ -97,6 +106,18 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 				failure.Meta["launcherFromVersion"] = updatedLauncher.FromVersion
 				failure.Meta["launcherToVersion"] = updatedLauncher.ToVersion
 				failure.Meta["launcherPath"] = updatedLauncher.Path
+				if isSelfUpdateReexec() {
+					failure.Meta["reexecRefused"] = true
+					return updateCommandResult{}, failure
+				}
+				if commandDeps.SelfUpdate == nil && updatedLauncher.Path != "" {
+					exitCode, reexecErr := selfUpdateReexecFunc(updatedLauncher.Path, os.Args, os.Environ())
+					if reexecErr != nil {
+						failure.Meta["reexecError"] = reexecErr.Error()
+						return updateCommandResult{}, failure
+					}
+					os.Exit(exitCode)
+				}
 			}
 		}
 		return updateCommandResult{}, failure
@@ -300,6 +321,18 @@ func maybeSelfUpdateLauncherFromResolved(ctx context.Context, input updateComman
 		IndexSignature:  indexSig,
 		Client:          releaseIndexHTTPClient,
 	}
+	if resolved.VerifiedV3 != nil && resolved.VerifiedV3.Binary != nil {
+		want := resolved.VerifiedV3.Binary
+		if asset.Version != want.Version ||
+			!strings.EqualFold(asset.SHA256, want.SHA256) ||
+			(want.SizeBytes > 0 && asset.SizeBytes != want.SizeBytes) {
+			return nil, contracts.NewDiag(contracts.CodeReleaseIndexInvalid,
+				"Launcher self-update metadata does not match the signed v3 launcher-bootstrap.json entry.",
+				"Refusing to self-update from mismatched metadata; retry `"+input.RetryCommand+"`.",
+				fmt.Errorf("bootstrap binary mismatch: asset=(%s,%s,%d) bootstrap=(%s,%s,%d)",
+					asset.Version, asset.SHA256, asset.SizeBytes, want.Version, want.SHA256, want.SizeBytes))
+		}
+	}
 	updater := selfUpdateLauncher
 	if deps.SelfUpdate != nil {
 		updater = deps.SelfUpdate
@@ -307,6 +340,23 @@ func maybeSelfUpdateLauncherFromResolved(ctx context.Context, input updateComman
 	updated, failure := updater(ctx, opts)
 	if failure != nil {
 		return nil, failure
+	}
+	// Commit acceptedLaunchers ONLY after actual launcher binary bytes have
+	// passed sizeBytes, SHA-256, and post-swap verification.
+	if updated.Updated && resolved.VerifiedV3 != nil {
+		if strings.TrimSpace(resolved.LedgerInstallRoot) == "" {
+			if catalog.IsPinnedReleaseIndexKey() {
+				return nil, contracts.NewDiag(contracts.CodeOperationFailed,
+					"Updated launcher could not be recorded because the installation root for state/channel-sequences.json is unknown.",
+					"Run `"+input.RetryCommand+"` with --platform-root pointing at the installation container.", nil)
+			}
+		} else {
+			if _, err := catalog.RecordAcceptedLauncher(resolved.LedgerInstallRoot, updated.ToVersion, resolved.VerifiedV3.OSArch, updated.SHA256); err != nil {
+				return nil, contracts.NewDiag(contracts.CodeOperationFailed,
+					"Updated launcher passed verification but failed to commit its digest to state/channel-sequences.json.",
+					"Inspect state/channel-sequences.json permissions and rerun `"+input.RetryCommand+"`.", err)
+			}
+		}
 	}
 	return &updated, nil
 }

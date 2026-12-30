@@ -108,7 +108,7 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 	// Loaded indexes are already gated by catalog.Decode; this guards a catalog
 	// handed in directly. An in-memory catalog with no schema is the current one.
 	if source.Schema != "" {
-		if err := catalog.CheckSchema(source.Schema); err != nil {
+		if err := catalog.CheckSchemaAny(source.Schema); err != nil {
 			return contracts.ResolvedInstallPlan{}, err
 		}
 	}

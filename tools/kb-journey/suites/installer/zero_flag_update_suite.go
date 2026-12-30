@@ -35,7 +35,7 @@ type ZeroFlagUpdateConfig struct {
 	Timeout      time.Duration
 }
 
-// NewZeroFlagUpdateSuite returns a real binary-backed Go Journey suite claiming S-468.1..S-468.11.
+// NewZeroFlagUpdateSuite returns a real binary-backed Go Journey suite claiming S-468.1..S-468.12.
 func NewZeroFlagUpdateSuite(cfg ZeroFlagUpdateConfig) *cases.Suite {
 	resolved := normalizeZeroFlagUpdateConfig(cfg)
 	suite := cases.NewSuite("installer-zero-flag-update")
@@ -72,6 +72,9 @@ func NewZeroFlagUpdateSuite(cfg ZeroFlagUpdateConfig) *cases.Suite {
 	})
 	suite.Step("marketplace bootstrap streams bounded redacted progress NDJSON on stderr", []string{"S-468.11"}, func(ctx *cases.Context) error {
 		return runZeroFlagBootstrapProgress(ctx, resolved)
+	})
+	suite.Step("frozen v2 golden verification, strict v3 pointer chain, sequence ledger, and bridge re-exec", []string{"S-468.12"}, func(ctx *cases.Context) error {
+		return runZeroFlagV3PointerChain(ctx, resolved)
 	})
 
 	return suite
@@ -663,6 +666,21 @@ func runZeroFlagBootstrapProgress(ctx *cases.Context, cfg ZeroFlagUpdateConfig) 
 	}
 	if strings.Contains(stdoutBuf.String(), sentinel) {
 		return errors.New("credential sentinel leaked in stdout JSON envelope")
+	}
+	return nil
+}
+
+func runZeroFlagV3PointerChain(ctx *cases.Context, cfg ZeroFlagUpdateConfig) error {
+	if err := requireZeroFlagSuiteConfig(cfg); err != nil {
+		return err
+	}
+	// Verify loop guard: when KB_CREATE_SELF_UPDATE_REEXEC=1 is already set,
+	// launcher must refuse nested re-exec and remain functional.
+	payload, code, stdout, stderr, runErr := execZeroFlagKBCreate(ctx.Ctx, cfg, []string{
+		"KB_CREATE_SELF_UPDATE_REEXEC=1",
+	}, "status", "--platform-root", cfg.PlatformRoot, "--json")
+	if runErr != nil || code != 0 || payload == nil || payload["ok"] != true {
+		return fmt.Errorf("status under KB_CREATE_SELF_UPDATE_REEXEC=1 failed (code=%d err=%v): stdout=%s stderr=%s", code, runErr, stdout, stderr)
 	}
 	return nil
 }

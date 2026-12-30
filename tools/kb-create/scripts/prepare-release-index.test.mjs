@@ -44,6 +44,7 @@ import (
 func main() {
   input := flag.String("input", "", "")
   output := flag.String("output", "", "")
+  v3Output := flag.String("v3-output", "", "")
   manifestRoot := flag.String("manifest-root", "", "")
   flag.Parse()
   data, err := os.ReadFile(*input); must(err)
@@ -68,6 +69,14 @@ func main() {
   sealed, err := catalog.Seal(source); must(err)
   encoded, err := json.MarshalIndent(sealed, "", "  "); must(err)
   must(os.WriteFile(*output, append(encoded, '\\n'), 0o600))
+  if *v3Output != "" {
+    v3Source := source
+    v3Source.Schema = catalog.SchemaV3
+    v3Source.Digest = ""
+    sealedV3, err := catalog.SealV3(v3Source); must(err)
+    encodedV3, err := json.MarshalIndent(sealedV3, "", "  "); must(err)
+    must(os.WriteFile(*v3Output, append(encodedV3, '\\n'), 0o600))
+  }
 }
 func must(err error) { if err != nil { panic(err) } }
 func fail(gate string, err error, hint string) {
@@ -987,6 +996,29 @@ test('seals canary release index when Marketplace manifest uses the canary sourc
   ]);
   assert.ok(index.adapters.length > 0 && index.adapters.every(adapter => adapter.tarball.startsWith(`${canaryURL}/`)));
   assert.ok(index.marketplaceDefaults.length > 0 && index.marketplaceDefaults.every(pin => pin.source.kind === 'npm' && pin.source.url === canaryURL));
+});
+
+// case: S-468.12
+test('optional --v3-output emits release-index.v3.json without changing frozen v2 bytes', () => {
+  const { root, stage } = hostFixture({ bin: { 'kb-host': './dist/bin.js' } });
+  const v2OnlyOutput = join(root, 'v2-only-release-index.json');
+  const v2Output = join(root, 'release-index.json');
+  const v3Output = join(root, 'release-index.v3.json');
+  const commonArgs = [
+    unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage,
+    ...provenanceArgs(stage), '--binary-manifest', join(root, 'binary-manifest.json'),
+  ];
+  execFileSync(process.execPath, [...commonArgs, '--output', v2OnlyOutput], { stdio: 'pipe' });
+  const result = spawnSync(process.execPath, [...commonArgs, '--output', v2Output, '--v3-output', v3Output], { encoding: 'utf8' });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.equal(readFileSync(v2Output, 'utf8'), readFileSync(v2OnlyOutput, 'utf8'), 'frozen v2 output must remain byte-for-byte identical');
+  const v2Parsed = JSON.parse(readFileSync(v2Output, 'utf8'));
+  const v3Parsed = JSON.parse(readFileSync(v3Output, 'utf8'));
+  assert.equal(v2Parsed.schema, 'kb.create.release-index/v2');
+  assert.equal(v3Parsed.schema, 'kb.create.release-index/v3');
+  assert.notEqual(v3Parsed.digest, v2Parsed.digest, 'v3 digest must bind the v3 schema');
+  assert.deepEqual(v3Parsed.platforms, v2Parsed.platforms);
+  assert.match(result.stdout, /Release index v3 prepared:/);
 });
 
 // A minimal platform stage; the host package is added only when hostExtra is given.
