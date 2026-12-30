@@ -739,6 +739,7 @@ export class SDKAgentRunner implements IAgentRunner {
     // ── 12. Loop ──────────────────────────────────────────────────────────────
     const loop = this.sdk.loop ?? new LinearExecutionLoop({
       name: profile?.name, requiredInitially: Boolean(profile), resolve: name => toolManager.getTool(name),
+      pendingFailure: () => pending.pendingAfterEdit(),
       operationIdentity: (name, input) => toolManager.operationIdentity(name, input),
     });
 

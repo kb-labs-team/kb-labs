@@ -85,3 +85,13 @@ it('requires a valid executor count and the original directory before a verifica
     expect(!pending.error()).toBe(completedBuildSteps === 1);
   }
 });
+
+// case: S-471.7
+it('uses executor progress on Corepack chains without equating different package managers', () => {
+  const ops = new PendingOperations();
+  ops.record('shell_exec', {command: 'corepack pnpm install && corepack pnpm run verify'}, false, '', {completedBuildSteps: 1});
+  ops.record('shell_exec', {command: 'npm run verify'}, true);
+  expect(ops.error()).toContain('shell_exec');
+  ops.record('shell_exec', {command: 'corepack pnpm run verify'}, true);
+  expect(ops.error()).toBeUndefined();
+});

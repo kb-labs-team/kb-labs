@@ -12,6 +12,12 @@ export class PendingOperations {
   readonly order = 9;
   private readonly failures = new Map<string, string>();
 
+  private edited = false;
+
+  pendingAfterEdit(): string | undefined {
+    return this.edited ? this.error() : undefined;
+  }
+
   private readonly chains = new Map<string, { cwd: string; remaining: string[] }>();
 
   afterToolExec(ctx: ToolExecCtx, result: ToolOutput): void {
@@ -21,6 +27,7 @@ export class PendingOperations {
   }
 
   record(tool: string, input: Record<string, unknown>, success: boolean, output = '', metadata?: ToolOutput['metadata']) {
+    if (success && edits.has(tool)) { this.edited = true; }
     const command = String(input.command ?? '').trim();
     // Only classify an observed lookup miss. This never changes the tool result or authorization.
     if (tool === 'shell_exec' && !success && moduleLookup.test(command) && output.includes('Cannot find module')) { return; }
@@ -68,7 +75,7 @@ export class PendingOperations {
     if (this.chains.size) { tools.add('shell_exec'); }
     if (tools.size) {
       return 'Unresolved tool failures: ' + [...tools].join(', ') +
-        '. Check the failed operation in the chat and retry it.';
+        '. Check the failed operation in the chat.';
     }
   }
 }

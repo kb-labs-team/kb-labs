@@ -66,3 +66,44 @@ for (const runner of ['native', 'codex']) {
     }
   });
 }
+
+test('nested script failures keep the actual shell diagnostic @S-364.40', async ({ page }) => {
+  test.skip(process.env.KB_TEST_LIVE_AGENT !== '1' || process.env.KB_TEST_CLEAN_SCRIPT !== '1',
+    'Requires a disposable project with freshly scaffolded build-check, no dependencies or global tsc');
+  test.setTimeout(100_000);
+  await openInstalledStudio(page, '/p/agent');
+  await page.getByRole('button', { name: 'New chat' }).click();
+  const profile = page.getByRole('button', { name: 'Access profile' });
+  if (!(await profile.innerText()).includes('Dev')) {
+    await profile.click();
+    await page.getByText('Dev', { exact: true }).last().click();
+  }
+  await expect(page.getByRole('button', { name: 'Tool access' })).toContainText('Ask');
+  const composer = page.getByPlaceholder('Message the agent...').first();
+  const cwd = '.kb/plugins/build-check';
+  const diagnostics: string[] = [];
+  page.on('websocket', socket => {
+    if (!new URL(socket.url()).pathname.includes('/ws/plugins/agents/session/')) return;
+    socket.on('framereceived', ({ payload }) => {
+      const message = JSON.parse(payload.toString());
+      if (message.type !== 'run:completed') return;
+      for (const step of message.payload.turn?.steps ?? []) {
+        if (step.type === 'tool_use' && step.toolName === 'shell_exec' && step.success === false) {
+          diagnostics.push(String(step.output));
+        }
+      }
+    });
+  });
+  await composer.fill('Call shell_exec once with command "npm run verify" and cwd "' + cwd +
+    '". Report the actual diagnostic and exit code. Do not retry, install or edit anything.');
+  await composer.press('Enter');
+  const panel = page.getByRole('region', { name: 'Tool approval' });
+  await expect(panel).toBeVisible({ timeout: 30000 });
+  await expect(panel.locator('code').first()).toHaveText('npm run verify');
+  await expect(panel).toContainText(cwd);
+  await panel.getByRole('button', { name: 'Allow once', exact: true }).click();
+  await expect.poll(() => diagnostics.length, { timeout: 50000 }).toBe(1);
+  expect(diagnostics[0]).toContain('exit 127');
+  expect(diagnostics[0]).toMatch(/tsc: (command )?not found/);
+  expect(diagnostics[0]).not.toContain('Command not found: npm run verify');
+});

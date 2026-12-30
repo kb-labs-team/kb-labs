@@ -127,12 +127,12 @@ export function createGlobSearchTool(context: ToolContext): Tool {
             },
             directory: {
               type: 'string',
-              description: 'Directory to search in (default: working directory root). Narrow to a subfolder when you already know the scope.',
+              description: 'Search directory (default: root).',
             },
             exclude: {
               type: 'array',
               items: { type: 'string' },
-              description: 'Extra directories to exclude on top of defaults (node_modules, dist, .git, build, .next, .kb, .pnpm, coverage are always excluded). Rarely needed.',
+              description: 'Additional excluded directories.',
             },
             offset: {
               type: 'number',
@@ -251,7 +251,7 @@ export function createGrepSearchTool(context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'grep_search',
-        description: `Search for text/regex in files. Returns file:line matches. IMPORTANT: node_modules/, dist/, build/ excluded by default. Omit directory to search the entire working directory. Add filePattern (e.g. "*.ts") to limit to specific file types. Returns up to ${DEFAULT_RESULT_LIMIT} matches.`,
+        description: `Search text or regex, returning file:line matches. Limit with filePattern and directory. Dependencies and build output are excluded. Returns up to ${DEFAULT_RESULT_LIMIT} matches.`,
         parameters: {
           type: 'object',
           properties: {
@@ -261,16 +261,16 @@ export function createGrepSearchTool(context: ToolContext): Tool {
             },
             directory: {
               type: 'string',
-              description: 'Directory to search in (default: working directory root). Narrow to a subfolder when you already know the scope.',
+              description: 'Search directory (default: root).',
             },
             filePattern: {
               type: 'string',
-              description: 'Filter by file extension (e.g., "*.ts", "*.md"). STRONGLY RECOMMENDED: always set this to avoid scanning binary/generated files.',
+              description: 'File glob, e.g. "*.ts". Set to avoid binary/generated files.',
             },
             exclude: {
               type: 'array',
               items: { type: 'string' },
-              description: 'Extra directories to exclude on top of defaults (node_modules, dist, .git, build, .next, .kb, .pnpm, coverage are always excluded). Rarely needed.',
+              description: 'Additional excluded directories.',
             },
             mode: {
               type: 'string',

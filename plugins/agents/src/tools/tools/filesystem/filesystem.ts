@@ -185,7 +185,7 @@ export function createFsReadTool(context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'fs_read',
-        description: `Read source. For long files start at a known declaration with anchor or use offset and limit (start with 20–40 lines) around search hits. Follow the continuation only if more lines are needed. Reuse earlier reads of unchanged code.`,
+        description: `Read source. For long files use anchor or offset/limit (20–40 lines) near search hits. Reuse unchanged reads.`,
         parameters: {
           type: 'object',
           properties: {
@@ -195,7 +195,7 @@ export function createFsReadTool(context: ToolContext): Tool {
             },
             anchor: {
               type: 'string',
-              description: 'Start at the unique line containing this literal substring, e.g. a function signature. Use instead of offset. Defaults to 32 lines.',
+              description: 'Unique literal line substring, instead of offset. Default 32 lines.',
             },
             offset: {
               type: 'number',
@@ -203,7 +203,7 @@ export function createFsReadTool(context: ToolContext): Tool {
             },
             limit: {
               type: 'number',
-              description: `Number of lines, up to ${MAX_LINES_PER_READ}. Output is also capped at 8000 characters.`,
+              description: `Line count, up to ${MAX_LINES_PER_READ}. Output is also capped at 8000 characters.`,
             },
           },
           required: ['path'],
@@ -437,7 +437,7 @@ export function createFsWriteTool(context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'fs_write',
-        description: `Create a new file, including parent directories. Never appends. For existing files prefer fs_replace or a new sibling test file. A full rewrite requires a current read and overwrite=true.`,
+        description: `Create a file and parent directories. For existing files use fs_replace. Full rewrites require a current read and overwrite=true.`,
         parameters: {
           type: 'object',
           properties: {
@@ -447,23 +447,23 @@ export function createFsWriteTool(context: ToolContext): Tool {
             },
             content: {
               type: 'string',
-              description: 'Complete file contents, never a fragment to append.',
+              description: 'Complete file contents.',
             },
             overwrite: {
               type: 'boolean',
-              description: 'Set only when intentionally replacing all existing contents after a current read.',
+              description: 'Replace all contents after a current read.',
             },
             expectedPreviousBytes: {
               type: 'integer',
-              description: 'Only for intentional large reductions of a whole file. For fragments use fs_replace.',
+              description: 'For intentional large whole-file reductions.',
             },
             confirmClear: {
               type: 'boolean',
-              description: 'Set only for an explicitly requested empty or whitespace-only replacement.',
+              description: 'Only for explicitly requested empty or whitespace-only replacements.',
             },
             additionalFiles: {
               type: 'array',
-              description: 'For a local plugin, write related source, page and test together in one review. Up to five more files under the same .kb/plugins/<slug>/src/, paths relative to project root.',
+              description: 'Up to five related plugin files under the same .kb/plugins/<slug>/src/. Use project-relative paths.',
               maxItems: 5,
               items: {
                 type: 'object',
@@ -805,7 +805,7 @@ export function createFsReplaceTool(context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'fs_replace',
-        description: `PREFERRED tool for editing existing files. Finds exact text and replaces it — only sends the diff, not the whole file. You must fs_read the file first. Use the smallest match text that uniquely identifies the target — usually 2-4 lines is enough. The match must appear exactly once (unless replace_all=true). If multiple matches, add more surrounding context to make it unique.`,
+        description: `Edit existing files after fs_read. Match exact unique text (usually 2–4 lines), or set replace_all=true.`,
         parameters: {
           type: 'object',
           properties: {

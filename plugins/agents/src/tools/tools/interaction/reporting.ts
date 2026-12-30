@@ -138,39 +138,39 @@ export function createReportTool(context: ToolContext): Tool {
       type: 'function' as const,
       function: {
         name: 'report',
-        description: `End the run with the final answer. For implementation tasks finish all feasible edits and checks first. Use progress text alongside an action for interim updates.`,
+        description: `End with the final answer after feasible edits and checks. Send progress alongside actions.`,
         parameters: {
           type: 'object' as const,
           properties: {
             answer: {
               type: 'string' as const,
-              description: 'Final answer in the requested format. Include details and references only when compatible with the request.',
+              description: 'Final answer in the requested format.',
             },
             outputFiles: {
               type: 'array', items: { type: 'string' }, minItems: 1,
-              description: 'Paths claimed as outputs of local file edits in this run. Omit for advice or inspection.',
+              description: 'Files edited this run. Omit for advice or inspection.',
             },
             alternativeTool: {
               type: 'string' as const,
-              description: 'Only for an approved equivalent route to the same operation and inputs. Omit if unresolved.',
+              description: 'Approved equivalent route for the same operation and inputs, if resolved.',
             },
             blocker: {
               type: 'string' as const,
-              description: 'Only an external constraint such as missing permission or required input. Omit for outstanding work you can still perform.',
+              description: 'External constraint, such as missing permission or input.',
             },
             status: {
               type: 'string' as const,
               enum: ['complete', 'incomplete'],
-              description: 'Continue working on a repairable failure. Use incomplete for unfinished work only when progress is blocked or a limit is imminent. Identify what remains unverified. After a denial, report incomplete unless the same operation succeeded with permission. Never work around a refusal.',
+              description: 'Fix a repairable failure. Use incomplete when blocked or a limit is imminent. Name unverified work. Respect denials unless the same operation later succeeds with permission.',
             },
             outcome: {
               type: 'string' as const,
               enum: [...REPORT_OUTCOMES],
-              description: 'Use guidance for advice, completed for verified delegated work, blocked or failed otherwise.',
+              description: 'Guidance for advice, completed for verified work, blocked or failed otherwise.',
             },
             confidence: {
               type: 'number' as const,
-              description: 'How confident you are in this answer (0.0-1.0). Use 0.8+ if you found concrete evidence, 0.5-0.7 if partial, <0.5 if uncertain.',
+              description: 'Confidence 0–1. Use 0.8+ with concrete evidence, 0.5–0.7 if partial.',
             },
           },
           required: ['answer'],

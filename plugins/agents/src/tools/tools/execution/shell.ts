@@ -137,38 +137,31 @@ export function createShellExecTool(context: ToolContext): Tool {
             };
           }
 
-          if (/command not found/i.test(stderr) || exitCode === 127) {
-            return {
-              exitCode,
-              value: toolError({
-                code: 'COMMAND_NOT_FOUND',
-                message: `Command not found: ${commandText}`,
-                retryable: false,
-                hint: 'Check binary name or ensure dependency is installed in this workspace.',
-                details: { cwd: resolvedCwd, command: commandText, exitCode },
-              }),
-            };
-          }
-
-          if (/permission denied/i.test(stderr) || exitCode === 126) {
-            return {
-              exitCode,
-              value: toolError({
-                code: 'PERMISSION_DENIED',
-                message: `Permission denied while executing command in ${resolvedCwd}`,
-                retryable: false,
-                hint: 'Check file permissions and executable bits.',
-                details: { cwd: resolvedCwd, command: commandText, exitCode },
-              }),
-            };
-          }
-
           const details = {
             cwd: resolvedCwd,
             exitCode,
             stdout: trimOutput(stdout, 'stdout') || undefined,
             stderr: trimOutput(stderr, 'stderr') || undefined,
           };
+          const shellStatus = exitCode === 127 || /command not found/i.test(stderr)
+            ? 'COMMAND_NOT_FOUND' : exitCode === 126 || /permission denied/i.test(stderr)
+              ? 'PERMISSION_DENIED' : undefined;
+          if (shellStatus) {
+            // Shell exit codes can come from a nested script. Preserve the
+            // streams so the caller can identify the failing executable.
+            const streams = [
+              details.stderr ? 'stderr:\n' + details.stderr : '',
+              details.stdout ? 'stdout:\n' + details.stdout : '',
+            ].filter(Boolean);
+            const message = `exit ${exitCode}` + (streams.length ? '\n' + streams.join('\n') : ' · No diagnostic output.');
+            return {
+              exitCode,
+              value: {
+                ...toolError({ code: shellStatus, message, retryable: false, details }),
+                error: message,
+              },
+            };
+          }
           const message = shellFailure('shell_exec', undefined, details)?.message
             ?? (e.signal ? `Command stopped by ${e.signal}` : `Could not run command (${e.code ?? 'unknown cause'})`);
           // Keep machine codes for analytics while giving the model the actual diagnostic.

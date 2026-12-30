@@ -25,6 +25,10 @@ it('requires a current successful project build with recorded changes', () => {
   expect(candidate('pnpm install && npm run verify')).toBe('queue');
   expect(candidate('npm install && npm run verify')).toBe('queue');
   expect(candidate('npm install && npm run verify', false)).toBeUndefined();
+  expect(candidate('corepack pnpm run verify')).toBe('queue');
+  expect(candidate('corepack pnpm install --no-frozen-lockfile && corepack pnpm run verify')).toBe('queue');
+  expect(candidate('corepack pnpm run verify || true')).toBeUndefined();
+  expect(candidate('corepack pnpm run verify', false)).toBeUndefined();
   const preflight = `node -e "require('assert').deepStrictEqual(require('./a.json'),require('./b.json'))"`;
   expect(candidate(preflight + ' && npm install && npm run verify')).toBe('queue');
   expect(candidate(preflight + ' && npm install && npm run verify', false)).toBeUndefined();

@@ -495,23 +495,29 @@ export class TurnAssembler {
 
       case 'agent:end': {
         if (event.data.changeVerification) { turn.metadata.changeVerification = event.data.changeVerification; }
-        const incomplete = !event.data.success && event.data.stopReason === 'report_incomplete';
-        if (event.data.success === false && !turn.error) {
+        if (event.data.success === false) {
           if (event.data.stopReason === 'abort_signal') {
             turn.status = 'cancelled';
             return true;
           }
-          if (turn.status === 'streaming') { turn.status = 'failed'; }
-          if (!incomplete) {
+          const diagnosis = event.data.answer?.trim();
+          if (diagnosis && !turn.steps.some(step => step.type === 'text' && step.content === diagnosis)) {
+            turn.steps.push({
+              type: 'text', id: 'step-' + (turn.steps.length + 1),
+              timestamp: event.timestamp, content: diagnosis, role: 'assistant',
+            });
+          }
+          if (!turn.error) {
             this.recordFailure(turn, event.timestamp, event.data.summary || 'Agent failed');
             return true;
           }
+          turn.status = 'failed';
+          return true;
         }
-        if (incomplete) { turn.status = 'failed'; }
         // The final answer is authoritative when streamed text
         // included intermediate commentary.
         const summary = (event.data?.summary as string | undefined)?.trim();
-        if ((event.data.success || incomplete) && summary) {
+        if (event.data.success && summary) {
           const text = [...turn.steps].reverse().find((step): step is TextStep => step.type === 'text');
           if (text && text.purpose !== 'progress') {
             if (text.content !== summary) {

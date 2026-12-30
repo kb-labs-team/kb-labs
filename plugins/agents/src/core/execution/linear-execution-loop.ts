@@ -89,6 +89,7 @@ class LoopDetector {
 interface ExecutionPolicy {
   name?: string;
   requiredInitially?: boolean;
+  pendingFailure?(): string | undefined;
   operationIdentity?(name: string, input: ToolCallInput['input']): readonly unknown[];
   resolve(name: string): Pick<ResolvedTool, 'readOnly' | 'verification'> | undefined;
 }
@@ -272,6 +273,7 @@ class RunReports {
   private readonly denied = new DeniedOperations();
   private readonly verification: VerificationState;
   private reminded = false;
+  private pendingReminder = false;
   private retriedIncomplete = false;
   private lastRejection: string | undefined;
 
@@ -318,6 +320,22 @@ class RunReports {
       (this.retriedIncomplete && input?.status !== 'complete');
     if (!incomplete && this.verification.needsVerification) {
       return this.requestVerification(ctx, explicit);
+    }
+
+    const pending = !incomplete && input?.outcome !== 'failed' && input?.outcome !== 'blocked'
+      ? this.policy?.pendingFailure?.() : undefined;
+    if (pending) {
+      if (this.pendingReminder || run.iteration >= run.maxIterations) {
+        await ctx.afterIteration();
+        return complete({priority: PRIORITY.REPORT, reasonCode: 'report_incomplete', reason: pending});
+      }
+      this.pendingReminder = true;
+      const feedback = pending + ' Retry only if safe and permitted, using the same operation and directory. Otherwise report incomplete.';
+      ctx.appendMessage(explicit
+        ? {role: 'tool', toolCallId: explicit.id, content: feedback, metadata: {isError: true}}
+        : {role: 'user', content: '[Run requirement] ' + feedback});
+      await ctx.afterIteration();
+      return undefined;
     }
 
     let metadata: Record<string, unknown> | undefined;

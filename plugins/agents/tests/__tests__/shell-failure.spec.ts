@@ -4,6 +4,11 @@ import { shellFailure } from '../../src/contracts/shell-diagnostics.js';
 import { createShellExecTool } from '../../src/tools/tools/execution/shell.js';
 import type { ToolContext } from '../../src/tools/types.js';
 import type { ToolResult } from '../../src/contracts/index.js';
+import { ToolManager } from '../../src/core/tools/tool-manager.js';
+import { ToolExecutor } from '../../src/core/core/tool-executor.js';
+import { ContextMetaImpl } from '../../src/core/core/run-context.js';
+import { createEventBus } from '../../src/core/execution/event-bus-impl.js';
+import type { RunContext } from '../../src/sdk/index.js';
 
 const mockShell = vi.hoisted(() => vi.fn());
 vi.mock('execa', () => ({ execa: mockShell }));
@@ -103,4 +108,55 @@ it('shows the conflicting peer or missing dependency ahead of generic build outp
   expect(shellFailure('shell_exec', '', { exitCode: 1, stderr })?.summary).toContain(peer);
   const stdout = "CLI Building entry: src/error.ts\nERROR in index.js\n× Module not found: Can't resolve 'dayjs'";
   expect(shellFailure('shell_exec', '', { exitCode: 1, stdout })?.summary).toContain("Can't resolve 'dayjs'");
+});
+
+// case: S-364.40
+it.each([
+  [127, 'sh: tsc: command not found', 'COMMAND_NOT_FOUND'],
+  [126, 'sh: ./build: Permission denied', 'PERMISSION_DENIED'],
+])('preserves the nested command diagnostic for exit %i', async (exitCode, stderr, code) => {
+  mockShell.mockImplementation(() => { throw Object.assign(new Error('failed'), {
+    exitCode, stderr: '\x1b[31m' + stderr + '\x1b[0m\nTOKEN=hidden-value', stdout: 'Running verify',
+  }); });
+  const result = await createShellExecTool(ctx()).executor({ command: 'npm run verify' }) as ToolResult;
+  expect(result).toMatchObject({ success: false, metadata: { exitCode, errorCode: code } });
+  expect(result.error).toContain('exit ' + exitCode);
+  expect(result.error).toContain(stderr);
+  expect(result.error).toContain('Running verify');
+  expect(result.error).not.toContain('Command not found: npm run verify');
+  expect(JSON.stringify(result)).not.toMatch(/hidden-value|\\u001b/);
+});
+
+// case: S-364.40
+it('reports an exit code when a shell has no diagnostic', async () => {
+  mockShell.mockImplementation(() => { throw Object.assign(new Error('failed'), { exitCode: 127 }); });
+  const result = await createShellExecTool(ctx()).executor({ command: 'npm run verify' }) as ToolResult;
+  expect(result.error).toContain('exit 127');
+  expect(result.error).not.toContain('Command not found: npm run verify');
+});
+
+// case: S-364.40
+it('delivers the nested failure in the model-facing tool output', async () => {
+  mockShell.mockImplementation(() => { throw Object.assign(new Error('failed'), {
+    exitCode: 127, stderr: 'sh: tsc: command not found\nTOKEN=hidden-value', stdout: 'Running verify',
+  }); });
+  const shell = createShellExecTool(ctx());
+  const manager = new ToolManager();
+  manager.register({
+    id: 'shell-test', namespace: 'shell-test', version: '1.0.0', priority: 1, conflictPolicy: 'error',
+    tools: [{ definition: shell.definition, execute: shell.executor, capability: 'shell' }],
+  });
+  const run: RunContext = {
+    task: 'verify', tier: 'medium', messages: [], tools: [], iteration: 1, maxIterations: 2,
+    aborted: false, abortSignal: new AbortController().signal, requestId: 'request',
+    meta: new ContextMetaImpl(), eventBus: createEventBus(), debug: false,
+  };
+  const [result] = await new ToolExecutor(manager, [], []).execute([
+    { id: 'call', name: 'shell_exec', input: { command: 'npm run verify' } },
+  ], run);
+  expect(result).toMatchObject({ success: false, metadata: { exitCode: 127 } });
+  expect(result?.output).toContain('exit 127');
+  expect(result?.output).toContain('sh: tsc: command not found');
+  expect(result?.output).toContain('Running verify');
+  expect(result?.output).not.toMatch(/hidden-value|Command not found: npm run verify/);
 });

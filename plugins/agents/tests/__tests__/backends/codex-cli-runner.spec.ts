@@ -364,7 +364,8 @@ describe('Codex isolated Ask bridge', () => {
   // case: S-370.108
   // case: S-473.42
   // case: S-413.5
-  it.each(['approve', 'batch', 'decline', 'stop', 'legacy', 'unknown', 'expired', 'closed', 'progress-only'])('handles %s without granting headless write access', async scenario => {
+  // case: S-365.8
+  it.each(['diagnosis', 'approve', 'batch', 'decline', 'stop', 'legacy', 'unknown', 'expired', 'closed', 'progress-only'])('handles %s without granting headless write access', async scenario => {
     const dir = makeTempDir('kb-codex-ask-');
     const first = scenario === 'batch' ? '.kb/plugins/demo/src/page.ts' : 'one.txt';
     const second = '.kb/plugins/demo/src/data.ts';
@@ -384,7 +385,7 @@ describe('Codex isolated Ask bridge', () => {
           if (scenario === 'legacy') process.exit(3);
           if (scenario === 'closed') process.exit(0);
           send({id,result:{turn:{id:'a'}}});
-          send({id:42,method:'item/tool/call',params:{threadId:'t',turnId:'a',callId:'1',tool:scenario==='unknown'?'other':'fs_write',arguments:{
+          send({id:42,method:'item/tool/call',params:{threadId:'t',turnId:'a',callId:'1',tool:scenario==='unknown'?'other':scenario==='diagnosis'?'shell_exec':'fs_write',arguments:{
             path:${JSON.stringify(first)},content:'hi',
             ...(scenario==='batch'?{additionalFiles:[{path:${JSON.stringify(second)},content:'text'}]}:{})
           }}});
@@ -410,8 +411,10 @@ describe('Codex isolated Ask bridge', () => {
           definition: { type: 'function', function: { name: 'plugin_propose_enable', description: 'propose',
             parameters: { type: 'object', properties: {} } } },
           capability: 'mcp_settings', execute: async () => { throw new Error('Dev cannot manage settings'); },
-        }, { definition: { type:'function', function: { name: 'fs_write', description: 'write', parameters: { type: 'object', properties: {} } } },
-          capability: 'filesystem', execute: async () => { writes++; return { success: true, output: 'done',
+        }, { definition: { type:'function', function: { name: scenario === 'diagnosis' ? 'shell_exec' : 'fs_write', description: 'write', parameters: { type: 'object', properties: {} } } },
+          capability: scenario === 'diagnosis' ? 'shell' : 'filesystem', execute: async () => {
+            if (scenario === 'diagnosis') { return { success: false, error: 'exit 127' }; }
+            writes++; return { success: true, output: 'done',
             metadata: scenario === 'batch' ? { changeSnapshots: [
               { filePath: first, changeSnapshot: { operation: 'write', afterContent: 'hi' } },
               { filePath: second, changeSnapshot: { operation: 'write', beforeContent: 'old', afterContent: 'text' } },
@@ -444,6 +447,12 @@ describe('Codex isolated Ask bridge', () => {
       expect(result.filesCreated).toEqual(['one.txt']);
     } else {
       expect(result.fileChanges ?? []).toHaveLength(0);
+    }
+    const end = events.find(event => event.type === 'agent:end');
+    if (scenario === 'diagnosis') {
+      expect(end?.data).toMatchObject({success: false, answer: 'final', summary: expect.stringContaining('shell_exec')});
+    } else if (!accepted) {
+      expect(end?.data).not.toHaveProperty('answer');
     }
     if (scenario === 'legacy') expect(result.summary).toMatch(/isolat/i);
   });

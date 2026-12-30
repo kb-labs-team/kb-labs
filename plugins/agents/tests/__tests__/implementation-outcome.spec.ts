@@ -327,3 +327,19 @@ it('keeps final answer requirements consistent across the report and text paths'
   }
   expect(prompt).toContain('against the original sources');
 });
+
+// case: S-471.7
+it.each([false, true])('gives one pre-completion reminder for unresolved work (resolved: %s)', async resolved => {
+  const report = makeLLMResponse({ toolCalls: [{ id: 'r', name: 'report', input: { answer: 'done' } }] });
+  const ctx = makeLoopCtx({ llmResponses: [report, report, report],
+    toolOutputs: [{ toolCallId: 'r', success: true, output: '' }] });
+  let checks = 0;
+  const loop = new LinearExecutionLoop({
+    resolve: () => undefined,
+    pendingFailure: () => ++checks === 1 || !resolved ? 'Unresolved shell_exec' : undefined,
+  });
+  const result = await loop.run(ctx);
+  expect(ctx.callLLM).toHaveBeenCalledTimes(2);
+  expect(result).toMatchObject({result: {success: resolved}});
+  if (!resolved) { expect(result).toMatchObject({result: {reasonCode: 'report_incomplete'}}); }
+});

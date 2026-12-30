@@ -6,11 +6,11 @@ export function buildCommands(command: string): string[] | undefined {
   // The preflight must be a single child process, not a shell expression.
   // Literal quoting rules rule out substitutions, escaped delimiters and cd.
   const nodeCheck = /^node +(?:--input-type=module +)?-e +(?:"[^"\\$`\r\n]+"|'[^'\r\n]+')$/;
-  const install = /^p?npm (?:install|add)(?: [@/\w.-]+)*$/;
+  const install = /^(?:corepack )?p?npm (?:install|add)(?: [@/\w.-]+)*$/;
   if (!last || !commands.every((part, index) => install.test(part) || (index === 0 && nodeCheck.test(part)))) {
     return;
   }
-  if (/^(?:npm|pnpm|yarn)(?: run)? (?:build|verify)$/.test(last)
+  if (/^(?:corepack )?(?:npm|pnpm|yarn)(?: run)? (?:build|verify)$/.test(last)
     || /^(?:[./\w-]+\/)?rspack build(?: --config rspack.studio.config.mjs)?$/.test(last)) {
     return [...commands, last];
   }

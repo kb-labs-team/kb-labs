@@ -181,7 +181,11 @@ export async function runIsolatedTurn(
     attach(null);
   }
   if (!completed || !summary.trim()) failure ||= 'Codex did not finish with a final answer.';
-  failure ||= pending.error() ?? '';
+  const pendingFailure = pending.error();
+  // Preserve the completed vendor explanation separately from the tool outcome.
+  // Never recover output from a denied, aborted or unfinished turn.
+  const diagnostic = !failure && pendingFailure && !unresolved.size && !fileChanges.length ? summary : undefined;
+  failure ||= pendingFailure ?? '';
   if (unresolved.size) { failure ||= 'Unresolved MCP calls: ' + [...new Set(unresolved.values())].join(', '); }
   const created = new Set(fileChanges.filter(c => c.isNew).map(c => c.filePath));
   const result = {
@@ -190,7 +194,7 @@ export async function runIsolatedTurn(
     filesModified: [...new Set(fileChanges.map(c => c.filePath).filter(path => !created.has(path)))],
     tokensUsed: counts ? counts.inputTokens + counts.outputTokens : 0, ...(failure ? { error: failure } : {}),
   };
-  emit?.({ ...event(), type: 'agent:end', data: result,
+  emit?.({ ...event(), type: 'agent:end', data: diagnostic ? { ...result, answer: diagnostic } : result,
     metadata: { backendId: 'codex', usage: counts } });
   return result;
 }
