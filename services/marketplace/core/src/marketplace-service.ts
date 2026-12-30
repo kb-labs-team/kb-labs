@@ -716,9 +716,12 @@ export class MarketplaceService implements MarketplaceServiceAPI {
             });
           }
         }
-        // Phase 2 (resolution): ALWAYS run ONE isolated --offline pnpm pass
-        // regardless of whether acquisition ran online or offline.
-        const offlinePnpm = { ...request.pnpm, offline: true };
+        // Phase 2 (resolution): run ONE isolated installBatch pass using the
+        // pre-materialized file:// archives. Enforce pnpm --offline when the
+        // caller requested offline mode (so online cold-store bootstraps can
+        // still resolve unpinned transitive npm dependencies from the registry
+        // while direct pins come strictly from the verified local archive cache).
+        const resolutionPnpm = request.pnpm;
         const isMixedBatchCapable = (source: MarketplaceSource): boolean =>
           typeof source.installBatch === 'function'
           && 'supportsMixedOfflineBatch' in source
@@ -753,7 +756,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
               pkg: item.resolved,
               opts: {
                 bootstrap: {
-                  pnpm: offlinePnpm,
+                  pnpm: resolutionPnpm,
                   platformRuntimeCacheRoot: request.platformRuntimeCacheRoot,
                   sealedArtifacts: request.sealedArtifacts,
                   platformRuntimeArtifacts: request.platformRuntimeArtifacts,
@@ -791,7 +794,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
               resolved: item.resolved,
               expectedId: item.pin.id,
               sha256: item.pin.sha256,
-              pnpm: offlinePnpm,
+              pnpm: resolutionPnpm,
               platformRuntimeCacheRoot: request.platformRuntimeCacheRoot,
               sealedArtifacts: request.sealedArtifacts,
               platformRuntimeArtifacts: request.platformRuntimeArtifacts,

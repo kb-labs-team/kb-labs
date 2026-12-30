@@ -1208,6 +1208,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       verifyBootstrapStage: async () => undefined,
       commitInstall: async () => undefined,
       rollbackInstall: async () => undefined,
+      remove: async () => undefined,
     };
     const npmSource: MarketplaceSource & { supportsMixedOfflineBatch: boolean } = {
       kind: 'npm',
@@ -1226,6 +1227,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       verifyBootstrapStage: async () => undefined,
       commitInstall: async () => undefined,
       rollbackInstall: async () => undefined,
+      remove: async () => undefined,
     };
 
     try {
@@ -1237,7 +1239,6 @@ describe('MarketplaceService.bootstrapAdapters', () => {
           detectKind: async () => 'adapter',
           resolveId: async (pkgRoot) => JSON.parse(await fs.readFile(path.join(pkgRoot, 'package.json'), 'utf8')).kb.adapter.id,
           extractProvides: async () => ['adapter'],
-          syncConfig: async () => undefined,
         }],
         logger: new NoOpLogger(),
         resolveSelectedAdapterSlot: async () => null,
@@ -1380,6 +1381,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       verifyBootstrapStage: async () => undefined,
       commitInstall: async () => undefined,
       rollbackInstall: async () => undefined,
+      remove: async () => undefined,
     };
 
     const npmSource: MarketplaceSource & { supportsMixedOfflineBatch: boolean; preMaterializeArtifact: (pkg: ResolvedPackage, expectedSha256: string, opts: { platformRuntimeCacheRoot: string; offline?: boolean }) => Promise<string> } = {
@@ -1410,6 +1412,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       verifyBootstrapStage: async () => undefined,
       commitInstall: async () => undefined,
       rollbackInstall: async () => undefined,
+      remove: async () => undefined,
     };
 
     try {
@@ -1423,7 +1426,6 @@ describe('MarketplaceService.bootstrapAdapters', () => {
           detectKind: async () => 'adapter',
           resolveId: async (pkgRoot) => JSON.parse(await fs.readFile(path.join(pkgRoot, 'package.json'), 'utf8')).kb.adapter.id,
           extractProvides: async () => ['adapter'],
-          syncConfig: async () => undefined,
         }],
         logger: new NoOpLogger(),
         resolveSelectedAdapterSlot: async () => null,
@@ -1448,7 +1450,7 @@ describe('MarketplaceService.bootstrapAdapters', () => {
         { source: 'npm', pkg: npmPkg, offline: false, cacheRoot },
       ]);
       expect(batchInvocations).toEqual([
-        { ids: [regPkg, npmPkg], offlines: [true, true], preferCached: [true, true] },
+        { ids: [regPkg, npmPkg], offlines: [false, false], preferCached: [true, true] },
       ]);
       expect(res.installed.map(entry => entry.id)).toEqual(['reg-online', 'npm-online']);
 
@@ -1470,20 +1472,22 @@ describe('MarketplaceService.bootstrapAdapters', () => {
         mutationLock: { path: guardPath, token: mutationToken },
       });
       expect(preMaterialized).toEqual([{ source: 'registry', pkg: regPkg, offline: false, cacheRoot }]);
-      expect(batchInvocations).toEqual([{ ids: [regPkg], offlines: [true], preferCached: [true] }]);
+      expect(batchInvocations).toEqual([{ ids: [regPkg], offlines: [false], preferCached: [true] }]);
       expect(regOnlyInstall).not.toHaveBeenCalled();
       expect(regOnlyRes.installed.map(entry => entry.id)).toEqual(['reg-online']);
 
       // Preserved source: 'local' MUST fail closed when allowLocalPaths is false.
       const localDir = path.join(root, 'packages', 'local-plugin');
       await fs.mkdir(localDir, { recursive: true });
+      const localLink = 'packages/local-plugin';
+      if (!isUserOwnedLinkPath(localLink)) { throw new Error('test local link should be valid'); }
       await expect(service.bootstrapAdapters({
         schema: 'kb.marketplace.bootstrap/v1',
         adapters: [],
         preservedEntries: [{
           id: 'local-plugin',
           kind: 'adapter',
-          entry: { source: 'local', link: 'packages/local-plugin', package: '@custom/local-plugin', enabled: true },
+          entry: { source: 'local', link: localLink, package: '@custom/local-plugin', enabled: true },
         }],
         sealedArtifacts: [{ package: '@kb-labs/core-platform', version: '1.0.0', sha256 }],
         platformRuntimeArtifacts: [],

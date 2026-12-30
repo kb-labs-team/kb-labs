@@ -444,7 +444,8 @@ export class NpmPackageSource implements MarketplaceSource {
       }
       return targetPath;
     }
-    const downloadUrl = pkg.downloadUrl ?? `${this.registryUrl}/${encodeURIComponent(pkg.id).replace('%40', '@')}/-/${encodeURIComponent(pkg.id.split('/').pop()!)}-${encodeURIComponent(pkg.version)}.tgz`;
+    const baseRegistry = this.registryUrl.replace(/\/+$/, '');
+    const downloadUrl = pkg.downloadUrl ?? `${baseRegistry}/${encodeURIComponent(pkg.id).replace('%40', '@')}/-/${encodeURIComponent(pkg.id.split('/').pop()!)}-${encodeURIComponent(pkg.version)}.tgz`;
     const targetPath = await preMaterializeRuntimeTarball({
       url: downloadUrl,
       baseUrl: this.registryUrl,
