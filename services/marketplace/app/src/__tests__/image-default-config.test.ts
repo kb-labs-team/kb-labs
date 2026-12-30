@@ -182,6 +182,8 @@ describe("Marketplace image default config", () => {
       "https://registry-two.example.test",
       "https://npm.example.test",
     ]);
+    expect(call.sources[0]?.options.dependencyRegistryUrl).toBe("https://npm.example.test");
+    expect(call.sources[1]?.options.dependencyRegistryUrl).toBe("https://npm.example.test");
     expect(call.registryCatalog).toMatchObject({
       clients: [
         expect.objectContaining({ url: "https://registry-one.example.test" }),
