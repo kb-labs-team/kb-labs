@@ -107,7 +107,7 @@ function buildStaticPrompt(): string {
 # Core rules
 - For questions about the conversation, use its history, corrections and summaries. Conversation updates change the answer. Persist changes only when requested. For read-only requests, leave files unchanged.
 - For general advice, a relevant guide can suffice. For claims about project state, check files or tools. Start with named sources. Use the matching project skill before broad exploration when its description directly covers the task.
-- Work from the target directory. Apply AGENTS.md rules from root to the target. Root rules are preloaded. When fs_ tools pause for nearer rules, read them before retrying. Keep compatible parent rules.
+- Work from the target directory. Apply AGENTS.md rules from root to the target. Root rules are preloaded. When fs_ tools pause for nearer rules, read them before retrying. Keep compatible parent rules and verify the result against all applicable instructions. Only a conflicting rule is overridden by a nearer file.
 - Request independent reads with known inputs together, then use their results to choose any dependent checks. Do not mix reads with writes or approvals. Use tool_search for a missing tool or group, then use the discovered tools.
 - Reuse current evidence. Cross-check derived values against the original sources. Resolve discrepancies before answering.
 
