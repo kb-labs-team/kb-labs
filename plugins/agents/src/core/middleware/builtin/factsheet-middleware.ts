@@ -91,6 +91,7 @@ export class FactSheetMiddleware implements AgentMiddleware {
   // Request-only checkpoints. Never append derived state to persisted user turns.
   private checkpoints: {
     offset: number;
+    position: number;
     message: LLMMessage;
     liveMemory?: LLMMessage;
     prefix: string;
@@ -245,13 +246,18 @@ export class FactSheetMiddleware implements AgentMiddleware {
         rendered = this.sheet.render(new Set([...currentFacts.keys()].filter(id => !locations.has(id) || omit.has(id))), true);
       }
     }
+    // Hash the full source prefix including the task, but never let a
+    // startup snapshot become the newest user request. Replay at the same
+    // boundary even after assistant/tool pairs have extended the prefix.
+    const offset = ctx.messages.length;
+    const position = ctx.run.iteration === 1 && ctx.messages.at(-1)?.role === 'user' ? offset - 1 : offset;
     const messages = [...ctx.messages];
     let inserted = 0;
     for (const item of this.checkpoints) {
-      if (item.liveMemory) {messages.splice(item.offset + inserted++, 0, item.liveMemory);}
-      messages.splice(item.offset + inserted++, 0, item.message);
+      if (item.liveMemory) {messages.splice(item.position + inserted++, 0, item.liveMemory);}
+      messages.splice(item.position + inserted++, 0, item.message);
       const reminder = checkpointReminder(item.message);
-      if (reminder) {messages.splice(item.offset + inserted++, 0, reminder);}
+      if (reminder) {messages.splice(item.position + inserted++, 0, reminder);}
     }
     const sections: string[] = [];
     if (rendered) {
@@ -286,11 +292,10 @@ export class FactSheetMiddleware implements AgentMiddleware {
       role: 'user',
       content: anchor ? `[Runtime update]\n${addition}` : `[Agent runtime context. Latest status supersedes previous snapshots.]\n${addition}`,
     };
-    if (liveMemory) {messages.push(liveMemory);}
-    messages.push(checkpoint);
+    messages.splice(position + inserted, 0, ...(liveMemory ? [liveMemory, checkpoint] : [checkpoint]));
     this.priorRun = ctx.run;
     this.checkpoints.push({
-      offset: ctx.messages.length, message: checkpoint, liveMemory, prefix: hash(ctx.messages),
+      offset, position, message: checkpoint, liveMemory, prefix: hash(ctx.messages),
       facts: currentFacts, edits: editEvidence, guidance,
     });
 

@@ -277,7 +277,7 @@ it('continues during slow recaps and accepts a late result only for matching his
 it('reports remaining time and distinguishes pending verification from a pass', () => {
   const run = makeRunCtx({iteration: 1, eventBus: createEventBus()});
   const facts = new FactSheetMiddleware({summarizationInterval: 0});
-  const status = () => facts.beforeLLMCall(makeLLMCtx(run))?.messages?.at(-1)?.content ?? '';
+  const status = () => facts.beforeLLMCall(makeLLMCtx(run))?.messages?.at(-2)?.content ?? '';
   expect(status()).not.toContain('Time left');
   run.deadlineMs = Date.now() + 85000;
   run.tools = [{name: 'verify_go', description: 'verify', inputSchema: {type: 'object', properties: {}}}];
@@ -1242,4 +1242,23 @@ it.each(['plain', 'report'])('does not start a new extraction on validated %s co
   expect(result).toMatchObject({result: {success: true}});
   expect(run.meta.get('factsheet', 'finalStats')).toBeDefined();
   expect(complete).not.toHaveBeenCalled();
+});
+
+// case: S-370.110
+it('keeps startup context before the latest user request throughout tool rounds', () => {
+  const run = makeRunCtx({iteration: 1, deadlineMs: Date.now() + 180000, eventBus: createEventBus()});
+  const sheet = new FactSheetMiddleware({summarizationInterval: 0});
+  const history: LLMMessage[] = [{role: 'user', content: 'Previous'}, {role: 'assistant', content: 'OK'}];
+  const messages: LLMMessage[] = [...history, {role: 'user', content: run.task}];
+  const request = () => sheet.beforeLLMCall(makeLLMCtx(run, {messages}))!.messages!;
+  const first = request();
+  expect(first).toEqual([...history, expect.objectContaining({content: expect.stringContaining('# Status Block')}), messages[2]]);
+  expect(messages).toHaveLength(3);
+  run.iteration++;
+  messages.push({role: 'assistant', content: '', toolCalls: [{id: 'r', name: 'fs_read', input: {path: 'x'}}]},
+    {role: 'tool', content: 'value', toolCallId: 'r'});
+  expect(request().slice(0, -1)).toEqual([...first, ...messages.slice(3)]);
+  messages[2] = {role: 'user', content: 'Changed'};
+  run.iteration++;
+  expect(JSON.stringify(request())).not.toContain('Iteration: 1/');
 });

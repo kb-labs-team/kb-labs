@@ -11,6 +11,7 @@ const script = vi.hoisted(() => ({
   evaluation: '',
   schemas: [] as string[][],
   systems: [] as string[],
+  tails: [] as Array<string | undefined>,
 }));
 vi.mock('@kb-labs/sdk', async importOriginal => {
   const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
@@ -20,6 +21,7 @@ vi.mock('@kb-labs/sdk', async importOriginal => {
       chatWithTools: tier === 'small' ? undefined : async (messages: Array<{ role: string; content?: string }>, options: { tools: { name: string }[] }) => {
         script.schemas.push(options.tools.map(tool => tool.name));
         script.systems.push(messages.filter(m => m.role === 'system').map(m => m.content).join(' '));
+        script.tails.push(messages.at(-1)?.content);
         script.requests += 1;
         const call = script.calls.shift();
         if (!call) { throw new Error('Unexpected model call'); }
@@ -46,6 +48,7 @@ const roots: string[] = [];
 afterEach(async () => {
   script.schemas.length = 0;
   script.systems.length = 0;
+  script.tails.length = 0;
   script.calls.length = 0;
   script.requests = 0;
   script.evaluation = '';
@@ -53,6 +56,17 @@ afterEach(async () => {
 });
 
 describe('thread tools in an agent run', () => {
+  // case: S-370.110
+  it('leaves the actual user request last on entry to the provider', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'entry-context-'));
+    roots.push(root);
+    const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir: root })));
+    const task = 'Keep the delivery date in this conversation. Reply with the day alone. Monday.';
+    script.calls.push({ name: 'report', input: { answer: 'Monday', confidence: 1 } });
+    await new SDKAgentRunner({ workingDir: root, maxIterations: 4, temperature: 0, deadlineMs: Date.now() + 180000 }, sdk).execute(task);
+    expect(script.tails).toEqual([task]);
+  });
+
   // case: S-473.28
   // case: S-468.12
   it('does not simulate a human answer when a terminal is unavailable', async () => {
