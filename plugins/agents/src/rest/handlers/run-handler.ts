@@ -294,6 +294,7 @@ const runHandler = defineHandler({
 
     const finalSessionId = sessionId; // Capture for closure
     const eventPublisher = new SessionEventPublisher(async event => {
+      traceWriter.record(event);
       const deltas = await sessionManager.addEvent(finalSessionId, event);
       await publishSession(ctx, finalSessionId, { kind: 'deltas', deltas });
     }, error => ctx.platform.logger.error('[run-handler] Failed to persist session event: ' + String(error)));

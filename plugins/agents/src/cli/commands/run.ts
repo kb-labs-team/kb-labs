@@ -14,8 +14,8 @@ import {
   createProjectSessionManager,
 } from '../../core/index.js';
 import type { PluginContextV3 } from '@kb-labs/sdk';
-import { IncrementalTraceWriter } from '../../tracing/index.js';
-import type { AgentConfig, ModeConfig, AgentMode, AgentEvent, AgentsPluginConfig, DetailedTraceEntry } from '../../contracts/index.js';
+import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js';
+import type { AgentConfig, ModeConfig, AgentMode, AgentEvent, AgentsPluginConfig } from '../../contracts/index.js';
 import type { TaskPlan } from '../../contracts/index.js';
 import { promises as fs } from 'node:fs';
 import { createAgentActivityPublisher } from '../../activity/agent-activity.js';
@@ -294,7 +294,8 @@ export default defineCommand({
       let runTools: RunTools | undefined;
       let activityPublisher: ReturnType<typeof createAgentActivityPublisher> | undefined;
       try {
-        const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const startedAt = Date.now();
+        const runId = `run-${startedAt}-${Math.random().toString(36).slice(2, 7)}`;
         const activity = useActivity();
         activityPublisher = createAgentActivityPublisher(activity, runId);
         const sessionManager = ctx ? createProjectSessionManager(ctx as unknown as PluginContextV3, workingDir) : new SessionManager(workingDir);
@@ -345,8 +346,7 @@ export default defineCommand({
           ? { ...(agentsConfig?.tokenBudget ?? {}), enabled: true, maxTokens: budgetOverride }
           : agentsConfig?.tokenBudget;
         const analytics = useAnalytics() ?? null;
-        const taskId = `task-${Date.now()}`;
-        const tracer = new IncrementalTraceWriter(taskId);
+        const tracer = new IncrementalTraceWriter(runId, {}, resolveTraceDir(workingDir));
 
         // Spec-only fast path: skip plan mode, generate spec from existing approved plan
         if (spec && effectiveSessionId && sessionId) {
@@ -359,7 +359,7 @@ export default defineCommand({
               let pendingSessionWrite: Promise<void> = Promise.resolve();
               const specEventCallback = (event: AgentEvent) => {
                 activityPublisher?.event(event);
-                tracer.trace(event as unknown as DetailedTraceEntry);
+                tracer.record(event);
                 eventRenderer(event);
                 pendingSessionWrite = pendingSessionWrite
                   .then(async () => {
@@ -438,7 +438,7 @@ export default defineCommand({
         const compositeEventCallback = (event: AgentEvent) => {
           activityPublisher?.event(event);
           // Write to tracer
-          tracer.trace(event as unknown as DetailedTraceEntry);
+          tracer.record(event);
           // Render UI
           eventRenderer(event);
           // Persist to session for conversation history
@@ -532,31 +532,21 @@ export default defineCommand({
           const now = new Date().toISOString();
           const agentId = `agent-${runId}`;
           const baseMetadata = { sessionId: effectiveSessionId, runId, workingDir };
-          await sessionManager.addEvent(effectiveSessionId, {
+          // The mode reported a result without any observed provider requests.
+          const saveLifecycle = async (event: AgentEvent) => {
+            tracer.record(event);
+            await sessionManager.addEvent(effectiveSessionId, event);
+          };
+          await saveLifecycle({
             type: 'agent:start',
-            timestamp: now,
+            timestamp: new Date(startedAt).toISOString(),
             sessionId: effectiveSessionId,
             agentId,
             runId,
             data: { task, tier, maxIterations, toolCount: 0 },
             metadata: baseMetadata,
           } as AgentEvent);
-          await sessionManager.addEvent(effectiveSessionId, {
-            type: 'llm:end',
-            timestamp: now,
-            sessionId: effectiveSessionId,
-            agentId,
-            runId,
-            data: {
-              content: result.summary,
-              hasToolCalls: false,
-              tokensUsed: 0,
-              durationMs: 0,
-              stopReason: 'no_tool_calls',
-            },
-            metadata: baseMetadata,
-          } as AgentEvent);
-          await sessionManager.addEvent(effectiveSessionId, {
+          await saveLifecycle({
             type: 'agent:end',
             timestamp: now,
             sessionId: effectiveSessionId,
@@ -568,7 +558,7 @@ export default defineCommand({
               ...(result.changeVerification ? { changeVerification: result.changeVerification } : {}),
               iterations: result.iterations,
               tokensUsed: result.tokensUsed,
-              durationMs: 0,
+              durationMs: Date.now() - startedAt,
               filesCreated: result.filesCreated,
               filesModified: result.filesModified,
               stopReason: typeof result.metrics?.stopReasonCode === 'string'
@@ -660,7 +650,7 @@ export default defineCommand({
         const runSucceeded = result.success;
         const structuredResult = runSucceeded
           ? {
-            sessionId: effectiveSessionId,
+            sessionId: effectiveSessionId, runId,
             success: runSucceeded,
             summary: result.summary,
             ...(result.changeVerification ? { changeVerification: result.changeVerification } : {}),

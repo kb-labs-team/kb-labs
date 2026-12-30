@@ -9,6 +9,7 @@ import type { BaseDocument, IDocumentDatabase, PluginContextV3 } from '@kb-labs/
 import { DEFAULT_PROJECT_KEY, projectStorageKey } from '../project-storage-key.js';
 import { sessionDirectory } from './session-directory.js';
 import type { AgentSession, AgentSessionInfo, AgentMode, AgentEvent, Turn, TurnDelta, FileChangeSummary } from '../../contracts/index.js';
+import { runMetric } from '../../tracing/run-metrics.js';
 import { SessionArtifactStore } from '../../store/index.js';
 import { TurnAssembler } from './turn-assembler.js';
 import { diffTurn } from './turn-diff.js';
@@ -746,7 +747,11 @@ export class SessionManager {
     const sessionSeq = await this.getNextSessionSeq(sessionId);
     const line = JSON.stringify({ ...event, sessionSeq }) + '\n';
     await fs.appendFile(this.getEventsPath(sessionId), line, 'utf-8');
-    await fs.appendFile(this.artifactStore.getArtifactPath(sessionId, 'trace.ndjson'), line, 'utf-8');
+    const metric = runMetric(event);
+    if (metric) {
+      await fs.appendFile(this.artifactStore.getArtifactPath(sessionId, 'trace.ndjson'),
+        JSON.stringify({ ...metric, sessionSeq }) + '\n', 'utf-8');
+    }
 
     // Process event and update turn snapshot
     const result = await this.processEventAndUpdateTurn(sessionId, { ...event, sessionSeq });

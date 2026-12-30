@@ -29,6 +29,7 @@ import { SessionControls } from '../../src/rest/session-controls.js';
 
 const roots: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   provider.calls.length = 0;
   for (const root of roots.splice(0)) { rmSync(root, { recursive: true, force: true }); }
 });
@@ -195,6 +196,7 @@ it('keeps follow-ups in the selected checkout regardless of previously visited p
 it('routes equivalent Studio questions to the standard tier without classifying the wording', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'thread-route-')));
   roots.push(root);
+  vi.stubEnv('KB_HOME', join(root, 'state'));
   const jobs: Promise<unknown>[] = [];
   const ctx = { ...context(root), waitUntil: (job: Promise<unknown>) => { jobs.push(job); } } as unknown as Parameters<typeof run.execute>[0];
   const manager = new SessionManager(root);
@@ -209,4 +211,33 @@ it('routes equivalent Studio questions to the standard tier without classifying 
     routes.push(events.find(e => e.type === 'agent:start')?.metadata?.modelRouting);
   }
   expect(routes).toEqual(Array(4).fill(expect.objectContaining({ tier: 'medium', reason: expect.any(String) })));
+});
+
+// case: S-372.13
+it('writes the Studio run index and compact trace without a second copy of conversation data', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'thread-trace-')));
+  roots.push(root);
+  vi.stubEnv('KB_HOME', join(root, 'state'));
+  const jobs: Promise<unknown>[] = [];
+  const ctx = { ...context(root), waitUntil: (job: Promise<unknown>) => { jobs.push(job); } } as unknown as Parameters<typeof run.execute>[0];
+  const result = await run.execute(ctx, { body: { task: 'Private request 7001' } } as Parameters<typeof run.execute>[1]);
+  await vi.waitFor(() => expect(provider.calls).toHaveLength(1));
+  provider.calls[0]!.resolve(response('report', { answer: 'Private answer 8002' }));
+  await Promise.all(jobs);
+  const { resolveTraceDir } = await import('../../src/tracing/trace-loader.js');
+  const base = join(resolveTraceDir(root), result.runId);
+  const index = JSON.parse(await fs.readFile(base + '-index.json', 'utf8'));
+  expect(index.summary).toMatchObject({ status: 'success', eventCounts: { 'llm:end': 1, 'agent:end': 1 } });
+  const raw = await fs.readFile(base + '.ndjson', 'utf8');
+  expect(raw).not.toMatch(/Private request|Private answer|llm:debug|llm:stream/);
+  const events = raw.trim().split('\n').map(line => JSON.parse(line));
+  expect(events).toContainEqual(expect.objectContaining({ type: 'llm:end',
+    data: expect.objectContaining({ promptTokens: 1, completionTokens: 1 }) }));
+  const { SessionArtifactStore } = await import('../../src/store/index.js');
+  const store = new SessionArtifactStore(root);
+  const sessionTrace = await fs.readFile(store.getArtifactPath(result.sessionId, 'trace.ndjson'), 'utf8');
+  expect(sessionTrace).toContain('llm:end');
+  expect(sessionTrace).not.toMatch(/Private request|Private answer|llm:debug|llm:stream/);
+  const session = RunManager.get(result.runId)!.sessionManager;
+  expect(JSON.stringify(await session.getSessionEvents(result.sessionId))).toContain('Private answer 8002');
 });
