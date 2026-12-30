@@ -208,6 +208,8 @@ it('distinguishes partial user corrections from erroneous assistant readbacks du
     expect(prompt).toContain('allowed values');
     expect(prompt).toContain('verbatim');
     expect(prompt).toContain('grant permission');
+    expect(prompt).toContain('chronological');
+    expect(prompt).toContain('Leave interpretation');
     expect(prompt).toContain('later read of the same source');
     expect(prompt).toContain('file observation into a user instruction');
   } finally {await rm(root, {recursive: true, force: true});}
