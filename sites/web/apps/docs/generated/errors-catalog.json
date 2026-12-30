@@ -1,7 +1,7 @@
 {
   "source": "core/platform/src/error-envelope/errors.catalog.json",
   "version": 1,
-  "totalCodes": 324,
+  "totalCodes": 325,
   "environmentVariables": [
     "KB_API_TOKEN",
     "KB_AUTH_NO_BROWSER",
@@ -1806,6 +1806,16 @@
           "httpStatus": 503,
           "message": "A worker could not be started.",
           "hint": "Run `kb health` to inspect the recorded worker start cause ({failureCode}), then retry after the recorded delay."
+        },
+        {
+          "code": "WORKER_STATE_CONFLICT",
+          "stage": "run",
+          "severity": "error",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The worker state changed or conflicts with this action.",
+          "hint": "Refresh the local workers view and retry once the worker is idle."
         },
         {
           "code": "WORKER_TREE_UNVERIFIED",
