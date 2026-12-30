@@ -309,12 +309,15 @@ export type CatalogErrorCode =
   | "KB_TOOLCHAIN_EXTERNAL_TIMEOUT"
   | "KB_TOOLCHAIN_PNPM_UNAVAILABLE"
   | "KB_UPDATE_APPLY_FAILED"
+  | "KB_UPDATE_CONFLICT"
   | "KB_UPDATE_DOWNGRADE_REFUSED"
   | "KB_UPDATE_DOWNLOAD_FAILED"
   | "KB_UPDATE_HOST_NOT_HEALTHY"
   | "KB_UPDATE_INCOMPATIBLE"
   | "KB_UPDATE_NO_SNAPSHOT"
   | "KB_UPDATE_SECRET_REFUSED"
+  | "KB_UPDATE_SELF_UPDATE_UNSUPPORTED"
+  | "KB_UPDATE_STALE_PLAN"
   | "KB_UPDATE_VERIFY_FAILED"
   | "KB_WORKSPACE_PATCH_BASE_MISMATCH"
   | "KB_WORKSPACE_PATCH_BASE_MISSING"
@@ -637,12 +640,15 @@ export interface CatalogTemplateParameters {
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": { "argsSummary": string; "elapsed": string; "nextCommand": string; "tool": string };
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": { "nextCommand": string; "version": string };
   "KB_UPDATE_APPLY_FAILED": { "version": string };
+  "KB_UPDATE_CONFLICT": Record<never, never>;
   "KB_UPDATE_DOWNGRADE_REFUSED": { "installed": string; "target": string };
   "KB_UPDATE_DOWNLOAD_FAILED": Record<never, never>;
   "KB_UPDATE_HOST_NOT_HEALTHY": Record<never, never>;
   "KB_UPDATE_INCOMPATIBLE": { "id": string; "kind": string; "requiredRange": string; "selectedVersion": string };
   "KB_UPDATE_NO_SNAPSHOT": Record<never, never>;
   "KB_UPDATE_SECRET_REFUSED": { "secret": string };
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": Record<never, never>;
+  "KB_UPDATE_STALE_PLAN": Record<never, never>;
   "KB_UPDATE_VERIFY_FAILED": { "version": string };
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": Record<never, never>;
   "KB_WORKSPACE_PATCH_BASE_MISSING": Record<never, never>;
@@ -910,7 +916,7 @@ export interface CatalogProducerInputFor {
   "KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: { "correlationId"?: string }; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: { "correlationId"?: string }; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: { "correlationId"?: string }; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: { "correlationId"?: string }; message: string; hint: string });
   "KB_RUNTIME_FRAME_TOO_LARGE": CatalogProducerCommon & ({ details?: { "actualBytes"?: string; "maximumBytes"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "actualBytes"?: string; "maximumBytes"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "actualBytes"?: string; "maximumBytes"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "actualBytes"?: string; "maximumBytes"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE": CatalogProducerCommon & ({ details?: { "gatewayUrl"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string; "remoteCode"?: string; "fields"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "gatewayUrl"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string; "remoteCode"?: string; "fields"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "gatewayUrl"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string; "remoteCode"?: string; "fields"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "gatewayUrl"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string; "remoteCode"?: string; "fields"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
-  "KB_RUNTIME_INPUT_INVALID": CatalogProducerCommon & ({ details?: { "candidates"?: string; "field"?: string; "inboxCode"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "candidates"?: string; "field"?: string; "inboxCode"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "candidates"?: string; "field"?: string; "inboxCode"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "candidates"?: string; "field"?: string; "inboxCode"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_RUNTIME_INPUT_INVALID": CatalogProducerCommon & ({ details?: { "candidates"?: string; "configuredSources"?: readonly { "kind": string; "url": string }[]; "expectedSource"?: { "kind": string; "url": string }; "field"?: string; "inboxCode"?: string; "packageId"?: string; "reason"?: string; "version"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "candidates"?: string; "configuredSources"?: readonly { "kind": string; "url": string }[]; "expectedSource"?: { "kind": string; "url": string }; "field"?: string; "inboxCode"?: string; "packageId"?: string; "reason"?: string; "version"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "candidates"?: string; "configuredSources"?: readonly { "kind": string; "url": string }[]; "expectedSource"?: { "kind": string; "url": string }; "field"?: string; "inboxCode"?: string; "packageId"?: string; "reason"?: string; "version"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "candidates"?: string; "configuredSources"?: readonly { "kind": string; "url": string }[]; "expectedSource"?: { "kind": string; "url": string }; "field"?: string; "inboxCode"?: string; "packageId"?: string; "reason"?: string; "version"?: string; "waitingSteps"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNTIME_JOB_CANCEL_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNTIME_JOB_GET_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNTIME_JOB_INPUT_INVALID": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -965,12 +971,15 @@ export interface CatalogProducerInputFor {
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": CatalogProducerCommon & ({ details: { "argsSummary": string; "elapsed": string; "nextCommand": string; "tool": string; "stderrTail": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "argsSummary": string; "elapsed": string; "nextCommand"?: string; "tool": string; "stderrTail": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "argsSummary"?: string; "elapsed"?: string; "nextCommand": string; "tool"?: string; "stderrTail": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details: { "argsSummary"?: string; "elapsed"?: string; "nextCommand"?: string; "tool"?: string; "stderrTail": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": CatalogProducerCommon & ({ details: { "nextCommand": string; "version": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "nextCommand"?: string; "version": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "nextCommand": string; "version"?: string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "nextCommand"?: string; "version"?: string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_UPDATE_APPLY_FAILED": CatalogProducerCommon & ({ details: { "version": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "version": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "version"?: string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "version"?: string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_UPDATE_CONFLICT": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_UPDATE_DOWNGRADE_REFUSED": CatalogProducerCommon & ({ details: { "installed": string; "target": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "installed": string; "target": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "installed"?: string; "target"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "installed"?: string; "target"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_UPDATE_DOWNLOAD_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_UPDATE_HOST_NOT_HEALTHY": CatalogProducerCommon & ({ details?: { "version"?: string; "attemptedRoot"?: string; "attemptedVersion"?: string; "attemptedError"?: string; "recoveryRoot"?: string; "recoveryStage"?: string; "runningVersion"?: string; "snapshotId"?: string; "logPath"?: string; "nextCommand"?: string; "failureReason"?: string; "restoredHealthy"?: string; "snapshot"?: string; "hostRestart"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "version"?: string; "attemptedRoot"?: string; "attemptedVersion"?: string; "attemptedError"?: string; "recoveryRoot"?: string; "recoveryStage"?: string; "runningVersion"?: string; "snapshotId"?: string; "logPath"?: string; "nextCommand"?: string; "failureReason"?: string; "restoredHealthy"?: string; "snapshot"?: string; "hostRestart"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "version"?: string; "attemptedRoot"?: string; "attemptedVersion"?: string; "attemptedError"?: string; "recoveryRoot"?: string; "recoveryStage"?: string; "runningVersion"?: string; "snapshotId"?: string; "logPath"?: string; "nextCommand"?: string; "failureReason"?: string; "restoredHealthy"?: string; "snapshot"?: string; "hostRestart"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "version"?: string; "attemptedRoot"?: string; "attemptedVersion"?: string; "attemptedError"?: string; "recoveryRoot"?: string; "recoveryStage"?: string; "runningVersion"?: string; "snapshotId"?: string; "logPath"?: string; "nextCommand"?: string; "failureReason"?: string; "restoredHealthy"?: string; "snapshot"?: string; "hostRestart"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_UPDATE_INCOMPATIBLE": CatalogProducerCommon & ({ details: { "id": string; "kind": string; "requiredRange": string; "selectedVersion": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "id": string; "kind": string; "requiredRange": string; "selectedVersion": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "id": string; "kind": string; "requiredRange"?: string; "selectedVersion"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "id"?: string; "kind"?: string; "requiredRange"?: string; "selectedVersion"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_UPDATE_NO_SNAPSHOT": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_UPDATE_SECRET_REFUSED": CatalogProducerCommon & ({ details: { "secret": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "secret": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "secret"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "secret"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_UPDATE_STALE_PLAN": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_UPDATE_VERIFY_FAILED": CatalogProducerCommon & ({ details: { "version": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "version": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "version"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "version"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_WORKSPACE_PATCH_BASE_MISSING": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -1240,7 +1249,7 @@ export interface CatalogDetailsFor {
   "KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE": Record<string, never>;
   "KB_RUNTIME_FRAME_TOO_LARGE": { "actualBytes"?: string; "maximumBytes"?: string };
   "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE": { "gatewayUrl"?: string; "requestStage"?: string; "httpStatus"?: string; "remoteCorrelationId"?: string; "remoteCode"?: string; "fields"?: string };
-  "KB_RUNTIME_INPUT_INVALID": { "candidates"?: string; "field"?: string; "inboxCode"?: string; "waitingSteps"?: string };
+  "KB_RUNTIME_INPUT_INVALID": { "candidates"?: string; "configuredSources"?: readonly { "kind": string; "url": string }[]; "expectedSource"?: { "kind": string; "url": string }; "field"?: string; "inboxCode"?: string; "packageId"?: string; "reason"?: string; "version"?: string; "waitingSteps"?: string };
   "KB_RUNTIME_JOB_CANCEL_FAILED": Record<string, never>;
   "KB_RUNTIME_JOB_GET_FAILED": Record<string, never>;
   "KB_RUNTIME_JOB_INPUT_INVALID": Record<string, never>;
@@ -1295,12 +1304,15 @@ export interface CatalogDetailsFor {
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": { "argsSummary": string; "elapsed": string; "nextCommand": string; "tool": string; "stderrTail": string; "diagnosticPath"?: string; "logPath"?: string };
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": { "nextCommand": string; "version": string; "diagnosticPath"?: string; "logPath"?: string };
   "KB_UPDATE_APPLY_FAILED": { "version": string; "diagnosticPath"?: string; "logPath"?: string };
+  "KB_UPDATE_CONFLICT": Record<string, never>;
   "KB_UPDATE_DOWNGRADE_REFUSED": { "installed": string; "target": string };
   "KB_UPDATE_DOWNLOAD_FAILED": Record<string, never>;
   "KB_UPDATE_HOST_NOT_HEALTHY": { "version"?: string; "attemptedRoot"?: string; "attemptedVersion"?: string; "attemptedError"?: string; "recoveryRoot"?: string; "recoveryStage"?: string; "runningVersion"?: string; "snapshotId"?: string; "logPath"?: string; "nextCommand"?: string; "failureReason"?: string; "restoredHealthy"?: string; "snapshot"?: string; "hostRestart"?: string };
   "KB_UPDATE_INCOMPATIBLE": { "id": string; "kind": string; "requiredRange": string; "selectedVersion": string };
   "KB_UPDATE_NO_SNAPSHOT": Record<string, never>;
   "KB_UPDATE_SECRET_REFUSED": { "secret": string };
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": Record<string, never>;
+  "KB_UPDATE_STALE_PLAN": Record<string, never>;
   "KB_UPDATE_VERIFY_FAILED": { "version": string };
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": Record<string, never>;
   "KB_WORKSPACE_PATCH_BASE_MISSING": Record<string, never>;
@@ -1322,10 +1334,13 @@ export const catalogEnvironmentVariables = {
   "KB_AUTH_NO_BROWSER": "KB_AUTH_NO_BROWSER",
   "KB_CREATE_BIN": "KB_CREATE_BIN",
   "KB_CREATE_DOWNLOAD_BASE_URL": "KB_CREATE_DOWNLOAD_BASE_URL",
+  "KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY": "KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY",
   "KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO": "KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO",
   "KB_CREATE_PROCESS_IDENTITY": "KB_CREATE_PROCESS_IDENTITY",
   "KB_CREATE_PRODUCT_UI": "KB_CREATE_PRODUCT_UI",
+  "KB_CREATE_REGISTRY": "KB_CREATE_REGISTRY",
   "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY": "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY",
+  "KB_DEPLOYMENT_MODE": "KB_DEPLOYMENT_MODE",
   "KB_DEPLOY_BASE_REF": "KB_DEPLOY_BASE_REF",
   "KB_DEVKIT_FAIL_LINES": "KB_DEVKIT_FAIL_LINES",
   "KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY": "KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY",
@@ -1376,6 +1391,7 @@ export const catalogEnvironmentVariables = {
   "KB_PLATFORM_ROOT": "KB_PLATFORM_ROOT",
   "KB_PROJECT_ID": "KB_PROJECT_ID",
   "KB_PROJECT_ROOT": "KB_PROJECT_ROOT",
+  "KB_RELEASES_URL": "KB_RELEASES_URL",
   "KB_SCENARIO_ANSWERS": "KB_SCENARIO_ANSWERS",
   "KB_SCENARIO_SECRET": "KB_SCENARIO_SECRET",
   "KB_SOCKET_HASH": "KB_SOCKET_HASH",
@@ -1386,7 +1402,9 @@ export const catalogEnvironmentVariables = {
   "KB_TELEMETRY": "KB_TELEMETRY",
   "KB_TEST_DEADLINE_SCALE": "KB_TEST_DEADLINE_SCALE",
   "KB_TEST_REGISTRY_URL": "KB_TEST_REGISTRY_URL",
+  "KB_UPDATES_INDEX_URL": "KB_UPDATES_INDEX_URL",
   "KB_URL_PASSWORD": "KB_URL_PASSWORD",
+  "KB_ZERO_FLAG_PLATFORM_ROOT": "KB_ZERO_FLAG_PLATFORM_ROOT",
 } as const;
 
 export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode, readonly string[]>> = {
@@ -1695,12 +1713,15 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["argsSummary","elapsed","nextCommand","tool"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["nextCommand","version"],
   "KB_UPDATE_APPLY_FAILED": ["version"],
+  "KB_UPDATE_CONFLICT": [],
   "KB_UPDATE_DOWNGRADE_REFUSED": ["installed","target"],
   "KB_UPDATE_DOWNLOAD_FAILED": [],
   "KB_UPDATE_HOST_NOT_HEALTHY": [],
   "KB_UPDATE_INCOMPATIBLE": ["id","kind","requiredRange","selectedVersion"],
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": ["secret"],
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": [],
+  "KB_UPDATE_STALE_PLAN": [],
   "KB_UPDATE_VERIFY_FAILED": ["version"],
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
   "KB_WORKSPACE_PATCH_BASE_MISSING": [],
@@ -2023,12 +2044,15 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["argsSummary","elapsed","tool"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["version"],
   "KB_UPDATE_APPLY_FAILED": ["version"],
+  "KB_UPDATE_CONFLICT": [],
   "KB_UPDATE_DOWNGRADE_REFUSED": ["installed","target"],
   "KB_UPDATE_DOWNLOAD_FAILED": [],
   "KB_UPDATE_HOST_NOT_HEALTHY": [],
   "KB_UPDATE_INCOMPATIBLE": ["id","kind","requiredRange","selectedVersion"],
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": ["secret"],
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": [],
+  "KB_UPDATE_STALE_PLAN": [],
   "KB_UPDATE_VERIFY_FAILED": ["version"],
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
   "KB_WORKSPACE_PATCH_BASE_MISSING": [],
@@ -2351,12 +2375,15 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["nextCommand"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["nextCommand"],
   "KB_UPDATE_APPLY_FAILED": [],
+  "KB_UPDATE_CONFLICT": [],
   "KB_UPDATE_DOWNGRADE_REFUSED": [],
   "KB_UPDATE_DOWNLOAD_FAILED": [],
   "KB_UPDATE_HOST_NOT_HEALTHY": [],
   "KB_UPDATE_INCOMPATIBLE": ["id","kind"],
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": [],
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": [],
+  "KB_UPDATE_STALE_PLAN": [],
   "KB_UPDATE_VERIFY_FAILED": [],
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
   "KB_WORKSPACE_PATCH_BASE_MISSING": [],
@@ -2679,12 +2706,15 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["argsSummary","elapsed","nextCommand","tool"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["nextCommand","version"],
   "KB_UPDATE_APPLY_FAILED": ["version"],
+  "KB_UPDATE_CONFLICT": [],
   "KB_UPDATE_DOWNGRADE_REFUSED": ["installed","target"],
   "KB_UPDATE_DOWNLOAD_FAILED": [],
   "KB_UPDATE_HOST_NOT_HEALTHY": [],
   "KB_UPDATE_INCOMPATIBLE": ["id","kind","requiredRange","selectedVersion"],
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": ["secret"],
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": [],
+  "KB_UPDATE_STALE_PLAN": [],
   "KB_UPDATE_VERIFY_FAILED": ["version"],
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
   "KB_WORKSPACE_PATCH_BASE_MISSING": [],
@@ -3007,12 +3037,15 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["argsSummary","elapsed","tool"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["version"],
   "KB_UPDATE_APPLY_FAILED": ["version"],
+  "KB_UPDATE_CONFLICT": [],
   "KB_UPDATE_DOWNGRADE_REFUSED": ["installed","target"],
   "KB_UPDATE_DOWNLOAD_FAILED": [],
   "KB_UPDATE_HOST_NOT_HEALTHY": [],
   "KB_UPDATE_INCOMPATIBLE": ["id","kind","requiredRange","selectedVersion"],
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": ["secret"],
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": [],
+  "KB_UPDATE_STALE_PLAN": [],
   "KB_UPDATE_VERIFY_FAILED": ["version"],
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
   "KB_WORKSPACE_PATCH_BASE_MISSING": [],
@@ -3335,12 +3368,15 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["nextCommand"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["nextCommand"],
   "KB_UPDATE_APPLY_FAILED": [],
+  "KB_UPDATE_CONFLICT": [],
   "KB_UPDATE_DOWNGRADE_REFUSED": [],
   "KB_UPDATE_DOWNLOAD_FAILED": [],
   "KB_UPDATE_HOST_NOT_HEALTHY": [],
   "KB_UPDATE_INCOMPATIBLE": ["id","kind"],
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": [],
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": [],
+  "KB_UPDATE_STALE_PLAN": [],
   "KB_UPDATE_VERIFY_FAILED": [],
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
   "KB_WORKSPACE_PATCH_BASE_MISSING": [],
@@ -3608,7 +3644,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_RUNTIME_EXECUTION_HOST_UNAVAILABLE": [],
   "KB_RUNTIME_FRAME_TOO_LARGE": ["actualBytes","maximumBytes"],
   "KB_RUNTIME_GATEWAY_PROTOCOL_FAILURE": ["gatewayUrl","requestStage","httpStatus","remoteCorrelationId","remoteCode","fields"],
-  "KB_RUNTIME_INPUT_INVALID": ["candidates","field","inboxCode","waitingSteps"],
+  "KB_RUNTIME_INPUT_INVALID": ["candidates","configuredSources","expectedSource","field","inboxCode","packageId","reason","version","waitingSteps"],
   "KB_RUNTIME_JOB_CANCEL_FAILED": [],
   "KB_RUNTIME_JOB_GET_FAILED": [],
   "KB_RUNTIME_JOB_INPUT_INVALID": [],
@@ -3663,12 +3699,15 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["tool","argsSummary","elapsed","stderrTail","nextCommand","diagnosticPath","logPath"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["diagnosticPath","logPath"],
   "KB_UPDATE_APPLY_FAILED": ["diagnosticPath","logPath"],
+  "KB_UPDATE_CONFLICT": [],
   "KB_UPDATE_DOWNGRADE_REFUSED": [],
   "KB_UPDATE_DOWNLOAD_FAILED": [],
   "KB_UPDATE_HOST_NOT_HEALTHY": ["version","attemptedRoot","attemptedVersion","attemptedError","recoveryRoot","recoveryStage","runningVersion","snapshotId","logPath","nextCommand","failureReason","restoredHealthy","snapshot","hostRestart"],
   "KB_UPDATE_INCOMPATIBLE": [],
   "KB_UPDATE_NO_SNAPSHOT": [],
   "KB_UPDATE_SECRET_REFUSED": [],
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": [],
+  "KB_UPDATE_STALE_PLAN": [],
   "KB_UPDATE_VERIFY_FAILED": [],
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": [],
   "KB_WORKSPACE_PATCH_BASE_MISSING": [],
@@ -3991,12 +4030,15 @@ export interface CatalogMessageTemplateParameters {
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": { "argsSummary": string; "elapsed": string; "tool": string };
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": { "version": string };
   "KB_UPDATE_APPLY_FAILED": { "version": string };
+  "KB_UPDATE_CONFLICT": Record<never, never>;
   "KB_UPDATE_DOWNGRADE_REFUSED": { "installed": string; "target": string };
   "KB_UPDATE_DOWNLOAD_FAILED": Record<never, never>;
   "KB_UPDATE_HOST_NOT_HEALTHY": Record<never, never>;
   "KB_UPDATE_INCOMPATIBLE": { "id": string; "kind": string; "requiredRange": string; "selectedVersion": string };
   "KB_UPDATE_NO_SNAPSHOT": Record<never, never>;
   "KB_UPDATE_SECRET_REFUSED": { "secret": string };
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": Record<never, never>;
+  "KB_UPDATE_STALE_PLAN": Record<never, never>;
   "KB_UPDATE_VERIFY_FAILED": { "version": string };
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": Record<never, never>;
   "KB_WORKSPACE_PATCH_BASE_MISSING": Record<never, never>;
@@ -4319,12 +4361,15 @@ export interface CatalogHintTemplateParameters {
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": { "nextCommand": string };
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": { "nextCommand": string };
   "KB_UPDATE_APPLY_FAILED": Record<never, never>;
+  "KB_UPDATE_CONFLICT": Record<never, never>;
   "KB_UPDATE_DOWNGRADE_REFUSED": Record<never, never>;
   "KB_UPDATE_DOWNLOAD_FAILED": Record<never, never>;
   "KB_UPDATE_HOST_NOT_HEALTHY": Record<never, never>;
   "KB_UPDATE_INCOMPATIBLE": { "id": string; "kind": string };
   "KB_UPDATE_NO_SNAPSHOT": Record<never, never>;
   "KB_UPDATE_SECRET_REFUSED": Record<never, never>;
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": Record<never, never>;
+  "KB_UPDATE_STALE_PLAN": Record<never, never>;
   "KB_UPDATE_VERIFY_FAILED": Record<never, never>;
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": Record<never, never>;
   "KB_WORKSPACE_PATCH_BASE_MISSING": Record<never, never>;
@@ -4647,12 +4692,15 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": Record<never, never>;
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": Record<never, never>;
   "KB_UPDATE_APPLY_FAILED": Record<never, never>;
+  "KB_UPDATE_CONFLICT": Record<never, never>;
   "KB_UPDATE_DOWNGRADE_REFUSED": Record<never, never>;
   "KB_UPDATE_DOWNLOAD_FAILED": Record<never, never>;
   "KB_UPDATE_HOST_NOT_HEALTHY": Record<never, never>;
   "KB_UPDATE_INCOMPATIBLE": Record<never, never>;
   "KB_UPDATE_NO_SNAPSHOT": Record<never, never>;
   "KB_UPDATE_SECRET_REFUSED": Record<never, never>;
+  "KB_UPDATE_SELF_UPDATE_UNSUPPORTED": Record<never, never>;
+  "KB_UPDATE_STALE_PLAN": Record<never, never>;
   "KB_UPDATE_VERIFY_FAILED": Record<never, never>;
   "KB_WORKSPACE_PATCH_BASE_MISMATCH": Record<never, never>;
   "KB_WORKSPACE_PATCH_BASE_MISSING": Record<never, never>;

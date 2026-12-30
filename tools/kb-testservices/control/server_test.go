@@ -11,6 +11,7 @@ import (
 	"github.com/kb-labs/kb-testservices/pool"
 	"github.com/kb-labs/kb-testservices/services/github"
 	"github.com/kb-labs/kb-testservices/services/llm"
+	"github.com/kb-labs/kb-testservices/services/releases"
 )
 
 func TestValidateLoopbackAddr(t *testing.T) {
@@ -165,9 +166,78 @@ func TestControlServerFullFlow(t *testing.T) {
 	if clrResp.StatusCode != 200 {
 		t.Fatalf("expected 200 clear events, got %d", clrResp.StatusCode)
 	}
+
+	// Non-releases instance rejects releases/index update with 400.
+	badKindResp := ctrlReq(t, srv.URL(), tok, http.MethodPost, "/v1/instances/"+ghInfo.ID+"/releases/index", map[string]any{
+		"schema": "kb.release-index/v1",
+	})
+	_ = badKindResp.Body.Close()
+	if badKindResp.StatusCode != 400 {
+		t.Fatalf("expected 400 on releases/index for github instance, got %d", badKindResp.StatusCode)
+	}
+
 	delResp := ctrlReq(t, srv.URL(), tok, http.MethodDelete, "/v1/instances/"+ghInfo.ID, nil)
 	_ = delResp.Body.Close()
 	if delResp.StatusCode != 200 {
 		t.Fatalf("expected 200 delete instance, got %d", delResp.StatusCode)
+	}
+}
+
+func TestControlServerReleasesFlow(t *testing.T) {
+	pool.RegisterFactory(pool.KindReleases, releases.New)
+	p := pool.New()
+	defer func() { _ = p.CloseAll(context.Background()) }()
+
+	srv, err := NewServer(p, "")
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	if err := srv.Start("127.0.0.1:0"); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = srv.Shutdown(context.Background()) }()
+
+	tok := srv.AdminToken()
+	createResp := ctrlReq(t, srv.URL(), tok, http.MethodPost, "/v1/instances", pool.InstanceSpec{
+		Kind: pool.KindReleases,
+		Name: "rel1",
+	})
+	if createResp.StatusCode != 201 {
+		t.Fatalf("expected 201 create releases, got %d", createResp.StatusCode)
+	}
+	var info pool.InstanceInfo
+	_ = json.NewDecoder(createResp.Body).Decode(&info)
+	_ = createResp.Body.Close()
+
+	// Update index over control plane.
+	swapResp := ctrlReq(t, srv.URL(), tok, http.MethodPost, "/v1/instances/"+info.ID+"/releases/index", map[string]any{
+		"schema":   "kb.release-index/v1",
+		"channels": map[string]string{"stable": "2.99.0"},
+		"releases": []any{},
+	})
+	_ = swapResp.Body.Close()
+	if swapResp.StatusCode != 200 {
+		t.Fatalf("expected 200 set releases index, got %d", swapResp.StatusCode)
+	}
+
+	// Missing instance returns 404.
+	missResp := ctrlReq(t, srv.URL(), tok, http.MethodPost, "/v1/instances/missing/releases/index", map[string]any{"schema": "kb.release-index/v1"})
+	_ = missResp.Body.Close()
+	if missResp.StatusCode != 404 {
+		t.Fatalf("expected 404 for missing releases instance, got %d", missResp.StatusCode)
+	}
+
+	// Verify served bytes.
+	getIdx, err := http.Get(info.Env["KB_UPDATES_INDEX_URL"])
+	if err != nil {
+		t.Fatalf("GET release-index.json: %v", err)
+	}
+	var payload struct {
+		Channels map[string]string `json:"channels"`
+	}
+	_ = json.NewDecoder(getIdx.Body).Decode(&payload)
+	_ = getIdx.Body.Close()
+	if payload.Channels["stable"] != "2.99.0" {
+		t.Fatalf("served stable=%q, want 2.99.0", payload.Channels["stable"])
 	}
 }

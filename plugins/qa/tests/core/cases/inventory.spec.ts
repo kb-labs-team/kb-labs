@@ -20,9 +20,10 @@ describe('buildQACaseEvidenceInventory', () => {
 
     const inventory = buildQACaseEvidenceInventory(cases, claims);
 
-    expect(inventory.schema).toBe('kb.qa-case-evidence-inventory/v1');
+    expect(inventory.schema).toBe('kb.qa-case-evidence-inventory/v2');
     expect(inventory.policy.release1).toEqual({
-      requiredMode: 'local', supplementalNonGatingMode: 'secured',
+      requiredModes: ['local', 'secured'],
+      requiredProfiles: ['local-linux', 'local-macos', 'secured-linux'],
       requiredOperatingSystems: ['macos', 'linux'],
       executionModels: ['in-process', 'subprocess', 'worker-pool'],
       executionModelApplicability: 'only-where-relevant',

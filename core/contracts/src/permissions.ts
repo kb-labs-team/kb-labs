@@ -52,6 +52,8 @@ export const PERMISSIONS = Object.freeze({
   ACCOUNT_WRITE: 'account:write',
   PLATFORM_SETTINGS_READ: 'platform-settings:read',
   PLATFORM_SETTINGS_WRITE: 'platform-settings:write',
+  /** Apply platform updates and restart the installation (browser-operator only, ADR-0073). */
+  PLATFORM_UPDATES_MANAGE: 'platform-updates:manage',
   /** Create, edit, and delete custom RBAC role definitions (ADR-0063). */
   IAM_ROLES_MANAGE: 'iam:roles:manage',
   /** Manage organization users, role bindings, and invitations (ADR-0063). */

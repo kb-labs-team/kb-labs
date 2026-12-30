@@ -447,10 +447,7 @@ func newRunCommand() *cobra.Command {
 				if ctx == nil {
 					ctx = context.Background()
 				}
-				var provisionEnv map[string]string
-				if regURL := strings.TrimSpace(os.Getenv("KB_TEST_REGISTRY_URL")); regURL != "" {
-					provisionEnv = map[string]string{"KB_TEST_REGISTRY_URL": regURL}
-				}
+				provisionEnv := collectProvisionEnv()
 				allowCandidateNpmOnly := (preloadedSpec != nil && !specRequiresTrustedRegistry(preloadedSpec)) ||
 					(preloadedSpec == nil && specPath == "" && shardName == "" && playwrightJSONPath == "" && builtinSuiteAllowsCandidateNpmOnly(suiteName))
 				var err error
@@ -868,6 +865,19 @@ func specRequiresLiveHost(sp *spec.JourneySpec, steps map[string]*spec.Composite
 	return false
 }
 
+func collectProvisionEnv() map[string]string {
+	var out map[string]string
+	for _, key := range []string{"KB_TEST_REGISTRY_URL", "KB_UPDATES_INDEX_URL", "KB_DEPLOYMENT_MODE"} {
+		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
+			if out == nil {
+				out = make(map[string]string)
+			}
+			out[key] = val
+		}
+	}
+	return out
+}
+
 func runShardSpecIsolated(
 	ctx context.Context,
 	loadedSpec *spec.JourneySpec,
@@ -886,10 +896,7 @@ func runShardSpecIsolated(
 		dossierDir = filepath.Join(opts.ReportDir, "host-dossier")
 	}
 	provisionStart := time.Now()
-	var provisionEnv map[string]string
-	if regURL := strings.TrimSpace(os.Getenv("KB_TEST_REGISTRY_URL")); regURL != "" {
-		provisionEnv = map[string]string{"KB_TEST_REGISTRY_URL": regURL}
-	}
+	provisionEnv := collectProvisionEnv()
 	specManaged, err := host.ProvisionManagedHost(ctx, host.ManagedHostConfig{
 		SnapshotDir:           provisionFrom,
 		DossierDir:            dossierDir,

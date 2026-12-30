@@ -59,7 +59,7 @@ const packageManifests = new Map(artifacts.map(({ packageJSON }) => [packageJSON
 if (packageManifests.size !== artifacts.length) throw new Error('Journey packages contain duplicate package names');
 const marketplaceConfig = {
   ...releaseConfig,
-  marketplaceSources: configuredMarketplaceSources(releaseConfig.marketplaceSources, packageRegistry),
+  marketplaceSources: configuredMarketplaceSources(releaseConfig.marketplaceSources, packageRegistry, 'npm-only'),
 };
 const baseMarketplaceDir = join(stageRoot, 'marketplace');
 // Outside Actions, the candidate producer process owns the local stage.
@@ -88,6 +88,7 @@ function marketplaceArgsFor(platformDir) {
     marketplaceArgsByStage.set(platformDir, [
       '--marketplace-artifacts-dir', marketplaceDir,
       '--marketplace-source-url', packageRegistry,
+      '--marketplace-source-mode', 'npm-only',
       '--marketplace-candidate-id', candidate.id,
       '--marketplace-commit-sha', candidate.commitSha,
       '--marketplace-run-id', candidate.runId,

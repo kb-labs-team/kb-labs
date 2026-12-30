@@ -1,2 +1,1 @@
-// CLI barrel
-export * from './commands';
+export * from './commands/index.js';

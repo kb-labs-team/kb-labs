@@ -18,6 +18,7 @@ import (
 	"github.com/kb-labs/kb-testservices/services/github"
 	"github.com/kb-labs/kb-testservices/services/llm"
 	"github.com/kb-labs/kb-testservices/services/netproxy"
+	"github.com/kb-labs/kb-testservices/services/releases"
 	"github.com/kb-labs/kb-testservices/services/s3"
 	"github.com/kb-labs/kb-testservices/services/telegram"
 )
@@ -36,6 +37,7 @@ func registerAllFactories() {
 	pool.RegisterFactory(pool.KindS3, s3.New)
 	pool.RegisterFactory(pool.KindTelegram, telegram.New)
 	pool.RegisterFactory(pool.KindNetProxy, netproxy.New)
+	pool.RegisterFactory(pool.KindReleases, releases.New)
 }
 
 func main() {

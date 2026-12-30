@@ -136,6 +136,21 @@ func mergePresets(base, child Preset) Preset {
 	if len(child.Deps.ForbiddenKbImports) > 0 {
 		result.Deps.ForbiddenKbImports = child.Deps.ForbiddenKbImports
 	}
+	if len(child.Deps.AllowedDeps) > 0 {
+		result.Deps.AllowedDeps = child.Deps.AllowedDeps
+	}
+	if len(child.Deps.ForbiddenDeps) > 0 {
+		result.Deps.ForbiddenDeps = child.Deps.ForbiddenDeps
+	}
+	if len(child.Deps.AllowedImports) > 0 {
+		result.Deps.AllowedImports = child.Deps.AllowedImports
+	}
+	if len(child.Deps.ForbiddenImports) > 0 {
+		result.Deps.ForbiddenImports = child.Deps.ForbiddenImports
+	}
+	if child.Deps.IsolatePeers {
+		result.Deps.IsolatePeers = true
+	}
 
 	// Go
 	if child.Go.MinVersion != "" {

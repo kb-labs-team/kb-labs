@@ -1088,46 +1088,55 @@ custom_checks:
     run: node scripts/checks/check-e2e-zero-mocks.mjs
     on: [check]
     scope: workspace
+    fast: true
 
   - name: no-internal-core-mocks
     run: node scripts/checks/check-no-internal-core-mocks.mjs
     on: [check]
     scope: workspace
+    fast: true
 
   - name: no-hardcoded-i18n
     run: node scripts/checks/check-no-hardcoded-i18n.mjs
     on: [check]
     scope: workspace
+    fast: true
 
   - name: no-unapproved-ignores
     run: node scripts/checks/check-no-unapproved-ignores.mjs
     on: [check]
     scope: workspace
+    fast: true
 
   - name: no-shadow-ui-primitives
     run: node scripts/checks/check-no-shadow-ui-primitives.mjs
     on: [check]
     scope: workspace
+    fast: true
 
   - name: no-junk-filenames
     run: node scripts/checks/check-no-junk-filenames.mjs
     on: [check]
     scope: workspace
+    fast: true
 
   - name: no-baseline-growth
     run: node scripts/checks/check-no-baseline-growth.mjs
     on: [check]
     scope: workspace
+    fast: true
 
   - name: adr-uniqueness
     run: node scripts/checks/check-adr-uniqueness.mjs
     on: [check]
     scope: workspace
+    fast: true
 
   - name: qa-release-truth
     run: node scripts/checks/check-qa-release-truth.mjs
     on: [check]
     scope: workspace
+    fast: true
 
   - name: test-catalog
     run: node scripts/test-catalog.mjs --check 1>&2 && node scripts/checks/lib/check-result.mjs
@@ -1196,6 +1205,7 @@ custom_checks:
     run: node scripts/checks/check-pinned-specifiers.mjs
     on: [check]
     scope: workspace
+    fast: true
 
   - name: browser-node-builtins
     run: node scripts/checks/check-browser-node-builtins.mjs
@@ -1344,6 +1354,7 @@ custom_checks:
     run: node scripts/checks/check-ports.mjs
     on: [check]
     anchor_packages: ["@kb-labs/devkit"]
+    fast: true
 
   # Assembly hook enforcement.
   # Blocks CI if any service bootstrap.ts calls runService without
@@ -1356,6 +1367,7 @@ custom_checks:
     run: node scripts/checks/check-assembly-hook.mjs
     on: [check]
     anchor_packages: ["@kb-labs/devkit"]
+    fast: true
 
   # Tracked Go tool binaries (tools/<name>/<name>) must be rebuilt when their
   # source changes — they ship in git so `pnpm build`/`dev:start` work without a
@@ -1395,6 +1407,7 @@ custom_checks:
     run: node scripts/checks/check-platform-spawn.mjs
     on: [check]
     anchor_packages: ["@kb-labs/devkit"]
+    fast: true
 
   # Plugin package membership and both directions of the plugin/platform edge are checked
   # against the live workspace registry. Runtime imports are parsed as TypeScript AST nodes.

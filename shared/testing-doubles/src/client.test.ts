@@ -90,4 +90,31 @@ describe('TestServicesClient', () => {
       responseBody: { error: 'instance not found' },
     });
   });
+
+  it('posts release index updates via setReleasesIndex()', async () => {
+    const seen: Array<{ method?: string; url?: string; auth?: string; body?: string }> = [];
+    const controlUrl = await startStubServer((req, res, body) => {
+      seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: true }));
+    });
+
+    const client = new TestServicesClient({ controlUrl, adminToken: 'tok' });
+    const res = await client.setReleasesIndex('rel-1', {
+      schema: 'kb.release-index/v1',
+      channels: { stable: '2.5.0' },
+      releases: [],
+    });
+    expect(res).toEqual({ ok: true });
+    expect(seen[0]).toMatchObject({
+      method: 'POST',
+      url: '/v1/instances/rel-1/releases/index',
+      auth: 'Bearer tok',
+    });
+    expect(JSON.parse(seen[0]?.body ?? '{}')).toEqual({
+      schema: 'kb.release-index/v1',
+      channels: { stable: '2.5.0' },
+      releases: [],
+    });
+  });
 });

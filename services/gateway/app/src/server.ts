@@ -276,6 +276,7 @@ export function resolveTrustProxy(raw: string | undefined): boolean | string | s
 export interface GatewayPlatformAdminOptions {
   bootId?: string;
   activeConfigRevision?: string;
+  platformVersion?: string;
   getAdminMeta?: () => Promise<PlatformAdminMeta>;
 }
 
@@ -946,6 +947,7 @@ export async function createServer(
       const snapshot = {
         status: llmOk ? (allOk ? "healthy" : "degraded") : "unhealthy",
         version: "1.0",
+        ...(platformAdmin?.platformVersion ? { platformVersion: platformAdmin.platformVersion } : {}),
         bootId,
         activeConfigRevision,
         uptime: Math.floor((Date.now() - startupTime) / 1000),
@@ -970,7 +972,7 @@ export async function createServer(
 
     scope.get<{ Querystring: { fresh?: string } }>(
       "/health",
-      { config: { authScope: 'public', kbRequestKind: "probe" }, schema: { tags: ["System"], summary: "Gateway health check", querystring: { type: 'object', properties: { fresh: { type: 'string' } }, additionalProperties: false }, response: { 200: { type: 'object', properties: { studio: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false }, status: { type: 'string', enum: ['healthy', 'degraded', 'unhealthy'] }, version: { type: 'string' }, bootId: { type: 'string' }, activeConfigRevision: { type: 'string' }, uptime: { type: 'number' }, timestamp: { type: 'string', format: 'date-time' }, adapters: { type: 'object', additionalProperties: { type: 'object', properties: { available: { type: 'boolean' }, latencyMs: { type: 'number' } }, required: ['available'] } }, upstreams: { type: 'object', additionalProperties: { type: 'object', properties: { status: { type: 'string' }, latencyMs: { type: 'number' } }, required: ['status'] } }, projectRuntimes: { type: 'object', properties: { limit: { type: 'number' }, active: { type: 'number' }, runtimes: { type: 'array', items: { type: 'object', properties: { projectId: { type: 'string' }, state: { type: 'string' }, lastUsedAt: { type: 'string', format: 'date-time' }, inflight: { type: 'number' }, restarts: { type: 'number' }, keptRunningSchedules: { type: 'number' } }, required: ['projectId', 'state', 'lastUsedAt', 'inflight', 'restarts'], additionalProperties: false } } }, required: ['limit', 'active', 'runtimes'], additionalProperties: false } }, required: ['status', 'version', 'bootId', 'activeConfigRevision', 'uptime', 'timestamp', 'adapters', 'upstreams'] } } } },
+      { config: { authScope: 'public', kbRequestKind: "probe" }, schema: { tags: ["System"], summary: "Gateway health check", querystring: { type: 'object', properties: { fresh: { type: 'string' } }, additionalProperties: false }, response: { 200: { type: 'object', properties: { studio: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false }, status: { type: 'string', enum: ['healthy', 'degraded', 'unhealthy'] }, version: { type: 'string' }, platformVersion: { type: 'string' }, bootId: { type: 'string' }, activeConfigRevision: { type: 'string' }, uptime: { type: 'number' }, timestamp: { type: 'string', format: 'date-time' }, adapters: { type: 'object', additionalProperties: { type: 'object', properties: { available: { type: 'boolean' }, latencyMs: { type: 'number' } }, required: ['available'] } }, upstreams: { type: 'object', additionalProperties: { type: 'object', properties: { status: { type: 'string' }, latencyMs: { type: 'number' } }, required: ['status'] } }, projectRuntimes: { type: 'object', properties: { limit: { type: 'number' }, active: { type: 'number' }, runtimes: { type: 'array', items: { type: 'object', properties: { projectId: { type: 'string' }, state: { type: 'string' }, lastUsedAt: { type: 'string', format: 'date-time' }, inflight: { type: 'number' }, restarts: { type: 'number' }, keptRunningSchedules: { type: 'number' } }, required: ['projectId', 'state', 'lastUsedAt', 'inflight', 'restarts'], additionalProperties: false } } }, required: ['limit', 'active', 'runtimes'], additionalProperties: false } }, required: ['status', 'version', 'bootId', 'activeConfigRevision', 'uptime', 'timestamp', 'adapters', 'upstreams'] } } } },
       async (request, reply) => {
         if (readinessControlAddress) {reply.header("x-kb-host-active-work-address", readinessControlAddress);}
         const bypassCache = request.query?.fresh === '1' || request.query?.fresh === 'true';

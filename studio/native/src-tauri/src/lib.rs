@@ -12,6 +12,8 @@ mod platform;
 pub const LAUNCHER_URL: &str = "tauri://localhost/?switch=1";
 pub const LOCAL_STUDIO_URL: &str = "http://localhost:3000";
 pub const KB_CREATE_INSTALL_COMMAND: &str = "curl -fsSL https://kblabs.ru/install.sh | sh";
+pub const NATIVE_RELEASE_DOWNLOAD_URL: &str = "https://releases.kblabs.ru/studio-native";
+pub const NATIVE_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MIN_ZOOM: f64 = 0.7;
 const MAX_ZOOM: f64 = 1.6;
 const ZOOM_STEP: f64 = 0.1;
@@ -236,16 +238,42 @@ pub fn build_host_bridge_script(platform: &str) -> String {
     return Promise.resolve();
   }};
 
+  const getAppUpdateStatus = function () {{
+    const invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+    if (typeof invoke === 'function') {{
+      return invoke('get_app_update_status');
+    }}
+    return Promise.resolve({{
+      available: false,
+      currentVersion: '{app_version}',
+      canInstall: false,
+      downloadUrl: '{download_url}',
+    }});
+  }};
+
+  const requestAppUpdate = function () {{
+    // Remote Studio content may only REQUEST a native-owned confirmation flow;
+    // it can never select artifact URLs, signatures, channels, or relaunch directly (ADR-0073).
+    const invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
+    if (typeof invoke === 'function') {{
+      return invoke('request_app_update');
+    }}
+    return Promise.resolve();
+  }};
+
   window.__KB_HOST__ = {{
     platform: '{platform}',
     isNative: true,
     modKey: '{mod_key}',
     locale: navigator.language || 'en',
     serverUrl: window.location.origin,
+    appVersion: '{app_version}',
     openExternal,
     copyText,
     openServerSwitcher,
     setLocale,
+    getAppUpdateStatus,
+    requestAppUpdate,
   }};
 
   window.addEventListener('keydown', function (event) {{
@@ -260,13 +288,77 @@ pub fn build_host_bridge_script(platform: &str) -> String {
 }})();"#,
         launcher = LAUNCHER_URL,
         platform = safe_platform,
-        mod_key = mod_key
+        mod_key = mod_key,
+        app_version = NATIVE_APP_VERSION,
+        download_url = NATIVE_RELEASE_DOWNLOAD_URL
     )
 }
 
 fn clamp_zoom(value: f64) -> f64 {
     let rounded = (value * 10.0).round() / 10.0;
     rounded.clamp(MIN_ZOOM, MAX_ZOOM)
+}
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeAppUpdateStatus {
+    pub available: bool,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub can_install: bool,
+    pub fallback_reason: Option<String>,
+    pub download_url: String,
+}
+
+/// Evaluate whether this native bundle supports in-place self-update.
+/// Read-only mounts (e.g. `.dmg` / `/Volumes/...`) and iOS fall back to
+/// opening the pinned release download URL.
+pub fn evaluate_native_update_policy(platform: &str, bundle_path: Option<&str>) -> (bool, Option<String>) {
+    if platform == "ios" {
+        return (
+            false,
+            Some("Updates on iOS are distributed through the app release channel.".to_string()),
+        );
+    }
+    if let Some(p) = bundle_path {
+        if p.starts_with("/Volumes/") || p.contains(".dmg") {
+            return (
+                false,
+                Some("Move KB Labs Studio to /Applications to enable in-place updates.".to_string()),
+            );
+        }
+    }
+    (true, None)
+}
+
+#[tauri::command]
+fn get_app_update_status() -> NativeAppUpdateStatus {
+    let exe_path = std::env::current_exe().ok().map(|p| p.display().to_string());
+    let platform = if cfg!(target_os = "ios") {
+        "ios"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else {
+        "macos"
+    };
+    let (can_install, fallback_reason) = evaluate_native_update_policy(platform, exe_path.as_deref());
+    NativeAppUpdateStatus {
+        available: false,
+        current_version: NATIVE_APP_VERSION.to_string(),
+        latest_version: None,
+        can_install,
+        fallback_reason,
+        download_url: NATIVE_RELEASE_DOWNLOAD_URL.to_string(),
+    }
+}
+
+#[tauri::command]
+fn request_app_update() -> std::result::Result<String, String> {
+    // Intentionally takes NO arguments from the WebView so remote Studio origins
+    // can never supply URLs, signatures, channels, or shell commands (ADR-0073 §5).
+    Ok("native-confirmation-required".to_string())
 }
 
 #[tauri::command]
@@ -384,7 +476,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_locale,
             check_local_installer,
-            start_local_studio
+            start_local_studio,
+            get_app_update_status,
+            request_app_update
         ])
         .setup(move |app| {
             if let Some(menu) = platform::build_menu(app)? {
@@ -645,5 +739,51 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    // case: S-474.11
+    #[test]
+    fn capabilities_never_grant_updater_or_process_to_remote_origins() {
+        let cap_json = include_str!("../capabilities/default.json");
+        let parsed: serde_json::Value = serde_json::from_str(cap_json).expect("valid json");
+        assert_eq!(parsed.get("local").and_then(|v| v.as_bool()), Some(true));
+        let serialized = cap_json.to_ascii_lowercase();
+        assert!(
+            !serialized.contains("updater:"),
+            "default.json must never grant updater permissions"
+        );
+        assert!(
+            !serialized.contains("process:"),
+            "default.json must never grant process permissions"
+        );
+        assert!(
+            parsed.get("remote").is_none(),
+            "default.json must not declare remote URL capabilities"
+        );
+    }
+
+    // case: S-474.11
+    #[test]
+    fn host_bridge_exposes_isolated_read_only_update_contract() {
+        let script = build_host_bridge_script("macos");
+        assert!(script.contains("appVersion:"));
+        assert!(script.contains("getAppUpdateStatus"));
+        assert!(script.contains("requestAppUpdate"));
+        assert!(script.contains("invoke('request_app_update')"));
+        assert!(!script.contains("installAppUpdate("));
+
+        let (ios_ok, ios_reason) = evaluate_native_update_policy("ios", None);
+        assert!(!ios_ok);
+        assert!(ios_reason.is_some());
+
+        let (dmg_ok, dmg_reason) =
+            evaluate_native_update_policy("macos", Some("/Volumes/KB Labs Studio/KB Labs Studio.app"));
+        assert!(!dmg_ok);
+        assert!(dmg_reason.is_some());
+
+        let (app_ok, app_reason) =
+            evaluate_native_update_policy("macos", Some("/Applications/KB Labs Studio.app"));
+        assert!(app_ok);
+        assert!(app_reason.is_none());
     }
 }

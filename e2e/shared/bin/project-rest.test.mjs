@@ -12,7 +12,10 @@ test('project REST client authenticates and uses the registered project with one
     const source = await readFile(new URL('../src/project-rest.ts', import.meta.url), 'utf8')
     const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText
     await writeFile(join(dir, 'package.json'), '{"type":"module"}')
-    await writeFile(join(dir, 'auth.js'), 'export async function loginAdmin(request) { await request.login() }')
+    await writeFile(
+      join(dir, 'auth.js'),
+      'export async function loginAdmin(request) { await request.login() }\nexport async function csrfHeadersFromContext() { return { "X-CSRF-Token": "csrf_test" } }',
+    )
     await writeFile(join(dir, 'urls.js'), 'export const GATEWAY = "http://gateway.test"')
     await writeFile(join(dir, 'project-rest.js'), compiled)
     const { projectRest } = await import(pathToFileURL(join(dir, 'project-rest.js')).href)

@@ -28,6 +28,9 @@ export interface PlatformRestartOperation {
   newBootId?: string;
   targetConfigRevision?: string;
   activeConfigRevision?: string;
+  targetVersion?: string;
+  runningVersion?: string;
+  updateOperationId?: string;
   rolledBack?: boolean;
   failureReason?: string;
   nextCommand?: string;
@@ -120,8 +123,119 @@ export interface TriggerHostRestartResult {
   deduplicated?: boolean;
 }
 
+export type PlatformDeploymentMode = 'local-managed' | 'container' | 'dev';
+
+export interface PlatformReleaseNotesEntry {
+  version: string;
+  notes: string;
+  publishedAt?: string;
+  breaking?: boolean;
+}
+
+export interface PlatformCompatibilityMatrixEntry {
+  target: string;
+  status: 'compatible' | 'requires-update' | 'incompatible';
+  reason?: string;
+}
+
+export interface PlatformAvailableUpdate {
+  targetVersion: string;
+  targetSdkVersion?: string;
+  channel: string;
+  catalogDigest: string;
+  upgradeClass: 'drop-in' | 'breaking-migration';
+  downloadBytes?: number;
+  releaseNotes: PlatformReleaseNotesEntry[];
+  compatibilityMatrix?: PlatformCompatibilityMatrixEntry[];
+  operatorCommands?: {
+    local: string;
+    container: string;
+  };
+}
+
+export interface PlatformCompatibilityPreflight {
+  compatible: Array<{ id: string; name: string; kind: 'plugin' | 'adapter'; version: string }>;
+  autoUpdatable: Array<{
+    id: string;
+    name: string;
+    kind: 'plugin' | 'adapter';
+    fromVersion: string;
+    toVersion: string;
+  }>;
+  pausablePlugins: Array<{
+    id: string;
+    name: string;
+    version: string;
+    reason: string;
+  }>;
+  blockingAdapters: Array<{
+    id: string;
+    name: string;
+    version: string;
+    reason: string;
+  }>;
+}
+
+export interface PlatformUpdatePendingRestart {
+  installedVersion: string;
+  runningVersion: string;
+  services: Array<{ id: string; runningVersion: string }>;
+  command: string;
+}
+
+export interface PlatformUpdateOperation {
+  operationId: string;
+  phase: 'staging' | 'pendingRestart' | 'blocked' | 'restarting' | 'verifying' | 'succeeded' | 'rolledBack' | 'failed' | string;
+  targetVersion: string;
+  channel: string;
+  catalogDigest: string;
+  installedVersion?: string;
+  runningVersion?: string;
+  pausedPlugins?: string[];
+  failureCode?: string;
+  failureReason?: string;
+  nextCommand?: string;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+}
+
+export interface PlatformUpdatesStatus {
+  currentVersion: string;
+  currentSdkVersion?: string;
+  channel: string;
+  deploymentMode: PlatformDeploymentMode;
+  canSelfUpdate: boolean;
+  checkEnabled: boolean;
+  checkedAt: string | null;
+  lastSuccessfulCheckAt: string | null;
+  lastError: { code: string; message: string; hint?: string } | null;
+  availableUpdate: PlatformAvailableUpdate | null;
+  preflight: PlatformCompatibilityPreflight | null;
+  pendingRestart: PlatformUpdatePendingRestart | null;
+  activeOperation: PlatformUpdateOperation | null;
+}
+
+export interface ApplyPlatformUpdateInput {
+  targetVersion: string;
+  channel: string;
+  catalogDigest: string;
+  idempotencyKey?: string;
+  pauseIncompatiblePlugins?: string[];
+}
+
+export interface ApplyPlatformUpdateResult {
+  operationId: string;
+  phase: string;
+  targetVersion: string;
+  installedVersion: string;
+  runningVersion: string;
+  deduplicated?: boolean;
+}
+
 export interface FreshGatewayHealth {
   status: string;
+  platformVersion?: string;
   bootId?: string;
   activeConfigRevision?: string;
 }
@@ -333,8 +447,12 @@ export interface PlatformDataSource {
   getAdapters?(): Promise<PlatformAdaptersSnapshot>;
   patchAdapter?(input: PatchPlatformAdapterInput): Promise<PatchPlatformAdapterResult>;
   discardStagedAdapters?(): Promise<{ revision: string; pendingRestart: PlatformPendingRestart }>;
-  restartHost?(input?: { interrupt?: boolean }): Promise<TriggerHostRestartResult>;
+  restartHost?(input?: { interrupt?: boolean; targetVersion?: string; operationId?: string }): Promise<TriggerHostRestartResult>;
   getRestartOperation?(operationId: string): Promise<PlatformRestartOperation>;
+  getUpdates?(): Promise<PlatformUpdatesStatus>;
+  checkUpdates?(): Promise<PlatformUpdatesStatus>;
+  applyUpdate?(input: ApplyPlatformUpdateInput): Promise<ApplyPlatformUpdateResult>;
+  getUpdateOperation?(operationId: string): Promise<PlatformUpdateOperation>;
   probeFreshHealth?(): Promise<FreshGatewayHealth>;
   getMcpServers?(scope: PlatformMcpScope, projectId?: string | null): Promise<PlatformMcpServersSnapshot>;
   saveMcpServer?(input: SavePlatformMcpServerInput): Promise<SavePlatformMcpServerResult>;

@@ -1,10 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('@kb-labs/sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
-  return { ...actual, useConfig: vi.fn().mockResolvedValue(null) };
-});
-
+import { afterEach, describe, expect, it } from 'vitest';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -13,7 +7,7 @@ import command from '../../../src/cli/commands/qa-cases-inventory.js';
 
 const dirs: string[] = [];
 
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { for (const dir of dirs.splice(0)) {rmSync(dir, { recursive: true, force: true });} });
 
 describe('qa:cases-inventory', () => {
   // case: S-328.1
@@ -125,8 +119,14 @@ describe('qa:cases-inventory', () => {
     );
 
     expect(result).toMatchObject({
-      schema: 'kb.qa-case-evidence-inventory/v1',
-      policy: { release1: { requiredOperatingSystems: ['macos', 'linux'], supplementalNonGatingMode: 'secured' } },
+      schema: 'kb.qa-case-evidence-inventory/v2',
+      policy: {
+        release1: {
+          requiredModes: ['local', 'secured'],
+          requiredProfiles: ['local-linux', 'local-macos', 'secured-linux'],
+          requiredOperatingSystems: ['macos', 'linux'],
+        },
+      },
       totals: { cases: 1, steps: 1 },
       steps: [{
         stepId: 'S-314.1', ownership: 'CLAIMED',

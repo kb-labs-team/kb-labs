@@ -87,20 +87,20 @@
           "install": "kb marketplace install @kb-labs/qa",
           "commands": [
             {
-              "cmd": "pnpm kb qa run",
-              "note": "Run workspace QA checks locally."
+              "cmd": "pnpm kb qa brief show --paths plugins/commit --json",
+              "note": "Inspect governing product cases and unmapped surfaces before editing."
             },
             {
-              "cmd": "pnpm kb qa run --affected",
-              "note": "Check only packages touched in the branch."
+              "cmd": "pnpm kb qa verify run --base HEAD --json",
+              "note": "Verify asymmetric case protection and release obligations locally."
             },
             {
-              "cmd": "pnpm kb qa trends show",
-              "note": "Inspect pass-rate trends over the last N runs."
+              "cmd": "pnpm kb qa cases inventory show --json",
+              "note": "Audit case claims across required Local and Secured profiles."
             },
             {
-              "cmd": "pnpm kb qa report",
-              "note": "Export structured pass/fail history for review."
+              "cmd": "pnpm kb qa e2e flaky list --json",
+              "note": "Inspect flaky E2E specs recorded across CI runs."
             }
           ]
         }

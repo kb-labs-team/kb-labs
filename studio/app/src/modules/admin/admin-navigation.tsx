@@ -77,6 +77,7 @@ export function adminNavigation(
         { key: 'admin-state-broker', label: 'State Broker', path: OBSERVABILITY_PATHS.STATE_BROKER, icon: <UIIcon name="radio" size="base" /> },
         { key: 'admin-platform-configuration', label: dict.configuration, path: PLATFORM_ADMIN_PATHS.CONFIGURATION, icon: <UIIcon name="file-json" size="base" /> },
         { key: 'admin-api-routes', label: dict.apiRoutes, path: PLATFORM_ADMIN_PATHS.API_ROUTES, icon: <UIIcon name="list-tree" size="base" /> },
+        { key: 'admin-updates', label: dict.updates, path: PLATFORM_ADMIN_PATHS.UPDATES, icon: <UIIcon name="download" size="base" /> },
       ],
     });
   }

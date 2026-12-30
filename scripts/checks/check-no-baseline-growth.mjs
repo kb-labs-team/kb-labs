@@ -10,6 +10,7 @@ const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 const ADR_REASON_RE = /ADR-\d{4}\s*:\s*\S.{9,}/;
 
 export const GUARDED_BASELINES = [
+  '.kb/quality.json',
   'plugins/qa/src/core/cases/release-claim-baseline.json',
   'scripts/checks/boundary-exceptions.json',
   'scripts/checks/e2e-mock-burnlist.json',
@@ -130,6 +131,55 @@ export function compareGuardedBaseline(relPath, beforeObj, afterObj) {
         beforeCounts.set(key, remaining - 1);
       } else {
         issues.push(issue(relPath, `New finding added to devkit-baseline.json: ${row.filter(Boolean).join(' | ')}`));
+      }
+    }
+    return issues;
+  }
+
+  if (relPath === '.kb/quality.json') {
+    const beforeRatchets = beforeObj?.ratchets ?? {};
+    const afterRatchets = afterObj?.ratchets ?? {};
+    for (const [standardId, afterRatchet] of Object.entries(afterRatchets)) {
+      const beforeRatchet = beforeRatchets[standardId];
+      if (!beforeRatchet) {
+        // First-time debt ceiling freeze for a newly ratcheted standard is allowed.
+        continue;
+      }
+      const approved = typeof afterRatchet?.reason === 'string' && ADR_REASON_RE.test(afterRatchet.reason);
+      if (
+        typeof afterRatchet?.ceilingTotal === 'number' &&
+        typeof beforeRatchet?.ceilingTotal === 'number' &&
+        afterRatchet.ceilingTotal > beforeRatchet.ceilingTotal &&
+        !approved
+      ) {
+        issues.push(
+          issue(
+            relPath,
+            `Quality debt ceiling "${standardId}" ceilingTotal increased (${beforeRatchet.ceilingTotal} -> ${afterRatchet.ceilingTotal}).`,
+          ),
+        );
+      }
+      const beforeEntries = beforeRatchet?.entries ?? {};
+      const afterEntries = afterRatchet?.entries ?? {};
+      for (const [entryPath, afterCount] of Object.entries(afterEntries)) {
+        if (typeof afterCount !== 'number') continue;
+        const beforeCount = beforeEntries[entryPath];
+        if (typeof beforeCount !== 'number') {
+          if (!approved) {
+            issues.push(
+              issue(relPath, `New path "${entryPath}" added to existing quality debt ceiling "${standardId}".`),
+            );
+          }
+          continue;
+        }
+        if (afterCount > beforeCount && !approved) {
+          issues.push(
+            issue(
+              relPath,
+              `Quality debt ceiling "${standardId}" count for "${entryPath}" increased (${beforeCount} -> ${afterCount}).`,
+            ),
+          );
+        }
       }
     }
     return issues;

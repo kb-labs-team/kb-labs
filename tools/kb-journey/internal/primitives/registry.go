@@ -621,15 +621,16 @@ func RunPTY(ctx context.Context, p PTYParams, state *State) (any, error) {
 
 // PlaywrightParams wraps playwright.RunConfig for dispatch through the registry.
 type PlaywrightParams struct {
-	Command     string            `json:"command,omitempty"`
-	Args        []string          `json:"args,omitempty"`
-	Cwd         string            `json:"cwd,omitempty"`
-	RunID       string            `json:"runId,omitempty"`
-	Mode        string            `json:"mode,omitempty"`
-	ReportDir   string            `json:"reportDir,omitempty"`
-	AllowFlaky  bool              `json:"allowFlaky,omitempty"`
-	CandidateID string            `json:"candidateId,omitempty"`
-	Profile     map[string]string `json:"profile,omitempty"`
+	Command       string            `json:"command,omitempty"`
+	Args          []string          `json:"args,omitempty"`
+	Cwd           string            `json:"cwd,omitempty"`
+	RunID         string            `json:"runId,omitempty"`
+	Mode          string            `json:"mode,omitempty"`
+	ReportDir     string            `json:"reportDir,omitempty"`
+	AllowFlaky    bool              `json:"allowFlaky,omitempty"`
+	CandidateID   string            `json:"candidateId,omitempty"`
+	Profile       map[string]string `json:"profile,omitempty"`
+	ExpectedCases []string          `json:"expectedCases,omitempty"`
 }
 
 // RunPlaywright runs Playwright via State.PlaywrightRunner (defaulting to internal/playwright.Run).
@@ -699,7 +700,7 @@ func RunPlaywright(ctx context.Context, p PlaywrightParams, state *State) (*play
 	for _, k := range keys {
 		envSlice = append(envSlice, k+"="+mergedEnv[k])
 	}
-	return runner(ctx, playwright.RunConfig{
+	parsed, runErr := runner(ctx, playwright.RunConfig{
 		Command: p.Command,
 		Args:    p.Args,
 		Cwd:     cwd,
@@ -708,13 +709,142 @@ func RunPlaywright(ctx context.Context, p PlaywrightParams, state *State) (*play
 			RunID:        p.RunID,
 			Mode:         p.Mode,
 			ReportDir:    p.ReportDir,
-			AllowFlaky:   p.AllowFlaky,
+			AllowFlaky:   false,
 			CandidateID:  p.CandidateID,
 			Profile:      p.Profile,
 			Env:          envMap,
 			ExtraSecrets: secrets,
 		},
 	})
+	if err := verifyPlaywrightReport(parsed, p.ExpectedCases, runErr, envMap, secrets...); err != nil {
+		return parsed, err
+	}
+	return parsed, nil
+}
+
+func sanitizeRunError(err error, env map[string]string, secrets ...string) error {
+	if err == nil {
+		return nil
+	}
+	raw := err.Error()
+	redacted := diag.RedactText(raw, env, secrets...)
+	if redacted != raw {
+		return errors.New(redacted)
+	}
+	return err
+}
+
+func verifyPlaywrightReport(parsed *playwright.ParsedReport, expectedCases []string, runErr error, env map[string]string, secrets ...string) error {
+	safeRunErr := sanitizeRunError(runErr, env, secrets...)
+	if parsed == nil {
+		if safeRunErr != nil {
+			return safeRunErr
+		}
+		return errors.New("playwright verification failed: nil report")
+	}
+
+	var reasons []string
+	if len(parsed.ReportErrors) > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d top-level report error(s): %s", len(parsed.ReportErrors), strings.Join(parsed.ReportErrors, "; ")))
+	}
+	if parsed.TotalSpecs == 0 {
+		reasons = append(reasons, "report contained 0 specs")
+	} else if parsed.ExecutedSpecs == 0 {
+		reasons = append(reasons, fmt.Sprintf("executed 0 of %d specs (%d skipped)", parsed.TotalSpecs, parsed.SkippedCount))
+	}
+	if parsed.FailedCount > 0 {
+		if len(parsed.FailedClaimIDs) > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d failed spec(s) (claims: %s)", parsed.FailedCount, strings.Join(parsed.FailedClaimIDs, ", ")))
+		} else {
+			var titles []string
+			for _, f := range parsed.Failures {
+				if f.Title != "" && len(titles) < 5 {
+					titles = append(titles, f.Title)
+				}
+			}
+			if len(titles) > 0 {
+				reasons = append(reasons, fmt.Sprintf("%d failed spec(s) (%s)", parsed.FailedCount, strings.Join(titles, "; ")))
+			} else {
+				reasons = append(reasons, fmt.Sprintf("%d failed spec(s)", parsed.FailedCount))
+			}
+		}
+	}
+	if parsed.FlakyCount > 0 {
+		if len(parsed.FlakyClaimIDs) > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d flaky spec(s) passed only on retry (claims: %s)", parsed.FlakyCount, strings.Join(parsed.FlakyClaimIDs, ", ")))
+		} else {
+			reasons = append(reasons, fmt.Sprintf("%d flaky spec(s) passed only on retry", parsed.FlakyCount))
+		}
+	}
+	if parsed.SkippedCount > 0 {
+		if len(parsed.SkippedClaimIDs) > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d skipped spec/project result(s) (claims: %s)", parsed.SkippedCount, strings.Join(parsed.SkippedClaimIDs, ", ")))
+		} else {
+			reasons = append(reasons, fmt.Sprintf("%d skipped spec/project result(s)", parsed.SkippedCount))
+		}
+	}
+
+	passClaims := make(map[string]bool)
+	failClaims := make(map[string]bool)
+	var failClaimList []string
+	if parsed.CaseRun != nil {
+		for _, c := range parsed.CaseRun.Claims {
+			if c.Status == "PASS" {
+				passClaims[c.ClaimID] = true
+			} else {
+				if !failClaims[c.ClaimID] {
+					failClaims[c.ClaimID] = true
+					failClaimList = append(failClaimList, c.ClaimID)
+				}
+			}
+		}
+	}
+	if len(failClaimList) > 0 && parsed.FailedCount == 0 && parsed.FlakyCount == 0 {
+		reasons = append(reasons, fmt.Sprintf("failed claim(s) in report: %s", strings.Join(failClaimList, ", ")))
+	}
+
+	if len(expectedCases) > 0 {
+		tainted := make(map[string]bool)
+		for _, id := range parsed.FailedClaimIDs {
+			tainted[id] = true
+		}
+		for _, id := range parsed.FlakyClaimIDs {
+			tainted[id] = true
+		}
+		for _, id := range parsed.SkippedClaimIDs {
+			tainted[id] = true
+		}
+		for id := range failClaims {
+			tainted[id] = true
+		}
+		var missing []string
+		seen := make(map[string]bool, len(expectedCases))
+		for _, raw := range expectedCases {
+			cid := strings.TrimSpace(raw)
+			if cid == "" || seen[cid] {
+				continue
+			}
+			seen[cid] = true
+			if !passClaims[cid] || tainted[cid] {
+				missing = append(missing, cid)
+			}
+		}
+		if len(missing) > 0 {
+			reasons = append(reasons, fmt.Sprintf("missing or unverified expected case claim(s): %s", strings.Join(missing, ", ")))
+		}
+	}
+
+	if len(reasons) > 0 {
+		verdictErr := fmt.Errorf("playwright verification failed: %s", diag.RedactText(strings.Join(reasons, "; "), env, secrets...))
+		if safeRunErr != nil {
+			return errors.Join(safeRunErr, verdictErr)
+		}
+		return verdictErr
+	}
+	if safeRunErr != nil {
+		return fmt.Errorf("playwright verification failed: %w", safeRunErr)
+	}
+	return nil
 }
 
 // Dispatch invokes a canonical primitive by name with strictly typed parameter decoding.

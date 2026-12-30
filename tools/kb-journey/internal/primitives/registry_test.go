@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kb-labs/kb-journey/internal/cases"
 	"github.com/kb-labs/kb-journey/internal/host"
 	"github.com/kb-labs/kb-journey/internal/playwright"
 	"github.com/kb-labs/kb-journey/internal/primitives/auth"
@@ -169,7 +170,7 @@ func TestGitIsolatedAndCLIAndHostAndLogsAndPTYAndPlaywright(t *testing.T) {
 		Host:          hostSess,
 		Env:           map[string]string{"API_TOKEN": secret},
 		PlaywrightRunner: func(_ context.Context, cfg playwright.RunConfig) (*playwright.ParsedReport, error) {
-			return &playwright.ParsedReport{}, nil
+			return minimalPassingPlaywrightReport("pw-stub-1"), nil
 		},
 	}
 	defer func() { _ = state.Close() }()
@@ -491,7 +492,7 @@ func TestRunPlaywrightForwardsGatewayAndStudioURLFromStateEnv(t *testing.T) {
 					gotEnv[k] = v
 				}
 			}
-			return &playwright.ParsedReport{}, nil
+			return minimalPassingPlaywrightReport("pw-stub-2"), nil
 		},
 	}
 	t.Setenv("STUDIO_URL", "")
@@ -508,6 +509,222 @@ func TestRunPlaywrightForwardsGatewayAndStudioURLFromStateEnv(t *testing.T) {
 	if gotEnv["STUDIO_URL"] != "http://127.0.0.1:45123" {
 		t.Fatalf("expected STUDIO_URL defaulted to GATEWAY_URL, got %q", gotEnv["STUDIO_URL"])
 	}
+}
+
+func minimalPassingPlaywrightReport(runID string, claimIDs ...string) *playwright.ParsedReport {
+	claims := make([]cases.Claim, 0, len(claimIDs))
+	for _, cid := range claimIDs {
+		claims = append(claims, cases.Claim{
+			ClaimID: cid,
+			Kind:    "e2e",
+			Status:  "PASS",
+		})
+	}
+	total := len(claimIDs)
+	if total == 0 {
+		total = 1
+	}
+	return &playwright.ParsedReport{
+		TotalSpecs:    total,
+		ExecutedSpecs: total,
+		TotalTests:    total,
+		TotalResults:  total,
+		CaseRun: &cases.CaseRun{
+			Schema: cases.CaseRunSchema,
+			RunID:  runID,
+			Mode:   "local",
+			Claims: claims,
+		},
+	}
+}
+
+func TestRunPlaywrightFailClosedMatrix(t *testing.T) {
+	runFromJSON := func(rawJSON string, runErr error) PlaywrightRunner {
+		return func(_ context.Context, cfg playwright.RunConfig) (*playwright.ParsedReport, error) {
+			parsed, parseErr := playwright.ParseReport([]byte(rawJSON), cfg.ParseOptions)
+			if parseErr != nil {
+				return nil, errors.Join(runErr, parseErr)
+			}
+			return parsed, runErr
+		}
+	}
+
+	t.Run("1_exit_0_all_specs_and_expected_claims_pass", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 first","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]},
+			{"title":"@S-016.2 second","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			Args:          []string{"studio.spec.ts"},
+			ExpectedCases: []string{"S-016.1", "S-016.2"},
+		}, state)
+		if err != nil {
+			t.Fatalf("expected PASS when all specs and expected claims pass, got: %v", err)
+		}
+	})
+
+	t.Run("2_exit_1_valid_json_where_all_parsed_claims_say_pass", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 first","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, errors.New("playwright execution failed: exit status 1"))}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-016.1"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when runner returns non-zero exit error despite passing JSON claims")
+		}
+	})
+
+	t.Run("3a_exit_0_one_tagged_spec_fail", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]},
+			{"title":"@S-016.2 fail","ok":false,"tests":[{"status":"unexpected","results":[{"status":"failed","error":{"message":"boom"}}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-016.1"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when a tagged spec failed")
+		}
+	})
+
+	t.Run("3b_exit_0_one_untagged_spec_fail", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]},
+			{"title":"untagged layout regression","ok":false,"tests":[{"status":"unexpected","results":[{"status":"failed","error":{"message":"overflow"}}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-016.1"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when an untagged spec failed")
+		}
+	})
+
+	t.Run("4_exit_0_one_pass_and_one_skipped", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]},
+			{"title":"@S-016.2 skipped","ok":true,"tests":[{"status":"skipped","results":[{"status":"skipped"}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-016.1"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when any spec is skipped")
+		}
+		if !strings.Contains(err.Error(), "skipped") || !strings.Contains(err.Error(), "S-016.2") {
+			t.Errorf("expected skipped error mentioning S-016.2, got: %v", err)
+		}
+	})
+
+	t.Run("5_exit_0_3_of_4_expected_claims_pass_4th_missing", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]},
+			{"title":"@S-016.2 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]},
+			{"title":"@S-016.3 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-016.1", "S-016.2", "S-016.3", "S-016.4"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when 4th expected YAML claim S-016.4 is missing")
+		}
+		if !strings.Contains(err.Error(), "S-016.4") {
+			t.Errorf("expected error to name missing claim S-016.4, got: %v", err)
+		}
+	})
+
+	t.Run("6_exit_0_report_errors_non_empty", func(t *testing.T) {
+		raw := `{"errors":[{"message":"SyntaxError in global teardown"}],"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-016.1"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when report.errors is non-empty")
+		}
+		if !strings.Contains(err.Error(), "SyntaxError in global teardown") {
+			t.Errorf("expected report error message surfaced, got: %v", err)
+		}
+	})
+
+	t.Run("7_exit_0_flaky_spec_rejected_even_if_allowFlaky_true", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 flaky","ok":true,"tests":[{"status":"flaky","results":[
+				{"status":"failed","error":{"message":"attempt 1"}},
+				{"status":"passed"}
+			]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			AllowFlaky:    true,
+			ExpectedCases: []string{"S-016.1"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL on flaky spec even when AllowFlaky=true")
+		}
+		if !strings.Contains(err.Error(), "flaky") {
+			t.Errorf("expected 'flaky' in error message, got: %v", err)
+		}
+	})
+
+	t.Run("8_all_specs_skipped", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 skipped","ok":true,"tests":[{"status":"skipped","results":[{"status":"skipped"}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		if _, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{}, state); err == nil {
+			t.Fatal("expected FAIL when all specs are skipped")
+		}
+	})
+
+	t.Run("9_zero_specs_in_report", func(t *testing.T) {
+		stateFromParser := &State{PlaywrightRunner: runFromJSON(`{"suites":[]}`, nil)}
+		if _, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{}, stateFromParser); err == nil {
+			t.Fatal("expected FAIL when JSON report contains 0 specs")
+		}
+
+		stateEmptyStruct := &State{PlaywrightRunner: func(_ context.Context, _ playwright.RunConfig) (*playwright.ParsedReport, error) {
+			return &playwright.ParsedReport{}, nil
+		}}
+		if _, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{}, stateEmptyStruct); err == nil {
+			t.Fatal("expected FAIL when runner returns empty ParsedReport with TotalSpecs=0")
+		}
+	})
+
+	t.Run("10_corrupted_malformed_json_stdout", func(t *testing.T) {
+		state := &State{PlaywrightRunner: runFromJSON(`{"suites":[{"broken`, nil)}
+		if _, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{}, state); err == nil {
+			t.Fatal("expected FAIL on corrupted JSON report")
+		}
+	})
+
+	t.Run("11_multi_project_project_A_pass_project_B_skipped", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-393.4 responsive","ok":true,"tests":[
+				{"projectName":"desktop-chrome","status":"expected","results":[{"status":"passed"}]},
+				{"projectName":"mobile-chrome","status":"skipped","results":[{"status":"skipped"}]}
+			]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-393.4"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when one project passes and another project skips")
+		}
+		if !strings.Contains(err.Error(), "skipped") || !strings.Contains(err.Error(), "S-393.4") {
+			t.Errorf("expected error mentioning skipped and S-393.4, got: %v", err)
+		}
+	})
 }
 
 func TestDoMCPStreamableHTTPAndSSEParsing(t *testing.T) {

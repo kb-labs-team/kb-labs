@@ -6,6 +6,8 @@ export default defineConfig({
   entry: {
     index: 'src/index.ts',
   },
+  format: ['esm', 'cjs'],
+  shims: true,
   tsconfig: 'tsconfig.build.json',
   dts: {
     resolve: true,

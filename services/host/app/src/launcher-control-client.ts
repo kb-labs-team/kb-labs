@@ -27,6 +27,9 @@ export interface RestartOperation {
   newBootId?: string;
   targetConfigRevision?: string;
   activeConfigRevision?: string;
+  targetVersion?: string;
+  runningVersion?: string;
+  updateOperationId?: string;
   rolledBack?: boolean;
   failureReason?: string;
   nextCommand?: string;
@@ -40,7 +43,44 @@ export interface PrepareRestartInput {
   interrupt?: boolean;
   priorBootId?: string;
   targetConfigRevision?: string;
+  targetVersion?: string;
+  updateOperationId?: string;
   requestedBy?: string;
+}
+
+export interface UpdateOperationRecord {
+  operationId: string;
+  phase: "staging" | "pendingRestart" | "blocked" | "restarting" | "verifying" | "succeeded" | "rolledBack" | "failed" | string;
+  targetVersion: string;
+  channel: string;
+  catalogDigest: string;
+  installedVersion?: string;
+  runningVersion?: string;
+  idempotencyKey?: string;
+  coordinatedPlugins?: Array<{ id: string; version: string }>;
+  pausedPlugins?: string[];
+  failureCode?: string;
+  failureReason?: string;
+  nextCommand?: string;
+  requestedBy?: string;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+}
+
+export interface ApplyUpdateInput {
+  targetVersion: string;
+  channel: string;
+  catalogDigest: string;
+  idempotencyKey?: string;
+  coordinatedPlugins?: Array<{ id: string; version: string }>;
+  pauseIncompatiblePlugins?: string[];
+  requestedBy?: string;
+}
+
+export interface ApplyUpdateResult {
+  deduplicated: boolean;
+  operation: UpdateOperationRecord;
 }
 
 export interface PrepareRestartResult {
@@ -66,6 +106,9 @@ export interface LauncherControlClient {
   commitRestart(operationId: string): Promise<RestartOperation>;
   getRestartOperation(operationId: string): Promise<RestartOperation | null>;
   readLastRestartOperation(): Promise<RestartOperation | null>;
+  applyUpdate?(input: ApplyUpdateInput): Promise<ApplyUpdateResult>;
+  getUpdateOperation?(operationId: string): Promise<UpdateOperationRecord | null>;
+  readLastUpdateOperation?(): Promise<UpdateOperationRecord | null>;
 }
 
 export interface LauncherControlErrorPayload {
@@ -115,7 +158,11 @@ function candidateControlPaths(platformRoot: string, explicitPath?: string, env:
   if (env.KB_HOST_STATE_DIR) {
     candidates.push(path.join(env.KB_HOST_STATE_DIR, "control.json"));
   }
-  // Installed layout: <installRoot>/versions/<ver> -> <installRoot>/host-state/control.json
+  // Canonical kb-create v2 installed layout: <installRoot>/installer/host/control.json
+  // where platformRoot is <installRoot>/current or <installRoot>/versions/<ver>.
+  candidates.push(path.join(platformRoot, "..", "installer", "host", "control.json"));
+  candidates.push(path.join(platformRoot, "..", "..", "installer", "host", "control.json"));
+  // Legacy layout fallbacks: <installRoot>/host-state/control.json and $KB_HOME/launcher/control.json
   candidates.push(path.join(platformRoot, "..", "host-state", "control.json"));
   candidates.push(path.join(platformRoot, "..", "..", "host-state", "control.json"));
   if (env.KB_HOME) {
@@ -168,6 +215,52 @@ async function readRestartOperationFromDisk(candidates: readonly string[]): Prom
         && typeof (parsed as RestartOperation).status === "string"
       ) {
         return parsed as RestartOperation;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+async function readUpdateOperationFromDisk(
+  candidates: readonly string[],
+  operationId?: string,
+): Promise<UpdateOperationRecord | null> {
+  for (const controlPath of candidates) {
+    const opsDir = path.join(path.dirname(controlPath), "operations");
+    if (!existsSync(opsDir)) {
+      continue;
+    }
+    try {
+      if (operationId && /^[a-zA-Z0-9_-]+$/.test(operationId)) {
+        const opPath = path.join(opsDir, `${operationId}.json`);
+        if (!existsSync(opPath)) {
+          continue;
+        }
+        const parsed: unknown = JSON.parse(await readFile(opPath, "utf8"));
+        if (
+          parsed !== null
+          && typeof parsed === "object"
+          && !Array.isArray(parsed)
+          && typeof (parsed as UpdateOperationRecord).operationId === "string"
+        ) {
+          return parsed as UpdateOperationRecord;
+        }
+      } else {
+        const latestPath = path.join(opsDir, "latest.json");
+        if (!existsSync(latestPath)) {
+          continue;
+        }
+        const parsed: unknown = JSON.parse(await readFile(latestPath, "utf8"));
+        if (
+          parsed !== null
+          && typeof parsed === "object"
+          && !Array.isArray(parsed)
+          && typeof (parsed as UpdateOperationRecord).operationId === "string"
+        ) {
+          return parsed as UpdateOperationRecord;
+        }
       }
     } catch {
       continue;
@@ -314,6 +407,42 @@ export function createLauncherControlClient(
         return status.lastRestartOperation;
       }
       return readRestartOperationFromDisk(paths());
+    },
+
+    async applyUpdate(input: ApplyUpdateInput): Promise<ApplyUpdateResult> {
+      const res = await request<{ ok: boolean; deduplicated?: boolean; operation: UpdateOperationRecord }>(
+        "POST",
+        "/v1/update/apply",
+        input,
+        Math.max(timeoutMs, 10_000),
+      );
+      return {
+        deduplicated: Boolean(res.data.deduplicated),
+        operation: res.data.operation,
+      };
+    },
+
+    async getUpdateOperation(operationId: string): Promise<UpdateOperationRecord | null> {
+      try {
+        const res = await request<{ ok: boolean; operation: UpdateOperationRecord }>(
+          "GET",
+          `/v1/update/operations/${encodeURIComponent(operationId)}`,
+        );
+        return res.data.operation ?? null;
+      } catch (error) {
+        if (error instanceof LauncherControlError && error.status === 404) {
+          return null;
+        }
+        const fromDisk = await readUpdateOperationFromDisk(paths(), operationId);
+        if (fromDisk && fromDisk.operationId === operationId) {
+          return fromDisk;
+        }
+        throw error;
+      }
+    },
+
+    async readLastUpdateOperation(): Promise<UpdateOperationRecord | null> {
+      return readUpdateOperationFromDisk(paths());
     },
   };
 }

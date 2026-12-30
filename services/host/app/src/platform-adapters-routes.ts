@@ -108,6 +108,8 @@ interface PatchAdapterBody {
 
 interface RestartBody {
   interrupt?: unknown;
+  targetVersion?: unknown;
+  operationId?: unknown;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -275,7 +277,7 @@ function isDelegatedOrNonHumanSource(source: AuthContext["source"]): boolean {
   );
 }
 
-async function authorizePlatformAdminRead(
+export async function authorizePlatformAdminRead(
   request: FastifyRequest,
   reply: FastifyReply,
   options: PlatformAdaptersRoutesOptions,
@@ -337,10 +339,11 @@ async function authorizePlatformAdminRead(
   return principal;
 }
 
-async function authorizePlatformAdminMutation(
+export async function authorizePlatformAdminMutation(
   request: FastifyRequest,
   reply: FastifyReply,
   options: PlatformAdaptersRoutesOptions,
+  requiredPermission: typeof PERMISSIONS.PLATFORM_SETTINGS_WRITE | typeof PERMISSIONS.PLATFORM_UPDATES_MANAGE = PERMISSIONS.PLATFORM_SETTINGS_WRITE,
 ): Promise<AuthenticatedPrincipal | null> {
   const auth = requestAuthContext(request);
   const rbac = options.getRbac?.();
@@ -362,7 +365,7 @@ async function authorizePlatformAdminMutation(
     sendEnvelope(
       reply,
       createErrorEnvelope("KB_AUTH_FORBIDDEN", {
-        details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
+        details: { permission: requiredPermission },
         message: `Credential source "${auth.source ?? auth.type}" cannot mutate platform configuration.`,
       }),
     );
@@ -376,7 +379,9 @@ async function authorizePlatformAdminMutation(
   const principal = buildHostPrincipalFromRequest(request, rbac?.bootstrapTenantId ?? "local");
   if (options.authEnabled) {
     try {
-      assertMinimumAssurance(principal, "browser-operator");
+      assertMinimumAssurance(principal, "browser-operator", {
+        excludeRecoverySession: requiredPermission === PERMISSIONS.PLATFORM_UPDATES_MANAGE,
+      });
     } catch (error) {
       if (error instanceof GatewayAuthError) {
         sendEnvelope(
@@ -395,26 +400,29 @@ async function authorizePlatformAdminMutation(
   if (rbac?.pdp) {
     const decision = await rbac.pdp.authorize({
       principal,
-      action: PERMISSIONS.PLATFORM_SETTINGS_WRITE,
+      action: requiredPermission,
       resource: { type: "platform", scope: "organization" },
+      ...(requiredPermission === PERMISSIONS.PLATFORM_UPDATES_MANAGE
+        ? { context: { operatorOnly: true } }
+        : {}),
       ...(options.authEnabled ? { minimumAssurance: "browser-operator" as const } : {}),
     });
     if (!decision.allow) {
       sendEnvelope(
         reply,
         createErrorEnvelope("KB_AUTH_FORBIDDEN", {
-          details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
-          message: `Missing permission ${PERMISSIONS.PLATFORM_SETTINGS_WRITE}.`,
+          details: { permission: requiredPermission },
+          message: `Missing permission ${requiredPermission}.`,
         }),
       );
       return null;
     }
-  } else if (!permissionSetAllows(auth.permissions, PERMISSIONS.PLATFORM_SETTINGS_WRITE)) {
+  } else if (!permissionSetAllows(auth.permissions, requiredPermission)) {
     sendEnvelope(
       reply,
       createErrorEnvelope("KB_AUTH_FORBIDDEN", {
-        details: { permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE },
-        message: `Missing permission ${PERMISSIONS.PLATFORM_SETTINGS_WRITE}.`,
+        details: { permission: requiredPermission },
+        message: `Missing permission ${requiredPermission}.`,
       }),
     );
     return null;
@@ -790,29 +798,65 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
     });
 
     app.post<{ Body: RestartBody }>("/api/v1/admin/platform/restart", async (request, reply) => {
-      const principal = await authorizePlatformAdminMutation(request, reply, options);
+      const body = isRecord(request.body) ? request.body : {};
+      // Resolve pending platform update server-side so callers cannot downgrade authorization
+      // by omitting targetVersion (ADR-0073 §4).
+      const lastUpdateOp = await options.launcherClient.readLastUpdateOperation?.().catch(() => null);
+      const pendingUpdateOp = lastUpdateOp && lastUpdateOp.phase === "pendingRestart" ? lastUpdateOp : null;
+      const clientTargetVersion =
+        typeof body.targetVersion === "string" && body.targetVersion.trim().length > 0
+          ? body.targetVersion.trim()
+          : undefined;
+      const effectiveTargetVersion = pendingUpdateOp?.installedVersion ?? pendingUpdateOp?.targetVersion ?? clientTargetVersion;
+      const isPlatformUpdateRestart = Boolean(pendingUpdateOp || clientTargetVersion);
+
+      const principal = await authorizePlatformAdminMutation(
+        request,
+        reply,
+        options,
+        isPlatformUpdateRestart ? PERMISSIONS.PLATFORM_UPDATES_MANAGE : PERMISSIONS.PLATFORM_SETTINGS_WRITE,
+      );
       if (!principal) {
         return;
       }
+
+      const interrupt = body.interrupt === true;
+      const suppliedOperationId =
+        typeof body.operationId === "string" && body.operationId.trim().length > 0
+          ? body.operationId.trim()
+          : undefined;
+      if (pendingUpdateOp && suppliedOperationId !== pendingUpdateOp.operationId) {
+        return reply.code(409).send({
+          ok: false,
+          error: createErrorEnvelope("KB_UPDATE_CONFLICT", {
+            message: interrupt
+              ? "Interrupt confirmation must reference the active pending update operation."
+              : "Restart must reference the active pending update operation.",
+            hint: "Refresh Administration → Updates and retry restarting the current operation.",
+          }),
+        });
+      }
+
       const capabilities = await resolvePlatformAdminCapabilities(options);
       if (capabilities.restartMode !== "launcher") {
         return sendEnvelope(
           reply,
-          createErrorEnvelope("KB_RESTART_UNAVAILABLE", {
-            message:
-              capabilities.restartMode === "manual"
-                ? "Automatic restart is unavailable because no kb-create launcher control channel is active."
-                : "Host restart is managed externally and cannot be triggered from Studio.",
-            hint:
-              capabilities.restartMode === "manual"
-                ? "Restart the host process manually using your service runner or `kb-create restart`."
-                : "Apply configuration changes through your external deployment pipeline.",
-          }),
+          createErrorEnvelope(
+            isPlatformUpdateRestart ? "KB_UPDATE_SELF_UPDATE_UNSUPPORTED" : "KB_RESTART_UNAVAILABLE",
+            {
+              message:
+                capabilities.restartMode === "manual"
+                  ? "Automatic restart is unavailable because no kb-create launcher control channel is active."
+                  : "Host restart is managed externally and cannot be triggered from Studio.",
+              hint:
+                capabilities.restartMode === "manual"
+                  ? "Restart the host process manually using your service runner or `kb-create restart`."
+                  : "Apply configuration changes through your external deployment pipeline.",
+            },
+          ),
         );
       }
 
-      const body = isRecord(request.body) ? request.body : {};
-      const interrupt = body.interrupt === true;
       const staged = await readStagedPlatformConfig(options.platformRoot);
       const actorId = extractCallerActorId(principal);
 
@@ -821,6 +865,8 @@ export function createPlatformAdaptersRoutes(options: PlatformAdaptersRoutesOpti
           interrupt,
           priorBootId: options.bootId,
           ...(staged.meta?.stagedRevision ? { targetConfigRevision: staged.meta.stagedRevision } : {}),
+          ...(effectiveTargetVersion ? { targetVersion: effectiveTargetVersion } : {}),
+          ...(pendingUpdateOp ? { updateOperationId: pendingUpdateOp.operationId } : {}),
           ...(actorId ? { requestedBy: actorId } : {}),
         });
         const op = prepared.operation;

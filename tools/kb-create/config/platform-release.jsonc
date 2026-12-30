@@ -100,7 +100,8 @@
       "@kb-labs/release",
       "@kb-labs/ops",
       "@kb-labs/analytics",
-      "@kb-labs/workflow-studio"
+      "@kb-labs/workflow-studio",
+      "@kb-labs/quality"
     ],
     "excludedPlugins": [
       "@kb-labs/clickup",
@@ -112,7 +113,6 @@
       "@kb-labs/marketplace-registry",
       "@kb-labs/preview",
       "@kb-labs/qa",
-      "@kb-labs/quality",
       "@kb-labs/site-tools",
       "@kb-labs/steward",
       "@kb-labs/viewer"

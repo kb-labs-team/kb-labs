@@ -126,5 +126,14 @@ describe('contributed page access', () => {
     expect(
       canMountPluginPanel(releasePro, wildcard, { enforcePluginAccess: true }),
     ).toBe(true);
+
+    // case: S-477.5 — headless attentionEntry without panel.entry keeps sidebar auto-collapsed
+    const headlessAttentionPlugin: StudioPluginEntryV2 = {
+      ...releasePro,
+      panel: { attentionEntry: './Attention' },
+    };
+    expect(
+      canMountPluginPanel(headlessAttentionPlugin, wildcard, { enforcePluginAccess: true }),
+    ).toBe(false);
   });
 });

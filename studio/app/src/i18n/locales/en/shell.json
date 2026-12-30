@@ -342,6 +342,23 @@
     "observabilityTabs": {
       "metrics": "Metrics",
       "logs": "Logs"
+    },
+    "updateBanner": {
+      "available": "Version {version} is available",
+      "nativeAvailable": "KB Labs Studio {version} is available",
+      "majorUpdate": "Major update",
+      "attentionRequired": "Action required",
+      "whatsNew": "What’s new / Update",
+      "viewAndUpdateApp": "What’s new / Update app",
+      "dismiss": "Dismiss update banner",
+      "pendingRestart": "Restart required to finish updating to {version}",
+      "rolledBack": "Update to {version} rolled back to previous version",
+      "failed": "Update to {version} failed",
+      "openUpdates": "Review & act",
+      "nativeModalTitle": "KB Labs Studio {version}",
+      "installNativeApp": "Update app",
+      "downloadRelease": "Download release",
+      "nativeCurrentToLatest": "Installed: {current} → Available: {latest}"
     }
   }
 }

@@ -1586,11 +1586,11 @@ describe('workflow worker lifecycle', () => {
   it.each([
     {
       outcome: 'failure',
-      error: { code: 'KB_QA_FAILED', message: 'test task failed', hint: 'Inspect the failing test output.' },
+      error: { code: 'QA_GATE_FAILED', message: 'QA verification failed', hint: 'Inspect the failing verification diagnostics.' },
     },
     {
       outcome: 'timeout',
-      error: { code: 'KB_RUNTIME_TIMEOUT', message: 'QA test task timed out', hint: 'Increase the QA step timeout or fix the slow task.' },
+      error: { code: 'KB_RUNTIME_TIMEOUT', message: 'QA verification timed out', hint: 'Increase the QA step timeout or inspect slow checks.' },
     },
   ])('keeps the agent patch artifact when QA ends in $outcome with its original error', async ({ error }) => {
     const projectRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'workflow-worker-patch-before-qa-')));
@@ -1690,8 +1690,8 @@ describe('workflow worker lifecycle', () => {
         await writeFile(path.join(workspace, 'agent-change.ts'), 'export const agentChange = true;\n');
         return { status: 'success', outputs: { result: 'implemented' } };
       }
-      if (request.spec.uses === 'command:qa run') {
-        // Model a project QA task that writes files after the agent snapshot.
+      if (request.spec.uses === 'command:qa verify run') {
+        // Model a project QA step that writes files after the agent snapshot.
         await writeFile(path.join(workspace, 'qa-generated.txt'), 'not part of the agent patch\n');
         return { status: 'failed', error };
       }

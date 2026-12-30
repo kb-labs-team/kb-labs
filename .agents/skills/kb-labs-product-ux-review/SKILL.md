@@ -17,7 +17,7 @@ Never review from source code or assumptions alone. Inspect **real rendered pixe
 | --- | --- |
 | Viewports | Desktop (`1440×900`), Tablet (`834–1024px`), Mobile (`390×844` plus native WebView/Tauri via `agent-desk_hub` when applicable) |
 | Themes | Light and Dark (check shell, overlays, and at least one dense + one sparse screen in both) |
-| States | Populated, loading, empty, partial failure, unconfigured/blocked, and error |
+| States | Populated, loading, empty, partial failure, unconfigured/blocked, error, **and interactive `:hover` / cursor states** on clickable rows, cards, buttons, and triggers |
 | Data reality | Long names, realistic row counts, 2+ digit badge counts, active multi-item filters |
 
 > **Studio capture note:** Studio keeps SSE connections open, so Playwright screenshot scripts must use `waitUntil: "domcontentloaded"` followed by an explicit settle delay rather than `networkidle`.
@@ -43,10 +43,11 @@ Walk the product in order of highest leverage first, down to pixel craft:
    - Catch **loading-as-empty flashes** (empty message rendered while data/options are still spinning), **dead-end empty states** (asking the user to select something with no visible selector), and **semantic color lies** (errors painted green, healthy readings shouting in saturated accents).
    - Distinguish zero from unavailable and platform-wide metrics from project-scoped history.
 
-4. **Surface Hierarchy & Structural Discipline (Linear / Vercel Craft)**
+4. **Surface Hierarchy, Interactive Affordances & Structural Discipline (Linear / Vercel Craft)**
    - Enforce one container per region — eliminate card-in-a-card and triple-nested borders.
    - On narrow screens, prefer single inset grouped containers with `1px` hairline dividers over stacked bordered boxes.
    - Keep a calm monochrome graphite frame with at most one inverse primary CTA per active decision. Replace loud legacy framework defaults (thick blue alerts, raw saturated tags) with restrained surfaces and semantic micro-marks.
+   - **Mandatory hover & cursor feedback on every interactive element:** verify in the live browser (never from static idle screenshots alone) that every clickable table row (e.g. rows opening a detail card/drawer or navigating), queue item, card, pill, or control displays `cursor: pointer` and a visible `:hover` visual shift (`--surface-hover` / `--bg-hover` or border/ink contrast under `@media (hover: hover) and (pointer: fine)`). Conversely, passive read-only rows and containers must stay cursor-neutral and must not fake clickability.
    - Align comparable metrics with `font-variant-numeric: tabular-nums` and consistent value/unit formatting.
 
 5. **Cross-Viewport Parity & Native Feel**

@@ -257,10 +257,25 @@ func writeConfigAtomic(targetPath string, data []byte, mode os.FileMode) error {
 
 // ProbeHealthMeta queries healthURL with ?fresh=1 and extracts bootId and
 // activeConfigRevision from the JSON response.
+// HealthDetails contains identity, config revision, and observed running version from /health?fresh=1.
+type HealthDetails struct {
+	BootID               string
+	ActiveConfigRevision string
+	RunningVersion       string
+}
+
 func ProbeHealthMeta(ctx context.Context, client *http.Client, healthURL string) (string, string, error) {
-	parsed, err := url.Parse(healthURL)
+	details, err := ProbeHealthDetails(ctx, client, healthURL)
 	if err != nil {
 		return "", "", err
+	}
+	return details.BootID, details.ActiveConfigRevision, nil
+}
+
+func ProbeHealthDetails(ctx context.Context, client *http.Client, healthURL string) (HealthDetails, error) {
+	parsed, err := url.Parse(healthURL)
+	if err != nil {
+		return HealthDetails{}, err
 	}
 	q := parsed.Query()
 	q.Set("fresh", "1")
@@ -268,32 +283,56 @@ func ProbeHealthMeta(ctx context.Context, client *http.Client, healthURL string)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
-		return "", "", err
+		return HealthDetails{}, err
 	}
 	if client == nil {
 		client = newLoopbackHTTPClient(defaultHealthTimeout)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", err
+		return HealthDetails{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", fmt.Errorf("health endpoint returned status %d", resp.StatusCode)
+		return HealthDetails{}, fmt.Errorf("health endpoint returned status %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHealthResponseBytes))
 	if err != nil {
-		return "", "", err
+		return HealthDetails{}, err
 	}
 	var payload struct {
 		BootID               string `json:"bootId"`
 		ActiveConfigRevision string `json:"activeConfigRevision"`
+		PlatformVersion      string `json:"platformVersion"`
+		Version              any    `json:"version"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		// Minimal test health endpoints may return plain text "ok".
-		return "", "", nil
+		return HealthDetails{}, nil
 	}
-	return payload.BootID, payload.ActiveConfigRevision, nil
+	runningVersion := strings.TrimSpace(payload.PlatformVersion)
+	if runningVersion == "" {
+		switch v := payload.Version.(type) {
+		case string:
+			trimmed := strings.TrimSpace(v)
+			// Gateway /health historically returns "version": "1.0" as the health
+			// schema version; never mistake it for the installed platform release.
+			if trimmed != "" && trimmed != "1.0" {
+				runningVersion = trimmed
+			}
+		case map[string]any:
+			if kb, ok := v["kbLabs"].(string); ok {
+				runningVersion = strings.TrimSpace(kb)
+			} else if p, ok := v["platform"].(string); ok {
+				runningVersion = strings.TrimSpace(p)
+			}
+		}
+	}
+	return HealthDetails{
+		BootID:               strings.TrimSpace(payload.BootID),
+		ActiveConfigRevision: strings.TrimSpace(payload.ActiveConfigRevision),
+		RunningVersion:       runningVersion,
+	}, nil
 }
 
 // ProbeReady checks the gateway /ready endpoint derived from healthURL.

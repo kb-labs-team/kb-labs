@@ -2,15 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-vi.mock('@kb-labs/sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
-  return {
-    ...actual,
-    useConfig: vi.fn().mockResolvedValue(null),
-  };
-});
-
 import type { PluginCommandContextV3 } from '@kb-labs/sdk';
 import { createCapturedUI, mockCLIInput } from '@kb-labs/sdk/testing';
 import qaCiEvidenceSyncCommand from '../../src/cli/commands/qa-ci-evidence-sync.js';
@@ -26,8 +17,8 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(cwd, { recursive: true, force: true });
-  if (origRepo === undefined) delete process.env.GITHUB_REPOSITORY;
-  else process.env.GITHUB_REPOSITORY = origRepo;
+  if (origRepo === undefined) {delete process.env.GITHUB_REPOSITORY;}
+  else {process.env.GITHUB_REPOSITORY = origRepo;}
 });
 
 function makeContext(exec: ReturnType<typeof vi.fn>) {

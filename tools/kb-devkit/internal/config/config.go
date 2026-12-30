@@ -242,6 +242,13 @@ type DepsRules struct {
 	// Unlike dependency patterns, these match one exact package subpath.
 	AllowedKbImports   []string `yaml:"allowed_kb_imports"`
 	ForbiddenKbImports []string `yaml:"forbidden_kb_imports"`
+
+	// Neutral workspace-agnostic dependency and import boundary rules.
+	AllowedDeps      []string `yaml:"allowed_deps"`
+	ForbiddenDeps    []string `yaml:"forbidden_deps"`
+	AllowedImports   []string `yaml:"allowed_imports"`
+	ForbiddenImports []string `yaml:"forbidden_imports"`
+	IsolatePeers     bool     `yaml:"isolate_peers"`
 }
 
 // GoRules defines rules for Go packages.
@@ -318,6 +325,13 @@ type CustomCheck struct {
 	AnchorPackages []string `yaml:"anchor_packages"` // package contexts where the check runs
 	RequiresBuild  []string `yaml:"requires_build"`  // workspace packages whose dist output the check reads
 	Scope          string   `yaml:"scope"`           // package | workspace
+	Fast           bool     `yaml:"fast"`
+}
+
+// IsFast reports whether this custom check is eligible for `kb-devkit check --fast`.
+// Checks that depend on built artifacts are never considered fast.
+func (c CustomCheck) IsFast() bool {
+	return c.Fast && len(c.RequiresBuild) == 0
 }
 
 type ChecksConfig struct {
