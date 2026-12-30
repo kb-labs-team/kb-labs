@@ -27,6 +27,26 @@ describe('scaffold template resolution', () => {
   });
 
   // case: S-003.12
+  it.each([['base', 'cli'], ['base', 'cli', 'studio']])(
+    'declares the SDK for development and as a peer without runtime platform dependencies (%s, %s, %s)',
+    async (...blocks) => {
+      const entity = await loadEntity(fileURLToPath(new URL('../../templates', import.meta.url)), 'plugin');
+      const result = await build({
+        entity, selectedBlockIds: blocks,
+        context: {
+          name: 'demo', scope: '@kb-labs', mode: 'standalone', blocks,
+          vars: { description: 'Demo plugin', license: 'MIT', mode: 'standalone' },
+          versions: { sdkSpec: '^1.0.0', devkitSpec: '^1.0.0' },
+        },
+      });
+      const pkg = JSON.parse(result.files.find(f => f.path === 'package.json')!.contents);
+      expect(pkg.peerDependencies['@kb-labs/sdk']).toBe('^1.0.0');
+      expect(pkg.devDependencies['@kb-labs/sdk']).toBe('^1.0.0');
+      expect(Object.keys(pkg.dependencies ?? {}).filter(key => key.startsWith('@kb-labs/'))).toEqual([]);
+    },
+  );
+
+  // case: S-003.12
   it('renders the verification command without Studio', async () => {
     const templatesRoot = join(fileURLToPath(new URL('../../templates', import.meta.url)));
     const entity = await loadEntity(templatesRoot, 'plugin');

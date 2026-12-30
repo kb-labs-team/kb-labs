@@ -104,6 +104,16 @@ scenarios:
             - npm install
             - npm run verify
           noSecret: true
+      - id: check-studio-package-dependencies
+        name: Check the generated Studio package can be distributed
+        cases: [S-003.12]
+        cli:
+          command: node
+          args: ["-e", "const p = require('./package.json'); const a = require('node:assert/strict'); a.ok(p.peerDependencies?.['@kb-labs/sdk']); a.ok(p.devDependencies?.['@kb-labs/sdk']); a.equal(Object.keys(p.dependencies ?? {}).filter(k => k.startsWith('@kb-labs/')).length, 0)"]
+          cwd: "${{ vars.studioPluginDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: resolve-studio-peers
         name: Resolve public Studio dependencies with npm peer checks enabled
         cases: [S-003.12]
