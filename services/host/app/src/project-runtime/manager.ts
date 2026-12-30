@@ -504,6 +504,37 @@ export class ProjectRuntimeManager {
     };
   }
 
+  /**
+   * Passively acquire a lease only if the project's runtime is already ready
+   * for the active registration. Never spawns or restarts a runtime.
+   */
+  async acquireIfReady(
+    project: RuntimeProject,
+  ): Promise<
+    | { status: "ready"; lease: RuntimeLease }
+    | { status: "inactive"; runtimeState: RuntimeState | "stopped" | "failed" }
+  > {
+    if (this.closed) {
+      return { status: "inactive", runtimeState: "stopped" };
+    }
+    return this.authorize(project, () => {
+      const entry = this.entries.get(project.id);
+      if (!entry) {
+        return {
+          status: "inactive" as const,
+          runtimeState: this.failures.has(project.id) ? "failed" as const : "stopped" as const,
+        };
+      }
+      if (entry.project.registrationId !== project.registrationId) {
+        return { status: "inactive" as const, runtimeState: "stopped" as const };
+      }
+      if (entry.state !== "ready" || !entry.process || this.closed) {
+        return { status: "inactive" as const, runtimeState: entry.state };
+      }
+      return { status: "ready" as const, lease: this.lease(entry) };
+    });
+  }
+
   /** Constant-time verification of a running project's per-runtime credential. */
   verifyRuntimeToken(projectId: string, candidateToken: string): boolean {
     const entry = this.entries.get(projectId);

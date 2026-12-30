@@ -6,6 +6,12 @@
  */
 
 import { EventEmitter } from 'node:events';
+import type {
+  ExecutionWorkerLimits,
+  ExecutionWorkerRecycleResult,
+  ExecutionWorkerSnapshot,
+  ExecutionWorkersInspection,
+} from '@kb-labs/core-contracts';
 import type { WorkerPoolConfig, UIPromptMessage } from './types.js';
 import type { PlatformServices } from '@kb-labs/plugin-contracts';
 import type { Worker } from './worker.js';
@@ -288,6 +294,63 @@ export class WorkerPool extends EventEmitter<PoolEvents> {
     } finally {
       this.statsTracker.decrementPluginConcurrency(pluginId);
     }
+  }
+
+  /**
+   * Get read-only snapshots of all tracked workers.
+   */
+  getWorkerSnapshots(): ExecutionWorkerSnapshot[] {
+    const now = Date.now();
+    return Array.from(this.workers.values()).map((worker) => {
+      const info = worker.info;
+      return {
+        id: info.id,
+        state: info.state,
+        ...(info.pid !== undefined ? { pid: info.pid } : {}),
+        healthy: info.healthy,
+        createdAt: info.createdAt,
+        uptimeMs: Math.max(0, now - info.createdAt),
+        requestCount: info.requestCount,
+        ...(info.lastRequestStartedAt !== undefined ? { lastRequestStartedAt: info.lastRequestStartedAt } : {}),
+        ...(info.currentExecutionId !== undefined ? { currentExecutionId: info.currentExecutionId } : {}),
+        ...(info.lastHealthCheckAt !== undefined ? { lastHealthCheckAt: info.lastHealthCheckAt } : {}),
+        ...(info.lastError !== undefined ? { lastError: info.lastError } : {}),
+      };
+    });
+  }
+
+  /**
+   * Passively inspect worker snapshots, limits, and pool counters.
+   */
+  inspectWorkers(): ExecutionWorkersInspection {
+    const stats = this.getStats();
+    const limits: ExecutionWorkerLimits = {
+      min: this.config.min,
+      max: this.config.max,
+      maxRequestsPerWorker: this.config.maxRequestsPerWorker,
+      maxUptimeMsPerWorker: this.config.maxUptimeMsPerWorker,
+      maxQueueSize: this.config.maxQueueSize,
+      acquireTimeoutMs: this.config.acquireTimeoutMs,
+      healthCheckIntervalMs: this.config.healthCheckIntervalMs,
+    };
+    return {
+      workers: this.getWorkerSnapshots(),
+      limits,
+      queueLength: stats.queueLength,
+      treeUnverifiedWorkers: stats.treeUnverifiedWorkers,
+      workersRecycled: stats.workersRecycled,
+      workerCrashes: stats.workerCrashes,
+      acquireTimeouts: stats.acquireTimeouts,
+      queueFullRejections: stats.queueFullRejections,
+      ...(stats.lastStartFailure ? { lastStartFailure: stats.lastStartFailure } : {}),
+    };
+  }
+
+  /**
+   * Atomically reserve and schedule recycle for an idle worker by ID.
+   */
+  recycleWorkerById(workerId: string): ExecutionWorkerRecycleResult {
+    return this.lifecycleManager.recycleWorkerById(workerId);
   }
 
   /**

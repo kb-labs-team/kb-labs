@@ -134,7 +134,17 @@ class NormalizingExecutionBackend implements ExecutionBackend {
     private readonly backend: DispatchExecutionBackend,
     private readonly logger: ILogger,
     readonly executionMode: ExecutionBackend['executionMode'],
-  ) {}
+  ) {
+    if (typeof backend.inspectWorkers === 'function') {
+      this.inspectWorkers = () => backend.inspectWorkers!();
+    }
+    if (typeof backend.recycleWorker === 'function') {
+      this.recycleWorker = (workerId: string) => backend.recycleWorker!(workerId);
+    }
+  }
+
+  inspectWorkers?: () => import('@kb-labs/core-contracts').ExecutionWorkersInspection;
+  recycleWorker?: (workerId: string) => import('@kb-labs/core-contracts').ExecutionWorkerRecycleResult;
 
   async execute(request: ExecutionRequest, options?: Parameters<ExecutionBackend['execute']>[1]): Promise<NormalizedExecutionResult> {
     let result: ExecutionResult;
@@ -275,6 +285,8 @@ class NormalizingExecutionBackend implements ExecutionBackend {
 interface DispatchExecutionBackend {
   start?(): Promise<ExecutionStartOutcome>;
   execute(request: ExecutionRequest, options?: Parameters<ExecutionBackend['execute']>[1]): Promise<import('./types.js').ExecutionResult | NormalizedExecutionResult>;
+  inspectWorkers?(): import('@kb-labs/core-contracts').ExecutionWorkersInspection;
+  recycleWorker?(workerId: string): import('@kb-labs/core-contracts').ExecutionWorkerRecycleResult;
   health(): ReturnType<RawExecutionBackend['health']>;
   stats(): ReturnType<RawExecutionBackend['stats']>;
   shutdown(): ReturnType<RawExecutionBackend['shutdown']>;

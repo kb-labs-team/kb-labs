@@ -488,10 +488,6 @@
       "message": "Quality check found policy breaches",
       "hint": "Review the reported files or tighten/update debt ceilings as appropriate."
     },
-    "KB_RUNTIME_INPUT_INVALID": {
-      "message": "Invalid quality policy configuration",
-      "hint": "Ensure warning thresholds stay below hard error limits."
-    },
     "QUALITY_PROVIDER_UNAVAILABLE": {
       "message": "Check provider is unavailable in this workspace",
       "hint": "Verify tool installation and configuration before refreshing."

@@ -3895,6 +3895,25 @@
       ]
     },
     {
+      "code": "WORKER_STATE_CONFLICT",
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "httpStatus": 409,
+      "message": "The worker state changed or conflicts with this action.",
+      "hint": "Refresh the local workers view and retry once the worker is idle.",
+      "structuredDetailFields": [
+        "workerId",
+        "state",
+        "projectId",
+        "runtimeState",
+        "expectedRuntimeGeneration",
+        "runtimeGeneration"
+      ]
+    },
+    {
       "code": "KB_RUNTIME_FRAME_TOO_LARGE",
       "area": "runtime",
       "stage": "run",

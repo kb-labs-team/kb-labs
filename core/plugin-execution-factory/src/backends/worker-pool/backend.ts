@@ -5,6 +5,10 @@
  */
 
 import type {
+  ExecutionWorkerRecycleResult,
+  ExecutionWorkersInspection,
+} from '@kb-labs/core-contracts';
+import type {
   RawExecutionBackend,
   ExecutionRequest,
   ExecutionResult,
@@ -41,6 +45,14 @@ export class WorkerPoolBackend implements RawExecutionBackend {
 
   stats(): Promise<ExecutionStats> {
     return this.owner.stats();
+  }
+
+  inspectWorkers(): ExecutionWorkersInspection {
+    return this.owner.inspectWorkers();
+  }
+
+  recycleWorker(workerId: string): ExecutionWorkerRecycleResult {
+    return this.owner.recycleWorker(workerId);
   }
 
   shutdown(): Promise<void> {

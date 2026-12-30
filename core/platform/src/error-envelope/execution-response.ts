@@ -118,6 +118,7 @@ export type ExecutionErrorCode =
   | 'WORKER_START_FAILED'
   | 'WORKER_UNHEALTHY'
   | 'WORKER_UNAVAILABLE'
+  | 'WORKER_STATE_CONFLICT'
   | 'NO_HOST_AVAILABLE';
 
 /** Wire failure shared by subprocess and worker IPC: canonical user envelope plus private diagnostics. */

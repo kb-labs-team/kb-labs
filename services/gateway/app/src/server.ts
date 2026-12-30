@@ -698,6 +698,7 @@ export async function createServer(
       projectWsServer,
       {
         localMcpAuth: config.access?.localMcpAuth ?? "required",
+        ...(projectRouting ? { projectRouting } : {}),
         ...(userAuth
           ? {
               pdp: userAuth.pdp,

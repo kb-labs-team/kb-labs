@@ -742,6 +742,72 @@
       "tokenMissingError": "Gateway did not return an enrollment token",
       "issueTokenError": "Failed to issue single-use token",
       "docsLink": "Execution nodes documentation"
+    },
+    "policyUnavailableTitle": "Routing policy unavailable",
+    "policyUnavailableDescription": "Execution residency settings are unavailable in this context.",
+    "tabs": {
+      "workers": "Local Workers",
+      "nodes": "Remote Nodes",
+      "policy": "Routing & Policy"
+    },
+    "workers": {
+      "projectSelectAria": "Select project",
+      "projectPlaceholder": "Select project",
+      "warmAction": "Warm up",
+      "recycleAction": "Recycle",
+      "loading": "Loading local workers…",
+      "loadErrorTitle": "Failed to load local workers",
+      "invalidResponse": "Invalid worker-pool response",
+      "warmSuccess": "Worker pool warm-up requested",
+      "warmError": "Failed to warm up worker pool",
+      "recycleSuccess": "Worker {id} scheduled for recycle",
+      "recycleError": "Failed to recycle worker",
+      "conflictReload": "Worker state changed before this action ran. Refreshed latest state.",
+      "noProjectsTitle": "No projects available",
+      "noProjectsDescription": "Register a project to inspect its local execution workers.",
+      "runtimeStoppedTitle": "Project runtime is not running",
+      "runtimeStoppedDescription": "Viewing this tab does not cold-start the runtime. Click Warm up when you want to start and prewarm local workers.",
+      "notWorkerPoolTitle": "Active execution mode is {mode}",
+      "notWorkerPoolDescription": "Per-worker inspection and recycling are available when execution mode is set to worker-pool in Configuration.",
+      "emptyTitle": "No local workers running yet",
+      "emptyDescription": "Warm up the pool to pre-spawn workers before the first request arrives.",
+      "lastStartFailureTitle": "Last startup failure",
+      "openConfiguration": "Open Configuration",
+      "readOnlyHint": "Requires platform-settings:write permission to manage workers.",
+      "tableAria": "Local execution workers",
+      "metrics": {
+        "mode": "Execution mode",
+        "capacity": "Idle / Busy / Total",
+        "queue": "Queued",
+        "latency": "Avg / P95 latency"
+      },
+      "limits": {
+        "poolSize": "Pool size",
+        "maxRequests": "Max requests",
+        "maxUptime": "Max uptime",
+        "maxQueue": "Max queue",
+        "readOnlyNotice": "Worker sizing limits are read-only here and managed in platform configuration."
+      },
+      "state": {
+        "idle": "Idle",
+        "busy": "Busy",
+        "starting": "Starting",
+        "draining": "Draining",
+        "stopped": "Stopped"
+      },
+      "health": {
+        "healthy": "Healthy",
+        "unhealthy": "Degraded"
+      },
+      "col": {
+        "worker": "Worker",
+        "state": "State",
+        "health": "Health",
+        "requests": "Requests",
+        "uptime": "Uptime",
+        "lastError": "Last error",
+        "actions": "Actions"
+      }
     }
   },
   "navigation": {
