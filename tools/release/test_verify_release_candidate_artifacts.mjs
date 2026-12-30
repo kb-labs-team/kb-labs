@@ -326,6 +326,7 @@ test('S-375.1 validateMarketplaceArtifact accepts canary source on canary and fa
   const EXPECTED_PLUGINS = [
     '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/commit',
     '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/workflow-studio',
+    '@kb-labs/quality',
   ];
   const createdRoots = [];
   const makeFixture = (sourceURL, targetVersion) => {
