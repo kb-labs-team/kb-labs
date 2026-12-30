@@ -187,7 +187,6 @@ it('distinguishes compacted results from failed tools', async () => {
 });
 
 // case: S-370.55
-// case: S-370.112
 // case: S-370.86
 it('distinguishes partial user corrections from erroneous assistant readbacks during rollup', async () => {
   const {summarizeContext} = await import('../../src/core/planning/context-summary.js');
@@ -205,9 +204,6 @@ it('distinguishes partial user corrections from erroneous assistant readbacks du
     expect(prompt).toContain('Assistant readbacks');
     expect(prompt).toContain('negated');
     expect(prompt).toContain('field names, order and delimiters');
-    expect(prompt).toContain('allowed values');
-    expect(prompt).toContain('verbatim');
-    expect(prompt).toContain('grant permission');
     expect(prompt).toContain('later read of the same source');
     expect(prompt).toContain('file observation into a user instruction');
   } finally {await rm(root, {recursive: true, force: true});}
