@@ -1,6 +1,6 @@
 import { isToolPermittedByAccessProfile } from './access-profile.js';
 import { capabilityFilter, CORE_CAPABILITIES, type ToolLimits } from '../../tools/capabilities.js';
-import type { ToolRunScope } from '../../contracts/tool-pack.js';
+import type { McpTarget, ToolRunScope } from '../../contracts/tool-pack.js';
 /**
  * ToolManager — single enforcement layer for tool registration and execution.
  *
@@ -72,7 +72,7 @@ export interface ToolManagerOptions {
   /** Called before each tool execution when pack has auditTrail: true */
   onAudit?: (toolName: string, packId: string, input: Record<string, unknown>) => void;
   /** Enforce execution authority after pack restrictions and before the tool runs. */
-  authorize?: (tool: ResolvedTool, input: Record<string, unknown>) => Promise<{ allowed: boolean; reason: string }>;
+  authorize?: (tool: ResolvedTool, input: Record<string, unknown>, mcpTarget?: McpTarget) => Promise<{ allowed: boolean; reason: string }>;
   /**
    * Active caller RBAC permission context (`ManifestV3.rbac`).
    * When provided, privileged tools require the matching declared Tier-2 permission
@@ -207,6 +207,7 @@ export class ToolManager {
       ...(pack.source === 'mcp' && pack.mcpServerId ? {
         mcpServerId: pack.mcpServerId,
         mcpOperation: tool.mcpOperation,
+        resolveMcpTarget: tool.resolveMcpTarget,
       } : {}),
       namespace: pack.namespace,
       definition,
@@ -332,7 +333,11 @@ export class ToolManager {
     }
 
     if (this.options.authorize) {
-      const decision = await this.options.authorize(tool, input);
+      const target = await tool.resolveMcpTarget?.(input);
+      if (target && 'error' in target) {
+        return { success: false, error: target.error, metadata: { policyDenied: true } };
+      }
+      const decision = await this.options.authorize(tool, input, target);
       if (!decision.allowed) {
         return { success: false, error: 'Tool policy: ' + decision.reason, metadata: { policyDenied: true } };
       }

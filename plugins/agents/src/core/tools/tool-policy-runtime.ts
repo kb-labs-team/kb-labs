@@ -99,10 +99,16 @@ export function createToolConfirmation(
     const activityId = await getActivityId();
     if (!activity || !activityId || request.signal?.aborted) { throw new ConfirmationError('unavailable for this run'); }
     const fingerprint = () => createHash('sha256').update(JSON.stringify([
-      scope.projectId, scope.runId, request.name, request.input,
+      scope.projectId, scope.runId, request.name, request.mcpTarget, request.input,
     ])).digest('hex');
     const digest = fingerprint();
-    const details = describeOperation(request);
+    const target = request.mcpTarget;
+    if (target && ![target.serverId, target.toolName].every(value =>
+      /^[A-Za-z0-9._-]{1,128}$/.test(value) && sanitizeOperationValue(value) === value)) {
+      throw new ConfirmationError('no longer valid');
+    }
+    const question = target ? `Allow MCP ${target.serverId} / ${target.toolName}?` : `Allow ${request.name}?`;
+    const details = request.isMcp ? '' : describeOperation(request);
     const expires = Date.now() + 60_000;
     const risk = assessment ? `Risk: ${assessment.risk}.` : '';
     const choices = operation ? ['approve', 'approve_project', 'decline'] : ['approve', 'decline'];
@@ -134,7 +140,7 @@ export function createToolConfirmation(
         ? { cwd: sanitizeOperationValue(request.input.cwd) } : {}),
       ...(assessment ? { risk: assessment.risk } : {}),
       ...(operation ? { rememberable: true } : {}),
-      prompt: [`Allow ${request.name}?`, details, risk]
+      prompt: [question, details, risk]
         .filter(Boolean).join(' '),
     };
     try {

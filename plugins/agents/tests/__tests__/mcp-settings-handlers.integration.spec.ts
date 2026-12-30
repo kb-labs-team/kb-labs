@@ -117,6 +117,7 @@ async function startHttpMcpServer(toolNames: string[]) {
 }
 
 describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', () => {
+  // case: S-369.20
   // case: S-369.19
   it('only dispatches approved Auto calls while the project MCP grant is still valid', async () => {
     const { service } = await fixture();
@@ -146,6 +147,7 @@ describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', (
       expect(await manager.execute('record_lookup', { target: 'once' })).toMatchObject({ success: true });
       expect(await manager.execute('record_lookup', { target: 'revoked' })).toMatchObject({ success: false });
       expect(host.calls).toEqual([{ name: 'record_lookup', args: { target: 'once' } }]);
+      expect(await manager.execute('record_lookup', { target: 'already revoked' })).toMatchObject({ success: false });
       expect(confirm).toHaveBeenCalledTimes(3);
       expect(classify).not.toHaveBeenCalled();
     } finally { await Promise.all(packs.map(pack => pack.dispose())); }
@@ -211,6 +213,7 @@ describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', (
       expect(await packs[0]!.tools[0]!.execute({})).toMatchObject({ success: false });
     } finally { await Promise.all(packs.map(pack => pack.dispose())); }
   });
+  // case: S-369.20
   // case: S-374.6
   it('handles >32-tool HTTP catalogs with bounded search, no execution on search, allowlist enforcement, and small direct catalogs', async () => {
     const { projectRoot, ctx, service } = await fixture();
@@ -257,7 +260,13 @@ describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', (
 
     const packs = await service.activePacks();
     try {
-      const manager = new ToolManager();
+      const confirm = vi.fn(async () => true);
+      const manager = new ToolManager({
+        authorize: (tool, input, mcpTarget) => authorizeTool({
+          name: tool.shortName, input, capability: tool.capability, readOnly: tool.readOnly,
+          isMcp: tool.source === 'mcp', accessProfile: 'dev', mcpTarget,
+        }, 'ask', { confirm }),
+      });
       packs.forEach(pack => manager.register(pack));
       await manager.initializeAll();
 
@@ -297,7 +306,12 @@ describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', (
       expect(okCall).toMatchObject({ success: true, output: 'called:workflow__runs_op_7:r1' });
       expect(await manager.execute(largeCallTool!, { name: largeNames[39], arguments: {} })).toMatchObject({ success: false });
       expect(await manager.execute(largeCallTool!, { name: 'does_not_exist', arguments: {} })).toMatchObject({ success: false });
+      expect(await manager.execute(largeCallTool!, { name: largeNames[7], arguments: [] })).toMatchObject({ success: false });
+      expect(await manager.execute(largeCallTool!, { name: 'alpha_read', arguments: {} })).toMatchObject({ success: false });
       expect(large.calls).toHaveLength(1);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        mcpTarget: { serverId: largeConfig.id, toolName: largeNames[7] },
+      }), undefined);
 
       expect((await authorizeTool({ name: largeNames[7]!, readOnly: false, capability: 'mcp', withinGrantedScope: true, input: {} }, 'ask')).allowed).toBe(false);
       expect((await authorizeTool({ name: largeNames[7]!, readOnly: false, capability: 'mcp', withinGrantedScope: true, input: {} }, 'full')).allowed).toBe(true);
@@ -399,6 +413,7 @@ describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', (
   });
 });
 
+// case: S-369.20
 // case: S-413.6
 it('uses the project connections in isolated Codex Ask and checks consent and revocation at dispatch', async () => {
   const { ctx, projectRoot, service, root } = await fixture();
@@ -471,6 +486,9 @@ createInterface({ input: process.stdin }).on('line', line => {
       const state = RunManager.get(result.runId);
       expect(prompt, state?.error).toHaveBeenCalledOnce();
       expect(prompt.mock.calls[0]?.[0]).toMatchObject({ operatorOnly: true });
+      const events = await state!.sessionManager.getSessionEvents(result.sessionId);
+      const views = events.flatMap(e => e.type === 'tool:confirmation' && e.data.pending ? [e.data.interaction.prompt] : []);
+      expect(views).toEqual(['Allow MCP records / record_lookup?']);
       expect(state?.status).toBe(action === 'approve' ? 'completed' : 'failed');
       expect(host.calls).toEqual([{ name: 'record_lookup', args: { target: 'current' } }]);
     }

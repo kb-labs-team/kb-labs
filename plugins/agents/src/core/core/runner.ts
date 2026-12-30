@@ -60,7 +60,7 @@ import { ToolManager, resolveRequiredToolRbacPermission } from '../tools/tool-ma
 import { runPlanTool } from '../tools/run-plan.js';
 import type { VerificationProfile } from '../tools/verification-profile.js';
 import { createCoreToolPack } from '../tools/core-tool-pack.js';
-import { authorizeTool, hasGrantedToolScope, mayRunWithoutConfirmation } from '../tools/tool-authority.js';
+import { authorizeTool, hasGrantedToolScope, mayRunWithoutConfirmation, type ToolAuthorityRequest } from '../tools/tool-authority.js';
 import { assessToolRisk } from '../tools/tool-policy-runtime.js';
 import { collectProjectInstructions, listProjectSkills } from '../prompt/project-instructions.js';
 import { SUB_AGENT_PRESETS } from '../../tools/config.js';
@@ -363,13 +363,16 @@ export class SDKAgentRunner implements IAgentRunner {
     // ── 2. ToolManager ───────────────────────────────────────────────────────
     const toolManager = new ToolManager({
       ...(this.config.rbac ? { rbac: this.config.rbac } : {}),
-      authorize: async (tool, input) => {
+      authorize: async (tool, input, mcpTarget) => {
         if (tool.shortName === 'report') { await runtimeEngine?.waitForEvidence(); }
-        return this.authorizeToolCall(tool.shortName, tool.readOnly, tool.capability, input, false,
-          tool.source === 'mcp', profile?.isolated === true && tool.packId === profile.pack.id && tool.shortName === profile.name);
+        return this.authorizeToolCall({
+          name: tool.shortName, readOnly: tool.readOnly, capability: tool.capability, input,
+          isMcp: tool.source === 'mcp', mcpTarget,
+          scopedVerification: profile?.isolated === true && tool.packId === profile.pack.id && tool.shortName === profile.name,
+        });
       },
-      onAudit: (toolName, packId, input) => {
-        logger?.debug?.(`[audit] pack=${packId} tool=${toolName} input=${JSON.stringify(input)}`);
+      onAudit: (toolName, packId) => {
+        logger?.debug?.(`[audit] pack=${packId} tool=${toolName}`);
       },
     });
 
@@ -587,7 +590,7 @@ export class SDKAgentRunner implements IAgentRunner {
       const decision = isToolPermittedByAccessProfile(this.config.toolPolicy?.accessProfile ?? 'all', access);
       if (!decision.allowed) { return decision.reason ?? 'Blocked by thread access profile'; }
       if (noChannel && !mayRunWithoutConfirmation({
-        ...access, withinGrantedScope: access.isMcp || hasGrantedToolScope(tool.shortName, tool.capability),
+        ...access, withinGrantedScope: hasGrantedToolScope(tool.shortName, tool.capability),
       }, Boolean(this.config.toolPolicy?.isApproved))) {
         return 'Tool policy: This operation requires confirmation. No confirmation channel is available.';
       }
@@ -1037,15 +1040,12 @@ export class SDKAgentRunner implements IAgentRunner {
     }
   }
 
-  private async authorizeToolCall(
-    name: string, readOnly: boolean, capability: string | undefined, input: Record<string, unknown>, hardDenied = false,
-    approvedMcpScope = false, scopedVerification = false,
-  ) {
-    const decision = await authorizeTool({ name, readOnly, capability, input, hardDenied, scopedVerification,
-      workingDir: this.config.workingDir,
-      withinGrantedScope: approvedMcpScope || hasGrantedToolScope(name, capability),
+  private async authorizeToolCall(request: ToolAuthorityRequest) {
+    const { name, capability } = request;
+    const decision = await authorizeTool({
+      ...request, workingDir: this.config.workingDir,
+      withinGrantedScope: hasGrantedToolScope(name, capability),
       accessProfile: this.config.toolPolicy?.accessProfile,
-      isMcp: approvedMcpScope,
       signal: this.abortController.signal,
     }, this.config.toolPolicy?.mode ?? 'auto', {
       classify: async request => {
@@ -1113,7 +1113,10 @@ export class SDKAgentRunner implements IAgentRunner {
           rbacDenied = !permissionSet.has('*') && !permissionSet.has(required);
         }
       }
-      return this.authorizeToolCall(name, tool?.readOnly ?? false, tool?.capability, input, !tool || planDenied || rbacDenied || Boolean(permitted && !permitted.has(name)));
+      return this.authorizeToolCall({
+        name, readOnly: tool?.readOnly ?? false, capability: tool?.capability, input,
+        hardDenied: !tool || planDenied || rbacDenied || Boolean(permitted && !permitted.has(name)),
+      });
     });
 
     const handler = await getModeHandler(this.config.mode);

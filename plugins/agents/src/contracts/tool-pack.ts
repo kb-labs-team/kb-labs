@@ -14,6 +14,11 @@ export interface McpToolIdentity {
   readonly mcpOperation?: 'search' | 'call' | 'direct';
 }
 
+export interface McpTarget {
+  readonly serverId: string;
+  readonly toolName: string;
+}
+
 /** Invocation state for the built-in tools. Never part of model or MCP arguments. */
 export interface ToolRunScope {
   readonly task: string;
@@ -73,6 +78,8 @@ export interface ToolPack {
  */
 export interface PackedTool {
   readonly mcpOperation?: McpToolIdentity['mcpOperation'];
+  /** Resolve the exact approved operation before asking the operator. Execution still rechecks the grant. */
+  readonly resolveMcpTarget?: (input: Record<string, unknown>) => Promise<McpTarget | { error: string }>;
   /** Host-declared network requirement. A network-restricted pack must explicitly mark local operations false. */
   readonly requiresNetwork?: boolean;
   readonly verification?: ToolVerificationRole;
@@ -152,7 +159,7 @@ export interface ToolFilter {
  * A tool after namespace resolution, ready for execution.
  * Produced by ToolManager.register() and used by ToolManager.execute().
  */
-export interface ResolvedTool extends McpToolIdentity {
+export interface ResolvedTool extends McpToolIdentity, Pick<PackedTool, 'resolveMcpTarget'> {
   /** Host-declared network requirement. A network-restricted pack must explicitly mark local operations false. */
   readonly requiresNetwork?: boolean;
   readonly verification?: ToolVerificationRole;

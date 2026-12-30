@@ -340,17 +340,37 @@ export class MCPToolPack implements ToolPack {
         }, required: ['name', 'arguments'] },
       } },
       readOnly: false, capability: 'mcp',
+      resolveMcpTarget: async input => {
+        const match = this.catalogCall(input);
+        return 'error' in match ? match : this.checkGrant(match.name);
+      },
       execute: async input => {
-        if (typeof input.name !== 'string' || !this._tools.some(tool => tool.definition.function.name === input.name)) {
-          return { success: false, error: 'Unknown or unapproved MCP tool' };
-        }
-        if (!input.arguments || typeof input.arguments !== 'object' || Array.isArray(input.arguments)) {
-          return { success: false, error: 'MCP tool arguments must be an object' };
-        }
-        return this.callTool(input.name, input.arguments as Record<string, unknown>);
+        const match = this.catalogCall(input);
+        if ('error' in match) { return { success: false, error: match.error }; }
+        return this.callTool(match.name, match.args);
       },
     };
     return [search, call];
+  }
+
+  private catalogCall(input: Record<string, unknown>):
+    { name: string; args: Record<string, unknown> } | { error: string } {
+    if (typeof input.name !== 'string' || !this._tools.some(tool => tool.definition.function.name === input.name)) {
+      return { error: 'Unknown or unapproved MCP tool' };
+    }
+    if (!input.arguments || typeof input.arguments !== 'object' || Array.isArray(input.arguments)) {
+      return { error: 'MCP tool arguments must be an object' };
+    }
+    return { name: input.name, args: input.arguments as Record<string, unknown> };
+  }
+
+  private async checkGrant(toolName: string) {
+    try {
+      if (this.callbacks.canCall && !await this.callbacks.canCall(toolName)) {
+        return { error: 'MCP tool permission has been revoked' };
+      }
+    } catch { return { error: 'Could not verify MCP tool permission' }; }
+    return { serverId: this.mcpServerId, toolName };
   }
 
   private wrapTool(
@@ -361,6 +381,7 @@ export class MCPToolPack implements ToolPack {
 
     return {
       mcpOperation: 'direct',
+      resolveMcpTarget: () => this.checkGrant(toolName),
       requiresNetwork: true,
       definition: {
         type: 'function',
@@ -396,9 +417,8 @@ export class MCPToolPack implements ToolPack {
       };
     }
 
-    if (this.callbacks.canCall && !await this.callbacks.canCall(toolName)) {
-      return { success: false, error: 'MCP tool permission has been revoked' };
-    }
+    const grant = await this.checkGrant(toolName);
+    if ('error' in grant) { return { success: false, error: grant.error }; }
 
     // Audit logging (input redacted)
     if (this.permissions.auditTrail && this.callbacks.onAudit) {

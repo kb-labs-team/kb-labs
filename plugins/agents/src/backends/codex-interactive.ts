@@ -37,9 +37,9 @@ export async function runIsolatedTurn(
 ): Promise<TaskResult> {
   const started = Date.now();
   const manager = new ToolManager({
-    authorize: async (tool, input) => {
+    authorize: async (tool, input, mcpTarget) => {
       const decision = await authorizeTool({
-        name: tool.shortName, capability: tool.capability, readOnly: tool.readOnly, isMcp: tool.source === 'mcp',
+        name: tool.shortName, capability: tool.capability, readOnly: tool.readOnly, isMcp: tool.source === 'mcp', mcpTarget,
         accessProfile: config.accessProfileId, workingDir: config.workingDir, input, signal,
       }, 'ask', interactive);
       if (signal.aborted || child.exitCode !== null || child.signalCode !== null) {

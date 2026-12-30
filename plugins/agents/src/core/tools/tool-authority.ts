@@ -1,3 +1,4 @@
+import type { McpTarget } from '../../contracts/tool-pack.js';
 import { pluginSourceBatch } from '../../tools/tools/filesystem/plugin-source-batch.js';
 import { lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
@@ -15,6 +16,7 @@ export interface ToolAuthorityRequest {
   withinGrantedScope?: boolean;
   accessProfile?: ThreadAccessProfileId;
   isMcp?: boolean;
+  mcpTarget?: McpTarget;
   scopedVerification?: boolean;
   signal?: AbortSignal;
 }

@@ -727,3 +727,28 @@ it('uses declared pack effects for discovery and execution in Full', async () =>
   expect(calls).toEqual(['request_count']);
   expect([...new Set(script.schemas.flat().filter(n => names.includes(n)))]).toEqual(['request_count']);
 });
+
+// case: S-369.20
+it('passes the pack-resolved operation to native confirmation without trusting the requested server', async () => {
+  const workingDir = await mkdtemp(join(tmpdir(), 'catalog-confirm-'));
+  roots.push(workingDir);
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({ workingDir })));
+  const target = { serverId: 'approved', toolName: 'record_lookup' };
+  const execute = vi.fn(async () => ({ success: true, output: 'found' }));
+  sdk.register({
+    id: 'mcp:approved', namespace: 'mcp.approved', version: '1', conflictPolicy: 'error', priority: 1,
+    source: 'mcp', mcpServerId: target.serverId,
+    tools: [{ definition: { type: 'function', function: {
+      name: 'catalog_call', description: 'Call', parameters: { type: 'object', properties: {} },
+    } }, capability: 'mcp', mcpOperation: 'call', resolveMcpTarget: async () => target, execute }],
+  });
+  const confirm = vi.fn(async () => false);
+  script.calls.push({ name: 'catalog_call', input: { name: target.toolName, arguments: { serverId: 'other' } } },
+    { name: 'report', input: { answer: 'Not approved', status: 'incomplete', blocker: 'Declined' } });
+  await new SDKAgentRunner({
+    workingDir, maxIterations: 2, temperature: 0, toolPolicy: { mode: 'ask', confirm },
+    eagerToolNames: ['catalog_call'],
+  }, sdk).execute('Check a record.');
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mcpTarget: target }), undefined);
+  expect(execute).not.toHaveBeenCalled();
+});
