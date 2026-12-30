@@ -1,5 +1,14 @@
 # Product decisions log
 
+## 2026-12-30
+
+### Retire `FirstWinMissionCard` from the Studio Dashboard (`S-415.2`, `S-415.3`)
+
+- **Dashboard stays calm and operational:** The always-on `FirstWinMissionCard` checklist and dismiss/restore bar are removed from `/` so returning operators see `ProjectOverviewStrip`, installed apps, and recent activity immediately without persistent onboarding clutter.
+- **`GET /api/v1/onboarding` (`S-415.1`) and Cursor MCP deeplink (`S-415.4`) remain active.** Future onboarding guidance belongs in a dedicated first-run flow rather than an inline Dashboard card.
+
+Cases: S-415.
+
 ## 2026-12-29
 
 ### `@kb-labs/quality` v2 engineering standards plane, `@kb-labs/qa` boundary cut, and Marketplace availability (`7 → 8`)
@@ -106,7 +115,7 @@ Standard: [protective-testing-and-zero-mock-e2e.md](../standards/protective-test
 
 Following a live UX audit across `local` and `secured` modes (unauthenticated onboarding, Owner, and non-admin Developer personas on desktop and mobile):
 
-- **Streamlined Administration IA:** Groups platform operations (`Overview`, `Adapters`, `MCP & Agents`, `Execution & Nodes`), `Team & Access` (`People` with `Members | Invites` tabs in secured mode, `Roles & permissions`, and secured-only `Platform apps` hidden in `local` mode), and `Diagnostics` (`System Events`, `State Broker`, `Configuration`, `API routes`). `Execution residency` merges into `Execution & Nodes` alongside worker nodes.
+- **Streamlined Administration IA:** Groups platform operations (`Overview`, `Adapters`, `MCP & Agents`, `Execution & Nodes`), `Team & Access` (`People` with `Members | Invites` tabs in secured mode, `Roles & permissions`, and secured-only `Platform apps` hidden in `local` mode), and `Diagnostics` (`State Broker`, `Configuration`, `API routes`, `Updates`; the standalone `System Events` SSE debug page was retired). `Execution residency` merges into `Execution & Nodes` alongside worker nodes.
 - **Streamlined Settings IA:** Consolidates `Appearance`, `Backup & Reset`, and the developer `DevTools` toggle into `General` (`/settings`), redirecting legacy `/settings/privacy`, `/settings/experimental`, and `/settings/execution` routes cleanly. `Account` lists `API tokens`, `Personal MCP servers` (renamed from `My connections`), and secured-only `Sessions` and `Password`. `Project access` remains under `Project` when permitted.
 - **Mode-aware & scope-honest shell:** The header project switcher renders only on project-scoped admin/settings routes (`MCP & Agents`, `Personal MCP servers`, `Project access`) and stays hidden on global/device routes. Disabled secured-only sections (`Platform apps`) are omitted from `local`-mode navigation. Global `/logs/stream` SSE subscriptions are gated on `USERS_READ` in secured mode to prevent non-admin `403` reconnect loops.
 - **Auth-aware data fetching:** Studio IAM/account screens move onto typed TanStack Query hooks with explicit runtime envelope normalizers (`use-auth-queries.ts`), eliminating ad-hoc `authClient.fetch<T>` casts that caused blank `/account/sessions` rendering against Gateway's `{ sessions }` envelope. `@kb-labs/studio-hooks` `useData`/`useMutateData` support an injectable auth-aware fetch adapter registered by `studio/app`.
@@ -2137,7 +2146,7 @@ user and project, or its first accessible page. The URL determines the active
 section and panel, including after reload and browser navigation.
 
 Home contains Dashboard, Activity and Projects. Workflows, Observability
-and Analytics keep their own pages. System Events remain under Administration.
+and Analytics keep their own pages.
 Only Apps groups the pages contributed by manifests. Saved custom categories
 apply inside Apps. Marketplace keeps catalog destinations and recent packages
 in its panel and type filters in the page.

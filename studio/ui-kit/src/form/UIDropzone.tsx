@@ -135,7 +135,7 @@ export function UIDropzone({ children, onFiles, label = 'Drop files here', disab
         if (!disabled && files.length) { filesCallback.current(files); }
       }} />
     {dragging && !disabled && typeof document !== 'undefined' && createPortal(
-      <div ref={refs.setFloating} role="status" style={{ ...floatingStyles, boxSizing: 'border-box', zIndex: 1100,
+      <div ref={refs.setFloating} role="status" style={{ ...floatingStyles, boxSizing: 'border-box', zIndex: 'var(--z-top, 900)' as unknown as React.CSSProperties['zIndex'],
         pointerEvents: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center',
         border: `2px dashed ${token.colorPrimary}`, borderRadius: token.borderRadiusLG,
         background: token.colorBgElevated, color: token.colorText, fontSize: 14, fontWeight: 500 }}>

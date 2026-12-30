@@ -1,3 +1,12 @@
+.root.root :global(.ant-modal-mask),
+.root.root :global(.ant-modal-wrap) {
+  z-index: var(--z-top, 900) !important;
+}
+
+.root.root :global(.ant-modal) {
+  z-index: calc(var(--z-top, 900) + 1) !important;
+}
+
 .modal {
   top: 12vh;
   max-width: calc(100vw - 32px);
@@ -72,10 +81,12 @@
 }
 
 .list {
-  min-height: min(100px, calc(80dvh - 92px));
-  max-height: min(448px, calc(80dvh - 92px));
+  height: min(380px, calc(80dvh - 104px));
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-secondary) transparent;
   padding: 8px;
 }
 
@@ -136,6 +147,10 @@
 }
 
 .empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
   padding: 32px 12px;
   color: var(--text-secondary);
   font-size: 14px;
@@ -178,6 +193,7 @@
   }
 
   .list {
+    height: auto;
     max-height: calc(100dvh - 120px);
   }
 

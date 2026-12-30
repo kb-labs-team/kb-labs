@@ -169,15 +169,15 @@ function renderControl<TValues extends object>(
     case 'textarea':
       return <UIInputTextArea {...field.inputProps} placeholder={field.placeholder ?? field.inputProps?.placeholder} disabled={disabled} />;
     case 'number':
-      return <UIInputNumber {...field.inputProps} placeholder={field.placeholder ?? field.inputProps?.placeholder} disabled={disabled} />;
+      return <UIInputNumber {...field.inputProps} style={{ width: '100%', ...field.inputProps?.style }} placeholder={field.placeholder ?? field.inputProps?.placeholder} disabled={disabled} />;
     case 'select':
-      return <UISelect {...field.inputProps} options={field.options} loading={field.loadingOptions ?? field.inputProps?.loading} placeholder={field.placeholder ?? field.inputProps?.placeholder} disabled={disabled} />;
+      return <UISelect fullWidth {...field.inputProps} options={field.options} loading={field.loadingOptions ?? field.inputProps?.loading} placeholder={field.placeholder ?? field.inputProps?.placeholder} disabled={disabled} />;
     case 'checkbox':
       return <UICheckbox {...field.inputProps} disabled={disabled} />;
     case 'switch':
       return <UISwitch {...field.inputProps} disabled={disabled} />;
     case 'date':
-      return <UIDatePicker {...field.inputProps} placeholder={field.placeholder ?? field.inputProps?.placeholder} disabled={disabled} />;
+      return <UIDatePicker {...field.inputProps} style={{ width: '100%', ...field.inputProps?.style }} placeholder={field.placeholder ?? field.inputProps?.placeholder} disabled={disabled} />;
     case 'radio':
       return <UIRadioGroup options={field.options} disabled={disabled} />;
     case 'custom':

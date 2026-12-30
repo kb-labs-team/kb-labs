@@ -12,7 +12,7 @@ import { EventBusProvider } from '@kb-labs/studio-event-bus';
 import { router } from './router';
 import { DevToolsProvider } from './providers/devtools-provider';
 import { DevToolsPanel } from './components/devtools/devtools-panel';
-import { ProjectContextProvider } from './providers/project-context-provider';
+import { ProjectContextProvider, readStoredProjectId } from './providers/project-context-provider';
 import { setStudioFetchAdapter } from '@kb-labs/studio-hooks';
 import { authAwareFetchAdapter } from './auth/use-auth-queries';
 import { CloudOutageFallbackHost } from './modules/settings/components/cloud-outage-fallback-host';
@@ -56,7 +56,7 @@ export function App() {
     <SettingsProvider>
       <StudioAppLocaleProvider>
         <KBConfigProvider defaultTheme="auto" storageKey="studio-ui-theme">
-          <AuthProvider>
+          <AuthProvider initialProjectId={readStoredProjectId()}>
             <QueryClientProvider client={queryClient}>
               <AuthCacheSync />
               <ProjectContextProvider>

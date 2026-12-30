@@ -12,7 +12,7 @@ interface ProjectContextValue {
 
 const ProjectContext = createContext<ProjectContextValue | null>(null);
 
-function readProjectId(): string | null {
+export function readStoredProjectId(): string | null {
   try {
     return window.localStorage.getItem(STORAGE_KEY);
   } catch {
@@ -22,7 +22,7 @@ function readProjectId(): string | null {
 
 export function ProjectContextProvider({ children }: { children: ReactNode }) {
   const auth = useContext(AuthContext);
-  const [projectId, updateProjectId] = useState<string | null>(readProjectId);
+  const [projectId, updateProjectId] = useState<string | null>(readStoredProjectId);
   const [isSwitchingProject, setIsSwitchingProject] = useState(false);
   const finishProjectSwitch = useCallback(() => setIsSwitchingProject(false), []);
   const refreshPermissions = auth?.status === 'authenticated' ? auth.refreshPermissions : undefined;

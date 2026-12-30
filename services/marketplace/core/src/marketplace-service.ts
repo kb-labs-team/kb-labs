@@ -274,6 +274,67 @@ function pluginRegistryRequiredError(spec: string, scope: MarketplaceScope): Err
 // Service
 // ---------------------------------------------------------------------------
 
+interface LocalEnrichedMeta {
+  version?: string;
+  integrity?: string;
+  primaryKind?: EntityKind;
+  provides?: EntityKind[];
+}
+
+const LOCAL_META_CACHE_TTL_MS = 30_000;
+const IGNORED_FINGERPRINT_DIRS = new Set(['node_modules', '.git']);
+
+async function collectStatFingerprintEntries(
+  dirPath: string,
+  relativePrefix: string,
+  out: string[],
+): Promise<void> {
+  let names: string[];
+  try {
+    names = (await fs.readdir(dirPath))
+      .filter((name) => !IGNORED_FINGERPRINT_DIRS.has(name))
+      .sort();
+  } catch {
+    out.push(`unreadable:${relativePrefix}`);
+    return;
+  }
+
+  const results = await Promise.all(
+    names.map(async (name) => {
+      const absPath = path.join(dirPath, name);
+      const relPath = relativePrefix ? `${relativePrefix}/${name}` : name;
+      try {
+        const info = await fs.lstat(absPath);
+        if (info.isSymbolicLink()) {
+          return { kind: 'symlink' as const, relPath, absPath, token: `symlink:${relPath}:${info.mtimeMs}:${info.size}` };
+        }
+        if (info.isDirectory()) {
+          return { kind: 'dir' as const, relPath, absPath, token: `dir:${relPath}:${info.mtimeMs}` };
+        }
+        return { kind: 'file' as const, relPath, absPath, token: `file:${relPath}:${info.mtimeMs}:${info.size}` };
+      } catch {
+        return { kind: 'missing' as const, relPath, absPath, token: `missing:${relPath}` };
+      }
+    }),
+  );
+
+  const subdirs: Array<{ absPath: string; relPath: string }> = [];
+  for (const item of results) {
+    out.push(item.token);
+    if (item.kind === 'dir') {
+      subdirs.push({ absPath: item.absPath, relPath: item.relPath });
+    }
+  }
+  await Promise.all(subdirs.map((sub) => collectStatFingerprintEntries(sub.absPath, sub.relPath, out)));
+}
+
+async function computeLocalMetaFingerprint(packageRoot: string): Promise<string> {
+  const entries: string[] = [];
+  await collectStatFingerprintEntries(packageRoot, '', entries);
+  entries.sort();
+  return crypto.createHash('sha256').update(entries.join('\n')).digest('hex').slice(0, 24);
+}
+
 export class MarketplaceService implements MarketplaceServiceAPI {
   private readonly roots: ServiceRoots;
   private sources: MarketplaceSource[];
@@ -293,6 +354,8 @@ export class MarketplaceService implements MarketplaceServiceAPI {
    * per-scope promise queue is the correct transaction boundary here.
    */
   private readonly mutationTails = new Map<string, Promise<void>>();
+  private readonly localMetaCache = new Map<string, { fingerprint: string; expiresAt: number; value: LocalEnrichedMeta }>();
+  private readonly localMetaInFlight = new Map<string, Promise<LocalEnrichedMeta>>();
   private sourceReloadTail: Promise<void> = Promise.resolve();
 
   constructor(opts: MarketplaceServiceOptions) {
@@ -1737,6 +1800,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     try {
       return await withMarketplaceMutationFileLock(expectedLockPath, externalLock?.token, action);
     } finally {
+      this.localMetaCache.clear();
       release();
       if (this.mutationTails.get(expectedLockPath) === queuedTail) {
         this.mutationTails.delete(expectedLockPath);
@@ -1961,39 +2025,33 @@ export class MarketplaceService implements MarketplaceServiceAPI {
     }
 
     const merged = mergeScopedEntries(perScope);
-    const enriched: ScopedMarketplaceEntry[] = [];
-    for (const entry of merged.entries) {
+    const enrichedOrNull = await Promise.all(merged.entries.map(async (entry): Promise<ScopedMarketplaceEntry | null> => {
       const entryScopeRoot = resolveScopeRoot(this.roots, { scope: entry.scope, projectRoot: ctx.projectRoot });
       const packageRoot = await this.resolveEntryPath(entryScopeRoot, entry);
+      const needsKindDetection = entry.primaryKind !== 'adapter' && Boolean(packageRoot) && (Boolean(filter?.kind) || !entry.primaryKind);
+
+      let localMeta: LocalEnrichedMeta | null = null;
+      if (entry.source === 'local' && packageRoot) {
+        localMeta = await this.resolveLocalEnrichedMeta(packageRoot, entry, needsKindDetection);
+      }
+
       const detectedKind = entry.primaryKind === 'adapter'
         ? 'adapter'
-        : packageRoot && (filter?.kind || !entry.primaryKind)
-          ? await this.detectKindForExistingEntry(packageRoot, entry.primaryKind)
-          : (entry.primaryKind ?? null);
+        : localMeta?.primaryKind
+          ?? (needsKindDetection && packageRoot
+            ? await this.detectKindForExistingEntry(packageRoot, entry.primaryKind)
+            : (entry.primaryKind ?? null));
+
       if (filter?.kind && (!packageRoot || detectedKind !== filter.kind)) {
-        continue;
+        return null;
       }
+
       let next: ScopedMarketplaceEntry = entry;
-      if (entry.source === 'local' && packageRoot) {
-        let version = entry.version;
-        let integrity = entry.integrity;
-        let primaryKind = entry.primaryKind;
-        let provides = entry.provides;
-        try {
-          const pkgJson = JSON.parse(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf-8')) as { version?: unknown };
-          if (typeof pkgJson.version === 'string' && pkgJson.version.trim()) {
-            version = pkgJson.version.trim();
-          }
-          integrity = integrity ?? await computeIntegrity(packageRoot).catch(() => undefined);
-          primaryKind = primaryKind ?? detectedKind ?? undefined;
-          if (!provides && primaryKind) {
-            const kind: EntityKind = primaryKind;
-            const strategy = this.strategies.get(kind);
-            provides = strategy ? await strategy.extractProvides(packageRoot).catch((): EntityKind[] => [kind]) : [kind];
-          }
-        } catch {
-          // Leave missing/unreadable local package entry as-is; doctor reports it.
-        }
+      if (entry.source === 'local' && packageRoot && localMeta) {
+        const version = localMeta.version ?? entry.version;
+        const integrity = entry.integrity ?? localMeta.integrity;
+        const primaryKind = entry.primaryKind ?? localMeta.primaryKind ?? detectedKind ?? undefined;
+        const provides = entry.provides ?? localMeta.provides;
         next = {
           ...next,
           ...(version ? { version } : {}),
@@ -2019,14 +2077,93 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         signatureStatus: 'signatureStatus' in next ? next.signatureStatus : undefined,
       });
       const isReleaseDefault = next.source === 'marketplace' && 'managedBy' in next && next.managedBy === 'release-default';
-      next = {
+      return {
         ...next,
         trustApprovalRequired,
         ...(isReleaseDefault ? { trustReason: 'release-default' as const } : {}),
       };
-      enriched.push(next);
+    }));
+    return enrichedOrNull.filter((entry): entry is ScopedMarketplaceEntry => entry !== null);
+  }
+
+  private async resolveLocalEnrichedMeta(
+    packageRoot: string,
+    entry: ScopedMarketplaceEntry,
+    detectKind: boolean,
+  ): Promise<LocalEnrichedMeta> {
+    const fingerprint = await computeLocalMetaFingerprint(packageRoot);
+    const cacheKey = `${packageRoot}:${entry.primaryKind ?? ''}:${entry.integrity ? 'has-int' : 'no-int'}:${detectKind ? 'dk' : 'no-dk'}`;
+    const cached = this.localMetaCache.get(cacheKey);
+    if (cached && cached.fingerprint === fingerprint && cached.expiresAt > Date.now()) {
+      return cached.value;
     }
-    return enriched;
+
+    const inFlightKey = `${cacheKey}:${fingerprint}`;
+    const existing = this.localMetaInFlight.get(inFlightKey);
+    if (existing) {
+      return existing;
+    }
+
+    const work = (async (): Promise<LocalEnrichedMeta> => {
+      const readVersion = async (): Promise<string | undefined> => {
+        try {
+          const pkgJson = JSON.parse(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf-8')) as { version?: unknown };
+          return typeof pkgJson.version === 'string' && pkgJson.version.trim() ? pkgJson.version.trim() : undefined;
+        } catch {
+          return undefined;
+        }
+      };
+
+      const resolveKind = async (): Promise<EntityKind | undefined> => {
+        if (entry.primaryKind === 'adapter') {
+          return 'adapter';
+        }
+        if (!detectKind && entry.primaryKind) {
+          return entry.primaryKind;
+        }
+        try {
+          return (await this.detectKindForExistingEntry(packageRoot, entry.primaryKind)) ?? entry.primaryKind ?? undefined;
+        } catch {
+          return entry.primaryKind ?? undefined;
+        }
+      };
+
+      const [version, integrity, primaryKind] = await Promise.all([
+        readVersion(),
+        entry.integrity ? Promise.resolve(entry.integrity) : computeIntegrity(packageRoot).catch(() => undefined),
+        resolveKind(),
+      ]);
+
+      let provides = entry.provides;
+      if (!provides && primaryKind) {
+        const strategy = this.strategies.get(primaryKind);
+        provides = strategy
+          ? await strategy.extractProvides(packageRoot).catch((): EntityKind[] => [primaryKind])
+          : [primaryKind];
+      }
+
+      const value: LocalEnrichedMeta = {
+        ...(version ? { version } : {}),
+        ...(integrity ? { integrity } : {}),
+        ...(primaryKind ? { primaryKind } : {}),
+        ...(provides ? { provides } : {}),
+      };
+      this.localMetaCache.set(cacheKey, {
+        fingerprint,
+        expiresAt: Date.now() + LOCAL_META_CACHE_TTL_MS,
+        value,
+      });
+      return value;
+    })();
+
+    this.localMetaInFlight.set(inFlightKey, work);
+    try {
+      return await work;
+    } finally {
+      if (this.localMetaInFlight.get(inFlightKey) === work) {
+        this.localMetaInFlight.delete(inFlightKey);
+      }
+    }
   }
 
   private async resolvePrimarySelectedSlot(candidateId: string): Promise<string | null> {

@@ -972,6 +972,7 @@ export function LogsPage() {
                 {viewMode === 'history' ? (
                   <UISelect
                     className={styles.timeRangeSelect}
+                    style={{ width: 184 }}
                     value={timeRange}
                     onChange={(v) => updateParams({ range: (v as string) || null, from: null, to: null })}
                     options={timeRangeOptions}
@@ -1002,6 +1003,7 @@ export function LogsPage() {
                 )}
                 <UISelect
                   className={styles.compactSelect}
+                  style={{ width: 148 }}
                   placeholder={t('observability.logs.servicePlaceholder', undefined, 'Service')}
                   allowClear
                   value={serviceFilter ?? undefined}
@@ -1010,6 +1012,7 @@ export function LogsPage() {
                 />
                 <UISelect
                   className={styles.pluginSelect}
+                  style={{ width: 180 }}
                   placeholder={t('observability.logs.pluginPlaceholder', undefined, 'Plugin')}
                   allowClear
                   showSearch

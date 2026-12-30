@@ -52,7 +52,14 @@ export function UICodeBlock({
                 onClick={() => setWrapped((prev) => !prev)}
                 aria-pressed={wrapped}
               >
-                {wrapped ? messages.codeBlock.unwrap : messages.codeBlock.wrap}
+                <span className={styles.toggleLabelStack}>
+                  <span className={wrapped ? styles.toggleLabelHidden : undefined} aria-hidden={wrapped}>
+                    {messages.codeBlock.wrap}
+                  </span>
+                  <span className={!wrapped ? styles.toggleLabelHidden : undefined} aria-hidden={!wrapped}>
+                    {messages.codeBlock.unwrap}
+                  </span>
+                </span>
               </UIButton>
             )}
             {copyable && <UICopyButton value={code} aria-label={messages.codeBlock.copyAria} />}

@@ -110,6 +110,8 @@ export const AuthContext = createContext<AuthState | null>(null);
 
 export interface AuthProviderProps {
   children: ReactNode;
+  /** Optional persisted project ID so initial boot fetches project-scoped permissions once. */
+  initialProjectId?: string | null;
   /** Override fetch for testing. Defaults to globalThis.fetch. */
   _fetch?: typeof fetch;
   /** Override cookie reader for testing. Defaults to document.cookie. */
@@ -163,8 +165,13 @@ function stripStaleProjectPermissions(previous: Set<GrantedPermission>): Set<Gra
   return next;
 }
 
+function normalizeProjectId(projectId?: string | null): string | null {
+  return typeof projectId === 'string' && projectId.trim().length > 0 ? projectId.trim() : null;
+}
+
 export function AuthProvider({
   children,
+  initialProjectId = null,
   _fetch,
   _getCookie,
   _onExternalRedirect,
@@ -196,7 +203,7 @@ export function AuthProvider({
   // Monotonic sequence counter + AbortController for race-free project permission switching (S-403.4).
   const permRequestSeqRef = useRef(0);
   const permAbortRef = useRef<AbortController | null>(null);
-  const activeProjectIdRef = useRef<string | null>(null);
+  const activeProjectIdRef = useRef<string | null>(normalizeProjectId(initialProjectId));
 
   const cancelPendingPermissionRequest = useCallback(() => {
     if (permAbortRef.current) {
@@ -333,7 +340,8 @@ export function AuthProvider({
       const userData = await readGatewaySuccess<PublicUser>(res);
       if (seq !== permRequestSeqRef.current) return;
 
-      const payload = await fetchPermissionsPayload(activeProjectIdRef.current).catch(() => ({
+      const targetProjectId = activeProjectIdRef.current;
+      const payload = await fetchPermissionsPayload(targetProjectId).catch(() => ({
         permissions: new Set<GrantedPermission>(),
         policyRevision: undefined,
         hasRbacV2Signal: false,
@@ -345,6 +353,7 @@ export function AuthProvider({
       setPermissions(payload.permissions);
       setPolicyRevision(payload.policyRevision);
       setEnforcePluginAccess(payload.hasRbacV2Signal);
+      setActivePermissionsProjectId(targetProjectId);
       setIsProjectPermissionsLoading(false);
       setStatus('authenticated');
     } catch {
@@ -389,7 +398,8 @@ export function AuthProvider({
         const userData = await readGatewaySuccess<PublicUser>(res);
         if (cancelled) return;
 
-        const payload = await fetchPermissionsPayload(activeProjectIdRef.current).catch(() => ({
+        const targetProjectId = activeProjectIdRef.current;
+        const payload = await fetchPermissionsPayload(targetProjectId).catch(() => ({
           permissions: new Set<GrantedPermission>(),
           policyRevision: undefined,
           hasRbacV2Signal: false,
@@ -400,6 +410,7 @@ export function AuthProvider({
         setPermissions(payload.permissions);
         setPolicyRevision(payload.policyRevision);
         setEnforcePluginAccess(payload.hasRbacV2Signal);
+        setActivePermissionsProjectId(targetProjectId);
         setIsProjectPermissionsLoading(false);
         setStatus('authenticated');
       } catch {
@@ -479,7 +490,8 @@ export function AuthProvider({
 
       cancelPendingPermissionRequest();
       const seq = ++permRequestSeqRef.current;
-      const payload = await fetchPermissionsPayload(activeProjectIdRef.current).catch(() => ({
+      const targetProjectId = activeProjectIdRef.current;
+      const payload = await fetchPermissionsPayload(targetProjectId).catch(() => ({
         permissions: new Set<GrantedPermission>(),
         policyRevision: undefined,
         hasRbacV2Signal: false,
@@ -491,6 +503,7 @@ export function AuthProvider({
       setPermissions(payload.permissions);
       setPolicyRevision(payload.policyRevision);
       setEnforcePluginAccess(payload.hasRbacV2Signal);
+      setActivePermissionsProjectId(targetProjectId);
       setIsProjectPermissionsLoading(false);
       setStatus('authenticated');
     },

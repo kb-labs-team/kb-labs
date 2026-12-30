@@ -28,6 +28,7 @@ export interface UIDrawerProps extends AntDrawerProps {
 
 const SPRING_TRANSITION = 'transform 260ms cubic-bezier(0.32, 0.72, 0, 1), height 260ms cubic-bezier(0.32, 0.72, 0, 1)';
 const MASK_TRANSITION = 'opacity 220ms ease';
+const SHEET_MAX_HEIGHT = 'calc(100dvh - max(24px, env(safe-area-inset-top, 0px)))';
 
 function isTextInputLike(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) {
@@ -62,6 +63,10 @@ export function UIDrawer({
   height,
   width,
   className,
+  rootClassName,
+  classNames: drawerClassNames,
+  styles: drawerStyles,
+  contentWrapperStyle,
   open,
   onClose,
   title,
@@ -464,7 +469,20 @@ export function UIDrawer({
       placement={useSheet ? 'bottom' : placement}
       height={computedHeight}
       width={useSheet ? undefined : width}
+      rootClassName={clsx(styles.drawerRoot, useSheet && styles.sheetRoot, rootClassName)}
       className={clsx(styles.drawer, useSheet && styles.sheet, useSheet && draggable && styles.sheetDraggable, className)}
+      classNames={useSheet ? {
+        ...drawerClassNames,
+        wrapper: clsx(styles.sheetWrapper, drawerClassNames?.wrapper),
+      } : drawerClassNames}
+      styles={useSheet || contentWrapperStyle ? {
+        ...drawerStyles,
+        wrapper: {
+          ...(useSheet ? { maxHeight: SHEET_MAX_HEIGHT } : undefined),
+          ...drawerStyles?.wrapper,
+          ...contentWrapperStyle,
+        },
+      } : drawerStyles}
     >
       <div ref={setBodyNode} className={styles.gestureBody}>
         {children}

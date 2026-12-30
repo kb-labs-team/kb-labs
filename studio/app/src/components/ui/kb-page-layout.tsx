@@ -7,6 +7,7 @@ import {
   findCurrent,
   findItem,
   KBSidebar,
+  sectionHasPanel,
   shouldAutoCollapsePanel,
   type KBSidebarProps,
   type NavigationItem,
@@ -125,12 +126,34 @@ export function KBPageLayout({
     return () => window.removeEventListener('kb-studio:command', onStudioCommand);
   }, [isTablet, isMobile, collapsed, setCollapsed]);
 
-  const collapsedWidth = sidebarProps.collapsedWidth || 50;
+  const hasPanel = React.useMemo(
+    () =>
+      sectionHasPanel({
+        items: sidebarProps.items,
+        currentPath: sidebarProps.currentPath,
+        contextKey: sidebarProps.contextKey,
+        hasContextPanel: Boolean(sidebarProps.hasContextPanel ?? sidebarProps.contextPanel),
+      }),
+    [
+      sidebarProps.items,
+      sidebarProps.currentPath,
+      sidebarProps.contextKey,
+      sidebarProps.hasContextPanel,
+      sidebarProps.contextPanel,
+    ],
+  );
+
+  const collapsedWidth = sidebarProps.collapsedWidth || 52;
   const sidebarWidth = isTablet
     ? collapsedWidth
     : collapsed
       ? collapsedWidth
-      : (sidebarProps.width || 261);
+      : (sidebarProps.width || 272);
+  const isPanelOpen = isTablet ? tabletOverlayOpen : !collapsed;
+  const toggleLabel = isPanelOpen
+    ? t('shell.collapsePanel', undefined, 'Collapse sidebar')
+    : t('shell.expandPanel', undefined, 'Expand sidebar');
+  const toggleShortcut = formatShortcut('toggleSidebar');
 
   return (
     <div className={isMobile ? styles.mobileLayout : styles.layout}>
@@ -140,6 +163,7 @@ export function KBPageLayout({
           collapsed={isTablet ? !tabletOverlayOpen : collapsed}
           onCollapse={isTablet ? (next) => setTabletOverlayOpen(!next) : setCollapsed}
           overlayPanel={isTablet}
+          externalPanelToggle
         />
       )}
       <div
@@ -159,32 +183,60 @@ export function KBPageLayout({
         ) : (
           <header className={styles.workspaceBar} data-testid="studio-workspace-bar">
             <div className={styles.workspaceBarLeft}>
-              {shellBack && (
+              {(hasPanel || shellBack) && (
                 <>
-                  {shellBack.onBack ? (
-                    <UITooltip title={shellBack.label}>
-                      <button
-                        type="button"
-                        className={styles.workspaceBackButton}
-                        aria-label={shellBack.label}
-                        data-testid="studio-shell-back"
-                        onClick={shellBack.onBack}
+                  <div className={styles.workspaceNavControls}>
+                    {hasPanel && (
+                      <UITooltip
+                        title={`${toggleLabel} · ${toggleShortcut}`}
+                        placement="bottomLeft"
+                        open={isTablet && tabletOverlayOpen ? false : undefined}
                       >
-                        <UIIcon name="arrow-left" size="sm" />
-                      </button>
-                    </UITooltip>
-                  ) : shellBack.to ? (
-                    <UITooltip title={shellBack.label}>
-                      <Link
-                        to={shellBack.to}
-                        className={styles.workspaceBackButton}
-                        aria-label={shellBack.label}
-                        data-testid="studio-shell-back"
-                      >
-                        <UIIcon name="arrow-left" size="sm" />
-                      </Link>
-                    </UITooltip>
-                  ) : null}
+                        <button
+                          type="button"
+                          className={styles.workspacePanelToggle}
+                          aria-label={toggleLabel}
+                          aria-expanded={isPanelOpen}
+                          data-testid="studio-sidebar-toggle"
+                          onClick={() => {
+                            if (isTablet) {
+                              setTabletOverlayOpen((prev) => !prev);
+                            } else {
+                              setCollapsed(!collapsed);
+                            }
+                          }}
+                        >
+                          <UIIcon name="panel-left" size="sm" />
+                        </button>
+                      </UITooltip>
+                    )}
+                    {shellBack && (
+                      shellBack.onBack ? (
+                        <UITooltip title={shellBack.label}>
+                          <button
+                            type="button"
+                            className={styles.workspaceBackButton}
+                            aria-label={shellBack.label}
+                            data-testid="studio-shell-back"
+                            onClick={shellBack.onBack}
+                          >
+                            <UIIcon name="arrow-left" size="sm" />
+                          </button>
+                        </UITooltip>
+                      ) : shellBack.to ? (
+                        <UITooltip title={shellBack.label}>
+                          <Link
+                            to={shellBack.to}
+                            className={styles.workspaceBackButton}
+                            aria-label={shellBack.label}
+                            data-testid="studio-shell-back"
+                          >
+                            <UIIcon name="arrow-left" size="sm" />
+                          </Link>
+                        </UITooltip>
+                      ) : null
+                    )}
+                  </div>
                   <span className={styles.workspaceBackDivider} aria-hidden="true" />
                 </>
               )}

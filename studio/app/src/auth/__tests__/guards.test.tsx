@@ -17,7 +17,7 @@ import { describe, it, expect } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
-import { AuthContext, RequireAuth, RequirePermission } from '../guards.js';
+import { AuthContext, RequireAccess, RequireAuth, RequirePermission } from '../guards.js';
 import type { AuthState } from '../auth-provider.js';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -156,6 +156,81 @@ describe('RequirePermission', () => {
       auth,
     );
     expect(screen.queryByTestId('child')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('login-page')).toBeDefined());
+  });
+});
+
+describe('RequireAccess', () => {
+  it('renders null while project permissions are loading (no false 403 flash on reload/switch)', () => {
+    const auth = makeAuth({
+      status: 'authenticated',
+      permissions: new Set(),
+      isProjectPermissionsLoading: true,
+    });
+    renderWithAuth(
+      <RequireAccess check={(access) => access.canViewMarketplace}>
+        <div data-testid="guarded-child">Marketplace</div>
+      </RequireAccess>,
+      auth,
+    );
+    expect(screen.queryByTestId('guarded-child')).toBeNull();
+    expect(screen.queryByTestId('forbidden-page')).toBeNull();
+  });
+
+  it('renders ForbiddenPage when permissions finish loading and predicate returns false', () => {
+    const auth = makeAuth({
+      status: 'authenticated',
+      permissions: new Set(),
+      isProjectPermissionsLoading: false,
+    });
+    renderWithAuth(
+      <RequireAccess check={(access) => access.canViewMarketplace}>
+        <div data-testid="guarded-child">Marketplace</div>
+      </RequireAccess>,
+      auth,
+    );
+    expect(screen.queryByTestId('guarded-child')).toBeNull();
+    expect(screen.getByTestId('forbidden-page')).toBeDefined();
+  });
+
+  it('renders children when predicate succeeds for scoped permission or wildcard', () => {
+    const readAuth = makeAuth({
+      status: 'authenticated',
+      permissions: new Set(['marketplace:read']),
+      isProjectPermissionsLoading: false,
+    });
+    const { unmount } = renderWithAuth(
+      <RequireAccess check={(access) => access.canViewMarketplace}>
+        <div data-testid="guarded-child">Marketplace</div>
+      </RequireAccess>,
+      readAuth,
+    );
+    expect(screen.getByTestId('guarded-child').textContent).toBe('Marketplace');
+    unmount();
+
+    const wildcardAuth = makeAuth({
+      status: 'authenticated',
+      permissions: new Set(['*']),
+      isProjectPermissionsLoading: false,
+    });
+    renderWithAuth(
+      <RequireAccess check={(access) => access.canViewMcp}>
+        <div data-testid="guarded-child">MCP</div>
+      </RequireAccess>,
+      wildcardAuth,
+    );
+    expect(screen.getByTestId('guarded-child').textContent).toBe('MCP');
+  });
+
+  it('redirects to /login when anonymous', async () => {
+    const auth = makeAuth({ status: 'anonymous', user: undefined, permissions: new Set() });
+    renderWithAuth(
+      <RequireAccess check={(access) => access.canViewMarketplace}>
+        <div data-testid="guarded-child">Marketplace</div>
+      </RequireAccess>,
+      auth,
+    );
+    expect(screen.queryByTestId('guarded-child')).toBeNull();
     await waitFor(() => expect(screen.getByTestId('login-page')).toBeDefined());
   });
 });

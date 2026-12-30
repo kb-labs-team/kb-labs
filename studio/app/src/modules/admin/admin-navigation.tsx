@@ -73,7 +73,6 @@ export function adminNavigation(
       label: dict.diagnostics,
       icon: <UIIcon name="activity" size="base" />,
       children: [
-        { key: 'admin-system-events', label: dict.systemEvents, path: OBSERVABILITY_PATHS.EVENTS, icon: <UIIcon name="clipboard-list" size="base" /> },
         { key: 'admin-state-broker', label: 'State Broker', path: OBSERVABILITY_PATHS.STATE_BROKER, icon: <UIIcon name="radio" size="base" /> },
         { key: 'admin-platform-configuration', label: dict.configuration, path: PLATFORM_ADMIN_PATHS.CONFIGURATION, icon: <UIIcon name="file-json" size="base" /> },
         { key: 'admin-api-routes', label: dict.apiRoutes, path: PLATFORM_ADMIN_PATHS.API_ROUTES, icon: <UIIcon name="list-tree" size="base" /> },

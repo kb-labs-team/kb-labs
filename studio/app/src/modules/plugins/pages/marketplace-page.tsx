@@ -20,6 +20,7 @@ export function PluginsPage() {
   const canManageSources = getStudioAccess(auth).canViewPlatform;
   const [installOpen, setInstallOpen] = useState(false);
   const [addSourceOpen, setAddSourceOpen] = useState(false);
+  const [discoverCount, setDiscoverCount] = useState<number | null>(null);
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const rawTab = params.get('tab');
@@ -75,10 +76,15 @@ export function PluginsPage() {
           ]}
           onChange={value => update({ source: String(value) })} /></div>}
         {(query || kind !== 'all' || (discover && source !== 'all')) && (
-          <UIButton variant="text" onClick={() => update({ q: '', kind: 'all', source: 'all' })}>{t('plugins.marketplace.resetSearch', undefined, 'Reset search')}</UIButton>
+          <UIButton variant="text" onClick={() => update({ q: '', kind: 'all', source: 'all' })}>{t('plugins.marketplace.resetSearch', undefined, 'Reset filters')}</UIButton>
+        )}
+        {discover && discoverCount !== null && (
+          <span className={styles.toolbarCount} aria-live="polite">
+            {t('plugins.discover.resultsCount', { count: discoverCount }, `${discoverCount} packages`)}
+          </span>
         )}
       </div>
-      {discover ? <MarketplaceDiscover query={query} kind={kind} source={source} returnTo={returnTo} />
+      {discover ? <MarketplaceDiscover query={query} kind={kind} source={source} returnTo={returnTo} onResultCountChange={setDiscoverCount} />
         : <MarketplaceInstalled query={query} kind={kind} returnTo={returnTo} />}
     </>;
   }
@@ -109,7 +115,7 @@ export function PluginsPage() {
             {t('plugins.sources.addButton', undefined, 'Add registry')}
           </UIButton>
         ) : undefined) : (canInstallPlugin ? (
-          <UIButton variant="primary" onClick={() => setInstallOpen(true)}>
+          <UIButton variant="default" icon={<UIIcon name="plus" size="xs" />} onClick={() => setInstallOpen(true)}>
             {t('plugins.marketplace.installAction', undefined, 'Install…')}
           </UIButton>
         ) : undefined)} />

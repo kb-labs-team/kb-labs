@@ -31,4 +31,20 @@ describe('UICodeBlock', () => {
     fireEvent.click(wrapButton);
     expect(screen.getByRole('button', { name: 'Без переноса' })).toHaveAttribute('aria-pressed', 'true');
   });
+
+  it('stacks wrap and unwrap labels in the toggle button to keep width stable', () => {
+    render(<UICodeBlock code="const x = 1;" />);
+
+    const wrapButton = screen.getByRole('button', { name: 'Wrap' });
+    const wrapLabel = screen.getByText('Wrap');
+    const unwrapLabel = screen.getByText('No wrap');
+    expect(wrapLabel.parentElement?.className).toContain('toggleLabelStack');
+    expect(wrapLabel).toHaveAttribute('aria-hidden', 'false');
+    expect(unwrapLabel).toHaveAttribute('aria-hidden', 'true');
+
+    fireEvent.click(wrapButton);
+    expect(wrapLabel).toHaveAttribute('aria-hidden', 'true');
+    expect(unwrapLabel).toHaveAttribute('aria-hidden', 'false');
+    expect(screen.getByRole('button', { name: 'No wrap' })).toBeInTheDocument();
+  });
 });

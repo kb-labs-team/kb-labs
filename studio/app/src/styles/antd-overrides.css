@@ -16,6 +16,11 @@
 }
 
 .ant-drawer .ant-drawer-mask,
+.ant-drawer-root .ant-drawer-mask {
+  z-index: var(--z-overlay) !important;
+}
+
+.ant-drawer .ant-drawer-mask,
 .ant-drawer-root .ant-drawer-mask,
 .ant-modal-root .ant-modal-mask {
   background: rgba(9, 10, 14, 0.42);
@@ -102,6 +107,10 @@
   font-weight: 500;
 }
 
+.ant-menu-horizontal .ant-menu-item-selected {
+  font-weight: 400;
+}
+
 .ant-menu-submenu-selected > .ant-menu-submenu-title {
   color: var(--text-primary);
 }
@@ -113,9 +122,44 @@
 .ant-switch:focus-visible,
 .ant-checkbox-wrapper:focus-within:has(:focus-visible) .ant-checkbox-inner,
 .ant-radio-wrapper:focus-within:has(:focus-visible) .ant-radio-inner,
-.ant-select-focused .ant-select-selector {
+.ant-select-focused:has(:focus-visible) .ant-select-selector {
   outline: 2px solid var(--link);
   outline-offset: 2px;
+}
+
+.ant-select-focused .ant-select-selector {
+  border-color: var(--border-control, var(--border-secondary)) !important;
+  box-shadow: none !important;
+}
+
+/* Unified L3 elevated surface for floating overlays */
+.ant-select-dropdown,
+.ant-dropdown .ant-dropdown-menu,
+.ant-popover .ant-popover-inner,
+.ant-picker-dropdown .ant-picker-panel-container {
+  border: 1px solid var(--border-hairline-strong, var(--border-primary));
+  background: var(--bg-elevated, var(--bg-secondary));
+}
+
+.ant-tooltip .ant-tooltip-inner {
+  min-height: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--tooltip-border, transparent);
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 450;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+}
+
+.dark .ant-tooltip .ant-tooltip-inner {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.ant-select-dropdown .rc-virtual-list-holder,
+.ant-dropdown-menu {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-secondary) transparent;
 }
 
 /* Hybrid motion refinement for AntD controls (overlays use theme-adapter motion tokens
@@ -127,6 +171,23 @@
   transition-timing-function: var(--ease-spring) !important;
 }
 
+.ant-switch:not(.ant-switch-checked) {
+  background: var(--bg-tertiary) !important;
+  border: 1px solid var(--border-control, var(--border-secondary));
+}
+
+.ant-switch.ant-switch-checked {
+  background: var(--text-primary) !important;
+}
+
+.ant-switch.ant-switch-checked:hover:not(.ant-switch-disabled) {
+  background: var(--text-secondary) !important;
+}
+
+.ant-switch.ant-switch-checked .ant-switch-handle::before {
+  background: var(--bg-primary) !important;
+}
+
 .ant-table-cell,
 .ant-descriptions-item-content {
   font-variant-numeric: tabular-nums;
@@ -134,9 +195,13 @@
 
 .ant-dropdown-menu-item-selected,
 .ant-dropdown-menu-submenu-title-selected {
-  background-color: var(--bg-tertiary);
-  color: var(--text-primary);
+  background-color: var(--bg-elevated-selected, var(--bg-tertiary)) !important;
+  color: var(--text-primary) !important;
   font-weight: 500;
+}
+
+.ant-dropdown-menu-item-selected .ant-dropdown-menu-title-content {
+  color: var(--text-primary) !important;
 }
 
 /* Crisp segmented track & active pill */
@@ -145,6 +210,30 @@
   border: 1px solid var(--border-hairline, var(--border-primary));
   border-radius: 8px;
   padding: 2px;
+}
+
+.ant-segmented:not(.ant-segmented-sm):not(.ant-segmented-lg) {
+  box-sizing: border-box;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ant-segmented:not(.ant-segmented-sm):not(.ant-segmented-lg).ant-segmented-block {
+  display: flex;
+  width: 100%;
+}
+
+.ant-segmented:not(.ant-segmented-sm):not(.ant-segmented-lg) .ant-segmented-item-label {
+  min-height: 26px;
+  line-height: 26px;
+}
+
+.dark .ant-picker-dropdown .ant-picker-ok .ant-btn:disabled {
+  color: var(--text-secondary);
+  border-color: var(--border-secondary);
+  background: var(--bg-tertiary);
+  opacity: 0.75;
 }
 
 .ant-segmented .ant-segmented-item-selected {

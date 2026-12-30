@@ -75,7 +75,7 @@ export function UsagePage({ resource }: { resource: 'llm' | 'embeddings' }) {
   return <UIPage>
     <UIPageHeader title={title} description={resource === 'llm'
       ? t('usage.llm.description', undefined, 'LLM usage, token volume, and estimated cost')
-      : t('usage.embeddings.description', undefined, 'Embedding requests, tokens, and estimated cost')} actions={<UISelect aria-label={t('usage.dateRange.aria', undefined, 'Date range')} value={period}
+      : t('usage.embeddings.description', undefined, 'Embedding requests, tokens, and estimated cost')} actions={<UISelect aria-label={t('usage.dateRange.aria', undefined, 'Date range')} style={{ width: 'min(168px, 100%)' }} value={period}
       options={[
         { label: t('usage.dateRange.last7', undefined, 'Last 7 days'), value: 7 },
         { label: t('usage.dateRange.last14', undefined, 'Last 14 days'), value: 14 },
@@ -107,6 +107,7 @@ export function UsagePage({ resource }: { resource: 'llm' | 'embeddings' }) {
         <div className={styles.modelFilterGroup}>
           <UISelect aria-label={t('usage.modelAria', undefined, 'Model')} disabled={!!runId} placeholder={t('usage.allModels', undefined, 'All models')} allowClear showSearch value={model || undefined}
             className={styles.modelSelect}
+            style={{ width: 'min(240px, 100%)' }}
             options={(all.data?.models ?? []).map(row => ({ label: row.model, value: row.model }))}
             onChange={value => setModel(typeof value === 'string' ? value : '')} />
           {model && <UIButton aria-label={t('usage.clearModelFilter', undefined, 'Clear model filter')} onClick={() => setModel('')}>{t('usage.clearModelFilter', undefined, 'Clear model filter')}</UIButton>}

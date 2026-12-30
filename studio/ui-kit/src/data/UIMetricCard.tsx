@@ -1,10 +1,11 @@
 import * as React from 'react';
-import { theme, Tooltip } from 'antd';
+import { theme } from 'antd';
 import { UIText } from '../primitives/UIText';
 import { UIFlex } from '../primitives/UIFlex';
 import { UICard } from '../core/UICard';
 import { UIIcon } from '../core/UIIcon';
 import type { UICompatibleSize } from '../core/UISize';
+import { UITooltip } from '../overlay/UITooltip';
 import { useUIKitLocale } from '../i18n/locale-context';
 
 const { useToken } = theme;
@@ -63,15 +64,16 @@ export function UIMetricCard({
         {icon && <span style={{ display: 'inline-flex', color: iconColor }}>{icon}</span>}
         <UIText size="xs" color="secondary" as="div">{label}</UIText>
       </UIFlex>
-      <Tooltip title={String(value)} mouseEnterDelay={0.6}>
-        <UIFlex align="baseline" gap={2} style={{ marginTop: 4, overflow: 'hidden' }}>
-          <UIText size="xl" weight="medium" as="div"
-            style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, fontVariantNumeric: 'tabular-nums' }}>
-            {value}
-          </UIText>
-          {unit && <UIText size="base" color="secondary" style={{ flexShrink: 0 }}>{unit}</UIText>}
-        </UIFlex>
-      </Tooltip>
+      <UIFlex align="baseline" gap={2} style={{ marginTop: 4, overflow: 'hidden' }}>
+        <UITooltip title={String(value)} onlyWhenTruncated mouseEnterDelay={0.6}>
+          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+            <UIText size="xl" weight="medium" as="span" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {value}
+            </UIText>
+          </div>
+        </UITooltip>
+        {unit && <UIText size="base" color="secondary" style={{ flexShrink: 0 }}>{unit}</UIText>}
+      </UIFlex>
       {showDelta && delta !== undefined && (
         <UIFlex align="center" gap={1} style={{ marginTop: token.marginXS }}>
           <UIText size="xs" style={{ color: delta >= 0 ? token.colorSuccess : token.colorError }}>

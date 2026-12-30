@@ -127,6 +127,7 @@ export function ProjectContextSelector({
         open={dropdownOpen}
         onOpenChange={setDropdownOpen}
         placement="bottomLeft"
+        destroyOnHidden
         menu={{
           selectedKeys: projectId ? [projectId] : [],
           items: [
@@ -135,8 +136,8 @@ export function ProjectContextSelector({
               label: project.name,
               disabled: isLoading,
               onClick: () => {
-                setProjectId(project.id);
                 setDropdownOpen(false);
+                setProjectId(project.id);
               },
             })),
             { type: 'divider' as const, key: 'manage-projects-divider' },
@@ -172,13 +173,14 @@ export function ProjectContextSelector({
       open={dropdownOpen}
       onOpenChange={setDropdownOpen}
       placement="bottomLeft"
+      destroyOnHidden
       align={collapsed ? { offset: [80, -40] } : undefined}
       menu={{
         selectedKeys: projectId ? [projectId] : [],
         items: [
           ...projectsList.map(project => ({
             key: project.id, label: project.name, disabled: isLoading,
-            onClick: () => { setProjectId(project.id); setDropdownOpen(false); },
+            onClick: () => { setDropdownOpen(false); setProjectId(project.id); },
           })),
           { type: 'divider' as const, key: 'manage-projects-divider' },
           {

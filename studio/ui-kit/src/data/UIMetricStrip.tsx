@@ -1,5 +1,5 @@
 /**
- * UIMetricStrip component — compact KPI strip with hairline dividers on desktop
+ * UIMetricStrip component — compact KPI strip with clean wrap-safe spacing on desktop
  * and a balanced 2-column grid on mobile.
  * @demoArgs {"metrics":[{"label":"requests","value":12480},{"label":"errors","value":3,"tone":"error"}]}
  */
@@ -17,6 +17,7 @@ export interface UIMetricStripItem {
   key?: string;
   label: string;
   value: React.ReactNode;
+  sublabel?: React.ReactNode;
   tone?: UIMetricStripTone;
   /** Optional explicit color override (prefer semantic `tone`). */
   valueColor?: string;
@@ -41,27 +42,29 @@ export function UIMetricStrip({ metrics, loading, className }: UIMetricStripProp
   if (loading) {
     return <UISkeletonMetricBand count={metrics.length || 4} className={className} />;
   }
+  const cols = Math.min(Math.max(metrics.length, 1), 6);
+  const stripStyle = { '--metric-strip-cols': String(cols) } as React.CSSProperties;
   return (
     <UICard
       className={className}
-      styles={{ body: { padding: '18px 24px' } }}
+      styles={{ body: { padding: '14px 20px' } }}
     >
-      <div className={styles.strip}>
-        {metrics.map((metric, i) => {
+      <div className={styles.strip} data-cols={cols} style={stripStyle}>
+        {metrics.map((metric) => {
           const tone = metric.tone ?? 'default';
           const valueClass = clsx(styles.value, TONE_CLASS[tone]);
           return (
             <div key={metric.key ?? metric.label} className={styles.item} title={metric.hint}>
-              {i > 0 && <span className={styles.divider} aria-hidden="true" />}
-              <div className={styles.metric}>
-                <span
-                  className={valueClass}
-                  style={metric.valueColor ? { color: metric.valueColor } : undefined}
-                >
-                  {typeof metric.value === 'number' ? formatNumber(metric.value) : metric.value}
-                </span>
-                <span className={styles.label}>{metric.label}</span>
-              </div>
+              <span className={styles.label}>{metric.label}</span>
+              <span
+                className={valueClass}
+                style={metric.valueColor ? { color: metric.valueColor } : undefined}
+              >
+                {typeof metric.value === 'number' ? formatNumber(metric.value) : metric.value}
+              </span>
+              {metric.sublabel ? (
+                <span className={styles.sublabel}>{metric.sublabel}</span>
+              ) : null}
             </div>
           );
         })}

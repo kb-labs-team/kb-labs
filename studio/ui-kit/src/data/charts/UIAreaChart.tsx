@@ -62,17 +62,31 @@ export function UIAreaChart({ colors, disableAutoColors, ...props }: UIAreaChart
   const { theme: chartTheme, tooltipCss } = useCartesianChartTheme();
   const palette = useChartColors();
 
-  // Auto-map colors if colorField is provided and auto-colors are not disabled
+  // Apply calm translucent area fill + crisp top stroke, and auto-map colors when colorField is set.
   const enhancedProps = React.useMemo(() => {
+    const style = {
+      fillOpacity: 0.14,
+      ...(typeof props.style === 'object' && props.style !== null ? props.style : {}),
+    };
+    const line = props.line === undefined
+      ? { style: { lineWidth: 1.75 } }
+      : props.line;
+
+    const base = {
+      ...props,
+      style,
+      line,
+    };
+
     if (disableAutoColors || !props.colorField || !props.data) {
-      return props;
+      return base;
     }
 
     // Use custom colors if provided, otherwise use palette
     const colorSource = colors || palette.colors;
 
     return {
-      ...props,
+      ...base,
       scale: {
         ...props.scale,
         color: {

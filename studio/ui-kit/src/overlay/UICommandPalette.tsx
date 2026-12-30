@@ -123,7 +123,8 @@ export function UICommandPalette({ open, onClose, items, placeholder }: UIComman
 
   let index = 0;
   return (
-    <Modal open={open} onCancel={onClose} footer={null} closable={false} width={600}
+    <Modal open={open} onCancel={onClose} footer={null} closable={false} width={600} zIndex={900}
+      rootClassName={styles.root}
       title={<span>{messages.commandPalette.title}</span>} className={styles.modal}
       afterOpenChange={shown => { if (shown) { inputRef.current?.focus(); } }}>
       <div className={styles.search}>

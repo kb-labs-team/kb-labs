@@ -509,9 +509,9 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "kind": "enum",
         "options": [
           "default",
+          "full",
           "narrow",
-          "wide",
-          "full"
+          "wide"
         ]
       },
       {
@@ -3082,8 +3082,16 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "fullWidth",
         "type": "boolean | undefined",
         "required": false,
-        "description": "Fill the available width of the containing column.",
+        "description": "Fill the available width of the containing column (alias for width=\"full\").",
         "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "width",
+        "type": "UISelectWidth | undefined",
+        "required": false,
+        "description": "Control width preset or explicit CSS width value.",
+        "kind": "json",
         "options": []
       },
       {
@@ -4586,6 +4594,14 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "type": "string | undefined",
         "required": false,
         "description": "Additional CSS class",
+        "kind": "string",
+        "options": []
+      },
+      {
+        "name": "overlayClassName",
+        "type": "string | undefined",
+        "required": false,
+        "description": "Additional CSS class applied to the tooltip popup overlay",
         "kind": "string",
         "options": []
       }

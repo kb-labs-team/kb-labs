@@ -1,3 +1,75 @@
+.select {
+  max-width: 100%;
+}
+
+.defaultMinWidth {
+  min-width: 120px;
+}
+
+.popup {
+  max-width: min(360px, calc(100vw - 24px));
+}
+
+.popup:not(.wrapPopup) :global(.ant-select-item-option-content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popup :global(.rc-virtual-list-holder) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-secondary) transparent;
+}
+
+.optionRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.optionIcon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.optionLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.optionDescription {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85em;
+  opacity: 0.7;
+}
+
+.selectedLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: bottom;
+}
+
+.selectedLabelText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .wrapLabels:global(.ant-select-single) {
   height: auto;
   min-height: 32px;
@@ -9,7 +81,10 @@
 }
 
 .wrapLabels :global(.ant-select-selection-item),
-.wrapPopup :global(.ant-select-item-option-content) {
+.wrapLabels .selectedLabelText,
+.wrapPopup :global(.ant-select-item-option-content),
+.wrapPopup .optionLabel,
+.wrapPopup .optionDescription {
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;

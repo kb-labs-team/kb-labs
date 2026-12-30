@@ -9,6 +9,7 @@
 import * as React from 'react';
 import { Breadcrumb as AntBreadcrumb } from 'antd';
 import { useNavigate } from 'react-router-dom';
+import styles from './UIBreadcrumb.module.css';
 
 export interface UIBreadcrumbItem {
   /** Breadcrumb text */
@@ -61,11 +62,15 @@ export function UIBreadcrumb({
 
   const breadcrumbItems = items.map((item) => ({
     title: item.icon ? (
-      <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+      <span className={styles.itemWithIcon} title={item.title}>
         {item.icon}
-        <span>{item.title}</span>
+        <span className={styles.itemLabel}>{item.title}</span>
       </span>
-    ) : item.title,
+    ) : (
+      <span className={styles.item} title={item.title}>
+        {item.title}
+      </span>
+    ),
     href: item.href,
     onClick: item.href
       ? (e: React.MouseEvent) => {
@@ -79,7 +84,7 @@ export function UIBreadcrumb({
     <AntBreadcrumb
       items={breadcrumbItems}
       separator={separator}
-      className={className}
+      className={[styles.breadcrumb, className].filter(Boolean).join(' ')}
     />
   );
 }

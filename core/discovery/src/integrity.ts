@@ -11,6 +11,7 @@ import { fs } from './recording-filesystem.js';
 import * as path from 'node:path';
 
 const IGNORED_INTEGRITY_DIRS = new Set(['node_modules', '.git']);
+const HASH_CONCURRENCY = 32;
 
 function comparePosixPaths(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -25,6 +26,29 @@ interface TreeEntry {
   relPath: string;
   kind: 'file' | 'symlink';
   absPath: string;
+  linkTarget?: string;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) {
+    return [];
+  }
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex++;
+        results[index] = await fn(items[index]!, index);
+      }
+    }),
+  );
+  return results;
 }
 
 async function collectTreeEntries(
@@ -33,12 +57,11 @@ async function collectTreeEntries(
   rootReal: string,
   output: TreeEntry[],
 ): Promise<void> {
-  const entries = await fs.listDirectory(dirPath);
-  entries.sort(comparePosixPaths);
-  for (const name of entries) {
-    if (IGNORED_INTEGRITY_DIRS.has(name)) {
-      continue;
-    }
+  const entries = (await fs.listDirectory(dirPath))
+    .filter((name) => !IGNORED_INTEGRITY_DIRS.has(name))
+    .sort(comparePosixPaths);
+
+  const inspected = await mapWithConcurrency(entries, HASH_CONCURRENCY, async (name) => {
     const absPath = path.join(dirPath, name);
     const relPath = relativePrefix ? path.posix.join(relativePrefix, name) : name;
     const info = await fs.lstat(absPath);
@@ -50,11 +73,30 @@ async function collectTreeEntries(
       if (!isTargetWithinRoot(rootReal, resolvedTarget)) {
         throw new Error(`Package symlink "${relPath}" escapes package root: ${target}`);
       }
-      output.push({ relPath, kind: 'symlink', absPath });
-    } else if (info.isDirectory()) {
-      await collectTreeEntries(absPath, relPath, rootReal, output);
-    } else if (info.isFile()) {
-      output.push({ relPath, kind: 'file', absPath });
+      return { kind: 'symlink' as const, relPath, absPath, linkTarget: target };
+    }
+    if (info.isDirectory()) {
+      return { kind: 'dir' as const, relPath, absPath };
+    }
+    if (info.isFile()) {
+      return { kind: 'file' as const, relPath, absPath };
+    }
+    return null;
+  });
+
+  for (const item of inspected) {
+    if (!item) {
+      continue;
+    }
+    if (item.kind === 'dir') {
+      await collectTreeEntries(item.absPath, item.relPath, rootReal, output);
+    } else {
+      output.push({
+        relPath: item.relPath,
+        kind: item.kind,
+        absPath: item.absPath,
+        ...(item.linkTarget !== undefined ? { linkTarget: item.linkTarget } : {}),
+      });
     }
   }
 }
@@ -93,16 +135,19 @@ export async function computePackageIntegrity(pkgRoot: string): Promise<string> 
   await collectTreeEntries(pkgRoot, '', rootReal, entries);
   entries.sort((a, b) => comparePosixPaths(a.relPath, b.relPath));
 
-  const outer = crypto.createHash('sha256');
-  for (const entry of entries) {
+  const chunks = await mapWithConcurrency(entries, HASH_CONCURRENCY, async (entry) => {
     if (entry.kind === 'symlink') {
-      const target = await fs.readlink(entry.absPath);
-      outer.update(`symlink:${entry.relPath}\0${target}\n`);
-    } else {
-      const bytes = await fs.readFile(entry.absPath);
-      const fileDigest = crypto.createHash('sha256').update(bytes).digest('hex');
-      outer.update(`file:${entry.relPath}\0${fileDigest}\n`);
+      const target = entry.linkTarget ?? await fs.readlink(entry.absPath);
+      return `symlink:${entry.relPath}\0${target}\n`;
     }
+    const bytes = await fs.readFile(entry.absPath);
+    const fileDigest = crypto.createHash('sha256').update(bytes).digest('hex');
+    return `file:${entry.relPath}\0${fileDigest}\n`;
+  });
+
+  const outer = crypto.createHash('sha256');
+  for (const chunk of chunks) {
+    outer.update(chunk);
   }
   return `sha256-${outer.digest('base64')}`;
 }

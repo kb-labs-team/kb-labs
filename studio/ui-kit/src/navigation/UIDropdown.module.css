@@ -1,0 +1,14 @@
+.menu :global(.ant-dropdown-menu) {
+  min-width: 168px;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(360px, 60dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-secondary) transparent;
+}
+
+.menu :global(.ant-dropdown-menu-title-content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

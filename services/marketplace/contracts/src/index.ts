@@ -16,6 +16,7 @@ export type {
   MarketplaceBootstrapResult,
   MarketplaceBootstrapPreservedEntry,
   MarketplaceRegistryCatalog,
+  RegistryCatalogCompatibility,
   RegistryCatalogSummary,
   RegistryCatalogPackage,
   RegistryCatalogVersion,

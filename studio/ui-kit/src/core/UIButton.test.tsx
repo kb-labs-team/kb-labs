@@ -34,6 +34,40 @@ describe('UIButton', () => {
     expect(screen.getByRole('button')).toBeInTheDocument();
   });
 
+  // case: S-395.11
+  it('preserves text-only button width with an overlay spinner when loading', () => {
+    render(<UIButton loading>Save changes</UIButton>);
+    const button = screen.getByRole('button', { name: 'Save changes' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(button).toHaveAttribute('data-loading', 'true');
+    expect(button.className).toContain('loadingOverlay');
+
+    const label = screen.getByText('Save changes');
+    expect(label.className).toContain('loadingLabel');
+
+    const spinner = button.querySelector('[aria-hidden="true"]');
+    expect(spinner).not.toBeNull();
+    expect(spinner?.className).toContain('loadingSpinner');
+  });
+
+  // case: S-395.11
+  it('keeps Ant Design icon-swap loading for buttons with an icon', () => {
+    render(<UIButton loading icon={<span data-testid="btn-icon">+</span>}>Add item</UIButton>);
+    const button = screen.getByRole('button', { name: 'Add item' });
+    expect(button).not.toHaveAttribute('data-loading');
+    expect(button.className).not.toContain('loadingOverlay');
+    expect(button.className).toContain('ant-btn-loading');
+    expect(screen.queryByTestId('btn-icon')).not.toBeInTheDocument();
+  });
+
+  it('keeps delayed loading objects handled by Ant Design', () => {
+    render(<UIButton loading={{ delay: 200 }}>Delayed</UIButton>);
+    const button = screen.getByRole('button', { name: 'Delayed' });
+    expect(button).not.toHaveAttribute('data-loading');
+    expect(button.className).not.toContain('loadingOverlay');
+  });
+
   it('renders with icon', () => {
     render(<UIButton icon={<span>🔥</span>}>With Icon</UIButton>);
     expect(screen.getByRole('button')).toHaveTextContent('With Icon');

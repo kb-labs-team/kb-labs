@@ -203,9 +203,6 @@
         "nav-state-broker": {
           "title": "State Broker"
         },
-        "nav-system-events": {
-          "title": "Системные события"
-        },
         "nav-logs": {
           "title": "Логи"
         },

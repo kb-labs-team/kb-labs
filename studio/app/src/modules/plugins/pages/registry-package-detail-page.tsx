@@ -3,7 +3,7 @@ import styles from '../components/marketplace-detail.module.css';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { UIAlert, UIButton, UICard, UIEmptyState, UIIcon, UIPage, UIPageHeader, UISkeletonDetail, UITabs } from '@kb-labs/studio-ui-kit';
-import { usePlatformAdapters, usePlatformPlugins, useProjectPlugins, type MarketplaceInstalledPackage } from '@kb-labs/studio-data-client';
+import { usePlatformAdapters, usePlatformPlugins, usePlatformUpdates, useProjectPlugins, type MarketplaceInstalledPackage } from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useManifestI18nBundle } from '@/i18n/use-manifest-i18n';
@@ -11,25 +11,28 @@ import { useProjectContext } from '@/providers/project-context-provider';
 import { useMarketplaceVisit } from '../model/marketplace-recent';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
 import { useAuth } from '@/auth/auth-provider';
+import { getStudioAccess } from '@/auth/studio-access';
 import { MarketplaceBackLink, MarketplacePackageOverview, permissionLabels } from '../components/marketplace-detail-helpers';
 import { MarketplaceInstallDialog, type MarketplaceInstallRequest } from '../components/marketplace-install-dialog';
 import { PluginMarkdownContent } from '../components/plugin-detail/plugin-markdown-content';
 import { canManagePackage } from '../model/marketplace-access';
-import { getPackageKind } from '../model/marketplace-catalog';
+import { evaluatePlatformCompatibility, getPackageKind } from '../model/marketplace-catalog';
 
 export function RegistryPackageDetailPage() {
   const { locale, t } = useLocale();
   const { handle = '', name = '' } = useParams();
   const navigate = useNavigate();
-  const { marketplaceRegistry, marketplaceInventory, projectPlugins, plugins: pluginsSource } = useDataSources();
+  const { marketplaceRegistry, marketplaceInventory, projectPlugins, plugins: pluginsSource, platform } = useDataSources();
   const { projectId } = useProjectContext();
   const manifestI18n = useManifestI18nBundle(projectId, locale);
   const { registry } = useRegistryV2();
   const auth = useAuth();
+  const canViewPlatform = getStudioAccess(auth).canViewPlatform;
   const canInstallAdapter = canManagePackage(auth, 'adapter');
   const [request, setRequest] = useState<MarketplaceInstallRequest | null>(null);
   const pkg = useQuery({ queryKey: ['marketplace', 'registry', handle, name], queryFn: () => marketplaceRegistry.getPackage(handle, name) });
   const trust = useQuery({ queryKey: ['marketplace', 'registry', 'status'], queryFn: () => marketplaceRegistry.getStatus() });
+  const platformUpdates = usePlatformUpdates(platform, canViewPlatform);
   const plugins = useProjectPlugins(projectPlugins, pkg.data?.primaryKind === 'plugin' ? projectId : null);
   const platformPlugins = usePlatformPlugins(marketplaceInventory, { enabled: pkg.data?.primaryKind === 'plugin' });
   const adapters = usePlatformAdapters(marketplaceInventory, { enabled: pkg.data?.primaryKind === 'adapter' });
@@ -91,6 +94,8 @@ export function RegistryPackageDetailPage() {
     : kind === 'adapter'
       ? 'adapter'
       : 'package';
+  const currentPlatformVersion = trust.data?.platformVersion ?? platformUpdates.data?.currentVersion;
+  const compatibilityIssue = evaluatePlatformCompatibility(item.meta.compatibility, currentPlatformVersion);
   const localizedInstallKind = kind === 'plugin'
     ? t('plugins.kind.plugin', undefined, 'plugin').toLowerCase()
     : kind === 'adapter'
@@ -110,7 +115,7 @@ export function RegistryPackageDetailPage() {
             {(!installed || hasUpdate) && (
               <UIButton
                 variant={installed || page ? 'default' : 'primary'}
-                disabled={!kind || !inventoryReady || !trust.data?.trustedInstallAvailable || !canManagePackage(auth, kind)}
+                disabled={!kind || !inventoryReady || !trust.data?.trustedInstallAvailable || !canManagePackage(auth, kind) || Boolean(compatibilityIssue)}
                 onClick={() => {
                   if (!kind) return;
                   setRequest({
@@ -120,6 +125,7 @@ export function RegistryPackageDetailPage() {
                     version: item.meta.version,
                     permissions: item.meta.permissions,
                     ...(previousPermissions !== undefined ? { previousPermissions } : {}),
+                    ...(compatibilityIssue ? { compatibilityIssue } : {}),
                     source: 'registry',
                     trusted: trust.data?.trustedInstallAvailable,
                   });
@@ -148,6 +154,32 @@ export function RegistryPackageDetailPage() {
             {item.versions.length ? <ul>{item.versions.map((version) => <li key={version.version}>{version.version} · {version.publishedAt}</li>)}</ul> : t('plugins.detail.noVersionHistory', undefined, 'No version history supplied.')}
           </UICard> },
         ]} />}>
+        {compatibilityIssue && (
+          <UIAlert
+            variant="warning"
+            showIcon
+            message={compatibilityIssue.requiredRange
+              ? t('plugins.discover.incompatibleRange', { range: compatibilityIssue.requiredRange }, 'Requires platform {range}')
+              : t('plugins.discover.incompatibleGeneric', undefined, 'Incompatible with platform')}
+            description={compatibilityIssue.reason
+              ?? (compatibilityIssue.requiredRange && compatibilityIssue.currentVersion
+                ? t(
+                  'plugins.detail.incompatibleBannerDesc',
+                  { range: compatibilityIssue.requiredRange, current: compatibilityIssue.currentVersion },
+                  'This package requires platform {range}, but this installation is running v{current}. Update the platform before installing.',
+                )
+                : t(
+                  'plugins.detail.incompatibleBannerTitle',
+                  undefined,
+                  'This package is not compatible with the current platform version.',
+                ))}
+            action={canViewPlatform ? (
+              <UIButton size="small" onClick={() => navigate('/admin/updates')}>
+                {t('plugins.detail.openPlatformUpdates', undefined, 'Platform updates')}
+              </UIButton>
+            ) : undefined}
+          />
+        )}
         {trust.data?.trustedInstallAvailable === false && <UIAlert variant="warning" message={t('plugins.detail.installUnavailable', undefined, 'Installation unavailable')} description={t('plugins.detail.trustedRegistryRequired', undefined, 'A trusted Registry URL and signing key are required.')} showIcon />}
         {trust.isError && <UIAlert variant="warning" message={t('plugins.detail.installUnavailable', undefined, 'Installation unavailable')} description={t('plugins.detail.trustedRegistryVerifyFailed', undefined, 'The host could not verify its trusted Registry configuration.')} showIcon />}
         {kind === 'adapter' && !canInstallAdapter && <UIAlert variant="warning" message={t('plugins.detail.platformWriteRequired', undefined, 'Platform write permission is required to install adapters.')} showIcon />}

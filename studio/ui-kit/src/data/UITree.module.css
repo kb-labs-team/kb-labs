@@ -15,12 +15,12 @@
 }
 
 .tree :global(.ant-tree-node-content-wrapper:hover) {
-  background: var(--ant-color-fill-tertiary, rgba(0, 0, 0, 0.045));
+  background: var(--bg-hover);
 }
 
 .tree :global(.ant-tree-node-content-wrapper.ant-tree-node-selected) {
-  background: var(--ant-color-primary-bg, rgba(22, 119, 255, 0.12));
-  color: var(--ant-color-primary-text, #0958d9);
+  background: var(--bg-tertiary);
+  color: var(--link);
 }
 
 .tree :global(.ant-tree-switcher) {
@@ -29,13 +29,13 @@
   justify-content: center;
   align-self: stretch;
   border-radius: 6px;
-  color: var(--ant-color-text-tertiary, rgba(0, 0, 0, 0.45));
+  color: var(--text-tertiary);
   transition: background-color 140ms ease, color 140ms ease;
 }
 
 .tree :global(.ant-tree-switcher:hover) {
-  background: var(--ant-color-fill-quaternary, rgba(0, 0, 0, 0.03));
-  color: var(--ant-color-text, rgba(0, 0, 0, 0.88));
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 /* Ant Design renders switcher icons in a nested .anticon wrapper. Keep that
@@ -45,7 +45,7 @@
 }
 
 .tree :global(.ant-tree-indent-unit::before) {
-  border-color: var(--ant-color-border-secondary, rgba(5, 5, 5, 0.12));
+  border-color: var(--border-primary);
 }
 
 .tree.sm :global(.ant-tree-indent-unit),
@@ -109,6 +109,6 @@
 
 .tree :global(.ant-tree-node-content-wrapper:focus-visible),
 .tree :global(.ant-tree-switcher:focus-visible) {
-  outline: 2px solid var(--ant-color-primary, #1677ff);
+  outline: 2px solid var(--link);
   outline-offset: 1px;
 }

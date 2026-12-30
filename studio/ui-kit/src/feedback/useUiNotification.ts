@@ -38,7 +38,28 @@ export interface UINotificationAPI {
   destroy: (key?: React.Key) => void;
 }
 
-export const UINotification: UINotificationAPI = notification as unknown as UINotificationAPI;
+let registeredInstance: UINotificationAPI | null = null;
+
+/**
+ * Register the context-aware notification API from Ant Design `<App>` (`App.useApp().notification`)
+ * so imperative `UINotification.*` calls render under React 19 with the active theme/locale.
+ */
+export function registerUINotificationInstance(api: UINotificationAPI | null): void {
+  registeredInstance = api;
+}
+
+function activeNotification(): UINotificationAPI {
+  return registeredInstance ?? (notification as unknown as UINotificationAPI);
+}
+
+export const UINotification: UINotificationAPI = {
+  success: (args) => activeNotification().success(args),
+  error: (args) => activeNotification().error(args),
+  info: (args) => activeNotification().info(args),
+  warning: (args) => activeNotification().warning(args),
+  open: (args) => activeNotification().open(args),
+  destroy: (key) => activeNotification().destroy(key),
+};
 
 export function useUINotification() {
   return notification.useNotification();

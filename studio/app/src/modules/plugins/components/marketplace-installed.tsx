@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -21,6 +21,13 @@ import { getStudioAccess } from '@/auth/studio-access';
 import { PLATFORM_ADMIN_PATHS } from '@/modules/admin/platform-paths';
 import { EmptyState } from '@/components/empty-state';
 import { canManageInstalledPackage } from '../model/marketplace-access';
+import {
+  countPendingTrustPackages,
+  evaluatePackageTrustState,
+  useManifestPermissionFingerprints,
+  useMarketplaceTrustStore,
+  type TrustStoreData,
+} from '../model/marketplace-trust';
 import {
   formatAdapterSlotLabel,
   gatewayCatalogItems,
@@ -48,7 +55,17 @@ function matches(query: string, ...values: string[]) {
   return values.some(value => value.toLowerCase().includes(trimmed));
 }
 
-function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string }) {
+function InstalledPlugins({
+  query,
+  returnTo,
+  trustStore,
+  onlyNeedsTrust,
+}: {
+  query: string;
+  returnTo: string;
+  trustStore?: TrustStoreData | null;
+  onlyNeedsTrust?: boolean;
+}) {
   const { locale, t } = useLocale();
   const [messageApi, contextHolder] = useUIMessage();
   const { projectId } = useProjectContext();
@@ -80,6 +97,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
 
   const catalog = new Map(gatewayCatalogItems(metadata.data?.manifests ?? []).map(item => [item.identity, item]));
   const manifestById = new Map((metadata.data?.manifests ?? []).map(entry => [entry.pluginId, entry.manifest]));
+  const { fingerprints: permFingerprints, manifestIds } = useManifestPermissionFingerprints(metadata.data?.manifests);
 
   const rawPlatform = (platformInventory.data ?? []).filter(
     item => getInventoryKind(item.primaryKind, 'plugin') === 'plugin',
@@ -107,11 +125,32 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
     ?? catalog.get(id)?.description
   );
 
+  const getPluginTrustState = (item: MarketplaceInstalledPackage, scope: 'project' | 'platform') => {
+    const hasManifest = manifestIds.has(item.id);
+    const computedPermFp = hasManifest ? permFingerprints[item.id] : undefined;
+    return evaluatePackageTrustState({
+      entry: item,
+      kind: 'plugin',
+      scope,
+      projectId,
+      version: item.version || catalog.get(item.id)?.version || undefined,
+      trustStore,
+      ...(hasManifest && computedPermFp !== undefined ? { hasManifest: true, computedPermFp } : {}),
+    });
+  };
+
+  const isPluginTrustPaused = (item: MarketplaceInstalledPackage, scope: 'project' | 'platform') => {
+    if (item.enabled === false) return false;
+    return getPluginTrustState(item, scope).needsTrust;
+  };
+
   const projectEntries = projectAll.filter(item =>
-    matches(query, item.id, getPluginName(item.id), catalog.get(item.id)?.name ?? ''),
+    matches(query, item.id, getPluginName(item.id), catalog.get(item.id)?.name ?? '')
+    && (!onlyNeedsTrust || isPluginTrustPaused(item, 'project')),
   );
   const platformEntries = platformAll.filter(item =>
-    matches(query, item.id, getPluginName(item.id), catalog.get(item.id)?.name ?? ''),
+    matches(query, item.id, getPluginName(item.id), catalog.get(item.id)?.name ?? '')
+    && (!onlyNeedsTrust || isPluginTrustPaused(item, 'platform')),
   );
 
   const totalAll = projectAll.length + platformAll.length;
@@ -230,6 +269,18 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
         {t('plugins.installed.overriddenByProject', undefined, 'Overridden by project')}
       </span>
     ) : undefined;
+    const trustState = getPluginTrustState(item, scope);
+    const needsTrust = item.enabled !== false && trustState.needsTrust;
+    const trustStatus = needsTrust ? (
+      <span className={styles.rowTrustStatus}>
+        <UIIcon name="shield-alert" size="xs" />
+        <span>
+          {trustState.driftReason
+            ? t('plugins.trust.badgeReview', undefined, 'Review required')
+            : t('plugins.trust.badgeRequired', undefined, 'Trust required')}
+        </span>
+      </span>
+    ) : undefined;
     const readOnlyLabel = isPlatform && !canMutate
       ? t('plugins.installed.platformManaged', undefined, 'Platform-managed')
       : undefined;
@@ -245,6 +296,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
         {...(icon ? { icon } : {})}
         {...(description ? { description } : {})}
         {...(precedenceBadge ? { precedenceBadge } : {})}
+        {...(trustStatus ? { status: trustStatus } : {})}
         {...(readOnlyLabel ? { readOnlyLabel } : {})}
         scope={isPlatform ? 'Platform' : 'Project'}
         source={item.source}
@@ -253,23 +305,12 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
         detailPath={shadowsPlatform || overriddenByProject
           ? `${packageDetailPath(item.id, returnTo)}${returnTo ? '&' : '?'}scope=${scope}`
           : packageDetailPath(item.id, returnTo)}
-        {...(settingsPath ? { settingsPath } : {})}
-        {...(openPath ? { openPath } : {})}
+        {...(settingsPath && !needsTrust ? { settingsPath } : {})}
+        {...(openPath && !needsTrust ? { openPath } : {})}
         {...(!openPath && firstCliCommand ? { cliCommand: firstCliCommand } : {})}
         {...(canMutate ? { onToggle: (checked: boolean) => { void requestToggle(item, checked); } } : {})}
         {...(canRemove ? { onRemove: () => setRemoving({ identity: item.id, name, kind: 'plugin', scope, ...(shadowsPlatform ? { shadowsPlatform: true } : {}) }) } : {})}
       />
-    );
-  }
-
-  if (totalAll === 0 && isLoading) {
-    return (
-      <section className={styles.section}>
-        <div className={styles.sectionHeader}>
-          <h2>{t('plugins.installed.projectPluginsTitle', undefined, 'Project plugins')}</h2>
-        </div>
-        <UISkeletonList rows={3} avatar="square" trailing="action" label={t('plugins.installed.pluginsLoading', undefined, 'Loading plugins…')} />
-      </section>
     );
   }
 
@@ -286,7 +327,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
     );
   }
 
-  if (totalAll === 0 && !partialFailureMessage) {
+  if (!isLoading && totalAll === 0 && !partialFailureMessage) {
     return (
       <section className={styles.section}>
         <div className={styles.sectionHeader}>
@@ -318,7 +359,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
         />
       )}
 
-      {projectId && (
+      {projectId && (!onlyNeedsTrust || projectEntries.length > 0) && (
         <section className={styles.section}>
           <div className={styles.sectionHeader}>
             <div className={styles.sectionTitleGroup}>
@@ -329,7 +370,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
             </div>
           </div>
           {projectInventory.isLoading ? (
-            <UISkeletonList rows={2} avatar="square" trailing="action" label={t('plugins.installed.pluginsLoading', undefined, 'Loading plugins…')} />
+            <UISkeletonList rows={2} avatar="square" trailing="controls" label={t('plugins.installed.pluginsLoading', undefined, 'Loading plugins…')} />
           ) : projectInventoryFailed ? (
             <p className={styles.empty}>
               {t('plugins.installed.sectionLoadError', undefined, 'Unable to load this section.')}
@@ -348,6 +389,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
         </section>
       )}
 
+      {(!onlyNeedsTrust || platformEntries.length > 0) && (
       <section className={styles.section}>
         <div className={styles.sectionHeader}>
           <div className={styles.sectionTitleGroup}>
@@ -358,7 +400,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
           </div>
         </div>
         {platformInventory.isLoading ? (
-          <UISkeletonList rows={2} avatar="square" trailing="action" label={t('plugins.installed.pluginsLoading', undefined, 'Loading plugins…')} />
+          <UISkeletonList rows={4} avatar="square" trailing="controls" label={t('plugins.installed.pluginsLoading', undefined, 'Loading plugins…')} />
         ) : platformInventoryFailed ? (
           <p className={styles.empty}>
             {t('plugins.installed.sectionLoadError', undefined, 'Unable to load this section.')}
@@ -375,6 +417,7 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
           </div>
         )}
       </section>
+      )}
 
       {removing && <MarketplaceRemovalDialog request={removing} onClose={() => setRemoving(null)} />}
       <UIConfirmModal
@@ -426,7 +469,17 @@ function InstalledPlugins({ query, returnTo }: { query: string; returnTo: string
   );
 }
 
-function InstalledAdapters({ query, returnTo }: { query: string; returnTo: string }) {
+function InstalledAdapters({
+  query,
+  returnTo,
+  trustStore,
+  onlyNeedsTrust,
+}: {
+  query: string;
+  returnTo: string;
+  trustStore?: TrustStoreData | null;
+  onlyNeedsTrust?: boolean;
+}) {
   const { t } = useLocale();
   const [messageApi, contextHolder] = useUIMessage();
   const auth = useAuth();
@@ -447,8 +500,19 @@ function InstalledAdapters({ query, returnTo }: { query: string; returnTo: strin
 
   const entries = (inventory.data ?? []).filter(item =>
     getInventoryKind(item.primaryKind, 'adapter') === 'adapter'
-    && matches(query, item.id, getAdapterDisplayName(item), item.description ?? '', ...(item.adapterMeta?.activeSlots ?? [])),
+    && matches(query, item.id, getAdapterDisplayName(item), item.description ?? '', ...(item.adapterMeta?.activeSlots ?? []))
+    && (!onlyNeedsTrust || (item.enabled !== false && evaluatePackageTrustState({
+      entry: item,
+      kind: 'adapter',
+      scope: 'platform',
+      version: item.version,
+      trustStore,
+    }).needsTrust)),
   );
+
+  if (onlyNeedsTrust && entries.length === 0) {
+    return null;
+  }
 
   async function toggle(item: MarketplaceInstalledPackage, enabled: boolean) {
     const id = item.id;
@@ -495,7 +559,7 @@ function InstalledAdapters({ query, returnTo }: { query: string; returnTo: strin
         )}
       </div>
       {inventory.isLoading ? (
-        <UISkeletonList rows={3} avatar="square" trailing="action" label={t('plugins.installed.adaptersLoading', undefined, 'Loading adapters…')} />
+        <UISkeletonList rows={3} avatar="square" trailing="controls" label={t('plugins.installed.adaptersLoading', undefined, 'Loading adapters…')} />
       ) : inventory.isError ? (
         <EmptyState
           kind="unavailable"
@@ -516,6 +580,24 @@ function InstalledAdapters({ query, returnTo }: { query: string; returnTo: strin
             const activeSlots = item.adapterMeta?.activeSlots ?? [];
             const canToggle = canWriteAdapter && Boolean(marketplaceInventory.enablePlatformPackage && marketplaceInventory.disablePlatformPackage);
             const canRemove = canWriteAdapter && Boolean(marketplaceInventory.uninstallPlatformPackage);
+            const trustState = evaluatePackageTrustState({
+              entry: item,
+              kind: 'adapter',
+              scope: 'platform',
+              version: item.version,
+              trustStore,
+            });
+            const needsTrust = item.enabled !== false && trustState.needsTrust;
+            const trustStatus = needsTrust ? (
+              <span className={styles.rowTrustStatus}>
+                <UIIcon name="shield-alert" size="xs" />
+                <span>
+                  {trustState.driftReason
+                    ? t('plugins.trust.badgeReview', undefined, 'Review required')
+                    : t('plugins.trust.badgeRequired', undefined, 'Trust required')}
+                </span>
+              </span>
+            ) : undefined;
             const badges = (
               <span className={styles.slotBadges}>
                 {activeSlots.length > 0
@@ -538,6 +620,7 @@ function InstalledAdapters({ query, returnTo }: { query: string; returnTo: strin
                 source={item.source}
                 {...(item.description ? { description: item.description } : {})}
                 badges={badges}
+                {...(trustStatus ? { status: trustStatus } : {})}
                 {...(!canToggle ? { readOnlyLabel: t('plugins.installed.platformManaged', undefined, 'Platform-managed') } : {})}
                 enabled={item.enabled}
                 pending={pendingIds.has(item.id)}
@@ -565,7 +648,7 @@ function InstalledMcpServers({ query, returnTo }: { query: string; returnTo: str
   const servers = (mcpQuery.data?.effectiveServers ?? mcpQuery.data?.servers ?? []).filter((server) =>
     matches(query, server.id, server.name, server.description ?? '', server.transport),
   );
-  if (mcpQuery.isLoading || mcpQuery.isError) {
+  if (mcpQuery.isError) {
     return null;
   }
   return (
@@ -573,7 +656,9 @@ function InstalledMcpServers({ query, returnTo }: { query: string; returnTo: str
       <div className={styles.sectionHeader}>
         <div className={styles.sectionTitleGroup}>
           <h2>{t('plugins.installed.mcpTitle', undefined, 'MCP servers')}</h2>
-          <span className={styles.sectionCount}>{servers.length}</span>
+          {!mcpQuery.isLoading && (
+            <span className={styles.sectionCount}>{servers.length}</span>
+          )}
         </div>
         {canViewPlatform && (
           <Link className={styles.sectionLink} to={PLATFORM_ADMIN_PATHS.MCP}>
@@ -582,7 +667,9 @@ function InstalledMcpServers({ query, returnTo }: { query: string; returnTo: str
           </Link>
         )}
       </div>
-      {servers.length === 0 ? (
+      {mcpQuery.isLoading ? (
+        <UISkeletonList rows={2} avatar="square" trailing="meta" label={t('plugins.installed.mcpLoading', undefined, 'Loading MCP servers…')} />
+      ) : servers.length === 0 ? (
         <p className={styles.empty}>{t('plugins.installed.mcpEmpty', undefined, 'No MCP servers connected yet.')}</p>
       ) : (
         <div className={styles.rows}>
@@ -593,14 +680,19 @@ function InstalledMcpServers({ query, returnTo }: { query: string; returnTo: str
                 <Link className={styles.name} to={mcpDetailPath(server.id, returnTo)}>{server.name}</Link>
                 <code>{server.id}</code>
               </div>
-              <div className={styles.rowMeta}>
-                <span>{server.transport.toUpperCase()}</span>
-                {server.auth?.type === 'oauth' && <span className={styles.rowSource}>OAuth 2.1</span>}
+              <div className={styles.rowTrailing}>
+                <span className={styles.version}>
+                  {[
+                    server.transport.toUpperCase(),
+                    server.auth?.type === 'oauth' ? 'OAuth 2.1' : null,
+                  ].filter(Boolean).join(' · ')}
+                </span>
               </div>
-              <div className={styles.rowActions}>
-                <Link className={styles.directInstall} to={mcpDetailPath(server.id, returnTo)}>
-                  {t('plugins.common.manage', undefined, 'Manage')}
-                </Link>
+              <div className={styles.rowControls}>
+                <span className={styles.controlSpacer} aria-hidden="true" />
+                <span className={styles.cardArrow} aria-hidden="true">
+                  <UIIcon name="arrow-right" size="xs" />
+                </span>
               </div>
             </article>
           ))}
@@ -611,11 +703,86 @@ function InstalledMcpServers({ query, returnTo }: { query: string; returnTo: str
 }
 
 export function MarketplaceInstalled({ query, kind, returnTo }: { query: string; kind: KindFilter; returnTo: string }) {
+  const { t } = useLocale();
+  const sources = useDataSources();
+  const { projectId } = useProjectContext();
+  const trustQuery = useMarketplaceTrustStore();
+  const projectPlugins = useProjectPlugins(sources.projectPlugins, projectId);
+  const platformPlugins = usePlatformPlugins(sources.marketplaceInventory);
+  const platformAdapters = usePlatformAdapters(sources.marketplaceInventory);
+  const manifestsQuery = useQuery({
+    queryKey: ['marketplace', 'gateway', 'catalog'],
+    queryFn: () => sources.plugins.getPlugins(),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const { fingerprints: permFingerprints, manifestIds } = useManifestPermissionFingerprints(manifestsQuery.data?.manifests);
+  const [onlyNeedsTrust, setOnlyNeedsTrust] = useState(false);
+
+  const pendingTrustCount = countPendingTrustPackages({
+    projectPlugins: projectPlugins.data,
+    platformPlugins: platformPlugins.data,
+    platformAdapters: platformAdapters.data,
+    projectId,
+    trustStore: trustQuery.data,
+    permissionFingerprints: permFingerprints,
+    manifestIds,
+  });
+
+  useEffect(() => {
+    if ((pendingTrustCount === 0 || kind === 'mcp-server') && onlyNeedsTrust) {
+      setOnlyNeedsTrust(false);
+    }
+  }, [pendingTrustCount, kind, onlyNeedsTrust]);
+
   return (
     <>
-      {(kind === 'all' || kind === 'plugin') && <InstalledPlugins query={query} returnTo={returnTo} />}
-      {(kind === 'all' || kind === 'adapter') && <InstalledAdapters query={query} returnTo={returnTo} />}
-      {(kind === 'all' || kind === 'mcp-server') && <InstalledMcpServers query={query} returnTo={returnTo} />}
+      {pendingTrustCount > 0 && kind !== 'mcp-server' && (
+        <div className={styles.trustSummaryBar} role="status">
+          <div className={styles.trustSummaryText}>
+            <span className={styles.statusWarningIcon} aria-hidden="true">
+              <UIIcon name="shield-alert" size="xs" />
+            </span>
+            <span>
+              {t(
+                'plugins.trust.summaryPaused',
+                { count: pendingTrustCount },
+                pendingTrustCount === 1
+                  ? '1 package paused — trust required'
+                  : `${pendingTrustCount} packages paused — trust required`,
+              )}
+            </span>
+          </div>
+          <UIButton
+            size="small"
+            variant={onlyNeedsTrust ? 'primary' : 'default'}
+            onClick={() => setOnlyNeedsTrust(prev => !prev)}
+          >
+            {onlyNeedsTrust
+              ? t('plugins.trust.filterShowAll', undefined, 'Show all')
+              : t('plugins.trust.filterOnlyPaused', undefined, 'Show only these')}
+          </UIButton>
+        </div>
+      )}
+      {(kind === 'all' || kind === 'plugin') && (
+        <InstalledPlugins
+          query={query}
+          returnTo={returnTo}
+          trustStore={trustQuery.data}
+          onlyNeedsTrust={onlyNeedsTrust}
+        />
+      )}
+      {(kind === 'all' || kind === 'adapter') && (
+        <InstalledAdapters
+          query={query}
+          returnTo={returnTo}
+          trustStore={trustQuery.data}
+          onlyNeedsTrust={onlyNeedsTrust}
+        />
+      )}
+      {(kind === 'mcp-server' || (!onlyNeedsTrust && kind === 'all')) && (
+        <InstalledMcpServers query={query} returnTo={returnTo} />
+      )}
     </>
   );
 }

@@ -89,7 +89,7 @@ export function UIJsonViewer({
 
   const codeStyle: React.CSSProperties = {
     display: 'block',
-    fontFamily: 'Consolas, Monaco, "Courier New", monospace',
+    fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
     fontSize: '13px',
     lineHeight: '1.6',
     padding: token.padding,

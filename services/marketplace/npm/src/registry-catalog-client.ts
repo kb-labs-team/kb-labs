@@ -1,5 +1,6 @@
 import type {
   MarketplaceRegistryCatalog,
+  RegistryCatalogCompatibility,
   RegistryCatalogPackage,
   RegistryCatalogSummary,
 } from '@kb-labs/marketplace-contracts';
@@ -151,6 +152,36 @@ export class CompositeRegistryCatalog implements MarketplaceRegistryCatalog {
   }
 }
 
+function toCompatibility(value: unknown): RegistryCatalogCompatibility | undefined {
+  if (!isRecord(value)) { return undefined; }
+  const nonEmptyString = (v: unknown): string | undefined =>
+    typeof v === 'string' && v.trim() ? v.trim() : undefined;
+
+  let platformRange = nonEmptyString(value.platformRange) ?? nonEmptyString(value.platform);
+  if (!platformRange) {
+    const min = nonEmptyString(value.minPlatformVersion);
+    const max = nonEmptyString(value.maxPlatformVersion);
+    if (min && max) {
+      platformRange = `>=${min} <=${max}`;
+    } else if (min) {
+      platformRange = `>=${min}`;
+    } else if (max) {
+      platformRange = `<=${max}`;
+    }
+  }
+  const sdkRange = nonEmptyString(value.sdkRange);
+  const compatible = typeof value.compatible === 'boolean' ? value.compatible : undefined;
+  const reason = nonEmptyString(value.reason);
+
+  const result: RegistryCatalogCompatibility = {
+    ...(platformRange ? { platformRange } : {}),
+    ...(sdkRange ? { sdkRange } : {}),
+    ...(compatible !== undefined ? { compatible } : {}),
+    ...(reason ? { reason } : {}),
+  };
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
 function toSummary(value: unknown, index: number): RegistryCatalogSummary {
   if (!isRecord(value) || typeof value.handle !== 'string' || typeof value.name !== 'string' ||
     typeof value.fullName !== 'string' || typeof value.version !== 'string' || typeof value.primaryKind !== 'string') {
@@ -163,6 +194,7 @@ function toSummary(value: unknown, index: number): RegistryCatalogSummary {
       : value.fullName.startsWith('@')
         ? value.fullName
         : value.fullName || `${value.handle}/${value.name}`;
+  const compatibility = toCompatibility(value.compatibility);
   return {
     handle: value.handle,
     name: value.name,
@@ -175,10 +207,12 @@ function toSummary(value: unknown, index: number): RegistryCatalogSummary {
     ...(Array.isArray(value.badges) && value.badges.every(item => typeof item === 'string') ? { badges: value.badges } : {}),
     ...(typeof value.trust === 'string' ? { trust: value.trust } : {}),
     ...(typeof value.installs === 'number' && Number.isFinite(value.installs) ? { installs: value.installs } : {}),
+    ...(compatibility ? { compatibility } : {}),
   };
 }
 
 function toMeta(value: Record<string, unknown>) {
+  const compatibility = toCompatibility(value.compatibility);
   return {
     name: value.name as string,
     identity: value.identity as string,
@@ -186,6 +220,7 @@ function toMeta(value: Record<string, unknown>) {
     ...(typeof value.description === 'string' ? { description: value.description } : {}),
     ...(typeof value.readme === 'string' ? { readme: value.readme } : {}),
     ...(Array.isArray(value.permissions) && value.permissions.every(item => typeof item === 'string') ? { permissions: value.permissions } : {}),
+    ...(compatibility ? { compatibility } : {}),
   };
 }
 
