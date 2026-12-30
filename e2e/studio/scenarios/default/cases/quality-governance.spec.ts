@@ -99,7 +99,7 @@ async function assertZeroHorizontalOverflowAndNoRawKeys(page: Page, contextLabel
   expect(dimensions.bodyText, `Raw i18n key leaked on ${contextLabel}`).not.toMatch(RAW_I18N_KEY_PATTERN)
 }
 
-test('Studio Quality end-to-end user governance journey: Overview, Architecture Focus, Hotspots & Standards Inspectors, Settings Discard/Validation/Freeze/Save, Debt Ceiling lock-strict, Activity Inbox & History Governance, and responsive EN/RU parity @S-475.2 @S-475.4 @S-475.5 @S-475.6 @S-475.7', async ({
+test('Studio Quality end-to-end user governance journey: Overview, Architecture Focus, Hotspots & Standards Inspectors, Audit tab, Settings Discard/Validation/Freeze/Save, Debt Ceiling lock-strict, Activity Inbox & History Governance, and responsive EN/RU parity @S-475.2 @S-475.4 @S-475.5 @S-475.6 @S-475.7 @S-475.8', async ({
   page,
 }) => {
   test.skip(!enabled, 'Runs against the isolated workspace dev stand when KB_DEV_STAND_E2E=1')
@@ -319,6 +319,16 @@ test('Studio Quality end-to-end user governance journey: Overview, Architecture 
     await page.keyboard.press('Escape')
     await expect(fileDrawer).toBeHidden()
     await assertZeroHorizontalOverflowAndNoRawKeys(page, 'en:desktop:hotspots')
+
+    // ── 3b. Audit Tab (`?tab=audit`): honest unavailable or ready verdict state without fake green or overflow ──
+    await page.getByRole('tab', { name: 'Audit' }).click()
+    await expect(page).toHaveURL(/tab=audit/)
+    await expect(
+      activePanel
+        .getByText(/Check audit is unavailable|No new regressions|checks passed|warning found|error|Could not load check audit/i)
+        .first(),
+    ).toBeVisible({ timeout: 25_000 })
+    await assertZeroHorizontalOverflowAndNoRawKeys(page, 'en:desktop:audit')
 
     // ── 4. Quality settings (`?view=settings`): Discard -> Validation/Dead-Click -> Dry-Run Freeze -> Save -> Reload ──
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
