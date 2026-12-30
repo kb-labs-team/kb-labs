@@ -157,7 +157,10 @@ export async function runIsolatedTurn(
           counts = usage.safeParse(params.tokenUsage).data?.total ?? counts;
         } else if (msg.method === 'item/completed' && params.turnId === turn) {
           const item = object.parse(params.item);
-          if (item.type === 'agentMessage' && typeof item.text === 'string') summary = redactSecrets(item.text);
+          if (item.type === 'agentMessage' && typeof item.text === 'string' &&
+              (item.phase == null || item.phase === 'final_answer')) {
+            summary = redactSecrets(item.text);
+          }
         } else if (msg.method === 'turn/completed') {
           const end = object.parse(params.turn);
           if (!turn || end.id !== turn) throw new Error('Unexpected Codex turn.');

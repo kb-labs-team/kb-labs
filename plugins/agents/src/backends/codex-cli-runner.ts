@@ -95,7 +95,7 @@ export class CodexCliRunner extends BaseCliAgentRunner {
       return { vendorSessionId: parsed.thread_id };
     }
     if (type === 'turn.started') {
-      return { ignore: true };
+      return { turn: 'started' };
     }
     if (type === 'item.started' && parsed.item && typeof parsed.item === 'object') {
       const item = parsed.item as Record<string, unknown>;
@@ -111,7 +111,7 @@ export class CodexCliRunner extends BaseCliAgentRunner {
     if (type === 'item.completed' && parsed.item && typeof parsed.item === 'object') {
       const item = parsed.item as Record<string, unknown>;
       if (item.type === 'agent_message' && typeof item.text === 'string') {
-        const isCommentary = item.phase === 'commentary';
+        const isCommentary = item.phase != null && item.phase !== 'final_answer';
         const textDelta = isCommentary && !item.text.endsWith('\n') ? `${item.text}\n` : item.text;
         return isCommentary ? { textDelta } : { textDelta, summary: item.text };
       }
@@ -133,9 +133,11 @@ export class CodexCliRunner extends BaseCliAgentRunner {
       }
       return { ignore: true };
     }
-    if (type === 'turn.completed' && parsed.usage && typeof parsed.usage === 'object') {
+    if (type === 'turn.completed') {
+      if (!parsed.usage || typeof parsed.usage !== 'object') { return { turn: 'completed' }; }
       const usage = parsed.usage as Record<string, unknown>;
       return {
+        turn: 'completed',
         usage: {
           inputTokens: typeof usage.input_tokens === 'number' ? usage.input_tokens : undefined,
           outputTokens: typeof usage.output_tokens === 'number' ? usage.output_tokens : undefined,

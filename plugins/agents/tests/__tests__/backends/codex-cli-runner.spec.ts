@@ -189,6 +189,7 @@ describe('S-413.4 CodexCliRunner (deterministic mock CLI)', () => {
         setTimeout(() => process.exit(0), 30000);
       } else {
         process.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(args) } }) + '\\n');
+        console.log(JSON.stringify({ type: 'turn.completed' }));
         process.exit(0);
       }
     `);
@@ -359,8 +360,9 @@ describe('S-413.4 CodexCliRunner (deterministic mock CLI)', () => {
 });
 
 describe('Codex isolated Ask bridge', () => {
+  // case: S-473.42
   // case: S-413.5
-  it.each(['approve', 'batch', 'decline', 'stop', 'legacy', 'unknown', 'expired', 'closed'])('handles %s without granting headless write access', async scenario => {
+  it.each(['approve', 'batch', 'decline', 'stop', 'legacy', 'unknown', 'expired', 'closed', 'progress-only'])('handles %s without granting headless write access', async scenario => {
     const dir = makeTempDir('kb-codex-ask-');
     const first = scenario === 'batch' ? '.kb/plugins/demo/src/page.ts' : 'one.txt';
     const second = '.kb/plugins/demo/src/data.ts';
@@ -386,7 +388,7 @@ describe('Codex isolated Ask bridge', () => {
           }}});
         }
         if (id===42 && result) {
-          send({method:'item/completed',params:{threadId:'t',turnId:'a',item:{type:'agentMessage',text:'final'}}});
+          send({method:'item/completed',params:{threadId:'t',turnId:'a',item:{type:'agentMessage',text:'final',phase:scenario==='progress-only'?'commentary':'final_answer'}}});
           send({method:'turn/completed',params:{threadId:'t',turn:{status:'completed',id:'a'}}});
         }
       });
@@ -419,14 +421,14 @@ describe('Codex isolated Ask bridge', () => {
     });
     const result = await runner.execute('write one file');
     const accepted = scenario === 'approve' || scenario === 'batch';
-    expect(writes).toBe(accepted ? 1 : 0);
+    expect(writes).toBe(accepted || scenario === 'progress-only' ? 1 : 0);
     expect(prompts).toBe(['legacy', 'unknown', 'closed'].includes(scenario) ? 0 : 1);
     expect(result.success).toBe(accepted);
     if (scenario === 'batch') {
       expect(result.fileChanges).toMatchObject([{ filePath: first }, { filePath: second }]);
       expect(result.filesCreated).toEqual([first]);
       expect(result.filesModified).toEqual([second]);
-    } else if (scenario === 'approve') {
+    } else if (scenario === 'approve' || scenario === 'progress-only') {
       expect(result.fileChanges).toMatchObject([{ filePath: 'one.txt', operation: 'write', isNew: true }]);
       expect(result.filesCreated).toEqual(['one.txt']);
     } else {
@@ -435,3 +437,33 @@ describe('Codex isolated Ask bridge', () => {
     if (scenario === 'legacy') expect(result.summary).toMatch(/isolat/i);
   });
 });
+
+// case: S-473.42
+it.each(['empty', 'text', 'answer', 'progress', 'end', 'failed', 'exit', 'ok', 'reversed'] as const)(
+  'requires a final message and a successful terminal event (%s)', async mode => {
+    const dir = makeTempDir('kb-backend-terminal-');
+    const events: AgentEvent[] = [];
+    const binaryPath = makeMockCliScript(dir, `
+      const mode = ${JSON.stringify(mode)};
+      const send = x => console.log(JSON.stringify(x));
+      if (mode === 'text') console.log('starting');
+      if (mode === 'reversed') send({ type: 'turn.completed' });
+      if (!['empty','text','end'].includes(mode)) send({ type: 'item.completed', item: {
+        type: 'agent_message', phase: mode === 'progress' ? 'commentary' : 'final_answer', text: 'message'
+      } });
+      if (mode === 'failed') send({type: 'turn.failed', error: {message: 'check interrupted'}});
+      if (['progress','end','ok','exit'].includes(mode)) send({type:'turn.completed'});
+      if (mode === 'exit') process.exitCode = 1;
+    `);
+    const runner = new CodexCliRunner({
+      sessionId: 's1', runId: 'r1', tenantId: 'local', projectId: 'p1', userId: 'op',
+      workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'plan',
+      toolPolicyMode: 'ask', accessProfileId: 'read-only', policyRevision: 1, binaryPath,
+      onEvent: e => events.push(e),
+    });
+    const result = await runner.execute('inspect');
+    expect(result.success).toBe(mode === 'ok');
+    expect(events.filter(e => e.type === 'agent:end').map(e => e.data.success)).toEqual([result.success]);
+    if (mode === 'ok') { expect(result.summary).toBe('message'); }
+    else { expect(result.error).toMatch(/final|completion|interrupted|exit/i); }
+  });

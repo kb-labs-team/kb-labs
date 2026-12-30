@@ -121,6 +121,7 @@ export interface ParsedVendorEvent {
   readonly toolStart?: { name: string; input: Record<string, unknown> };
   readonly toolEnd?: { name: string; output: string; success: boolean };
   readonly summary?: string;
+  readonly turn?: 'started' | 'completed';
   readonly error?: string;
   readonly usage?: { inputTokens?: number; outputTokens?: number };
 }
@@ -226,10 +227,10 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
     const stdoutRedactor = new StreamingSecretRedactor();
     const stderrRedactor = new StreamingSecretRedactor();
     let lineRemainder = '';
-    let accumulatedText = '';
+    let completed = false;
     let finalSummary = '';
     let lastError = '';
-    let hadVendorError = false;
+    let vendorError = '';
     let capturedVendorSessionId = validBinding?.vendorSessionId;
     let totalTokens = 0;
 
@@ -243,19 +244,15 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         const trimmed = rawLine.trim();
         if (!trimmed) { continue; }
         const parsed = this.parseJsonLine(trimmed);
-        if (!parsed) {
-          accumulatedText += trimmed + '\n';
-          emit('llm:stream', { chunk: trimmed + '\n' });
-          continue;
-        }
-        if (parsed.ignore) {
-          continue;
+        if (!parsed || parsed.ignore) { continue; }
+        if (parsed.turn === 'started') {
+          completed = false;
+          finalSummary = '';
         }
         if (parsed.vendorSessionId) {
           capturedVendorSessionId = parsed.vendorSessionId;
         }
         if (parsed.textDelta) {
-          accumulatedText += parsed.textDelta;
           emit('llm:stream', { chunk: parsed.textDelta });
         }
         if (parsed.toolStart) {
@@ -268,12 +265,13 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
             success: parsed.toolEnd.success,
           });
         }
-        if (parsed.summary) {
+        if (parsed.summary !== undefined) {
+          completed = false;
           finalSummary = parsed.summary;
         }
-        if (parsed.error) {
-          hadVendorError = true;
-          lastError = parsed.error;
+        if (parsed.turn === 'completed') { completed = true; }
+        if (parsed.error !== undefined) {
+          vendorError = parsed.error.trim() || 'CLI backend reported an error.';
         }
         if (parsed.usage) {
           totalTokens += (parsed.usage.inputTokens ?? 0) + (parsed.usage.outputTokens ?? 0);
@@ -311,21 +309,9 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         if (redacted) { lastError += redacted; }
       });
 
-      child.on('error', (err) => {
-        clearTimeout(timer);
-        this.child = null;
-        const message = redactSecrets(err.message);
-        emit('agent:end', { success: false, summary: message });
-        resolve({
-          success: false,
-          summary: message,
-          iterations: 1,
-          tokensUsed: totalTokens,
-          filesCreated: [], filesModified: [], filesRead: [],
-          metrics: { durationMs: Date.now() - startedAt },
-          error: message,
-        });
-      });
+      // Node emits close after a spawn error. Publish the outcome only once.
+      child.on('error', err => { vendorError = redactSecrets(err.message); });
+      child.stdin?.on('error', err => { vendorError ||= redactSecrets(err.message); });
 
       child.on('close', (code, signal) => {
         clearTimeout(timer);
@@ -351,10 +337,13 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
           });
         }
 
-        const success = !this.stopped && !timedOut && !hadVendorError && code === 0 && !lastError.includes('fatal:');
-        const summary = finalSummary
-          || accumulatedText.trim()
-          || (this.stopped ? 'Run stopped.' : timedOut ? 'CLI backend timed out.' : lastError.trim() || `CLI exited with code ${code ?? signal ?? 'unknown'}.`);
+        const failure = timedOut ? 'CLI backend timed out.'
+          : this.stopped ? 'Run stopped.'
+          : vendorError || (code !== 0 ? `CLI exited with code ${code ?? signal ?? 'unknown'}. ${lastError.trim()}`.trim()
+          : !finalSummary.trim() ? 'CLI did not return a final answer.'
+          : !completed ? 'CLI closed without a completion event.' : '');
+        const success = !failure;
+        const summary = failure || finalSummary;
         emit('agent:end', { success, summary, tokensUsed: totalTokens });
         resolve({
           success,
