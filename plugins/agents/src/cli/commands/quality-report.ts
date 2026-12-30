@@ -14,6 +14,7 @@ import type { CommandResult } from '@kb-labs/sdk';
 import { promises as fs } from 'fs';
 import path from 'path';
 
+type Assessment = NonNullable<import('../../core/analytics/index.js').RunKpiPayload['qualityGate']>;
 type QualityReportInput = {
   days?: number;
   limit?: number;
@@ -46,12 +47,8 @@ type KpiRunEvent = {
     escalationCount?: number;
     escalationReasons?: string[];
     escalationPath?: string[];
-    qualityGate?: {
-      status?: 'pass' | 'partial';
-      score?: number;
-      reasons?: string[];
-    };
-    qualityGateStatus?: 'pass' | 'partial';
+    qualityGate?: Partial<Assessment> | null;
+    qualityGateStatus?: Assessment['status'];
   };
 };
 
@@ -87,8 +84,8 @@ type RunSnapshot = {
   todoUsed: boolean;
   evidenceDensity: number;
   driftRate: number;
-  qualityStatus: 'pass' | 'partial';
-  qualityScore: number;
+  qualityStatus: Assessment['status'] | 'unassessed';
+  qualityScore: number | null;
   qualityReasons: string[];
   startTier: 'small' | 'medium' | 'large';
   finalTier: 'small' | 'medium' | 'large';
@@ -98,14 +95,16 @@ type RunSnapshot = {
   escalationPath: string[];
 };
 
-function deriveQualityStatus(payload: KpiRunEvent['payload'] | undefined): 'pass' | 'partial' {
-  if (payload?.qualityGate?.status === 'pass' || payload?.qualityGate?.status === 'partial') {
-    return payload.qualityGate.status;
-  }
-  if (payload?.qualityGateStatus === 'pass' || payload?.qualityGateStatus === 'partial') {
-    return payload.qualityGateStatus;
-  }
-  return payload?.success ? 'pass' : 'partial';
+function assessment(payload: KpiRunEvent['payload']) {
+  const status = payload?.qualityGate?.status ?? payload?.qualityGateStatus;
+  const qualityStatus: RunSnapshot['qualityStatus'] =
+    status === 'pass' || status === 'partial' || status === 'fail' ? status : 'unassessed';
+  const score = payload?.qualityGate?.score;
+  return {
+    qualityStatus,
+    qualityScore: qualityStatus !== 'unassessed' && typeof score === 'number' && Number.isFinite(score) ? score : null,
+    qualityReasons: Array.isArray(payload?.qualityGate?.reasons) ? payload.qualityGate.reasons : [],
+  };
 }
 
 export default defineCommand({
@@ -226,9 +225,7 @@ async function readEvents(
           todoUsed: Boolean(p.todoUsed),
           evidenceDensity: Number(p.evidenceDensity || 0),
           driftRate: Number(p.driftRate || 0),
-          qualityStatus: deriveQualityStatus(p),
-          qualityScore: Number(p.qualityGate?.score ?? (p.success ? 1 : 0)),
-          qualityReasons: Array.isArray(p.qualityGate?.reasons) ? p.qualityGate!.reasons! : [],
+          ...assessment(p),
           startTier: (p.startTier === 'small' || p.startTier === 'large') ? p.startTier : 'medium',
           finalTier: (p.finalTier === 'small' || p.finalTier === 'large') ? p.finalTier : 'medium',
           escalated: Boolean(p.escalated),
@@ -365,9 +362,7 @@ function readInMemoryEvents(
         todoUsed: Boolean(p?.todoUsed),
         evidenceDensity: Number(p?.evidenceDensity || 0),
         driftRate: Number(p?.driftRate || 0),
-        qualityStatus: deriveQualityStatus(p),
-        qualityScore: Number(p?.qualityGate?.score ?? (p?.success ? 1 : 0)),
-        qualityReasons: Array.isArray(p?.qualityGate?.reasons) ? p?.qualityGate.reasons : [],
+        ...assessment(p),
         startTier: (p?.startTier === 'small' || p?.startTier === 'large') ? p.startTier : 'medium',
         finalTier: (p?.finalTier === 'small' || p?.finalTier === 'large') ? p.finalTier : 'medium',
         escalated: Boolean(p?.escalated),
@@ -418,13 +413,13 @@ function buildReport(
   const scorecard = scorecardOf(runs);
 
   const topTokenRuns = [...runs].sort((a, b) => b.tokensUsed - a.tokensUsed).slice(0, 5);
-  const worstQualityRuns = [...runs]
+  const worstQualityRuns = runs.filter(hasScore)
     .sort((a, b) => a.qualityScore - b.qualityScore || b.tokensUsed - a.tokensUsed)
     .slice(0, 5);
 
   const alerts: string[] = [];
   if (scorecard.successRate < 0.85) {alerts.push(`Low success rate: ${(scorecard.successRate * 100).toFixed(1)}%`);}
-  if (scorecard.qualityPassRate < 0.9) {alerts.push(`Quality pass rate below target: ${(scorecard.qualityPassRate * 100).toFixed(1)}%`);}
+  if (scorecard.qualityPassRate !== null && scorecard.qualityPassRate < 0.9) {alerts.push(`Quality pass rate below target: ${(scorecard.qualityPassRate * 100).toFixed(1)}%`);}
   if (scorecard.avgToolErrorRate > 0.05) {alerts.push(`High tool error rate: ${(scorecard.avgToolErrorRate * 100).toFixed(1)}%`);}
   if (scorecard.avgDriftRate > 0.08) {alerts.push(`Scope drift is elevated: ${(scorecard.avgDriftRate * 100).toFixed(1)}%`);}
   if (scorecard.nearBudgetRate > 0.35) {alerts.push(`Too many runs near iteration budget: ${(scorecard.nearBudgetRate * 100).toFixed(1)}%`);}
@@ -447,8 +442,8 @@ function buildReport(
       previous: previousScorecard,
       delta: {
         successRate: latestScorecard.successRate - previousScorecard.successRate,
-        qualityPassRate: latestScorecard.qualityPassRate - previousScorecard.qualityPassRate,
-        avgQualityScore: latestScorecard.avgQualityScore - previousScorecard.avgQualityScore,
+        qualityPassRate: delta(latestScorecard.qualityPassRate, previousScorecard.qualityPassRate),
+        avgQualityScore: delta(latestScorecard.avgQualityScore, previousScorecard.avgQualityScore),
         avgTokens: latestScorecard.avgTokens - previousScorecard.avgTokens,
         p95Tokens: latestScorecard.p95Tokens - previousScorecard.p95Tokens,
         avgDurationMs: latestScorecard.avgDurationMs - previousScorecard.avgDurationMs,
@@ -508,14 +503,29 @@ function p95(values: number[]): number {
   return sorted[index] || 0;
 }
 
+function delta(current: number | null, previous: number | null): number | null {
+  return current === null || previous === null ? null : current - previous;
+}
+
+function hasScore(run: RunSnapshot): run is RunSnapshot & {qualityScore: number} {
+  return run.qualityScore !== null;
+}
+
+function averageScore(runs: RunSnapshot[]): number | null {
+  const scores = runs.filter(hasScore).map(run => run.qualityScore);
+  return scores.length ? avg(scores) : null;
+}
+
 function scorecardOf(runs: RunSnapshot[]) {
+  const assessed = runs.filter(run => run.qualityStatus !== 'unassessed');
   const escalatedRuns = runs.filter((r) => r.escalated);
   const nonEscalatedRuns = runs.filter((r) => !r.escalated);
 
   return {
     successRate: avg(runs.map((r) => (r.success ? 1 : 0))),
-    qualityPassRate: avg(runs.map((r) => (r.qualityStatus === 'pass' ? 1 : 0))),
-    avgQualityScore: avg(runs.map((r) => r.qualityScore)),
+    assessedRuns: assessed.length,
+    qualityPassRate: assessed.length ? assessed.filter(r => r.qualityStatus === 'pass').length / assessed.length : null,
+    avgQualityScore: averageScore(runs),
     avgTokens: avg(runs.map((r) => r.tokensUsed)),
     p95Tokens: p95(runs.map((r) => r.tokensUsed)),
     avgDurationMs: avg(runs.map((r) => r.durationMs)),
@@ -529,9 +539,13 @@ function scorecardOf(runs: RunSnapshot[]) {
     avgEscalationCount: avg(runs.map((r) => r.escalationCount)),
     avgTokensEscalated: escalatedRuns.length > 0 ? avg(escalatedRuns.map((r) => r.tokensUsed)) : 0,
     avgTokensNonEscalated: nonEscalatedRuns.length > 0 ? avg(nonEscalatedRuns.map((r) => r.tokensUsed)) : 0,
-    avgQualityEscalated: escalatedRuns.length > 0 ? avg(escalatedRuns.map((r) => r.qualityScore)) : 0,
-    avgQualityNonEscalated: nonEscalatedRuns.length > 0 ? avg(nonEscalatedRuns.map((r) => r.qualityScore)) : 0,
+    avgQualityEscalated: averageScore(escalatedRuns),
+    avgQualityNonEscalated: averageScore(nonEscalatedRuns),
   };
+}
+
+function formatDelta(value: number | null): string {
+  return value === null ? 'n/a' : (value >= 0 ? '+' : '') + value.toFixed(2);
 }
 
 function printReport(ctx: PluginCommandContextV3, report: ReturnType<typeof buildReport>): void {
@@ -551,7 +565,7 @@ function printReport(ctx: PluginCommandContextV3, report: ReturnType<typeof buil
   ctx.ui.write(`│  Runs: ${report.runs} | Regressions: ${report.regressions}\n`);
   ctx.ui.write('│\n');
   ctx.ui.write(`│  Success Rate: ${(s.successRate * 100).toFixed(1)}%\n`);
-  ctx.ui.write(`│  Quality Pass: ${(s.qualityPassRate * 100).toFixed(1)}% | Avg score: ${s.avgQualityScore.toFixed(2)}\n`);
+  ctx.ui.write(`│  Quality Pass: ${s.qualityPassRate === null ? 'n/a' : (s.qualityPassRate * 100).toFixed(1) + '%'} | Assessed: ${s.assessedRuns}/${report.runs} | Avg score: ${s.avgQualityScore?.toFixed(2) ?? 'n/a'}\n`);
   ctx.ui.write(`│  Tokens: avg ${Math.round(s.avgTokens)} | p95 ${Math.round(s.p95Tokens)}\n`);
   ctx.ui.write(`│  Duration: avg ${(s.avgDurationMs / 1000).toFixed(1)}s\n`);
   ctx.ui.write(`│  Tools: avg ${s.avgToolCalls.toFixed(1)} | error ${(s.avgToolErrorRate * 100).toFixed(2)}%\n`);
@@ -560,8 +574,8 @@ function printReport(ctx: PluginCommandContextV3, report: ReturnType<typeof buil
   ctx.ui.write(`│  Escalation: ${(s.escalationRate * 100).toFixed(1)}% runs | success ${(s.escalationSuccessRate * 100).toFixed(1)}% | avg count ${s.avgEscalationCount.toFixed(2)}\n`);
   if (s.escalationRate > 0 && s.escalationRate < 1) {
     const tokenDelta = s.avgTokensEscalated - s.avgTokensNonEscalated;
-    const qualityDelta = s.avgQualityEscalated - s.avgQualityNonEscalated;
-    ctx.ui.write(`│  Escalated vs non-escalated: Δtokens ${tokenDelta >= 0 ? '+' : ''}${Math.round(tokenDelta)} | Δquality ${qualityDelta >= 0 ? '+' : ''}${qualityDelta.toFixed(2)}\n`);
+    const qualityDelta = delta(s.avgQualityEscalated, s.avgQualityNonEscalated);
+    ctx.ui.write(`│  Escalated vs non-escalated: Δtokens ${tokenDelta >= 0 ? '+' : ''}${Math.round(tokenDelta)} | Δquality ${formatDelta(qualityDelta)}\n`);
   } else {
     ctx.ui.write('│  Escalated vs non-escalated: n/a (need both escalated and non-escalated runs)\n');
   }
@@ -570,7 +584,7 @@ function printReport(ctx: PluginCommandContextV3, report: ReturnType<typeof buil
     const d = report.slices.delta;
     ctx.ui.write('│\n');
     ctx.ui.write(`│  Slices (${report.slices.sliceSize} latest vs previous):\n`);
-    ctx.ui.write(`│  Δ Quality score: ${d.avgQualityScore >= 0 ? '+' : ''}${d.avgQualityScore.toFixed(2)}\n`);
+    ctx.ui.write(`│  Δ Quality score: ${formatDelta(d.avgQualityScore)}\n`);
     ctx.ui.write(`│  Δ Avg tokens: ${d.avgTokens >= 0 ? '+' : ''}${Math.round(d.avgTokens)}\n`);
     ctx.ui.write(`│  Δ Avg duration: ${d.avgDurationMs >= 0 ? '+' : ''}${(d.avgDurationMs / 1000).toFixed(1)}s\n`);
     ctx.ui.write(`│  Δ Tool errors: ${d.avgToolErrorRate >= 0 ? '+' : ''}${(d.avgToolErrorRate * 100).toFixed(2)}%\n`);
@@ -592,14 +606,14 @@ function printReport(ctx: PluginCommandContextV3, report: ReturnType<typeof buil
   ctx.ui.write('│  Top expensive runs:\n');
   for (const run of report.topTokenRuns) {
     const esc = run.escalated ? ` | esc=${run.escalationCount}` : '';
-    ctx.ui.write(`│  - ${run.ts} | tok=${run.tokensUsed} | q=${run.qualityScore.toFixed(2)}${esc} | ${run.task}\n`);
+    ctx.ui.write(`│  - ${run.ts} | tok=${run.tokensUsed} | q=${run.qualityScore?.toFixed(2) ?? 'n/a'}${esc} | ${run.task}\n`);
   }
 
   ctx.ui.write('│\n');
   ctx.ui.write('│  Worst quality runs:\n');
   for (const run of report.worstQualityRuns) {
     const reasons = (run.qualityReasons || []).join(', ');
-    ctx.ui.write(`│  - ${run.ts} | q=${run.qualityScore.toFixed(2)} | tok=${run.tokensUsed} | reasons=${reasons || 'n/a'}\n`);
+    ctx.ui.write(`│  - ${run.ts} | q=${run.qualityScore?.toFixed(2) ?? 'n/a'} | tok=${run.tokensUsed} | reasons=${reasons || 'n/a'}\n`);
   }
   ctx.ui.write('└──\n');
 }

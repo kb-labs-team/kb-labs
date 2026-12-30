@@ -782,3 +782,19 @@ it('passes the pack-resolved operation to native confirmation without trusting t
   expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mcpTarget: target }), undefined);
   expect(execute).not.toHaveBeenCalled();
 });
+
+// case: S-473.43
+it.each([true, false])('does not score an unchecked answer as verified (read %s)', async read => {
+  const root = await mkdtemp(join(tmpdir(), 'quality-runner-'));
+  roots.push(root);
+  const sdk = new AgentSDK().register(createCoreToolPack(createToolRegistry({workingDir: root})));
+  if (read) {script.calls.push({name: 'fs_list', input: {path: '.'}});}
+  script.calls.push({name: 'report', input: {answer: 'No entries', confidence: 1}});
+  const analytics = {track: vi.fn(async () => {})};
+  const result = await new SDKAgentRunner({
+    workingDir: root, maxIterations: 4, temperature: 0, analytics,
+  }, sdk).execute('Describe available entries.');
+  expect(result.success).toBe(true);
+  expect(analytics.track).toHaveBeenCalledWith('agent.kpi.run_completed',
+    expect.objectContaining({success: true, qualityGate: null}));
+});

@@ -114,13 +114,6 @@ type TierResult = TaskResult & {
   _metrics: TierMetrics;
 };
 
-type QualityGateResult = {
-  status: 'pass' | 'partial' | 'fail';
-  score: number;
-  reasons: string[];
-}
-
-
 // ─────────────────────────────────────────────────────────────────────────────
 // SDKAgentRunner
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1203,7 +1196,7 @@ export class SDKAgentRunner implements IAgentRunner {
     const iterationBudget = Math.max(1, this.config.maxIterations || 0);
     const tokenBudget = this.config.tokenBudget?.enabled ? this.config.tokenBudget.maxTokens : undefined;
     const driftDomains = this.deriveDriftDomains(result);
-    const qualityGate = this.evaluateQualityGate(result, aggregate, driftDomains.length);
+    const qualityGate = this.evaluateQualityGate(result);
 
     const payload: RunKpiPayload = {
       sessionId: this.config.sessionId,
@@ -1275,71 +1268,18 @@ export class SDKAgentRunner implements IAgentRunner {
     return [...domains];
   }
 
-  private evaluateQualityGate(
-    result: TaskResult,
-    aggregate: TierMetrics,
-    driftDomainCount: number,
-  ): QualityGateResult {
-    const reasons: string[] = [];
-    const evidenceCount = result.filesRead.length + result.filesModified.length + result.filesCreated.length;
-    const evidenceDensity = result.iterations > 0 ? evidenceCount / result.iterations : evidenceCount;
-    const toolReliability = aggregate.toolCallsTotal > 0
-      ? aggregate.toolSuccessCount / aggregate.toolCallsTotal
-      : (result.success ? 1 : 0);
-
-    const completionScore = result.success ? 1 : 0.35;
-    const evidenceScore = Math.min(1, evidenceDensity / 1.5);
-    const reliabilityScore = Math.min(1, Math.max(0, toolReliability));
-    const repeatNoEvidenceRate = typeof result.metrics?.['repeatNoEvidenceRate'] === 'number'
-      ? Number(result.metrics['repeatNoEvidenceRate'])
-      : 0;
-    const forgetfulnessPenalty = repeatNoEvidenceRate > 0.2
-      ? Math.min(0.15, repeatNoEvidenceRate * 0.3)
-      : 0;
-    const driftPenalty = driftDomainCount > 2 ? 0.08 : 0;
-
-    let score =
-      (completionScore * 0.45) +
-      (evidenceScore * 0.25) +
-      (reliabilityScore * 0.30) -
-      driftPenalty -
-      forgetfulnessPenalty;
-    score = Math.max(0, Math.min(1, score));
-
+  private evaluateQualityGate(result: TaskResult): RunKpiPayload['qualityGate'] {
+    const check = result.changeVerification;
+    if (!check) {return null;}
+    if (check.status === 'passed' && result.success) {
+      return { status: 'pass', score: 1, reasons: [] };
+    }
+    if (check.status === 'failed') {
+      return { status: 'fail', score: 0, reasons: ['verification_failed'] };
+    }
     if (!result.success) {
-      reasons.push('task_not_completed');
+      return { status: 'fail', score: null, reasons: ['task_not_completed'] };
     }
-    if (aggregate.toolErrorCount > 0) {
-      reasons.push('tool_errors_present');
-    }
-    if (evidenceCount === 0) {
-      reasons.push('no_evidence_collected');
-    }
-    if (driftDomainCount > 2) {
-      reasons.push('scope_drift_detected');
-    }
-    if (repeatNoEvidenceRate > 0.2) {
-      reasons.push('repeated_without_new_evidence');
-    }
-
-    const stopReason = typeof result.metrics?.['stopReasonCode'] === 'string'
-      ? String(result.metrics?.['stopReasonCode'])
-      : '';
-    if ((stopReason === 'max_iterations' || stopReason === 'loop_detected') && evidenceCount > 0) {
-      reasons.push('partial_due_to_iteration_limit');
-      score = Math.max(score, 0.35);
-    }
-
-    if (result.changeVerification && result.changeVerification.status !== 'passed') {
-      reasons.push('changes_unverified');
-      return { status: result.success ? 'partial' : 'fail', score, reasons };
-    }
-    if (score >= 0.55 && result.success) {
-      return { status: 'pass', score, reasons };
-    }
-    if (score >= 0.3) {
-      return { status: 'partial', score, reasons };
-    }
-    return { status: 'fail', score, reasons };
+    return { status: 'partial', score: null, reasons: ['changes_unverified'] };
   }
 }
