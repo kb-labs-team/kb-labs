@@ -82,7 +82,7 @@ import {
   isTriggerProposeToolName,
   listTriggerProposeTools,
 } from './mcp/trigger-propose.js';
-import { SCAFFOLD_PREVIEW_TOOL, executeScaffoldPreview } from './mcp/scaffold-preview.js';
+import { SCAFFOLD_PREVIEW_TOOL, executeScaffoldPreview, availableScaffoldPreviewTools } from './mcp/scaffold-preview.js';
 import { LOG_SUMMARY_TOOL, projectLogSummary } from './mcp/log-summary.js';
 
 /** Built-in diagnostic tool: always visible to authenticated callers, never
@@ -425,7 +425,7 @@ export class McpDaemonServer {
           ...(logsAllowed ? [LOG_SUMMARY_TOOL] : []),
           // Authenticated callers only — mirrors the visibility gate above.
           ...(permits ? [DIAGNOSTICS_TOOL] : []),
-          ...(permits?.('read', SCAFFOLD_PREVIEW_TOOL.name) ? [SCAFFOLD_PREVIEW_TOOL] : []),
+          ...(permits?.('read', SCAFFOLD_PREVIEW_TOOL.name) ? await availableScaffoldPreviewTools(reqLogger) : []),
         ],
       }));
 

@@ -1,4 +1,4 @@
-import { runValidator } from '@kb-labs/scaffold-core';
+import { loadEntity, resolveBlocks, runValidator } from '@kb-labs/scaffold-core';
 import type { ManifestV3 } from '@kb-labs/plugin-contracts';
 import { renderScaffold, resolveTemplatesRoot } from './commands/scaffold.js';
 
@@ -7,6 +7,22 @@ export interface PluginScaffoldPreviewInput {
   blocks?: string[];
   scope?: string;
   mode?: 'in-workspace' | 'standalone';
+}
+
+/** Input errors reported to callers with the generator's own constraints. */
+export class ScaffoldPreviewInputError extends Error {
+  constructor(public readonly path: string, public readonly expected: string) {
+    super(`${path}: ${expected}`);
+  }
+}
+
+/** Read the same definitions used by the scaffold renderer. */
+export async function pluginScaffoldOptions() {
+  const entity = await loadEntity(await resolveTemplatesRoot(import.meta.url), 'plugin');
+  return {
+    blocks: entity.blocks.map(block => block.id).sort(),
+    modes: entity.variables.find(variable => variable.name === 'mode')?.choices?.map(choice => choice.value) ?? [],
+  };
 }
 
 /** Render the same plugin templates as scaffold run without writing files. */
@@ -22,7 +38,23 @@ export async function previewPluginScaffold(input: PluginScaffoldPreviewInput): 
   generator: string;
 }> {
   const problem = runValidator('npmName', input.name);
-  if (problem) { throw new Error(`Invalid plugin name: ${problem}`); }
+  if (problem) { throw new ScaffoldPreviewInputError('name', problem); }
+  if (input.scope !== undefined) {
+    const scopeProblem = runValidator('npmScope', input.scope);
+    if (scopeProblem) { throw new ScaffoldPreviewInputError('scope', scopeProblem); }
+  }
+  const entity = await loadEntity(await resolveTemplatesRoot(import.meta.url), 'plugin');
+  const modes = entity.variables.find(variable => variable.name === 'mode')?.choices?.map(choice => choice.value) ?? [];
+  if (input.mode !== undefined && !modes.includes(input.mode)) {
+    throw new ScaffoldPreviewInputError('mode', modes.join(' or '));
+  }
+  if (input.blocks !== undefined) {
+    try { resolveBlocks(entity.blocks, input.blocks); }
+    catch {
+      throw new ScaffoldPreviewInputError('blocks',
+        `Invalid block selection. Available blocks: ${entity.blocks.map(block => block.id).sort().join(', ')}`);
+    }
+  }
   const { result, selectedBlocks: blocks } = await renderScaffold(
     await resolveTemplatesRoot(import.meta.url), 'plugin', input.name,
     { blocks: input.blocks?.join(','), scope: input.scope, mode: input.mode },

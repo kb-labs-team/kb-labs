@@ -167,24 +167,64 @@ test('built-in MCP discovers a project log summary and returns bounded metadata 
   expect(payload.result.structuredContent.data.example ?? {}).not.toHaveProperty('message');
 });
 
-test('scaffold preview returns a dry run and actual Studio wiring @S-003.13', async ({ request }) => {
+async function withScaffoldPreview(
+  request: APIRequestContext,
+  check: (preview: (args: Record<string, unknown>) => Promise<{
+    isError?: boolean; content: Array<{ text: string }>; structuredContent?: unknown;
+  }>) => Promise<void>,
+) {
   await connectToInstalledStudio(request);
-  const response = await request.post(`${GATEWAY.replace(/\/+$/, '')}/api/v1/projects/${encodeURIComponent(requireActiveProjectId())}/mcp`, {
-    headers: { accept: 'application/json, text/event-stream' },
-    data: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: {
-      name: 'kb-labs__scaffold_preview', arguments: { name: 'approvals', blocks: ['base', 'cli', 'studio'] },
-    } },
-  });
-  expect(response.status()).toBe(200);
-  const raw = await response.text();
-  const message = raw.split(/\r?\n/).find(line => line.startsWith('data:'));
-  expect(JSON.parse(message ? message.slice(5) : raw).result.structuredContent).toMatchObject({
-    ok: true, data: {
-      command: expect.stringContaining('--dry-run'),
-      files: expect.arrayContaining(['src/studio/pages/OverviewPage.tsx']),
-      cliCommands: expect.arrayContaining(['approvals ping']),
-      studioPages: [expect.objectContaining({ route: '/p/approvals', entry: './OverviewPage' })],
-    },
+  const projectId = requireActiveProjectId();
+  const base = new URL(GATEWAY);
+  const url = new URL('/api/v1/projects/' + encodeURIComponent(projectId) + '/mcp', base);
+  let grant: { token: string; tokenRecord: { tokenId: string } } | undefined;
+  if (process.env.KB_ACCESS_MODE !== 'secured') {
+    expect(['localhost', '127.0.0.1', '[::1]']).toContain(base.hostname);
+    // Keep the short-lived local grant out of Playwright traces.
+    const created = await fetch(new URL('/auth/tokens', base), {
+      method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Journey scaffold preview', purpose: 'mcp', expiresInDays: 1,
+        allowedProjectIds: [projectId], allowedPermissions: ['projects:read'] }),
+    });
+    expect(created.status).toBe(201);
+    const receipt = await created.json();
+    grant = receipt.data ?? receipt;
+  }
+  try {
+    await check(async args => {
+      const headers = { accept: 'application/json, text/event-stream', 'content-type': 'application/json' };
+      const data = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: {
+        name: 'kb-labs__scaffold_preview', arguments: { name: 'ops-board', ...args },
+      } };
+      const response = grant
+        ? await fetch(url, { method: 'POST', redirect: 'error', body: JSON.stringify(data),
+          headers: { ...headers, authorization: 'Bearer ' + grant.token } })
+        : await request.post(url.href, { headers, data });
+      expect(typeof response.status === 'number' ? response.status : response.status()).toBe(200);
+      const raw = await response.text();
+      const message = raw.split(/\r?\n/).find(line => line.startsWith('data:'));
+      return JSON.parse(message ? message.slice(5) : raw).result;
+    });
+  } finally {
+    if (grant) {
+      const revoked = await fetch(new URL('/auth/tokens/' + encodeURIComponent(grant.tokenRecord.tokenId) + '/revoke', base),
+        { method: 'POST', redirect: 'error' });
+      expect(revoked.ok).toBe(true);
+    }
+  }
+}
+
+test('scaffold preview returns a dry run and actual Studio wiring @S-003.13', async ({ request }) => {
+  await withScaffoldPreview(request, async preview => {
+    const result = await preview({ name: 'approvals', blocks: ['base', 'cli', 'studio'] });
+    expect(result.structuredContent).toMatchObject({
+      ok: true, data: {
+        command: expect.stringContaining('--dry-run'),
+        files: expect.arrayContaining(['src/studio/pages/OverviewPage.tsx']),
+        cliCommands: expect.arrayContaining(['approvals ping']),
+        studioPages: [expect.objectContaining({ route: '/p/approvals', entry: './OverviewPage' })],
+      },
+    });
   });
 });
 
@@ -353,4 +393,22 @@ test('workflow MCP returns compact evidence and the full page on demand @S-374.2
       { method: 'POST', redirect: 'error' });
     expect(revoked.ok).toBe(true);
   }
+});
+
+test('scaffold preview explains invalid generator arguments and accepts valid layouts @S-003.14', async ({ request }) => {
+  await withScaffoldPreview(request, async preview => {
+    const scope = await preview({ scope: 'plugin' });
+    expect(scope.isError).toBe(true);
+    expect(scope.content[0].text).toContain('@acme');
+    const blocks = await preview({ blocks: ['cli', 'studio-page'] });
+    expect(blocks.isError).toBe(true);
+    expect(blocks.content[0].text).toMatch(/\bstudio\b/);
+    expect(blocks.content[0].text).not.toContain('KB_RUNTIME_UNEXPECTED');
+    for (const mode of ['standalone', 'in-workspace']) {
+      const valid = await preview({ mode, scope: '@plugin', blocks: ['cli', 'studio'] });
+      expect(valid.structuredContent).toMatchObject({
+        ok: true, data: { command: expect.stringContaining('--dry-run'), files: expect.arrayContaining(['src/manifest.ts']) },
+      });
+    }
+  });
 });
