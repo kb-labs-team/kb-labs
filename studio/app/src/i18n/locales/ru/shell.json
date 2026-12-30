@@ -342,6 +342,23 @@
     "observabilityTabs": {
       "metrics": "Метрики",
       "logs": "Логи"
+    },
+    "updateBanner": {
+      "available": "Доступна версия {version}",
+      "nativeAvailable": "Доступно обновление KB Labs Studio {version}",
+      "majorUpdate": "Мажорное обновление",
+      "attentionRequired": "Требуется внимание",
+      "whatsNew": "Что нового / Обновить",
+      "viewAndUpdateApp": "Что нового / Обновить приложение",
+      "dismiss": "Скрыть уведомление об обновлении",
+      "pendingRestart": "Требуется перезапуск для перехода на {version}",
+      "rolledBack": "Обновление до {version} откатилось к предыдущей версии",
+      "failed": "Не удалось обновить до {version}",
+      "openUpdates": "Открыть обновления",
+      "nativeModalTitle": "KB Labs Studio {version}",
+      "installNativeApp": "Обновить приложение",
+      "downloadRelease": "Скачать релиз",
+      "nativeCurrentToLatest": "Установлено: {current} → Доступно: {latest}"
     }
   }
 }

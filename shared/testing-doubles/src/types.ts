@@ -1,6 +1,6 @@
 export const TEST_SERVICES_SCHEMA = 'kb.test-services/v1' as const;
 
-export type TestServiceKind = 'llm' | 'github' | 's3' | 'telegram' | 'netproxy';
+export type TestServiceKind = 'llm' | 'github' | 's3' | 'telegram' | 'netproxy' | 'releases';
 
 export interface InstanceInfo {
   id: string;

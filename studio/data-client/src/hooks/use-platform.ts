@@ -5,6 +5,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  ApplyPlatformUpdateInput,
   PatchPlatformAdapterInput,
   PlatformDataSource,
   PlatformMcpPolicy,
@@ -74,12 +75,70 @@ export function useDiscardStagedAdapters(source: PlatformDataSource) {
 
 export function useRestartHost(source: PlatformDataSource) {
   return useMutation({
-    mutationFn: (input?: { interrupt?: boolean }) => {
+    mutationFn: (input?: { interrupt?: boolean; targetVersion?: string; operationId?: string }) => {
       if (!source.restartHost) {
         throw new Error('Host restart is unavailable.');
       }
       return source.restartHost(input);
     },
+  });
+}
+
+export function usePlatformUpdates(source: PlatformDataSource | undefined, enabled = true) {
+  return useQuery({
+    queryKey: qk.platform.updates(),
+    enabled: Boolean(enabled && source?.getUpdates),
+    queryFn: () => {
+      if (!source?.getUpdates) {
+        throw new Error('Platform updates API is unavailable.');
+      }
+      return source.getUpdates();
+    },
+    staleTime: 60_000,
+    retry: 1,
+  });
+}
+
+export function useCheckPlatformUpdates(source: PlatformDataSource) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => {
+      if (!source.checkUpdates) {
+        throw new Error('Check platform updates is unavailable.');
+      }
+      return source.checkUpdates();
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(qk.platform.updates(), data);
+    },
+  });
+}
+
+export function useApplyPlatformUpdate(source: PlatformDataSource) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ApplyPlatformUpdateInput) => {
+      if (!source.applyUpdate) {
+        throw new Error('Apply platform update is unavailable.');
+      }
+      return source.applyUpdate(input);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.platform.updates() });
+    },
+  });
+}
+
+export function useUpdateOperation(
+  source: PlatformDataSource,
+  operationId: string | null,
+  enabled = false,
+) {
+  return useQuery({
+    queryKey: qk.platform.updateOperation(operationId ?? ''),
+    enabled: Boolean(operationId && enabled && source.getUpdateOperation),
+    queryFn: () => source.getUpdateOperation!(operationId!),
+    refetchInterval: 1_500,
   });
 }
 

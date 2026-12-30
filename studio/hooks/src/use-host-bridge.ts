@@ -7,6 +7,16 @@ export interface StudioHostNotification {
   body?: string;
 }
 
+export interface NativeAppUpdateStatus {
+  available: boolean;
+  currentVersion: string;
+  latestVersion?: string;
+  notes?: string;
+  canInstall: boolean;
+  fallbackReason?: string;
+  downloadUrl?: string;
+}
+
 export interface StudioHostBridge {
   platform: StudioHostPlatform;
   isNative: boolean;
@@ -14,6 +24,8 @@ export interface StudioHostBridge {
   modKey?: 'meta' | 'ctrl';
   /** System locale hint reported by a native shell (e.g. `ru-RU`, `en-US`). */
   locale?: string;
+  /** Version string reported by the native shell (e.g. Tauri Cargo package version). */
+  appVersion?: string;
   /** Optional native menu localization hook. Receives only an allowlisted locale ID. */
   setLocale?: (locale: SupportedStudioLocale) => Promise<void> | void;
   openExternal: (url: string) => Promise<void> | void;
@@ -22,6 +34,10 @@ export interface StudioHostBridge {
   haptics?: (style?: 'light' | 'medium' | 'selection') => void;
   openServerSwitcher?: () => void;
   serverUrl?: string;
+  /** Read-only update availability query handled inside the native shell. */
+  getAppUpdateStatus?: () => Promise<NativeAppUpdateStatus>;
+  /** Requests a native-owned confirmation dialog to install an update (takes zero WebView args). */
+  requestAppUpdate?: () => Promise<void | string>;
 }
 
 declare global {

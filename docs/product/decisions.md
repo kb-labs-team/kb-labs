@@ -2,6 +2,15 @@
 
 ## 2026-12-29
 
+### Studio & Native Desktop platform updates reuse ADR-0066 supervisor lifecycle and isolate Tauri privileges
+
+- **Execution & rollback honesty:** Studio never spawns `kb-create update` or `kb-create restart` from `rest-api`. Local-managed updates extend [ADR-0066](../adr/0066-staged-adapter-config-and-async-host-restart.md)'s supervisor/control boundary with async `POST /v1/update/apply` + `GET /v1/update/operations/{id}`, reuse `/v1/host/restart/prepare|commit|{id}` verifying both `bootId` and `runningVersion === targetVersion`, persist durable operation records under `state/installer/host/operations/` (`0600`, keeping application `state/` outside `state/installer/host/` byte-for-byte unchanged per `S-023.12`), and distinguish `rolledBack` from `succeeded` so an automatic rollback never masquerades as success.
+- **Authorization & deployment honesty:** Discovery requires `platform-settings:read`; local mutations require dedicated `platform-updates:manage` enforced in Gateway Policy PDP (`operatorOnly: true`, `browser-operator` assurance, recovery-session exclusion, CSRF + `Origin`). Container/VPS deployments set `canSelfUpdate: false` (`409 KB_UPDATE_SELF_UPDATE_UNSUPPORTED`) with copyable operator commands; `dev` checkouts suppress the top banner. `pendingRestart`, `rolledBack`, and failed-update recovery notices are never hidden behind `HealthBanner`.
+- **Tauri privilege isolation:** `studio/native/src-tauri/capabilities/default.json` must not grant `updater` or `process` capabilities to remote origins. Updates execute strictly in Rust behind a native-owned confirmation dialog.
+- **Major updates & Marketplace separation:** Compatible Marketplace plugin updates are pre-staged and verified before platform switch, optional incompatible plugins are intentionally paused with data preserved (no permanent `HealthBanner: degraded` noise), incompatible required adapters hard-block fail-closed, and out-of-band manual upgrades trigger the Runtime Quarantine Guard (`degraded` + Marketplace recovery link).
+
+See [ADR-0073](../adr/0073-studio-and-native-platform-updates.md). Cases: S-474 (related: S-023, S-375, S-396, S-395.9).
+
 ### Shared external-service test pool, snapshot secret guard, and honest P0 release truth
 
 Building on the [2026-12-27 Zero-Mock E2E decision](#zero-mock-e2e-and-protective-scenario-driven-testing) and [2026-12-28 Release 1 deployment scope](#release-1-includes-local-solo-and-secured-team-self-hosted-deployments):

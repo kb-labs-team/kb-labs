@@ -118,6 +118,8 @@ export const qk = {
     all: ['platform'] as const,
     config: () => [...qk.platform.all, 'config'] as const,
     adapters: () => [...qk.platform.all, 'adapters'] as const,
+    updates: () => [...qk.platform.all, 'updates'] as const,
+    updateOperation: (operationId: string) => [...qk.platform.all, 'update-operation', operationId] as const,
     restartOperation: (operationId: string) => [...qk.platform.all, 'restart', operationId] as const,
     mcpServers: (scope: string, projectId?: string, userScopeKey?: string) =>
       [...qk.platform.all, 'mcp-servers', scope, projectId ?? '', userScopeKey ?? ''] as const,

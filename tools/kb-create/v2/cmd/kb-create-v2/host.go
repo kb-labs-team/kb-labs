@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/control"
 	"github.com/kb-labs/create/v2/host"
+	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/secrets"
 	"github.com/kb-labs/create/v2/supervisor"
 	"github.com/kb-labs/create/v2/versionroot"
@@ -434,10 +436,102 @@ func (c hostCommand) supervise(ctx context.Context, runner *host.ProcessRunner, 
 	if handedDown {
 		runner.SetStartupDeadline(startupDeadline)
 	}
-	if err := (&supervisor.Supervisor{Runner: runner, State: state, PlatformRoot: runner.InstallRoot, Version: c.Version}).Run(ctx); err != nil {
+	sup := &supervisor.Supervisor{
+		Runner:       runner,
+		State:        state,
+		PlatformRoot: runner.InstallRoot,
+		Version:      c.Version,
+		RunUpdate: func(updateCtx context.Context, req control.ApplyUpdateRequest) (string, error) {
+			return runSupervisorUpdate(updateCtx, c.Executable, runner.InstallRoot, state, req)
+		},
+		RollbackPlatform: func(rbCtx context.Context, op control.RestartOperation) (string, error) {
+			return runSupervisorRollback(rbCtx, runner.InstallRoot, state, op)
+		},
+	}
+	if err := sup.Run(ctx); err != nil {
 		return nil, asDiag(err)
 	}
 	return nil, nil
+}
+
+func runSupervisorUpdate(ctx context.Context, executable, installRoot string, state host.State, req control.ApplyUpdateRequest) (string, error) {
+	exe := executable
+	if exe == "" {
+		resolved, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		exe = resolved
+	}
+	if len(req.CoordinatedPlugins) > 0 || len(req.PauseIncompatiblePlugins) > 0 {
+		return "", contracts.NewDiag(
+			"KB_UPDATE_INCOMPATIBLE",
+			"Coordinated plugin updates and runtime plugin pausing are not supported by this launcher build.",
+			"Update or remove incompatible extensions in Marketplace before updating the platform.",
+			nil,
+		)
+	}
+	args := []string{
+		"update",
+		"--platform-root", installRoot,
+		"--platform-version", req.TargetVersion,
+		"--json",
+	}
+	cmd := exec.CommandContext(ctx, exe, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err != nil {
+		var parsed struct {
+			Error *diag.Diag `json:"error"`
+		}
+		if json.Unmarshal(stdout.Bytes(), &parsed) == nil && parsed.Error != nil {
+			return "", parsed.Error
+		}
+		detail := stderr.String()
+		if detail == "" {
+			detail = stdout.String()
+		}
+		return "", fmt.Errorf("kb-create update failed: %w: %s", err, detail)
+	}
+	var payload struct {
+		OK      bool `json:"ok"`
+		Receipt struct {
+			Plan struct {
+				ServiceGraph struct {
+					PlatformVersion string `json:"platformVersion"`
+				} `json:"serviceGraph"`
+			} `json:"plan"`
+		} `json:"receipt"`
+	}
+	if jErr := json.Unmarshal(stdout.Bytes(), &payload); jErr != nil || !payload.OK {
+		return "", fmt.Errorf("kb-create update returned invalid result: %s", stdout.String())
+	}
+	if v := payload.Receipt.Plan.ServiceGraph.PlatformVersion; v != "" {
+		return v, nil
+	}
+	return req.TargetVersion, nil
+}
+
+func runSupervisorRollback(_ context.Context, installRoot string, _ host.State, _ control.RestartOperation) (string, error) {
+	layout, err := versionroot.ForPlatformPath(installRoot)
+	if err != nil {
+		return "", err
+	}
+	previous, err := layout.RestorePrevious()
+	if err != nil {
+		return "", err
+	}
+	restored, err := receipt.Read(previous)
+	if err != nil {
+		return "", fmt.Errorf("read restored release receipt from %s: %w", previous, err)
+	}
+	version := strings.TrimSpace(restored.Plan.ServiceGraph.PlatformVersion)
+	if version == "" {
+		return "", fmt.Errorf("restored release receipt at %s did not declare platformVersion", previous)
+	}
+	return version, nil
 }
 
 func (c hostCommand) stop(ctx context.Context, runner *host.ProcessRunner, state host.State) (hostCommandResult, *diag.Diag) {

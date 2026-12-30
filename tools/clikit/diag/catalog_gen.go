@@ -310,12 +310,15 @@ var catalogEntries = map[string]CatalogEntry{
 	"KB_TOOLCHAIN_EXTERNAL_TIMEOUT":                 {Code: "KB_TOOLCHAIN_EXTERNAL_TIMEOUT", HTTPStatus: 500, Area: "toolchain", Stage: "run", Severity: "error", Retryable: true, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "External tool {tool} stalled after {elapsed} while running {argsSummary}.", Hint: "Inspect the tool output, then rerun `{nextCommand}`.", TemplateParameters: []string{"argsSummary", "elapsed", "nextCommand", "tool"}, RequiredTemplateParameters: []string{"argsSummary", "elapsed", "nextCommand", "tool"}, StructuredDetailFields: []string{"tool", "argsSummary", "elapsed", "stderrTail", "nextCommand", "diagnosticPath", "logPath"}, RequiredStructuredDetailFields: []string{"tool", "argsSummary", "elapsed", "stderrTail", "nextCommand"}, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_TOOLCHAIN_PNPM_UNAVAILABLE":                 {Code: "KB_TOOLCHAIN_PNPM_UNAVAILABLE", HTTPStatus: 500, Area: "toolchain", Stage: "preflight", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "The workspace-pinned pnpm {version} is not present in the Corepack cache.", Hint: "Run `{nextCommand}` from the workspace root to populate the pinned toolchain cache, then rerun the command.", TemplateParameters: []string{"nextCommand", "version"}, RequiredTemplateParameters: []string{"nextCommand", "version"}, StructuredDetailFields: []string{"diagnosticPath", "logPath"}, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_UPDATE_APPLY_FAILED":                        {Code: "KB_UPDATE_APPLY_FAILED", HTTPStatus: 500, Area: "update", Stage: "update", Severity: "error", Retryable: true, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "The update could not be applied; the previous version {version} was restored.", Hint: "Inspect the local log and the diagnostic dossier, fix the reported cause and run \"kb-create update\" again.", TemplateParameters: []string{"version"}, RequiredTemplateParameters: []string{"version"}, StructuredDetailFields: []string{"diagnosticPath", "logPath"}, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
+	"KB_UPDATE_CONFLICT":                            {Code: "KB_UPDATE_CONFLICT", HTTPStatus: 409, Area: "update", Stage: "update", Severity: "error", Retryable: true, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "Another platform lifecycle operation is already in progress.", Hint: "Wait for the active update or restart to finish before starting another.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_UPDATE_DOWNGRADE_REFUSED":                   {Code: "KB_UPDATE_DOWNGRADE_REFUSED", HTTPStatus: 500, Area: "update", Stage: "update", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("input-refusal"), Message: "The requested platform version {target} is older than the installed version {installed}.", Hint: "use `kb-create rollback`", TemplateParameters: []string{"installed", "target"}, RequiredTemplateParameters: []string{"installed", "target"}, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_UPDATE_DOWNLOAD_FAILED":                     {Code: "KB_UPDATE_DOWNLOAD_FAILED", HTTPStatus: 500, Area: "update", Stage: "update", Severity: "error", Retryable: true, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "Downloading the update failed.", Hint: "Check the network and run the update again.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_UPDATE_HOST_NOT_HEALTHY":                    {Code: "KB_UPDATE_HOST_NOT_HEALTHY", HTTPStatus: 500, Area: "update", Stage: "update", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "The host did not become healthy after the update; recovery restored the last healthy version or needs attention.", Hint: "Inspect the installed and running versions with `kb-create doctor --platform-root ROOT`, then report the correlationId.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: []string{"version", "attemptedRoot", "attemptedVersion", "attemptedError", "recoveryRoot", "recoveryStage", "runningVersion", "snapshotId", "logPath", "nextCommand", "failureReason", "restoredHealthy", "snapshot", "hostRestart"}, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_UPDATE_INCOMPATIBLE":                        {Code: "KB_UPDATE_INCOMPATIBLE", HTTPStatus: 500, Area: "update", Stage: "update", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "The update is incompatible with installed {kind} {id} at {selectedVersion}; its declared compatibility range is {requiredRange}.", Hint: "Update or remove {kind} {id} first, then rerun `kb-create update`.", TemplateParameters: []string{"id", "kind", "requiredRange", "selectedVersion"}, RequiredTemplateParameters: []string{"id", "kind", "requiredRange", "selectedVersion"}, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_UPDATE_NO_SNAPSHOT":                         {Code: "KB_UPDATE_NO_SNAPSHOT", HTTPStatus: 500, Area: "update", Stage: "rollback", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "There is no snapshot to roll back to.", Hint: "Reinstall the previous version with \"kb-create apply\".", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_UPDATE_SECRET_REFUSED":                      {Code: "KB_UPDATE_SECRET_REFUSED", HTTPStatus: 500, Area: "update", Stage: "update", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "Update cannot change or create installation secret {secret}.", Hint: "Stop the host and run `kb-create apply` with the required `--secret-env` mapping.", TemplateParameters: []string{"secret"}, RequiredTemplateParameters: []string{"secret"}, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
+	"KB_UPDATE_SELF_UPDATE_UNSUPPORTED":             {Code: "KB_UPDATE_SELF_UPDATE_UNSUPPORTED", HTTPStatus: 409, Area: "update", Stage: "update", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "Self-update is not supported in this deployment mode.", Hint: "Use the operator update command shown in Administration → Updates.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
+	"KB_UPDATE_STALE_PLAN":                          {Code: "KB_UPDATE_STALE_PLAN", HTTPStatus: 409, Area: "update", Stage: "update", Severity: "error", Retryable: true, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "The release catalog changed since this update was previewed.", Hint: "Refresh Administration → Updates to review the latest catalog and compatibility report before applying.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_UPDATE_VERIFY_FAILED":                       {Code: "KB_UPDATE_VERIFY_FAILED", HTTPStatus: 500, Area: "update", Stage: "update", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "Verification after the update failed; rolled back to {version}.", Hint: "Inspect the diagnostic dossier and report the correlationId.", TemplateParameters: []string{"version"}, RequiredTemplateParameters: []string{"version"}, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_WORKSPACE_PATCH_BASE_MISMATCH":              {Code: "KB_WORKSPACE_PATCH_BASE_MISMATCH", HTTPStatus: 409, Area: "runtime", Stage: "run", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "The workspace base commit does not match the requested source ref.", Hint: "Reuse the existing workspace with its recorded source ref or create a new workspace for the requested source ref.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
 	"KB_WORKSPACE_PATCH_BASE_MISSING":               {Code: "KB_WORKSPACE_PATCH_BASE_MISSING", HTTPStatus: 409, Area: "runtime", Stage: "run", Severity: "error", Retryable: false, ProcessExitClass: ProcessExitClass("operation-failure"), Message: "Workspace base commit metadata is missing or invalid.", Hint: "Recreate the workspace so its base commit metadata is recorded before exporting a patch.", TemplateParameters: nil, RequiredTemplateParameters: nil, StructuredDetailFields: nil, RequiredStructuredDetailFields: nil, StructuredDetailSchemas: nil, RuntimeTemplateParameters: nil},
@@ -340,6 +343,7 @@ const (
 	KB_CREATE_PROCESS_IDENTITY                    = "KB_CREATE_PROCESS_IDENTITY"
 	KB_CREATE_PRODUCT_UI                          = "KB_CREATE_PRODUCT_UI"
 	KB_CREATE_RELEASE_INDEX_PUBLIC_KEY            = "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY"
+	KB_DEPLOYMENT_MODE                            = "KB_DEPLOYMENT_MODE"
 	KB_DEPLOY_BASE_REF                            = "KB_DEPLOY_BASE_REF"
 	KB_DEVKIT_FAIL_LINES                          = "KB_DEVKIT_FAIL_LINES"
 	KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY             = "KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY"
@@ -390,6 +394,7 @@ const (
 	KB_PLATFORM_ROOT                              = "KB_PLATFORM_ROOT"
 	KB_PROJECT_ID                                 = "KB_PROJECT_ID"
 	KB_PROJECT_ROOT                               = "KB_PROJECT_ROOT"
+	KB_RELEASES_URL                               = "KB_RELEASES_URL"
 	KB_SCENARIO_ANSWERS                           = "KB_SCENARIO_ANSWERS"
 	KB_SCENARIO_SECRET                            = "KB_SCENARIO_SECRET"
 	KB_SOCKET_HASH                                = "KB_SOCKET_HASH"
@@ -400,6 +405,7 @@ const (
 	KB_TELEMETRY                                  = "KB_TELEMETRY"
 	KB_TEST_DEADLINE_SCALE                        = "KB_TEST_DEADLINE_SCALE"
 	KB_TEST_REGISTRY_URL                          = "KB_TEST_REGISTRY_URL"
+	KB_UPDATES_INDEX_URL                          = "KB_UPDATES_INDEX_URL"
 	KB_URL_PASSWORD                               = "KB_URL_PASSWORD"
 )
 
@@ -413,6 +419,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_CREATE_PROCESS_IDENTITY,
 		KB_CREATE_PRODUCT_UI,
 		KB_CREATE_RELEASE_INDEX_PUBLIC_KEY,
+		KB_DEPLOYMENT_MODE,
 		KB_DEPLOY_BASE_REF,
 		KB_DEVKIT_FAIL_LINES,
 		KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY,
@@ -463,6 +470,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_PLATFORM_ROOT,
 		KB_PROJECT_ID,
 		KB_PROJECT_ROOT,
+		KB_RELEASES_URL,
 		KB_SCENARIO_ANSWERS,
 		KB_SCENARIO_SECRET,
 		KB_SOCKET_HASH,
@@ -473,6 +481,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_TELEMETRY,
 		KB_TEST_DEADLINE_SCALE,
 		KB_TEST_REGISTRY_URL,
+		KB_UPDATES_INDEX_URL,
 		KB_URL_PASSWORD,
 	}
 }

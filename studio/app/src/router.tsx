@@ -26,6 +26,8 @@ import { useActivityNavigation } from './modules/activity/use-activity-navigatio
 import { useNotifications } from '@kb-labs/studio-data-client';
 import { useDataSources } from './providers/data-sources-provider';
 import { HealthBanner } from './components/health-banner';
+import { UpdateBanner } from './components/update-banner';
+import { UpdatesPage } from './modules/admin/updates-page';
 import { NotFoundPage } from './pages/not-found-page';
 import { LoginPage } from './pages/login-page';
 import { ActivatePage } from './pages/activate-page';
@@ -656,6 +658,7 @@ function LayoutContent() {
         {activityNavigation.dialog}
         <ShortcutsHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
         <HealthBanner />
+        <UpdateBanner />
         <PageTransition>
           <ProjectSwitchLoading>
             <Outlet />
@@ -816,6 +819,11 @@ export const router = createBrowserRouter([
       {
         path: PLATFORM_ADMIN_PATHS.API_ROUTES,
         element: <RequirePermission permission="platform-settings:read"><ApiRoutesPage /></RequirePermission>,
+        errorElement: <ErrorBoundary />,
+      },
+      {
+        path: PLATFORM_ADMIN_PATHS.UPDATES,
+        element: <RequirePermission permission="platform-settings:read"><UpdatesPage /></RequirePermission>,
         errorElement: <ErrorBoundary />,
       },
       {
