@@ -5,7 +5,7 @@
  * Simple by default, enterprise when needed.
  */
 
-import type { BackendOptions, ExecutionBackend, ExecutionRequest, ExecutionResult, NormalizedHealthStatus, RawExecutionBackend } from './types.js';
+import type { BackendOptions, ExecutionBackend, ExecutionRequest, ExecutionResult, ExecutionStartOutcome, NormalizedHealthStatus, RawExecutionBackend } from './types.js';
 import { InProcessBackend } from './backends/in-process.js';
 import { WorkerPoolBackend } from './backends/worker-pool/backend.js';
 import { BrokeredProcessExecutor, createDefaultProcessExecutor } from '@kb-labs/plugin-runtime';
@@ -268,11 +268,11 @@ class NormalizingExecutionBackend implements ExecutionBackend {
     }
   }
 
-  async start(): Promise<import('./types.js').ExecutionStartOutcome> {
-    if (this.backend.start) {
+  start(): Promise<ExecutionStartOutcome> {
+    if (typeof this.backend.start === 'function') {
       return this.backend.start();
     }
-    return { status: 'ready' };
+    return Promise.resolve({ status: 'ready' });
   }
   async health(): Promise<NormalizedHealthStatus> {
     return { ...(await this.backend.health()), executionMode: this.executionMode };
@@ -283,8 +283,8 @@ class NormalizingExecutionBackend implements ExecutionBackend {
 
 
 interface DispatchExecutionBackend {
+  start?(): Promise<ExecutionStartOutcome>;
   execute(request: ExecutionRequest, options?: Parameters<ExecutionBackend['execute']>[1]): Promise<import('./types.js').ExecutionResult | NormalizedExecutionResult>;
-  start?(): Promise<import('./types.js').ExecutionStartOutcome>;
   inspectWorkers?(): import('@kb-labs/core-contracts').ExecutionWorkersInspection;
   recycleWorker?(workerId: string): import('@kb-labs/core-contracts').ExecutionWorkerRecycleResult;
   health(): ReturnType<RawExecutionBackend['health']>;
