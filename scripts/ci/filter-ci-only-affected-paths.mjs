@@ -38,6 +38,8 @@ const ciOnlyPaths = new Set([
   'scripts/ci/import-warm-build.mjs',
   'scripts/ci/launcher-contract-selector.cjs',
   'scripts/ci/launcher-contract-selector.test.mjs',
+  'scripts/ci/prune-gh-caches.mjs',
+  'scripts/ci/prune-gh-caches.test.mjs',
   'scripts/ci/qa-case-validation.mjs',
   'scripts/ci/remote-verify-workflow.test.mjs',
   'scripts/ci/resolve-e2e-zones.mjs',
@@ -62,6 +64,16 @@ const releaseToolingPatterns = [
   /^tools\/kb-create\/config\/platform-release\.jsonc$/,
 ];
 
+// Canonical shared agent guidance and synced wrappers are validated by
+// `Quality / Shared agent guidance` (`kb-devkit sync --source agent-guidance --check`).
+// `infra/devkit/assets/claude/**` stays build-relevant so DevKit packages rebuild.
+const agentGuidancePatterns = [
+  /^\.agents\/skills\/.+/,
+  /^\.agents\/skill-sync\.json$/,
+  /^\.claude\/skills\/.+/,
+  /^(?:AGENTS|CLAUDE|GEMINI)\.md$/,
+];
+
 function normalizeRelativePath(file) {
   if (typeof file !== 'string' || file.length === 0) {
     throw new Error('affected path must be a non-empty repository-relative path');
@@ -78,10 +90,16 @@ export function isReleaseToolingPath(file) {
   return releaseToolingPatterns.some((pattern) => pattern.test(normalized));
 }
 
+export function isAgentGuidancePath(file) {
+  const normalized = normalizeRelativePath(file);
+  return agentGuidancePatterns.some((pattern) => pattern.test(normalized));
+}
+
 export function isBuildRelevantPath(file) {
   const normalized = normalizeRelativePath(file);
   if (ciOnlyPaths.has(normalized)) return false;
   if (isReleaseToolingPath(normalized)) return false;
+  if (isAgentGuidancePath(normalized)) return false;
   return true;
 }
 
@@ -89,16 +107,19 @@ export function classifyAffectedPaths(files) {
   if (!Array.isArray(files)) throw new Error('affected paths must be an array');
   const buildRelevant = [];
   const releaseTooling = [];
+  const agentGuidance = [];
   const ciOnly = [];
   for (const file of files) {
     const normalized = normalizeRelativePath(file);
     if (ciOnlyPaths.has(normalized)) ciOnly.push(normalized);
     else if (releaseToolingPatterns.some((pattern) => pattern.test(normalized))) releaseTooling.push(normalized);
+    else if (agentGuidancePatterns.some((pattern) => pattern.test(normalized))) agentGuidance.push(normalized);
     else buildRelevant.push(normalized);
   }
   return {
     buildRelevant,
     releaseTooling,
+    agentGuidance,
     ciOnly,
     releaseContractsRequired: releaseTooling.length > 0,
   };
