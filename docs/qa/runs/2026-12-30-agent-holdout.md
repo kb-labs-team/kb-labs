@@ -70,3 +70,26 @@ cumulative counter per session. Tool event granularity differs. Three short
 launch failures and three early stops reduce the Native totals. Repeated
 prompts also benefit from warm caches. These figures cannot establish
 a price advantage or a speed advantage on equally completed work.
+
+## Compare the same completed work
+
+Both engines passed 59 pairs. Restricting cost comparisons to those pairs
+removes failed launches and early stops. It also excludes the hardest misses.
+The table reports total wall time and bounds on fresh input. The lower bound
+counts only requests with known cache usage. The upper bound treats every
+unknown input token as fresh.
+
+| Paired successes | Count | Native seconds | Codex seconds | Native fresh input | Codex fresh input |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Code | 17 | 313.2 | 456.6 | 13,012–31,636 | 76,614 |
+| Memory | 12 | 326.3 | 250.8 | 7,907–71,897 | 42,908 |
+| Platform files | 17 | 275.9 | 258.8 | 15,152–31,713 | 55,175 |
+| Recovery | 13 | 223.4 | 255.7 | 9,046–30,671 | 48,228 |
+| All four families | 59 | 1,138.8 | 1,221.9 | 45,117–165,917 | 222,925 |
+
+In the first round, the 21 shared successes used 16,567–124,686 fresh Native
+input tokens versus 78,076 in Codex. The data cannot establish which route
+used less fresh input on new tasks. In rounds two and three the Native upper
+bounds fell to 24,257 and 16,974 against 81,586 and 63,263. Repeated inputs
+explain why the aggregate comparison looks more favorable. Memory remained
+30% slower on the shared successes despite equal tool counts.
