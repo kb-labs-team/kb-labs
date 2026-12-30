@@ -435,6 +435,35 @@ jobs:
               for plugin in @kb-labs/commit @kb-labs/quality; do
                 docker compose exec -T --workdir /workspace/kb-e2e platform kb marketplace install "$plugin" --scope project
               done
+              docker compose exec -T --workdir /workspace/kb-e2e platform sh -lc '
+                set -eu
+                if [ ! -d .git ]; then
+                  printf "%s\n" "*" "!/.gitignore" "!/core/" "!/core/**" "!/app/" "!/app/**" > .gitignore
+                  mkdir -p core app
+                  printf "%s\n" \
+                    "export const add = (a: number, b: number): number => a + b;" \
+                    "export const sub = (a: number, b: number): number => a - b;" \
+                    "export const mul = (a: number, b: number): number => a * b;" \
+                    "export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));" \
+                    "export const sq = (v: number): number => v * v;" \
+                    "export const abs = (v: number): number => Math.abs(v);" \
+                    "export const neg = (v: number): number => -v;" \
+                    "export const inc = (v: number): number => v + 1;" \
+                    "export const dec = (v: number): number => v - 1;" \
+                    "export const half = (v: number): number => v / 2;" \
+                    "export const dbl = (v: number): number => v * 2;" \
+                    "export const zero = 0;" > core/math.ts
+                  printf "%s\n" \
+                    "import { add } from \"./math.js\";" \
+                    "export const mathSmokeOk = add(2, 3) === 5;" > core/math.test.ts
+                  printf "%s\n" \
+                    "import { add, mul } from \"../core/math.js\";" \
+                    "export const computeOrderTotal = (qty: number, price: number): number => mul(qty, price) + add(0, 0);" > app/order.ts
+                  git init -b main
+                  git add .gitignore core app
+                  git commit -m "chore: seed deterministic source tree for plugins e2e"
+                fi
+              '
               ;;
             workflows)
               docker compose exec -T --workdir /workspace/kb-e2e platform kb marketplace install @kb-labs/release --scope project

@@ -413,24 +413,87 @@
       "manifest": {
         "schema": "kb.plugin/3",
         "id": "@kb-labs/quality",
-        "version": "0.1.0",
+        "version": "2.0.0",
         "configSection": "quality",
         "display": {
           "name": "Quality",
-          "description": "Code quality, architecture analysis, and trend tracking",
+          "description": "Polyglot codebase telemetry, architectural boundaries, hotspots, shrink-only debt ceilings, and Studio governance",
           "tags": [
             "quality",
             "architecture",
-            "coupling",
-            "monorepo"
+            "hotspots",
+            "ratchets",
+            "governance"
+          ]
+        },
+        "i18n": {
+          "locales": [
+            "en",
+            "ru"
+          ]
+        },
+        "settings": {
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "devkitPath": {
+                "type": "string",
+                "description": "Optional binary path override for kb-devkit."
+              },
+              "knipMode": {
+                "type": "string",
+                "enum": [
+                  "cached",
+                  "manual",
+                  "disabled"
+                ],
+                "default": "cached",
+                "description": "Controls Knip dead-code scan scheduling."
+              },
+              "defaultWindow": {
+                "type": "string",
+                "enum": [
+                  "7d",
+                  "30d",
+                  "90d"
+                ],
+                "default": "30d",
+                "description": "Default lookback window for Git churn and trend lines."
+              }
+            }
+          },
+          "defaults": {
+            "knipMode": "cached",
+            "defaultWindow": "30d"
+          },
+          "userOverridable": [
+            "defaultWindow"
+          ]
+        },
+        "rbac": {
+          "permissions": [
+            {
+              "id": "ratchet-tighten",
+              "title": "Tighten debt ceilings and refresh quality providers",
+              "description": "Allows tightening shrink-only debt ceilings downward and triggering devkit or knip scan refreshes.",
+              "defaultGrant": "developer"
+            },
+            {
+              "id": "manage",
+              "title": "Manage quality engineering policy and freeze ceilings",
+              "description": "Allows modifying .kb/quality.json budgets, zones, diff guards, and freezing or raising debt ceilings.",
+              "defaultGrant": "admin"
+            }
           ]
         },
         "platform": {
           "requires": [
-            "storage",
-            "cache"
+            "cache",
+            "documentDatabase"
           ],
           "optional": [
+            "kvStore",
             "analytics",
             "logger"
           ]
@@ -439,184 +502,57 @@
           "groupMeta": [
             {
               "path": "quality",
-              "describe": "Code quality, architecture analysis, and trend tracking."
+              "describe": "Engineering standards, codebase anatomy, hotspots, and debt ceilings."
+            },
+            {
+              "path": "quality brief",
+              "describe": "Pre-edit agent file budget headroom and zone import guidance."
+            },
+            {
+              "path": "quality debt",
+              "describe": "Prioritized hotspots, debt-ceiling burn-down targets, and unused code."
+            },
+            {
+              "path": "quality overview",
+              "describe": "Deterministic polyglot codebase anatomy and growth trends."
+            },
+            {
+              "path": "quality ratchet",
+              "describe": "Shrink-only debt ceiling governance in .kb/quality.json."
             }
           ],
           "commands": [
             {
-              "path": "quality stats",
-              "category": "Overview",
-              "describe": "Monorepo statistics",
-              "handler": "./cli/commands/stats.js#default",
+              "path": "quality brief show",
+              "category": "Agent",
+              "operationType": "read",
+              "workspace": "read",
+              "describe": "Return pre-edit file budget headroom, hotspot guidance, and zone import rules for target paths or package",
+              "handler": "./cli/commands/brief-show.js#default",
               "flags": [
                 {
-                  "name": "json",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
-                },
-                {
-                  "name": "md",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output Markdown table"
-                },
-                {
-                  "name": "health",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Show health score"
-                },
-                {
-                  "name": "refresh",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Bypass cache and recalculate"
-                }
-              ],
-              "examples": [
-                "kb quality stats",
-                "kb quality stats --json"
-              ],
-              "permissions": {
-                "fs": {
-                  "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
-                    ".kb/**",
-                    "**"
-                  ]
-                },
-                "env": {
-                  "read": [
-                    "HOME",
-                    "USER",
-                    "PATH",
-                    "TMPDIR",
-                    "NODE_ENV",
-                    "KB_*"
-                  ]
-                },
-                "shell": {
-                  "allow": [
-                    "pnpm",
-                    "git"
-                  ]
-                },
-                "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
-                },
-                "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
-                }
-              }
-            },
-            {
-              "path": "quality health",
-              "category": "Overview",
-              "describe": "Multidimensional health score (architecture, TypeScript, dead code, deps)",
-              "handler": "./cli/commands/health.js#default",
-              "flags": [
-                {
-                  "name": "json",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
+                  "name": "paths",
+                  "type": "string",
+                  "description": "Comma-separated relative file paths to inspect before editing."
                 },
                 {
                   "name": "package",
                   "type": "string",
-                  "alias": "p",
-                  "description": "Check health for specific package"
+                  "description": "Workspace package name to inspect source files for."
                 },
-                {
-                  "name": "detailed",
-                  "type": "boolean",
-                  "alias": "d",
-                  "default": false,
-                  "description": "Show detailed breakdown"
-                },
-                {
-                  "name": "refresh",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Bypass cache and recompute"
-                }
-              ],
-              "examples": [
-                "kb quality health",
-                "kb quality health --json",
-                "kb quality health --detailed"
-              ],
-              "permissions": {
-                "fs": {
-                  "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
-                    ".kb/**",
-                    "**"
-                  ]
-                },
-                "env": {
-                  "read": [
-                    "HOME",
-                    "USER",
-                    "PATH",
-                    "TMPDIR",
-                    "NODE_ENV",
-                    "KB_*"
-                  ]
-                },
-                "shell": {
-                  "allow": [
-                    "pnpm",
-                    "git"
-                  ]
-                },
-                "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
-                },
-                "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
-                }
-              }
-            },
-            {
-              "path": "quality snapshot",
-              "category": "Overview",
-              "describe": "Collect all metrics and save a snapshot for trend tracking",
-              "handler": "./cli/commands/snapshot.js#default",
-              "flags": [
                 {
                   "name": "json",
                   "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
+                  "description": "Return structured JSON payload."
                 }
               ],
               "examples": [
-                "kb quality snapshot",
-                "kb quality snapshot --json"
+                "kb quality brief show --paths plugins/quality/src/manifest.ts --json",
+                "kb quality brief show --package @kb-labs/quality --json"
               ],
               "permissions": {
                 "fs": {
                   "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
                     ".kb/**",
                     "**"
                   ]
@@ -633,179 +569,75 @@
                 },
                 "shell": {
                   "allow": [
-                    "pnpm",
-                    "git"
+                    "git",
+                    "kb-devkit",
+                    "./tools/kb-devkit/kb-devkit",
+                    "knip",
+                    "./node_modules/.bin/knip"
                   ]
                 },
                 "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
+                  "analytics": true,
+                  "cache": {
+                    "namespaces": [
+                      "quality:"
+                    ]
+                  },
+                  "database": {
+                    "document": {
+                      "owns": [
+                        "history"
+                      ],
+                      "ddl": {
+                        "ownCollections": true
+                      }
+                    },
+                    "kvStore": {}
+                  }
                 },
                 "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
+                  "timeoutMs": 120000,
+                  "memoryMb": 1024,
+                  "maxOutputBytes": 33554432
                 }
               }
             },
             {
-              "path": "quality history",
-              "category": "Overview",
-              "describe": "Show quality snapshot history and delta trends",
-              "handler": "./cli/commands/history.js#default",
-              "flags": [
-                {
-                  "name": "json",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
-                },
-                {
-                  "name": "limit",
-                  "type": "number",
-                  "default": 10,
-                  "description": "Number of entries to show"
-                }
-              ],
-              "examples": [
-                "kb quality history",
-                "kb quality history --json",
-                "kb quality history --limit 20"
-              ],
-              "permissions": {
-                "fs": {
-                  "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
-                    ".kb/**",
-                    "**"
-                  ]
-                },
-                "env": {
-                  "read": [
-                    "HOME",
-                    "USER",
-                    "PATH",
-                    "TMPDIR",
-                    "NODE_ENV",
-                    "KB_*"
-                  ]
-                },
-                "shell": {
-                  "allow": [
-                    "pnpm",
-                    "git"
-                  ]
-                },
-                "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
-                },
-                "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
-                }
-              }
-            },
-            {
-              "path": "quality context",
+              "path": "quality diff",
               "category": "Agent",
-              "describe": "Package context for agents: layer, dependents, dependencies (fast, stateless)",
-              "handler": "./cli/commands/context.js#default",
+              "operationType": "read",
+              "workspace": "read",
+              "describe": "Verify current branch diff and untracked files against modularity budgets, diff guards, zone boundaries, and scoped debt ceilings",
+              "handler": "./cli/commands/diff.js#default",
               "flags": [
                 {
-                  "name": "package",
+                  "name": "base",
                   "type": "string",
-                  "alias": "p",
-                  "description": "Package name to get context for"
+                  "description": "Explicit Git base ref or commit SHA for merge-base comparison."
                 },
                 {
-                  "name": "json",
+                  "name": "staged",
                   "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
-                }
-              ],
-              "examples": [
-                "kb quality context --package @kb-labs/sdk",
-                "kb quality context --package @kb-labs/sdk --json",
-                "kb quality context --json"
-              ],
-              "permissions": {
-                "fs": {
-                  "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
-                    ".kb/**",
-                    "**"
-                  ]
-                },
-                "env": {
-                  "read": [
-                    "HOME",
-                    "USER",
-                    "PATH",
-                    "TMPDIR",
-                    "NODE_ENV",
-                    "KB_*"
-                  ]
-                },
-                "shell": {
-                  "allow": [
-                    "pnpm",
-                    "git"
-                  ]
-                },
-                "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
-                },
-                "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
-                }
-              }
-            },
-            {
-              "path": "quality gate",
-              "category": "Agent",
-              "describe": "Architecture gate: fail if new layering violations introduced",
-              "handler": "./cli/commands/gate.js#default",
-              "flags": [
-                {
-                  "name": "json",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
+                  "description": "Check staged Git index blobs against HEAD instead of the working tree."
                 },
                 {
                   "name": "strict",
                   "type": "boolean",
-                  "default": false,
-                  "description": "Fail even on pre-existing violations (not just new ones)"
+                  "description": "Fail on any violation in touched files even when covered by an active debt ceiling."
+                },
+                {
+                  "name": "json",
+                  "type": "boolean",
+                  "description": "Return structured JSON payload."
                 }
               ],
               "examples": [
-                "kb quality gate",
-                "kb quality gate --json",
-                "kb quality gate --strict"
+                "kb quality diff",
+                "kb quality diff --staged --json"
               ],
               "permissions": {
                 "fs": {
                   "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
                     ".kb/**",
                     "**"
                   ]
@@ -822,122 +654,81 @@
                 },
                 "shell": {
                   "allow": [
-                    "pnpm",
-                    "git"
+                    "git",
+                    "kb-devkit",
+                    "./tools/kb-devkit/kb-devkit",
+                    "knip",
+                    "./node_modules/.bin/knip"
                   ]
                 },
                 "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
+                  "analytics": true,
+                  "cache": {
+                    "namespaces": [
+                      "quality:"
+                    ]
+                  },
+                  "database": {
+                    "document": {
+                      "owns": [
+                        "history"
+                      ],
+                      "ddl": {
+                        "ownCollections": true
+                      }
+                    },
+                    "kvStore": {}
+                  }
                 },
                 "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
+                  "timeoutMs": 120000,
+                  "memoryMb": 1024,
+                  "maxOutputBytes": 33554432
                 }
               }
             },
             {
-              "path": "quality check-layers",
-              "category": "Architecture",
-              "describe": "Detect layering violations (lower layer importing higher layer)",
-              "handler": "./cli/commands/check-layers.js#default",
+              "path": "quality debt list",
+              "category": "Governance",
+              "operationType": "read",
+              "workspace": "read",
+              "describe": "List prioritized hotspots, active debt-ceiling targets, and unused code items",
+              "handler": "./cli/commands/debt-list.js#default",
               "flags": [
                 {
-                  "name": "json",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
-                },
-                {
-                  "name": "package",
+                  "name": "kind",
                   "type": "string",
-                  "alias": "p",
-                  "description": "Filter violations by package name"
-                }
-              ],
-              "examples": [
-                "kb quality check-layers",
-                "kb quality check-layers --json",
-                "kb quality check-layers --package @kb-labs/plugins-qa"
-              ],
-              "permissions": {
-                "fs": {
-                  "read": [
-                    ".kb/**",
-                    "**"
+                  "choices": [
+                    "all",
+                    "hotspots",
+                    "ratchets",
+                    "dead-code"
                   ],
-                  "write": [
-                    ".kb/**",
-                    "**"
-                  ]
-                },
-                "env": {
-                  "read": [
-                    "HOME",
-                    "USER",
-                    "PATH",
-                    "TMPDIR",
-                    "NODE_ENV",
-                    "KB_*"
-                  ]
-                },
-                "shell": {
-                  "allow": [
-                    "pnpm",
-                    "git"
-                  ]
-                },
-                "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
-                },
-                "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
-                }
-              }
-            },
-            {
-              "path": "quality coupling",
-              "category": "Architecture",
-              "describe": "Show coupling metrics per package (Ca/Ce/instability)",
-              "handler": "./cli/commands/coupling.js#default",
-              "flags": [
-                {
-                  "name": "json",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
+                  "description": "Debt category filter (all, hotspots, ratchets, dead-code)."
                 },
                 {
-                  "name": "sort",
+                  "name": "zone",
                   "type": "string",
-                  "default": "instability",
-                  "description": "Sort by: instability | coupled"
+                  "description": "Filter items by architectural zone ID."
                 },
                 {
-                  "name": "top",
+                  "name": "limit",
                   "type": "number",
-                  "default": 10,
-                  "description": "Show top N packages"
+                  "description": "Maximum number of prioritized debt items to return."
+                },
+                {
+                  "name": "json",
+                  "type": "boolean",
+                  "description": "Return structured JSON payload."
                 }
               ],
               "examples": [
-                "kb quality coupling",
-                "kb quality coupling --json",
-                "kb quality coupling --sort coupled --top 20"
+                "kb quality debt list --kind hotspots --json",
+                "kb quality debt list --kind ratchets --json"
               ],
               "permissions": {
                 "fs": {
                   "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
                     ".kb/**",
                     "**"
                   ]
@@ -954,64 +745,69 @@
                 },
                 "shell": {
                   "allow": [
-                    "pnpm",
-                    "git"
+                    "git",
+                    "kb-devkit",
+                    "./tools/kb-devkit/kb-devkit",
+                    "knip",
+                    "./node_modules/.bin/knip"
                   ]
                 },
                 "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
+                  "analytics": true,
+                  "cache": {
+                    "namespaces": [
+                      "quality:"
+                    ]
+                  },
+                  "database": {
+                    "document": {
+                      "owns": [
+                        "history"
+                      ],
+                      "ddl": {
+                        "ownCollections": true
+                      }
+                    },
+                    "kvStore": {}
+                  }
                 },
                 "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
+                  "timeoutMs": 120000,
+                  "memoryMb": 1024,
+                  "maxOutputBytes": 33554432
                 }
               }
             },
             {
-              "path": "quality build-order",
-              "category": "Architecture",
-              "describe": "Topological build order",
-              "handler": "./cli/commands/build-order.js#default",
+              "path": "quality overview show",
+              "category": "Overview",
+              "operationType": "read",
+              "workspace": "read",
+              "describe": "Show deterministic polyglot codebase anatomy, growth trends, hotspot summary, and debt-ceiling burn-down",
+              "handler": "./cli/commands/overview-show.js#default",
               "flags": [
                 {
-                  "name": "package",
+                  "name": "window",
                   "type": "string",
-                  "alias": "p",
-                  "description": "Calculate build order for specific package"
-                },
-                {
-                  "name": "layers",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Show build layers (parallel groups)"
-                },
-                {
-                  "name": "script",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output as shell script"
+                  "choices": [
+                    "7d",
+                    "30d",
+                    "90d"
+                  ],
+                  "description": "Git activity and trend lookback window (7d, 30d, 90d)."
                 },
                 {
                   "name": "json",
                   "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
+                  "description": "Return structured JSON payload."
                 }
               ],
               "examples": [
-                "kb quality build-order",
-                "kb quality build-order --json"
+                "kb quality overview show --window 30d --json"
               ],
               "permissions": {
                 "fs": {
                   "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
                     ".kb/**",
                     "**"
                   ]
@@ -1028,210 +824,81 @@
                 },
                 "shell": {
                   "allow": [
-                    "pnpm",
-                    "git"
+                    "git",
+                    "kb-devkit",
+                    "./tools/kb-devkit/kb-devkit",
+                    "knip",
+                    "./node_modules/.bin/knip"
                   ]
                 },
                 "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
+                  "analytics": true,
+                  "cache": {
+                    "namespaces": [
+                      "quality:"
+                    ]
+                  },
+                  "database": {
+                    "document": {
+                      "owns": [
+                        "history"
+                      ],
+                      "ddl": {
+                        "ownCollections": true
+                      }
+                    },
+                    "kvStore": {}
+                  }
                 },
                 "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
+                  "timeoutMs": 120000,
+                  "memoryMb": 1024,
+                  "maxOutputBytes": 33554432
                 }
               }
             },
             {
-              "path": "quality cycles",
-              "category": "Architecture",
-              "describe": "Detect circular dependencies",
-              "handler": "./cli/commands/cycles.js#default",
+              "path": "quality ratchet update",
+              "category": "Governance",
+              "operationType": "mutate",
+              "workspace": "write",
+              "requiredPermissions": [
+                "ratchet-tighten"
+              ],
+              "describe": "Freeze or tighten a scoped debt ceiling in .kb/quality.json",
+              "handler": "./cli/commands/ratchet-update.js#default",
               "flags": [
                 {
-                  "name": "json",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
-                }
-              ],
-              "examples": [
-                "kb quality cycles",
-                "kb quality cycles --json"
-              ],
-              "permissions": {
-                "fs": {
-                  "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
-                    ".kb/**",
-                    "**"
-                  ]
-                },
-                "env": {
-                  "read": [
-                    "HOME",
-                    "USER",
-                    "PATH",
-                    "TMPDIR",
-                    "NODE_ENV",
-                    "KB_*"
-                  ]
-                },
-                "shell": {
-                  "allow": [
-                    "pnpm",
-                    "git"
-                  ]
-                },
-                "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
-                },
-                "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
-                }
-              }
-            },
-            {
-              "path": "quality dead-code",
-              "category": "Checks",
-              "describe": "Detect unused files, exports, and deps via knip",
-              "handler": "./cli/commands/dead-code.js#default",
-              "flags": [
-                {
-                  "name": "package",
+                  "name": "action",
                   "type": "string",
-                  "alias": "p",
-                  "description": "Scan specific package only"
+                  "choices": [
+                    "tighten",
+                    "freeze",
+                    "lock-strict"
+                  ],
+                  "required": true,
+                  "description": "Ceiling mutation action: tighten (downward only), freeze (capture current), or lock-strict (0)."
                 },
                 {
-                  "name": "json",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
-                },
-                {
-                  "name": "verbose",
-                  "type": "boolean",
-                  "alias": "v",
-                  "default": false,
-                  "description": "Show entry points and alive reasons"
-                },
-                {
-                  "name": "auto-remove",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Remove dead files (creates backup first)"
-                },
-                {
-                  "name": "dry-run",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Show what would be removed without actually deleting"
-                },
-                {
-                  "name": "restore",
+                  "name": "standard",
                   "type": "string",
-                  "description": "Restore files from backup ID"
+                  "required": true,
+                  "description": "Standard identifier (e.g. budgets:prod-file-error, arch:zone-boundaries)."
                 },
                 {
-                  "name": "list-backups",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "List available backups"
-                },
-                {
-                  "name": "refresh",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Bypass cache and rescan"
-                }
-              ],
-              "examples": [
-                "kb quality dead-code",
-                "kb quality dead-code --json"
-              ],
-              "permissions": {
-                "fs": {
-                  "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
-                    ".kb/**",
-                    "**"
-                  ]
-                },
-                "env": {
-                  "read": [
-                    "HOME",
-                    "USER",
-                    "PATH",
-                    "TMPDIR",
-                    "NODE_ENV",
-                    "KB_*"
-                  ]
-                },
-                "shell": {
-                  "allow": [
-                    "pnpm",
-                    "git"
-                  ]
-                },
-                "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
-                },
-                "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
-                }
-              }
-            },
-            {
-              "path": "quality check-types",
-              "category": "Checks",
-              "describe": "TypeScript type safety analysis (any count, ts-ignore, errors)",
-              "handler": "./cli/commands/check-types.js#default",
-              "flags": [
-                {
-                  "name": "package",
+                  "name": "reason",
                   "type": "string",
-                  "alias": "p",
-                  "description": "Analyze types for specific package"
-                },
-                {
-                  "name": "errors-only",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Show only packages with errors"
+                  "description": "Optional audit rationale recorded in .kb/quality.json."
                 },
                 {
                   "name": "json",
                   "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
-                },
-                {
-                  "name": "refresh",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Bypass cache and analyze fresh"
+                  "description": "Return structured JSON payload."
                 }
               ],
               "examples": [
-                "kb quality check-types",
-                "kb quality check-types --json"
+                "kb quality ratchet update --action tighten --standard budgets:prod-file-error --json",
+                "kb quality ratchet update --action freeze --standard budgets:prod-file-error --json"
               ],
               "permissions": {
                 "fs": {
@@ -1240,8 +907,8 @@
                     "**"
                   ],
                   "write": [
-                    ".kb/**",
-                    "**"
+                    ".kb",
+                    ".kb/quality.json"
                   ]
                 },
                 "env": {
@@ -1256,363 +923,36 @@
                 },
                 "shell": {
                   "allow": [
-                    "pnpm",
-                    "git"
+                    "git",
+                    "kb-devkit",
+                    "./tools/kb-devkit/kb-devkit",
+                    "knip",
+                    "./node_modules/.bin/knip"
                   ]
                 },
                 "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
+                  "analytics": true,
+                  "cache": {
+                    "namespaces": [
+                      "quality:"
+                    ]
+                  },
+                  "database": {
+                    "document": {
+                      "owns": [
+                        "history"
+                      ],
+                      "ddl": {
+                        "ownCollections": true
+                      }
+                    },
+                    "kvStore": {}
+                  }
                 },
                 "quotas": {
-                  "timeoutMs": 600000,
-                  "memoryMb": 2048
-                }
-              }
-            },
-            {
-              "path": "quality check-builds",
-              "category": "Checks",
-              "describe": "Build status across monorepo",
-              "handler": "./cli/commands/check-builds.js#default",
-              "flags": [
-                {
-                  "name": "package",
-                  "type": "string",
-                  "alias": "p",
-                  "description": "Check builds for specific package"
-                },
-                {
-                  "name": "timeout",
-                  "type": "number",
-                  "default": 30000,
-                  "description": "Timeout per package in milliseconds"
-                },
-                {
-                  "name": "json",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
-                },
-                {
-                  "name": "refresh",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Bypass cache and check fresh"
-                }
-              ],
-              "examples": [
-                "kb quality check-builds",
-                "kb quality check-builds --json"
-              ],
-              "permissions": {
-                "fs": {
-                  "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
-                    ".kb/**",
-                    "**"
-                  ]
-                },
-                "env": {
-                  "read": [
-                    "HOME",
-                    "USER",
-                    "PATH",
-                    "TMPDIR",
-                    "NODE_ENV",
-                    "KB_*"
-                  ]
-                },
-                "shell": {
-                  "allow": [
-                    "pnpm",
-                    "git"
-                  ]
-                },
-                "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
-                },
-                "quotas": {
-                  "timeoutMs": 600000,
-                  "memoryMb": 2048
-                }
-              }
-            },
-            {
-              "path": "quality check-tests",
-              "category": "Checks",
-              "describe": "Run tests and track coverage",
-              "handler": "./cli/commands/check-tests.js#default",
-              "flags": [
-                {
-                  "name": "package",
-                  "type": "string",
-                  "alias": "p",
-                  "description": "Run tests for specific package"
-                },
-                {
-                  "name": "timeout",
-                  "type": "number",
-                  "default": 60000,
-                  "description": "Timeout per package in milliseconds"
-                },
-                {
-                  "name": "with-coverage",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Collect coverage statistics"
-                },
-                {
-                  "name": "coverage-only",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Only show existing coverage (skip test execution)"
-                },
-                {
-                  "name": "json",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
-                },
-                {
-                  "name": "refresh",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Bypass cache and run fresh"
-                }
-              ],
-              "examples": [
-                "kb quality check-tests",
-                "kb quality check-tests --with-coverage"
-              ],
-              "permissions": {
-                "fs": {
-                  "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
-                    ".kb/**",
-                    "**"
-                  ]
-                },
-                "env": {
-                  "read": [
-                    "HOME",
-                    "USER",
-                    "PATH",
-                    "TMPDIR",
-                    "NODE_ENV",
-                    "KB_*"
-                  ]
-                },
-                "shell": {
-                  "allow": [
-                    "pnpm",
-                    "git"
-                  ]
-                },
-                "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
-                },
-                "quotas": {
-                  "timeoutMs": 600000,
-                  "memoryMb": 2048
-                }
-              }
-            },
-            {
-              "path": "quality fix-deps",
-              "category": "Fixes",
-              "describe": "Auto-fix dependency issues",
-              "handler": "./cli/commands/fix-deps.js#default",
-              "flags": [
-                {
-                  "name": "dry-run",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Preview changes without applying them"
-                },
-                {
-                  "name": "remove-unused",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Remove unused dependencies"
-                },
-                {
-                  "name": "add-missing",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Add missing workspace dependencies"
-                },
-                {
-                  "name": "align-versions",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Align duplicate dependency versions"
-                },
-                {
-                  "name": "all",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Apply all fixes (remove-unused + add-missing + align-versions)"
-                },
-                {
-                  "name": "stats",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Show dependency statistics"
-                },
-                {
-                  "name": "json",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
-                }
-              ],
-              "examples": [
-                "kb quality fix-deps --dry-run",
-                "kb quality fix-deps --all"
-              ],
-              "permissions": {
-                "fs": {
-                  "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
-                    ".kb/**",
-                    "**"
-                  ]
-                },
-                "env": {
-                  "read": [
-                    "HOME",
-                    "USER",
-                    "PATH",
-                    "TMPDIR",
-                    "NODE_ENV",
-                    "KB_*"
-                  ]
-                },
-                "shell": {
-                  "allow": [
-                    "pnpm",
-                    "git"
-                  ]
-                },
-                "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
-                },
-                "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
-                }
-              }
-            },
-            {
-              "path": "quality visualize",
-              "category": "Fixes",
-              "describe": "Visualize dependency graph",
-              "handler": "./cli/commands/visualize.js#default",
-              "flags": [
-                {
-                  "name": "package",
-                  "type": "string",
-                  "alias": "p",
-                  "description": "Focus on specific package"
-                },
-                {
-                  "name": "tree",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Show dependency tree"
-                },
-                {
-                  "name": "dot",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output DOT format for graphviz"
-                },
-                {
-                  "name": "stats",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Show graph statistics"
-                },
-                {
-                  "name": "reverse",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Show reverse dependencies (who depends on this)"
-                },
-                {
-                  "name": "impact",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Show impact analysis (what will be affected)"
-                },
-                {
-                  "name": "json",
-                  "type": "boolean",
-                  "default": false,
-                  "description": "Output JSON format"
-                }
-              ],
-              "examples": [
-                "kb quality visualize --tree",
-                "kb quality visualize --dot"
-              ],
-              "permissions": {
-                "fs": {
-                  "read": [
-                    ".kb/**",
-                    "**"
-                  ],
-                  "write": [
-                    ".kb/**",
-                    "**"
-                  ]
-                },
-                "env": {
-                  "read": [
-                    "HOME",
-                    "USER",
-                    "PATH",
-                    "TMPDIR",
-                    "NODE_ENV",
-                    "KB_*"
-                  ]
-                },
-                "shell": {
-                  "allow": [
-                    "pnpm",
-                    "git"
-                  ]
-                },
-                "platform": {
-                  "cache": [
-                    "quality:"
-                  ],
-                  "analytics": true
-                },
-                "quotas": {
-                  "timeoutMs": 300000,
-                  "memoryMb": 1024
+                  "timeoutMs": 120000,
+                  "memoryMb": 1024,
+                  "maxOutputBytes": 33554432
                 }
               }
             }
@@ -1620,72 +960,216 @@
         },
         "rest": {
           "basePath": "/v1/plugins/quality",
+          "defaults": {
+            "timeoutMs": 120000
+          },
           "routes": [
             {
               "method": "GET",
-              "path": "/stats",
-              "handler": "./rest/handlers/stats-handler.js#default"
+              "path": "/overview",
+              "workspace": "read",
+              "description": "Consolidated Overview payload (verdict, metric band, trends, anatomy, hotspots, ceilings).",
+              "handler": "./rest/handlers/overview-handler.js#default"
             },
             {
               "method": "GET",
-              "path": "/health",
-              "handler": "./rest/handlers/health-handler.js#default"
+              "path": "/architecture",
+              "workspace": "read",
+              "description": "Topological zone layers, outbound dependency edges, boundary breaches, and cycles.",
+              "handler": "./rest/handlers/architecture-handler.js#default"
             },
             {
               "method": "GET",
-              "path": "/layers",
-              "handler": "./rest/handlers/layers-handler.js#default"
+              "path": "/hotspots",
+              "workspace": "read",
+              "description": "File modularity, Git churn, and indentation nesting hotspots with agent refactoring briefs.",
+              "handler": "./rest/handlers/hotspots-handler.js#default"
             },
             {
               "method": "GET",
-              "path": "/coupling",
-              "handler": "./rest/handlers/coupling-handler.js#default"
-            },
-            {
-              "method": "GET",
-              "path": "/dead-code",
-              "handler": "./rest/handlers/knip-handler.js#default"
+              "path": "/standards",
+              "workspace": "read",
+              "description": "Engineering standards ledger across builtin, devkit, external baselines, and Knip hygiene.",
+              "handler": "./rest/handlers/standards-handler.js#default"
             },
             {
               "method": "GET",
               "path": "/history",
+              "workspace": "none",
+              "description": "Commit-keyed standards and debt-ceiling history from documentDatabase.",
               "handler": "./rest/handlers/history-handler.js#default"
             },
             {
+              "method": "GET",
+              "path": "/settings",
+              "workspace": "read",
+              "description": "Read effective .kb/quality.json policy, runtime preferences, and provider availability.",
+              "handler": "./rest/handlers/settings-get-handler.js#default"
+            },
+            {
               "method": "POST",
-              "path": "/snapshot",
-              "handler": "./rest/handlers/snapshot-handler.js#default"
+              "path": "/providers/refresh",
+              "workspace": "read",
+              "requiredPermissions": [
+                "ratchet-tighten"
+              ],
+              "description": "Trigger a singleflight-guarded provider scan refresh (devkit / knip / all).",
+              "handler": "./rest/handlers/providers-refresh-handler.js#default"
             },
             {
-              "method": "GET",
-              "path": "/dependencies",
-              "handler": "./rest/handlers/dependencies-handler.js#default"
+              "method": "POST",
+              "path": "/settings/preview",
+              "workspace": "read",
+              "requiredPermissions": [
+                "manage"
+              ],
+              "description": "Dry-run modularity budget changes and recommend freeze, tighten, or lock-strict transitions.",
+              "handler": "./rest/handlers/settings-preview-handler.js#default"
             },
             {
-              "method": "GET",
-              "path": "/build-order",
-              "handler": "./rest/handlers/build-order-handler.js#default"
+              "method": "PUT",
+              "path": "/settings",
+              "workspace": "write",
+              "permissions": {
+                "fs": {
+                  "read": [
+                    ".kb/**",
+                    "**"
+                  ],
+                  "write": [
+                    ".kb",
+                    ".kb/quality.json"
+                  ]
+                },
+                "env": {
+                  "read": [
+                    "HOME",
+                    "USER",
+                    "PATH",
+                    "TMPDIR",
+                    "NODE_ENV",
+                    "KB_*"
+                  ]
+                },
+                "shell": {
+                  "allow": [
+                    "git",
+                    "kb-devkit",
+                    "./tools/kb-devkit/kb-devkit",
+                    "knip",
+                    "./node_modules/.bin/knip"
+                  ]
+                },
+                "platform": {
+                  "analytics": true,
+                  "cache": {
+                    "namespaces": [
+                      "quality:"
+                    ]
+                  },
+                  "database": {
+                    "document": {
+                      "owns": [
+                        "history"
+                      ],
+                      "ddl": {
+                        "ownCollections": true
+                      }
+                    },
+                    "kvStore": {}
+                  }
+                },
+                "quotas": {
+                  "timeoutMs": 120000,
+                  "memoryMb": 1024,
+                  "maxOutputBytes": 33554432
+                }
+              },
+              "requiredPermissions": [
+                "manage"
+              ],
+              "description": "Persist updated .kb/quality.json policy and optional debt-ceiling transition.",
+              "handler": "./rest/handlers/settings-put-handler.js#default"
             },
             {
-              "method": "GET",
-              "path": "/cycles",
-              "handler": "./rest/handlers/cycles-handler.js#default"
-            },
-            {
-              "method": "GET",
-              "path": "/graph",
-              "handler": "./rest/handlers/graph-handler.js#default"
-            },
-            {
-              "method": "GET",
-              "path": "/stale",
-              "handler": "./rest/handlers/stale-handler.js#default"
+              "method": "POST",
+              "path": "/ratchets",
+              "workspace": "write",
+              "permissions": {
+                "fs": {
+                  "read": [
+                    ".kb/**",
+                    "**"
+                  ],
+                  "write": [
+                    ".kb",
+                    ".kb/quality.json"
+                  ]
+                },
+                "env": {
+                  "read": [
+                    "HOME",
+                    "USER",
+                    "PATH",
+                    "TMPDIR",
+                    "NODE_ENV",
+                    "KB_*"
+                  ]
+                },
+                "shell": {
+                  "allow": [
+                    "git",
+                    "kb-devkit",
+                    "./tools/kb-devkit/kb-devkit",
+                    "knip",
+                    "./node_modules/.bin/knip"
+                  ]
+                },
+                "platform": {
+                  "analytics": true,
+                  "cache": {
+                    "namespaces": [
+                      "quality:"
+                    ]
+                  },
+                  "database": {
+                    "document": {
+                      "owns": [
+                        "history"
+                      ],
+                      "ddl": {
+                        "ownCollections": true
+                      }
+                    },
+                    "kvStore": {}
+                  }
+                },
+                "quotas": {
+                  "timeoutMs": 120000,
+                  "memoryMb": 1024,
+                  "maxOutputBytes": 33554432
+                }
+              },
+              "requiredPermissions": [
+                "ratchet-tighten"
+              ],
+              "description": "Freeze, tighten, or lock strict a standard debt ceiling in .kb/quality.json.",
+              "handler": "./rest/handlers/ratchets-post-handler.js#default"
             }
           ]
         },
         "studio": {
           "version": 2,
           "remoteName": "qualityPlugin",
+          "navigation": {
+            "section": "delivery"
+          },
+          "settings": {
+            "pageId": "quality.overview",
+            "query": {
+              "view": "settings"
+            }
+          },
           "pages": [
             {
               "id": "quality.overview",
@@ -1693,6 +1177,16 @@
               "icon": "CheckCircleOutlined",
               "route": "/p/quality",
               "entry": "./QualityOverview",
+              "queryKeys": [
+                "tab",
+                "window",
+                "view",
+                "zone",
+                "filter",
+                "file",
+                "standard",
+                "q"
+              ],
               "order": 1
             }
           ],
@@ -1711,10 +1205,6 @@
             "read": [
               ".kb/**",
               "**"
-            ],
-            "write": [
-              ".kb/**",
-              "**"
             ]
           },
           "env": {
@@ -1729,24 +1219,41 @@
           },
           "shell": {
             "allow": [
-              "pnpm",
-              "git"
+              "git",
+              "kb-devkit",
+              "./tools/kb-devkit/kb-devkit",
+              "knip",
+              "./node_modules/.bin/knip"
             ]
           },
           "platform": {
-            "cache": [
-              "quality:"
-            ],
-            "analytics": true
+            "analytics": true,
+            "cache": {
+              "namespaces": [
+                "quality:"
+              ]
+            },
+            "database": {
+              "document": {
+                "owns": [
+                  "history"
+                ],
+                "ddl": {
+                  "ownCollections": true
+                }
+              },
+              "kvStore": {}
+            }
           },
           "quotas": {
-            "timeoutMs": 300000,
-            "memoryMb": 1024
+            "timeoutMs": 120000,
+            "memoryMb": 1024,
+            "maxOutputBytes": 33554432
           }
         }
       },
-      "cachedAt": "2026-05-17T09:12:30.310Z",
-      "integrity": "sha256-5XWpMuYul+g/fNMDIGpT1aNwKcwtUfTu+D4RIcQL9yg="
+      "cachedAt": "2026-12-29T18:59:10.114Z",
+      "integrity": "sha256-/adDBoIKC14ZLVDhBoPhIDxM9vn3q88MypVVAVjkaTo="
     },
     "@kb-labs/mind-v2-entry": {
       "manifestType": "plugin",

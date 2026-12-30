@@ -68,33 +68,12 @@ export function UILineChart({ colors, disableAutoColors, ...props }: UILineChart
     // For Line charts, colors are mapped via either colorField or seriesField
     const hasColorField = props.colorField || props.seriesField;
 
-    console.log('[UILineChart] Debug info:', {
-      hasColorField,
-      colorField: props.colorField,
-      seriesField: props.seriesField,
-      disableAutoColors,
-      hasData: !!props.data,
-      dataLength: props.data?.length,
-      customColors: colors,
-      paletteColors: palette.colors,
-    });
-
     if (disableAutoColors || !hasColorField || !props.data) {
-      console.log('[UILineChart] Skipping auto-colors:', {
-        disableAutoColors,
-        hasColorField,
-        hasData: !!props.data,
-      });
       return props;
     }
 
     // Use custom colors if provided, otherwise use palette
     const colorSource = colors || palette.colors;
-
-    console.log('[UILineChart] Applying colors:', {
-      source: colors ? 'custom' : 'palette',
-      colors: colorSource,
-    });
 
     return {
       ...props,

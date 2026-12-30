@@ -115,3 +115,70 @@ test('devkit-baseline rejects newly added findings and allows removals', () => {
   };
   assert.equal(compareGuardedBaseline('scripts/ci/devkit-baseline.json', before, grown).length, 1);
 });
+
+// case: S-475.4
+test('.kb/quality.json allows initial ceiling freeze and downward tightening, but rejects ceiling growth or new paths without ADR reason', () => {
+  const before = {
+    schema: 'kb.quality-policy/1',
+    ratchets: {
+      'budgets:prod-file-error': {
+        granularity: 'scoped',
+        initialTotal: 3,
+        ceilingTotal: 3,
+        lockedAt: '2026-12-29T18:00:00Z',
+        entries: { 'src/a.ts': 2, 'src/b.ts': 1 },
+      },
+    },
+  };
+
+  const tightenedAndNewStandard = {
+    schema: 'kb.quality-policy/1',
+    ratchets: {
+      'budgets:prod-file-error': {
+        granularity: 'scoped',
+        initialTotal: 3,
+        ceilingTotal: 1,
+        lockedAt: '2026-12-29T18:00:00Z',
+        entries: { 'src/a.ts': 1 },
+      },
+      'knip:unused-exports': {
+        granularity: 'scoped',
+        initialTotal: 4,
+        ceilingTotal: 4,
+        lockedAt: '2026-12-29T18:10:00Z',
+        entries: { 'src/legacy.ts': 4 },
+      },
+    },
+  };
+  assert.deepEqual(compareGuardedBaseline('.kb/quality.json', before, tightenedAndNewStandard), []);
+
+  const grown = {
+    schema: 'kb.quality-policy/1',
+    ratchets: {
+      'budgets:prod-file-error': {
+        granularity: 'scoped',
+        initialTotal: 3,
+        ceilingTotal: 4,
+        lockedAt: '2026-12-29T18:00:00Z',
+        entries: { 'src/a.ts': 3, 'src/c.ts': 1 },
+      },
+    },
+  };
+  const issues = compareGuardedBaseline('.kb/quality.json', before, grown);
+  assert.equal(issues.length, 3);
+
+  const adrApproved = {
+    schema: 'kb.quality-policy/1',
+    ratchets: {
+      'budgets:prod-file-error': {
+        granularity: 'scoped',
+        initialTotal: 3,
+        ceilingTotal: 4,
+        lockedAt: '2026-12-29T18:00:00Z',
+        reason: 'ADR-0072: temporary split transition during runtime migration',
+        entries: { 'src/a.ts': 3, 'src/c.ts': 1 },
+      },
+    },
+  };
+  assert.deepEqual(compareGuardedBaseline('.kb/quality.json', before, adrApproved), []);
+});

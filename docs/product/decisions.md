@@ -2,6 +2,17 @@
 
 ## 2026-12-29
 
+### `@kb-labs/quality` v2 engineering standards plane, `@kb-labs/qa` boundary cut, and Marketplace availability (`7 → 8`)
+
+- **Clean product boundary (`Quality` vs `kb-devkit`):**
+  - **`@kb-labs/quality`** owns engineering standards, architectural zone boundaries, deterministic polyglot codebase anatomy & retroactive Git trends, Tornhill file-modularity hotspots & budgets, project conventions, dead-code hygiene, shrink-only scoped **Debt Ceilings**, a Product-First Studio governance UI (`/p/quality` + `?view=settings`), and surgical diff-centric CLI/MCP guardrails for coding agents (`quality brief show`, `quality diff`, `quality debt list`, `quality overview show`, `quality ratchet update`).
+  - **`kb-devkit`** remains the fast Go workspace & structural rules engine (`kb-devkit deps --json`, `kb-devkit check --fast`, and workspace-agnostic `allowed_deps` / `forbidden_deps` / `allowed_imports` / `forbidden_imports` / `isolate_peers`), consumed by `@kb-labs/quality` as an auto-detected provider while `@kb-labs/quality` provides a lightweight built-in polyglot zone/diff-guard fallback when `kb-devkit` is not installed (`ADR-0045`).
+- **Two-plane configuration & runtime state:** Deterministic repository/CI policy (`budgets`, `classification`, `zones`, `diffGuards`, scoped `ratchets`, `externalRatchets`) persists in git-tracked `.kb/quality.json` (`kb.quality-policy/1`) so Studio, coding agents, and CI evaluate identical thresholds and ceilings, while machine/personal runtime preferences stay in `ADR-0065` `manifest.settings` and commit-keyed trend history persists in `documentDatabase` (`history` collection).
+- **High-signal `Quality × Activity` governance loop (zero scan spam):** Read-only telemetry scans and `quality diff` runs emit zero `Activity` noise. `Activity` is reserved strictly for human-in-the-loop governance: coding agents and developers (`ratchet-tighten`, without `manage`) can escalate legitimate debt-ceiling exception requests (`quality ratchet request` / `POST /ratchets/requests`) into `Activity → For you` as `operatorOnly: true` choice interactions (`approve-freeze` / `reject-decompose`) with clickable `quality-standard` deep-link references (`/p/quality?tab=standards&standard={id}`), reconciled via `quality ratchet sync` / `POST /ratchets/requests/sync`, while rare governance milestones (`quality.policy.updated`, `quality.ceiling.frozen`, `quality.ceiling.tightened`, `quality.ceiling.locked-strict`) publish cleanly to `Activity → History`.
+- **Official Marketplace availability (`7 → 8`, non-default in installer):** `@kb-labs/quality` moves from `marketplace.excludedPlugins` into `marketplace.plugins` in `tools/kb-create/config/platform-release.jsonc` (joining `@kb-labs/mind`, `@kb-labs/agents`, `@kb-labs/commit`, `@kb-labs/release`, `@kb-labs/ops`, `@kb-labs/analytics`, and `@kb-labs/workflow-studio`), making it installable from the official KB Labs Marketplace Registry while keeping `kb-create` default installer selections unchanged.
+
+Cases: S-475, S-375.1.
+
 ### Clean split between `@kb-labs/quality` and `@kb-labs/qa`, fail-closed QA truth engine, and Studio V2 QA redesign
 
 Following the [2026-12-28 Release 1 deployment scope](#release-1-includes-local-solo-and-secured-team-self-hosted-deployments) and [ADR-0074](../adr/0074-qa-product-truth-and-quality-boundary.md):

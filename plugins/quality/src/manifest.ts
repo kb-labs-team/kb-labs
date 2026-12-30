@@ -4,268 +4,518 @@
 
 import {
   combinePermissions,
-  kbPlatformPreset,
   defineCommandFlags,
+  kbPlatformPreset,
+  type ManifestV3,
+  type PermissionSpec,
 } from '@kb-labs/sdk';
 import {
-  QUALITY_BASE_PATH,
-  QUALITY_ROUTES,
-} from './contracts/index.js';
-import {
-  statsFlags,
-  healthFlags,
-  fixDepsFlags,
-  buildOrderFlags,
-  cyclesFlags,
-  visualizeFlags,
-  checkBuildsFlags,
-  checkTypesFlags,
-  checkTestsFlags,
-  deadCodeFlags,
-  checkLayersFlags,
-  couplingFlags,
-  snapshotFlags,
-  historyFlags,
-  contextFlags,
-  gateFlags,
+  briefShowFlags,
+  debtListFlags,
+  diffFlags,
+  overviewShowFlags,
+  ratchetRequestFlags,
+  ratchetSyncFlags,
+  ratchetUpdateFlags,
 } from './cli/commands/flags.js';
+import {
+  DEFAULT_QUALITY_PLUGIN_SETTINGS,
+  QUALITY_ACTIVITY_REF_KIND,
+  QUALITY_BASE_PATH,
+  QUALITY_CACHE_PREFIX,
+  QUALITY_EXCEPTION_REQUESTS_COLLECTION,
+  QUALITY_HISTORY_COLLECTION,
+  QUALITY_RATCHETS_COLLECTION,
+  QUALITY_RBAC_PERMISSIONS,
+  QUALITY_ROUTES,
+  QUALITY_SCAN_LIMITS,
+  QUALITY_SETTINGS_COLLECTION,
+} from './contracts/index.js';
 
-const pluginPermissions = combinePermissions()
+const baseReadPermissions = combinePermissions()
   .with(kbPlatformPreset)
-  .withFs({ mode: 'readWrite', allow: ['**'] })
-  .withShell({ allow: ['pnpm', 'git'] })
-  .withPlatform({ cache: ['quality:'], analytics: true })
-  .withQuotas({ timeoutMs: 300_000, memoryMb: 1024 })
+  .withFs({ mode: 'read', allow: ['**'] })
+  .withShell({
+    allow: [
+      'git',
+      'kb-devkit',
+      './tools/kb-devkit/kb-devkit',
+      'knip',
+      './node_modules/.bin/knip',
+    ],
+  })
+  .withPlatform({
+    cache: [QUALITY_CACHE_PREFIX],
+    database: {
+      document: {
+        collections: [
+          QUALITY_HISTORY_COLLECTION,
+          QUALITY_EXCEPTION_REQUESTS_COLLECTION,
+          QUALITY_RATCHETS_COLLECTION,
+          QUALITY_SETTINGS_COLLECTION,
+        ],
+      },
+      kv: {},
+    },
+    analytics: true,
+  })
+  .withQuotas({
+    timeoutMs: 120_000,
+    memoryMb: 1024,
+  })
   .build();
 
-const heavyPermissions = combinePermissions()
-  .with(kbPlatformPreset)
-  .withFs({ mode: 'readWrite', allow: ['**'] })
-  .withShell({ allow: ['pnpm', 'git'] })
-  .withPlatform({ cache: ['quality:'], analytics: true })
-  .withQuotas({ timeoutMs: 600_000, memoryMb: 2048 })
-  .build();
+export const readPermissions: PermissionSpec = {
+  ...baseReadPermissions,
+  quotas: {
+    ...baseReadPermissions.quotas,
+    maxOutputBytes: QUALITY_SCAN_LIMITS.GIT_SHELL_MAX_OUTPUT_BYTES,
+  },
+};
 
-export const manifest = {
+export const writePolicyPermissions: PermissionSpec = {
+  ...readPermissions,
+  platform: {
+    ...readPermissions.platform,
+    activity: {
+      read: { sources: ['@kb-labs/quality'] },
+      publish: true,
+      update: true,
+    },
+  },
+};
+
+const lineBudgetJsonSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['warn', 'error'],
+  properties: {
+    warn: { type: 'integer', minimum: 1 },
+    error: { type: 'integer', minimum: 1 },
+  },
+} as const;
+
+export const manifest: ManifestV3 = {
   schema: 'kb.plugin/3',
   id: '@kb-labs/quality',
-  version: '0.1.0',
+  version: '2.0.0',
   configSection: 'quality',
 
   display: {
     name: 'Quality',
-    description: 'Code quality, architecture analysis, and trend tracking',
-    tags: ['quality', 'architecture', 'coupling', 'monorepo'],
+    description:
+      'Polyglot codebase telemetry, architectural boundaries, hotspots, shrink-only debt ceilings, and Studio governance',
+    tags: ['quality', 'architecture', 'hotspots', 'ratchets', 'governance'],
   },
 
   i18n: {
     locales: ['en', 'ru'],
   },
 
+  activityReferences: [
+    {
+      kind: QUALITY_ACTIVITY_REF_KIND,
+      permission: 'plugin:@kb-labs/quality:access',
+      route: QUALITY_ROUTES.REFERENCE_STANDARD,
+      href: '/p/quality?tab=standards&standard={id}',
+    },
+  ],
+
+  settings: {
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        schema: {
+          type: 'string',
+          description: 'Optional policy schema marker.',
+        },
+        budgets: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            prodFileLines: lineBudgetJsonSchema,
+            testFileLines: lineBudgetJsonSchema,
+            maxNestingWarn: { type: 'integer', minimum: 1 },
+          },
+        },
+        classification: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            testGlobs: { type: 'array', items: { type: 'string' } },
+            ignoreGlobs: { type: 'array', items: { type: 'string' } },
+          },
+        },
+        zones: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['id', 'label', 'globs'],
+            properties: {
+              id: { type: 'string', minLength: 1 },
+              label: { type: 'string', minLength: 1 },
+              globs: { type: 'array', minItems: 1, items: { type: 'string' } },
+              layer: { type: 'integer' },
+              allowOnly: { type: 'array', items: { type: 'string' } },
+              forbid: { type: 'array', items: { type: 'string' } },
+              isolateSiblings: { type: 'boolean' },
+              forbidNodeBuiltins: { type: 'boolean' },
+            },
+          },
+        },
+        diffGuards: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['id', 'title', 'glob', 'pattern', 'hint'],
+            properties: {
+              id: { type: 'string', minLength: 1 },
+              title: { type: 'string', minLength: 1 },
+              rationale: { type: 'string' },
+              glob: { type: 'string', minLength: 1 },
+              pattern: { type: 'string', minLength: 1 },
+              isRegex: { type: 'boolean' },
+              hint: { type: 'string', minLength: 1 },
+              enabled: { type: 'boolean' },
+            },
+          },
+        },
+        ratchets: {
+          type: 'object',
+          additionalProperties: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['initialTotal', 'ceilingTotal', 'lockedAt'],
+            properties: {
+              granularity: { type: 'string', enum: ['scoped', 'total'] },
+              initialTotal: { type: 'integer', minimum: 0 },
+              ceilingTotal: { type: 'integer', minimum: 0 },
+              lockedAt: { type: 'string' },
+              reason: { type: 'string' },
+              thresholdSnapshot: { type: 'integer', minimum: 1 },
+              entries: {
+                type: 'object',
+                additionalProperties: { type: 'integer', minimum: 0 },
+              },
+            },
+          },
+        },
+        externalRatchets: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['id', 'title', 'path', 'adapter'],
+            properties: {
+              id: { type: 'string', minLength: 1 },
+              title: { type: 'string', minLength: 1 },
+              rationale: { type: 'string' },
+              domain: {
+                type: 'string',
+                enum: ['architecture', 'modularity', 'conventions', 'hygiene'],
+              },
+              path: { type: 'string', minLength: 1 },
+              adapter: {
+                type: 'string',
+                enum: ['metric-map', 'array-map', 'array-field'],
+              },
+              field: { type: 'string' },
+              initialTotal: { type: 'integer', minimum: 0 },
+              optional: { type: 'boolean' },
+            },
+          },
+        },
+        agentGuardrails: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            blockOversizedGrowth: { type: 'boolean' },
+            maxOversizedGrowthLines: { type: 'integer', minimum: 0 },
+            enforceDiffGuards: { type: 'boolean' },
+            enforceRatchets: { type: 'boolean' },
+          },
+        },
+        devkitPath: {
+          type: 'string',
+          description: 'Optional binary path override for kb-devkit.',
+        },
+        knipMode: {
+          type: 'string',
+          enum: ['cached', 'manual', 'disabled'],
+          default: 'cached',
+          description: 'Controls Knip dead-code scan scheduling.',
+        },
+        defaultWindow: {
+          type: 'string',
+          enum: ['7d', '30d', '90d'],
+          default: '30d',
+          description: 'Default lookback window for Git churn and trend lines.',
+        },
+      },
+    },
+    defaults: {
+      ...DEFAULT_QUALITY_PLUGIN_SETTINGS,
+    },
+    userOverridable: ['defaultWindow'],
+  },
+
+  rbac: {
+    permissions: [
+      {
+        id: QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN,
+        title: 'Tighten debt ceilings and refresh quality providers',
+        description:
+          'Allows tightening shrink-only debt ceilings downward and triggering devkit or knip scan refreshes.',
+        defaultGrant: 'developer',
+      },
+      {
+        id: QUALITY_RBAC_PERMISSIONS.MANAGE,
+        title: 'Manage quality engineering settings and freeze ceilings',
+        description:
+          'Allows modifying kb.config.jsonc (plugins.quality) budgets, zones, diff guards, and freezing or raising debt ceilings.',
+        defaultGrant: 'admin',
+      },
+    ],
+  },
+
   platform: {
-    requires: ['storage', 'cache'],
-    optional: ['analytics', 'logger'],
+    requires: ['cache', 'documentDatabase'],
+    optional: ['kvStore', 'analytics', 'logger'],
   },
 
   cli: {
     groupMeta: [
-      { path: 'quality', describe: 'Code quality, architecture analysis, and trend tracking.' },
-      { path: 'quality check', describe: 'Static analysis checks (layers, types, builds, tests)' },
+      {
+        path: 'quality',
+        describe: 'Engineering standards, codebase anatomy, hotspots, and debt ceilings.',
+      },
+      {
+        path: 'quality brief',
+        describe: 'Pre-edit agent file budget headroom and zone import guidance.',
+      },
+      {
+        path: 'quality debt',
+        describe: 'Prioritized hotspots, debt-ceiling burn-down targets, and unused code.',
+      },
+      {
+        path: 'quality overview',
+        describe: 'Deterministic polyglot codebase anatomy and growth trends.',
+      },
+      {
+        path: 'quality ratchet',
+        describe: 'Shrink-only debt ceiling governance.',
+      },
     ],
     commands: [
-      // ── Overview ────────────────────────────────────────────────────────────
       {
-        path: 'quality stats show',
-        category: 'Overview',
-        operationType: 'read' as const,
-        describe: 'Monorepo statistics',
-        handler: './cli/commands/stats.js#default',
-        flags: defineCommandFlags(statsFlags),
-        examples: ['kb quality stats show', 'kb quality stats show --json'],
-        permissions: pluginPermissions,
-      },
-      {
-        path: 'quality health show',
-        category: 'Overview',
-        operationType: 'analyze' as const,
-        describe: 'Multidimensional health score (architecture, TypeScript, dead code, deps)',
-        handler: './cli/commands/health.js#default',
-        flags: defineCommandFlags(healthFlags),
-        examples: ['kb quality health show', 'kb quality health show --json', 'kb quality health show --detailed'],
-        permissions: pluginPermissions,
-      },
-      {
-        path: 'quality snapshot create',
-        category: 'Overview',
-        operationType: 'mutate' as const,
-        describe: 'Collect all metrics and save a snapshot for trend tracking',
-        handler: './cli/commands/snapshot.js#default',
-        flags: defineCommandFlags(snapshotFlags),
-        examples: ['kb quality snapshot create', 'kb quality snapshot create --json'],
-        permissions: pluginPermissions,
-      },
-      {
-        path: 'quality history list',
-        category: 'Overview',
-        operationType: 'read' as const,
-        describe: 'Show quality snapshot history and delta trends',
-        handler: './cli/commands/history.js#default',
-        flags: defineCommandFlags(historyFlags),
-        examples: ['kb quality history list', 'kb quality history list --json', 'kb quality history list --limit 20'],
-        permissions: pluginPermissions,
-      },
-
-      // ── Agent ────────────────────────────────────────────────────────────────
-      {
-        path: 'quality context show',
+        path: 'quality brief show',
         category: 'Agent',
-        operationType: 'read' as const,
-        describe: 'Package context for agents: layer, dependents, dependencies (fast, stateless)',
-        handler: './cli/commands/context.js#default',
-        flags: defineCommandFlags(contextFlags),
+        operationType: 'read',
+        workspace: 'read',
+        describe:
+          'Return pre-edit file budget headroom, hotspot guidance, and zone import rules for target paths or package',
+        handler: './cli/commands/brief-show.js#default',
+        flags: defineCommandFlags(briefShowFlags),
         examples: [
-          'kb quality context show --package @kb-labs/sdk',
-          'kb quality context show --package @kb-labs/sdk --json',
-          'kb quality context show --json',
+          'kb quality brief show --paths plugins/quality/src/manifest.ts --json',
+          'kb quality brief show --package @kb-labs/quality --json',
         ],
-        permissions: pluginPermissions,
+        permissions: readPermissions,
       },
       {
-        path: 'quality gate run',
+        path: 'quality diff',
         category: 'Agent',
-        operationType: 'analyze' as const,
-        describe: 'Architecture gate: fail if new layering violations introduced',
-        handler: './cli/commands/gate.js#default',
-        flags: defineCommandFlags(gateFlags),
+        operationType: 'read',
+        workspace: 'read',
+        describe:
+          'Verify current branch diff and untracked files against modularity budgets, diff guards, zone boundaries, and scoped debt ceilings',
+        handler: './cli/commands/diff.js#default',
+        flags: defineCommandFlags(diffFlags),
+        examples: ['kb quality diff', 'kb quality diff --staged --json'],
+        permissions: readPermissions,
+      },
+      {
+        path: 'quality debt list',
+        category: 'Governance',
+        operationType: 'read',
+        workspace: 'read',
+        describe: 'List prioritized hotspots, active debt-ceiling targets, and unused code items',
+        handler: './cli/commands/debt-list.js#default',
+        flags: defineCommandFlags(debtListFlags),
         examples: [
-          'kb quality gate run',
-          'kb quality gate run --json',
-          'kb quality gate run --strict',
+          'kb quality debt list --kind hotspots --json',
+          'kb quality debt list --kind ratchets --json',
         ],
-        permissions: pluginPermissions,
-      },
-
-      // ── Architecture ─────────────────────────────────────────────────────────
-      {
-        path: 'quality check layers run',
-        category: 'Architecture',
-        operationType: 'analyze' as const,
-        describe: 'Detect layering violations (lower layer importing higher layer)',
-        handler: './cli/commands/check-layers.js#default',
-        flags: defineCommandFlags(checkLayersFlags),
-        examples: ['kb quality check layers run', 'kb quality check layers run --json', 'kb quality check layers run --package @kb-labs/plugins-qa'],
-        permissions: pluginPermissions,
+        permissions: readPermissions,
       },
       {
-        path: 'quality coupling show',
-        category: 'Architecture',
-        operationType: 'analyze' as const,
-        describe: 'Show coupling metrics per package (Ca/Ce/instability)',
-        handler: './cli/commands/coupling.js#default',
-        flags: defineCommandFlags(couplingFlags),
-        examples: ['kb quality coupling show', 'kb quality coupling show --json', 'kb quality coupling show --sort coupled --top 20'],
-        permissions: pluginPermissions,
+        path: 'quality overview show',
+        category: 'Overview',
+        operationType: 'read',
+        workspace: 'read',
+        describe:
+          'Show deterministic polyglot codebase anatomy, growth trends, hotspot summary, and debt-ceiling burn-down',
+        handler: './cli/commands/overview-show.js#default',
+        flags: defineCommandFlags(overviewShowFlags),
+        examples: ['kb quality overview show --window 30d --json'],
+        permissions: readPermissions,
       },
       {
-        path: 'quality build order show',
-        category: 'Architecture',
-        operationType: 'analyze' as const,
-        describe: 'Topological build order',
-        handler: './cli/commands/build-order.js#default',
-        flags: defineCommandFlags(buildOrderFlags),
-        examples: ['kb quality build order show', 'kb quality build order show --json'],
-        permissions: pluginPermissions,
+        path: 'quality ratchet update',
+        category: 'Governance',
+        operationType: 'mutate',
+        workspace: 'read',
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN],
+        describe: 'Freeze, tighten, or lock strict a scoped debt ceiling in project governance storage',
+        handler: './cli/commands/ratchet-update.js#default',
+        flags: defineCommandFlags(ratchetUpdateFlags),
+        examples: [
+          'kb quality ratchet update --action tighten --standard budgets:prod-file-error --json',
+          'kb quality ratchet update --action freeze --standard budgets:prod-file-error --json',
+        ],
+        permissions: writePolicyPermissions,
       },
       {
-        path: 'quality cycles list',
-        category: 'Architecture',
-        operationType: 'analyze' as const,
-        describe: 'Detect circular dependencies',
-        handler: './cli/commands/cycles.js#default',
-        flags: defineCommandFlags(cyclesFlags),
-        examples: ['kb quality cycles list', 'kb quality cycles list --json'],
-        permissions: pluginPermissions,
-      },
-
-      // ── Checks ───────────────────────────────────────────────────────────────
-      {
-        path: 'quality dead code list',
-        category: 'Checks',
-        operationType: 'analyze' as const,
-        describe: 'Detect unused files, exports, and deps via knip',
-        handler: './cli/commands/dead-code.js#default',
-        flags: defineCommandFlags(deadCodeFlags),
-        examples: ['kb quality dead code list', 'kb quality dead code list --json'],
-        permissions: pluginPermissions,
+        path: 'quality ratchet request',
+        category: 'Governance',
+        operationType: 'mutate',
+        workspace: 'read',
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN],
+        describe:
+          'Open an operator-only debt-ceiling exception request in Studio Activity Inbox for human approval',
+        handler: './cli/commands/ratchet-request.js#default',
+        flags: defineCommandFlags(ratchetRequestFlags),
+        examples: [
+          'kb quality ratchet request --standard budgets:prod-file-error --reason "Temporary migration adapter" --json',
+        ],
+        permissions: writePolicyPermissions,
       },
       {
-        path: 'quality check types run',
-        category: 'Checks',
-        operationType: 'analyze' as const,
-        describe: 'TypeScript type safety analysis (any count, ts-ignore, errors)',
-        handler: './cli/commands/check-types.js#default',
-        flags: defineCommandFlags(checkTypesFlags),
-        examples: ['kb quality check types run', 'kb quality check types run --json'],
-        permissions: heavyPermissions,
-      },
-      {
-        path: 'quality check builds run',
-        category: 'Checks',
-        operationType: 'analyze' as const,
-        describe: 'Build status across monorepo',
-        handler: './cli/commands/check-builds.js#default',
-        flags: defineCommandFlags(checkBuildsFlags),
-        examples: ['kb quality check builds run', 'kb quality check builds run --json'],
-        permissions: heavyPermissions,
-      },
-      {
-        path: 'quality check tests run',
-        category: 'Checks',
-        operationType: 'execute' as const,
-        describe: 'Run tests and track coverage',
-        handler: './cli/commands/check-tests.js#default',
-        flags: defineCommandFlags(checkTestsFlags),
-        examples: ['kb quality check tests run', 'kb quality check tests run --with-coverage'],
-        permissions: heavyPermissions,
-      },
-      {
-        path: 'quality deps update',
-        category: 'Fixes',
-        operationType: 'mutate' as const,
-        describe: 'Auto-fix dependency issues',
-        handler: './cli/commands/fix-deps.js#default',
-        flags: defineCommandFlags(fixDepsFlags),
-        examples: ['kb quality deps update --dry-run', 'kb quality deps update --all'],
-        permissions: pluginPermissions,
-      },
-      {
-        path: 'quality graph show',
-        category: 'Fixes',
-        operationType: 'analyze' as const,
-        describe: 'Visualize dependency graph',
-        handler: './cli/commands/visualize.js#default',
-        flags: defineCommandFlags(visualizeFlags),
-        examples: ['kb quality graph show --tree', 'kb quality graph show --dot'],
-        permissions: pluginPermissions,
+        path: 'quality ratchet sync',
+        category: 'Governance',
+        operationType: 'mutate',
+        workspace: 'read',
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN],
+        describe:
+          'Reconcile answered operator decisions from Studio Activity Inbox into project debt ceilings',
+        handler: './cli/commands/ratchet-sync.js#default',
+        flags: defineCommandFlags(ratchetSyncFlags),
+        examples: ['kb quality ratchet sync --json'],
+        permissions: writePolicyPermissions,
       },
     ],
   },
 
   rest: {
     basePath: QUALITY_BASE_PATH,
+    defaults: {
+      timeoutMs: 120_000,
+    },
     routes: [
-      { method: 'GET', path: QUALITY_ROUTES.STATS, handler: './rest/handlers/stats-handler.js#default', timeoutMs: 120_000 },
-      { method: 'GET', path: QUALITY_ROUTES.HEALTH, handler: './rest/handlers/health-handler.js#default' },
-      { method: 'GET', path: QUALITY_ROUTES.LAYERS, handler: './rest/handlers/layers-handler.js#default' },
-      { method: 'GET', path: QUALITY_ROUTES.COUPLING, handler: './rest/handlers/coupling-handler.js#default' },
-      { method: 'GET', path: QUALITY_ROUTES.DEAD_CODE, handler: './rest/handlers/knip-handler.js#default' },
-      { method: 'GET', path: QUALITY_ROUTES.HISTORY, handler: './rest/handlers/history-handler.js#default' },
-      { method: 'POST', path: QUALITY_ROUTES.SNAPSHOT, handler: './rest/handlers/snapshot-handler.js#default' },
-      { method: 'GET', path: QUALITY_ROUTES.DEPENDENCIES, handler: './rest/handlers/dependencies-handler.js#default' },
-      { method: 'GET', path: QUALITY_ROUTES.BUILD_ORDER, handler: './rest/handlers/build-order-handler.js#default' },
-      { method: 'GET', path: QUALITY_ROUTES.CYCLES, handler: './rest/handlers/cycles-handler.js#default' },
-      { method: 'GET', path: QUALITY_ROUTES.GRAPH, handler: './rest/handlers/graph-handler.js#default' },
-      { method: 'GET', path: QUALITY_ROUTES.STALE, handler: './rest/handlers/stale-handler.js#default' },
+      {
+        method: 'GET',
+        path: QUALITY_ROUTES.OVERVIEW,
+        workspace: 'read',
+        description: 'Consolidated Overview payload (verdict, metric band, trends, anatomy, hotspots, ceilings).',
+        handler: './rest/handlers/overview-handler.js#default',
+      },
+      {
+        method: 'GET',
+        path: QUALITY_ROUTES.ARCHITECTURE,
+        workspace: 'read',
+        description: 'Topological zone layers, outbound dependency edges, boundary breaches, and cycles.',
+        handler: './rest/handlers/architecture-handler.js#default',
+      },
+      {
+        method: 'GET',
+        path: QUALITY_ROUTES.HOTSPOTS,
+        workspace: 'read',
+        description: 'File modularity, Git churn, and indentation nesting hotspots with agent refactoring briefs.',
+        handler: './rest/handlers/hotspots-handler.js#default',
+      },
+      {
+        method: 'GET',
+        path: QUALITY_ROUTES.STANDARDS,
+        workspace: 'read',
+        description: 'Engineering standards ledger across builtin, devkit, external baselines, and Knip hygiene.',
+        handler: './rest/handlers/standards-handler.js#default',
+      },
+      {
+        method: 'GET',
+        path: QUALITY_ROUTES.HISTORY,
+        workspace: 'none',
+        description: 'Commit-keyed standards and debt-ceiling history from documentDatabase.',
+        handler: './rest/handlers/history-handler.js#default',
+      },
+      {
+        method: 'GET',
+        path: QUALITY_ROUTES.SETTINGS,
+        workspace: 'read',
+        description: 'Read effective kb.config.jsonc (plugins.quality) settings, active debt ceilings, and provider availability.',
+        handler: './rest/handlers/settings-get-handler.js#default',
+      },
+      {
+        method: 'POST',
+        path: QUALITY_ROUTES.PROVIDERS_REFRESH,
+        workspace: 'read',
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN],
+        description: 'Trigger a singleflight-guarded provider scan refresh (devkit / knip / all).',
+        handler: './rest/handlers/providers-refresh-handler.js#default',
+      },
+      {
+        method: 'POST',
+        path: QUALITY_ROUTES.SETTINGS_PREVIEW,
+        workspace: 'read',
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.MANAGE],
+        description: 'Dry-run modularity budget changes and recommend freeze, tighten, or lock-strict transitions.',
+        handler: './rest/handlers/settings-preview-handler.js#default',
+      },
+      {
+        method: 'PUT',
+        path: QUALITY_ROUTES.SETTINGS,
+        workspace: 'read',
+        permissions: writePolicyPermissions,
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.MANAGE],
+        description: 'Apply updated quality settings state, optional debt-ceiling transition, and snapshot cache invalidation.',
+        handler: './rest/handlers/settings-put-handler.js#default',
+      },
+      {
+        method: 'POST',
+        path: QUALITY_ROUTES.RATCHETS,
+        workspace: 'read',
+        permissions: writePolicyPermissions,
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN],
+        description: 'Freeze, tighten, or lock strict a standard debt ceiling in project governance storage.',
+        handler: './rest/handlers/ratchets-post-handler.js#default',
+      },
+      {
+        method: 'POST',
+        path: QUALITY_ROUTES.RATCHET_REQUESTS,
+        workspace: 'read',
+        permissions: writePolicyPermissions,
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN],
+        description: 'Submit an operator-only debt-ceiling exception request into Studio Activity Inbox.',
+        handler: './rest/handlers/ratchet-requests-post-handler.js#default',
+      },
+      {
+        method: 'POST',
+        path: QUALITY_ROUTES.RATCHET_REQUESTS_SYNC,
+        workspace: 'read',
+        permissions: writePolicyPermissions,
+        requiredPermissions: [QUALITY_RBAC_PERMISSIONS.RATCHET_TIGHTEN],
+        description: 'Reconcile answered operator decisions from Studio Activity Inbox into project debt ceilings.',
+        handler: './rest/handlers/ratchet-requests-sync-handler.js#default',
+      },
+      {
+        method: 'GET',
+        path: QUALITY_ROUTES.REFERENCE_STANDARD,
+        workspace: 'read',
+        description: 'Resolve an Activity entity reference for an active engineering standard.',
+        handler: './rest/handlers/reference-standard-handler.js#default',
+      },
     ],
   },
 
@@ -273,6 +523,10 @@ export const manifest = {
     version: 2 as const,
     remoteName: 'qualityPlugin',
     navigation: { section: 'delivery' as const },
+    settings: {
+      pageId: 'quality.overview',
+      query: { view: 'settings' },
+    },
     pages: [
       {
         id: 'quality.overview',
@@ -280,6 +534,7 @@ export const manifest = {
         icon: 'CheckCircleOutlined',
         route: '/p/quality',
         entry: './QualityOverview',
+        queryKeys: ['tab', 'window', 'view', 'zone', 'filter', 'file', 'standard', 'q'],
         order: 1,
       },
     ],
@@ -294,5 +549,5 @@ export const manifest = {
     ],
   },
 
-  permissions: pluginPermissions,
+  permissions: readPermissions,
 };

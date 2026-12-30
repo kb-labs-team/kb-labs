@@ -1,8 +1,3 @@
-/**
- * @kb-labs/quality/cli
- *
- * Main entry point for Quality Plugin
- */
-
-// Re-export manifest
-export { manifest } from './manifest.js';
+export { manifest, readPermissions, writePolicyPermissions } from './manifest.js';
+export * from './contracts/index.js';
+export * from './core/index.js';

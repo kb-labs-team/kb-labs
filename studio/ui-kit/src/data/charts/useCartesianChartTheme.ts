@@ -58,8 +58,30 @@ export function createCartesianChartTheme(colors: Pick<ChartColors, 'text' | 'gr
       titleFill: colors.text,
       titleOpacity: 1,
     },
-    legendCategory: { labelFill: colors.text, labelOpacity: 1, titleFill: colors.text },
-    legendContinuous: { labelFill: colors.text, labelOpacity: 1, titleFill: colors.text },
+    label: {
+      fill: colors.text,
+      fillOpacity: 1,
+    },
+    legendCategory: {
+      labelFill: colors.text,
+      labelOpacity: 1,
+      itemLabelFill: colors.text,
+      itemLabelFillOpacity: 1,
+      itemValueFill: colors.text,
+      itemValueFillOpacity: 1,
+      navButtonFill: colors.text,
+      navButtonFillOpacity: 0.85,
+      navPageNumFill: colors.text,
+      navPageNumFillOpacity: 0.85,
+      titleFill: colors.text,
+      titleFillOpacity: 1,
+    },
+    legendContinuous: {
+      labelFill: colors.text,
+      labelOpacity: 1,
+      titleFill: colors.text,
+      titleFillOpacity: 1,
+    },
   };
 }
 
@@ -72,6 +94,7 @@ export function createChartTooltipCss(colors: ChartColors) {
       border: `1px solid ${colors.grid}`,
     },
     '.g2-tooltip-title': { color: colors.text },
+    '.g2-tooltip-list-item-name-label': { color: colors.text },
     '.g2-tooltip-list-item-value': { color: colors.foreground },
     '.g2-tooltip-crosshair-x': { 'background-color': colors.grid },
     '.g2-tooltip-crosshair-y': { 'background-color': colors.grid },

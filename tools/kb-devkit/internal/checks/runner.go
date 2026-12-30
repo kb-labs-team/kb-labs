@@ -62,29 +62,31 @@ func runForPackages(ws *workspace.Workspace, packages []workspace.Package, cfg *
 	circularOnly := len(onlySet) == 1 && onlySet["circular"] && !circularExcluded
 
 	results := make(map[string]PackageResult, len(packages))
-	workspaceIssues := make([]Issue, 0)
 	var workspaceRules []Rule
 	if includeWorkspaceRules {
 		workspaceRules = registry.WorkspaceRules(only)
 	}
-	for _, rule := range workspaceRules {
-		workspaceRule := rule.(interface {
-			CheckWorkspace(*workspace.Workspace) []Issue
-		})
-		workspaceIssues = append(workspaceIssues, runRule(rule, workspace.Package{Name: "workspace"}, progress, func() []Issue {
-			return workspaceRule.CheckWorkspace(ws)
-		})...)
-	}
-	if len(workspaceRules) > 0 {
-		results["workspace"] = PackageResult{
-			Package:   workspace.Package{Name: "workspace", Dir: ws.Root, RelPath: "."},
-			Issues:    workspaceIssues,
-			ChecksRun: len(workspaceRules),
-		}
-	}
+	workspaceIssuesByRule := make([][]Issue, len(workspaceRules))
+
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8) // max 8 goroutines
+
+	for idx, rule := range workspaceRules {
+		idx, rule := idx, rule
+		workspaceRule := rule.(interface {
+			CheckWorkspace(*workspace.Workspace) []Issue
+		})
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			workspaceIssuesByRule[idx] = runRule(rule, workspace.Package{Name: "workspace"}, progress, func() []Issue {
+				return workspaceRule.CheckWorkspace(ws)
+			})
+		}()
+	}
 
 	for _, pkg := range packages {
 		pkg := pkg
@@ -132,6 +134,17 @@ func runForPackages(ws *workspace.Workspace, packages []workspace.Package, cfg *
 	}
 
 	wg.Wait()
+	if len(workspaceRules) > 0 {
+		workspaceIssues := make([]Issue, 0)
+		for _, ruleIssues := range workspaceIssuesByRule {
+			workspaceIssues = append(workspaceIssues, ruleIssues...)
+		}
+		results["workspace"] = PackageResult{
+			Package:   workspace.Package{Name: "workspace", Dir: ws.Root, RelPath: "."},
+			Issues:    workspaceIssues,
+			ChecksRun: len(workspaceRules),
+		}
+	}
 	return results
 }
 
