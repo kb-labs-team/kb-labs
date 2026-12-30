@@ -254,7 +254,7 @@
 }
 
 .statusDotInstalled {
-  background: var(--success, #22c55e);
+  background: var(--success);
 }
 
 .statusDotDisabled {
@@ -262,7 +262,7 @@
 }
 
 .statusDotWarning {
-  background: var(--warning, #f59e0b);
+  background: var(--warning);
 }
 
 .statusWarningWrap {
@@ -277,12 +277,12 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--warning, #f59e0b);
+  color: var(--warning);
 }
 
 .statusWarningText {
   font-size: 12px;
-  color: var(--warning, #f59e0b);
+  color: var(--warning);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -294,7 +294,7 @@
   gap: 5px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--warning, #f59e0b);
+  color: var(--warning);
   white-space: nowrap;
 }
 

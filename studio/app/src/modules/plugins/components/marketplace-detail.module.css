@@ -208,7 +208,7 @@
   background: var(--success);
 }
 .statusDotWarning {
-  background: var(--warning, #f59e0b);
+  background: var(--warning);
 }
 .statusSource {
   color: var(--text-tertiary);
