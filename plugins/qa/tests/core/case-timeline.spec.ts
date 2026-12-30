@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildCaseTimeline, analyzeFlakyCases, caseKeyOf } from '../../src/core/analysis/case-timeline.js';
+import { buildCaseTimeline, analyzeFlakyCases, caseKeyOf } from '../../src/core/flaky/flaky-store.js';
 import type { E2eFlakySnapshot, E2eCaseResult, E2eErrorCategory } from '@kb-labs/qa/contracts';
 
 function makeCase(

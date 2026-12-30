@@ -9,7 +9,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import type { MarketplaceSource, ResolvedPackage, InstalledPackage, MarketplaceInstallOptions, MarketplaceBootstrapRuntimeDependency, MarketplaceBootstrapRequest } from '@kb-labs/marketplace-contracts';
-import { assertArchiveMatchesInstalledPackage, assertSealedPlatformOverrides, extractTarballSafely, verifyInstalledRuntimeDependencyEdges, type VerifiedPhysicalPackageRoot } from './npm-source.js';
+import { assertArchiveMatchesInstalledPackage, assertSealedPlatformOverrides, extractTarballSafely, fetchWithScopedCredentials, isWithinBasePath, materializePackageRuntimeDependencies, verifyInstalledRuntimeDependencyEdges, type VerifiedPhysicalPackageRoot } from './npm-source.js';
 import { registryEndpointUrl } from './registry-url.js';
 import { readCachedArtifact, writeCachedArtifact } from './artifact-cache.js';
 
@@ -27,6 +27,8 @@ function defaultRegistryPackageErrorHint(code: string, identity: string): string
       return `Publish "${identity}" in the Marketplace Registry, then retry installation.`;
     case 'PACKAGE_NOT_FOUND':
       return `Check the package identity "${identity}" and publish it to the Marketplace Registry before retrying.`;
+    case 'DEPENDENCY_RESOLUTION_FAILED':
+      return `Verify the production dependencies declared by "${identity}" and the configured npm registry URL, then retry installation.`;
     default:
       return `Inspect the Marketplace Registry response for "${identity}", then retry the operation.`;
   }
@@ -58,6 +60,8 @@ export interface RegistrySourceOptions {
   signingPublicKey: string;
   /** Optional default release channel passed to /api/v1/resolve */
   channel?: RegistryReleaseChannel;
+  /** Optional npm registry URL used to materialize third-party runtime dependencies. */
+  dependencyRegistryUrl?: string;
   artifactCacheRoot?: string;
 }
 
@@ -66,6 +70,7 @@ export class RegistryPackageSource implements MarketplaceSource {
   readonly sourceUrl: string;
   readonly verificationKey: string;
   readonly registrySourceUrl: string;
+  readonly dependencyRegistryUrl?: string;
   private readonly baseUrl: string;
   private readonly authToken?: string;
   private readonly shareToken?: string;
@@ -82,6 +87,9 @@ export class RegistryPackageSource implements MarketplaceSource {
     this.artifactCacheRoot = opts.artifactCacheRoot;
     this.shareToken = opts.shareToken;
     this.defaultChannel = opts.channel;
+    this.dependencyRegistryUrl = opts.dependencyRegistryUrl
+      ? opts.dependencyRegistryUrl.replace(/\/$/, '')
+      : undefined;
     if (!opts.signingPublicKey) {
       throw new RegistryPackageError('KB_CONFIG_SECRET_MISSING', 'Registry signing public key is required by marketplace.sources.', 'unknown');
     }
@@ -96,7 +104,7 @@ export class RegistryPackageSource implements MarketplaceSource {
     if (channel) { query.set('channel', channel); }
     const resolveUrl = new URL(registryEndpointUrl(this.baseUrl, 'resolve'));
     resolveUrl.search = query.toString();
-    const response = await this.fetch(resolveUrl.toString(), identity);
+    const response = await this.fetch(resolveUrl.toString(), identity, { allowRedirects: false });
     if (!response.ok) {
       const code = response.status === 401 || response.status === 403
         ? 'AUTH_FAILED'
@@ -135,7 +143,7 @@ export class RegistryPackageSource implements MarketplaceSource {
         throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Candidate artifact pins are incomplete', pkg.id);
       }
       const url = this.resolveDownloadUrl(pkg.downloadUrl, pkg.id);
-      const response = await this.fetch(url, pkg.id);
+      const response = await this.fetch(url, pkg.id, { allowRedirects: true });
       if (!response.ok) {
         throw new RegistryPackageError(response.status === 401 || response.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${response.status}`, pkg.id);
       }
@@ -160,7 +168,7 @@ export class RegistryPackageSource implements MarketplaceSource {
         throw new RegistryPackageError('INTEGRITY_MISMATCH', 'Verified Marketplace archive is missing from the offline cache.', pkg.id);
       }
       const url = this.resolveDownloadUrl(pkg.downloadUrl, pkg.id);
-      const response = await this.fetch(url, pkg.id);
+      const response = await this.fetch(url, pkg.id, { allowRedirects: true });
       if (!response.ok) {
         throw new RegistryPackageError(response.status === 401 || response.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${response.status}`, pkg.id);
       }
@@ -208,7 +216,7 @@ export class RegistryPackageSource implements MarketplaceSource {
     let tarball = cached;
     if (!tarball) {
       const downloadUrl = this.resolveDownloadUrl(pkg.downloadUrl!, pkg.id);
-      const resp = await this.fetch(downloadUrl, pkg.id);
+      const resp = await this.fetch(downloadUrl, pkg.id, { allowRedirects: true });
       if (!resp.ok) {
         throw new RegistryPackageError(resp.status === 401 || resp.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${resp.status}`, pkg.id);
       }
@@ -218,29 +226,26 @@ export class RegistryPackageSource implements MarketplaceSource {
     const actualIntegrity = verifyArchivePins(tarball, pkg, opts?.bootstrap?.sha256);
     await writeCachedArtifact(this.artifactCacheRoot, createHash('sha256').update(tarball).digest('hex'), tarball);
 
-    // Extract to node_modules (write tarball to temp file first — tar requires a path)
+    // Stage extraction + dependency closure alongside packageRoot so the live
+    // directory is never modified until everything is verified, then swap atomically.
     const packageRoot = path.join(root, 'node_modules', pkg.id);
+    const parentDir = path.dirname(packageRoot);
+    await fs.mkdir(parentDir, { recursive: true });
     const key = `${path.resolve(root)}\0${pkg.id}`;
-    const backupPath = path.join(os.tmpdir(), `kb-registry-before-${createHash('sha256').update(key).digest('hex')}`);
-    await fs.rm(backupPath, { recursive: true, force: true });
-    let hadPrevious = false;
-    try {
-      await fs.access(packageRoot);
-      await fs.cp(packageRoot, backupPath, { recursive: true, dereference: false });
-      hadPrevious = true;
-    } catch (error) {
-      if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') {throw error;}
-    }
+    const swapToken = randomUUID();
+    const stagePackageRoot = path.join(parentDir, `.kb-stage-${swapToken}`);
+    const backupPath = path.join(parentDir, `.kb-backup-${swapToken}`);
     const previousPin = this.verifiedPhysicalRoots.get(key);
-    this.pendingInstalls.set(key, { packageRoot, ...(hadPrevious ? { backupPath } : {}), ...(previousPin ? { previousPin } : {}) });
-    const tmpFile = path.join(os.tmpdir(), `kb-registry-${Date.now()}-${randomUUID()}.tgz`);
+    const tmpFile = path.join(os.tmpdir(), `kb-registry-${Date.now()}-${swapToken}.tgz`);
     const archiveSha256 = createHash('sha256').update(tarball).digest('hex');
+    let hadPrevious = false;
+    let swapped = false;
     try {
-      await fs.mkdir(packageRoot, { recursive: true });
+      await fs.mkdir(stagePackageRoot, { recursive: true });
       await fs.writeFile(tmpFile, tarball);
       // audit: INV-15 — validate all tar entries (path traversal, absolute paths, symlinks/hardlinks) before extract.
       try {
-        await extractTarballSafely(tmpFile, packageRoot, { strip: 1 });
+        await extractTarballSafely(tmpFile, stagePackageRoot, { strip: 1 });
       } catch (extractError) {
         throw new RegistryPackageError(
           'INTEGRITY_MISMATCH',
@@ -248,6 +253,38 @@ export class RegistryPackageSource implements MarketplaceSource {
           pkg.id,
         );
       }
+      try {
+        await materializePackageRuntimeDependencies({
+          packageRoot: stagePackageRoot,
+          installRoot: root,
+          replacedPackageRoot: packageRoot,
+          expectedPackageId: pkg.id,
+          expectedVersion: pkg.version,
+          dependencyRegistryUrl: this.dependencyRegistryUrl,
+          storeDir: opts?.bootstrap?.pnpm.storeDir,
+          offline: opts?.bootstrap?.pnpm.offline,
+          bootstrapPnpm: opts?.bootstrap?.pnpm,
+        });
+      } catch (depError) {
+        if (depError instanceof RegistryPackageError) { throw depError; }
+        throw new RegistryPackageError(
+          'DEPENDENCY_RESOLUTION_FAILED',
+          depError instanceof Error ? depError.message : `Failed to install runtime dependencies for ${pkg.id}@${pkg.version}`,
+          pkg.id,
+        );
+      }
+      // Verify staged root containment before moving live package aside.
+      await this.resolveVerifiedPackageRoot(root, stagePackageRoot);
+      try {
+        await fs.access(packageRoot);
+        await fs.rename(packageRoot, backupPath);
+        hadPrevious = true;
+      } catch (error) {
+        if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') { throw error; }
+      }
+      await fs.rename(stagePackageRoot, packageRoot);
+      swapped = true;
+      this.pendingInstalls.set(key, { packageRoot, ...(hadPrevious ? { backupPath } : {}), ...(previousPin ? { previousPin } : {}) });
       this.verifiedPhysicalRoots.set(key, {
         package: pkg.id,
         version: pkg.version,
@@ -255,10 +292,19 @@ export class RegistryPackageSource implements MarketplaceSource {
         sha256: archiveSha256,
       });
     } catch (error) {
-      try {
-        await this.rollbackInstall(pkg.id, root);
-      } catch (rollbackError) {
-        throw new AggregateError([error, rollbackError], `Marketplace could not restore package files after installing ${pkg.id}.`);
+      await fs.rm(stagePackageRoot, { recursive: true, force: true }).catch(() => undefined);
+      if (swapped) {
+        try {
+          await this.rollbackInstall(pkg.id, root);
+        } catch (rollbackError) {
+          throw new AggregateError([error, rollbackError], `Marketplace could not restore package files after installing ${pkg.id}.`);
+        }
+      } else if (hadPrevious) {
+        try {
+          await fs.rename(backupPath, packageRoot);
+        } catch (rollbackError) {
+          throw new AggregateError([error, rollbackError], `Marketplace could not restore package files after installing ${pkg.id}.`);
+        }
       }
       throw error;
     } finally {
@@ -309,12 +355,16 @@ export class RegistryPackageSource implements MarketplaceSource {
       shareToken: token,
       signingPublicKey: this.verificationKey,
       channel: this.defaultChannel,
+      dependencyRegistryUrl: this.dependencyRegistryUrl,
       artifactCacheRoot: this.artifactCacheRoot,
     });
   }
 
   getArtifactRequestHeaders(downloadUrl: string): Record<string, string> {
-    this.resolveDownloadUrl(downloadUrl, 'artifact');
+    const resolved = this.resolveDownloadUrl(downloadUrl, 'artifact');
+    if (!isWithinBasePath(resolved, this.baseUrl)) {
+      return {};
+    }
     const headers: Record<string, string> = {};
     if (this.authToken) { headers['Authorization'] = `Bearer ${this.authToken}`; }
     if (this.shareToken) { headers['X-Share-Token'] = this.shareToken; }
@@ -337,11 +387,34 @@ export class RegistryPackageSource implements MarketplaceSource {
     const key = `${path.resolve(root)}\0${packageId}`;
     const pending = this.pendingInstalls.get(key);
     if (!pending) {return;}
-    await fs.rm(pending.packageRoot, { recursive: true, force: true });
+    const discardPath = path.join(path.dirname(pending.packageRoot), `.kb-discard-${randomUUID()}`);
+    let movedAside = false;
+    try {
+      await fs.rename(pending.packageRoot, discardPath);
+      movedAside = true;
+    } catch (error) {
+      if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') {
+        throw error;
+      }
+    }
     if (pending.backupPath) {
       await fs.mkdir(path.dirname(pending.packageRoot), { recursive: true });
-      await fs.cp(pending.backupPath, pending.packageRoot, { recursive: true, dereference: false });
-      await fs.rm(pending.backupPath, { recursive: true, force: true });
+      try {
+        await fs.rename(pending.backupPath, pending.packageRoot);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EXDEV') {
+          await fs.cp(pending.backupPath, pending.packageRoot, { recursive: true, dereference: false });
+          await fs.rm(pending.backupPath, { recursive: true, force: true });
+        } else {
+          if (movedAside) {
+            await fs.rename(discardPath, pending.packageRoot).catch(() => undefined);
+          }
+          throw error;
+        }
+      }
+    }
+    if (movedAside) {
+      await fs.rm(discardPath, { recursive: true, force: true });
     }
     if (pending.previousPin) { this.verifiedPhysicalRoots.set(key, pending.previousPin); }
     else { this.verifiedPhysicalRoots.delete(key); }
@@ -350,15 +423,23 @@ export class RegistryPackageSource implements MarketplaceSource {
 
   // ── Private helpers ────────────────────────────────────────────────────────
 
-  private async fetch(url: string, identity: string): Promise<Response> {
+  private async fetch(url: string, identity: string, opts?: { allowRedirects?: boolean }): Promise<Response> {
     const headers: Record<string, string> = {};
-    if (this.authToken) { headers['Authorization'] = `Bearer ${this.authToken}`; }
-    if (this.shareToken) { headers['X-Share-Token'] = this.shareToken; }
+    if (isWithinBasePath(url, this.baseUrl)) {
+      if (this.authToken) { headers['Authorization'] = `Bearer ${this.authToken}`; }
+      if (this.shareToken) { headers['X-Share-Token'] = this.shareToken; }
+    }
     try {
-      // Registry credentials are scoped to the configured source origin. Fetch's
-      // default redirect handling would forward them to an untrusted Location.
-      const response = await globalThis.fetch(url, { headers, redirect: 'manual' });
-      if (response.status >= 300 && response.status < 400) {
+      // Registry credentials are scoped to the configured (origin + basePath) boundary.
+      // Authenticated metadata resolution rejects redirects; artifact fetches follow
+      // bounded 30x redirects with credentials stripped upon leaving the boundary.
+      const allowRedirects = opts?.allowRedirects ?? false;
+      const response = await fetchWithScopedCredentials(url, {
+        baseUrl: this.baseUrl,
+        headers,
+        allowRedirects,
+      });
+      if (!allowRedirects && response.status >= 300 && response.status < 400) {
         throw new RegistryPackageError(
           'TRANSPORT_FAILED', 'Registry redirects are not followed for authenticated requests', identity,
         );

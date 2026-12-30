@@ -21,12 +21,18 @@ import (
 
 var claimIDRe = regexp.MustCompile(`\b((?:S|PC)-[0-9]{3}\.[0-9]+)\b`)
 
+// ReportError mirrors a top-level error entry in Playwright's JSON reporter output
+// (such as globalSetup/teardown failures, syntax/import errors, or worker crashes).
+type ReportError struct {
+	Message string `json:"message,omitempty"`
+	Value   string `json:"value,omitempty"`
+	Stack   string `json:"stack,omitempty"`
+}
+
 // Report mirrors the subset of Playwright's JSON reporter output.
 type Report struct {
-	Suites []Suite `json:"suites"`
-	Errors []struct {
-		Message string `json:"message"`
-	} `json:"errors,omitempty"`
+	Suites []Suite       `json:"suites"`
+	Errors []ReportError `json:"errors,omitempty"`
 }
 
 // Suite is a recursive Playwright test suite node.
@@ -94,10 +100,22 @@ type FailureArtifacts struct {
 	BundleDir   string
 }
 
-// ParsedReport contains the generated strict v3 CaseRun plus any failure records.
+// ParsedReport contains the generated strict v3 CaseRun, failure records, and
+// execution telemetry extracted from Playwright's JSON report.
 type ParsedReport struct {
-	CaseRun  *cases.CaseRun
-	Failures []FailureArtifacts
+	CaseRun         *cases.CaseRun
+	Failures        []FailureArtifacts
+	TotalSpecs      int
+	ExecutedSpecs   int
+	TotalTests      int
+	TotalResults    int
+	FailedCount     int
+	SkippedCount    int
+	FlakyCount      int
+	ReportErrors    []string
+	FailedClaimIDs  []string
+	SkippedClaimIDs []string
+	FlakyClaimIDs   []string
 }
 
 // ParseReport converts Playwright `--reporter=json` output into strict
@@ -118,7 +136,37 @@ func ParseReport(data []byte, opts ParseOptions) (*ParsedReport, error) {
 	claims := make([]cases.Claim, 0)
 	var failures []FailureArtifacts
 	now := time.Now().UTC()
-	var totalSpecs, executedSpecs, skippedSpecs int
+	var (
+		totalSpecs      int
+		executedSpecs   int
+		allSkippedSpecs int
+		totalTests      int
+		totalResults    int
+		failedCount     int
+		skippedCount    int
+		flakyCount      int
+		failedClaimIDs  []string
+		skippedClaimIDs []string
+		flakyClaimIDs   []string
+	)
+	failedSeen := make(map[string]bool)
+	skippedSeen := make(map[string]bool)
+	flakySeen := make(map[string]bool)
+
+	var reportErrors []string
+	for _, re := range rep.Errors {
+		msg := strings.TrimSpace(re.Message)
+		if msg == "" {
+			msg = strings.TrimSpace(re.Value)
+		}
+		if msg == "" {
+			msg = strings.TrimSpace(re.Stack)
+		}
+		if msg == "" {
+			msg = "<unspecified playwright report error>"
+		}
+		reportErrors = append(reportErrors, diag.RedactText(msg, opts.Env, opts.ExtraSecrets...))
+	}
 
 	var walk func(s Suite, parentTitles []string)
 	walk = func(s Suite, parentTitles []string) {
@@ -127,19 +175,40 @@ func ParseReport(data []byte, opts ParseOptions) (*ParsedReport, error) {
 			titles = append(append([]string(nil), parentTitles...), s.Title)
 		}
 		for _, spec := range s.Specs {
-			if len(spec.Tests) > 0 {
-				totalSpecs++
-			}
 			fullTitle := strings.Join(append(append([]string(nil), titles...), spec.Title), " > ")
 			claimIDs := extractClaimIDs(fullTitle, spec.Tags)
-			status, failedMsg, failedAttachments, shouldEmit := resolveSpecStatus(spec, opts.AllowFlaky)
-			if !shouldEmit {
-				if len(spec.Tests) > 0 {
-					skippedSpecs++
-				}
+			if len(spec.Tests) == 0 {
+				skippedCount++
+				appendUniqueStrings(&skippedClaimIDs, skippedSeen, claimIDs)
+				continue
+			}
+			totalSpecs++
+			insp := inspectSpec(spec, opts.AllowFlaky)
+			totalTests += insp.totalTests
+			totalResults += insp.totalResults
+			skippedCount += insp.skippedTests
+			if insp.skippedTests > 0 {
+				appendUniqueStrings(&skippedClaimIDs, skippedSeen, claimIDs)
+			}
+			if insp.flakyTests > 0 {
+				flakyCount++
+				appendUniqueStrings(&flakyClaimIDs, flakySeen, claimIDs)
+			}
+			if insp.failedTests > 0 {
+				failedCount++
+				appendUniqueStrings(&failedClaimIDs, failedSeen, claimIDs)
+			}
+			if insp.allSkipped {
+				allSkippedSpecs++
 				continue
 			}
 			executedSpecs++
+			if insp.emitStatus == "" {
+				continue
+			}
+			status := insp.emitStatus
+			failedMsg := insp.errMsg
+			failedAttachments := insp.attachments
 
 			var logArt cases.EvidenceArtifact
 			if opts.ReportDir != "" {
@@ -201,10 +270,13 @@ func ParseReport(data []byte, opts ParseOptions) (*ParsedReport, error) {
 		walk(s, nil)
 	}
 	if totalSpecs == 0 {
+		if len(reportErrors) > 0 {
+			return nil, fmt.Errorf("playwright report contained 0 specs and %d top-level error(s): %s", len(reportErrors), strings.Join(reportErrors, "; "))
+		}
 		return nil, errors.New("playwright report contained 0 specs — refusing silent pass")
 	}
 	if executedSpecs == 0 {
-		return nil, fmt.Errorf("playwright executed 0 of %d specs (%d skipped) — refusing silent-skip pass", totalSpecs, skippedSpecs)
+		return nil, fmt.Errorf("playwright executed 0 of %d specs (%d skipped) — refusing silent-skip pass", totalSpecs, allSkippedSpecs)
 	}
 
 	caseRun := &cases.CaseRun{
@@ -216,8 +288,19 @@ func ParseReport(data []byte, opts ParseOptions) (*ParsedReport, error) {
 		Claims:      claims,
 	}
 	return &ParsedReport{
-		CaseRun:  caseRun,
-		Failures: failures,
+		CaseRun:         caseRun,
+		Failures:        failures,
+		TotalSpecs:      totalSpecs,
+		ExecutedSpecs:   executedSpecs,
+		TotalTests:      totalTests,
+		TotalResults:    totalResults,
+		FailedCount:     failedCount,
+		SkippedCount:    skippedCount,
+		FlakyCount:      flakyCount,
+		ReportErrors:    reportErrors,
+		FailedClaimIDs:  failedClaimIDs,
+		SkippedClaimIDs: skippedClaimIDs,
+		FlakyClaimIDs:   flakyClaimIDs,
 	}, nil
 }
 
@@ -260,62 +343,84 @@ func attachmentDestName(att Attachment) string {
 	}
 }
 
-func resolveSpecStatus(spec Spec, allowFlaky bool) (status string, errMsg string, attachments []Attachment, emit bool) {
+type specInspection struct {
+	totalTests   int
+	totalResults int
+	failedTests  int
+	skippedTests int
+	flakyTests   int
+	passedTests  int
+	allSkipped   bool
+	emitStatus   string
+	errMsg       string
+	attachments  []Attachment
+}
+
+func inspectSpec(spec Spec, allowFlaky bool) specInspection {
 	if len(spec.Tests) == 0 {
-		return "", "", nil, false
+		return specInspection{allSkipped: true}
 	}
-	allSkipped := true
-	anyFail := false
-	anyPass := false
+	out := specInspection{
+		totalTests: len(spec.Tests),
+	}
 	for _, test := range spec.Tests {
-		switch test.Status {
-		case "skipped":
-			continue
-		case "expected":
-			allSkipped = false
-			anyPass = true
-		case "flaky":
-			allSkipped = false
-			if allowFlaky {
-				anyPass = true
-			} else {
-				anyFail = true
-			}
-		case "unexpected":
-			allSkipped = false
-			anyFail = true
-		default:
-			allSkipped = false
-			if len(test.Results) > 0 {
-				last := test.Results[len(test.Results)-1]
-				if last.Status == "passed" {
-					anyPass = true
-				} else if last.Status == "skipped" {
-					continue
-				} else {
-					anyFail = true
-				}
-			}
-		}
+		out.totalResults += len(test.Results)
+		hadFailedAttempt := false
+		lastStatus := ""
 		for _, res := range test.Results {
 			if res.Status == "failed" || res.Status == "timedOut" || res.Status == "interrupted" {
-				if errMsg == "" && res.Error != nil {
-					errMsg = res.Error.Message
+				hadFailedAttempt = true
+				if out.errMsg == "" && res.Error != nil && res.Error.Message != "" {
+					out.errMsg = res.Error.Message
 				}
-				attachments = append(attachments, res.Attachments...)
+				out.attachments = append(out.attachments, res.Attachments...)
 			}
 		}
+		if len(test.Results) > 0 {
+			lastStatus = test.Results[len(test.Results)-1].Status
+		}
+
+		switch {
+		case test.Status == "skipped" || (test.Status != "unexpected" && test.Status != "flaky" && lastStatus == "skipped"):
+			out.skippedTests++
+		case test.Status == "flaky" || (hadFailedAttempt && lastStatus == "passed"):
+			out.flakyTests++
+		case test.Status == "unexpected":
+			out.failedTests++
+		case test.Status == "expected" && (lastStatus == "" || lastStatus == "passed"):
+			out.passedTests++
+		case test.Status == "" && lastStatus == "passed" && !hadFailedAttempt:
+			out.passedTests++
+		default:
+			out.failedTests++
+		}
 	}
-	if allSkipped {
-		return "", "", nil, false
+
+	out.allSkipped = out.skippedTests == len(spec.Tests)
+	switch {
+	case out.allSkipped:
+		out.emitStatus = ""
+	case out.failedTests > 0:
+		out.emitStatus = "FAIL"
+	case out.flakyTests > 0 && !allowFlaky:
+		out.emitStatus = "FAIL"
+	case out.skippedTests > 0:
+		// One project passed while another project skipped: never emit a false PASS claim.
+		out.emitStatus = ""
+	case out.passedTests > 0 || (out.flakyTests > 0 && allowFlaky):
+		out.emitStatus = "PASS"
 	}
-	if anyFail {
-		return "FAIL", errMsg, attachments, true
+	return out
+}
+
+func appendUniqueStrings(dst *[]string, seen map[string]bool, items []string) {
+	for _, s := range items {
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		*dst = append(*dst, s)
 	}
-	if anyPass {
-		return "PASS", "", nil, true
-	}
-	return "", "", nil, false
 }
 
 func extractClaimIDs(title string, tags []string) []string {
@@ -346,8 +451,7 @@ type RunConfig struct {
 }
 
 // Run executes Playwright with `--reporter=json`, parses its JSON stdout, and
-// returns the strict ParsedReport (including on non-zero exit when Playwright
-// produced a valid JSON report).
+// returns the strict ParsedReport while never swallowing a non-zero exit error.
 func Run(ctx context.Context, cfg RunConfig) (*ParsedReport, error) {
 	bin := cfg.Command
 	if bin == "" {
@@ -366,18 +470,29 @@ func Run(ctx context.Context, cfg RunConfig) (*ParsedReport, error) {
 	cmd.Stderr = &stderr
 
 	runErr := cmd.Run()
+	stderrText := diag.RedactText(strings.TrimSpace(stderr.String()), cfg.ParseOptions.Env, cfg.ParseOptions.ExtraSecrets...)
 	if stdout.Len() == 0 {
 		if runErr != nil {
-			return nil, fmt.Errorf("playwright exited with error and no JSON report: %w: %s", runErr, strings.TrimSpace(stderr.String()))
+			return nil, fmt.Errorf("playwright exited with error and no JSON report: %w: %s", runErr, stderrText)
 		}
 		return nil, errors.New("playwright produced empty JSON report")
 	}
 	parsed, parseErr := ParseReport(stdout.Bytes(), cfg.ParseOptions)
 	if parseErr != nil {
 		if runErr != nil {
-			return nil, fmt.Errorf("playwright failed (%w) and JSON report could not be parsed: %v", runErr, parseErr)
+			wrappedRun := fmt.Errorf("playwright execution failed: %w", runErr)
+			if stderrText != "" {
+				wrappedRun = fmt.Errorf("playwright execution failed: %w: %s", runErr, stderrText)
+			}
+			return nil, errors.Join(wrappedRun, parseErr)
 		}
 		return nil, parseErr
+	}
+	if runErr != nil {
+		if stderrText != "" {
+			return parsed, fmt.Errorf("playwright execution failed: %w: %s", runErr, stderrText)
+		}
+		return parsed, fmt.Errorf("playwright execution failed: %w", runErr)
 	}
 	return parsed, nil
 }

@@ -3,6 +3,7 @@ import { createStudioRemoteConfig } from '@kb-labs/sdk/studio-build';
 export default await createStudioRemoteConfig({
   name: 'qaPlugin',
   exposes: {
-    './QADashboard': './src/studio/pages/QADashboard.tsx',
+    './QAPage': './src/studio/pages/QAPage.tsx',
+    './Attention': './src/studio/panels/Attention.ts',
   },
 });

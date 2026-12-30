@@ -27,12 +27,17 @@ const HARDCODED_DENIED_PATTERNS = [
   /\.ssh/,
   /\/etc\//,
   /\/usr\//,
-  /credentials/i,
-  /password/i,
   /\.pem$/,
   /\.key$/,
   /\.secret$/,
 ];
+
+const SENSITIVE_NAME_DENIED_PATTERNS = [
+  /credentials/i,
+  /password/i,
+];
+
+const DOCS_MARKDOWN_EXT_PATTERN = /\.mdx?$/i;
 
 const VAR_PATH_PATTERN = /\/var(?:\/|$)/;
 
@@ -144,7 +149,20 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
     return path.normalize(path.resolve(cwd, filePath));
   }
 
-  async function checkDeniedPatterns(normalizedPath: string): Promise<string> {
+  async function isSafeDocsMarkdownFile(normalizedPath: string, realPath: string): Promise<boolean> {
+    if (!DOCS_MARKDOWN_EXT_PATTERN.test(normalizedPath) || !DOCS_MARKDOWN_EXT_PATTERN.test(realPath)) {
+      return false;
+    }
+    const normalizedDocsRoot = path.resolve(cwd, 'docs');
+    const realCwd = await realPathForSecurity(cwd);
+    const realDocsRoot = path.resolve(realCwd, 'docs');
+    return isWithinPath(normalizedPath, normalizedDocsRoot) && isWithinPath(realPath, realDocsRoot);
+  }
+
+  async function checkDeniedPatterns(
+    normalizedPath: string,
+    options?: { allowDocsMarkdownNames?: boolean },
+  ): Promise<string> {
     const realPath = await realPathForSecurity(normalizedPath);
     const realTempDir = await getRealTempDir();
     const macUserTempDir = process.platform === 'darwin' &&
@@ -158,6 +176,17 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
       }
     }
 
+    const exemptDocsMarkdown =
+      options?.allowDocsMarkdownNames === true &&
+      await isSafeDocsMarkdownFile(normalizedPath, realPath);
+    if (!exemptDocsMarkdown) {
+      for (const pattern of SENSITIVE_NAME_DENIED_PATTERNS) {
+        if (pattern.test(normalizedPath) || pattern.test(realPath)) {
+          throw new PermissionError('Access denied: path matches security pattern', permissionDetails('fs.access'));
+        }
+      }
+    }
+
     if (!isInsideMacUserTemp && (VAR_PATH_PATTERN.test(normalizedPath) || VAR_PATH_PATTERN.test(realPath))) {
       throw new PermissionError('Access denied: path matches security pattern', permissionDetails('fs.access'));
     }
@@ -167,7 +196,7 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
 
   async function checkReadPermission(filePath: string): Promise<string> {
     const normalized = normalizePath(filePath);
-    const realPath = await checkDeniedPatterns(normalized);
+    const realPath = await checkDeniedPatterns(normalized, { allowDocsMarkdownNames: true });
     const realCwd = await realPathForSecurity(cwd);
 
     const isAllowed = readablePatterns.some(pattern =>
@@ -179,6 +208,24 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
     }
 
     return normalized;
+  }
+
+  async function canTraverseGlobDirectory(dirPath: string): Promise<boolean> {
+    const normalized = normalizePath(dirPath);
+    const realDir = await checkDeniedPatterns(normalized, { allowDocsMarkdownNames: true });
+    const realCwd = await realPathForSecurity(cwd);
+
+    return readablePatterns.some((pattern) => {
+      if (matchesGlobPattern(realDir, pattern, realCwd)) {
+        return true;
+      }
+      const wildcardIdx = pattern.search(/[*?]/);
+      const staticPrefix = wildcardIdx === -1
+        ? pattern
+        : pattern.slice(0, wildcardIdx).replace(/\/+$/, '');
+      const resolvedBase = staticPrefix ? path.resolve(realCwd, staticPrefix) : realCwd;
+      return isWithinPath(resolvedBase, realDir) || isWithinPath(realDir, resolvedBase);
+    });
   }
 
   async function checkWritePermission(filePath: string): Promise<string> {
@@ -316,9 +363,11 @@ export function createFSShim(options: CreateFSShimOptions): FSShim {
       const matches: string[] = [];
 
       async function walk(dir: string): Promise<void> {
-        // Check read permission for directory
+        // Check read/traversal permission for directory
         try {
-          await checkReadPermission(dir);
+          if (!(await canTraverseGlobDirectory(dir))) {
+            return;
+          }
         } catch {
           return; // Skip directories we can't read
         }

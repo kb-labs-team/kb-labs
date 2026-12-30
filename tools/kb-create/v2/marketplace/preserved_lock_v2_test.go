@@ -1,13 +1,19 @@
 package marketplace
 
 import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kb-labs/clikit/toolchain"
 	"github.com/kb-labs/create/v2/contracts"
 )
 
@@ -169,5 +175,186 @@ func TestReleaseDefaultMarkerMustMatchActiveSealedPin(t *testing.T) {
 	pin.SHA256 = strings.Repeat("c", 64)
 	if err := ValidateReleaseDefaultOwnership([]PreservedEntry{entry}, []contracts.MarketplacePackagePin{pin}); err == nil {
 		t.Fatal("forged release-default marker was accepted without a matching sealed pin")
+	}
+}
+
+func generateTestEd25519PEM(t *testing.T) string {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+}
+
+// Regression for P0-1: real Ed25519 CRLF historical fingerprint migrates to canonical LF+\n
+// ONLY when the exact same key is configured for that canonical Registry URL.
+func TestHistoricalCRLFFingerprintMigrationVerifiesExactKeyAndFailsClosed(t *testing.T) {
+	keyPEM := generateTestEd25519PEM(t)
+	otherKeyPEM := generateTestEd25519PEM(t)
+	canonicalFP := contracts.Ed25519KeyFingerprint(keyPEM)
+	otherFP := contracts.Ed25519KeyFingerprint(otherKeyPEM)
+	historical := contracts.Ed25519HistoricalFingerprints(keyPEM)
+	crlfWithNL := historical[2]
+
+	const regURL = "https://api.kblabs.ru/api/v1/registry"
+	otherURL := "https://other.example.test/api/v1/registry"
+
+	expected := Item{
+		Version:                         "1.0.0",
+		Integrity:                       "sha512-x",
+		ResolvedPath:                    "node_modules/@kb-labs/signed-plugin",
+		Package:                         "@kb-labs/signed-plugin",
+		Source:                          "marketplace",
+		MarketplaceSource:               "registry",
+		MarketplaceSourceURL:            regURL,
+		MarketplaceSourceChannel:        "ordered",
+		MarketplaceSourceKeyFingerprint: crlfWithNL,
+		SignatureStatus:                 "verified",
+		ArtifactSHA256:                  strings.Repeat("a", 64),
+		Enabled:                         true,
+	}
+	actualCanonical := expected
+	actualCanonical.MarketplaceSourceKeyFingerprint = canonicalFP
+
+	stage := t.TempDir()
+	writePackageJSON(t, stage, "@kb-labs/signed-plugin", `{"name":"@kb-labs/signed-plugin","version":"1.0.0"}`)
+	if err := os.MkdirAll(filepath.Join(stage, ".kb"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockBytes, err := json.Marshal(Lock{
+		Schema:  Schema,
+		Plugins: map[string]Item{"signed": actualCanonical},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, ".kb", "marketplace.lock"), lockBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req := BootstrapRequest{
+		Schema: BootstrapSchema,
+		PreservedEntries: []PreservedEntry{{
+			ID: "signed", Kind: "plugin", Package: "@kb-labs/signed-plugin",
+			Entry: expected, ArtifactSHA256: expected.ArtifactSHA256,
+		}},
+	}
+	keys := collectConfiguredRegistryKeys(stage, &contracts.MarketplaceSources{
+		RegistryURL:      regURL,
+		SigningPublicKey: keyPEM,
+	}, nil)
+	if err := verifyStagedBootstrapStateWithKeys(stage, req, keys); err != nil {
+		t.Fatalf("expected verified CRLF->canonical migration to succeed, got: %v", err)
+	}
+	// Wrong URL must FAIL CLOSED.
+	wrongURLKeys := collectConfiguredRegistryKeys(stage, &contracts.MarketplaceSources{
+		RegistryURL:      otherURL,
+		SigningPublicKey: keyPEM,
+	}, nil)
+	if err := verifyStagedBootstrapStateWithKeys(stage, req, wrongURLKeys); err == nil {
+		t.Fatal("expected fingerprint migration for different Registry URL to fail closed")
+	}
+	// Different key must FAIL CLOSED.
+	actualOther := expected
+	actualOther.MarketplaceSourceKeyFingerprint = otherFP
+	otherLockBytes, err := json.Marshal(Lock{
+		Schema:  Schema,
+		Plugins: map[string]Item{"signed": actualOther},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stage, ".kb", "marketplace.lock"), otherLockBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyStagedBootstrapStateWithKeys(stage, req, keys); err == nil {
+		t.Fatal("expected mismatched signing key fingerprint to fail closed")
+	}
+}
+
+// Regression for P1-2 & P1-8: propagate allowlisted Registry diagnostic fields through
+// bootstrapInstallFailure -> contracts.MarketplaceInstallDiagnostic -> JSON, and reserve
+// KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY in bootstrapEnvironment.
+func TestMachineBootstrapperPropagatesRegistryDiagnosticsAndReservesInternalEnv(t *testing.T) {
+	keyPEM := generateTestEd25519PEM(t)
+	t.Setenv(contracts.InternalMarketplaceRegistryPublicKeyEnv, "HOST_SPOOF_MUST_NOT_LEAK")
+
+	stage := t.TempDir()
+	entrypoint := filepath.Join(stage, "node_modules", "@kb-labs", "marketplace-app", "dist", "bin.js")
+	if err := os.MkdirAll(filepath.Dir(entrypoint), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entrypoint, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var capturedEnv []string
+	bootstrapper := MachineBootstrapper{
+		NodePath:     "/usr/bin/node",
+		PnpmScript:   "/opt/corepack/pnpm.cjs",
+		MutationLock: MutationLockToken{Path: filepath.Join(stage, "guard"), Token: strings.Repeat("d", 48)},
+		MarketplaceSources: &contracts.MarketplaceSources{
+			RegistryURL:      "https://api.kblabs.ru/api/v1/registry",
+			SigningPublicKey: keyPEM,
+		},
+		Runner: func(_ context.Context, inv toolchain.Invocation) (toolchain.Result, error) {
+			capturedEnv = append([]string(nil), inv.Env...)
+			return toolchain.Result{Stdout: `{
+				"ok": false,
+				"error": {
+					"code": "KB_RUNTIME_INPUT_INVALID",
+					"message": "Registry source missing",
+					"details": {
+						"reason": "REGISTRY_KEY_MISMATCH",
+						"packageId": "@kb-labs/signed-plugin",
+						"version": "1.2.3",
+						"expectedSource": {"kind": "registry", "url": "https://user:secret@api.kblabs.ru/api/v1/registry?token=leak#frag"},
+						"configuredSources": [{"kind": "npm", "url": "https://registry.npmjs.org"}]
+					}
+				}
+			}`}, nil
+		},
+	}
+	_, err := bootstrapper.Bootstrap(context.Background(), stage, []contracts.MarketplacePackagePin{{ID: "p", Package: "@kb-labs/signed-plugin", Version: "1.2.3"}}, nil, nil, nil)
+	if err == nil {
+		t.Fatal("expected bootstrap error")
+	}
+	wantEnv := contracts.InternalMarketplaceRegistryPublicKeyEnv + "=" + keyPEM
+	found := false
+	for _, item := range capturedEnv {
+		if strings.Contains(item, "HOST_SPOOF_MUST_NOT_LEAK") {
+			t.Fatal("host env spoofed reserved internal key env var")
+		}
+		if item == wantEnv {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected %s with canonical PEM in bootstrap env", contracts.InternalMarketplaceRegistryPublicKeyEnv)
+	}
+	diagErr := contracts.MarketplaceInstallDiagnostic("@kb-labs/signed-plugin", "registry", err)
+	encoded, marshalErr := json.Marshal(diagErr)
+	if marshalErr != nil {
+		t.Fatal(marshalErr)
+	}
+	raw := string(encoded)
+	for _, forbidden := range []string{"user:secret", "token=leak", "#frag"} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("diagnostic JSON leaked unredacted URL part %q: %s", forbidden, raw)
+		}
+	}
+	if diagErr.Meta["reason"] != "REGISTRY_KEY_MISMATCH" || diagErr.Meta["packageId"] != "@kb-labs/signed-plugin" || diagErr.Meta["version"] != "1.2.3" {
+		t.Fatalf("diagnostic Meta missing Registry fields: %#v", diagErr.Meta)
+	}
+	expectedSrc, ok := diagErr.Meta["expectedSource"].(map[string]string)
+	if !ok || expectedSrc["kind"] != "registry" || expectedSrc["url"] != "https://api.kblabs.ru/api/v1/registry" {
+		t.Fatalf("expectedSource = %#v", diagErr.Meta["expectedSource"])
+	}
+	configured, ok := diagErr.Meta["configuredSources"].([]map[string]string)
+	if !ok || len(configured) != 1 || configured[0]["kind"] != "npm" {
+		t.Fatalf("configuredSources = %#v", diagErr.Meta["configuredSources"])
 	}
 }

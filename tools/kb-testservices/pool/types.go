@@ -17,6 +17,7 @@ const (
 	KindS3       ServiceKind = "s3"
 	KindTelegram ServiceKind = "telegram"
 	KindNetProxy ServiceKind = "netproxy"
+	KindReleases ServiceKind = "releases"
 )
 
 // FaultRule configures deterministic fault injection for matching requests.
@@ -110,6 +111,12 @@ type EmitWebhookResult struct {
 // WebhookEmitter is optionally implemented by services capable of delivering signed webhooks.
 type WebhookEmitter interface {
 	EmitWebhook(ctx context.Context, req EmitWebhookRequest) (EmitWebhookResult, error)
+}
+
+// ReleasesIndexUpdater is optionally implemented by the releases catalog service
+// to swap the served release-index.json atomically at runtime.
+type ReleasesIndexUpdater interface {
+	SetIndex(index any) error
 }
 
 // Service represents a protocol server implementation hosted inside the pool.

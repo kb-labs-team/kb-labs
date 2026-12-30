@@ -196,6 +196,154 @@ async function pinSyntheticProjectPackageManager(projectDir: string): Promise<vo
   await fs.writeFile(packageJsonPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECT_HOPS = 5;
+const CREDENTIAL_HEADER_NAMES = new Set([
+  'authorization',
+  'proxy-authorization',
+  'x-share-token',
+  'x-kb-share-token',
+  'cookie',
+]);
+
+function normalizeUrlPath(pathname: string): string | null {
+  if (pathname.includes('\0') || pathname.includes('\\')) {
+    return null;
+  }
+  const resolved = path.posix.normalize(pathname);
+  const withLeadingSlash = resolved.startsWith('/') ? resolved : `/${resolved}`;
+  const trimmed = withLeadingSlash.replace(/\/+$/, '');
+  return trimmed === '' ? '/' : trimmed;
+}
+
+/**
+ * Returns true iff `targetUrl` shares the exact normalized scheme, hostname,
+ * default-normalized port, and path-segment boundary of `baseUrl`
+ * (`targetPath === basePath || targetPath.startsWith(basePath + '/')`).
+ * Rejects prefix traps such as `/registry/private-other` for `/registry/private`
+ * and dot-segment escapes including percent-encoded `%2e%2e` / `%2f` / `%5c`.
+ */
+export function isWithinBasePath(targetUrl: string | URL, baseUrl: string | URL): boolean {
+  let target: URL;
+  let base: URL;
+  try {
+    base = baseUrl instanceof URL ? new URL(baseUrl.toString()) : new URL(baseUrl);
+    target = targetUrl instanceof URL ? new URL(targetUrl.toString()) : new URL(targetUrl, base);
+  } catch {
+    return false;
+  }
+  if (base.protocol !== 'http:' && base.protocol !== 'https:') {
+    return false;
+  }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+    return false;
+  }
+  if (target.origin !== base.origin) {
+    return false;
+  }
+  const rawBasePath = normalizeUrlPath(base.pathname);
+  const rawTargetPath = normalizeUrlPath(target.pathname);
+  if (rawBasePath === null || rawTargetPath === null) {
+    return false;
+  }
+  let decodedBasePath: string | null;
+  let decodedTargetPath: string | null;
+  try {
+    decodedBasePath = normalizeUrlPath(decodeURIComponent(base.pathname));
+    decodedTargetPath = normalizeUrlPath(decodeURIComponent(target.pathname));
+  } catch {
+    return false;
+  }
+  if (decodedBasePath === null || decodedTargetPath === null) {
+    return false;
+  }
+  const matchesBoundary = (targetPath: string, basePath: string): boolean =>
+    basePath === '/' || targetPath === basePath || targetPath.startsWith(`${basePath}/`);
+  return matchesBoundary(rawTargetPath, rawBasePath) && matchesBoundary(decodedTargetPath, decodedBasePath);
+}
+
+function stripCredentialHeaders(headers: Record<string, string>): Record<string, string> {
+  const sanitized: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (!CREDENTIAL_HEADER_NAMES.has(key.toLowerCase())) {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+}
+
+function deriveArtifactBaseUrl(initialUrl: URL): URL {
+  const baseUrl = new URL(initialUrl.toString());
+  baseUrl.search = '';
+  baseUrl.hash = '';
+  const lastSlash = baseUrl.pathname.lastIndexOf('/');
+  baseUrl.pathname = lastSlash <= 0 ? '/' : baseUrl.pathname.slice(0, lastSlash);
+  return baseUrl;
+}
+
+async function fetchTarballWithScopedRedirects(
+  initialUrl: URL,
+  name: string,
+  artifactHeaders?: Record<string, string>,
+): Promise<Response> {
+  const baseUrl = deriveArtifactBaseUrl(initialUrl);
+  let currentUrl = initialUrl;
+  let currentHeaders: Record<string, string> = artifactHeaders
+    ? (isWithinBasePath(currentUrl, baseUrl) ? { ...artifactHeaders } : stripCredentialHeaders(artifactHeaders))
+    : {};
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    let response: Response;
+    try {
+      const hasHeaders = Object.keys(currentHeaders).length > 0;
+      response = await fetch(currentUrl, {
+        ...(hasHeaders ? { headers: currentHeaders } : {}),
+        redirect: 'manual',
+      });
+    } catch {
+      throw new StoreInstallError({ plugin: name }, 'Package tarball request failed before an HTTP response.');
+    }
+    if (!REDIRECT_STATUSES.has(response.status)) {
+      return response;
+    }
+    const location = response.headers.get('location');
+    if (!location) {
+      return response;
+    }
+    await response.body?.cancel().catch(() => undefined);
+    if (hop >= MAX_REDIRECT_HOPS) {
+      throw new StoreInstallError(
+        { plugin: name },
+        `Package tarball request exceeded ${MAX_REDIRECT_HOPS} HTTP redirects.`,
+      );
+    }
+    let nextUrl: URL;
+    try {
+      nextUrl = new URL(location, currentUrl);
+    } catch {
+      throw new StoreInstallError(
+        { plugin: name },
+        'Package tarball redirect returned an invalid Location URL.',
+      );
+    }
+    if (nextUrl.protocol !== 'https:' && nextUrl.protocol !== 'http:') {
+      throw new StoreInstallError(
+        { plugin: name },
+        'Package tarball redirect to an unsupported URL scheme was refused.',
+      );
+    }
+    if (!isWithinBasePath(nextUrl, baseUrl)) {
+      currentHeaders = stripCredentialHeaders(currentHeaders);
+    }
+    currentUrl = nextUrl;
+  }
+
+  throw new StoreInstallError(
+    { plugin: name },
+    `Package tarball request exceeded ${MAX_REDIRECT_HOPS} HTTP redirects.`,
+  );
+}
+
 async function prepareVerifiedTarball(
   projectDir: string,
   name: string,
@@ -214,21 +362,7 @@ async function prepareVerifiedTarball(
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') { return { spec }; }
 
-  let response: Response;
-  const hasArtifactHeaders = Object.keys(artifactHeaders ?? {}).length > 0;
-  try {
-    response = await fetch(url, {
-      ...(hasArtifactHeaders ? { headers: artifactHeaders, redirect: 'manual' as const } : {}),
-    });
-  } catch {
-    throw new StoreInstallError({ plugin: name }, 'Package tarball request failed before an HTTP response.');
-  }
-  if (hasArtifactHeaders && response.status >= 300 && response.status < 400) {
-    throw new StoreInstallError(
-      { plugin: name },
-      'Package tarball request was redirected; authenticated artifact redirects are refused.',
-    );
-  }
+  const response = await fetchTarballWithScopedRedirects(url, name, artifactHeaders);
   if (!response.ok) {
     throw new StoreInstallError({ plugin: name }, `Package tarball request failed with HTTP ${response.status}.`);
   }

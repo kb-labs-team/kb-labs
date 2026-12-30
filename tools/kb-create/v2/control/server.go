@@ -34,6 +34,8 @@ type Server struct {
 	CommitRestart        func(context.Context, CommitRestartRequest) (CommitRestartResponse, error)
 	GetRestartOperation  func(context.Context, string) (RestartOperation, bool, error)
 	LastRestartOperation func() *RestartOperation
+	ApplyUpdate          func(context.Context, ApplyUpdateRequest) (ApplyUpdateResponse, error)
+	GetUpdateOperation   func(context.Context, string) (UpdateOperation, bool, error)
 
 	token     string
 	address   string
@@ -114,6 +116,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/host/restart/prepare", s.prepareRestart)
 	mux.HandleFunc("POST /v1/host/restart/commit", s.commitRestart)
 	mux.HandleFunc("GET /v1/host/restart/{id}", s.getRestartOperation)
+	mux.HandleFunc("POST /v1/update/apply", s.applyUpdate)
+	mux.HandleFunc("GET /v1/update/operations/{id}", s.getUpdateOperation)
 	mux.HandleFunc("POST /v1/update-request", s.updateRequest)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, http.StatusNotFound, contracts.NewDiag("KB_RUNTIME_INPUT_INVALID", "Unknown control endpoint.", "Use GET /v1/status, POST /v1/host/restart or POST /v1/update-request.", nil))
@@ -310,11 +314,60 @@ func (s *Server) updateRequest(w http.ResponseWriter, r *http.Request) {
 	s.write(w, http.StatusAccepted, UpdateRequestResponse{OK: true, Protocol: ProtocolVersion, Request: request})
 }
 
+func (s *Server) applyUpdate(w http.ResponseWriter, r *http.Request) {
+	if s.ApplyUpdate == nil {
+		s.fail(w, http.StatusNotImplemented, contracts.NewDiag("KB_HOST_CONTROL_UNAVAILABLE", "Async update apply is not supported by this launcher.", "Run `kb-create update` from the CLI.", nil))
+		return
+	}
+	var input ApplyUpdateRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(&input); err != nil {
+		s.fail(w, http.StatusBadRequest, contracts.NewDiag("KB_RUNTIME_INPUT_INVALID", "The update apply request body is not valid.", "Send targetVersion, channel, and catalogDigest.", err))
+		return
+	}
+	if strings.TrimSpace(input.TargetVersion) == "" || strings.TrimSpace(input.Channel) == "" || strings.TrimSpace(input.CatalogDigest) == "" {
+		s.fail(w, http.StatusBadRequest, contracts.NewDiag("KB_RUNTIME_INPUT_INVALID", "Missing required update fields.", "Provide non-empty targetVersion, channel, and catalogDigest.", nil))
+		return
+	}
+	response, err := s.ApplyUpdate(r.Context(), input)
+	if err != nil {
+		s.failWith(w, err)
+		return
+	}
+	s.write(w, http.StatusAccepted, response)
+}
+
+func (s *Server) getUpdateOperation(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		s.fail(w, http.StatusBadRequest, contracts.NewDiag("KB_RUNTIME_INPUT_INVALID", "Missing update operation ID.", "Pass an operation ID returned by POST /v1/update/apply.", nil))
+		return
+	}
+	if s.GetUpdateOperation == nil {
+		s.fail(w, http.StatusNotFound, contracts.NewDiag("KB_RUNTIME_RESOURCE_NOT_FOUND", "Update operation not found.", "Inspect the launcher state directory.", nil))
+		return
+	}
+	op, found, err := s.GetUpdateOperation(r.Context(), id)
+	if err != nil {
+		s.failWith(w, err)
+		return
+	}
+	if !found {
+		s.fail(w, http.StatusNotFound, contracts.NewDiag("KB_RUNTIME_RESOURCE_NOT_FOUND", "Update operation not found.", "Provide a valid update operation ID.", nil))
+		return
+	}
+	s.write(w, http.StatusOK, UpdateOperationResponse{OK: true, Protocol: ProtocolVersion, Operation: op})
+}
+
 func (s *Server) failWith(w http.ResponseWriter, err error) {
 	var typed *diag.Diag
 	if errors.As(err, &typed) {
 		status := http.StatusInternalServerError
-		if typed.Code == contracts.CodeHostAlreadyRunning || typed.Code == contracts.CodeOperationInProgress || typed.Code == contracts.CodeRestartWorkInFlight {
+		if typed.Code == contracts.CodeHostAlreadyRunning ||
+			typed.Code == contracts.CodeOperationInProgress ||
+			typed.Code == contracts.CodeRestartWorkInFlight ||
+			typed.Code == "KB_UPDATE_CONFLICT" ||
+			typed.Code == "KB_UPDATE_STALE_PLAN" ||
+			typed.Code == "KB_UPDATE_INCOMPATIBLE" {
 			status = http.StatusConflict
 		}
 		s.fail(w, status, typed)

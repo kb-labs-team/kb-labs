@@ -165,4 +165,15 @@ export class TestServicesClient {
       { body: req },
     );
   }
+
+  async setReleasesIndex(
+    id: string,
+    index: Record<string, unknown>,
+  ): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>(
+      'POST',
+      `/v1/instances/${encodeURIComponent(id)}/releases/index`,
+      { body: index },
+    );
+  }
 }

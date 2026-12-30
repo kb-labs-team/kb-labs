@@ -854,10 +854,28 @@ describe('MarketplaceService.bootstrapAdapters', () => {
         mutationLock: { path: guardPath, token: mutationToken },
       })).rejects.toThrow('Configured Registry key does not match preserved provenance');
 
-      // Matching key + cached archive succeeds even when Registry URL changed, retaining recorded marketplaceSourceUrl.
-      const validService = new MarketplaceService({
+      // Different Registry URL fails closed even when key matches and cached archive exists (P0-2).
+      const crossUrlService = new MarketplaceService({
         platformRoot: root,
         sources: [makeRegistrySource(pubPem, 'https://mirror-registry.example.test')],
+        logger: new NoOpLogger(),
+        resolveSelectedAdapterSlot: async () => null,
+      });
+      await expect(crossUrlService.bootstrapAdapters({
+        schema: 'kb.marketplace.bootstrap/v1',
+        adapters: [],
+        preservedEntries: preservedRegistryEntry,
+        sealedArtifacts: [{ package: '@kb-labs/platform-core', version: '2.120.1', sha256: '1'.repeat(64) }],
+        platformRuntimeArtifacts: [],
+        platformRuntimeCacheRoot: path.join(path.dirname(guardPath), 'cache'),
+        pnpm: { node: '/runtime/node', script: '/runtime/pnpm.cjs', corepackHome: '/runtime/corepack', offline: false, cacheDir: '/runtime/cache', storeDir: '/runtime/store' },
+        mutationLock: { path: guardPath, token: mutationToken },
+      })).rejects.toThrow('Configured source does not match candidate pin');
+
+      // Matching URL + matching key + cached archive succeeds without hitting resolveIdentity.
+      const validService = new MarketplaceService({
+        platformRoot: root,
+        sources: [makeRegistrySource(pubPem, regUrl)],
         logger: new NoOpLogger(),
         resolveSelectedAdapterSlot: async () => null,
       });
@@ -1065,12 +1083,13 @@ describe('MarketplaceService.bootstrapAdapters', () => {
   });
 
   // case: S-023.23
-  it('migrates preserved loopback npm package from non-loopback npm source on cache miss only when identity, version, integrity, and sha256 match', async () => {
+  it('refuses cross-URL loopback npm migration on cache miss without explicit source policy', async () => {
     const loopbackUrl = 'http://127.0.0.1:4873';
     const plugin = { id: '@kb-labs/commit', package: '@vendor/commit-entry', version: '2.123.0', sha256, integrity, kind: 'plugin' as const };
-    const { service, source, root } = await createService([plugin]);
+    const { service, source } = await createService([plugin]);
 
     const origVerify = source.verifyArtifact.bind(source);
+    const resolveSpy = vi.spyOn(source, 'resolveIdentity');
     source.verifyArtifact = async (pkg, expectedSha256, options) => {
       if (options?.offline) { throw new Error('offline cache miss'); }
       return origVerify(pkg, expectedSha256);
@@ -1087,37 +1106,21 @@ describe('MarketplaceService.bootstrapAdapters', () => {
       } as MarketplaceEntry,
     }];
 
-    // Matching replacement npm source succeeds on cache miss.
-    const result = await service.bootstrapAdapters(request([], { preservedEntries: preservedEntry }));
-    expect(result.installed).toMatchObject([{ id: plugin.id, package: plugin.package, version: plugin.version }]);
-    expect(await readMarketplaceLock(root, new DiagnosticCollector(), 'platform')).toMatchObject({
-      plugins: { [plugin.id]: { package: plugin.package, version: plugin.version, enabled: false, marketplaceSourceUrl: loopbackUrl } },
-    });
+    // Loopback original source URL refuses cross-URL migration on cache miss (no hostname heuristic).
+    await expect(service.bootstrapAdapters(request([], { preservedEntries: preservedEntry })))
+      .rejects.toThrow(/missing from the local cache and the configured source URL differs/);
+    expect(resolveSpy).not.toHaveBeenCalled();
 
-    // Mismatching integrity from replacement npm source fails closed.
-    const badIntegrity = `sha512-${Buffer.alloc(64, 7).toString('base64')}`;
-    vi.spyOn(source, 'resolveIdentity').mockResolvedValueOnce({
-      status: 'found',
-      package: { id: plugin.package, version: plugin.version, integrity: badIntegrity, primaryKind: 'plugin' },
-    });
-    await expect(service.bootstrapAdapters(request([], { preservedEntries: preservedEntry }))).rejects.toThrow(/integrity: expected/);
-
-    // Mismatching artifact sha256 from replacement npm source fails closed.
-    source.failVerifyPackage = plugin.package;
-    await expect(service.bootstrapAdapters(request([], { preservedEntries: preservedEntry }))).rejects.toThrow(/verified artifact does not match/);
-    source.failVerifyPackage = undefined;
-
-    // Non-loopback original source URL still refuses fallback on cache miss.
+    // Non-loopback original source URL also refuses fallback on cache miss.
     await expect(service.bootstrapAdapters(request([], {
       preservedEntries: [{
         ...preservedEntry[0]!,
         entry: { ...preservedEntry[0]!.entry, marketplaceSourceUrl: 'https://other-registry.example.test/npm' } as MarketplaceEntry,
       }],
     }))).rejects.toThrow(/missing from the local cache and the configured source URL differs/);
+    expect(resolveSpy).not.toHaveBeenCalled();
 
     // Corrupt cached archive or I/O error must propagate without contacting replacement npm source.
-    const resolveSpy = vi.spyOn(source, 'resolveIdentity');
-    resolveSpy.mockClear();
     source.verifyArtifact = async (_pkg, _expectedSha256, options) => {
       if (options?.offline) { throw new Error('Verified Marketplace archive failed SHA-256 verification.'); }
       return origVerify(_pkg, _expectedSha256);

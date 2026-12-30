@@ -292,12 +292,20 @@ test('S-375.1 resolves canary and stable registry contexts and rejects channel m
 
   assert.deepEqual(resolveCandidateRegistryContext(dualConfig, 'canary'), {
     expectedNpmRegistry: 'https://npm.kblabs.ru',
+    marketplaceSources: [
+      { kind: 'registry', url: 'https://api.kblabs.ru/api/v1/registry' },
+      { kind: 'npm', url: 'https://npm.kblabs.ru' },
+    ],
+  });
+  assert.deepEqual(resolveCandidateRegistryContext(dualConfig, 'canary', 'npm-only'), {
+    expectedNpmRegistry: 'https://npm.kblabs.ru',
     marketplaceSources: [{ kind: 'npm', url: 'https://npm.kblabs.ru' }],
   });
   assert.deepEqual(resolveCandidateRegistryContext(dualConfig, 'stable'), {
     expectedNpmRegistry: 'https://registry.npmjs.org',
     marketplaceSources: dualConfig.marketplaceSources,
   });
+  assert.throws(() => resolveCandidateRegistryContext(dualConfig, 'canary', 'preserve'), /cannot be combined/);
   assert.throws(() => resolveCandidateRegistryContext(dualConfig, 'beta'), /unsupported candidate channel/);
 });
 

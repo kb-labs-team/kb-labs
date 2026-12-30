@@ -88,7 +88,7 @@ describe('kb-testservices pool integration', () => {
     expect(res.status).toBe(400);
   });
 
-  it('acquires all 5 service kinds with expected env variables', async () => {
+  it('acquires all 6 service kinds with expected env variables', async () => {
     const llm = await pool.client.acquire({ kind: 'llm', name: 'pool-test-llm' });
     acquired.push(llm);
     expect(llm.env.OPENAI_BASE_URL).toBeTruthy();
@@ -130,8 +130,23 @@ describe('kb-testservices pool integration', () => {
     expect(proxiedJson.ok).toBe(true);
     expect(proxiedJson.path).toBe('/hello');
 
+    const releases = await pool.client.acquire({
+      kind: 'releases',
+      name: 'pool-test-releases',
+      config: {
+        index: {
+          schema: 'kb.release-index/v1',
+          channels: { stable: '1.0.0' },
+          releases: [],
+        },
+      },
+    });
+    acquired.push(releases);
+    expect(releases.env.KB_UPDATES_INDEX_URL).toBe(`${releases.url}/release-index.json`);
+    expect(releases.env.KB_RELEASES_URL).toBe(releases.url);
+
     const listed = await pool.client.list();
-    expect(listed.length).toBe(5);
+    expect(listed.length).toBe(6);
     const fetched = await pool.client.get(llm.id);
     expect(fetched.id).toBe(llm.id);
     expect(fetched.kind).toBe('llm');
@@ -212,6 +227,51 @@ describe('kb-testservices pool integration', () => {
     });
     expect(failVerify.ok).toBe(false);
     expect(failVerify.violations.length).toBeGreaterThan(0);
+  });
+
+  it('swaps release-index.json live, injects 503 fault, and verifies traffic on releases', async () => {
+    const releases = acquired.find((i) => i.kind === 'releases');
+    expect(releases).toBeDefined();
+    if (!releases) {
+      return;
+    }
+
+    await pool.client.clearEvents(releases.id);
+    const updated = await pool.client.setReleasesIndex(releases.id, {
+      schema: 'kb.release-index/v1',
+      channels: { stable: '2.1.0' },
+      releases: [],
+    });
+    expect(updated.ok).toBe(true);
+
+    const okRes = await fetch(releases.env.KB_UPDATES_INDEX_URL!);
+    expect(okRes.status).toBe(200);
+    const okJson = (await okRes.json()) as { channels?: { stable?: string } };
+    expect(okJson.channels?.stable).toBe('2.1.0');
+
+    await pool.client.setFaults(releases.id, [
+      {
+        name: 'once-503',
+        method: 'GET',
+        pathExact: '/release-index.json',
+        status: 503,
+        once: true,
+      },
+    ]);
+    const outage = await fetch(releases.env.KB_UPDATES_INDEX_URL!);
+    expect(outage.status).toBe(503);
+
+    const recovered = await fetch(releases.env.KB_UPDATES_INDEX_URL!);
+    expect(recovered.status).toBe(200);
+
+    const ver = await pool.client.verify(releases.id, {
+      minRequests: 3,
+      maxRequests: 3,
+      method: 'GET',
+      pathPrefix: '/release-index.json',
+    });
+    expect(ver.ok).toBe(true);
+    expect(ver.matched).toBe(3);
   });
 
   it('releases an instance cleanly and returns 404 afterwards', async () => {

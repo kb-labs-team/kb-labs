@@ -56,7 +56,7 @@ if [[ "$FLOW" == platform && "$CHANNEL" == canary ]]; then
     process.stdout.write(platformFlowPolicies.platform.deliveryTargets.canary.registry ?? "");
   ')"
   if [[ -n "$canary_registry" ]]; then
-    registry_args=(--registry "$canary_registry" --marketplace-source-url "$canary_registry")
+    registry_args=(--registry "$canary_registry" --marketplace-source-url "$canary_registry" --marketplace-source-mode override-npm)
   fi
 fi
 

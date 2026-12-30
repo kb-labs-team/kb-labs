@@ -42,6 +42,10 @@ var (
 	safePackageManagerPathCategories = map[string]struct{}{
 		"package-manager-executable": {}, "cache": {}, "store": {}, "project": {}, "native-addon": {}, "workspace": {}, "unknown": {},
 	}
+	safeRegistryDiagnosticReasons = map[string]struct{}{
+		"REGISTRY_SOURCE_MISSING": {}, "REGISTRY_KEY_MISMATCH": {}, "REGISTRY_SOURCE_AMBIGUOUS": {},
+		"REGISTRY_PROVENANCE_UNSUPPORTED": {}, "REGISTRY_ARCHIVE_UNAVAILABLE": {},
+	}
 	safePackageManagerDiagnostics = map[string]struct{}{
 		"ERR_PNPM_ADDING_TO_ROOT": {}, "ERR_PNPM_FETCH_404": {}, "ERR_PNPM_LOCKFILE_CONFIG_MISMATCH": {},
 		"ERR_PNPM_META_FETCH_FAIL": {}, "ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION": {}, "ERR_PNPM_NO_MATURE_MATCHING_VERSION": {},
@@ -214,15 +218,20 @@ type MachineBootstrapper struct {
 // bootstrapInstallFailure carries only values checked against the local enum
 // allowlists. Raw Marketplace paths and output never cross this boundary.
 type bootstrapInstallFailure struct {
-	message       string
-	details       map[string]string
-	resourceState map[string]bool
+	message           string
+	details           map[string]string
+	structuredDetails map[string]any
+	resourceState     map[string]bool
 }
 
 func (failure *bootstrapInstallFailure) Error() string { return failure.message }
 
 func (failure *bootstrapInstallFailure) MarketplacePackageManagerDetails() map[string]string {
 	return failure.details
+}
+
+func (failure *bootstrapInstallFailure) MarketplaceRegistryDiagnosticDetails() map[string]any {
+	return failure.structuredDetails
 }
 
 // PostFailureResourceState reports only whether the resources could be statted
@@ -361,10 +370,11 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	if runner == nil {
 		runner = toolchain.Run
 	}
+	env := bootstrapEnvironment(request.Pnpm, kbHome, bootstrapper.MarketplaceSources)
 	command, runErr := runner(ctx, toolchain.Invocation{
 		Tool: "Marketplace bootstrap", Executable: nodePath,
 		Args: []string{entrypoint, "bootstrap-adapters", "--json"}, Dir: stageRoot,
-		Operation: toolchain.OperationPackageManager, Env: bootstrapEnvironment(request.Pnpm, kbHome, bootstrapper.MarketplaceSources), SafeCaptureOutput: true,
+		Operation: toolchain.OperationPackageManager, Env: env, SafeCaptureOutput: true,
 		MaxCapturedOutputBytes: 64 * 1024, Stdin: bytes.NewReader(input),
 	})
 	var envelope BootstrapEnvelope
@@ -420,11 +430,18 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 				message += " Missing path category: " + category + "."
 			}
 		}
+		var structured map[string]any
+		if envelope.Error.Code == "KB_RUNTIME_INPUT_INVALID" {
+			structured = extractRegistryDiagnosticDetails(envelope.Error.Details)
+		}
+		if reason, ok := structured["reason"].(string); ok {
+			message += " Reason: " + reason + "."
+		}
 		var state map[string]bool
 		if details["packageManagerErrno"] == "ENOENT" || strings.Contains("\n"+details["packageManagerDiagnostic"]+"\n", "\nPNPM_OBSERVED_ERRNO_ENOENT\n") {
 			state = postFailureResourceState(stageRoot, request.Pnpm)
 		}
-		return nil, &bootstrapInstallFailure{message: message, details: details, resourceState: state}
+		return nil, &bootstrapInstallFailure{message: message, details: details, structuredDetails: structured, resourceState: state}
 	}
 	if runErr != nil {
 		return nil, fmt.Errorf("run Marketplace bootstrap command: %w", runErr)
@@ -432,7 +449,8 @@ func (bootstrapper MachineBootstrapper) Bootstrap(ctx context.Context, stageRoot
 	if envelope.Data == nil || envelope.Data.Schema != BootstrapResultSchema {
 		return nil, fmt.Errorf("Marketplace bootstrap response has an unsupported result schema")
 	}
-	if err := verifyStagedBootstrapState(stageRoot, request); err != nil {
+	configuredKeys := collectConfiguredRegistryKeys(stageRoot, bootstrapper.MarketplaceSources, env)
+	if err := verifyStagedBootstrapStateWithKeys(stageRoot, request, configuredKeys); err != nil {
 		return nil, fmt.Errorf("verify staged Marketplace bootstrap state: %w", err)
 	}
 	if err := verifyStagedSQLiteRuntime(ctx, runner, nodePath, stageRoot, kbHome, request); err != nil {
@@ -495,7 +513,164 @@ func isSafePackageManagerDiagnostic(value string) bool {
 	return true
 }
 
+type configuredRegistryKey struct {
+	canonicalURL         string
+	canonicalFingerprint string
+	historical           [4]string
+}
+
+func extractRegistryDiagnosticDetails(raw map[string]any) map[string]any {
+	if len(raw) == 0 {
+		return nil
+	}
+	reason, ok := raw["reason"].(string)
+	if !ok {
+		return nil
+	}
+	if _, safe := safeRegistryDiagnosticReasons[reason]; !safe {
+		return nil
+	}
+	out := map[string]any{"reason": reason}
+	if pkgID, ok := raw["packageId"].(string); ok {
+		if clean := sanitizeDiagnosticString(pkgID, 256); clean != "" {
+			out["packageId"] = clean
+		}
+	}
+	if ver, ok := raw["version"].(string); ok {
+		if clean := sanitizeDiagnosticString(ver, 128); clean != "" {
+			out["version"] = clean
+		}
+	}
+	if expected, ok := sanitizeDiagnosticSource(raw["expectedSource"]); ok {
+		out["expectedSource"] = expected
+	}
+	if configuredRaw, ok := raw["configuredSources"].([]any); ok {
+		sources := make([]map[string]string, 0, len(configuredRaw))
+		for _, item := range configuredRaw {
+			if len(sources) >= 16 {
+				break
+			}
+			if sanitized, ok := sanitizeDiagnosticSource(item); ok {
+				sources = append(sources, sanitized)
+			}
+		}
+		if len(sources) > 0 {
+			out["configuredSources"] = sources
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func sanitizeDiagnosticString(value string, maxLen int) string {
+	clean := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(value))
+	if len(clean) > maxLen {
+		clean = clean[:maxLen]
+	}
+	return clean
+}
+
+func sanitizeDiagnosticSource(raw any) (map[string]string, bool) {
+	entry, ok := raw.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	kind, ok := entry["kind"].(string)
+	if !ok || (kind != "registry" && kind != "npm") {
+		return nil, false
+	}
+	rawURL, ok := entry["url"].(string)
+	if !ok {
+		return nil, false
+	}
+	redacted := contracts.RedactSourceURLForDiagnostic(rawURL)
+	if redacted == "" {
+		return nil, false
+	}
+	return map[string]string{"kind": kind, "url": redacted}, true
+}
+
+func collectConfiguredRegistryKeys(stageRoot string, sources *contracts.MarketplaceSources, env []string) []configuredRegistryKey {
+	envMap := make(map[string]string, len(env))
+	for _, item := range env {
+		if k, v, ok := strings.Cut(item, "="); ok {
+			envMap[k] = v
+		}
+	}
+	seen := map[string]struct{}{}
+	var keys []configuredRegistryKey
+	add := func(rawURL, rawPEM string) {
+		canonicalURL, err := contracts.CanonicalizeMarketplaceSourceURL(rawURL)
+		if err != nil {
+			return
+		}
+		canonicalPEM, err := contracts.CanonicalizeEd25519PublicKeyPEM(rawPEM)
+		if err != nil {
+			return
+		}
+		fp := contracts.Ed25519KeyFingerprint(canonicalPEM)
+		dedupKey := canonicalURL + "\x00" + fp
+		if _, exists := seen[dedupKey]; exists {
+			return
+		}
+		seen[dedupKey] = struct{}{}
+		keys = append(keys, configuredRegistryKey{
+			canonicalURL:         canonicalURL,
+			canonicalFingerprint: fp,
+			historical:           contracts.Ed25519HistoricalFingerprints(canonicalPEM),
+		})
+	}
+	if sources != nil && sources.RegistryURL != "" {
+		if sources.SigningPublicKey != "" {
+			add(sources.RegistryURL, sources.SigningPublicKey)
+		} else if sources.SigningPublicKeyEnv != "" {
+			if pemVal, ok := envMap[sources.SigningPublicKeyEnv]; ok && pemVal != "" {
+				add(sources.RegistryURL, pemVal)
+			}
+		}
+	}
+	configPath := filepath.Join(stageRoot, contracts.GeneratedRuntimeConfigPath())
+	if data, err := os.ReadFile(configPath); err == nil {
+		var cfg struct {
+			Marketplace struct {
+				Sources []struct {
+					Kind             string `json:"kind"`
+					URL              string `json:"url"`
+					SigningPublicKey string `json:"signingPublicKey"`
+				} `json:"sources"`
+			} `json:"marketplace"`
+		}
+		if json.Unmarshal(data, &cfg) == nil {
+			for _, src := range cfg.Marketplace.Sources {
+				if src.Kind != "registry" || src.URL == "" || src.SigningPublicKey == "" {
+					continue
+				}
+				pemVal := src.SigningPublicKey
+				if strings.HasPrefix(pemVal, "${") && strings.HasSuffix(pemVal, "}") {
+					envName := strings.TrimSuffix(strings.TrimPrefix(pemVal, "${"), "}")
+					pemVal = envMap[envName]
+				}
+				if pemVal != "" {
+					add(src.URL, pemVal)
+				}
+			}
+		}
+	}
+	return keys
+}
+
 func verifyStagedBootstrapState(stageRoot string, request BootstrapRequest) error {
+	return verifyStagedBootstrapStateWithKeys(stageRoot, request, nil)
+}
+
+func verifyStagedBootstrapStateWithKeys(stageRoot string, request BootstrapRequest, configuredKeys []configuredRegistryKey) error {
 	lock, err := readLock(stageRoot)
 	if err != nil {
 		return fmt.Errorf("read staged Marketplace lock: %w", err)
@@ -549,7 +724,7 @@ func verifyStagedBootstrapState(stageRoot string, request BootstrapRequest) erro
 			if expected.Package == "" {
 				expected.Package = preserved.Package
 			}
-			diffs := diffPreservedMarketplaceItem(item, expected, true)
+			diffs := diffPreservedMarketplaceItemWithKeys(item, expected, true, configuredKeys)
 			if item.Source != "marketplace" {
 				diffs = addUniqueSorted(diffs, "source")
 			}
@@ -616,6 +791,44 @@ func preservedLocalLinkRebasedToAbs(stageRoot, origLink, rebasedLink string) boo
 }
 
 func diffPreservedMarketplaceItem(actual, expected Item, ignoreResolvedPath bool) []string {
+	return diffPreservedMarketplaceItemWithKeys(actual, expected, ignoreResolvedPath, nil)
+}
+
+func isVerifiedHistoricalFingerprintMigration(actual, expected Item, configuredKeys []configuredRegistryKey) bool {
+	if len(configuredKeys) == 0 {
+		return false
+	}
+	if actual.Source != "marketplace" || expected.Source != "marketplace" {
+		return false
+	}
+	if actual.MarketplaceSource != "registry" || expected.MarketplaceSource != "registry" {
+		return false
+	}
+	actualURL, err := contracts.CanonicalizeMarketplaceSourceURL(actual.MarketplaceSourceURL)
+	if err != nil {
+		return false
+	}
+	expectedURL, err := contracts.CanonicalizeMarketplaceSourceURL(expected.MarketplaceSourceURL)
+	if err != nil || actualURL != expectedURL {
+		return false
+	}
+	for _, key := range configuredKeys {
+		if key.canonicalURL != actualURL {
+			continue
+		}
+		if actual.MarketplaceSourceKeyFingerprint != key.canonicalFingerprint {
+			continue
+		}
+		for _, hist := range key.historical {
+			if expected.MarketplaceSourceKeyFingerprint == hist {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func diffPreservedMarketplaceItemWithKeys(actual, expected Item, ignoreResolvedPath bool, configuredKeys []configuredRegistryKey) []string {
 	var diffs []string
 	checkString := func(name, got, want string) {
 		if got != want {
@@ -634,7 +847,10 @@ func diffPreservedMarketplaceItem(actual, expected Item, ignoreResolvedPath bool
 	checkString("signatureStatus", actual.SignatureStatus, expected.SignatureStatus)
 	checkString("marketplaceSourceUrl", actual.MarketplaceSourceURL, expected.MarketplaceSourceURL)
 	checkString("marketplaceSourceChannel", actual.MarketplaceSourceChannel, expected.MarketplaceSourceChannel)
-	checkString("marketplaceSourceKeyFingerprint", actual.MarketplaceSourceKeyFingerprint, expected.MarketplaceSourceKeyFingerprint)
+	if actual.MarketplaceSourceKeyFingerprint != expected.MarketplaceSourceKeyFingerprint &&
+		!isVerifiedHistoricalFingerprintMigration(actual, expected, configuredKeys) {
+		diffs = append(diffs, "marketplaceSourceKeyFingerprint")
+	}
 	if actual.Enabled != expected.Enabled {
 		diffs = append(diffs, "enabled")
 	}
@@ -772,15 +988,21 @@ func bootstrapEnvironment(pnpm BootstrapPnpm, kbHome string, sources *contracts.
 	}
 	if sources != nil {
 		for _, name := range []string{sources.SigningPublicKeyEnv, sources.RegistryTokenEnv} {
-			if validBootstrapEnvironmentName(name) {
+			if validBootstrapEnvironmentName(name) && name != contracts.InternalMarketplaceRegistryPublicKeyEnv {
 				allowed[name] = struct{}{}
 			}
 		}
 	}
 	reserved := map[string]struct{}{
+		contracts.InternalMarketplaceRegistryPublicKeyEnv: {},
 		"KB_HOME": {}, "COREPACK_HOME": {}, "XDG_CACHE_HOME": {}, "XDG_DATA_HOME": {}, "XDG_STATE_HOME": {},
 		"npm_config_cache": {}, "npm_config_devdir": {}, "npm_config_store_dir": {}, "npm_config_offline": {},
 		"npm_config_auto_install_peers": {}, "PNPM_HOME": {}, "PNPM_STORE_DIR": {}, "PATH": {},
+	}
+	if sources != nil && sources.SigningPublicKey != "" {
+		if canonicalPEM, err := contracts.CanonicalizeEd25519PublicKeyPEM(sources.SigningPublicKey); err == nil {
+			entries = append(entries, contracts.InternalMarketplaceRegistryPublicKeyEnv+"="+canonicalPEM)
+		}
 	}
 	for _, item := range os.Environ() {
 		name, _, ok := strings.Cut(item, "=")

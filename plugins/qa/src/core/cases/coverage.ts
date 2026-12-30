@@ -104,7 +104,7 @@ export function computeQACaseEvidenceCoverage(
       const artifactRefs = (kind: 'config' | 'log') => [...new Map(evidenceResults.flatMap(result => {
         const reference = kind === 'config' ? result.claim.configRef : result.claim.logRef;
         const digest = kind === 'config' ? result.claim.configDigest : result.claim.logDigest;
-        if (!result.claim[`${kind}Verified`] || !reference || !digest || !result.runId || !result.recordPath) return [];
+        if (!result.claim[`${kind}Verified`] || !reference || !digest || !result.runId || !result.recordPath) {return [];}
         const artifact = { runId: result.runId, runRoot: dirname(result.recordPath), path: reference, sha256: digest };
         return [[JSON.stringify(artifact), artifact] as const];
       })).values()];

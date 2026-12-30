@@ -1,3 +1,4 @@
+export type QACaseScope = 'r1' | 'post-r1' | 'internal';
 export type QACasePriority = 'P0' | 'P1' | 'P2';
 export type QACaseStatus = 'active' | 'planned' | 'draft' | 'historical';
 export type QACaseMode = 'local' | 'secured';
@@ -25,6 +26,8 @@ export interface QACase {
   priority: QACasePriority;
   status: QACaseStatus;
   release: boolean;
+  scope?: QACaseScope;
+  covers?: string[];
   modes: QACaseMode[];
   surfaces: QACaseSurface[];
   supersededBy?: string;
