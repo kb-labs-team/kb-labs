@@ -5,12 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { publicAssistantText, publicAssistantTextSteps, type Turn, type TurnStep } from '../../contracts/index.js';
 
 export interface ContextSettings { autoCompaction: boolean; threshold: number }
-export interface ContextSummary {
-  text: string;
-  throughSequence: number;
-  /** First source covered by this chain of automatic merges. Manual merges reset it. */
-  automaticFrom?: number;
-}
+export interface ContextSummary { text: string; throughSequence: number }
 interface Proposal extends ContextSummary { baseFingerprint?: string; proposalId: string; fingerprint: string; beforeTokens: number; afterTokens: number }
 export interface UsageRecord {
   category: 'main' | 'child' | 'safety' | 'compaction';
@@ -224,31 +219,6 @@ export function conversationTurnText(turn: Turn): string | undefined {
   return parts.length ? parts.join('\n\n') : undefined;
 }
 
-/**
- * Give a later summarizer primary evidence without repeatedly summarizing
- * the entire archive. The first request and latest amendment bracket the
- * earlier summary. Limit JSON size even for escaped text and split Unicode.
- */
-export function earlierUserExcerpts(turns: Turn[], previous?: ContextSummary): string | undefined {
-  const start = previous?.automaticFrom;
-  if (!previous || start === undefined) {return undefined;}
-  const users = turns.filter(t => t.type === 'user' && t.status === 'completed' &&
-    t.sequence >= start && t.sequence <= previous.throughSequence);
-  if (!users.length) {return undefined;}
-  const selected = users.length > 1 ? [users[0]!, users.at(-1)!] : users;
-  const excerpts = selected.map(turn => {
-    const text = conversationTurnText(turn) ?? '';
-    const end = fittingTextEnd(text, 0, 620);
-    if (end === text.length) {return {sequence: turn.sequence, text};}
-    const tail = text.slice(textBoundary(text, Math.max(end, text.length - 140)));
-    return {
-      sequence: turn.sequence, start: text.slice(0, end), truncated: true,
-      ...(JSON.stringify(tail).length <= 220 ? {end: tail} : {}),
-    };
-  });
-  return JSON.stringify(excerpts);
-}
-
 /** Bound only the automatic projection. Manual review keeps the full source transcript. */
 export function automaticSummaryTurns(batch: Turn[]): Turn[] {
   return batch.map(turn => {
@@ -336,7 +306,6 @@ export const ContextHistory = {
     const previous = state.summary;
     const tail = completed.filter(turn => turn.sequence > (previous?.throughSequence ?? 0));
     if (!tail.length) { throw new Error('No new turns to compact'); }
-    const origin = mode === 'automatic' ? {automaticFrom: previous?.automaticFrom ?? tail[0]!.sequence} : {};
     let carry = previous;
     let text = '';
     // Size the actual automatic projection, but guard application with the
@@ -348,7 +317,7 @@ export const ContextHistory = {
       carry = { text, throughSequence: batch[batch.length - 1]!.sequence };
     }
     const proposal: Proposal = {
-      ...origin, baseFingerprint: fingerprint(previous ?? null),
+      baseFingerprint: fingerprint(previous ?? null),
       proposalId: randomUUID(), text, throughSequence: Math.max(...completed.map(t => t.sequence)),
       fingerprint: fingerprint(completed), beforeTokens: estimateActiveContext(completed, previous).totalTokens, afterTokens: tokens(text),
     };
@@ -370,10 +339,7 @@ export const ContextHistory = {
       }
       const prefix = completedPrefix(turns).filter(turn => turn.sequence <= proposal.throughSequence);
       if (apply && fingerprint(prefix) !== proposal.fingerprint) { throw new Error('Conversation changed. Request a new proposal.'); }
-      if (apply) {
-        state.summary = { text: proposal.text, throughSequence: proposal.throughSequence };
-        if (proposal.automaticFrom !== undefined) {state.summary.automaticFrom = proposal.automaticFrom;}
-      }
+      if (apply) { state.summary = { text: proposal.text, throughSequence: proposal.throughSequence }; }
       delete state.proposal;
       return apply;
     });

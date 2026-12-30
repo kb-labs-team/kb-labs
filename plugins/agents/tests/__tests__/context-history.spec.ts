@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ContextHistory, earlierUserExcerpts, estimateContext, MAX_COMPACTION_CHARS, shouldAutoCompact } from '../../src/core/planning/context-history.js';
+import { ContextHistory, estimateContext, MAX_COMPACTION_CHARS, shouldAutoCompact } from '../../src/core/planning/context-history.js';
 import { compactionTurns } from '../../src/core/planning/context-summary.js';
 import { summarizeUsage } from '../../src/rest/session-usage.js';
 import { SessionManager } from '../../src/core/planning/session-manager.js';
@@ -278,22 +278,4 @@ it('projects only request measurements and excludes inherited calls', async () =
     inputTokens: 12, outputTokens: 3, cachedTokens: null,
   })]);
   expect(JSON.stringify(usage)).not.toContain('private-response');
-});
-
-// case: S-370.112
-it('keeps bounded ordered user sources and excludes later turns and assistant assertions', () => {
-  const turns = [
-    turn(1, 'manual'), turn(2, 'Original ' + '🚀'.repeat(700) + ' suffix'),
-    turn(3, 'intermediate'), turn(4, 'Correction ' + '\u0001'.repeat(400)),
-    turn(5, 'assistant answer', 'assistant'), turn(6, 'live'),
-  ];
-  const summary = {text: 'prior', throughSequence: 5};
-  expect(earlierUserExcerpts(turns, summary)).toBeUndefined();
-  const data = earlierUserExcerpts(turns, {...summary, automaticFrom: 2})!;
-  expect(data.length).toBeLessThan(2048);
-  expect(JSON.parse(data)).toEqual([
-    expect.objectContaining({sequence: 2, start: expect.stringContaining('Original'), end: expect.stringContaining('suffix')}),
-    expect.objectContaining({sequence: 4, start: expect.stringContaining('Correction')}),
-  ]);
-  expect(data).not.toMatch(/manual|intermediate|assistant answer|live|\\ud[89ab][0-9a-f]{2}/i);
 });
