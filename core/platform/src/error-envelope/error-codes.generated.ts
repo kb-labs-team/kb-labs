@@ -66,6 +66,7 @@ export type CatalogErrorCode =
   | "KB_DEPLOY_HOST_UNDEFINED"
   | "KB_DEPLOY_LOCK_WRITE_FAILED"
   | "KB_DEPLOY_WAVE_FAILED"
+  | "KB_DEVKIT_AUDIT_FAILED"
   | "KB_DEVKIT_CHECK_EXECUTION_FAILED"
   | "KB_DEVKIT_RUN_INCOMPLETE"
   | "KB_DEVKIT_STANDARDS_VIOLATIONS"
@@ -402,6 +403,7 @@ export interface CatalogTemplateParameters {
   "KB_DEPLOY_HOST_UNDEFINED": Record<never, never>;
   "KB_DEPLOY_LOCK_WRITE_FAILED": Record<never, never>;
   "KB_DEPLOY_WAVE_FAILED": Record<never, never>;
+  "KB_DEVKIT_AUDIT_FAILED": Record<never, never>;
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": { "check": string; "exitCode": string; "nextCommand": string; "stderrTail": string };
   "KB_DEVKIT_RUN_INCOMPLETE": { "task": string };
   "KB_DEVKIT_STANDARDS_VIOLATIONS": Record<never, never>;
@@ -738,6 +740,7 @@ export interface CatalogProducerInputFor {
   "KB_DEPLOY_HOST_UNDEFINED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_DEPLOY_LOCK_WRITE_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_DEPLOY_WAVE_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_DEVKIT_AUDIT_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": CatalogProducerCommon & ({ details: { "check": string; "exitCode": string; "nextCommand": string; "stderrTail": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "check": string; "exitCode": string; "nextCommand"?: string; "stderrTail": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "check"?: string; "exitCode"?: string; "nextCommand": string; "stderrTail"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "check"?: string; "exitCode"?: string; "nextCommand"?: string; "stderrTail"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_DEVKIT_RUN_INCOMPLETE": CatalogProducerCommon & ({ details: { "task": string; "unaccountedTasks": readonly string[] }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "task"?: string; "unaccountedTasks": readonly string[] }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "task": string; "unaccountedTasks": readonly string[] }; templateValues?: Record<string, never>; message: string; hint?: never } | { details: { "task"?: string; "unaccountedTasks": readonly string[] }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_DEVKIT_STANDARDS_VIOLATIONS": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -1076,6 +1079,7 @@ export interface CatalogDetailsFor {
   "KB_DEPLOY_HOST_UNDEFINED": Record<string, never>;
   "KB_DEPLOY_LOCK_WRITE_FAILED": Record<string, never>;
   "KB_DEPLOY_WAVE_FAILED": Record<string, never>;
+  "KB_DEVKIT_AUDIT_FAILED": Record<string, never>;
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": { "check": string; "exitCode": string; "nextCommand": string; "stderrTail": string };
   "KB_DEVKIT_RUN_INCOMPLETE": { "task": string; "unaccountedTasks": readonly string[] };
   "KB_DEVKIT_STANDARDS_VIOLATIONS": Record<string, never>;
@@ -1491,6 +1495,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_DEPLOY_HOST_UNDEFINED": [],
   "KB_DEPLOY_LOCK_WRITE_FAILED": [],
   "KB_DEPLOY_WAVE_FAILED": [],
+  "KB_DEVKIT_AUDIT_FAILED": [],
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": ["check","exitCode","nextCommand","stderrTail"],
   "KB_DEVKIT_RUN_INCOMPLETE": ["task"],
   "KB_DEVKIT_STANDARDS_VIOLATIONS": [],
@@ -1827,6 +1832,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_DEPLOY_HOST_UNDEFINED": [],
   "KB_DEPLOY_LOCK_WRITE_FAILED": [],
   "KB_DEPLOY_WAVE_FAILED": [],
+  "KB_DEVKIT_AUDIT_FAILED": [],
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": ["check","exitCode","stderrTail"],
   "KB_DEVKIT_RUN_INCOMPLETE": [],
   "KB_DEVKIT_STANDARDS_VIOLATIONS": [],
@@ -2163,6 +2169,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_DEPLOY_HOST_UNDEFINED": [],
   "KB_DEPLOY_LOCK_WRITE_FAILED": [],
   "KB_DEPLOY_WAVE_FAILED": [],
+  "KB_DEVKIT_AUDIT_FAILED": [],
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": ["nextCommand"],
   "KB_DEVKIT_RUN_INCOMPLETE": ["task"],
   "KB_DEVKIT_STANDARDS_VIOLATIONS": [],
@@ -2499,6 +2506,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_DEPLOY_HOST_UNDEFINED": [],
   "KB_DEPLOY_LOCK_WRITE_FAILED": [],
   "KB_DEPLOY_WAVE_FAILED": [],
+  "KB_DEVKIT_AUDIT_FAILED": [],
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": ["check","exitCode","nextCommand","stderrTail"],
   "KB_DEVKIT_RUN_INCOMPLETE": ["task"],
   "KB_DEVKIT_STANDARDS_VIOLATIONS": [],
@@ -2835,6 +2843,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_DEPLOY_HOST_UNDEFINED": [],
   "KB_DEPLOY_LOCK_WRITE_FAILED": [],
   "KB_DEPLOY_WAVE_FAILED": [],
+  "KB_DEVKIT_AUDIT_FAILED": [],
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": ["check","exitCode","stderrTail"],
   "KB_DEVKIT_RUN_INCOMPLETE": [],
   "KB_DEVKIT_STANDARDS_VIOLATIONS": [],
@@ -3171,6 +3180,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_DEPLOY_HOST_UNDEFINED": [],
   "KB_DEPLOY_LOCK_WRITE_FAILED": [],
   "KB_DEPLOY_WAVE_FAILED": [],
+  "KB_DEVKIT_AUDIT_FAILED": [],
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": ["nextCommand"],
   "KB_DEVKIT_RUN_INCOMPLETE": ["task"],
   "KB_DEVKIT_STANDARDS_VIOLATIONS": [],
@@ -3507,6 +3517,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_DEPLOY_HOST_UNDEFINED": [],
   "KB_DEPLOY_LOCK_WRITE_FAILED": [],
   "KB_DEPLOY_WAVE_FAILED": [],
+  "KB_DEVKIT_AUDIT_FAILED": [],
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": [],
   "KB_DEVKIT_RUN_INCOMPLETE": ["unaccountedTasks"],
   "KB_DEVKIT_STANDARDS_VIOLATIONS": [],
@@ -3843,6 +3854,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_DEPLOY_HOST_UNDEFINED": Record<never, never>;
   "KB_DEPLOY_LOCK_WRITE_FAILED": Record<never, never>;
   "KB_DEPLOY_WAVE_FAILED": Record<never, never>;
+  "KB_DEVKIT_AUDIT_FAILED": Record<never, never>;
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": { "check": string; "exitCode": string; "stderrTail": string };
   "KB_DEVKIT_RUN_INCOMPLETE": Record<never, never>;
   "KB_DEVKIT_STANDARDS_VIOLATIONS": Record<never, never>;
@@ -4179,6 +4191,7 @@ export interface CatalogHintTemplateParameters {
   "KB_DEPLOY_HOST_UNDEFINED": Record<never, never>;
   "KB_DEPLOY_LOCK_WRITE_FAILED": Record<never, never>;
   "KB_DEPLOY_WAVE_FAILED": Record<never, never>;
+  "KB_DEVKIT_AUDIT_FAILED": Record<never, never>;
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": { "nextCommand": string };
   "KB_DEVKIT_RUN_INCOMPLETE": { "task": string };
   "KB_DEVKIT_STANDARDS_VIOLATIONS": Record<never, never>;
@@ -4515,6 +4528,7 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_DEPLOY_HOST_UNDEFINED": Record<never, never>;
   "KB_DEPLOY_LOCK_WRITE_FAILED": Record<never, never>;
   "KB_DEPLOY_WAVE_FAILED": Record<never, never>;
+  "KB_DEVKIT_AUDIT_FAILED": Record<never, never>;
   "KB_DEVKIT_CHECK_EXECUTION_FAILED": Record<never, never>;
   "KB_DEVKIT_RUN_INCOMPLETE": Record<never, never>;
   "KB_DEVKIT_STANDARDS_VIOLATIONS": Record<never, never>;

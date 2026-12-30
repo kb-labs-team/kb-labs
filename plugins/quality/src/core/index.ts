@@ -76,12 +76,23 @@ export {
   unwrapDevkitJson,
   runTargetedDevkitPackageCheck,
   buildArchitectureFromDevkitGraph,
+  resolveDevkitCommand,
+  isCommandNotFound,
+  computeDevkitCacheStamp,
   type DevkitEvaluationResult,
   type DevkitBoundaryRules,
   type DevkitDepsPackage,
   type DevkitDepsEdge,
   type DevkitDepsPayload,
 } from './devkit-provider.js';
+
+export {
+  AUDIT_DETECTOR_IDS,
+  DEFAULT_AUDIT_BASELINE_PATH,
+  computeAuditCacheStamp,
+  getQualityAudit,
+  type QualityAuditOptions,
+} from './devkit-audit.js';
 
 export {
   evaluateKnipProvider,

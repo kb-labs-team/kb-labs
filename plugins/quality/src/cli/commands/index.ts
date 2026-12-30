@@ -1,3 +1,4 @@
+export { default as auditShowCommand } from './audit-show.js';
 export { default as briefShowCommand } from './brief-show.js';
 export { default as diffCommand } from './diff.js';
 export { default as debtListCommand } from './debt-list.js';

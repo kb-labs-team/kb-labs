@@ -21,9 +21,7 @@ test('selects all launcher contract shards for launcher sources and direct share
     'e2e/kb-create/ci.zone.json',
     'scripts/ci/testdata/gateway-roots-schema2.json',
     '.goreleaser.yaml',
-    'e2e/install-flow/README.md',
     '.github/actions/kb-create-install/action.yml',
-    '.kb/compatibility.json',
     '.kb/release/flows/platform.yaml',
     'devkit.yaml',
     'tools/kb-create/go.mod',
@@ -55,8 +53,10 @@ test('unrelated globally watched TypeScript and suite changes do not select Go l
   }
 });
 
-test('any E2E ownership warning or unclassified path fails closed by selecting launcher contracts', () => {
+test('unrelated warnings do not trigger launcher contracts while unknown warning files fail closed', () => {
   assert.equal(selectLauncherContracts({ ...plan('docs/qa/README.md'), warnings: [{ type: 'uncovered', file: 'mystery.bin' }] }), true);
+  assert.equal(selectLauncherContracts({ ...plan('docs/qa/README.md'), warnings: [{ type: 'uncovered', file: 'plugins/mind/src/index.ts' }] }), false);
+  assert.equal(selectLauncherContracts({ ...plan('docs/qa/README.md'), warnings: [{ type: 'uncovered' }] }), true);
   assert.equal(selectLauncherContracts(plan('new-root-config.toml')), true);
   assert.equal(selectLauncherContracts(plan('tools/kb-new-tool/main.go')), true);
 });

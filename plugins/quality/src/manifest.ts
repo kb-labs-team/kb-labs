@@ -10,6 +10,7 @@ import {
   type PermissionSpec,
 } from '@kb-labs/sdk';
 import {
+  auditShowFlags,
   briefShowFlags,
   debtListFlags,
   diffFlags,
@@ -293,6 +294,10 @@ export const manifest: ManifestV3 = {
         describe: 'Engineering standards, codebase anatomy, hotspots, and debt ceilings.',
       },
       {
+        path: 'quality audit',
+        describe: 'Meta-audit of repository checks, uncovered surfaces, zone drift, and CI semantics.',
+      },
+      {
         path: 'quality brief',
         describe: 'Pre-edit agent file budget headroom and zone import guidance.',
       },
@@ -310,6 +315,21 @@ export const manifest: ManifestV3 = {
       },
     ],
     commands: [
+      {
+        path: 'quality audit show',
+        category: 'Governance',
+        operationType: 'read',
+        workspace: 'read',
+        describe:
+          'Run kb-devkit meta-audit across dead checks, uncovered surfaces, zone drift, and CI semantics',
+        handler: './cli/commands/audit-show.js#default',
+        flags: defineCommandFlags(auditShowFlags),
+        examples: [
+          'kb quality audit show --json',
+          'kb quality audit show --only zone-drift --severity error --json',
+        ],
+        permissions: readPermissions,
+      },
       {
         path: 'quality brief show',
         category: 'Agent',
@@ -445,6 +465,13 @@ export const manifest: ManifestV3 = {
       },
       {
         method: 'GET',
+        path: QUALITY_ROUTES.AUDIT,
+        workspace: 'read',
+        description: 'Pass-through kb-devkit meta-audit of checks, uncovered surfaces, zone drift, and CI semantics.',
+        handler: './rest/handlers/audit-handler.js#default',
+      },
+      {
+        method: 'GET',
         path: QUALITY_ROUTES.HISTORY,
         workspace: 'none',
         description: 'Commit-keyed standards and debt-ceiling history from documentDatabase.',
@@ -534,7 +561,7 @@ export const manifest: ManifestV3 = {
         icon: 'CheckCircleOutlined',
         route: '/p/quality',
         entry: './QualityOverview',
-        queryKeys: ['tab', 'window', 'view', 'zone', 'filter', 'file', 'standard', 'q'],
+        queryKeys: ['tab', 'window', 'view', 'zone', 'filter', 'file', 'standard', 'rule', 'q'],
         order: 1,
       },
     ],

@@ -96,7 +96,7 @@ export function normalizeDevkitIssueFile(rawFile: string, cwd: string): string {
   return toPosixPath(filePosix);
 }
 
-function isCommandNotFound(stderr: string, code: number, err?: unknown): boolean {
+export function isCommandNotFound(stderr: string, code: number, err?: unknown): boolean {
   if (code === 127 || code < 0) {
     return true;
   }
@@ -104,7 +104,7 @@ function isCommandNotFound(stderr: string, code: number, err?: unknown): boolean
   return /ENOENT|not found|not recognized|did not receive a PID/i.test(msg);
 }
 
-async function resolveDevkitCommand(env: QualityExecutionEnv): Promise<string> {
+export async function resolveDevkitCommand(env: QualityExecutionEnv): Promise<string> {
   const configured = env.runtimeSettings.devkitPath;
   if (configured === './tools/kb-devkit/kb-devkit' || configured === 'kb-devkit') {
     return configured;
@@ -189,7 +189,7 @@ interface CachedDevkitRaw {
   depsPayload?: DevkitDepsPayload;
 }
 
-async function computeDevkitCacheStamp(
+export async function computeDevkitCacheStamp(
   env: QualityExecutionEnv,
   headSha?: string,
 ): Promise<string> {

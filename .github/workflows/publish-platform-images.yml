@@ -253,6 +253,7 @@ jobs:
           # kb-deploy/kb-monitor, which require go 1.26 as of #435), not
           # just kb-devkit itself.
           go-version: '1.26.12'
+          cache: false
 
       - name: Build kb-devkit
         run: make build -C tools/kb-devkit

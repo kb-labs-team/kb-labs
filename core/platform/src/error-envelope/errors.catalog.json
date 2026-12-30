@@ -911,6 +911,17 @@
       "httpStatus": 400
     },
     {
+      "code": "KB_DEVKIT_AUDIT_FAILED",
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Workspace governance audit found active issues.",
+      "hint": "Review the audit findings, fix them or update the baseline only for pre-existing debt, then rerun `kb-devkit audit`.",
+      "httpStatus": 500
+    },
+    {
       "code": "KB_DEVKIT_STANDARDS_VIOLATIONS",
       "area": "runtime",
       "stage": "run",

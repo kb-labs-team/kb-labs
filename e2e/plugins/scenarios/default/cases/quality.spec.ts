@@ -440,3 +440,46 @@ test('QL-07 @S-475.6 @S-475.7: Activity standard references resolve active slugs
   const afterSettings = decodeUxSuccessResult<typeof beforeSettings>(await afterSettingsRes.json())
   expect(afterSettings).toEqual(beforeSettings)
 })
+
+test('QL-08 @S-475.8: GET /audit returns honest fail-closed status, supports includeBaselined, rejects invalid detectors, and ignores arbitrary baseline paths', async ({
+  request,
+}) => {
+  const client = await projectRest(request)
+
+  // Invalid detector filter returns canonical 400 KB_RUNTIME_INPUT_INVALID
+  const badOnlyRes = await client.get(`${BASE}/audit?only=unknown-detector`)
+  expect(badOnlyRes.status()).toBe(400)
+  expect(await badOnlyRes.json()).toMatchObject({
+    ok: false,
+    error: { code: 'KB_RUNTIME_INPUT_INVALID' },
+  })
+
+  // Default GET /audit ignores arbitrary client-supplied baseline paths and never fabricates ok:true when unavailable/error
+  const auditRes = await client.get(`${BASE}/audit?baseline=/etc/passwd`)
+  expect(auditRes.status()).toBe(200)
+  const audit = decodeUxSuccessResult<{
+    status: 'ready' | 'unavailable' | 'error'
+    available: boolean
+    ok: boolean
+    baselinePath?: string
+    detectors: Array<{ id: string; baselined: number; findings: Array<{ baselined?: boolean }> }>
+    findings: Array<{ baselined?: boolean }>
+    summary: { total: number; baselined: number; detectorsTotal: number }
+  }>(await auditRes.json())
+
+  expect(audit.baselinePath).not.toBe('/etc/passwd')
+  if (audit.status !== 'ready') {
+    expect(audit.ok).toBe(false)
+  } else {
+    // Active-only default omits baselined findings while keeping baselined counts intact
+    expect(audit.findings.every(f => !f.baselined)).toBe(true)
+    expect(audit.summary.detectorsTotal).toBe(audit.detectors.length)
+
+    const withBaselineRes = await client.get(`${BASE}/audit?includeBaselined=true`)
+    expect(withBaselineRes.status()).toBe(200)
+    const withBaseline = decodeUxSuccessResult<typeof audit>(await withBaselineRes.json())
+    expect(withBaseline.status).toBe('ready')
+    expect(withBaseline.summary.baselined).toBe(audit.summary.baselined)
+    expect(withBaseline.findings.length).toBeGreaterThanOrEqual(audit.findings.length)
+  }
+})
