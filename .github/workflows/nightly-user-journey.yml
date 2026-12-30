@@ -133,6 +133,7 @@ jobs:
     with:
       checkout-ref: ${{ github.sha }}
       run-full: true
+      skip-release-preflight: ${{ needs.schedule-gate.outputs.journey_mode == 'live' }}
     permissions:
       contents: read
 

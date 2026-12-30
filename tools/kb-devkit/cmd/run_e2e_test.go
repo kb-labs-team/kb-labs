@@ -571,3 +571,77 @@ func TestBuiltBinaryRunReportsMemoryAdmission(t *testing.T) {
 		t.Fatalf("first line = %q", first)
 	}
 }
+
+func TestBuiltBinaryRunNoDepsFlag(t *testing.T) {
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("locate command test source")
+	}
+	binary := filepath.Join(t.TempDir(), "kb-devkit")
+	build := exec.Command("go", "build", "-o", binary, ".")
+	build.Dir = filepath.Dir(filepath.Dir(source))
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build kb-devkit: %v\n%s", err, output)
+	}
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	writeRunFixture(t, filepath.Join(root, "package.json"), `{"workspaces":["packages/*"]}`)
+	writeRunFixture(t, filepath.Join(root, "packages", "dep", "package.json"), `{"name":"@fixture/dep"}`)
+	writeRunFixture(t, filepath.Join(root, "packages", "app", "package.json"), `{"name":"@fixture/app","dependencies":{"@fixture/dep":"workspace:*"}}`)
+	writeRunFixture(t, filepath.Join(root, "devkit.yaml"), `workspace:
+  categories:
+    libs:
+      match: ["packages/*"]
+      preset: node-lib
+tasks:
+  build:
+    - categories: [libs]
+      command: 'echo built'
+      deps: ["^build"]
+  test:
+    - categories: [libs]
+      command: 'echo tested'
+      deps: ["build", "^build"]
+`)
+
+	cmd := exec.Command(binary, "run", "test", "--packages", "@fixture/app", "--no-deps", "--no-cache", "--json")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "HOME="+home, "NO_COLOR=1", "TERM=dumb")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run --no-deps: %v\n%s", err, out)
+	}
+	var payload struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Summary struct {
+				Scheduled int `json:"scheduled"`
+				Passed    int `json:"passed"`
+			} `json:"summary"`
+			Results []struct {
+				Package string `json:"Package"`
+				Task    string `json:"Task"`
+			} `json:"results"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &payload); err != nil {
+		t.Fatalf("parse json output: %v\n%s", err, out)
+	}
+	if !payload.OK || payload.Data.Summary.Scheduled != 1 || payload.Data.Summary.Passed != 1 || len(payload.Data.Results) != 1 || payload.Data.Results[0].Package != "@fixture/app" || payload.Data.Results[0].Task != "test" {
+		t.Fatalf("unexpected --no-deps payload: %s", out)
+	}
+
+	conflict := exec.Command(binary, "run", "test", "--affected", "--no-deps")
+	conflict.Dir = root
+	conflict.Env = append(os.Environ(), "HOME="+home, "NO_COLOR=1", "TERM=dumb")
+	conflictOut, conflictErr := conflict.CombinedOutput()
+	if conflictErr == nil {
+		t.Fatalf("expected --affected --no-deps to fail, got:\n%s", conflictOut)
+	}
+	if !strings.Contains(string(conflictOut), "--no-deps cannot be combined with --affected") {
+		t.Fatalf("unexpected conflict output:\n%s", conflictOut)
+	}
+}

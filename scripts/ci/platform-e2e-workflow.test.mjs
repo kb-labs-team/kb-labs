@@ -58,9 +58,10 @@ test('nightly pins installer and platform E2E to its triggering commit', () => {
   assert.equal(nightly.jobs.installer.with.ref, '${{ github.sha }}');
   assert.equal(nightly.jobs['platform-e2e'].with['checkout-ref'], '${{ github.sha }}');
   const platform = workflow('e2e-platform.yml');
-  assert.deepEqual(platform.on.workflow_run.workflows, ['Release Binaries'],
-    'ordinary CI completion must not start another full platform run on each master push');
-  assert.equal(platform.on.schedule, undefined, 'duplicate Monday platform E2E cron is replaced by the tiered nightly schedule');
+  assert.equal(platform.on.workflow_run, undefined,
+    'dead Release Binaries workflow_run trigger must be removed');
+  assert.deepEqual(platform.on.schedule, [{ cron: '0 */6 * * *' }],
+    'platform E2E runs on a 6-hour schedule instead of the dead workflow_run trigger');
   assert.ok(nightly.jobs.report.needs.includes('platform-e2e'), 'the scheduled run remains fail-closed on platform E2E');
   assert.ok(nightly.jobs.report.needs.includes('platform-e2e'));
   const installer = workflow('reusable-installer-journey.yml');

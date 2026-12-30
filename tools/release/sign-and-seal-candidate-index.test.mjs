@@ -256,13 +256,17 @@ test('release build and delivery workflows enforce end-to-end Ed25519 signing an
   const guardIdx = buildRaw.indexOf('- name: Require protected master workflow before exposing signing key');
   const trustedCheckoutIdx = buildRaw.indexOf('- name: Checkout trusted signing tooling from workflow revision');
   const verifyKeyIdx = buildRaw.indexOf('.trusted-signing/tools/release/sign-and-seal-candidate-index.mjs verify-keypair');
-  const buildPreflightIdx = buildRaw.indexOf('uses: ./.github/actions/release-build-preflight');
+  const prepareJobIdx = buildRaw.indexOf('uses: ./.github/actions/release-build-preflight');
+  const acceptanceJobIdx = buildRaw.indexOf('candidate-acceptance:');
   const signSealIdx = buildRaw.indexOf('.trusted-signing/tools/release/sign-and-seal-candidate-index.mjs sign-and-seal');
   const uploadBundleIdx = buildRaw.indexOf('- name: Upload immutable candidate bundle');
   const isolatedRcIdx = buildRaw.indexOf('- name: Run isolated RC install and update');
-  assert.ok(guardIdx !== -1 && guardIdx < trustedCheckoutIdx && trustedCheckoutIdx < verifyKeyIdx, 'protected master guard and trusted checkout must precede keypair check');
-  assert.ok(verifyKeyIdx !== -1 && verifyKeyIdx < buildPreflightIdx, 'keypair check must precede binary build');
-  assert.ok(signSealIdx !== -1 && buildPreflightIdx < signSealIdx && signSealIdx < uploadBundleIdx, 'sign-and-seal must run after build and before upload');
+  assert.ok(prepareJobIdx !== -1 && acceptanceJobIdx > prepareJobIdx && guardIdx > acceptanceJobIdx,
+    'unsigned prepare-candidate and candidate-acceptance barrier must precede secret-bearing signing job');
+  assert.ok(guardIdx !== -1 && guardIdx < trustedCheckoutIdx && trustedCheckoutIdx < verifyKeyIdx,
+    'protected master guard and trusted checkout must precede keypair check');
+  assert.ok(verifyKeyIdx !== -1 && verifyKeyIdx < signSealIdx && signSealIdx < uploadBundleIdx,
+    'keypair check must precede sign-and-seal, which must precede bundle upload');
   assert.ok(signSealIdx < isolatedRcIdx, 'sign-and-seal must run before isolated RC verification');
   assert.match(
     buildRaw.slice(trustedCheckoutIdx, verifyKeyIdx),

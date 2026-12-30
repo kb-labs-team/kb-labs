@@ -32,10 +32,24 @@ rm -f "$OUT_DIR"/*.tgz 2>/dev/null || true
 
 echo "==> Packing all @kb-labs/* packages → $OUT_DIR"
 
+CONCURRENCY="${PACK_CONCURRENCY:-6}"
+if ! [[ "$CONCURRENCY" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: PACK_CONCURRENCY must be a positive integer (got '$CONCURRENCY')" >&2
+  exit 2
+fi
+
+STATUS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kb-pack-all.XXXXXXXX")"
+trap 'rm -rf "$STATUS_DIR"' EXIT
+
 PACKED=0
 SKIPPED=0
 FAILED=0
+QUEUE_FILE="$STATUS_DIR/pack-queue.nul"
+: > "$QUEUE_FILE"
+EXTRAS_QUEUE="$STATUS_DIR/extras-queue.nul"
+: > "$EXTRAS_QUEUE"
 
+idx=0
 # Iterate every package.json in the repo (excluding node_modules and .kb)
 while IFS= read -r pkg_json; do
   pkg_dir="$(dirname "$pkg_json")"
@@ -58,18 +72,8 @@ while IFS= read -r pkg_json; do
     continue
   fi
 
-  package_started=$SECONDS
-  printf '[%s] package-pack=start name=%s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$pkg_name"
-  if (cd "$pkg_dir" && pnpm pack --pack-destination "$OUT_DIR" --silent 2>/dev/null); then
-    PACKED=$((PACKED+1))
-    printf '[%s] package-pack=complete name=%s elapsed_seconds=%d\n' \
-      "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$pkg_name" "$((SECONDS - package_started))"
-  else
-    printf '[%s] package-pack=failed name=%s elapsed_seconds=%d\n' \
-      "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$pkg_name" "$((SECONDS - package_started))"
-    echo "  WARN pack failed: $pkg_name"
-    FAILED=$((FAILED+1))
-  fi
+  idx=$((idx+1))
+  printf '%05d\0%s\0%s\0' "$idx" "$pkg_dir" "$pkg_name" >> "$QUEUE_FILE"
 
 # Find from REPO_ROOT using RELATIVE paths (cd + "find .") so the path-exclusion
 # patterns match real subdirectories, not the repo root's own absolute path. This
@@ -84,24 +88,79 @@ done < <(cd "$REPO_ROOT" && find . \
   -name "package.json" \
   | sort)
 
+if [ -s "$QUEUE_FILE" ]; then
+  xargs -0 -n 3 -P "$CONCURRENCY" bash -c '
+    out_dir="$1"
+    status_dir="$2"
+    item_idx="$3"
+    pkg_dir="$4"
+    pkg_name="$5"
+    package_started=$SECONDS
+    printf "[%s] package-pack=start name=%s\n" "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$pkg_name"
+    if (cd "$pkg_dir" && pnpm pack --pack-destination "$out_dir" --silent 2>/dev/null); then
+      printf "ok\t%s\n" "$pkg_name" > "$status_dir/pack-${item_idx}.status"
+      printf "[%s] package-pack=complete name=%s elapsed_seconds=%d\n" \
+        "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$pkg_name" "$((SECONDS - package_started))"
+    else
+      printf "fail\t%s\n" "$pkg_name" > "$status_dir/pack-${item_idx}.status"
+      printf "[%s] package-pack=failed name=%s elapsed_seconds=%d\n" \
+        "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$pkg_name" "$((SECONDS - package_started))"
+    fi
+  ' _ "$OUT_DIR" "$STATUS_DIR" < "$QUEUE_FILE"
+fi
+
+for status_file in "$STATUS_DIR"/pack-*.status; do
+  [ -f "$status_file" ] || continue
+  IFS=$'\t' read -r state pkg_name < "$status_file"
+  if [ "$state" = "ok" ]; then
+    PACKED=$((PACKED+1))
+  else
+    echo "  WARN pack failed: $pkg_name"
+    FAILED=$((FAILED+1))
+  fi
+done
+
 # These E2E-only registry packages are declared once and consumed by both the
 # publisher and candidate source-fidelity validator.
+extra_idx=0
 while IFS= read -r extra; do
   fixture_dir="$REPO_ROOT/$(jq -r '.directory' <<< "$extra")"
   fixture_name="$(jq -r '.name' "$fixture_dir/package.json")"
-  package_started=$SECONDS
-  printf '[%s] package-pack=start name=%s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$fixture_name"
-  if (cd "$fixture_dir" && pnpm pack --pack-destination "$OUT_DIR" --silent); then
+  extra_idx=$((extra_idx+1))
+  printf '%05d\0%s\0%s\0' "$extra_idx" "$fixture_dir" "$fixture_name" >> "$EXTRAS_QUEUE"
+done < <(jq -c '.[]' "$REPO_ROOT/e2e/scripts/pack-extras.json")
+
+if [ -s "$EXTRAS_QUEUE" ]; then
+  xargs -0 -n 3 -P "$CONCURRENCY" bash -c '
+    out_dir="$1"
+    status_dir="$2"
+    item_idx="$3"
+    fixture_dir="$4"
+    fixture_name="$5"
+    package_started=$SECONDS
+    printf "[%s] package-pack=start name=%s\n" "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$fixture_name"
+    if (cd "$fixture_dir" && pnpm pack --pack-destination "$out_dir" --silent); then
+      printf "ok\t%s\n" "$fixture_name" > "$status_dir/extra-${item_idx}.status"
+      printf "[%s] package-pack=complete name=%s elapsed_seconds=%d\n" \
+        "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$fixture_name" "$((SECONDS - package_started))"
+    else
+      printf "fail\t%s\n" "$fixture_name" > "$status_dir/extra-${item_idx}.status"
+      printf "[%s] package-pack=failed name=%s elapsed_seconds=%d\n" \
+        "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" "$fixture_name" "$((SECONDS - package_started))"
+    fi
+  ' _ "$OUT_DIR" "$STATUS_DIR" < "$EXTRAS_QUEUE"
+fi
+
+for status_file in "$STATUS_DIR"/extra-*.status; do
+  [ -f "$status_file" ] || continue
+  IFS=$'\t' read -r state fixture_name < "$status_file"
+  if [ "$state" = "ok" ]; then
     PACKED=$((PACKED+1))
-    printf '[%s] package-pack=complete name=%s elapsed_seconds=%d\n' \
-      "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$fixture_name" "$((SECONDS - package_started))"
   else
-    printf '[%s] package-pack=failed name=%s elapsed_seconds=%d\n' \
-      "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$fixture_name" "$((SECONDS - package_started))"
     echo "ERROR: could not pack $fixture_name"
     exit 1
   fi
-done < <(jq -c '.[]' "$REPO_ROOT/e2e/scripts/pack-extras.json")
+done
 
 echo ""
 echo "==> Done: $PACKED packed, $SKIPPED skipped (private/not-built), $FAILED failed"
@@ -118,14 +177,32 @@ fi
 # cache and only fail much later inside a customer's fresh install.
 echo "==> Validating published package metadata"
 package_validation_started=$SECONDS
-INVALID=0
+VALIDATE_QUEUE="$STATUS_DIR/validate-queue.nul"
+: > "$VALIDATE_QUEUE"
+val_idx=0
 for tarball in "$OUT_DIR"/*.tgz; do
   [ -f "$tarball" ] || continue
-  if ! tar -xOzf "$tarball" package/package.json 2>/dev/null \
-    | jq -e '[.. | strings | select(startswith("workspace:"))] | length == 0' >/dev/null; then
-    echo "  ERROR: workspace dependency leaked into $(basename "$tarball")"
-    INVALID=$((INVALID+1))
-  fi
+  val_idx=$((val_idx+1))
+  printf '%05d\0%s\0' "$val_idx" "$tarball" >> "$VALIDATE_QUEUE"
+done
+
+if [ -s "$VALIDATE_QUEUE" ]; then
+  xargs -0 -n 2 -P "$CONCURRENCY" bash -c '
+    status_dir="$1"
+    item_idx="$2"
+    tarball="$3"
+    if ! tar -xOzf "$tarball" package/package.json 2>/dev/null \
+      | jq -e "[.. | strings | select(startswith(\"workspace:\"))] | length == 0" >/dev/null; then
+      printf "%s\n" "$(basename "$tarball")" > "$status_dir/invalid-${item_idx}.txt"
+    fi
+  ' _ "$STATUS_DIR" < "$VALIDATE_QUEUE"
+fi
+
+INVALID=0
+for invalid_file in "$STATUS_DIR"/invalid-*.txt; do
+  [ -f "$invalid_file" ] || continue
+  echo "  ERROR: workspace dependency leaked into $(cat "$invalid_file")"
+  INVALID=$((INVALID+1))
 done
 if [ "$INVALID" -gt 0 ]; then
   echo "ERROR: $INVALID published tarballs contain workspace:* references"

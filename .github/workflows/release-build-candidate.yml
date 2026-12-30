@@ -64,6 +64,9 @@ jobs:
       policy: ${{ steps.policy.outputs.policy }}
       target: ${{ steps.policy.outputs.target }}
       registry: ${{ steps.policy.outputs.registry }}
+      master_source_verified: ${{ steps.master-verdict.outputs.verified }}
+      master_ci_run_id: ${{ steps.master-verdict.outputs.ci_run_id }}
+      master_dist_artifact: ${{ steps.master-verdict.outputs.dist_artifact }}
     steps:
       - name: Reject RC identity outside experimental mode
         env:
@@ -123,21 +126,48 @@ jobs:
           FLOW: ${{ inputs.flow }}
           CHANNEL: ${{ inputs.channel }}
         run: node .kb/workflows/scripts/resolve-candidate-gate.mjs --flow "$FLOW" --channel "$CHANNEL"
-
-  journey-gate:
-    name: Clean installer journey gate
-    uses: ./.github/workflows/reusable-installer-journey.yml
-    if: needs.resolve-gate-policy.outputs.required == 'true'
-    needs: resolve-gate-policy
-    with:
-      ref: ${{ inputs.commit_sha }}
-    permissions:
-      contents: read
-      actions: read
+      - name: Reuse green master source-verification verdict when available
+        id: master-verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          EXPERIMENTAL_RC_TAG: ${{ inputs.experimental_rc_tag }}
+        run: |
+          set -euo pipefail
+          verified=false
+          ci_run_id=""
+          dist_artifact=""
+          # Experimental RC tags always run full verification.
+          if [[ -z "$EXPERIMENTAL_RC_TAG" && "$COMMIT_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            runs_json="$(gh api "repos/${REPOSITORY}/actions/workflows/ci.yml/runs?branch=master&event=push&status=success&head_sha=${COMMIT_SHA}&per_page=10" 2>/dev/null || echo '{"workflow_runs":[]}')"
+            candidate_run_id="$(jq -r '[.workflow_runs[] | select(.conclusion == "success" and .head_branch == "master" and .event == "push" and .head_sha == "'"$COMMIT_SHA"'")][0].id // empty' <<<"$runs_json")"
+            if [[ -n "$candidate_run_id" ]]; then
+              artifacts_json="$(gh api "repos/${REPOSITORY}/actions/runs/${candidate_run_id}/artifacts?per_page=100" 2>/dev/null || echo '{"artifacts":[]}')"
+              verdict_name="source-verification-${COMMIT_SHA}"
+              dist_name="workspace-dist-${COMMIT_SHA}"
+              has_verdict="$(jq -r --arg n "$verdict_name" 'any(.artifacts[]; .expired == false and .name == $n)' <<<"$artifacts_json")"
+              has_dist="$(jq -r --arg n "$dist_name" 'any(.artifacts[]; .expired == false and .name == $n)' <<<"$artifacts_json")"
+              if [[ "$has_verdict" == "true" ]]; then
+                verified=true
+                ci_run_id="$candidate_run_id"
+                if [[ "$has_dist" == "true" ]]; then
+                  dist_artifact="$dist_name"
+                fi
+                echo "Verified green master ci.yml run ${ci_run_id} for ${COMMIT_SHA} (dist_artifact=${dist_artifact:-none})."
+              fi
+            fi
+          fi
+          {
+            echo "verified=${verified}"
+            echo "ci_run_id=${ci_run_id}"
+            echo "dist_artifact=${dist_artifact}"
+          } >> "$GITHUB_OUTPUT"
 
   unit-test-gate:
     name: Workspace unit verification
     needs: resolve-gate-policy
+    if: needs.resolve-gate-policy.outputs.master_source_verified != 'true'
     uses: ./.github/workflows/remote-verify.yml
     with:
       profile: candidate
@@ -154,8 +184,71 @@ jobs:
     uses: ./.github/workflows/e2e-platform.yml
     with:
       checkout-ref: ${{ inputs.commit_sha }}
+      prebuilt-dist-run-id: ${{ needs.resolve-gate-policy.outputs.master_ci_run_id }}
+      prebuilt-dist-artifact: ${{ needs.resolve-gate-policy.outputs.master_dist_artifact }}
     permissions:
       contents: read
+
+  prepare-candidate:
+    name: Prepare unsigned candidate ${{ inputs.candidate_id }}
+    needs: [resolve-gate-policy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout exact intent commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build selected release flow (unsigned)
+        env:
+          MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+        uses: ./.github/actions/release-build-preflight
+        with:
+          commit-sha: ${{ inputs.commit_sha }}
+          flow: ${{ inputs.flow }}
+          channel: ${{ inputs.channel }}
+          mode: candidate
+          expected-version: ${{ inputs.version }}
+          candidate-id: ${{ inputs.candidate_id }}
+          run-id: ${{ github.run_id }}
+          gate-policy: ${{ needs.resolve-gate-policy.outputs.policy }}
+          gate-result: skipped
+          gate-run-id: ''
+      - name: Upload unsigned candidate staging artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: unsigned-candidate-${{ inputs.candidate_id }}
+          path: .kb/release
+          if-no-files-found: error
+          retention-days: 1
+
+  candidate-acceptance:
+    name: Candidate acceptance
+    needs: [resolve-gate-policy, unit-test-gate, platform-e2e-gate, prepare-candidate]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all acceptance gates before signing
+        env:
+          POLICY: ${{ needs.resolve-gate-policy.result }}
+          MASTER_VERIFIED: ${{ needs.resolve-gate-policy.outputs.master_source_verified }}
+          UNIT: ${{ needs.unit-test-gate.result }}
+          E2E: ${{ needs.platform-e2e-gate.result }}
+          PREPARE: ${{ needs.prepare-candidate.result }}
+        run: |
+          set -euo pipefail
+          [[ "$POLICY" == success ]]
+          [[ "$E2E" == success ]]
+          [[ "$PREPARE" == success ]]
+          if [[ "$MASTER_VERIFIED" == "true" ]]; then
+            [[ "$UNIT" == skipped || "$UNIT" == success ]]
+          else
+            [[ "$UNIT" == success ]]
+          fi
+          echo "All acceptance gates passed (master_source_verified=$MASTER_VERIFIED, unit=$UNIT, e2e=$E2E, prepare=$PREPARE)."
 
   build:
     name: Build candidate ${{ inputs.candidate_id }}
@@ -176,14 +269,8 @@ jobs:
       capture-manifest: ${{ steps.capture-rc-dependencies.outputs.manifest }}
       capture-lock: ${{ steps.capture-rc-dependencies.outputs.lock }}
       smoke-image: ${{ steps.build-rc-smoke-image.outputs.image }}
-    needs: [resolve-gate-policy, journey-gate, unit-test-gate, platform-e2e-gate]
-    if: >-
-      always() &&
-      needs.resolve-gate-policy.result == 'success' &&
-      needs.unit-test-gate.result == 'success' &&
-      needs.platform-e2e-gate.result == 'success' &&
-      ((needs.resolve-gate-policy.outputs.required != 'true' && needs.journey-gate.result == 'skipped') ||
-       (needs.resolve-gate-policy.outputs.required == 'true' && needs.journey-gate.result == 'success'))
+    needs: [resolve-gate-policy, candidate-acceptance]
+    if: needs.resolve-gate-policy.result == 'success' && needs.candidate-acceptance.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -217,33 +304,22 @@ jobs:
             tools/kb-create/scripts
           fetch-depth: 1
           persist-credentials: false
-      - name: Verify Ed25519 signing key pair before building binaries
+      - name: Verify Ed25519 signing key pair before signing candidate
         if: inputs.flow == 'platform'
         env:
           RELEASE_PREFLIGHT_COVERAGE: hosted-only
-          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Validates hosted RELEASE_INDEX_SIGNING_KEY against KB_CREATE_RELEASE_INDEX_PUBLIC_KEY using trusted master tooling before building binaries.
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Validates hosted RELEASE_INDEX_SIGNING_KEY against KB_CREATE_RELEASE_INDEX_PUBLIC_KEY using trusted master tooling before signing candidate artifacts.
           CHANNEL: ${{ inputs.channel }}
           RELEASE_INDEX_SIGNING_KEY: ${{ secrets.RELEASE_INDEX_SIGNING_KEY }}
           KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           node .trusted-signing/tools/release/sign-and-seal-candidate-index.mjs verify-keypair --channel "$CHANNEL"
-      - name: Build selected release flow
-        env:
-          MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
-          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
-        uses: ./.github/actions/release-build-preflight
+      - name: Download unsigned candidate staging artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          commit-sha: ${{ inputs.commit_sha }}
-          flow: ${{ inputs.flow }}
-          channel: ${{ inputs.channel }}
-          mode: candidate
-          expected-version: ${{ inputs.version }}
-          candidate-id: ${{ inputs.candidate_id }}
-          run-id: ${{ github.run_id }}
-          gate-policy: ${{ needs.resolve-gate-policy.outputs.policy }}
-          gate-result: ${{ needs.journey-gate.result == 'success' && 'passed' || 'skipped' }}
-          gate-run-id: ${{ needs.journey-gate.result == 'success' && github.run_id || '' }}
+          name: unsigned-candidate-${{ inputs.candidate_id }}
+          path: .kb/release
 
       - name: Sign release index and re-seal candidate bundle
         id: sign-and-seal
@@ -419,6 +495,15 @@ jobs:
           RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Prepares the hosted Docker builder for OCI archive export.
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
 
+      - name: Download prebuilt workspace dist for OCI sidecar (when available)
+        if: inputs.experimental_oci_sidecar && inputs.flow == 'platform' && needs.resolve-gate-policy.outputs.master_dist_artifact != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ needs.resolve-gate-policy.outputs.master_dist_artifact }}
+          run-id: ${{ needs.resolve-gate-policy.outputs.master_ci_run_id }}
+          github-token: ${{ github.token }}
+          path: /tmp/oci-prebuilt-dist
+
       - name: Build isolated OCI sidecar from the candidate commit
         id: oci-build
         if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
@@ -444,7 +529,16 @@ jobs:
             throw new Error('Candidate provenance does not match OCI build intent');
           }
           NODE
-          pnpm build
+          if [[ -f /tmp/oci-prebuilt-dist/workspace-dist.tar && -f /tmp/oci-prebuilt-dist/workspace-dist.manifest.json ]]; then
+            jq -e --arg sha "$RELEASE_COMMIT" '.sourceSha == $sha' /tmp/oci-prebuilt-dist/workspace-dist.manifest.json > /dev/null
+            expected="$(jq -er '.tarSha256' /tmp/oci-prebuilt-dist/workspace-dist.manifest.json)"
+            actual="$(sha256sum /tmp/oci-prebuilt-dist/workspace-dist.tar | awk '{print $1}')"
+            test "$expected" = "$actual"
+            tar xf /tmp/oci-prebuilt-dist/workspace-dist.tar
+            echo "Reused SHA-verified workspace-dist.tar for OCI sidecar."
+          else
+            pnpm build
+          fi
           bash tools/release/build-oci-sidecar.sh
           echo "index-digest=$(sha256sum .kb/release/bundle/release-index.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "image-map=$(jq -c '.images' .kb/release/oci-sidecar/oci-sidecar.json)" >> "$GITHUB_OUTPUT"
@@ -574,63 +668,32 @@ jobs:
     name: Deliver canary after live verification
     needs: [resolve-gate-policy, build, live-journey-gate]
     if: inputs.deliver_canary && needs.build.result == 'success' && needs.live-journey-gate.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout exact intent commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.commit_sha }}
-          fetch-depth: 1
-      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
-        with:
-          run_install: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: 24
-          cache: pnpm
-      - name: Install workspace dependencies for canary delivery
-        run: pnpm install --frozen-lockfile
-      - name: Build CLI and release packages for canary delivery
-        run: pnpm --filter @kb-labs/cli-bin... --filter @kb-labs/release... build
-      - name: Download immutable candidate bundle
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: release-candidate-${{ inputs.candidate_id }}
-          path: .kb/release/bundle
-      - name: Download same-run Marketplace candidate artifact
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: marketplace-candidate-${{ inputs.candidate_id }}
-          path: .kb/release/marketplace-artifacts
-      - name: Deliver canary
-        env:
-          RELEASE_PREFLIGHT_COVERAGE: hosted-only
-          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Publishes to protected canary endpoints using hosted secrets after post-build live verification passes.
-          MARKETPLACE_ARTIFACTS_DIR: .kb/release/marketplace-artifacts
-          NPM_TOKEN: ${{ secrets.CANARY_NPM_TOKEN }}
-          NODE_AUTH_TOKEN: ${{ secrets.CANARY_NPM_TOKEN }}
-          CANARY_RELEASES_SSH_KEY: ${{ secrets.CANARY_RELEASES_SSH_KEY }}
-          CANARY_RELEASES_KNOWN_HOSTS: ${{ secrets.CANARY_RELEASES_KNOWN_HOSTS }}
-          CANDIDATE_ID: ${{ inputs.candidate_id }}
-          RUN_ID: ${{ github.run_id }}
-          COMMIT_SHA: ${{ inputs.commit_sha }}
-          FLOW: ${{ inputs.flow }}
-          CHANNEL: ${{ inputs.channel }}
-          VERSION: ${{ inputs.version }}
-        run: bash scripts/deliver-canary-ci.sh
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/release-deliver-canary.yml
+    with:
+      candidate_run_id: ${{ github.run_id }}
+      candidate_id: ${{ inputs.candidate_id }}
+      expected_digest: ${{ needs.build.outputs.bundle-digest }}
+      commit_sha: ${{ inputs.commit_sha }}
+      flow: ${{ inputs.flow }}
+      version: ${{ inputs.version }}
+      channel: ${{ inputs.channel }}
+      same_run_caller: true
+    secrets: inherit
 
   rc-aggregate-gate:
     name: RC aggregate release gate
     if: always() && inputs.experimental_rc_tag != ''
-    needs: [resolve-gate-policy, journey-gate, unit-test-gate, platform-e2e-gate, build, live-journey-gate]
+    needs: [resolve-gate-policy, candidate-acceptance, unit-test-gate, platform-e2e-gate, build, live-journey-gate]
     runs-on: ubuntu-latest
     steps:
       - name: Require all release gates and candidate build
         env:
           POLICY: ${{ needs.resolve-gate-policy.result }}
           REQUIRED: ${{ needs.resolve-gate-policy.outputs.required }}
-          JOURNEY: ${{ needs.journey-gate.result }}
+          ACCEPTANCE: ${{ needs.candidate-acceptance.result }}
           UNIT: ${{ needs.unit-test-gate.result }}
           E2E: ${{ needs.platform-e2e-gate.result }}
           BUILD: ${{ needs.build.result }}
@@ -639,7 +702,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$FLOW" == platform && "$POLICY" == success && "$REQUIRED" == true ]]
-          [[ "$JOURNEY" == success && "$UNIT" == success && "$E2E" == success && "$BUILD" == success && "$LIVE_JOURNEY" == success ]]
+          [[ "$ACCEPTANCE" == success && "$UNIT" == success && "$E2E" == success && "$BUILD" == success && "$LIVE_JOURNEY" == success ]]
       - name: Checkout RC commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

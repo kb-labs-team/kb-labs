@@ -253,11 +253,13 @@ test('publish-platform-images.yml preserves .pnpm via tar artifact and smoke-tes
 
   const imagesJob = extractYamlBlock(publishImagesRaw, '\n  images:\n', '\n  manifest:\n');
   assert.match(imagesJob, /tar -xf \.kb\/platform-deploy-artifacts\.tar -C \.kb/);
+  const buildIdx = imagesJob.indexOf('- name: Build image once with OCI labels (load for smoke check)');
   const smokeIdx = imagesJob.indexOf('tools/release/smoke-test-platform-image.sh');
-  const pushIdx = imagesJob.indexOf('- name: Build and push image');
+  const pushIdx = imagesJob.indexOf('- name: Push smoke-verified image');
+  assert.notEqual(buildIdx, -1, 'images job must build each image once with OCI labels');
   assert.notEqual(smokeIdx, -1, 'images job must run smoke-test-platform-image.sh');
-  assert.notEqual(pushIdx, -1, 'images job must have Build and push image step');
-  assert.ok(smokeIdx < pushIdx, 'smoke test must run before Build and push image');
+  assert.notEqual(pushIdx, -1, 'images job must push the smoke-verified image');
+  assert.ok(buildIdx < smokeIdx && smokeIdx < pushIdx, 'single build must precede smoke test, which must precede push');
 
   const smokeScriptRaw = readFileSync(new URL('./smoke-test-platform-image.sh', import.meta.url), 'utf8');
   assert.match(smokeScriptRaw, /docker run -d --network none/);
@@ -287,6 +289,7 @@ test('release-train.yml plan script computes stable marketplace_versions and rej
       INPUT_CANDIDATE_ID: 'platform-2.123.0-stable',
       INPUT_CANDIDATE_RUN_ID: '12345',
       INPUT_BUNDLE_DIGEST: 'b'.repeat(64),
+      INPUT_PREVIOUS_VERSION: '2.122.0',
       INPUT_DRY_RUN: 'false',
     };
 

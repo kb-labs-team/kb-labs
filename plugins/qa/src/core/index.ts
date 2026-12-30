@@ -38,7 +38,14 @@ export {
 } from './proposals/proposal-store.js';
 
 // Runs, CI evidence & E2E flaky history
-export { GithubActionsProvider, analyzeCiReliability, loadCiDossiers } from './ci/index.js';
+export {
+  GithubActionsProvider,
+  analyzeCiReliability,
+  buildCiSloSummary,
+  getLatestCiSloSummary,
+  ingestCiSloSnapshot,
+  loadCiDossiers,
+} from './ci/index.js';
 export type { CiProvider } from './ci/index.js';
 export {
   FlakySnapshotStore,

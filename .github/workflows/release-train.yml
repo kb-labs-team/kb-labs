@@ -749,8 +749,11 @@ jobs:
 
   native_macos:
     name: Native macOS Studio track
-    needs: plan
-    if: needs.plan.result == 'success'
+    needs: [plan, verify_scorecard]
+    if: >-
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.dry_run != 'true' &&
+      (needs.verify_scorecard.result == 'success' || needs.verify_scorecard.result == 'skipped')
     permissions:
       contents: write
     uses: ./.github/workflows/publish-studio-native-macos.yml
@@ -794,8 +797,11 @@ jobs:
             echo "images track did not succeed (result=$IMAGES_RESULT)" >&2
             failed=1
           fi
-          if [[ "$NATIVE_RESULT" != "success" ]]; then
+          if [[ "$DRY_RUN" != "true" && "$NATIVE_RESULT" != "success" ]]; then
             echo "native_macos track did not succeed (result=$NATIVE_RESULT)" >&2
+            failed=1
+          elif [[ "$DRY_RUN" == "true" && "$NATIVE_RESULT" != "skipped" && "$NATIVE_RESULT" != "success" ]]; then
+            echo "unexpected native_macos track result on dry-run (result=$NATIVE_RESULT)" >&2
             failed=1
           fi
           if [[ "$MARKETPLACE_COUNT" -gt 0 ]]; then
@@ -859,6 +865,7 @@ jobs:
           path: .kb/release-train-in/compose
 
       - name: Download native macOS Studio manifest
+        if: needs.plan.outputs.dry_run != 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: ${{ needs.native_macos.outputs.manifest_artifact }}
@@ -996,10 +1003,21 @@ jobs:
           }
 
           const composeSha256 = sha256Hex(readFileSync('.kb/release-train-in/compose/docker-compose.yml'));
-          const nativeManifestBytes = readFileSync('.kb/release-train-in/native/studio-native-macos.json');
-          const nativeManifestSha256 = sha256Hex(nativeManifestBytes);
-          if (process.env.EXPECTED_NATIVE_MANIFEST_SHA256 && nativeManifestSha256 !== process.env.EXPECTED_NATIVE_MANIFEST_SHA256) {
-            throw new Error(`studio-native-macos.json digest mismatch: expected ${process.env.EXPECTED_NATIVE_MANIFEST_SHA256}, got ${nativeManifestSha256}`);
+          const nativeManifestPath = '.kb/release-train-in/native/studio-native-macos.json';
+          let nativeManifestSha256;
+          let nativeSummary;
+          if (existsSync(nativeManifestPath)) {
+            const nativeManifestBytes = readFileSync(nativeManifestPath);
+            nativeManifestSha256 = sha256Hex(nativeManifestBytes);
+            if (process.env.EXPECTED_NATIVE_MANIFEST_SHA256 && nativeManifestSha256 !== process.env.EXPECTED_NATIVE_MANIFEST_SHA256) {
+              throw new Error(`studio-native-macos.json digest mismatch: expected ${process.env.EXPECTED_NATIVE_MANIFEST_SHA256}, got ${nativeManifestSha256}`);
+            }
+            nativeSummary = 'built (no upload)';
+          } else if (dryRun) {
+            nativeManifestSha256 = sha256Hex(Buffer.from(`dry-run-skipped-macos:${plan.trainId}`, 'utf8'));
+            nativeSummary = 'skipped (dry-run)';
+          } else {
+            throw new Error('Live release train requires studio-native-macos.json');
           }
 
           const marketplaceCount = Number(process.env.MARKETPLACE_COUNT || '0');
@@ -1159,7 +1177,9 @@ jobs:
           copyFileSync(releaseNotesPath, '.kb/release-train-out/release-notes.md');
           copyFileSync('.kb/release-train-in/plan/release-notes.sha256', '.kb/release-train-out/release-notes.sha256');
           copyFileSync('.kb/release-train-in/compose/docker-compose.yml', '.kb/release-train-out/docker-compose.yml');
-          copyFileSync('.kb/release-train-in/native/studio-native-macos.json', '.kb/release-train-out/studio-native-macos.json');
+          if (existsSync('.kb/release-train-in/native/studio-native-macos.json')) {
+            copyFileSync('.kb/release-train-in/native/studio-native-macos.json', '.kb/release-train-out/studio-native-macos.json');
+          }
           if (existsSync('.kb/release-train-in/images/platform-images.json')) {
             copyFileSync('.kb/release-train-in/images/platform-images.json', '.kb/release-train-out/platform-images.json');
             if (existsSync('.kb/release-train-in/images/platform-images.sha256')) {
@@ -1193,7 +1213,7 @@ jobs:
             '|---|---|---|---|',
             `| Platform | ${plan.candidate ? 'candidate-bound' : (dryRun ? 'dry-run (no candidate)' : 'manual')} | \`${platform.candidateId}\` | \`${platform.bundleSha256}\` |`,
             `| Images (8) | ${dryRun ? 'preview (no push)' : 'built & pushed'} | \`${imagesManifestName}\` | \`${imagesManifestSha256}\` |`,
-            `| Native macOS | built (no upload) | \`studio-native-macos.json\` | \`${nativeManifestSha256}\` |`,
+            `| Native macOS | ${nativeSummary} | \`studio-native-macos.json\` | \`${nativeManifestSha256}\` |`,
             `| Marketplace | ${marketplaceSummary} | ${marketplace.releaseId ? `\`${marketplace.releaseId}\`` : '—'} | ${marketplaceShaSummary} |`,
             `| Release Scorecard | ${scorecardSummary} | \`release-scorecard.json\` | ${scorecardShaSummary} |`,
             '',

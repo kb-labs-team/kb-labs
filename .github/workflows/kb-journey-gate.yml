@@ -168,34 +168,11 @@ jobs:
           t1=$(date +%s)
           echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
 
-      - name: Run shard Go suite tests
+      - name: Record shard validation status (Go suites run once in go-real-suites)
         id: shard_tests
-        env:
-          SHARD_NAME: ${{ matrix.shard }}
         run: |
-          t0=$(date +%s)
-          mapfile -t test_pkgs < <(
-            "$RUNNER_TEMP/kb-journey-bin/kb-journey" list-shards --shards-file ./shards.yaml --json \
-              | jq -r --arg shard "$SHARD_NAME" '.data.shards[] | select(.name == $shard) | .specs[]' \
-              | xargs -r -n1 dirname \
-              | sort -u \
-              | while IFS= read -r dir; do
-                  if compgen -G "${dir}/*_test.go" > /dev/null; then
-                    printf './%s\n' "$dir"
-                  fi
-                done
-          )
-          if [ "${#test_pkgs[@]}" -gt 0 ]; then
-            echo "Running go test -race -v ${test_pkgs[*]}"
-            go test -race -v "${test_pkgs[@]}"
-            pkgs_json=$(printf '%s\n' "${test_pkgs[@]}" | jq -R . | jq -s -c .)
-          else
-            echo "No Go test packages assigned to shard ${SHARD_NAME}."
-            pkgs_json='[]'
-          fi
-          t1=$(date +%s)
-          echo "elapsed=$((t1 - t0))" >> "$GITHUB_OUTPUT"
-          echo "packages=${pkgs_json}" >> "$GITHUB_OUTPUT"
+          echo "elapsed=0" >> "$GITHUB_OUTPUT"
+          echo "packages=[]" >> "$GITHUB_OUTPUT"
 
       - name: Write shard timing JSON
         if: always()

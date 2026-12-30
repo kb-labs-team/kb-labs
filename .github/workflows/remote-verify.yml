@@ -172,15 +172,20 @@ jobs:
           KB_DEVKIT_REMOTE_CACHE_SECRET_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_SECRET_KEY }}
           KB_DEVKIT_REMOTE_CACHE_MODE: ${{ steps.devkit-cache.outputs.cache-mode != 'off' && 'ro' || 'off' }}
         run: node scripts/ci/run-remote-stage.mjs
-      - name: Archive workspace build outputs
+      - name: Archive workspace build outputs and SHA-256 manifest
         if: success()
         run: |
-          find . -path '*/node_modules/*' -prune -o -path '*/.kb/*' -prune -o -type d -name dist -print > "$RUNNER_TEMP/dist-paths.txt"
+          {
+            find . -path '*/node_modules/*' -prune -o -path '*/.kb/*' -prune -o -type d -name dist -print
+            if [ -f studio/ui-kit/src/catalog.generated.ts ]; then echo './studio/ui-kit/src/catalog.generated.ts'; fi
+          } | LC_ALL=C sort -u > "$RUNNER_TEMP/dist-paths.txt"
           if [ -s "$RUNNER_TEMP/dist-paths.txt" ]; then
             tar cf workspace-dist.tar -T "$RUNNER_TEMP/dist-paths.txt"
           else
             tar cf workspace-dist.tar --files-from /dev/null
           fi
+          sha256=$(sha256sum workspace-dist.tar | awk '{print $1}')
+          jq -n --arg sha256 "$sha256" --arg source_sha "${{ inputs.target_sha || github.sha }}" '{schemaVersion:1,sourceSha:$source_sha,tarSha256:$sha256}' > workspace-dist.manifest.json
       - name: Upload build result and resource evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -198,6 +203,7 @@ jobs:
           name: remote-workspace-build
           path: |
             workspace-dist.tar
+            workspace-dist.manifest.json
             tools/kb-devkit/kb-devkit
           if-no-files-found: error
           retention-days: 1
@@ -310,10 +316,17 @@ jobs:
         with:
           name: remote-workspace-build
           path: .
-      - name: Restore workspace dist outputs
-        run: tar xf workspace-dist.tar
+      - name: Restore workspace dist outputs (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          test -f workspace-dist.manifest.json
+          expected=$(jq -er '.tarSha256' workspace-dist.manifest.json)
+          actual=$(sha256sum workspace-dist.tar | awk '{print $1}')
+          test "$actual" = "$expected"
+          tar xf workspace-dist.tar
       - name: Run build-dependent test
         env:
+          REMOTE_PREBUILT_DIST: '1'
           REMOTE_STAGE_RESULT: stage-result-dependent-${{ matrix.stage }}-${{ matrix.shard || strategy.job-index }}.json
           PNPM_CACHE_HIT: ${{ steps.setup-node.outputs.cache-hit }}
           GO_CACHE_HIT: ${{ steps.setup-go.outputs.cache-hit }}

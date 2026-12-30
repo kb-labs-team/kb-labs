@@ -44,7 +44,7 @@ jobs:
         run: |
           node scripts/ci/ci-job-metrics.mjs collect \
             --repo "${{ github.repository }}" \
-            --workflows "ci-pr.yml,installer-journey.yml,kb-journey-gate.yml,kb-journey-live-gate.yml" \
+            --workflows "ci-pr.yml,ci.yml,release-build-candidate.yml,release-deliver-canary.yml,release-train.yml,nightly-user-journey.yml,security.yml,sweep-verify-refs.yml,kb-journey-live-gate.yml" \
             --limit "$LIMIT" \
             --out ci-job-metrics.json
 
@@ -56,6 +56,8 @@ jobs:
             --input ci-job-metrics.json \
             --baseline scripts/ci/ci-job-metrics.baseline.json \
             --threshold-pct "$THRESHOLD_PCT" \
+            --slo scripts/ci/ci-slo.json \
+            --slo-out ci-slo-snapshot.json \
             --summary-out ci-job-metrics.md
           cat ci-job-metrics.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -66,6 +68,7 @@ jobs:
           name: ci-job-metrics-${{ github.run_id }}
           path: |
             ci-job-metrics.json
+            ci-slo-snapshot.json
             ci-job-metrics.md
           retention-days: 30
           if-no-files-found: warn

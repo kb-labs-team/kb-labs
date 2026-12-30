@@ -104,7 +104,7 @@ test('remote verification builds once and fans out independent and artifact-depe
   assert.ok(dependentSteps.some((step) => step.uses === './.github/actions/devkit-cas'));
   assert.ok(independentSteps.some((step) => step.uses?.startsWith('actions/download-artifact@')));
   assert.ok(dependentSteps.some((step) => step.uses?.startsWith('actions/download-artifact@')));
-  assert.ok(dependentSteps.some((step) => step.run === 'tar xf workspace-dist.tar'));
+  assert.ok(dependentSteps.some((step) => typeof step.run === 'string' && step.run.includes('tar xf workspace-dist.tar')));
   assert.ok(buildSteps.some((step) => step.uses?.startsWith('actions/upload-artifact@')));
   const resourceUpload = buildSteps.find((step) => step.name === 'Upload build result and resource evidence');
   assert.equal(resourceUpload.if, 'always()');
@@ -241,31 +241,25 @@ test('remote verification reuses the existing lockfile, Go module, and kb-devkit
   assert.match(reusableSteps.find((step) => step.name === 'Emit bundle metrics').run, /steps\.devkit-cas\.outputs\.store-path/);
 });
 
-test('trusted master cache seed is master-only, builds through shared CAS, and allows only remote CAS secrets', () => {
-  const workflow = readYaml('.github/workflows/devkit-cas-seed.yml');
-  const seed = workflow.jobs.seed;
+test('trusted master cache seed is merged into master CI, builds through shared CAS, and allows only remote CAS secrets', () => {
+  assert.equal(readYaml('.github/workflows/ci.yml').name, 'CI');
+  const workflow = readYaml('.github/workflows/ci.yml');
+  const seed = workflow.jobs.build;
   const steps = seed.steps;
   const cas = steps.find((step) => step.id === 'devkit-cas');
-  const build = steps.find((step) => step.name === 'Build default master tasks into the CAS');
+  const build = steps.find((step) => step.name === 'Build workspace and seed remote CAS');
 
   assert.ok(Object.hasOwn(workflow.on, 'workflow_dispatch'));
-  assert.deepEqual(workflow.on.push.branches, ['master']);
-  for (const ignored of ['.github/workflows/**', '.github/ISSUE_TEMPLATE/**', 'tools/kb-journey/**', 'scripts/ci/**']) {
-    assert.ok(workflow.on.push['paths-ignore'].includes(ignored), `devkit-cas-seed.yml should ignore ${ignored}`);
-  }
-  assert.ok(!workflow.on.push['paths-ignore'].includes('e2e/**'), 'e2e packages remain part of devkit builds');
-  for (const name of ['security.yml', 'e2e-affected.yml']) {
-    const wf = readYaml(`.github/workflows/${name}`);
-    assert.equal(wf.concurrency?.['cancel-in-progress'], true, `${name} must cancel superseded runs`);
-  }
-  assert.equal(seed.if, "github.ref == 'refs/heads/master'");
+  assert.deepEqual(workflow.on.push.branches, ['master', 'rc/*', 'release/*']);
+  assert.equal(readYaml('.github/workflows/security.yml').concurrency?.['cancel-in-progress'], true);
+  assert.equal(cas.if, "github.ref == 'refs/heads/master'");
   assert.deepEqual(workflow.permissions, { contents: 'read' });
   assert.ok(steps.indexOf(cas) < steps.indexOf(build));
   assert.equal(cas.uses, './.github/actions/devkit-cas');
   assert.equal(cas.with.namespace, 'trusted-master-build-only-v1');
   assert.equal(cas.with.mode, "${{ inputs.cold_remote_seed == true && 'off' || 'read-write' }}");
   assert.equal(build.env.DEVKIT_CAS_STORE_PATH, '${{ steps.devkit-cas.outputs.store-path }}');
-  assert.match(build.run, /kb-devkit" run build --json/);
+  assert.match(build.run, /kb-devkit run build/);
   const allowedSecrets = new Set([
     'KB_DEVKIT_REMOTE_CACHE_ENDPOINT',
     'KB_DEVKIT_REMOTE_CACHE_BUCKET',
@@ -275,28 +269,16 @@ test('trusted master cache seed is master-only, builds through shared CAS, and a
   ]);
   const secretRefs = [...JSON.stringify(workflow).matchAll(/\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}/g)].map((m) => m[1]);
   for (const name of secretRefs) {
-    assert.ok(allowedSecrets.has(name), `unexpected secret reference in devkit-cas-seed.yml: ${name}`);
+    assert.ok(allowedSecrets.has(name), `unexpected secret reference in ci.yml: ${name}`);
   }
   const otherSteps = steps.filter((step) => step !== build);
   assert.doesNotMatch(JSON.stringify(otherSteps), /\$\{\{\s*secrets\./);
-  const toolchain = steps.find((step) => step.uses === 'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020');
-  const go = steps.find((step) => step.uses === 'actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e');
-  assert.equal(toolchain.with['node-version'], 24);
-  assert.equal(go.with['go-version'], '1.26.12');
-  const filter = steps.find((step) => step.name === 'Retain build-only trusted cache entries');
-  assert.match(filter.run, /devkit-cas-build-only\.mjs/);
-  assert.equal(filter.env.DEVKIT_CAS_STORE_PATH, '${{ steps.devkit-cas.outputs.store-path }}');
-  assert.ok(steps.indexOf(filter) > steps.indexOf(build), 'trusted cache must be pruned after build manifests are produced');
-  assert.match(readFileSync(path.join(root, 'scripts/ci/devkit-cas-build-only.mjs'), 'utf8'), /new Set\(\['build', 'docs:generate'\]\)/);
-
+  assert.match(build.run, /devkit-cas-build-only\.mjs/);
   const devkitConfig = load(readFileSync(path.join(root, 'devkit.yaml'), 'utf8'));
   const goBuildTask = devkitConfig.tasks.build.find((definition) => definition.categories.includes('go-binary'));
   assert.equal(goBuildTask.cache, false, 'make build embeds VCS version, commit, and date not present in the input fingerprint');
-
   const authoritativeE2E = readYaml('.github/workflows/e2e-platform.yml');
-  const authoritativeBuild = authoritativeE2E.jobs.prepare;
-  assert.match(authoritativeBuild.with['cache-mode'], /workflow_call.*read-write.*off/);
-  assert.equal(authoritativeBuild.with['cache-mode'], "${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}");
+  assert.equal(authoritativeE2E.jobs.prepare.with['cache-mode'], "${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}");
 });
 
 test('CAS roles isolate the sole master writer from concurrent fast-lane jobs', () => {
@@ -307,7 +289,7 @@ test('CAS roles isolate the sole master writer from concurrent fast-lane jobs', 
     ...remote.jobs['build-dependent-test-shards'].steps,
     ...remote.jobs['internal-tool-test-shards'].steps,
   ].filter((step) => step.uses === './.github/actions/devkit-cas');
-  const seed = readYaml('.github/workflows/devkit-cas-seed.yml').jobs.seed.steps.find((step) => step.id === 'devkit-cas');
+  const seed = readYaml('.github/workflows/ci.yml').jobs.build.steps.find((step) => step.id === 'devkit-cas');
   const action = readYaml('.github/actions/devkit-cas/action.yml');
   const guard = action.runs.steps.find((step) => step.name === 'Validate cache mode and namespace trust');
 
@@ -322,7 +304,7 @@ test('CAS roles isolate the sole master writer from concurrent fast-lane jobs', 
   assert.match(guard.run, /refs\/heads\/master/);
   assert.match(guard.run, /workflow_dispatch/);
   assert.match(guard.run, /trusted-master-build-only-v1/);
-  assert.match(guard.run, /Seed DevKit CAS from trusted master/);
+  assert.match(guard.run, /"\$WORKFLOW_NAME" == "CI"/);
 });
 
 test('remote CAS readers are single-producer, Tier-2 behind GitHub Actions CAS, strictly ro, and allow only the 5 secrets', () => {
@@ -381,6 +363,9 @@ test('remote CAS readers are single-producer, Tier-2 behind GitHub Actions CAS, 
         if (mode === 'rw') {
           rwLocations.push(loc);
           assert.equal(job.if, "github.ref == 'refs/heads/master'", `${loc} rw writer must be master-only`);
+        } else if (mode.includes("'rw'")) {
+          rwLocations.push(loc);
+          assert.match(mode, /github\.ref == 'refs\/heads\/master' && 'rw' \|\| 'ro'/, `${loc} conditional rw must be master-only`);
         } else {
           assert.ok(casStep?.id, `${loc} must have a preceding Tier-1 devkit-cas step with an id`);
           assert.ok((job.steps ?? []).indexOf(casStep) < (job.steps ?? []).indexOf(step), `${loc} must run after Tier-1 devkit-cas`);
@@ -398,9 +383,10 @@ test('remote CAS readers are single-producer, Tier-2 behind GitHub Actions CAS, 
     }
   }
 
-  assert.deepEqual(rwLocations, ['.github/workflows/devkit-cas-seed.yml#seed/Build default master tasks into the CAS']);
+  assert.deepEqual(rwLocations, ['.github/workflows/ci.yml#build/Build workspace and seed remote CAS']);
   assert.deepEqual(readerLocations.sort(), [
     '.github/workflows/ci-pr.yml#build/Build (affected dependency closure)',
+    '.github/workflows/ci-pr.yml#pr-fast-verify/Build, type-check, and test affected packages (<=15)',
     '.github/workflows/remote-verify.yml#build/Build selected workspace packages once',
     '.github/workflows/reusable-e2e-platform-build.yml#build/Build all packages (topological order)',
   ]);
@@ -413,7 +399,7 @@ test('remote CAS readers are single-producer, Tier-2 behind GitHub Actions CAS, 
     assert.doesNotMatch(readFileSync(path.join(root, rel), 'utf8'), /KB_DEVKIT_REMOTE_CACHE_/, `${rel} must not reference remote CAS`);
   }
   const ciPr = readYaml('.github/workflows/ci-pr.yml');
-  for (const jobId of ['warm-build', 'advisory-checks', 'affected-tests', 'affected-cli-qa']) {
+  for (const jobId of ['affected-tests', 'affected-cli-qa']) {
     assert.doesNotMatch(JSON.stringify(ciPr.jobs[jobId]), /KB_DEVKIT_REMOTE_CACHE_/, `ci-pr.yml#${jobId} must not reference remote CAS`);
   }
   const remoteVerify = readYaml('.github/workflows/remote-verify.yml');
@@ -432,10 +418,6 @@ test('remote CAS readers are single-producer, Tier-2 behind GitHub Actions CAS, 
   const release = readYaml('.github/workflows/release-build-candidate.yml');
   for (const jobId of ['unit-test-gate', 'platform-e2e-gate']) {
     assert.equal(Object.hasOwn(release.jobs[jobId], 'secrets'), false, `release-build-candidate.yml#${jobId} must not pass secrets`);
-  }
-  const e2eAffected = readYaml('.github/workflows/e2e-affected.yml');
-  for (const jobId of ['prepare', 'docker-e2e', 'auth-e2e', 'oauth-e2e']) {
-    assert.equal(Object.hasOwn(e2eAffected.jobs[jobId], 'secrets'), false, `e2e-affected.yml#${jobId} must not pass secrets`);
   }
   assert.doesNotMatch(readFileSync(path.join(root, '.github/actions/release-build-preflight/action.yml'), 'utf8'), /KB_DEVKIT_REMOTE_CACHE_/);
   assert.doesNotMatch(readFileSync(path.join(root, '.github/workflows/release-build-candidate.yml'), 'utf8'), /KB_DEVKIT_REMOTE_CACHE_/);

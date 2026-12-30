@@ -15,6 +15,14 @@ on:
         description: 'read-write for fast PR lanes; off for authoritative main, nightly, and release lanes'
         type: string
         default: read-write
+      prebuilt-dist-run-id:
+        description: 'Optional workflow run ID holding a verified workspace-dist-<sha> artifact'
+        type: string
+        default: ''
+      prebuilt-dist-artifact:
+        description: 'Optional artifact name holding workspace-dist.tar and workspace-dist.manifest.json'
+        type: string
+        default: ''
     secrets:
       KB_DEVKIT_REMOTE_CACHE_ENDPOINT:
         required: false
@@ -29,6 +37,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   COMPOSE_FILE: e2e/docker-compose.yml:e2e/docker-compose.ci.yml
@@ -86,14 +95,43 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Download verified prebuilt workspace dist (when supplied)
+        id: download-prebuilt-dist
+        if: inputs.prebuilt-dist-run-id != '' && inputs.prebuilt-dist-artifact != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.prebuilt-dist-artifact }}
+          run-id: ${{ inputs.prebuilt-dist-run-id }}
+          github-token: ${{ github.token }}
+          path: /tmp/prebuilt-dist
+
+      - name: Verify and extract prebuilt workspace dist
+        id: prebuilt-dist
+        if: inputs.prebuilt-dist-run-id != '' && inputs.prebuilt-dist-artifact != ''
+        env:
+          EXPECTED_SHA: ${{ inputs.checkout-ref || github.sha }}
+        run: |
+          set -euo pipefail
+          test -f /tmp/prebuilt-dist/workspace-dist.tar
+          test -f /tmp/prebuilt-dist/workspace-dist.manifest.json
+          jq -e --arg sha "$EXPECTED_SHA" '.sourceSha == $sha' /tmp/prebuilt-dist/workspace-dist.manifest.json > /dev/null
+          expected_digest="$(jq -er '.tarSha256' /tmp/prebuilt-dist/workspace-dist.manifest.json)"
+          actual_digest="$(sha256sum /tmp/prebuilt-dist/workspace-dist.tar | awk '{print $1}')"
+          test -n "$expected_digest" && test "$expected_digest" = "$actual_digest"
+          tar xf /tmp/prebuilt-dist/workspace-dist.tar
+          echo "reused=true" >> "$GITHUB_OUTPUT"
+          echo "Reused SHA-verified workspace-dist.tar from run ${{ inputs.prebuilt-dist-run-id }}."
+
       - name: Restore kb-devkit build cache
         id: devkit-cas
+        if: steps.prebuilt-dist.outputs.reused != 'true'
         uses: ./.github/actions/devkit-cas
         with:
           mode: ${{ (github.ref == 'refs/heads/master' || inputs.cache-mode == 'off') && 'off' || 'read-write' }}
           namespace: e2e-platform
 
       - name: Build all packages (topological order)
+        if: steps.prebuilt-dist.outputs.reused != 'true'
         env:
           KB_DEVKIT_REMOTE_CACHE_ENDPOINT: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ENDPOINT }}
           KB_DEVKIT_REMOTE_CACHE_BUCKET: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_BUCKET }}
@@ -130,11 +168,9 @@ jobs:
         uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
         timeout-minutes: 5
 
-      - name: Install GoReleaser for candidate binaries
-        uses: ./.github/actions/install-goreleaser
       - name: Prepare platform candidate binaries
         run: bash e2e/platform/prepare-container-binaries.sh
-      - name: Verify release-index preparation from GoReleaser output
+      - name: Verify release-index preparation from prepared binaries
         run: node --test scripts/release-binary-manifest.preflight.mjs
 
       - name: Build platform image
@@ -197,7 +233,7 @@ jobs:
             -T /tmp/dist-paths
 
       - name: Save immutable Docker images
-        run: docker save kb-e2e-ci-platform:latest kb-e2e-ci-publisher:latest > /tmp/e2e-images.tar
+        run: docker save kb-e2e-ci-platform:latest > /tmp/e2e-images.tar
 
       - name: Seal E2E bundle checksums
         run: |

@@ -7,13 +7,96 @@ on:
         description: Immutable source revision used by the caller
         type: string
         required: true
+      dist-artifact:
+        description: Artifact name containing workspace-dist.tar (falls back to dist if omitted)
+        type: string
+        required: false
+        default: dist
 
 permissions:
   contents: read
 
 jobs:
+  prepare-verdaccio:
+    name: E2E / kb-create / pack & publish Verdaccio once
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
+    env:
+      COMPOSE_FILE: e2e/docker-compose.yml:e2e/docker-compose.ci.yml:e2e/docker-compose.ci-launcher.yml
+      COMPOSE_PROJECT_NAME: kb-e2e-launcher-prep
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.checkout-ref }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with: { run_install: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ inputs.dist-artifact }}
+      - name: Extract dist artifacts
+        run: |
+          if [ -f workspace-dist.tar ]; then
+            tar xf workspace-dist.tar
+          elif [ -f dist-artifacts.tar ]; then
+            tar xf dist-artifacts.tar
+          else
+            echo "Missing dist tarball in artifact ${{ inputs.dist-artifact }}" >&2
+            exit 1
+          fi
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Pack @kb-labs/* packages once
+        run: bash e2e/scripts/pack-all.sh
+      - name: Validate packed package metadata
+        run: bash e2e/scripts/validate-packed-packages.sh "$GITHUB_WORKSPACE/e2e/packages"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
+        timeout-minutes: 5
+      - name: Build publisher image once
+        uses: ./.github/actions/build-publisher
+      - name: Prepare Verdaccio storage permissions
+        run: |
+          mkdir -p e2e/.verdaccio-storage
+          sudo chown -R 10001:65533 e2e/.verdaccio-storage
+      - name: Start Verdaccio
+        run: docker compose up -d verdaccio
+      - name: Wait for Verdaccio to be healthy
+        run: |
+          for i in $(seq 1 30); do
+            if docker compose ps verdaccio | grep -q "healthy"; then
+              echo "Verdaccio healthy after $((i * 2))s"; break
+            fi
+            sleep 2
+          done
+      - name: Publish packages to Verdaccio once
+        run: docker compose run --rm publisher
+      - name: Stop Verdaccio without deleting snapshot
+        if: always()
+        run: docker compose down --remove-orphans || true
+      - name: Restore snapshot ownership
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" e2e/.verdaccio-storage || true
+      - name: Pack and upload Verdaccio snapshot
+        run: |
+          tar czf /tmp/launcher-verdaccio.tar.gz e2e/packages e2e/.verdaccio-storage
+      - name: Upload shared Verdaccio bundle
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: launcher-verdaccio-${{ github.run_id }}
+          path: /tmp/launcher-verdaccio.tar.gz
+          retention-days: 1
+          compression-level: 0
+
   launcher-e2e:
     name: E2E / kb-create / ${{ matrix.shard }}
+    needs: prepare-verdaccio
     runs-on: ubuntu-latest
     timeout-minutes: 60
     if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
@@ -29,7 +112,7 @@ jobs:
     env:
       COMPOSE_FILE: e2e/docker-compose.yml:e2e/docker-compose.ci.yml:e2e/docker-compose.ci-launcher.yml
       COMPOSE_PROJECT_NAME: kb-e2e-launcher
-      # Use the embedded manifest and this run's freshly built packages.
+      # Use the embedded manifest and this run's pre-published Verdaccio snapshot.
       KB_CREATE_OFFLINE: "1"
 
     steps:
@@ -37,6 +120,7 @@ jobs:
         with:
           ref: ${{ inputs.checkout-ref }}
           fetch-depth: 0
+          persist-credentials: false
       - name: Verify tested source SHA
         env:
           EXPECTED_SHA: ${{ inputs.checkout-ref }}
@@ -73,41 +157,30 @@ jobs:
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: dist
+          name: ${{ inputs.dist-artifact }}
 
       - name: Extract dist artifacts
-        run: tar xf dist-artifacts.tar
+        run: |
+          if [ -f workspace-dist.tar ]; then
+            tar xf workspace-dist.tar
+          elif [ -f dist-artifacts.tar ]; then
+            tar xf dist-artifacts.tar
+          fi
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: launcher-verdaccio-${{ github.run_id }}
+          path: /tmp/launcher-verdaccio
+
+      - name: Extract pre-published Verdaccio snapshot
+        run: |
+          tar xzf /tmp/launcher-verdaccio/launcher-verdaccio.tar.gz
+          sudo chown -R 10001:65533 e2e/.verdaccio-storage
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Pack @kb-labs/* packages
-        run: bash e2e/scripts/pack-all.sh
-
-      - name: Validate packed package metadata
-        run: bash e2e/scripts/validate-packed-packages.sh "$GITHUB_WORKSPACE/e2e/packages"
-
-      - name: Pre-pull BuildKit image
-        run: |
-          for i in 1 2 3; do
-            docker pull moby/buildkit:buildx-stable-1 && break
-            echo "Attempt $i failed, retrying in 15s…"
-            sleep 15
-          done
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
-        timeout-minutes: 5
-
-      - name: Build publisher image
-        uses: ./.github/actions/build-publisher
-
-      - name: Prepare Verdaccio storage permissions
-        run: |
-          mkdir -p e2e/.verdaccio-storage
-          sudo chown -R 10001:65533 e2e/.verdaccio-storage
-
-      - name: Start Verdaccio
+      - name: Start Verdaccio from pre-published snapshot
         run: docker compose up -d verdaccio
 
       - name: Wait for Verdaccio to be healthy
@@ -118,9 +191,6 @@ jobs:
             fi
             sleep 2
           done
-
-      - name: Publish packages to Verdaccio
-        run: docker compose run --rm publisher
 
       - name: Test curl installer entrypoint
         run: bash tools/kb-create/install_test.sh
@@ -148,10 +218,3 @@ jobs:
       - name: Stop Verdaccio
         if: always()
         run: docker compose down --volumes --remove-orphans || true
-
-      - name: Restore Verdaccio storage ownership for cache save
-        if: always()
-        run: |
-          if [ -d e2e/.verdaccio-storage ]; then
-            sudo chown -R "$(id -u):$(id -g)" e2e/.verdaccio-storage
-          fi

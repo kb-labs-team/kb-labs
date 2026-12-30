@@ -162,27 +162,40 @@ jobs:
           bash scripts/ci/publish-dependency-cooldown.sh "$RUNNER_TEMP/dependency-cooldown.patch"
 
   # ── 2. Go dependency CVEs ─────────────────────────────────────────────────
+  discover-go-modules:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: Discover Go modules
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      modules: ${{ steps.discover.outputs.modules }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: discover
+        name: Discover valid Go modules
+        run: |
+          set -euo pipefail
+          modules="$(find . -name go.mod \
+            -not -path './node_modules/*' \
+            -not -path './.worktrees/*' \
+            -not -path './templates/*' \
+            -not -path './.git/*' \
+            -exec dirname {} \; | sed 's|^\./||' | sort | jq -R . | jq -sc .)"
+          echo "Discovered Go modules: ${modules}"
+          echo "modules=${modules}" >> "$GITHUB_OUTPUT"
+
   audit-go:
-    if: github.event_name != 'pull_request'
+    needs: discover-go-modules
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: Go dependency audit
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false   # report every module's vulns, don't cancel siblings
       matrix:
-        module:
-          - tools/kb-create
-          - tools/kb-dev
-          - tools/kb-devkit
-          - tools/kb-env
-          - tools/kb-monitor
-          - tools/kb-deploy
-          - tools/clikit
-          - tools/kb-runner
-          - tools/kb-journey
-          - infra/devkit/cmd/kb-devkit
-          - e2e/delivery
-          # templates/go-binary/go.mod uses Go template syntax ({{.ShortName}}),
-          # so it is not a valid Go module for govulncheck.
+        module: ${{ fromJson(needs.discover-go-modules.outputs.modules) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -217,31 +230,30 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0   # full history — gitleaks scans all commits
+          fetch-depth: 0   # push: diff range; schedule/dispatch: full history
           persist-credentials: false
-      # Use the OSS gitleaks binary directly: gitleaks-action@v2 demands a paid
-      # GITLEAKS_LICENSE for organization repos; the binary does not. Scans with
-      # .gitleaks.toml (default rules + path allowlist of known test fixtures).
-      - name: Install gitleaks
+      - uses: ./.github/actions/setup-gitleaks
+      - name: Run gitleaks (diff on push, full history on schedule/dispatch)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
-          VERSION=8.30.1
-          ARCHIVE="gitleaks_${VERSION}_linux_x64.tar.gz"
-          CHECKSUMS="gitleaks_${VERSION}_checksums.txt"
-          BASE_URL="https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}"
-          curl -sSfL "${BASE_URL}/${ARCHIVE}" -o "$RUNNER_TEMP/${ARCHIVE}"
-          curl -sSfL "${BASE_URL}/${CHECKSUMS}" -o "$RUNNER_TEMP/${CHECKSUMS}"
-          EXPECTED_SHA="$(grep " ${ARCHIVE}\$" "$RUNNER_TEMP/${CHECKSUMS}" | awk '{print $1}')"
-          test -n "$EXPECTED_SHA"
-          echo "${EXPECTED_SHA}  $RUNNER_TEMP/${ARCHIVE}" | sha256sum -c -
-          sudo tar -xzf "$RUNNER_TEMP/${ARCHIVE}" -C /usr/local/bin gitleaks
-          rm -f "$RUNNER_TEMP/${ARCHIVE}" "$RUNNER_TEMP/${CHECKSUMS}"
-          gitleaks version
-      - name: Run gitleaks
-        run: gitleaks detect --source . --config .gitleaks.toml --redact --no-banner
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              LOG_OPTS="${BEFORE_SHA}..${HEAD_SHA}"
+            else
+              LOG_OPTS="-1"
+            fi
+            gitleaks git --config .gitleaks.toml --redact --no-banner --log-opts="$LOG_OPTS"
+          else
+            gitleaks detect --source . --config .gitleaks.toml --redact --no-banner
+          fi
 
   # ── 4. SAST — injections, path traversal, info disclosure ─────────────────
   sast:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: Static analysis
     runs-on: ubuntu-latest
     container:

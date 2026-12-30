@@ -608,3 +608,74 @@ func TestBuildDAGSelfDepDoesNotCreateCycle(t *testing.T) {
 		t.Fatal("no DAG root found — cycle detected (in-degree > 0 for all nodes)")
 	}
 }
+
+func TestRunNoDepsSkipsBuildAndUpstreamDeps(t *testing.T) {
+	root := t.TempDir()
+	writeWorkspaceRoot(t, root, []string{"packages/*"})
+	writePkg(t, filepath.Join(root, "packages", "dep"), `{"name":"@p/dep"}`)
+	writePkg(t, filepath.Join(root, "packages", "app"), `{"name":"@p/app","dependencies":{"@p/dep":"workspace:*"}}`)
+
+	markerLog := filepath.Join(root, "ran.log")
+	cfg := testConfig([]config.NamedCategory{
+		{Name: "lib", Category: config.CategoryConfig{Match: []string{"packages/*"}, Preset: "node-lib"}},
+	})
+	cfg.Tasks = map[string]config.TaskConfig{
+		"build": {{Command: "sh -c 'echo build:$(basename $PWD) >> " + markerLog + "'", Deps: []string{"^build"}}},
+		"test":  {{Command: "sh -c 'echo test:$(basename $PWD) >> " + markerLog + "'", Deps: []string{"build", "^build"}}},
+	}
+	ws := mustWorkspace(t, root, cfg)
+	var app workspace.Package
+	for _, pkg := range ws.Packages {
+		if pkg.Name == "@p/app" {
+			app = pkg
+		}
+	}
+
+	// --no-deps with test skips both self build and upstream ^build.
+	res, err := Run(ws, cfg, RunOptions{
+		Tasks:     []string{"test"},
+		Packages:  []workspace.Package{app},
+		NoDeps:    true,
+		NoCache:   true,
+		WSRoot:    root,
+		CacheRoot: filepath.Join(root, ".kb", "devkit"),
+	})
+	if err != nil {
+		t.Fatalf("Run test --no-deps: %v", err)
+	}
+	if !res.OK {
+		t.Fatalf("Run test --no-deps failed: %+v", res.Results)
+	}
+	if len(res.Results) != 1 || res.Results[0].Package != "@p/app" || res.Results[0].Task != "test" {
+		t.Fatalf("unexpected results for test --no-deps: %+v", res.Results)
+	}
+
+	// --no-deps with build skips upstream ^build closure.
+	res, err = Run(ws, cfg, RunOptions{
+		Tasks:     []string{"build"},
+		Packages:  []workspace.Package{app},
+		NoDeps:    true,
+		NoCache:   true,
+		WSRoot:    root,
+		CacheRoot: filepath.Join(root, ".kb", "devkit"),
+	})
+	if err != nil {
+		t.Fatalf("Run build --no-deps: %v", err)
+	}
+	if !res.OK {
+		t.Fatalf("Run build --no-deps failed: %+v", res.Results)
+	}
+	if len(res.Results) != 1 || res.Results[0].Package != "@p/app" || res.Results[0].Task != "build" {
+		t.Fatalf("unexpected results for build --no-deps: %+v", res.Results)
+	}
+
+	// --no-deps combined with --affected must fail clearly.
+	if _, err := Run(ws, cfg, RunOptions{
+		Tasks:    []string{"build"},
+		Affected: true,
+		NoDeps:   true,
+		WSRoot:   root,
+	}); err == nil {
+		t.Fatal("expected error when combining --no-deps with --affected")
+	}
+}

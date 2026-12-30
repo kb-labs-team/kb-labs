@@ -34,6 +34,7 @@ const qaCollections = [
   QA_COLLECTIONS.RUNS,
   QA_COLLECTIONS.FLAKY,
   QA_COLLECTIONS.APPROVALS,
+  QA_COLLECTIONS.CI_SLO,
 ];
 
 const platformServices = {

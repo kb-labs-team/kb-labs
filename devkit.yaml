@@ -600,8 +600,17 @@ run:
   # Upper bound on parallel tasks; memory admission may run fewer.
   concurrency: 8
   # Largest observed task-process RSS (2_536_468_480 bytes) in run 40424362740,
-  # from the 30-second resource samples: 2419 MiB.
+  # from the 30-second resource samples: 2419 MiB. Used as the fallback default
+  # when a package category is not listed in category_memory_mb.
   task_memory_mb: 2419
+  category_memory_mb:
+    ts-lib: 512
+    adapter: 512
+    core-runtime: 512
+    ts-app: 768
+    plugin-entry: 2048
+    spa: 2048
+    site-app: 2048
 
 # ──────────────────────────────────────────────────────────────────────────────
 # TASKS — execution engine (kb-devkit run <task>)

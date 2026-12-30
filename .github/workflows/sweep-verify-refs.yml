@@ -19,17 +19,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          cutoff=$(date -u -d '3 days ago' +%s)
-          gh api --paginate "repos/$GH_REPO/git/matching-refs/heads/verify/" --jq '.[].ref' |
-          while IFS= read -r full_ref; do
-            branch=${full_ref#refs/heads/}
-            suffix=${branch##*/}
-            created=${suffix%%-*}
-            [[ "$created" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || continue
-            created_epoch=$(date -u -d "${created:0:8} ${created:9:6} UTC" +%s)
-            if [ "$created_epoch" -lt "$cutoff" ]; then
-              encoded=$(printf '%s' "$branch" | sed 's#/#%2F#g')
-              gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$encoded"
-            fi
-          done
+        run: node scripts/ci/sweep-verify-refs.mjs --repo "$GH_REPO" --max-age-days 3

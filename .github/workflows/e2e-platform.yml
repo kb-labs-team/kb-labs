@@ -8,6 +8,16 @@ on:
         type: string
         required: false
         default: ''
+      prebuilt-dist-run-id:
+        description: Optional workflow run ID holding a verified workspace-dist-<sha> artifact
+        type: string
+        required: false
+        default: ''
+      prebuilt-dist-artifact:
+        description: Optional artifact name holding workspace-dist.tar and workspace-dist.manifest.json
+        type: string
+        required: false
+        default: ''
     secrets:
       KB_DEVKIT_REMOTE_CACHE_ENDPOINT:
         required: false
@@ -19,16 +29,14 @@ on:
         required: false
       KB_DEVKIT_REMOTE_CACHE_SECRET_KEY:
         required: false
-  workflow_run:
-    workflows: [Release Binaries]
-    types: [completed]
-    branches: [master]
+  schedule:
+    - cron: '0 */6 * * *'
   workflow_dispatch:
 
 concurrency:
   # Pinned nightly and release runs must not cancel one another merely because
   # they were dispatched from the same branch.
-  group: e2e-platform-${{ inputs.checkout-ref != '' && github.run_id || github.event.workflow_run.id || github.ref }}
+  group: e2e-platform-${{ inputs.checkout-ref != '' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -52,7 +60,6 @@ jobs:
           fi
 
   prepare:
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     uses: ./.github/workflows/reusable-e2e-platform-build.yml
     needs: [validate-source-sha]
     with:
@@ -61,6 +68,8 @@ jobs:
       # PR callers opt into the fast, addressable CAS. Main, scheduled, and
       # release-triggered runs are authoritative cold builds.
       cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
+      prebuilt-dist-run-id: ${{ inputs.prebuilt-dist-run-id }}
+      prebuilt-dist-artifact: ${{ inputs.prebuilt-dist-artifact }}
     secrets:
       KB_DEVKIT_REMOTE_CACHE_ENDPOINT: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_ENDPOINT }}
       KB_DEVKIT_REMOTE_CACHE_BUCKET: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_BUCKET }}
@@ -72,7 +81,6 @@ jobs:
 
   e2e:
     needs: prepare
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -84,7 +92,7 @@ jobs:
       e2e-package: "@kb-labs/e2e-${{ matrix.suite }}"
       health-url: http://localhost:4000/ready
       health-steps: 120
-      playwright-dir: e2e/plugins
+      playwright-dir: ${{ matrix.suite == 'studio' && 'e2e/studio' || '' }}
       compose-project: kb-e2e-ci-${{ matrix.suite }}
       prebuilt-artifact: e2e-platform-prebuilt-${{ github.run_id }}
       cache-mode: ${{ github.event_name == 'workflow_call' && inputs.checkout-ref == '' && 'read-write' || 'off' }}
@@ -93,7 +101,6 @@ jobs:
 
   e2e-mcp:
     needs: prepare
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     uses: ./.github/workflows/reusable-e2e-docker.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref }}
@@ -112,7 +119,6 @@ jobs:
   # label, which calls this workflow.
   e2e-auth:
     needs: prepare
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref }}
@@ -133,7 +139,6 @@ jobs:
 
   e2e-oauth:
     needs: prepare
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref }}

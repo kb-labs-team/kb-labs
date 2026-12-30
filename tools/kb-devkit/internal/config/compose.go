@@ -41,6 +41,16 @@ func mergeConfigs(base, child *DevkitConfig) *DevkitConfig {
 	if child.Run.TaskMemoryMB != 0 {
 		out.Run.TaskMemoryMB = child.Run.TaskMemoryMB
 	}
+	if len(child.Run.CategoryMemoryMB) > 0 {
+		merged := make(map[string]int, len(base.Run.CategoryMemoryMB)+len(child.Run.CategoryMemoryMB))
+		for k, v := range base.Run.CategoryMemoryMB {
+			merged[k] = v
+		}
+		for k, v := range child.Run.CategoryMemoryMB {
+			merged[k] = v
+		}
+		out.Run.CategoryMemoryMB = merged
+	}
 	if child.Affected.Strategy != "" {
 		out.Affected.Strategy = child.Affected.Strategy
 	}

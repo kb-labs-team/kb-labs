@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { verifyMarketplaceBundleBinding } from '../../tools/kb-create/scripts/deliver-marketplace-candidate.mjs';
-import { verifyCandidateBundle } from '../../plugins/release/dist/shared/candidate-bundle.js';
 import { readMarketplaceReleaseManifest } from '../../tools/kb-create/scripts/marketplace-release-manifest.mjs';
 import { readMarketplacePackageJSON, computeMarketplaceArtifactClosure } from '../../tools/kb-create/scripts/marketplace-release-artifact.mjs';
 import { configuredMarketplaceSources, readPlatformReleaseConfig, releaseFlowRootPackages, shippedPlatformPackageSet } from '../../tools/kb-create/scripts/platform-release-config.mjs';
@@ -232,7 +231,60 @@ function fileDigest(path, algorithm) {
     : hash.digest('hex');
 }
 
-export function validatePlatformBundle(bundleDir, planPath, candidate, config) {
+async function loadVerifyCandidateBundle() {
+  const { verifyCandidateBundle } = await import('../../plugins/release/dist/shared/candidate-bundle.js');
+  return verifyCandidateBundle;
+}
+
+export function verifyConfigParity(config) {
+  const plugins = config?.marketplacePlugins;
+  if (!Array.isArray(plugins)
+      || plugins.length !== EXPECTED_PLUGINS.length
+      || [...plugins].sort().join('\0') !== [...EXPECTED_PLUGINS].sort().join('\0')) {
+    const missing = EXPECTED_PLUGINS.filter(name => !Array.isArray(plugins) || !plugins.includes(name));
+    const extra = Array.isArray(plugins) ? plugins.filter(name => !EXPECTED_PLUGINS.includes(name)) : [];
+    const details = [
+      missing.length > 0 ? `missing=[${missing.join(', ')}]` : '',
+      extra.length > 0 ? `extra=[${extra.join(', ')}]` : '',
+    ].filter(Boolean).join(' ');
+    throw new Error(`platform release config no longer contains exactly the eight product plugin roots${details ? ` (${details})` : ''}`);
+  }
+  const marketplacePackages = config?.marketplacePackages;
+  if (!Array.isArray(marketplacePackages) || marketplacePackages.length === 0
+      || marketplacePackages.some(name => typeof name !== 'string' || name.length === 0)
+      || new Set(marketplacePackages).size !== marketplacePackages.length) {
+    throw new Error('platform release config must declare unique non-empty marketplacePackages');
+  }
+  const pluginSet = new Set(plugins);
+  const overlap = marketplacePackages.filter(name => pluginSet.has(name));
+  if (overlap.length > 0) {
+    throw new Error(`platform release config has overlapping marketplacePackages and marketplacePlugins: ${overlap.join(', ')}`);
+  }
+  const packageSet = new Set(marketplacePackages);
+  const configuredAdapters = [...new Set(
+    Object.values(config?.adapters ?? {})
+      .filter(value => typeof value === 'string' && value.length > 0)
+      .map(value => value.split('/').slice(0, value.startsWith('@') ? 2 : 1).join('/')),
+  )].sort();
+  const missingAdapters = configuredAdapters.filter(name => !packageSet.has(name));
+  if (missingAdapters.length > 0) {
+    throw new Error(`configured platform adapter root(s) missing from marketplace.packages: ${missingAdapters.join(', ')}`);
+  }
+  return {
+    schema: 'kb.journey.release-config-parity/v1',
+    status: 'PASS',
+    mode: 'config-parity',
+    plugins: [...plugins].sort(),
+    adapters: configuredAdapters,
+    marketplacePackages: [...marketplacePackages].sort(),
+  };
+}
+
+export function validatePlatformBundle(bundleDir, planPath, candidate, config, options = {}) {
+  const verifyCandidateBundle = options.verifyCandidateBundle;
+  if (typeof verifyCandidateBundle !== 'function') {
+    throw new Error('verifyCandidateBundle function is required for validatePlatformBundle');
+  }
   const provenancePath = join(bundleDir, 'provenance.json');
   const provenance = JSON.parse(readFileSync(provenancePath, 'utf8'));
   verifyCandidateRunIdentity({ platformProvenance: provenance,
@@ -459,7 +511,8 @@ export async function verifyDownloadedArtifacts(options) {
     ...(channel !== undefined ? { channel } : {}),
     ...(marketplaceSourceMode !== undefined ? { marketplaceSourceMode } : {}),
   };
-  const platformData = validatePlatformBundle(platformBundleDir, planPath, candidate, config);
+  const verifyCandidateBundle = await loadVerifyCandidateBundle();
+  const platformData = validatePlatformBundle(platformBundleDir, planPath, candidate, config, { verifyCandidateBundle });
   verifyMarketplaceBundleBinding(platformBundleDir, marketplaceDir);
   const marketplaceData = validateMarketplaceArtifact(marketplaceDir, platformBundleDir,
     candidate, config, platformData.platformNames, platformData.provenance);
@@ -499,6 +552,20 @@ export function writeEvidenceFile(evidencePath, result) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  const mode = args.mode ?? 'full';
+  if (mode === 'config-parity') {
+    const workspaceRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+    const releaseConfigPath = args['release-config']
+      ? resolve(args['release-config'])
+      : join(workspaceRoot, 'tools/kb-create/config/platform-release.jsonc');
+    const config = readPlatformReleaseConfig(releaseConfigPath);
+    const result = verifyConfigParity(config);
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return;
+  }
+  if (mode !== 'full') {
+    throw new Error(`unsupported verification mode: ${mode}`);
+  }
   const result = await verifyDownloadedArtifacts({
     candidateId: requireValue(args['candidate-id'], '--candidate-id'),
     commitSha: requireValue(args['commit-sha'], '--commit-sha'),

@@ -182,18 +182,19 @@ if [[ "$flow" == platform ]]; then
     marketplace_candidate_id="preflight-${commit_sha:0:9}"
     marketplace_run_id=0
   fi
+  platform_roots="$(node tools/kb-create/scripts/release-flow-roots.mjs platform)"
   marketplace_roots="$(node tools/kb-create/scripts/release-flow-roots.mjs marketplace)"
   test -n "$marketplace_roots"
   platform_build_dev_deps="$(node tools/kb-create/scripts/release-flow-roots.mjs platform --build-dev-deps)"
-  prebuild_packages="$marketplace_roots"
-  if [[ -n "$platform_build_dev_deps" ]]; then
-    prebuild_packages="${prebuild_packages},${platform_build_dev_deps}"
-  fi
-  run_step ./tools/kb-devkit/kb-devkit run build --packages "$prebuild_packages" --no-cache
+  build_packages="$(printf '%s\n' "$platform_roots" "$marketplace_roots" "$platform_build_dev_deps" \
+    | tr ',' '\n' | sed '/^[[:space:]]*$/d' | sort -u | paste -sd, -)"
+  test -n "$build_packages"
+  run_step env NODE_ENV=production ./tools/kb-devkit/kb-devkit run build --packages "$build_packages" --no-cache
+  export KBLABS_RELEASE_PREBUILT_PACKAGES="$build_packages"
 else
   flow_build_dev_deps="$(node tools/kb-create/scripts/release-flow-roots.mjs "$flow" --build-dev-deps)"
   if [[ -n "$flow_build_dev_deps" ]]; then
-    run_step ./tools/kb-devkit/kb-devkit run build --packages "$flow_build_dev_deps" --no-cache
+    run_step env NODE_ENV=production ./tools/kb-devkit/kb-devkit run build --packages "$flow_build_dev_deps" --no-cache
   fi
 fi
 
