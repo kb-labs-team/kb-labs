@@ -234,7 +234,7 @@ export interface LLMEndEvent extends AgentEventBase {
     model?: string;
     cachedTokens?: number;
     costUsd?: number;
-    tokensUsed: number;
+    tokensUsed?: number;
     /** Prompt tokens for this LLM call (for debugging). */
     promptTokens?: number;
     /** Completion tokens for this LLM call (for debugging). */

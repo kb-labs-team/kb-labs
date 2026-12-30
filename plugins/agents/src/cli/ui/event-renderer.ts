@@ -348,7 +348,7 @@ export function createEventRenderer(options: {
           const linePrefix = getLinePrefix(state);
           const stopLabel = event.data.stopReason ? `, stop=${event.data.stopReason}` : '';
           console.log(linePrefix + renderBoxLine(
-            `${color.accent(symbols.thinking)} Thought ${color.dim(`(${formatDuration(event.data.durationMs)}, ${event.data.tokensUsed} tok${stopLabel})`)}`,
+            `${color.accent(symbols.thinking)} Thought ${color.dim(`(${formatDuration(event.data.durationMs)}, ${event.data.tokensUsed ?? 'unknown'} tok${stopLabel})`)}`,
             color.primary
           ));
 

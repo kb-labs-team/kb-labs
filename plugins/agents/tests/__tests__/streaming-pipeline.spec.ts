@@ -87,14 +87,14 @@ describe('streaming pipeline', () => {
     expect(patches.some(patch => patch.kind === 'turn:step:updated')).toBe(true);
   });
   // case: S-472.7
-  it('traces the filtered request rather than the discarded messages', async () => {
+  it.each([true, false])('records filtered requests only in explicit debug mode (%s)', async debug => {
     const eventBus = createEventBus();
     const seen: unknown[] = [];
     eventBus.on('llm:debug', event => { seen.push(event.messages); });
     const run: RunContext = {
       task: 'Check', tier: 'medium', messages: [], tools: [],
       iteration: 1, maxIterations: 3, aborted: false, abortSignal: new AbortController().signal,
-      requestId: 'filtered', meta: new ContextMetaImpl(), eventBus, debug: true,
+      requestId: 'filtered', meta: new ContextMetaImpl(), eventBus, debug,
     };
     const observer = new ObservabilityMiddleware('agent', undefined, 'session', () => {});
     const pipeline = new MiddlewarePipeline([observer, {
@@ -111,7 +111,7 @@ describe('streaming pipeline', () => {
     await pipeline.onStart(run);
     const context = new LoopContextImpl(run, [{ role: 'user', content: 'discarded' }], llm, pipeline, new ToolExecutor(new ToolManager(), [], []), () => {}, async () => null);
     await context.callLLM();
-    expect(seen).toEqual([[{ role: 'user', content: 'sent' }]]);
+    expect(seen).toEqual(debug ? [[{ role: 'user', content: 'sent' }]] : []);
   });
 
   // case: S-365.3
@@ -217,3 +217,21 @@ it.each(['resume', 'eof', 'persistent', 'partial', 'cancel', 'deadline', 'permis
       expect(chunks).toEqual(mode === 'partial' ? ['sent'] : []);
     }
   });
+
+// case: S-472.7
+it('keeps missing provider counters distinct from reported zeroes', () => {
+  const events: import('../../src/contracts/index.js').AgentEvent[] = [];
+  const observer = new ObservabilityMiddleware('agent', undefined, 'session', event => { events.push(event); });
+  const run: RunContext = {
+    task: 'Check', tier: 'medium', messages: [], tools: [],
+    iteration: 1, maxIterations: 3, aborted: false, abortSignal: new AbortController().signal,
+    requestId: 'total', meta: new ContextMetaImpl(), eventBus: createEventBus(), debug: false,
+  };
+  observer.onStart(run);
+  for (const usage of [undefined, { promptTokens: 0, completionTokens: 0 }]) {
+    const context: Parameters<typeof observer.afterLLMCall>[0] = { run, messages: [], tools: [] };
+    observer.afterLLMCall(context, { content: 'ok', toolCalls: [], usage });
+  }
+  expect(events.flatMap(e => e.type === 'llm:end' ? [[e.data.promptTokens, e.data.completionTokens]] : []))
+    .toEqual([[undefined, undefined], [0, 0]]);
+});

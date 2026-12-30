@@ -239,5 +239,7 @@ it('writes the Studio run index and compact trace without a second copy of conve
   expect(sessionTrace).toContain('llm:end');
   expect(sessionTrace).not.toMatch(/Private request|Private answer|llm:debug|llm:stream/);
   const session = RunManager.get(result.runId)!.sessionManager;
-  expect(JSON.stringify(await session.getSessionEvents(result.sessionId))).toContain('Private answer 8002');
+  const transcript = await session.getSessionEvents(result.sessionId);
+  expect(JSON.stringify(transcript)).toContain('Private answer 8002');
+  expect(transcript.some(event => event.type === 'llm:debug')).toBe(false);
 });

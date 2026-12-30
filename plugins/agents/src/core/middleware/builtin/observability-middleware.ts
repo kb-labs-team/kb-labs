@@ -161,14 +161,16 @@ export class ObservabilityMiddleware {
       } as AgentEvent);
     });
     ctx.eventBus.on('llm:end', (d) => {
-      this._totalTokens += d.promptTokens + d.completionTokens;
+      const tokensUsed = d.promptTokens !== undefined && d.completionTokens !== undefined
+        ? d.promptTokens + d.completionTokens : undefined;
+      this._totalTokens += tokensUsed ?? 0;
       this._emit({
         ...makeBase('llm:end', this.agentId, this.parentAgentId, this.sessionId),
         data: {
           model: d.model,
           cachedTokens: d.cachedTokens,
           costUsd: d.costUsd,
-          tokensUsed: d.promptTokens + d.completionTokens,
+          tokensUsed,
           promptTokens: d.promptTokens,
           completionTokens: d.completionTokens,
           durationMs: d.durationMs,
@@ -207,6 +209,7 @@ export class ObservabilityMiddleware {
     });
 
     ctx.eventBus.on('llm:debug', (d) => {
+      if (!ctx.debug) { return; }
       this._emit({
         ...makeBase('llm:debug' as AgentEvent['type'], this.agentId, this.parentAgentId, this.sessionId),
         data: d,
@@ -318,8 +321,8 @@ export class ObservabilityMiddleware {
       cachedTokens: result.usage?.cachedTokens,
       costUsd: result.usage?.costUsd,
       iteration: ctx.run.iteration,
-      promptTokens: result.usage?.promptTokens ?? 0,
-      completionTokens: result.usage?.completionTokens ?? 0,
+      promptTokens: result.usage?.promptTokens,
+      completionTokens: result.usage?.completionTokens,
       stopReason: result.stopReason ?? 'unknown',
       hasToolCalls: (result.toolCalls?.length ?? 0) > 0,
       toolCallCount: result.toolCalls?.length ?? 0,
@@ -327,6 +330,7 @@ export class ObservabilityMiddleware {
       content: result.content,
     });
 
+    if (!ctx.run.debug) { return; }
     // afterLLMCall receives the effective, filtered request.
     ctx.run.eventBus.emit('llm:debug', {
       iteration: ctx.run.iteration,
