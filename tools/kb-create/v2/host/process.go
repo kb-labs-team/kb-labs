@@ -178,8 +178,9 @@ type ProcessRunner struct {
 	PlatformRoot   string
 	TreeRoot       string
 	Identity       ProcessIdentity
-	Operation      string
-	pinnedVersion  bool
+	Operation          string
+	pinnedVersion      bool
+	DeferHealthyRecord bool
 	// HTTP and PollInterval exist for tests; zero values use sane defaults.
 	HTTP           *http.Client
 	PollInterval   time.Duration
@@ -435,20 +436,49 @@ func (r *ProcessRunner) Start(ctx context.Context) (Info, error) {
 	}
 	// A recovered host can run from a retained tree while another version
 	// is still selected for restart. Its health cannot confirm that selection.
-	if !r.pinnedVersion {
-		layout, layoutErr := versionroot.New(r.InstallRoot)
-		if layoutErr == nil && layout.ValidateFast() == nil {
-			if err := layout.RecordHealthy(); err != nil {
-				r.kill(record.PID)
-				return Info{}, err
-			}
-			if err := layout.Retain(record.TreeRoot); err != nil {
-				r.kill(record.PID)
-				return Info{}, err
-			}
+	// Supervisors also defer healthy promotion until extra version/boot checks pass.
+	if !r.pinnedVersion && !r.DeferHealthyRecord {
+		if err := r.ConfirmHealthyWithPID(record.PID); err != nil {
+			return Info{}, err
 		}
 	}
 	return Info{Runner: r.Name(), PID: record.PID, HealthURL: r.Spec.HealthURL, ControlAddress: r.ControlAddress}, nil
+}
+
+// ConfirmHealthy promotes the active version root as last-known-good and retains
+// this runner's tree root. Callers that set DeferHealthyRecord must call this
+// only after post-start version and boot verification succeeds.
+func (r *ProcessRunner) ConfirmHealthy() error {
+	if r.pinnedVersion {
+		return nil
+	}
+	layout, layoutErr := versionroot.New(r.InstallRoot)
+	if layoutErr != nil || layout.ValidateFast() != nil {
+		return layoutErr
+	}
+	if err := layout.RecordHealthy(); err != nil {
+		return err
+	}
+	return layout.Retain(r.TreeRoot)
+}
+
+// ConfirmHealthyWithPID promotes the active version root and kills pid on failure.
+func (r *ProcessRunner) ConfirmHealthyWithPID(pid int) error {
+	if r.pinnedVersion {
+		return nil
+	}
+	layout, layoutErr := versionroot.New(r.InstallRoot)
+	if layoutErr == nil && layout.ValidateFast() == nil {
+		if err := layout.RecordHealthy(); err != nil {
+			r.kill(pid)
+			return err
+		}
+		if err := layout.Retain(r.TreeRoot); err != nil {
+			r.kill(pid)
+			return err
+		}
+	}
+	return nil
 }
 
 // RunTool runs the platform's recovery tool to completion, in the host's

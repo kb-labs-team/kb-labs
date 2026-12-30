@@ -15,6 +15,13 @@ Optional trailing task tag: [TASK-123].
 
 <!-- Concise summary of real behavioral verification (no raw test-runner log dumps). -->
 
+## Live Verification & Real-Data Journey
+
+<!-- Required for acceptance & merge (write N/A with reason only for non-user-facing docs/chore/refactor PRs). -->
+- Live run executed against real services/binaries: <!-- yes/no + exact command/stand/target -->
+- Real-data Journey added or updated: <!-- yes/no + spec/suite path (or why existing Journey already covers it) -->
+- Post-action liveness & failure path verified: <!-- what proves the platform actually works beyond /health 200 -->
+
 ## Reference
 
 <!-- Plan, issue, ADR, or KB Labs Studio workflow run reference. -->

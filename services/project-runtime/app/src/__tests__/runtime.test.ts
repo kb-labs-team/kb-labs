@@ -280,6 +280,7 @@ async function startRuntime(options: {
   modules?: readonly ProjectRuntimeModule[];
   executionMode?: "in-process";
   prepareProject?: (root: string) => Promise<void>;
+  onReady?: (address: { host: string; port: number }) => Promise<void> | void;
 } = {}): Promise<Running> {
   const dir = await mkdtemp(join(tmpdir(), "kb-runtime-config-"));
   await mkdir(join(dir, ".kb"), { recursive: true });
@@ -356,8 +357,9 @@ async function startRuntime(options: {
         listen: { host: "127.0.0.1", port: 0 },
         token: TOKEN,
         modules: options.modules ?? [echoModule("rest"), echoModule("workflow")],
-        onReady: (address) => {
+        onReady: async (address) => {
           guardPort = address.port;
+          await options.onReady?.(address);
         },
         moduleUrl: launcherModuleUrl,
       }),
@@ -739,5 +741,56 @@ describe("project runtime composition (real runHost, minimal modules)", () => {
     await expect(
       startRuntime({ env: { KB_SOCKET_PATH: join(tmpdir(), "kb-x.sock") } }),
     ).rejects.toThrow(/KB_SOCKET_PATH/);
+  });
+
+  // case: S-242.5
+  it("triggers worker-pool prewarm non-blocking after onReady without delaying health", async () => {
+    let startCalls = 0;
+    let resolveStart!: (value: { status: "ready" }) => void;
+    let startReturned = false;
+    let onReadyCalled = false;
+    let onReadySawStartCalled = false;
+    const prewarmModule: ProjectRuntimeModule = {
+      manifest: DEFAULT_PROJECT_MODULES[0]!.manifest,
+      setup: async (ctx) => {
+        const srv = createServer((_req, res) => { res.writeHead(200); res.end("ok"); });
+        await new Promise<void>((resolve) => { srv.listen(0, "127.0.0.1", resolve); });
+        const addr = srv.address();
+        if (!addr || typeof addr === "string") { throw new Error("Expected TCP address"); }
+        await ctx.publishListenAddress({ host: "127.0.0.1", port: addr.port });
+        // Attach a minimal worker-pool backend spy onto the real platform container.
+        Object.defineProperty(ctx.platform, "hasExecutionBackend", { configurable: true, get: () => true });
+        Object.defineProperty(ctx.platform, "executionBackend", {
+          configurable: true,
+          get: () => ({
+            executionMode: "worker-pool",
+            start: () => {
+              startCalls += 1;
+              return new Promise<{ status: "ready" }>((resolve) => {
+                resolveStart = (value) => { startReturned = true; resolve(value); };
+              });
+            },
+          }),
+        });
+        return () => new Promise<void>((resolve) => { srv.close(() => resolve()); });
+      },
+    };
+    const running = await startRuntime({
+      modules: [prewarmModule],
+      onReady: async () => { onReadyCalled = true; onReadySawStartCalled = startCalls > 0; },
+    });
+    try {
+      expect(onReadyCalled).toBe(true);
+      expect(onReadySawStartCalled).toBe(false);
+      expect(startCalls).toBe(1);
+      expect(startReturned).toBe(false);
+      const health = await fetch(`${running.base}${RUNTIME_HEALTH_PATH}`, {
+        headers: { [RUNTIME_TOKEN_HEADER]: TOKEN },
+      });
+      expect(health.status).toBe(200);
+      resolveStart({ status: "ready" });
+    } finally {
+      await running.stop();
+    }
   });
 });

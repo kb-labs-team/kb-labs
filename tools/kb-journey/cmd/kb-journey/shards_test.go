@@ -119,7 +119,7 @@ func TestCLIShardsCommands(t *testing.T) {
 			Count      int `json:"count"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &valAllEnv); err != nil || !valAllEnv.Ok || valAllEnv.Data.ShardCount != 15 || valAllEnv.Data.Count != 37 {
+	if err := json.Unmarshal(stdout.Bytes(), &valAllEnv); err != nil || !valAllEnv.Ok || valAllEnv.Data.ShardCount != 15 || valAllEnv.Data.Count != 38 {
 		t.Fatalf("unexpected validate-all payload: %s (err=%v)", stdout.String(), err)
 	}
 

@@ -546,4 +546,30 @@
   for (const server of servers) {
     void probeServer(server);
   }
+
+  // Quiet offline app-version & actionable update indicator (S-474.12).
+  const versionIndicator = document.getElementById('app-version-indicator');
+  if (versionIndicator && host?.getAppUpdateStatus) {
+    void host.getAppUpdateStatus().then((status) => {
+      if (!status) return;
+      if (status.available && status.latestVersion) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-ghost';
+        btn.textContent = `v${status.currentVersion} · Update to ${status.latestVersion}`;
+        btn.addEventListener('click', () => {
+          if (status.canInstall && host.requestAppUpdate) {
+            void host.requestAppUpdate();
+          } else if (status.downloadUrl && host.openExternal) {
+            void host.openExternal(status.downloadUrl);
+          }
+        });
+        versionIndicator.replaceChildren(btn);
+      } else {
+        versionIndicator.textContent = `v${status.currentVersion}`;
+      }
+    }).catch(() => {});
+  } else if (versionIndicator && host?.appVersion) {
+    versionIndicator.textContent = `v${host.appVersion}`;
+  }
 })();

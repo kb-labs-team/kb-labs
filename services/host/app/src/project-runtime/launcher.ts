@@ -287,7 +287,30 @@ export function probeRuntime(runtime: RuntimeProcess): Promise<boolean> {
   if (!hasValidRuntimeAddress(runtime.address)) {
     return Promise.resolve(false);
   }
+  const PROBE_TIMEOUT_MS = 2000;
+  const startedAt = Date.now();
   return new Promise((resolve) => {
+    let settled = false;
+    let deadlineTimer: NodeJS.Timeout | undefined;
+    const finish = (ok: boolean, statusCode?: number, body?: string): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = undefined;
+      }
+      if (
+        statusCode !== undefined
+        && body !== undefined
+        && "recordHealthStatus" in runtime
+        && typeof runtime.recordHealthStatus === "function"
+      ) {
+        runtime.recordHealthStatus(statusCode, body);
+      }
+      resolve(ok);
+    };
     const req = httpRequest(
       {
         host: runtime.address.host,
@@ -295,7 +318,7 @@ export function probeRuntime(runtime: RuntimeProcess): Promise<boolean> {
         path: RUNTIME_HEALTH_PATH,
         method: "GET",
         headers: { [RUNTIME_TOKEN_HEADER]: runtime.token },
-        timeout: 2000,
+        timeout: PROBE_TIMEOUT_MS,
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -311,18 +334,62 @@ export function probeRuntime(runtime: RuntimeProcess): Promise<boolean> {
         });
         res.once("end", () => {
           const body = Buffer.concat(chunks).toString("utf8");
-          if ("recordHealthStatus" in runtime && typeof runtime.recordHealthStatus === "function") {
-            runtime.recordHealthStatus(res.statusCode ?? 0, body);
+          finish(res.statusCode === 200, res.statusCode ?? 0, body);
+        });
+        res.once("error", (error: NodeJS.ErrnoException) => {
+          finish(
+            false,
+            0,
+            JSON.stringify({
+              reason: "error",
+              code: error.code,
+              message: error.message,
+              durationMs: Date.now() - startedAt,
+            }),
+          );
+        });
+        res.once("close", () => {
+          if (!res.complete) {
+            finish(
+              false,
+              0,
+              JSON.stringify({
+                reason: "interrupted",
+                statusCode: res.statusCode ?? 0,
+                durationMs: Date.now() - startedAt,
+              }),
+            );
           }
-          resolve(res.statusCode === 200);
         });
       },
     );
-    req.once("timeout", () => {
+    const onTimeout = (): void => {
+      finish(
+        false,
+        0,
+        JSON.stringify({
+          reason: "timeout",
+          durationMs: Date.now() - startedAt,
+          timeoutMs: PROBE_TIMEOUT_MS,
+        }),
+      );
       req.destroy();
-      resolve(false);
+    };
+    deadlineTimer = setTimeout(onTimeout, PROBE_TIMEOUT_MS + 100);
+    deadlineTimer.unref?.();
+    req.once("timeout", onTimeout);
+    req.once("error", (error: NodeJS.ErrnoException) => {
+      finish(
+        false,
+        0,
+        JSON.stringify({
+          reason: "error",
+          code: error.code,
+          message: error.message,
+          durationMs: Date.now() - startedAt,
+        }),
+      );
     });
-    req.once("error", () => resolve(false));
     req.end();
   });
 }

@@ -92,6 +92,11 @@ import { createPluginSettingsRoutes } from "./plugin-settings-routes.js";
 import { createLauncherControlClient, type LauncherControlClient } from "./launcher-control-client.js";
 import { buildPlatformAdminMeta, createPlatformAdaptersRoutes } from "./platform-adapters-routes.js";
 import {
+  createPlatformUpdatesRoutes,
+  readInstalledReceiptVersion,
+  readMarketplaceV3InstalledPlugins,
+} from "./platform-updates-routes.js";
+import {
   authorizeMcpProposalActor,
   createPlatformMcpRoutes,
   resolveMultiTenantHostFlag,
@@ -922,6 +927,9 @@ export async function createHostConfig(
         logger,
       });
       const bootId = randomUUID();
+      const installedReceipt = await readInstalledReceiptVersion(ctx.platformRoot);
+      const runningPlatformVersion =
+        installedReceipt?.version || process.env.KB_PLATFORM_VERSION || undefined;
       const activeConfigRevision = await readLivePlatformConfigRevision(ctx.platformRoot)
         .then((snap) => snap.revision)
         .catch(() => "unknown");
@@ -955,6 +963,46 @@ export async function createHostConfig(
           }));
         },
         getActiveConfigRevision: async () => activeConfigRevision,
+      });
+
+      const platformUpdatesRoutes = createPlatformUpdatesRoutes({
+        platformRoot: ctx.platformRoot,
+        bootId,
+        authEnabled,
+        multiTenantHost,
+        launcherClient,
+        platformConfig: ctx.runtime.effectiveConfig as Record<string, unknown> | undefined,
+        getRbac: () =>
+          hostRbacDeps
+            ? {
+                pdp: hostRbacDeps.pdp,
+                securityAudit: hostRbacDeps.securityAudit,
+                bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
+              }
+            : undefined,
+        listInstalledExtensions: async () => {
+          const discovered = await discoverAdapters(ctx.platformRoot);
+          const adapters = [...discovered.values()].map((entry) => {
+            const manifest = entry.module.manifest as unknown as Record<string, unknown>;
+            const compat = typeof manifest.compatibility === "object" && manifest.compatibility !== null
+              ? (manifest.compatibility as Record<string, unknown>)
+              : undefined;
+            return {
+              id: entry.packageName,
+              name:
+                typeof manifest.name === "string" && manifest.name.trim()
+                  ? manifest.name
+                  : entry.packageName,
+              kind: "adapter" as const,
+              version: entry.module.manifest.version,
+              required: true,
+              ...(typeof compat?.platformRange === "string" ? { platformRange: compat.platformRange } : {}),
+              ...(typeof compat?.sdkRange === "string" ? { sdkRange: compat.sdkRange } : {}),
+            };
+          });
+          const plugins = readMarketplaceV3InstalledPlugins(ctx.platformRoot);
+          return [...adapters, ...plugins];
+        },
       });
 
       const resolveGatewayOrigin = (): string => {
@@ -1130,6 +1178,7 @@ export async function createHostConfig(
           platformAdmin: {
             bootId,
             activeConfigRevision,
+            ...(runningPlatformVersion ? { platformVersion: runningPlatformVersion } : {}),
             getAdminMeta: () =>
               buildPlatformAdminMeta({
                 platformRoot: ctx.platformRoot,
@@ -1236,6 +1285,7 @@ export async function createHostConfig(
             pluginRegistryRoutes,
             pluginSettingsRoutes,
             platformAdaptersRoutes,
+            platformUpdatesRoutes,
             platformMcpRoutes,
             ...pluginsRoutes,
           ),

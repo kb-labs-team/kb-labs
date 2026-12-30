@@ -8,6 +8,7 @@ import { useNavigationItems } from '@/providers/navigation-items-provider';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
 import { EMPTY_NAVIGATION_PREFERENCES } from '@/utils/navigation-settings-migration';
 import { getOrderedSections } from '@/utils/build-apps-navigation';
+import { splitPinnedNavigation } from '@/utils/navigation-pins';
 import styles from '../pages/settings.module.css';
 
 const DEFAULT_SECTION_VALUE = '__default__';
@@ -33,6 +34,13 @@ export function NavigationSettings() {
   );
   const [deleteSectionTarget, setDeleteSectionTarget] = React.useState<{ id: string; label: string } | null>(null);
   const [resetOpen, setResetOpen] = React.useState(false);
+  const [draggedPinKey, setDraggedPinKey] = React.useState<string | null>(null);
+  const [dropTargetPinKey, setDropTargetPinKey] = React.useState<string | null>(null);
+
+  const pinnedItems = React.useMemo(
+    () => splitPinnedNavigation(availableItems as Parameters<typeof splitPinnedNavigation>[0], nav.pinnedKeys).pinned,
+    [availableItems, nav.pinnedKeys],
+  );
 
   const hasCustomizations =
     nav.pinnedKeys.length > 0 ||
@@ -97,6 +105,33 @@ export function NavigationSettings() {
       ? [...new Set([...nav.pinnedKeys, key])]
       : nav.pinnedKeys.filter((item) => item !== key);
     updateNav({ pinnedKeys: next });
+  };
+
+  const applyPinnedOrder = (nextVisibleKeys: string[]) => {
+    const visibleSet = new Set(availableItems.map((item) => item.key));
+    const hiddenPinnedKeys = nav.pinnedKeys.filter((key) => !visibleSet.has(key));
+    updateNav({ pinnedKeys: [...new Set([...nextVisibleKeys, ...hiddenPinnedKeys])] });
+  };
+
+  const movePinned = (index: number, direction: -1 | 1) => {
+    const nextIndex = index + direction;
+    if (nextIndex < 0 || nextIndex >= pinnedItems.length) { return; }
+    const nextKeys = pinnedItems.map((item) => item.key);
+    const current = nextKeys[index]!;
+    nextKeys[index] = nextKeys[nextIndex]!;
+    nextKeys[nextIndex] = current;
+    applyPinnedOrder(nextKeys);
+  };
+
+  const reorderPinned = (fromKey: string, toKey: string) => {
+    if (fromKey === toKey) { return; }
+    const keys = pinnedItems.map((item) => item.key);
+    const fromIndex = keys.indexOf(fromKey);
+    const toIndex = keys.indexOf(toKey);
+    if (fromIndex === -1 || toIndex === -1) { return; }
+    const [moved] = keys.splice(fromIndex, 1);
+    keys.splice(toIndex, 0, moved!);
+    applyPinnedOrder(keys);
   };
 
   const toggleHidden = (key: string, checked: boolean) => {
@@ -166,6 +201,98 @@ export function NavigationSettings() {
           </div>
         </div>
       </section>
+
+      {pinnedItems.length > 0 && (
+        <section className={styles.panelSection}>
+          <div className={styles.panelSectionHeader}>
+            <h2>{t('settings.navigation.pinnedHeading', undefined, 'Pinned on rail')}</h2>
+            <p>{t('settings.navigation.pinnedDescription', undefined, 'Reorder apps pinned to the sidebar rail and mobile dock. Drag rows or use the arrows.')}</p>
+          </div>
+          <div className={styles.panel}>
+            {pinnedItems.map((item, index) => {
+              const isDragging = draggedPinKey === item.key;
+              const isDropTarget = dropTargetPinKey === item.key && draggedPinKey !== item.key;
+              const rowClassName = [
+                styles.pinnedRow,
+                isDragging ? styles.pinnedRowDragging : '',
+                isDropTarget ? styles.pinnedRowDropTarget : '',
+              ].filter(Boolean).join(' ');
+              return (
+                <div
+                  key={item.key}
+                  data-testid="pinned-nav-row"
+                  className={rowClassName}
+                  draggable
+                  onDragStart={(event) => {
+                    setDraggedPinKey(item.key);
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('text/plain', item.key);
+                  }}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                    if (dropTargetPinKey !== item.key) {
+                      setDropTargetPinKey(item.key);
+                    }
+                  }}
+                  onDragLeave={() => {
+                    if (dropTargetPinKey === item.key) {
+                      setDropTargetPinKey(null);
+                    }
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const sourceKey = draggedPinKey || event.dataTransfer.getData('text/plain');
+                    if (sourceKey) {
+                      reorderPinned(sourceKey, item.key);
+                    }
+                    setDraggedPinKey(null);
+                    setDropTargetPinKey(null);
+                  }}
+                  onDragEnd={() => {
+                    setDraggedPinKey(null);
+                    setDropTargetPinKey(null);
+                  }}
+                >
+                  <div className={styles.pinnedRowLead}>
+                    <span
+                      className={styles.pinnedDragHandle}
+                      aria-label={t('settings.navigation.dragPinnedAria', { label: item.label }, 'Drag {label} to reorder')}
+                    >
+                      <UIIcon name="grip-vertical" size="sm" />
+                    </span>
+                    <span className={styles.pinnedRowIndex}>{index + 1}</span>
+                    {item.icon && <span className={styles.pinnedRowIcon}>{item.icon}</span>}
+                    <span className={styles.pinnedRowTitle}>{item.label}</span>
+                  </div>
+                  <div className={styles.sectionRowControls}>
+                    <UIButton
+                      size="small"
+                      aria-label={t('settings.navigation.movePinnedUp', { label: item.label }, 'Move pinned {label} up')}
+                      icon={<UIIcon name="ArrowUpOutlined" />}
+                      disabled={index === 0}
+                      onClick={() => movePinned(index, -1)}
+                    />
+                    <UIButton
+                      size="small"
+                      aria-label={t('settings.navigation.movePinnedDown', { label: item.label }, 'Move pinned {label} down')}
+                      icon={<UIIcon name="ArrowDownOutlined" />}
+                      disabled={index === pinnedItems.length - 1}
+                      onClick={() => movePinned(index, 1)}
+                    />
+                    <UIButton
+                      size="small"
+                      aria-label={t('settings.navigation.unpinApp', { label: item.label }, 'Unpin {label}')}
+                      icon={<UIIcon name="CloseOutlined" />}
+                      onClick={() => togglePin(item.key, false)}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <section className={styles.panelSection}>
         <div className={styles.panelSectionHeader}>

@@ -2729,3 +2729,319 @@ function sanitizeSourceUrl(value: string): string {
   url.pathname = url.pathname.replace(/\/+$/, '');
   return url.toString().replace(/\/$/, '');
 }
+
+const SAFE_NPM_PACKAGE_NAME_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
+const SAFE_SEMVER_VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const DISALLOWED_DEP_PROTOCOL_RE = /^(?:file|link|portal|workspace|patch|git|git\+[a-z0-9]+|https?|github|bitbucket|gitlab):/i;
+const SAFE_DEP_RANGE_RE = /^(?:[v=^~<>]*\d+(?:\.(?:\d+|x|X|\*))?(?:\.(?:\d+|x|X|\*))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|\*|[xX])(?:\s+(?:[v=^~<>]*\d+(?:\.(?:\d+|x|X|\*))?(?:\.(?:\d+|x|X|\*))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|\|\|))*$/;
+
+function parseCoreSemver(version: string): [number, number, number, string | undefined] | null {
+  const match = SAFE_SEMVER_VERSION_RE.exec(version.trim());
+  if (!match) { return null; }
+  return [Number(match[1]), Number(match[2]), Number(match[3]), match[4]];
+}
+
+function comparePrerelease(a: string, b: string): number {
+  const left = a.split('.');
+  const right = b.split('.');
+  const length = Math.min(left.length, right.length);
+  for (let i = 0; i < length; i++) {
+    const x = left[i]!;
+    const y = right[i]!;
+    if (x === y) { continue; }
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    if (xNum && yNum) {
+      const bx = BigInt(x);
+      const by = BigInt(y);
+      return bx < by ? -1 : bx > by ? 1 : 0;
+    }
+    if (xNum) { return -1; }
+    if (yNum) { return 1; }
+    return x < y ? -1 : 1;
+  }
+  return left.length - right.length;
+}
+
+function compareCoreSemver(a: [number, number, number, string | undefined], b: [number, number, number, string | undefined]): number {
+  if (a[0] !== b[0]) { return a[0] - b[0]; }
+  if (a[1] !== b[1]) { return a[1] - b[1]; }
+  if (a[2] !== b[2]) { return a[2] - b[2]; }
+  if (a[3] === b[3]) { return 0; }
+  if (!a[3]) { return 1; }
+  if (!b[3]) { return -1; }
+  return comparePrerelease(a[3], b[3]);
+}
+
+/**
+ * Conservative check whether an already-installed root dependency version satisfies
+ * a declared range. Returns false on complex/unknown ranges so pnpm resolves them.
+ */
+function satisfiesInstalledRange(installedVersion: string, rawRange: string): boolean {
+  const range = rawRange.trim();
+  const installed = parseCoreSemver(installedVersion);
+  if (!installed) { return false; }
+  const hasPrerelease = installed[3] !== undefined;
+  if (range === 'workspace:*' || range === 'workspace:^' || range === 'workspace:~') {
+    return true;
+  }
+  if (range === '*') {
+    return !hasPrerelease;
+  }
+  const sameTuple = (target: [number, number, number, string | undefined]) =>
+    installed[0] === target[0] && installed[1] === target[1] && installed[2] === target[2];
+  const prereleaseAllowed = (target: [number, number, number, string | undefined]) =>
+    !hasPrerelease || (target[3] !== undefined && sameTuple(target));
+  if (range.startsWith('^')) {
+    const target = parseCoreSemver(range.slice(1));
+    if (!target || !prereleaseAllowed(target) || compareCoreSemver(installed, target) < 0) { return false; }
+    if (target[0] > 0) { return installed[0] === target[0]; }
+    if (target[1] > 0) { return installed[0] === 0 && installed[1] === target[1]; }
+    return installed[0] === 0 && installed[1] === 0 && installed[2] === target[2];
+  }
+  if (range.startsWith('~')) {
+    const target = parseCoreSemver(range.slice(1));
+    if (!target || !prereleaseAllowed(target) || compareCoreSemver(installed, target) < 0) { return false; }
+    return installed[0] === target[0] && installed[1] === target[1];
+  }
+  if (range.startsWith('>=')) {
+    const target = parseCoreSemver(range.slice(2));
+    if (!target || !prereleaseAllowed(target)) { return false; }
+    return compareCoreSemver(installed, target) >= 0;
+  }
+  const exact = parseCoreSemver(range);
+  if (exact) {
+    return compareCoreSemver(installed, exact) === 0;
+  }
+  return false;
+}
+
+async function resolveSatisfiedRootPackage(
+  realInstallRoot: string,
+  excludedRoots: readonly string[],
+  depName: string,
+  rawRange: string,
+): Promise<boolean> {
+  // Never satisfy a dependency from the package's own node_modules (previous or
+  // staged copy); only accept packages hosted by the install root itself.
+  const manifestPath = path.join(realInstallRoot, 'node_modules', ...depName.split('/'), 'package.json');
+  try {
+    const realManifestPath = await fs.realpath(manifestPath);
+    const realDepRoot = path.dirname(realManifestPath);
+    if (!isWithinDirectory(realInstallRoot, realDepRoot)) { return false; }
+    if (excludedRoots.some((excluded) => realDepRoot === excluded || isWithinDirectory(excluded, realDepRoot))) {
+      return false;
+    }
+    const raw = await fs.readFile(realManifestPath, 'utf8');
+    const parsed = JSON.parse(raw) as { name?: unknown; version?: unknown };
+    return parsed.name === depName && typeof parsed.version === 'string' && satisfiesInstalledRange(parsed.version, rawRange);
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeDependencyEnv(sourceEnv: NodeJS.ProcessEnv, stageNpmrc: string, storeDir?: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(sourceEnv)) {
+    const upper = key.toUpperCase();
+    if (
+      upper === 'NODE_OPTIONS'
+      || upper === 'NPM_CONFIG_REGISTRY'
+      || upper === 'NPM_CONFIG_STORE_DIR'
+      || upper === 'NPM_CONFIG_USERCONFIG'
+      || upper === 'NPM_CONFIG_GLOBALCONFIG'
+      || upper === 'PNPM_STORE_DIR'
+      || upper.startsWith('KB_REGISTRY_')
+      || upper.endsWith('_TOKEN')
+      || upper.includes('AUTH_TOKEN')
+      || upper.includes('SECRET')
+    ) {
+      continue;
+    }
+    env[key] = value;
+  }
+  env.npm_config_ignore_scripts = 'true';
+  env.npm_config_userconfig = stageNpmrc;
+  env.npm_config_globalconfig = stageNpmrc;
+  if (storeDir) {
+    env.npm_config_store_dir = storeDir;
+    env.PNPM_STORE_DIR = storeDir;
+  }
+  return env;
+}
+
+export interface MaterializeRuntimeDependenciesOptions {
+  packageRoot: string;
+  installRoot: string;
+  /** Optional live package root being replaced during an upgrade (excluded from root satisfaction). */
+  replacedPackageRoot?: string;
+  expectedPackageId: string;
+  expectedVersion: string;
+  dependencyRegistryUrl?: string;
+  storeDir?: string;
+  offline?: boolean;
+  bootstrapPnpm?: MarketplaceBootstrapRequest['pnpm'];
+}
+
+/**
+ * Materialize missing production dependencies of an extracted Registry package
+ * into `<packageRoot>/node_modules` without mutating `<installRoot>/package.json`.
+ * All pnpm invocations in Marketplace stay inside `npm-source.ts`.
+ */
+export async function materializePackageRuntimeDependencies(
+  options: MaterializeRuntimeDependenciesOptions,
+): Promise<{ installed: string[] }> {
+  const realInstallRoot = await fs.realpath(options.installRoot);
+  const realPackageRoot = await fs.realpath(options.packageRoot);
+  const excludedRoots = [realPackageRoot];
+  if (options.replacedPackageRoot) {
+    const realReplaced = await fs.realpath(options.replacedPackageRoot).catch(() => path.resolve(options.replacedPackageRoot!));
+    excludedRoots.push(realReplaced);
+  }
+  const packageJsonPath = path.join(realPackageRoot, 'package.json');
+  let rawManifest: string;
+  try {
+    rawManifest = await fs.readFile(packageJsonPath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { installed: [] };
+    }
+    throw error;
+  }
+  const manifest = JSON.parse(rawManifest) as {
+    name?: unknown;
+    version?: unknown;
+    dependencies?: Record<string, unknown>;
+  };
+  if (manifest.dependencies === undefined || manifest.dependencies === null) {
+    return { installed: [] };
+  }
+  if (typeof manifest.dependencies !== 'object' || Array.isArray(manifest.dependencies)) {
+    throw new Error(`Invalid dependencies map in ${options.expectedPackageId}@${options.expectedVersion}.`);
+  }
+
+  const rootSatisfiedNames: string[] = [];
+  const missingDependencies: Record<string, string> = {};
+  for (const [depName, rawRange] of Object.entries(manifest.dependencies)) {
+    if (!SAFE_NPM_PACKAGE_NAME_RE.test(depName)) {
+      throw new Error(`Invalid dependency package name "${depName}" in ${options.expectedPackageId}@${options.expectedVersion}.`);
+    }
+    if (typeof rawRange !== 'string' || rawRange.trim().length === 0) {
+      throw new Error(`Invalid dependency range for "${depName}" in ${options.expectedPackageId}@${options.expectedVersion}.`);
+    }
+    const range = rawRange.trim();
+    if (await resolveSatisfiedRootPackage(realInstallRoot, excludedRoots, depName, range)) {
+      rootSatisfiedNames.push(depName);
+      continue;
+    }
+    if (range.startsWith('-') || DISALLOWED_DEP_PROTOCOL_RE.test(range) || range.includes(':') || !SAFE_DEP_RANGE_RE.test(range)) {
+      throw new Error(`Disallowed dependency protocol or invalid range "${depName}@${range}" in ${options.expectedPackageId}@${options.expectedVersion}.`);
+    }
+    missingDependencies[depName] = range;
+  }
+
+  const missingNames = Object.keys(missingDependencies);
+  if (missingNames.length === 0 || !options.dependencyRegistryUrl) {
+    return { installed: [] };
+  }
+
+  const stageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-registry-deps-'));
+  try {
+    const stageNpmrc = path.join(stageDir, '.npmrc');
+    await fs.writeFile(
+      path.join(stageDir, 'package.json'),
+      JSON.stringify({ name: 'kb-registry-deps-stage', private: true, dependencies: missingDependencies }),
+      'utf8',
+    );
+    await fs.writeFile(
+      stageNpmrc,
+      [
+        'node-linker=hoisted',
+        'ignore-scripts=true',
+        'lockfile=false',
+        'strict-peer-dependencies=false',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const args = ['install', '--prod', '--ignore-scripts', '--ignore-workspace'];
+    const parsed = new URL(options.dependencyRegistryUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`Unsupported dependency registry protocol "${parsed.protocol}".`);
+    }
+    args.push(`--registry=${options.dependencyRegistryUrl}`);
+    const resolvedStoreDir = options.bootstrapPnpm?.storeDir ?? options.storeDir;
+    if (resolvedStoreDir) {
+      args.push(`--store-dir=${resolvedStoreDir}`);
+    }
+    if (options.bootstrapPnpm?.offline ?? options.offline) {
+      args.push('--offline');
+    }
+
+    if (options.bootstrapPnpm) {
+      await execa(options.bootstrapPnpm.node, [options.bootstrapPnpm.script, ...args], {
+        cwd: stageDir,
+        timeout: 5 * 60 * 1000,
+        extendEnv: false,
+        env: sanitizeDependencyEnv(bootstrapPnpmEnv(options.bootstrapPnpm), stageNpmrc, resolvedStoreDir),
+      });
+    } else {
+      await execa('pnpm', args, {
+        cwd: stageDir,
+        timeout: 5 * 60 * 1000,
+        extendEnv: false,
+        env: sanitizeDependencyEnv(process.env, stageNpmrc, resolvedStoreDir),
+      });
+    }
+
+    const stageModules = path.join(stageDir, 'node_modules');
+    const targetModules = path.join(realPackageRoot, 'node_modules');
+    await fs.rm(targetModules, { recursive: true, force: true });
+    try {
+      await fs.rename(stageModules, targetModules);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EXDEV') {
+        await fs.cp(stageModules, targetModules, { recursive: true, dereference: false });
+      } else {
+        throw error;
+      }
+    }
+
+    // Post-install verification (fail closed): check identity and COMPLETE dependency closure.
+    const postManifest = JSON.parse(await fs.readFile(packageJsonPath, 'utf8')) as { name?: unknown; version?: unknown };
+    if (postManifest.name !== options.expectedPackageId || postManifest.version !== options.expectedVersion) {
+      throw new Error(`Package identity changed during dependency installation for ${options.expectedPackageId}@${options.expectedVersion}.`);
+    }
+    const postRequire = createRequire(packageJsonPath);
+    const realTargetModules = await fs.realpath(targetModules);
+    for (const depName of missingNames) {
+      let resolvedPath: string;
+      try {
+        resolvedPath = postRequire.resolve(`${depName}/package.json`);
+      } catch {
+        resolvedPath = postRequire.resolve(depName);
+      }
+      const realResolved = await fs.realpath(resolvedPath);
+      if (!isWithinDirectory(realTargetModules, realResolved)) {
+        throw new Error(`Resolved dependency "${depName}" escaped package node_modules for ${options.expectedPackageId}@${options.expectedVersion}.`);
+      }
+    }
+    for (const depName of rootSatisfiedNames) {
+      // Ensure pnpm did not hoist a shadowing copy into targetModules.
+      const shadowPath = path.join(realTargetModules, ...depName.split('/'));
+      const shadowed = await fs.lstat(shadowPath).then(() => true, () => false);
+      if (shadowed) {
+        throw new Error(`Dependency "${depName}" was shadowed inside package node_modules for ${options.expectedPackageId}@${options.expectedVersion}.`);
+      }
+      const rootManifest = path.join(realInstallRoot, 'node_modules', ...depName.split('/'), 'package.json');
+      const realRootManifest = await fs.realpath(rootManifest);
+      if (!isWithinDirectory(realInstallRoot, path.dirname(realRootManifest))) {
+        throw new Error(`Root dependency "${depName}" missing after installation for ${options.expectedPackageId}@${options.expectedVersion}.`);
+      }
+    }
+    return { installed: missingNames };
+  } finally {
+    await fs.rm(stageDir, { recursive: true, force: true });
+  }
+}
