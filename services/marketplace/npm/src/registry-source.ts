@@ -91,8 +91,8 @@ export class RegistryPackageSource implements MarketplaceSource {
   async resolveIdentity(identity: string, opts?: { channel?: RegistryReleaseChannel }) {
     const { identity: canonicalIdentity, version } = splitIdentityVersion(identity);
     const query = new URLSearchParams({ identity: canonicalIdentity });
-    if (version) { query.set('version', version); }
-    const channel = opts?.channel ?? this.defaultChannel;
+    if (version && version !== 'canary') { query.set('version', version); }
+    const channel = version === 'canary' ? 'canary' : opts?.channel ?? this.defaultChannel;
     if (channel) { query.set('channel', channel); }
     const resolveUrl = new URL(registryEndpointUrl(this.baseUrl, 'resolve'));
     resolveUrl.search = query.toString();

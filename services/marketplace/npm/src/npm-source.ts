@@ -477,14 +477,14 @@ export class NpmPackageSource implements MarketplaceSource {
       throw new PackageMetadataError(code, id, requestedVersion ?? 'latest', `Registry returned HTTP ${response.status} while reading ${id}`);
     }
     const packument = await response.json() as {
-      'dist-tags'?: { latest?: string };
+      'dist-tags'?: Record<string, string>;
       time?: Record<string, string>;
       versions?: Record<string, {
         kb?: { manifest?: string; adapter?: unknown };
         dist?: { integrity?: string; tarball?: string };
       }>;
     };
-    const version = requestedVersion ?? packument['dist-tags']?.latest;
+    const version = requestedVersion === 'canary' ? packument['dist-tags']?.canary : requestedVersion ?? packument['dist-tags']?.latest;
     const metadata = version ? packument.versions?.[version] : undefined;
     const manifest = metadata?.kb;
     if (!version || !manifest) {
