@@ -44,13 +44,10 @@ test('candidate workflow makes delivery opt-in after immutable upload', async ()
   assert.match(deliverJob.if, /inputs\.deliver_canary/);
   assert.match(deliverJob.if, /needs\.build\.result == 'success'/);
   assert.match(deliverJob.if, /needs\.live-journey-gate\.result == 'success'/);
-  const delivery = deliverJob.steps.find(step => step.name === 'Deliver canary');
-  assert.ok(delivery, 'Deliver canary step must exist inside deliver-canary job');
-  assert.equal(delivery.env.MARKETPLACE_ARTIFACTS_DIR, '.kb/release/marketplace-artifacts');
-  assert.equal(delivery.env.NPM_TOKEN, '${{ secrets.CANARY_NPM_TOKEN }}');
-  assert.equal(delivery.env.CANARY_RELEASES_SSH_KEY, '${{ secrets.CANARY_RELEASES_SSH_KEY }}');
-  assert.equal(delivery.env.CANARY_RELEASES_KNOWN_HOSTS, '${{ secrets.CANARY_RELEASES_KNOWN_HOSTS }}');
-  assert.equal(delivery.run, 'bash scripts/deliver-canary-ci.sh');
+  assert.equal(deliverJob.uses, './.github/workflows/release-deliver-canary.yml',
+    'candidate workflow must delegate canary delivery to canonical release-deliver-canary.yml');
+  assert.equal(deliverJob.with.same_run_caller, true);
+  assert.equal(deliverJob.secrets, 'inherit');
 });
 
 // case: S-407.6

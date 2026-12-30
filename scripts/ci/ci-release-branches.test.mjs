@@ -53,7 +53,7 @@ test('ci.yml runs lean authoritative verification on master push and full verifi
     { label: 'release push', eventName: 'push', ref: 'refs/heads/release/v1.0', runFull: undefined, runFullDispatch: undefined, skipPreflight: undefined, expectFullJobs: true },
     { label: 'workflow_dispatch default', eventName: 'workflow_dispatch', ref: 'refs/heads/master', runFull: undefined, runFullDispatch: false, skipPreflight: undefined, expectFullJobs: false },
     { label: 'workflow_dispatch run_full', eventName: 'workflow_dispatch', ref: 'refs/heads/master', runFull: undefined, runFullDispatch: true, skipPreflight: undefined, expectFullJobs: true },
-    { label: 'nightly workflow_call', eventName: 'workflow_call', ref: 'refs/heads/master', runFull: true, runFullDispatch: undefined, skipPreflight: false, expectFullJobs: true },
+    { label: 'nightly workflow_call', eventName: 'workflow_call', ref: 'refs/heads/master', runFull: true, runFullDispatch: false, skipPreflight: false, expectFullJobs: true },
   ];
 
   for (const scenario of scenarios) {
