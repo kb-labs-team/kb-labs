@@ -353,6 +353,9 @@ jobs:
       - name: Export verified bundle digest
         id: bundle-meta
         if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Exports the signed candidate bundleDigest from provenance.json into workflow outputs for downstream canary delivery.
         run: |
           set -euo pipefail
           digest="$(node -p "require('./.kb/release/bundle/provenance.json').bundleDigest")"
@@ -509,11 +512,17 @@ jobs:
 
       - name: Setup Node & pnpm for OCI sidecar
         if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Sets up pnpm on the hosted runner for experimental OCI sidecar packaging.
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
         with: { run_install: false }
 
       - name: Setup Node 24 for OCI sidecar
         if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Sets up Node.js 24 on the hosted runner for experimental OCI sidecar packaging.
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 24
@@ -521,10 +530,16 @@ jobs:
 
       - name: Install dependencies for OCI sidecar
         if: inputs.experimental_oci_sidecar && inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Installs workspace dependencies on the hosted runner when building the experimental OCI sidecar.
         run: corepack pnpm install --frozen-lockfile
 
       - name: Download prebuilt workspace dist for OCI sidecar (when available)
         if: inputs.experimental_oci_sidecar && inputs.flow == 'platform' && needs.resolve-gate-policy.outputs.master_dist_artifact != ''
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Downloads the SHA-verified master workspace-dist artifact from GitHub Actions for experimental OCI sidecar reuse.
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: ${{ needs.resolve-gate-policy.outputs.master_dist_artifact }}
