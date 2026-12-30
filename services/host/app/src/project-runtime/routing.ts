@@ -89,6 +89,56 @@ export function createProjectRouting(
       }
     },
 
+    async acquireIfReady(projectId: string) {
+      let context: Awaited<ReturnType<typeof resolveProjectExecutionContext>>;
+      try {
+        context = await resolveProjectExecutionContext(registry, projectId);
+      } catch (error) {
+        if (isProjectRegistryError(error)) {
+          if (error.code === "KB_PROJECT_UNKNOWN") {
+            throw unknownProject(projectId, error.message);
+          }
+          logger.error("Project registry unavailable", undefined, { code: error.code });
+          throw new ProjectRoutingError(projectErrorEnvelope(error));
+        }
+        throw error;
+      }
+
+      let passive: Awaited<ReturnType<ProjectRuntimeManager["acquireIfReady"]>>;
+      try {
+        passive = await manager.acquireIfReady({
+          id: context.projectId,
+          root: context.projectRoot,
+          ...(context.registrationId !== undefined ? { registrationId: context.registrationId } : {}),
+        });
+      } catch (error) {
+        if (error instanceof ProjectRuntimeError) {
+          throw new ProjectRoutingError(error.envelope);
+        }
+        if (isProjectRegistryError(error)) {
+          throw new ProjectRoutingError(projectErrorEnvelope(error));
+        }
+        throw error;
+      }
+      if (passive.status !== "ready") {
+        return passive;
+      }
+      const { lease } = passive;
+      return {
+        status: "ready" as const,
+        upstream: {
+          host: lease.address.host,
+          port: lease.address.port,
+          headers: {
+            [RUNTIME_TOKEN_HEADER]: lease.token,
+            [RUNTIME_PROJECT_HEADER]: lease.projectId,
+          },
+          ...(lease.signal ? { signal: lease.signal } : {}),
+          release: lease.release,
+        },
+      };
+    },
+
     status(): ProjectRoutingStatus {
       const snapshot = manager.status();
       return {

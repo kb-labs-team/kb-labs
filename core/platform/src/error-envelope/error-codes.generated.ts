@@ -326,6 +326,7 @@ export type CatalogErrorCode =
   | "QUEUE_FULL"
   | "WORKER_CRASHED"
   | "WORKER_START_FAILED"
+  | "WORKER_STATE_CONFLICT"
   | "WORKER_TREE_UNVERIFIED"
   | "WORKER_UNAVAILABLE"
 ;
@@ -653,6 +654,7 @@ export interface CatalogTemplateParameters {
   "QUEUE_FULL": { "maxQueueSize": string; "queueSize": string };
   "WORKER_CRASHED": Record<never, never>;
   "WORKER_START_FAILED": { "failureCode": string };
+  "WORKER_STATE_CONFLICT": Record<never, never>;
   "WORKER_TREE_UNVERIFIED": Record<never, never>;
   "WORKER_UNAVAILABLE": { "failureCode": string };
 }
@@ -980,6 +982,7 @@ export interface CatalogProducerInputFor {
   "QUEUE_FULL": CatalogProducerCommon & ({ details: { "maxQueueSize": string; "queueSize": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "maxQueueSize": string; "queueSize": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "maxQueueSize"?: string; "queueSize"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "maxQueueSize"?: string; "queueSize"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "WORKER_CRASHED": CatalogProducerCommon & ({ details?: { "exitCode"?: string; "signal"?: string; "workerId"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "exitCode"?: string; "signal"?: string; "workerId"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "exitCode"?: string; "signal"?: string; "workerId"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "exitCode"?: string; "signal"?: string; "workerId"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "WORKER_START_FAILED": CatalogProducerCommon & ({ details: { "failureCode": string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "failureCode"?: string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "failureCode": string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "failureCode"?: string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "WORKER_STATE_CONFLICT": CatalogProducerCommon & ({ details?: { "workerId"?: string; "state"?: string; "projectId"?: string; "runtimeState"?: string; "expectedRuntimeGeneration"?: string; "runtimeGeneration"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "workerId"?: string; "state"?: string; "projectId"?: string; "runtimeState"?: string; "expectedRuntimeGeneration"?: string; "runtimeGeneration"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "workerId"?: string; "state"?: string; "projectId"?: string; "runtimeState"?: string; "expectedRuntimeGeneration"?: string; "runtimeGeneration"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "workerId"?: string; "state"?: string; "projectId"?: string; "runtimeState"?: string; "expectedRuntimeGeneration"?: string; "runtimeGeneration"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "WORKER_TREE_UNVERIFIED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "WORKER_UNAVAILABLE": CatalogProducerCommon & ({ details: { "failureCode": string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "failureCode"?: string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "failureCode": string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "failureCode"?: string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
 }
@@ -1309,6 +1312,7 @@ export interface CatalogDetailsFor {
   "QUEUE_FULL": { "maxQueueSize": string; "queueSize": string };
   "WORKER_CRASHED": { "exitCode"?: string; "signal"?: string; "workerId"?: string };
   "WORKER_START_FAILED": { "failureCode": string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string };
+  "WORKER_STATE_CONFLICT": { "workerId"?: string; "state"?: string; "projectId"?: string; "runtimeState"?: string; "expectedRuntimeGeneration"?: string; "runtimeGeneration"?: string };
   "WORKER_TREE_UNVERIFIED": Record<string, never>;
   "WORKER_UNAVAILABLE": { "failureCode": string; "failedAt"?: string; "failureAttempt"?: string; "failureMessage"?: string; "retryInMs"?: string };
 }
@@ -1708,6 +1712,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "QUEUE_FULL": ["maxQueueSize","queueSize"],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": ["failureCode"],
+  "WORKER_STATE_CONFLICT": [],
   "WORKER_TREE_UNVERIFIED": [],
   "WORKER_UNAVAILABLE": ["failureCode"],
 };
@@ -2035,6 +2040,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "QUEUE_FULL": ["maxQueueSize","queueSize"],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": [],
+  "WORKER_STATE_CONFLICT": [],
   "WORKER_TREE_UNVERIFIED": [],
   "WORKER_UNAVAILABLE": [],
 };
@@ -2362,6 +2368,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "QUEUE_FULL": [],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": ["failureCode"],
+  "WORKER_STATE_CONFLICT": [],
   "WORKER_TREE_UNVERIFIED": [],
   "WORKER_UNAVAILABLE": ["failureCode"],
 };
@@ -2689,6 +2696,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "QUEUE_FULL": ["maxQueueSize","queueSize"],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": ["failureCode"],
+  "WORKER_STATE_CONFLICT": [],
   "WORKER_TREE_UNVERIFIED": [],
   "WORKER_UNAVAILABLE": ["failureCode"],
 };
@@ -3016,6 +3024,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "QUEUE_FULL": ["maxQueueSize","queueSize"],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": [],
+  "WORKER_STATE_CONFLICT": [],
   "WORKER_TREE_UNVERIFIED": [],
   "WORKER_UNAVAILABLE": [],
 };
@@ -3343,6 +3352,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "QUEUE_FULL": [],
   "WORKER_CRASHED": [],
   "WORKER_START_FAILED": ["failureCode"],
+  "WORKER_STATE_CONFLICT": [],
   "WORKER_TREE_UNVERIFIED": [],
   "WORKER_UNAVAILABLE": ["failureCode"],
 };
@@ -3670,6 +3680,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "QUEUE_FULL": [],
   "WORKER_CRASHED": ["exitCode","signal","workerId"],
   "WORKER_START_FAILED": ["failedAt","failureAttempt","failureMessage","retryInMs"],
+  "WORKER_STATE_CONFLICT": ["workerId","state","projectId","runtimeState","expectedRuntimeGeneration","runtimeGeneration"],
   "WORKER_TREE_UNVERIFIED": [],
   "WORKER_UNAVAILABLE": ["failedAt","failureAttempt","failureMessage","retryInMs"],
 };
@@ -3997,6 +4008,7 @@ export interface CatalogMessageTemplateParameters {
   "QUEUE_FULL": { "maxQueueSize": string; "queueSize": string };
   "WORKER_CRASHED": Record<never, never>;
   "WORKER_START_FAILED": Record<never, never>;
+  "WORKER_STATE_CONFLICT": Record<never, never>;
   "WORKER_TREE_UNVERIFIED": Record<never, never>;
   "WORKER_UNAVAILABLE": Record<never, never>;
 }
@@ -4324,6 +4336,7 @@ export interface CatalogHintTemplateParameters {
   "QUEUE_FULL": Record<never, never>;
   "WORKER_CRASHED": Record<never, never>;
   "WORKER_START_FAILED": { "failureCode": string };
+  "WORKER_STATE_CONFLICT": Record<never, never>;
   "WORKER_TREE_UNVERIFIED": Record<never, never>;
   "WORKER_UNAVAILABLE": { "failureCode": string };
 }
@@ -4651,6 +4664,7 @@ export interface CatalogRuntimeTemplateParameters {
   "QUEUE_FULL": Record<never, never>;
   "WORKER_CRASHED": Record<never, never>;
   "WORKER_START_FAILED": Record<never, never>;
+  "WORKER_STATE_CONFLICT": Record<never, never>;
   "WORKER_TREE_UNVERIFIED": Record<never, never>;
   "WORKER_UNAVAILABLE": Record<never, never>;
 }

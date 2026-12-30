@@ -30,6 +30,7 @@ import { registerAnalyticsRoutes } from './analytics';
 import { registerAdaptersRoutes } from './adapters';
 import { registerLogRoutes } from './logs';
 import { registerPlatformRoutes } from './platform';
+import { registerExecutionWorkersRoutes } from './execution-workers.js';
 import { registerAdapterCallRoutes } from './adapter-call';
 import { registerDebugRoutes, registerRouteCollector } from './debug';
 import type { ReadinessState } from './readiness';
@@ -263,6 +264,8 @@ export async function registerRoutes(
   await registerLogRoutes(server);
 
   await registerPlatformRoutes(server, config, repoRoot);
+
+  await registerExecutionWorkersRoutes(server, config, projectExecution?.projectId);
 
   await registerAdapterCallRoutes(server);
 

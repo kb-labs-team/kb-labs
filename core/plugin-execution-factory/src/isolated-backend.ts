@@ -329,6 +329,9 @@ function buildRoutingBackend(
       }
       return localBackend.execute(request, execOptions);
     },
+    start: localBackend.start ? () => localBackend.start!() : undefined,
+    inspectWorkers: localBackend.inspectWorkers ? () => localBackend.inspectWorkers!() : undefined,
+    recycleWorker: localBackend.recycleWorker ? (workerId: string) => localBackend.recycleWorker!(workerId) : undefined,
     health: () => localBackend.health(),
     stats: () => localBackend.stats(),
     shutdown: async () => localBackend.shutdown(),
