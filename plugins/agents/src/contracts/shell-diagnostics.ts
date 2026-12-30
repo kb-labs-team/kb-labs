@@ -41,10 +41,20 @@ export function shellFailure(toolName: string, output: unknown, metadata?: Pick<
     ?? errors.find(s => /\bfailed\b/i.test(s)) ?? lines.find(s => /\bfailed\b/i.test(s))
     ?? errors[0] ?? lines.at(-1) ?? 'No diagnostic output.';
   const stream = errors.includes(cause) ? errors : lines;
-  const next = stream[stream.indexOf(cause) + 1] ?? '';
-  const frame = /^❯\s+([\w./-]+\.[cm]?[jt]sx?:\d+:\d+)$/.exec(next)?.[1];
-  const diagnosticText = frame ? cause + ' · ' + frame : cause;
-  const summary = diagnosticText.length > 280 ? diagnosticText.slice(0, 279) + '…' : diagnosticText;
+  // The runner can print DOM output and dependency frames before the call site.
+  // Never borrow a location from the next failure.
+  let location = '';
+  for (const line of stream.slice(stream.indexOf(cause) + 1)) {
+    if (/^(?:FAIL\b|⎯⎯)/.test(line)) { break; }
+    const frame = /^❯\s+(?:\S+\s+)?([\w./-]+\.[cm]?[jt]sx?:\d+:\d+)$/.exec(line)?.[1];
+    if (frame && !/(?:^|\/)node_modules\//.test(frame)) {
+      location = ' · ' + frame;
+      break;
+    }
+  }
+  if (location.length > 160) { location = ' · …' + location.slice(-156); }
+  const limit = 280 - location.length;
+  const summary = (cause.length > limit ? cause.slice(0, limit - 1) + '…' : cause) + location;
   const details = [stderr, stdout !== stderr ? stdout : ''].filter(Boolean).join('\n\n') || summary;
   return { summary, details, exitCode, message: `exit ${exitCode} · ${summary}` };
 }

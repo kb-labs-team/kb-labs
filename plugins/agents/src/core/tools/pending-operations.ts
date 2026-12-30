@@ -10,23 +10,36 @@ const moduleLookup = /^node -p (["'])require\.resolve\((["'])[\w@./-]+\2\)\1$/;
 export class PendingOperations {
   readonly name = 'pending-operations';
   readonly order = 9;
-  private readonly failures = new Map<string, string>();
+  private readonly failures = new Map<string, { tool: string; callId?: string }>();
 
   private edited = false;
 
   pendingAfterEdit(): string | undefined {
-    return this.edited ? this.error() : undefined;
+    const message = this.edited ? this.error() : undefined;
+    if (!message) { return; }
+    // Reference the original transcript. Do not copy raw command text into a new instruction.
+    const calls = new Set<string>();
+    for (const { callId } of this.failures.values()) {
+      if (callId) { calls.add(callId); }
+    }
+    for (const { callId, completed } of this.chains.values()) {
+      if (callId) {
+        calls.add(callId + (completed ? ` (${completed} step${completed === 1 ? '' : 's'} completed)` : ''));
+      }
+    }
+    return calls.size ? message + ' Outstanding calls: ' + [...calls].slice(0, 6).join(', ') + '.' : message;
   }
 
-  private readonly chains = new Map<string, { cwd: string; remaining: string[] }>();
+  private readonly chains = new Map<string, { cwd: string; remaining: string[]; completed: number; callId?: string }>();
 
   afterToolExec(ctx: ToolExecCtx, result: ToolOutput): void {
     if (edits.has(ctx.toolName) || ctx.toolName === 'shell_exec' || ctx.toolName === 'fs_delete') {
-      this.record(ctx.toolName, ctx.input, result.success, result.output, result.metadata);
+      this.record(ctx.toolName, ctx.input, result.success, result.output, result.metadata, ctx.toolCallId);
     }
   }
 
-  record(tool: string, input: Record<string, unknown>, success: boolean, output = '', metadata?: ToolOutput['metadata']) {
+  record(tool: string, input: Record<string, unknown>, success: boolean, output = '', metadata?: ToolOutput['metadata'], toolCallId?: string) {
+    const callId = toolCallId && /^[a-zA-Z0-9_-]{1,128}$/.test(toolCallId) ? toolCallId : undefined;
     if (success && edits.has(tool)) { this.edited = true; }
     const command = String(input.command ?? '').trim();
     // Only classify an observed lookup miss. This never changes the tool result or authorization.
@@ -45,12 +58,13 @@ export class PendingOperations {
         for (const [id, chain] of this.chains) {
           if (chain.cwd !== cwd || chain.remaining[0] !== part) { continue; }
           chain.remaining.shift();
+          chain.completed++;
           if (!chain.remaining.length) { this.chains.delete(id); }
         }
       }
       if (!success) {
-        if (commands.length > 1) { this.chains.set(key(command), { cwd, remaining: commands.slice(completed) }); }
-        else { this.failures.set(key(commands[0]!), tool); }
+        if (commands.length > 1) { this.chains.set(key(command), { cwd, remaining: commands.slice(completed), completed, callId }); }
+        else { this.failures.set(key(commands[0]!), { tool, callId }); }
       }
       return;
     }
@@ -66,12 +80,12 @@ export class PendingOperations {
     for (const path of paths.map(value => normalize(value))) {
       const key = JSON.stringify([edits.has(tool) ? 'edit' : tool, path]);
       if (success || completed.has(path)) { this.failures.delete(key); }
-      else { this.failures.set(key, tool); }
+      else { this.failures.set(key, { tool, callId }); }
     }
   }
 
   error(): string | undefined {
-    const tools = new Set(this.failures.values());
+    const tools = new Set([...this.failures.values()].map(item => item.tool));
     if (this.chains.size) { tools.add('shell_exec'); }
     if (tools.size) {
       return 'Unresolved tool failures: ' + [...tools].join(', ') +

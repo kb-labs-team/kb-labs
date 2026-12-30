@@ -95,3 +95,21 @@ it('uses executor progress on Corepack chains without equating different package
   ops.record('shell_exec', {command: 'corepack pnpm run verify'}, true);
   expect(ops.error()).toBeUndefined();
 });
+
+// case: S-471.9
+it('points to outstanding calls without replaying arguments or an unrelated last command', () => {
+  const ops = new PendingOperations();
+  ops.record('fs_write', { path: 'a' }, true);
+  ops.record('shell_exec', { command: 'first' }, false, '', {}, 'call_first');
+  ops.record('shell_exec', { command: 'second private-argument' }, false, 'private-output', {}, 'call_second');
+  ops.record('shell_exec', { command: 'npm install && npm run verify' }, false, '', { completedBuildSteps: 1 }, 'call_chain');
+  ops.record('shell_exec', { command: 'first' }, true);
+  ops.record('shell_exec', { command: 'pwd' }, true);
+  expect(ops.pendingAfterEdit()).toContain('call_second');
+  expect(ops.pendingAfterEdit()).toContain('call_chain (1 step completed)');
+  expect(ops.pendingAfterEdit()).not.toMatch(/call_first|private|npm install|pwd/);
+  ops.record('shell_exec', { command: 'npm run verify' }, true);
+  expect(ops.pendingAfterEdit()).not.toContain('call_chain');
+  ops.record('shell_exec', { command: 'second private-argument' }, true);
+  expect(ops.pendingAfterEdit()).toBeUndefined();
+});

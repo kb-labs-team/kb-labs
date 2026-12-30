@@ -144,7 +144,7 @@ it('delivers the nested failure in the model-facing tool output', async () => {
   const manager = new ToolManager();
   manager.register({
     id: 'shell-test', namespace: 'shell-test', version: '1.0.0', priority: 1, conflictPolicy: 'error',
-    tools: [{ definition: shell.definition, execute: shell.executor, capability: 'shell' }],
+    tools: [{ definition: shell.definition, execute: async (input, scope) => shell.executor(input, scope), capability: 'shell' }],
   });
   const run: RunContext = {
     task: 'verify', tier: 'medium', messages: [], tools: [], iteration: 1, maxIterations: 2,
@@ -159,4 +159,18 @@ it('delivers the nested failure in the model-facing tool output', async () => {
   expect(result?.output).toContain('sh: tsc: command not found');
   expect(result?.output).toContain('Running verify');
   expect(result?.output).not.toMatch(/hidden-value|Command not found: npm run verify/);
+});
+
+// case: S-474.71
+it.each([
+  [' ❯ render node_modules/lib/render.js:4:1\n ❯ src/view.test.tsx:7:5', ' · src/view.test.tsx:7:5'],
+  ['<div>example</div>\n ❯ node_modules/lib/index.js:2:1\n ❯ render src/view.test.tsx:10:46', ' · src/view.test.tsx:10:46'],
+  [' ❯ node_modules/lib/index.js:2:1\n FAIL src/other.test.ts\nError: different\n ❯ src/other.test.ts:8:2', ''],
+])('returns the local location from the same test failure %s', async (frames, suffix) => {
+  const cause = 'ReferenceError: document is not defined';
+  const stderr = [' FAIL src/view.test.tsx > renders', cause, frames].join('\n');
+  mockShell.mockRejectedValueOnce(Object.assign(new Error('failed'), { stderr, exitCode: 1 }));
+  const result = await createShellExecTool(ctx()).executor({ command: 'npm test' }) as ToolResult;
+  expect(result.error).toBe('exit 1 · ' + cause + suffix);
+  expect(result.metadata?.stderr).toContain(frames);
 });

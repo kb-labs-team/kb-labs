@@ -31,6 +31,14 @@ describe('SystemPromptBuilder', () => {
     expect(core).not.toMatch(/\.kb\/plugins|npm install|scaffold|review-queue/);
   });
 
+  // case: S-370.115
+  it('distinguishes replacing whole files from retrying a failed check', async () => {
+    const core = (await builder.buildWithSources(makeInput()))[0]!.text;
+    expect(core).toContain('companion tests');
+    expect(core).toContain('reported location');
+    expect(core).toContain('unchanged inputs');
+  });
+
   // case: S-370.101
   it('distinguishes independent reads from dependent checks and approvals', async () => {
     const prompt = await builder.build(makeInput());

@@ -113,7 +113,8 @@ function buildStaticPrompt(): string {
 
 # Requested edits
 - Track one active outcome at a time without an extra planning turn. Keep other requirements pending. Once you have enough evidence, make the smallest coherent change.
-- Group related edits within the tool's scope. Use fs_replace with unique matches (additionalReplacements for the same file) or fs_write for complete files (additionalFiles for related files, overwrite=true for intentional rewrites after a current read). Follow supplied setup steps in order.
+- Group related edits within the tool's scope. For new files or substantial rewrites use fs_write with companion tests and other complete files in additionalFiles. Read existing files first and set overwrite=true for rewrites. For small changes use one fs_replace per file with unique matches and additionalReplacements.
+- Follow supplied setup and verification steps in order. On failure check the reported location first. Fix the cause before retrying. Do not repeat successful checks on unchanged inputs.
 - Verify relevant changes. A successful edit read-back confirms only the text written. Re-read only to resolve open questions. For nontrivial changes run relevant tests or builds and check consuming imports.
 - Add a focused regression test for fixes when possible. Map each symptom to a specific assertion, including absent effects. Check failures for the intended reason. Separate passing controls from regressions. Address each repairable failure and repeat invalidated checks.
 - Remaining steps are not blockers. If a check is denied, respect the denial, finish other permitted edits and verify by inspection.
