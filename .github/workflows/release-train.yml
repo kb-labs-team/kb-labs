@@ -612,7 +612,11 @@ jobs:
           import { createHash } from 'node:crypto';
           import { appendFileSync, existsSync, readFileSync } from 'node:fs';
           import { verifyCandidateBundle } from './plugins/release/dist/shared/candidate-bundle.js';
-          import { verifyReleaseIndexSignature } from './tools/release/sign-and-seal-candidate-index.mjs';
+          import {
+            FROZEN_V2_COMPAT_WARNING,
+            resolveConsumerVerificationGate,
+            verifyReleaseIndexSignature,
+          } from './tools/release/sign-and-seal-candidate-index.mjs';
 
           const sha256Hex = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -672,16 +676,22 @@ jobs:
 
           const releaseIndexPath = `${candidateDir}/release-index.json`;
           const releaseIndexBytes = readFileSync(releaseIndexPath);
-          if (process.env.CHANNEL === 'stable') {
-            const sigPath = `${candidateDir}/release-index.json.sig`;
-            if (!existsSync(sigPath)) {
-              throw new Error('Stable candidate bundle is missing release-index.json.sig');
-            }
+          const sigPath = `${candidateDir}/release-index.json.sig`;
+          const consumerGate = resolveConsumerVerificationGate({
+            publicKey: process.env.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY ?? '',
+            bundleSigPresent: existsSync(sigPath),
+          });
+          if (consumerGate.verify) {
             verifyReleaseIndexSignature(
               releaseIndexBytes,
               readFileSync(sigPath, 'utf8'),
-              process.env.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY ?? '',
+              consumerGate.publicKey,
             );
+          } else {
+            process.stdout.write(`::warning::${FROZEN_V2_COMPAT_WARNING}\n`);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, `> **Warning:** ${FROZEN_V2_COMPAT_WARNING}\n\n`);
+            }
           }
           const releaseIndexSha256 = sha256Hex(releaseIndexBytes);
 

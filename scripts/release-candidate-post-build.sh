@@ -79,7 +79,8 @@ node tools/kb-create/scripts/prepare-release-index.mjs \
   ${registry_args[@]+"${registry_args[@]}"} \
   "${release_config_args[@]}" \
   "${marketplace_index_args[@]}" \
-  --output "$RELEASE_INDEX_PATH"
+  --output "$RELEASE_INDEX_PATH" \
+  --v3-output "$(dirname "$BUNDLE_DIR")/release-index.v3.json"
 
 version="$(node --input-type=module -e '
   import { readFileSync } from "node:fs";
@@ -98,3 +99,30 @@ export MARKETPLACE_ARTIFACTS_DIR
 export ARTIFACTS_DIR BUNDLE_DIR RELEASE_INDEX_PATH BINARY_MANIFEST_PATH BINARIES_DIR
 export CANDIDATE_ID COMMIT_SHA FLOW CHANNEL GATE_POLICY GATE_RESULT RUN_ID
 node plugins/release/scripts/create-candidate-bundle.mjs
+
+# Emit authenticated candidate-manifest.json as a sibling of BUNDLE_DIR so we
+# never invalidate the sealed bundle's bundle.sha256 / bundleDigest.
+# Detached .sig is emitted only in signed-v3 (Set+Set) mode; half-configured
+# keys fail closed, and Unset+Unset emits frozen v2 compat warning with no .sig.
+candidate_manifest_path="${CANDIDATE_MANIFEST_PATH:-$(dirname "$BUNDLE_DIR")/candidate-manifest.json}"
+plan_args=()
+if [[ -n "${PLAN_SHA256:-}" ]]; then
+  plan_args+=(--plan-sha256 "$PLAN_SHA256")
+elif [[ -n "${PLAN_PATH:-}" && -f "$PLAN_PATH" ]]; then
+  plan_args+=(--plan-path "$PLAN_PATH")
+elif [[ -f ".kb/release/plans/root/current/plan.json" ]]; then
+  plan_args+=(--plan-path ".kb/release/plans/root/current/plan.json")
+fi
+node tools/release/candidate-manifest.mjs emit \
+  --bundle-dir "$BUNDLE_DIR" \
+  --output "$candidate_manifest_path" \
+  --allow-unsigned \
+  --candidate-id "$CANDIDATE_ID" \
+  --commit-sha "$COMMIT_SHA" \
+  --version "$VERSION" \
+  --channel "$CHANNEL" \
+  --repository "${GITHUB_REPOSITORY:-kb-labs-team/kb-labs}" \
+  --workflow-run-id "$RUN_ID" \
+  --workflow-run-attempt "${GITHUB_RUN_ATTEMPT:-1}" \
+  --artifact-id "${PLATFORM_ARTIFACT_ID:-0}" \
+  ${plan_args[@]+"${plan_args[@]}"}

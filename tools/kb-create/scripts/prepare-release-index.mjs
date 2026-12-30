@@ -38,6 +38,7 @@ const required = name => {
 const artifactsDir = resolve(required('--artifacts-dir'));
 const sdkArtifactsDir = value('--sdk-artifacts-dir') ? resolve(value('--sdk-artifacts-dir')) : undefined;
 const output = resolve(required('--output'));
+const v3Output = value('--v3-output') ? resolve(value('--v3-output')) : undefined;
 const flow = required('--flow');
 const channel = value('--channel') ?? 'stable';
 const registry = value('--registry') ?? 'https://registry.npmjs.org';
@@ -497,10 +498,11 @@ mkdirSync(dirname(output), { recursive: true });
 const exportPath = join(dirname(output), 'manifest-export.json');
 writeFileSync(exportPath, `${JSON.stringify(exportValue, null, 2)}\n`);
 
+const v3OutputArgs = v3Output ? ['--v3-output', v3Output] : [];
 const sealer = sealerBin
-  ? spawnSync(sealerBin, ['--input', exportPath, '--manifest-root', staging, '--output', output,
+  ? spawnSync(sealerBin, ['--input', exportPath, '--manifest-root', staging, '--output', output, ...v3OutputArgs,
     ...historyIndexes.flatMap(index => ['--history-index', index])], { stdio: 'inherit' })
-  : spawnSync('go', ['run', './v2/cmd/kb-create-release-index', '--input', exportPath, '--manifest-root', staging, '--output', output,
+  : spawnSync('go', ['run', './v2/cmd/kb-create-release-index', '--input', exportPath, '--manifest-root', staging, '--output', output, ...v3OutputArgs,
     ...historyIndexes.flatMap(index => ['--history-index', index])], {
       cwd: resolve(new URL('../', import.meta.url).pathname),
       stdio: 'inherit',
@@ -537,3 +539,8 @@ function interfaceToCapability(name) {
 const digest = createHash('sha256').update(readFileSync(output)).digest('hex');
 console.log(`Release index prepared: ${output}`);
 console.log(`Release index bytes: ${digest}`);
+if (v3Output) {
+  const v3Digest = createHash('sha256').update(readFileSync(v3Output)).digest('hex');
+  console.log(`Release index v3 prepared: ${v3Output}`);
+  console.log(`Release index v3 bytes: ${v3Digest}`);
+}

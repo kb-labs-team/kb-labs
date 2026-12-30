@@ -190,3 +190,49 @@ test('staging refuses a checksum file that disagrees with the binary manifest', 
   writeFileSync(join(bundle,'release-index.json'),'{}');
   assert.throws(()=>stageCanary(bundle,join(root,'out'),'v2.0.0-canary.abc-binaries','candidate',[]),/checksum/);
 });
+
+// case: S-469.6
+test('staging copies optional signed v3 assets when present and omits them in frozen v2 compat mode', async () => {
+  const { existsSync } = await import('node:fs');
+  const root = mkdtempSync(join(tmpdir(), 'canary-v3-'));
+  const bundle = join(root, 'bundle');
+  const out = join(root, 'out');
+  mkdirSync(join(bundle, 'binaries'), { recursive: true });
+  const bytes = Buffer.from('binary payload');
+  const index = Buffer.from('{"frozen":"v2"}\n');
+  const indexSig = Buffer.from('index-sig\n');
+  const indexV3 = Buffer.from('{"schema":3}\n');
+  const indexV3Sig = Buffer.from('index-v3-sig\n');
+  const bootstrap = Buffer.from('{"bootstrap":true}\n');
+  const bootstrapSig = Buffer.from('bootstrap-sig\n');
+  writeFileSync(join(bundle, 'binaries', 'binary'), bytes);
+  writeFileSync(join(bundle, 'binaries', 'checksums.txt'), `${hash(bytes)}  kb-create-linux-amd64\n`);
+  writeFileSync(join(bundle, 'binary-manifest.json'), JSON.stringify({ binaries: [{ filename: 'kb-create-linux-amd64', sha256: hash(bytes) }] }));
+  writeFileSync(join(bundle, 'release-index.json'), index);
+  const tag = 'v2.121.0-canary.v3test-binaries';
+
+  // Frozen v2 compat mode: no .sig / v3 files emitted.
+  stageCanary(bundle, out, tag, 'candidate-v2', []);
+  assert.equal(existsSync(join(out, tag, 'release-index.json.sig')), false);
+  assert.equal(existsSync(join(out, tag, 'release-index.v3.json')), false);
+  assert.equal(existsSync(join(out, tag, 'launcher-bootstrap.json')), false);
+  assert.equal(existsSync(join(out, tag, 'channel.v3.json')), false);
+
+  // Signed v3 mode: optional v3 files copied and checksummed alongside frozen v2 release-index.json.
+  writeFileSync(join(bundle, 'release-index.json.sig'), indexSig);
+  writeFileSync(join(bundle, 'release-index.v3.json'), indexV3);
+  writeFileSync(join(bundle, 'release-index.v3.json.sig'), indexV3Sig);
+  writeFileSync(join(bundle, 'launcher-bootstrap.json'), bootstrap);
+  writeFileSync(join(bundle, 'launcher-bootstrap.json.sig'), bootstrapSig);
+  const outSigned = join(root, 'out-signed');
+  stageCanary(bundle, outSigned, tag, 'candidate-v3', []);
+  assert.deepEqual(readFileSync(join(outSigned, tag, 'release-index.json')), index);
+  assert.deepEqual(readFileSync(join(outSigned, tag, 'release-index.json.sig')), indexSig);
+  assert.deepEqual(readFileSync(join(outSigned, tag, 'release-index.v3.json')), indexV3);
+  assert.deepEqual(readFileSync(join(outSigned, tag, 'release-index.v3.json.sig')), indexV3Sig);
+  assert.deepEqual(readFileSync(join(outSigned, tag, 'launcher-bootstrap.json')), bootstrap);
+  assert.deepEqual(readFileSync(join(outSigned, tag, 'launcher-bootstrap.json.sig')), bootstrapSig);
+  const sums = readFileSync(join(outSigned, tag, 'checksums.txt'), 'utf8');
+  assert.match(sums, new RegExp(`${hash(indexV3)}  release-index\\.v3\\.json`));
+  assert.match(sums, new RegExp(`${hash(bootstrap)}  launcher-bootstrap\\.json`));
+});

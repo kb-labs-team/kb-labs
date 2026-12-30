@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCandidateBundle, verifyCandidateBundle } from '../../plugins/release/dist/shared/candidate-bundle.js';
 import {
+  resolveConsumerVerificationGate,
+  resolveSigningGate,
   signAndSealCandidateBundle,
   verifyKeyPairMatches,
   verifyReleaseIndexSignature,
@@ -26,17 +28,18 @@ function makeKeyPair() {
   return { encodedPrivateKey, rawPublicKey };
 }
 
-test('verifyKeyPairMatches fails closed on stable when keys are missing or mismatched', () => {
+test('verifyKeyPairMatches and resolveSigningGate enforce the strict 4-state signing truth table', () => {
   const kp1 = makeKeyPair();
   const kp2 = makeKeyPair();
 
+  // Half-configured (Unset+Set) and (Set+Unset) MUST FAIL CLOSED on both channels.
   assert.throws(
     () => verifyKeyPairMatches('', kp1.rawPublicKey, { channel: 'stable' }),
-    /RELEASE_INDEX_SIGNING_KEY is required for stable/,
+    /RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured/,
   );
   assert.throws(
     () => verifyKeyPairMatches(kp1.encodedPrivateKey, '', { channel: 'stable' }),
-    /KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required for stable/,
+    /KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required when RELEASE_INDEX_SIGNING_KEY is configured/,
   );
   assert.throws(
     () => verifyKeyPairMatches(kp1.encodedPrivateKey, kp2.rawPublicKey, { channel: 'stable' }),
@@ -50,13 +53,65 @@ test('verifyKeyPairMatches fails closed on stable when keys are missing or misma
     () => verifyKeyPairMatches(kp1.encodedPrivateKey, '', { channel: 'canary' }),
     /KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required when RELEASE_INDEX_SIGNING_KEY is configured/,
   );
+
+  // Unset + Unset enters explicit frozen v2 compat mode on both canary and stable.
   assert.deepEqual(
     verifyKeyPairMatches('', '', { channel: 'canary' }),
-    { configured: false, publicKey: '' },
+    { configured: false, mode: 'frozen-v2-compat', publicKey: '', channel: 'canary' },
   );
   assert.deepEqual(
+    verifyKeyPairMatches('', '', { channel: 'stable' }),
+    { configured: false, mode: 'frozen-v2-compat', publicKey: '', channel: 'stable' },
+  );
+
+  // Set + Set enters signed-v3 mode when keypair matches.
+  assert.deepEqual(
     verifyKeyPairMatches(kp1.encodedPrivateKey, kp1.rawPublicKey, { channel: 'stable' }),
-    { configured: true, publicKey: kp1.rawPublicKey },
+    { configured: true, mode: 'signed-v3', publicKey: kp1.rawPublicKey, channel: 'stable' },
+  );
+
+  // resolveSigningGate is strictly 4-state: ALL half-configured states FAIL CLOSED.
+  assert.deepEqual(
+    resolveSigningGate({ signingKey: '', publicKey: '', bundleSigPresent: false }),
+    { signed: false, mode: 'frozen-v2-compat', publicKey: '' },
+  );
+  assert.throws(
+    () => resolveSigningGate({ signingKey: '', publicKey: '', bundleSigPresent: true }),
+    /KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required when release-index\.json\.sig is present/,
+  );
+  assert.throws(
+    () => resolveSigningGate({ signingKey: '', publicKey: kp1.rawPublicKey, bundleSigPresent: false }),
+    /RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured/,
+  );
+  assert.throws(
+    () => resolveSigningGate({ signingKey: '', publicKey: kp1.rawPublicKey, bundleSigPresent: true }),
+    /RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured/,
+  );
+  assert.throws(
+    () => resolveSigningGate({ signingKey: kp1.encodedPrivateKey, publicKey: '', bundleSigPresent: false }),
+    /KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required when RELEASE_INDEX_SIGNING_KEY is configured/,
+  );
+  assert.deepEqual(
+    resolveSigningGate({ signingKey: kp1.encodedPrivateKey, publicKey: kp1.rawPublicKey, bundleSigPresent: false }),
+    { signed: true, mode: 'signed-v3', publicKey: kp1.rawPublicKey },
+  );
+
+  // resolveConsumerVerificationGate handles verification-only jobs that hold only publicKey.
+  assert.deepEqual(
+    resolveConsumerVerificationGate({ publicKey: '', bundleSigPresent: false }),
+    { verify: false, signed: false, mode: 'frozen-v2-compat', publicKey: '' },
+  );
+  assert.throws(
+    () => resolveConsumerVerificationGate({ publicKey: '', bundleSigPresent: true }),
+    /KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required when release-index\.json\.sig is present/,
+  );
+  assert.throws(
+    () => resolveConsumerVerificationGate({ publicKey: kp1.rawPublicKey, bundleSigPresent: false }),
+    /release-index\.json\.sig is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured/,
+  );
+  assert.deepEqual(
+    resolveConsumerVerificationGate({ publicKey: kp1.rawPublicKey, bundleSigPresent: true }),
+    { verify: true, signed: true, mode: 'signed-v3', publicKey: kp1.rawPublicKey },
   );
 });
 
@@ -106,12 +161,59 @@ test('signAndSealCandidateBundle signs release-index.json, re-seals bundle, and 
   });
 
   const kp = makeKeyPair();
+  const siblingManifestPath = join(root, 'candidate-manifest.json');
+  const siblingV3IndexPath = join(root, 'release-index.v3.json');
+  const v3IndexBytes = Buffer.from('{"schema":"kb.create.release-index/v3","platforms":[{"id":"platform","version":"1.2.3"}]}\n');
+  writeFileSync(siblingV3IndexPath, v3IndexBytes);
+  writeFileSync(siblingManifestPath, JSON.stringify({
+    schemaVersion: 1,
+    candidateId: 'platform-1.2.3-stable',
+    commitSha: 'a'.repeat(40),
+    version: '1.2.3',
+    channel: 'stable',
+    repository: 'kb-labs-team/kb-labs',
+    workflowRunId: '999',
+    workflowRunAttempt: 1,
+    artifactId: '0',
+    artifactSize: 1,
+    bundleDigest: initialProvenance.bundleDigest,
+    extractedManifestDigest: '0'.repeat(64),
+    planSha256: '1'.repeat(64),
+  }, null, 2));
   const signed = signAndSealCandidateBundle({
     bundleDir,
     signingKey: kp.encodedPrivateKey,
     expectedPublicKey: kp.rawPublicKey,
     channel: 'stable',
+    manifestPath: siblingManifestPath,
+    v3IndexPath: siblingV3IndexPath,
   });
+
+  assert.equal(signed.signed, true);
+  assert.equal(signed.signedManifestPath, siblingManifestPath);
+  assert.equal(signed.signedV3IndexPath, siblingV3IndexPath);
+  assert.ok(signed.signedArtifacts.includes('candidate-manifest.json'));
+  assert.ok(signed.signedArtifacts.includes('release-index.v3.json'));
+  assert.equal(
+    verifyReleaseIndexSignature(
+      v3IndexBytes,
+      readFileSync(`${siblingV3IndexPath}.sig`, 'utf8'),
+      kp.rawPublicKey,
+    ),
+    true,
+  );
+  const refreshedManifest = JSON.parse(readFileSync(siblingManifestPath, 'utf8'));
+  assert.equal(refreshedManifest.bundleDigest, signed.bundleDigest);
+  assert.notEqual(refreshedManifest.extractedManifestDigest, '0'.repeat(64));
+  assert.ok(refreshedManifest.artifactSize > 1);
+  assert.equal(
+    verifyReleaseIndexSignature(
+      readFileSync(siblingManifestPath),
+      readFileSync(`${siblingManifestPath}.sig`, 'utf8'),
+      kp.rawPublicKey,
+    ),
+    true,
+  );
 
   assert.equal(signed.signed, true);
   assert.notEqual(signed.bundleDigest, initialProvenance.bundleDigest);
@@ -183,10 +285,30 @@ test('release build and delivery workflows enforce end-to-end Ed25519 signing an
     /KB_CREATE_RELEASE_INDEX_PUBLIC_KEY=.*>>\s*"\$GITHUB_ENV"/,
     'delivery workflow must never export KB_CREATE_RELEASE_INDEX_PUBLIC_KEY into GITHUB_ENV',
   );
+  assert.match(buildRaw, /name:\s*candidate-manifest-\$\{\{\s*inputs\.candidate_id\s*\}\}/);
+  assert.match(buildRaw, /--v3-index "\$GITHUB_WORKSPACE\/\.kb\/release\/release-index\.v3\.json"/);
+  assert.match(buildRaw, /\.kb\/release\/release-index\.v3\.json\.sig/);
+  assert.match(deliverRaw, /group:\s*release-promote-\$\{\{\s*inputs\.channel\s*\}\}/);
+  assert.match(deliverRaw, /cancel-in-progress:\s*false/);
+  assert.match(deliverRaw, /name:\s*candidate-manifest-\$\{\{\s*inputs\.candidate_id\s*\}\}/);
+  assert.match(deliverRaw, /cp "\$RUNNER_TEMP\/candidate-manifest\/release-index\.v3\.json\.sig" \.kb\/release\/release-index\.v3\.json\.sig/);
+  assert.match(deliverRaw, /signed-v3 delivery requires both release-index\.v3\.json and release-index\.v3\.json\.sig/);
+  assert.match(deliverRaw, /checksums\.txt is missing release-index\.json entry/);
   assert.match(deliverRaw, /sign-and-seal-candidate-index\.mjs verify-sig/);
+  assert.match(deliverRaw, /sign-and-seal-candidate-index\.mjs verify-consumer-gate/);
+  assert.match(deliverRaw, /promote-channel-pointer\.mjs prepare-bootstrap/);
+  assert.match(deliverRaw, /--bootstrap-path \.kb\/release\/upload-assets\/launcher-bootstrap\.json/);
+  assert.match(deliverRaw, /promoted_head="\$\(node -p 'JSON\.parse\(process\.argv\[1\]\)\.commitSha' "\$promote_out"\)"/);
+  assert.match(deliverRaw, /gh release upload "\$pointer_tag" "\$\{pointer_files\[@\]\}" --clobber/);
+  assert.match(deliverRaw, /releases\/download\/binaries-\$\{CHANNEL\}\/\$\{asset\}/);
+  assert.match(deliverRaw, /launcher-bootstrap\.json\.sig', bootstrapSigSha/);
+  assert.match(deliverRaw, /release-index\.v3\.json\.sig', indexSigSha/);
+  assert.match(deliverRaw, /promote-channel-pointer\.mjs promote/);
   assert.match(deliverRaw, /release-index\.json\.sig\\n/);
+  assert.match(deliverRaw, /curl --fail --silent --show-error --location/);
+  assert.match(deliverRaw, /verifyChannelV3Envelope/);
   const smokeIdx = deliverRaw.indexOf('- name: Run post-publish launcher smoke');
-  const smokeBlock = deliverRaw.slice(smokeIdx, deliverRaw.indexOf('- name: Remove run-owned canary registry'));
+  const smokeBlock = deliverRaw.slice(smokeIdx, deliverRaw.indexOf('- name: Promote channel pointer via Git CAS'));
   assert.match(smokeBlock, /unset KB_CREATE_RELEASE_INDEX_PUBLIC_KEY/);
   assert.match(smokeBlock, /invalid release-index\.json Ed25519 signature/);
   assert.match(smokeBlock, /env -u KB_CREATE_RELEASE_INDEX_PUBLIC_KEY "\$binary" plan/);

@@ -45,14 +45,16 @@ type planInput struct {
 }
 
 type resolvedPlan struct {
-	Catalog        catalog.Catalog
-	Plan           contracts.ResolvedInstallPlan
-	State          host.State
-	IndexPath      string
-	IndexData      []byte
-	IndexSignature []byte
-	BinarySource   string
-	Offline        bool
+	Catalog           catalog.Catalog
+	Plan              contracts.ResolvedInstallPlan
+	State             host.State
+	IndexPath         string
+	IndexData         []byte
+	IndexSignature    []byte
+	BinarySource      string
+	Offline           bool
+	VerifiedV3        *catalog.VerifiedV3Chain
+	LedgerInstallRoot string
 }
 
 func savedReleaseIndex(home string) string {
@@ -517,13 +519,21 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 	if sourceErr != nil {
 		return resolvedPlan{}, failure(contracts.CodeInputRequired, "binary source is invalid", "Pass an HTTP(S) base URL without credentials using --binary-source or set "+artifacts.BinarySourceEnv+", then rerun the command.", sourceErr)
 	}
-	source, err := catalog.LoadReleaseIndex(input.Index, explicitIndex)
+	source, err := loadReleaseIndexWithV3Cache(input.Index, explicitIndex)
+	ledgerInstallRoot := ""
+	if registryRoot != "" {
+		if layout, layoutErr := versionroot.ForPlatformPath(registryRoot); layoutErr == nil {
+			ledgerInstallRoot = layout.InstallRoot()
+		}
+	}
+	var verifiedV3 *catalog.VerifiedV3Chain
 	if err != nil {
 		if !explicitIndex && !effectiveOffline && binarySource != "" {
 			selector := resolveRefreshSelector(input, config, baseRequest, registryRoot)
-			refreshed, refreshErr := refreshSavedReleaseIndex(input.Index, binarySource, selector, releaseIndexFallbackBaseURL)
+			refreshed, chain, refreshErr := refreshSavedReleaseIndexForRoot(input.Index, binarySource, selector, releaseIndexFallbackBaseURL, ledgerInstallRoot)
 			if refreshErr == nil {
 				source = refreshed
+				verifiedV3 = chain
 				err = nil
 			} else {
 				hint := fmt.Sprintf("Auto-refresh from %s failed (%s). Pass a valid --index file or check network access.", binarySource, refreshErr.Error())
@@ -540,7 +550,7 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		mustRefresh := input.Operation == "update" ||
 			((selector.Version != "" || selector.Channel != "") && !catalogHasPlatformSelector(source, selector))
 		if mustRefresh {
-			refreshed, refreshErr := refreshSavedReleaseIndex(input.Index, binarySource, selector, releaseIndexFallbackBaseURL)
+			refreshed, chain, refreshErr := refreshSavedReleaseIndexForRoot(input.Index, binarySource, selector, releaseIndexFallbackBaseURL, ledgerInstallRoot)
 			if refreshErr != nil {
 				hint := fmt.Sprintf("Auto-refresh from %s failed (%s). Pass a valid --index file, pass --offline to use the cached index, or check network access.", binarySource, refreshErr.Error())
 				failure := indexFailure(refreshErr, hint)
@@ -548,17 +558,20 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 				return resolvedPlan{}, failure
 			}
 			source = refreshed
+			verifiedV3 = chain
 		}
 	}
 	indexData, _ := os.ReadFile(input.Index)
 	indexSignature, _ := os.ReadFile(input.Index + ".sig")
 	partialResolved := resolvedPlan{
-		Catalog:        source,
-		IndexPath:      input.Index,
-		IndexData:      indexData,
-		IndexSignature: indexSignature,
-		BinarySource:   binarySource,
-		Offline:        effectiveOffline,
+		Catalog:           source,
+		IndexPath:         input.Index,
+		IndexData:         indexData,
+		IndexSignature:    indexSignature,
+		BinarySource:      binarySource,
+		Offline:           effectiveOffline,
+		VerifiedV3:        verifiedV3,
+		LedgerInstallRoot: ledgerInstallRoot,
 	}
 	explicitRegistryFlag := strings.TrimSpace(input.Direct.Registry)
 	explicitRegistryEnv := strings.TrimSpace(os.Getenv(CreateRegistryEnv))
@@ -1063,14 +1076,16 @@ func resolvePlan(input planInput) (resolvedPlan, *diag.Diag) {
 		}
 	}
 	return resolvedPlan{
-		Catalog:        source,
-		Plan:           *response.Plan,
-		State:          state,
-		IndexPath:      input.Index,
-		IndexData:      indexData,
-		IndexSignature: indexSignature,
-		BinarySource:   binarySource,
-		Offline:        effectiveOffline,
+		Catalog:           source,
+		Plan:              *response.Plan,
+		State:             state,
+		IndexPath:         input.Index,
+		IndexData:         indexData,
+		IndexSignature:    indexSignature,
+		BinarySource:      binarySource,
+		Offline:           effectiveOffline,
+		VerifiedV3:        verifiedV3,
+		LedgerInstallRoot: ledgerInstallRoot,
 	}, nil
 }
 

@@ -137,11 +137,12 @@ func digestFailure(err error) diag.ExitStatus {
 func execute() diag.ExitStatus {
 	input := flag.String("input", "", "normalized V2 release-index export JSON")
 	output := flag.String("output", "", "sealed immutable release-index JSON")
+	v3Output := flag.String("v3-output", "", "optional sealed release-index.v3.json output emitted alongside frozen v2")
 	manifestRoot := flag.String("manifest-root", "", "staging root containing exact V2 package manifests")
 	var historyIndexes stringList
 	flag.Var(&historyIndexes, "history-index", "previously sealed release index to carry into this candidate")
 	flag.Parse()
-	if err := run(*input, *output, *manifestRoot, historyIndexes...); err != nil {
+	if err := runWithV3(*input, *output, *v3Output, *manifestRoot, historyIndexes...); err != nil {
 		failure, status, envelopeErr := sealingFailureResult(err)
 		if envelopeErr != nil {
 			fmt.Fprintf(os.Stderr, "kb-create-release-index: failed to format diagnostic: %v\n", envelopeErr)
@@ -193,6 +194,10 @@ func (values *stringList) Set(value string) error {
 }
 
 func run(input, output, manifestRoot string, historyIndexes ...string) error {
+	return runWithV3(input, output, "", manifestRoot, historyIndexes...)
+}
+
+func runWithV3(input, output, v3Output, manifestRoot string, historyIndexes ...string) error {
 	if input == "" || output == "" || manifestRoot == "" {
 		return fmt.Errorf("--input, --output and --manifest-root are required")
 	}
@@ -261,7 +266,33 @@ func run(input, output, manifestRoot string, historyIndexes ...string) error {
 	if err := os.WriteFile(temporary, append(encoded, '\n'), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(temporary, output)
+	if err := os.Rename(temporary, output); err != nil {
+		return err
+	}
+	if v3Output != "" {
+		v3Source := source
+		v3Source.Schema = catalog.SchemaV3
+		v3Source.Digest = ""
+		sealedV3, err := catalog.SealV3(v3Source)
+		if err != nil {
+			return err
+		}
+		encodedV3, err := json.MarshalIndent(sealedV3, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(v3Output), 0o750); err != nil {
+			return err
+		}
+		temporaryV3 := v3Output + ".tmp"
+		if err := os.WriteFile(temporaryV3, append(encodedV3, '\n'), 0o600); err != nil {
+			return err
+		}
+		if err := os.Rename(temporaryV3, v3Output); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func mergeReleaseHistory(target, history catalog.Catalog) (catalog.Catalog, error) {
