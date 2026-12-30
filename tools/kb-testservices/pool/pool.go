@@ -258,6 +258,19 @@ func (p *Pool) EmitWebhook(ctx context.Context, id string, req EmitWebhookReques
 	return emitter.EmitWebhook(ctx, req)
 }
 
+// SetReleasesIndex updates the served release-index.json on a releases instance.
+func (p *Pool) SetReleasesIndex(id string, index any) error {
+	mi, ok := p.lookup(id)
+	if !ok {
+		return ErrNotFound
+	}
+	updater, ok := mi.service.(ReleasesIndexUpdater)
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrUnsupported, mi.info.Kind)
+	}
+	return updater.SetIndex(index)
+}
+
 // Release stops and removes an active instance.
 func (p *Pool) Release(ctx context.Context, id string) error {
 	p.mu.Lock()

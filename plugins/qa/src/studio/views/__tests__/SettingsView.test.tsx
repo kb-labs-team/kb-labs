@@ -49,8 +49,8 @@ describe('SettingsView narrow layout and admin vs non-admin Russian rendering', 
     projectIdRef.current = null;
   });
 
-  // case: S-468.4
-  // case: S-468.5
+  // case: S-477.4
+  // case: S-477.5
   it('renders editable project rules for admin and read-only policy notice for non-admin in natural Russian', () => {
     permissionsRef.current = ['*'];
     const adminHtml = renderToStaticMarkup(<SettingsView onBack={() => undefined} />);

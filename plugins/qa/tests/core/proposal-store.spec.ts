@@ -71,7 +71,7 @@ function buildCtx(options: {
 }
 
 describe('proposal-store operator assurance & lifecycle', () => {
-  // case: S-468.3
+  // case: S-477.3
   it('blocks CLI hosts, headless local curl without browser headers, agent headers, and accepts browser sessions', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'qa-prop-unit-'));
     tempDirs.push(cwd);

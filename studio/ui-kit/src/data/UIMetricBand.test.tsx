@@ -21,7 +21,7 @@ describe('UIMetricBand', () => {
     expect(screen.getByText('Unavailable')).toBeTruthy();
   });
 
-  // case: S-468.5
+  // case: S-477.5
   it('exposes data-cols so 4-metric bands reflow cleanly into a 2x2 tablet grid', () => {
     const { container } = render(
       <UIMetricBand

@@ -186,7 +186,7 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 		if marshalErr != nil {
 			return updateCommandResult{}, contracts.NewDiag(contracts.CodeInputRequired, "the update request could not be encoded", "rerun `kb-create update` with the same request", marshalErr)
 		}
-		response := transport.PlanWith(encoded, resolved.Catalog, resolve.Options{LauncherVersion: buildVersion, Operation: resolve.OperationUpdate, BinarySource: plan.BinarySource, Registry: plan.Registry, ResolvedMarketplaceNpmURL: &plan.MarketplaceNpmURL})
+		response := transport.PlanWith(encoded, resolved.Catalog, resolve.Options{LauncherVersion: buildVersion, Operation: resolve.OperationUpdate, BinarySource: plan.BinarySource, Registry: plan.Registry, ResolvedRegistry: plan.ResolvedRegistry, RegistryOverride: plan.RegistryOverride, RegistryIsExplicit: plan.RegistryIsExplicit, ResolvedMarketplaceNpmURL: &plan.MarketplaceNpmURL})
 		if !response.OK {
 			return updateCommandResult{}, response.Error
 		}
@@ -312,7 +312,7 @@ func planUpdateWithMarketplaceLock(activeRoot string, plan contracts.ResolvedIns
 			"retry `"+retryCommand+"` with the same request", err)
 		return contracts.ResolvedInstallPlan{}, failure
 	}
-	response := transport.PlanWith(encoded, source, resolve.Options{LauncherVersion: buildVersion, Operation: resolve.OperationUpdate, BinarySource: plan.BinarySource, Registry: plan.Registry, ResolvedMarketplaceNpmURL: &plan.MarketplaceNpmURL})
+	response := transport.PlanWith(encoded, source, resolve.Options{LauncherVersion: buildVersion, Operation: resolve.OperationUpdate, BinarySource: plan.BinarySource, Registry: plan.Registry, ResolvedRegistry: plan.ResolvedRegistry, RegistryOverride: plan.RegistryOverride, RegistryIsExplicit: plan.RegistryIsExplicit, ResolvedMarketplaceNpmURL: &plan.MarketplaceNpmURL})
 	if !response.OK {
 		return contracts.ResolvedInstallPlan{}, response.Error
 	}
@@ -553,7 +553,12 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	}
 	updated, snapshot, err = kbruntime.Update(ctx, plan, deps)
 	if err != nil {
-		return updateCommandResult{}, applyDossier(stage, correlationID, transcript.Path(), plan, redactions, err)
+		diagErr := applyDossier(stage, correlationID, transcript.Path(), plan, redactions, err)
+		if diagErr != nil && diagErr.Code == "KB_RUNTIME_INPUT_INVALID" {
+			delete(diagErr.Meta, "logPath")
+			delete(diagErr.Meta, "diagnosticPath")
+		}
+		return updateCommandResult{}, diagErr
 	}
 	updated.Plan.Request.PlatformRoot = requestRoot
 	if err := receipt.Write(stage, updated); err != nil {

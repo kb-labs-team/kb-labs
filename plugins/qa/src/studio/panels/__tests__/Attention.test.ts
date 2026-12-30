@@ -25,7 +25,7 @@ describe('Attention headless navigation publisher', () => {
     vi.useRealTimers();
   });
 
-  // case: S-468.5
+  // case: S-477.5
   it('prioritizes pending reviews, formats singular counts, and suppresses aborted in-flight responses', async () => {
     const publish = vi.fn();
 

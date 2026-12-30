@@ -527,7 +527,7 @@ describe('QA Studio V2 rendered view behavior (Overview, Runs, Review)', () => {
     hasPermissionMock.mockReset();
   });
 
-  // case: S-468.5
+  // case: S-477.5
   it('renders OverviewView across HTTP 500 error, 0-case neutral empty state, and incomplete catalog diagnostics', () => {
     const errHtml = renderToStaticMarkup(
       <OverviewView
@@ -603,8 +603,8 @@ describe('QA Studio V2 rendered view behavior (Overview, Runs, Review)', () => {
     expect(incompleteHtml).toContain('docs/qa/scenarios/S-999.md:12');
   });
 
-  // case: S-468.2
-  // case: S-468.5
+  // case: S-477.2
+  // case: S-477.5
   it('renders RunsView across HTTP 500 error, 0-run empty state, 1-run insufficientHistory note, and >=2-run regression alert without Invalid Date', () => {
     useDataMock.mockReturnValueOnce({
       data: undefined,
@@ -703,8 +703,8 @@ describe('QA Studio V2 rendered view behavior (Overview, Runs, Review)', () => {
     expect(regressionHtml).toContain('New failures compared to previous run');
   });
 
-  // case: S-468.3
-  // case: S-468.5
+  // case: S-477.3
+  // case: S-477.5
   it('hides Accept/Defer buttons for viewer/developer (showing Awaiting project administrator decision) and renders them for admin', () => {
     const sampleProposals: QAProposalsResponse = {
       schema: 'kb.qa-proposals/v1',

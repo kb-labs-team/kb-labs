@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { manifest } from '../../src/manifest.js';
 
 describe('QA V3 manifest', () => {
-  // case: S-468.1
-  // case: S-468.3
+  // case: S-477.1
+  // case: S-477.3
   it('exposes only verb-last QA truth commands, excludes proposal decision from CLI/MCP, and drops DevKit wrappers', () => {
     const paths = manifest.cli.commands.map((command) => command.path);
     expect(paths).toEqual([
@@ -26,8 +26,8 @@ describe('QA V3 manifest', () => {
     expect(paths.some((p) => p.startsWith('qa baseline'))).toBe(false);
   });
 
-  // case: S-468.4
-  // case: S-468.5
+  // case: S-477.4
+  // case: S-477.5
   it('declares standard kb.config.jsonc settings with userOverridable display keys, Tier-2 RBAC, and headless Studio attention', () => {
     expect(manifest.configSection).toBe('qa');
     expect(manifest.settings.userOverridable).toEqual(['defaultScope', 'attentionMode']);
@@ -49,7 +49,7 @@ describe('QA V3 manifest', () => {
     expect(manifest.permissions.fs?.write ?? []).not.toContain('**');
   });
 
-  // case: S-468.6
+  // case: S-477.6
   it('grants scoped platform.activity permissions and declares qa-proposal and qa-case activityReferences backed by GET routes', () => {
     expect(manifest.permissions.platform?.activity).toEqual({
       read: true,

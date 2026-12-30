@@ -30,7 +30,7 @@ it('uses the shared table treatment while preserving bordered tables', () => {
 });
 
 // case: S-122.7
-// case: S-468.5
+// case: S-477.5
 it('marks interactive onRow clickable rows with pointer affordance and keyboard activation while keeping passive rows neutral', () => {
   vi.stubGlobal('matchMedia', (media: string) => ({
     media, matches: false, addListener: vi.fn(), removeListener: vi.fn(),

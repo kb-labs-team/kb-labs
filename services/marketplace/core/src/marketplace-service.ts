@@ -10,7 +10,6 @@
  */
 
 import * as fs from 'node:fs/promises';
-import * as net from 'node:net';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import { IntegrityMismatchError, type IExtensionStore } from '@kb-labs/core-extension-store';
@@ -218,7 +217,8 @@ function verifyResolvedArtifact(
   const payload = Buffer.from(JSON.stringify({ integrity: resolved.integrity, pkg: `${resolved.signatureSubject}@${resolved.version}` }));
   let valid = false;
   try {
-    valid = crypto.verify(null, payload, { key: verificationKey, format: 'pem' }, Buffer.from(signature.value, 'base64'));
+    const canonicalKey = canonicalizeEd25519PublicKeyPem(verificationKey);
+    valid = crypto.verify(null, payload, { key: canonicalKey, format: 'pem' }, Buffer.from(signature.value, 'base64'));
   } catch {
     valid = false;
   }
@@ -435,18 +435,66 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         candidateIds.add(candidate.id);
         candidatePackages.add(candidate.package);
       }
-      const prepared: Array<{ pin: typeof candidates[number]; source: MarketplaceSource; resolved: Awaited<ReturnType<MarketplaceSource['resolve']>>; signatureStatus: 'verified' | 'unsigned'; preferCachedArchive: boolean; preservedSourceUrl?: string }> = [];
+      const prepared: Array<{ pin: typeof candidates[number]; source: MarketplaceSource; resolved: Awaited<ReturnType<MarketplaceSource['resolve']>>; signatureStatus: 'verified' | 'unsigned'; preferCachedArchive: boolean; preservedSourceUrl?: string; canonicalKeyFingerprint?: string }> = [];
       for (const pin of candidates) {
         const exactPreserved = isExactPreservedEntry(pin);
-        const exactSource = this.sources.find(candidate => candidate.kind === pin.sourceKind &&
-          candidate.sourceUrl && normalizeBootstrapSourceUrl(candidate.sourceUrl) === normalizeBootstrapSourceUrl(pin.sourceUrl));
-        let source = exactSource;
+        const expectedSourceSummary = {
+          kind: pin.sourceKind,
+          url: redactSourceUrlForDiagnostic(pin.sourceUrl),
+        };
+        const configuredSourcesSummary = this.sources.map(candidate => ({
+          kind: candidate.kind,
+          url: redactSourceUrlForDiagnostic(candidate.sourceUrl ?? candidate.registrySourceUrl ?? ''),
+        }));
+        const diagnosticContext = {
+          packageId: pin.id,
+          version: pin.version,
+          expectedSource: expectedSourceSummary,
+          configuredSources: configuredSourcesSummary,
+        };
+        const match = matchConfiguredSource(
+          this.sources,
+          {
+            kind: pin.sourceKind,
+            url: pin.sourceUrl,
+            ...(pin.sourceKind === 'registry' && pin.sourceKeyFingerprint ? { keyFingerprint: pin.sourceKeyFingerprint } : {}),
+          },
+          { requireVerifyArtifact: true },
+        );
+        if (match.status === 'ambiguous') {
+          throw bootstrapInputError(
+            `Configured sources ambiguously match candidate pin ${pin.id} (${pin.package}@${pin.version}): expected ${pin.sourceKind}:${expectedSourceSummary.url}.`,
+            { reason: 'REGISTRY_SOURCE_AMBIGUOUS', ...diagnosticContext },
+          );
+        }
+        if (match.status === 'key-mismatch') {
+          throw bootstrapInputError(
+            `Configured Registry key does not match preserved provenance for ${pin.id} (${pin.package}@${pin.version}).`,
+            { reason: 'REGISTRY_KEY_MISMATCH', ...diagnosticContext },
+          );
+        }
+        let source: MarketplaceSource | undefined = match.status === 'matched' ? match.source : undefined;
         let usedFallbackSource = false;
-        if ((!source || !source.verifyArtifact) && exactPreserved) {
-          source = this.sources.find(candidate => candidate.kind === pin.sourceKind && Boolean(candidate.verifyArtifact));
+        if ((!source || !source.verifyArtifact) && exactPreserved && pin.sourceKind === 'npm') {
+          const fallbackMatches = this.sources.filter(candidate => candidate.kind === 'npm' && Boolean(candidate.verifyArtifact));
+          if (fallbackMatches.length > 1) {
+            throw bootstrapInputError(
+              `Configured sources ambiguously match preserved candidate pin ${pin.id} (${pin.package}@${pin.version}): expected ${pin.sourceKind}:${expectedSourceSummary.url}, matched ${fallbackMatches.length} sources.`,
+              { reason: 'REGISTRY_SOURCE_AMBIGUOUS', ...diagnosticContext },
+            );
+          }
+          source = fallbackMatches[0];
           usedFallbackSource = Boolean(source);
         }
-        if (!source || !source.verifyArtifact) { throw bootstrapInputError('Configured source does not match the candidate pin.'); }
+        if (!source || !source.verifyArtifact) {
+          const configuredDesc = configuredSourcesSummary.length > 0
+            ? configuredSourcesSummary.map(item => `${item.kind}:${item.url}`).join(', ')
+            : 'none';
+          throw bootstrapInputError(
+            `Configured source does not match candidate pin ${pin.id} (${pin.package}@${pin.version}): expected ${pin.sourceKind}:${expectedSourceSummary.url}, configured [${configuredDesc}].`,
+            { reason: 'REGISTRY_SOURCE_MISSING', ...diagnosticContext },
+          );
+        }
         const preservedResolved = exactPreserved
           ? buildPreservedResolvedPackage(pin, source.kind)
           : undefined;
@@ -454,7 +502,10 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         let preferCachedArchive = false;
         if (request.pnpm.offline) {
           if (!exactPreserved && (pin.managedBy !== 'release-default' || pin.sourceKind === 'registry')) {
-            throw bootstrapInputError(`Offline Marketplace archive for ${pin.id} is not backed by an exact preserved lock entry or an unsigned npm release pin.`);
+            throw bootstrapInputError(
+              `Offline Marketplace archive for ${pin.id} is not backed by an exact preserved lock entry or an unsigned npm release pin.`,
+              { reason: 'REGISTRY_ARCHIVE_UNAVAILABLE', ...diagnosticContext },
+            );
           }
           resolved = preservedResolved ?? buildPreservedResolvedPackage(pin, source.kind);
         } else if (exactPreserved && preservedResolved) {
@@ -468,26 +519,34 @@ export class MarketplaceService implements MarketplaceServiceAPI {
             }
             cachedVerified = false;
           }
-          const canMigrateLoopbackNpm = usedFallbackSource
-            && source.kind === 'npm'
-            && pin.sourceKind === 'npm'
-            && isLoopbackBootstrapSourceUrl(pin.sourceUrl)
-            && Boolean(source.sourceUrl && !isLoopbackBootstrapSourceUrl(source.sourceUrl));
           if (cachedVerified) {
             resolved = preservedResolved;
             preferCachedArchive = true;
-          } else if (usedFallbackSource && !canMigrateLoopbackNpm) {
-            throw bootstrapInputError(`Preserved Marketplace archive for ${pin.kind} ${pin.package}@${pin.version} is missing from the local cache and the configured source URL differs from ${pin.sourceUrl}.`);
+          } else if (usedFallbackSource) {
+            throw bootstrapInputError(
+              `Preserved Marketplace archive for ${pin.kind} ${pin.package}@${pin.version} is missing from the local cache and the configured source URL differs from ${expectedSourceSummary.url}.`,
+              { reason: 'REGISTRY_ARCHIVE_UNAVAILABLE', ...diagnosticContext },
+            );
           } else {
             const resolutionIdentity = source.kind === 'registry' ? pin.id : pin.package;
             const resolution = await source.resolveIdentity(`${resolutionIdentity}@${pin.version}`);
-            if (resolution.status !== 'found') { throw bootstrapInputError(`Pinned package ${pin.package}@${pin.version} was not resolved by its configured source.`); }
+            if (resolution.status !== 'found') {
+              throw bootstrapInputError(
+                `Pinned package ${pin.package}@${pin.version} was not resolved by its configured source.`,
+                { reason: 'REGISTRY_ARCHIVE_UNAVAILABLE', ...diagnosticContext },
+              );
+            }
             resolved = { ...resolution.package, source: 'marketplace' as const };
           }
         } else {
           const resolutionIdentity = source.kind === 'registry' ? pin.id : pin.package;
           const resolution = await source.resolveIdentity(`${resolutionIdentity}@${pin.version}`);
-          if (resolution.status !== 'found') { throw bootstrapInputError(`Pinned package ${pin.package}@${pin.version} was not resolved by its configured source.`); }
+          if (resolution.status !== 'found') {
+            throw bootstrapInputError(
+              `Pinned package ${pin.package}@${pin.version} was not resolved by its configured source.`,
+              { reason: 'REGISTRY_ARCHIVE_UNAVAILABLE', ...diagnosticContext },
+            );
+          }
           resolved = { ...resolution.package, source: 'marketplace' as const };
         }
         const resolvedManifestId = resolved.canonicalIdentity ?? resolved.id;
@@ -498,21 +557,70 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         if (resolved.integrity !== pin.integrity) { mismatches.push(`integrity: expected ${pin.integrity}, got ${resolved.integrity}`); }
         if (resolved.primaryKind !== pin.kind) { mismatches.push(`kind: expected ${pin.kind}, got ${resolved.primaryKind ?? 'unknown'}`); }
         if (mismatches.length > 0) {
-          throw bootstrapInputError(`Resolved ${pin.kind} metadata does not match the candidate pin for ${pin.package}@${pin.version} (${mismatches.join(', ')}).`);
+          throw bootstrapInputError(
+            `Resolved ${pin.kind} metadata does not match the candidate pin for ${pin.package}@${pin.version} (${mismatches.join(', ')}).`,
+            { reason: 'REGISTRY_PROVENANCE_UNSUPPORTED', ...diagnosticContext },
+          );
         }
-        if (exactPreserved && source.kind === 'registry' && (pin.sourceChannel || pin.sourceKeyFingerprint) &&
-          keyFingerprint(source.verificationKey) !== pin.sourceKeyFingerprint) {
-          throw bootstrapInputError(`Configured Registry key does not match preserved provenance for ${pin.id}.`);
+        let canonicalKeyFingerprint: string | undefined;
+        if (exactPreserved && source.kind === 'registry' && (pin.sourceChannel || pin.sourceKeyFingerprint)) {
+          if (!keyFingerprintMatches(source.verificationKey, pin.sourceKeyFingerprint)) {
+            throw bootstrapInputError(
+              `Configured Registry key does not match preserved provenance for ${pin.id} (${pin.package}@${pin.version}).`,
+              { reason: 'REGISTRY_KEY_MISMATCH', ...diagnosticContext },
+            );
+          }
+          canonicalKeyFingerprint = keyFingerprint(source.verificationKey);
         }
-        const verification = verifyResolvedArtifact(resolved, source, 'platform');
+        let verification: { signatureStatus: 'verified' | 'unsigned' };
+        try {
+          verification = verifyResolvedArtifact(resolved, source, 'platform');
+        } catch (error) {
+          if (source.kind === 'registry' && error instanceof ErrorEnvelopeError) {
+            if (error.envelope.code === 'KB_MARKETPLACE_SIGNATURE_INVALID') {
+              const reason: BootstrapDiagnosticReason = resolved.signature
+                ? 'REGISTRY_KEY_MISMATCH'
+                : 'REGISTRY_PROVENANCE_UNSUPPORTED';
+              throw bootstrapInputError(
+                resolved.signature
+                  ? `Registry signature verification failed for ${pin.id} (${pin.package}@${pin.version}).`
+                  : `Registry bootstrap package ${pin.id} must have a verified Ed25519 signature.`,
+                { reason, ...diagnosticContext },
+              );
+            }
+            if (error.envelope.code === 'KB_MARKETPLACE_INTEGRITY_MISMATCH') {
+              throw bootstrapInputError(
+                `Registry integrity metadata is missing or invalid for ${pin.id} (${pin.package}@${pin.version}).`,
+                { reason: 'REGISTRY_PROVENANCE_UNSUPPORTED', ...diagnosticContext },
+              );
+            }
+          }
+          throw error;
+        }
         if (source.kind === 'registry' && verification.signatureStatus !== 'verified') {
-          throw bootstrapInputError(`Registry bootstrap package ${pin.id} must have a verified Ed25519 signature.`);
+          throw bootstrapInputError(
+            `Registry bootstrap package ${pin.id} must have a verified Ed25519 signature.`,
+            { reason: 'REGISTRY_PROVENANCE_UNSUPPORTED', ...diagnosticContext },
+          );
         }
         if (pin.signatureStatus && pin.signatureStatus !== verification.signatureStatus) {
-          throw bootstrapInputError(`Marketplace signature status changed for preserved entry ${pin.id}.`);
+          throw bootstrapInputError(
+            `Marketplace signature status changed for preserved entry ${pin.id}.`,
+            { reason: 'REGISTRY_PROVENANCE_UNSUPPORTED', ...diagnosticContext },
+          );
         }
         if (!preferCachedArchive) {
-          await source.verifyArtifact(resolved, pin.sha256, { offline: request.pnpm.offline });
+          try {
+            await source.verifyArtifact(resolved, pin.sha256, { offline: request.pnpm.offline });
+          } catch (error) {
+            if (isOfflineArchiveCacheMiss(error)) {
+              throw bootstrapInputError(
+                `Marketplace archive for ${pin.id} (${pin.package}@${pin.version}) is unavailable in the local cache.`,
+                { reason: 'REGISTRY_ARCHIVE_UNAVAILABLE', ...diagnosticContext },
+              );
+            }
+            throw error;
+          }
         }
         prepared.push({
           pin,
@@ -521,6 +629,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
           signatureStatus: verification.signatureStatus,
           preferCachedArchive,
           ...(usedFallbackSource ? { preservedSourceUrl: pin.sourceUrl } : {}),
+          ...(canonicalKeyFingerprint ? { canonicalKeyFingerprint } : {}),
         });
       }
 
@@ -536,12 +645,29 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         ...runtimeArchivePaths,
       ]);
       const completed: Array<{ source: MarketplaceSource; packageName: string }> = [];
-      const stagedPackages: Array<{ pin: BootstrapCandidate; install: InstallResult }> = [];
+      const stagedPackages: Array<{ pin: BootstrapCandidate; install: InstallResult; canonicalKeyFingerprint?: string }> = [];
       let verifiedLock: MarketplaceLock | undefined;
       try {
         for (const dependency of runtimeDependencies.filter(item => item.owner === 'marketplace')) {
-          const source = this.sources.find(candidate => candidate.kind === dependency.source?.kind && candidate.sourceUrl &&
-            normalizeBootstrapSourceUrl(candidate.sourceUrl) === normalizeBootstrapSourceUrl(dependency.source.url));
+          const match = dependency.source
+            ? matchConfiguredSource(this.sources, { kind: dependency.source.kind, url: dependency.source.url })
+            : { status: 'missing' as const };
+          if (match.status === 'ambiguous') {
+            throw bootstrapInputError(
+              `Configured sources ambiguously match runtime dependency ${dependency.package}@${dependency.version}.`,
+              {
+                reason: 'REGISTRY_SOURCE_AMBIGUOUS',
+                packageId: dependency.package,
+                version: dependency.version,
+                ...(dependency.source ? { expectedSource: { kind: dependency.source.kind, url: dependency.source.url } } : {}),
+                configuredSources: this.sources.map(candidate => ({
+                  kind: candidate.kind,
+                  url: candidate.sourceUrl ?? candidate.registrySourceUrl ?? '',
+                })),
+              },
+            );
+          }
+          const source = match.status === 'matched' ? match.source : undefined;
           if (!source?.prepareRuntimeDependency) {
             throw bootstrapInputError(`No configured source can materialize runtime dependency ${dependency.package}@${dependency.version}.`);
           }
@@ -618,7 +744,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
               ...(item.pin.expectedEntry ? { expectedEntry: item.pin.expectedEntry } : {}),
             },
           );
-          stagedPackages.push({ pin: item.pin, install });
+          stagedPackages.push({ pin: item.pin, install, ...(item.canonicalKeyFingerprint ? { canonicalKeyFingerprint: item.canonicalKeyFingerprint } : {}) });
           if (!preinstalled) {
             completed.push({ source: item.source, packageName: item.pin.package });
           }
@@ -697,7 +823,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
   private async verifyBootstrapStageLock(
     lockPath: string,
-    stagedPackages: Array<{ pin: BootstrapCandidate; install: InstallResult }>,
+    stagedPackages: Array<{ pin: BootstrapCandidate; install: InstallResult; canonicalKeyFingerprint?: string }>,
     preservedRecords: BootstrapPreservedRecord[],
   ): Promise<MarketplaceLock> {
     const diagnostics = new DiagnosticCollector();
@@ -728,15 +854,17 @@ export class MarketplaceService implements MarketplaceServiceAPI {
       if (record.entry.source === 'marketplace') {
         const expected = record.entry as unknown as Record<string, unknown>;
         const actual = entry as unknown as Record<string, unknown>;
+        const stagedCanonicalFp = stagedPackages.find(item => item.pin.id === record.id)?.canonicalKeyFingerprint;
         for (const [field, value] of Object.entries(expected)) {
           if (field === 'resolvedPath') { continue; }
+          if (field === 'marketplaceSourceKeyFingerprint' && stagedCanonicalFp && actual[field] === stagedCanonicalFp) { continue; }
           if (JSON.stringify(actual[field]) !== JSON.stringify(value)) {
             throw bootstrapInputError(`Staged Marketplace lock did not preserve ${field} for ${record.id}.`);
           }
         }
       }
     }
-    for (const { pin, install } of stagedPackages) {
+    for (const { pin, install, canonicalKeyFingerprint } of stagedPackages) {
       const entry = pin.kind === 'plugin' ? lock.plugins[pin.id] : lock.adapters?.[pin.id];
       const installEntry = install.installed.find(item => item.id === pin.id);
       const archiveSha256 = entry && 'artifactSha256' in entry ? entry.artifactSha256 : undefined;
@@ -754,6 +882,7 @@ export class MarketplaceService implements MarketplaceServiceAPI {
         const actual = entry as unknown as Record<string, unknown>;
         for (const [field, value] of Object.entries(expected)) {
           if (field === 'resolvedPath') { continue; }
+          if (field === 'marketplaceSourceKeyFingerprint' && canonicalKeyFingerprint && actual[field] === canonicalKeyFingerprint) { continue; }
           if (JSON.stringify(actual[field]) !== JSON.stringify(value)) {
             throw bootstrapInputError(`Staged Marketplace entry ${pin.id} changed preserved ${field} metadata.`);
           }
@@ -1005,21 +1134,25 @@ export class MarketplaceService implements MarketplaceServiceAPI {
               details: { package: id, scope: ctx.scope },
             }));
           }
-          const pinnedSource = this.sources.find(source => source.kind === 'registry' &&
-            normalizeSourceUrl(source.registrySourceUrl ?? '') === entry.marketplaceSourceUrl);
-          if (!pinnedSource) { throw this.registryUpdateConfigurationError(entry, id); }
-          candidateSources = [pinnedSource];
+          const match = matchConfiguredSource(this.sources, {
+            kind: 'registry',
+            url: entry.marketplaceSourceUrl!,
+          });
+          if (match.status !== 'matched') { throw this.registryUpdateConfigurationError(entry, id); }
+          candidateSources = [match.source];
         } else {
           if (!entry.marketplaceSourceKeyFingerprint) {
             throw new ErrorEnvelopeError(createErrorEnvelope('KB_MARKETPLACE_PROVENANCE_REQUIRED', {
               details: { package: id, scope: ctx.scope },
             }));
           }
-          const pinnedSource = this.sources.find(source => source.kind === 'registry' &&
-            normalizeSourceUrl(source.registrySourceUrl ?? '') === entry.marketplaceSourceUrl &&
-            keyFingerprint(source.verificationKey) === entry.marketplaceSourceKeyFingerprint);
-          if (!pinnedSource) { throw this.registryUpdateConfigurationError(entry, id); }
-          candidateSources = [pinnedSource];
+          const match = matchConfiguredSource(this.sources, {
+            kind: 'registry',
+            url: entry.marketplaceSourceUrl!,
+            keyFingerprint: entry.marketplaceSourceKeyFingerprint,
+          });
+          if (match.status !== 'matched') { throw this.registryUpdateConfigurationError(entry, id); }
+          candidateSources = [match.source];
         }
       }
       let source: MarketplaceSource | undefined = bootstrap?.source;
@@ -3624,16 +3757,102 @@ function stripSpecVersion(spec: string): string {
     : spec;
 }
 
+const ENCODED_PATH_TRAP_RE = /%(?:2f|5c|2e)/i;
+
+function hasUnsafeUrlPath(raw: string, parsedPathname: string): boolean {
+  const schemeEnd = raw.indexOf('://');
+  if (schemeEnd >= 0) {
+    const afterScheme = raw.slice(schemeEnd + 3);
+    const queryIdx = afterScheme.search(/[?#]/);
+    const authorityAndPath = queryIdx >= 0 ? afterScheme.slice(0, queryIdx) : afterScheme;
+    if (authorityAndPath.includes('\0') || authorityAndPath.includes('\\')) {
+      return true;
+    }
+    const pathStart = authorityAndPath.indexOf('/');
+    if (pathStart >= 0) {
+      const rawPath = authorityAndPath.slice(pathStart);
+      if (ENCODED_PATH_TRAP_RE.test(rawPath)) {
+        return true;
+      }
+      if (rawPath.split('/').some(segment => segment === '.' || segment === '..')) {
+        return true;
+      }
+    }
+  }
+  return parsedPathname.includes('\0') || parsedPathname.includes('\\') || ENCODED_PATH_TRAP_RE.test(parsedPathname);
+}
+
 function normalizeSourceUrl(value: string): string {
   try {
     const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return '';
+    }
+    if (hasUnsafeUrlPath(value, url.pathname)) {
+      return '';
+    }
+    url.username = '';
+    url.password = '';
     url.search = '';
     url.hash = '';
-    url.pathname = url.pathname.replace(/\/+$/, '');
+    const normalizedPath = path.posix.normalize(url.pathname).replace(/\/+$/, '');
+    url.pathname = normalizedPath === '' ? '/' : normalizedPath;
     return url.toString().replace(/\/$/, '');
   } catch {
     return '';
   }
+}
+
+type SourceMatchResult =
+  | { status: 'matched'; source: MarketplaceSource }
+  | { status: 'missing' }
+  | { status: 'key-mismatch' }
+  | { status: 'ambiguous' };
+
+function matchConfiguredSource(
+  sources: readonly MarketplaceSource[],
+  expected: { kind: MarketplaceSourceKind; url: string; keyFingerprint?: string },
+  options?: { requireVerifyArtifact?: boolean },
+): SourceMatchResult {
+  const expectedNormalizedUrl = normalizeBootstrapSourceUrl(expected.url);
+  if (!expectedNormalizedUrl) {
+    return { status: 'missing' };
+  }
+  const urlMatches = sources.filter(candidate => {
+    if (candidate.kind !== expected.kind) { return false; }
+    if (options?.requireVerifyArtifact && !candidate.verifyArtifact) { return false; }
+    if (expected.kind === 'registry') {
+      const rawA = candidate.sourceUrl;
+      const rawB = candidate.registrySourceUrl;
+      if (rawA && rawB) {
+        const normA = normalizeBootstrapSourceUrl(rawA);
+        const normB = normalizeBootstrapSourceUrl(rawB);
+        if (!normA || !normB || normA !== normB) { return false; }
+        return normA === expectedNormalizedUrl;
+      }
+      const candidateUrl = rawA ?? rawB ?? '';
+      return Boolean(candidateUrl) && normalizeBootstrapSourceUrl(candidateUrl) === expectedNormalizedUrl;
+    }
+    return Boolean(candidate.sourceUrl) && normalizeBootstrapSourceUrl(candidate.sourceUrl!) === expectedNormalizedUrl;
+  });
+  if (urlMatches.length === 0) {
+    return { status: 'missing' };
+  }
+  if (expected.kind === 'registry' && expected.keyFingerprint) {
+    const keyMatches = urlMatches.filter(candidate =>
+      keyFingerprintMatches(candidate.verificationKey, expected.keyFingerprint));
+    if (keyMatches.length === 0) {
+      return { status: 'key-mismatch' };
+    }
+    if (keyMatches.length > 1) {
+      return { status: 'ambiguous' };
+    }
+    return { status: 'matched', source: keyMatches[0]! };
+  }
+  if (urlMatches.length > 1) {
+    return { status: 'ambiguous' };
+  }
+  return { status: 'matched', source: urlMatches[0]! };
 }
 
 function isOfflineArchiveCacheMiss(error: unknown): boolean {
@@ -3718,36 +3937,143 @@ async function materializePreservedLocalLink(scopeRoot: string, rawLink: string)
   return { exists: false, link: rawLink };
 }
 
-function isLoopbackBootstrapSourceUrl(value: string): boolean {
+export type BootstrapDiagnosticReason =
+  | 'REGISTRY_SOURCE_MISSING'
+  | 'REGISTRY_KEY_MISMATCH'
+  | 'REGISTRY_SOURCE_AMBIGUOUS'
+  | 'REGISTRY_PROVENANCE_UNSUPPORTED'
+  | 'REGISTRY_ARCHIVE_UNAVAILABLE';
+
+export interface BootstrapDiagnosticDetails {
+  reason: BootstrapDiagnosticReason;
+  packageId?: string;
+  version?: string;
+  expectedSource?: { kind: MarketplaceSourceKind; url: string };
+  configuredSources?: Array<{ kind: MarketplaceSourceKind; url: string }>;
+}
+
+const ANSI_ESCAPE_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/g;
+const URL_IN_TEXT_RE = /\b[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s"'<>)\]}]+/g;
+const NPMRC_SECRET_RE = /((?:^|[\s,;])(?:\/\/[^\s:]+:)?(?:_authToken|_auth|_password|password|username|email)\s*[:=]\s*)([^\s,;]+)/gi;
+const GENERIC_CREDENTIAL_RE = /((?:^|[\s;,&?])(?:[A-Za-z0-9._-]*?(?:authToken|token|secret|password|apikey|api_key|bearer|_auth|_authToken|share_token|access_token))\s*[:=]\s*)([^\s;,&]+)/gi;
+const AUTH_HEADER_RE = /\b(authorization\s*[:=]\s*(?:bearer|basic)\s+)([^\s,;]+)/gi;
+const BEARER_OR_BASIC_RE = /\b(bearer|basic)(\s+)([A-Za-z0-9._~+/=-]{6,})/gi;
+const KNOWN_TOKEN_RE = /\b(?:kbrt|npm|ghp|gho|ghu|ghs|ghr|glpat)-[A-Za-z0-9._-]+|\b(?:kbrt|npm)_[A-Za-z0-9._-]+/gi;
+const QUERY_SECRET_PARAM_RE = /([?&](?:token|auth|secret|key|password|access_token|share_token|sig|signature)=)([^&#\s]+)/gi;
+
+function redactUrlPathOutsideAllowlist(sanitizedUrl: string): string {
   try {
-    const parsed = new URL(value);
-    const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    if (hostname === 'localhost' || hostname === '::1') {
-      return true;
+    const parsed = new URL(sanitizedUrl);
+    if (parsed.pathname && parsed.pathname !== '/') {
+      return `${parsed.origin}/<redacted>`;
     }
-    return net.isIP(hostname) === 4 && hostname.startsWith('127.');
+    return sanitizedUrl;
   } catch {
-    return false;
+    return '<invalid-url>';
   }
 }
 
-function normalizeBootstrapSourceUrl(value: string): string {
+export function redactDiagnosticText(value: string, allowedSourceUrls?: ReadonlySet<string>): string {
+  const withoutControls = value.replace(ANSI_ESCAPE_RE, ' ').replace(CONTROL_CHAR_RE, ' ');
+  const withoutUrls = withoutControls.replace(URL_IN_TEXT_RE, (rawMatch) => {
+    let trailing = '';
+    let candidate = rawMatch;
+    while (/[.,;:]$/.test(candidate)) {
+      trailing = candidate.slice(-1) + trailing;
+      candidate = candidate.slice(0, -1);
+    }
+    const sanitized = redactSourceUrlForDiagnostic(candidate);
+    if (sanitized.startsWith('<') || !sanitized) {
+      return `${sanitized}${trailing}`;
+    }
+    const finalUrl = allowedSourceUrls?.has(sanitized)
+      ? sanitized
+      : redactUrlPathOutsideAllowlist(sanitized);
+    return `${finalUrl}${trailing}`;
+  });
+  return withoutUrls
+    .replace(NPMRC_SECRET_RE, '$1[REDACTED]')
+    .replace(GENERIC_CREDENTIAL_RE, '$1[REDACTED]')
+    .replace(AUTH_HEADER_RE, '$1[REDACTED]')
+    .replace(BEARER_OR_BASIC_RE, '$1$2[REDACTED]')
+    .replace(QUERY_SECRET_PARAM_RE, '$1[REDACTED]')
+    .replace(KNOWN_TOKEN_RE, '[REDACTED]');
+}
+
+export function redactSourceUrlForDiagnostic(value: string): string {
+  const cleaned = value.replace(ANSI_ESCAPE_RE, ' ').replace(CONTROL_CHAR_RE, ' ').trim();
+  if (!cleaned) { return ''; }
   try {
-    const url = new URL(value);
+    const url = new URL(cleaned);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return '<redacted-url>';
+    }
+    if (hasUnsafeUrlPath(cleaned, url.pathname)) {
+      return '<invalid-url>';
+    }
     url.username = '';
     url.password = '';
     url.search = '';
     url.hash = '';
-    url.pathname = url.pathname.replace(/\/+$/, '');
-    return url.toString().replace(/\/$/, '');
+    const normalizedPath = path.posix.normalize(url.pathname).replace(/\/+$/, '');
+    url.pathname = normalizedPath === '' ? '/' : normalizedPath;
+    const sanitized = url.toString().replace(/\/$/, '');
+    return sanitized
+      .replace(NPMRC_SECRET_RE, '$1[REDACTED]')
+      .replace(GENERIC_CREDENTIAL_RE, '$1[REDACTED]')
+      .replace(KNOWN_TOKEN_RE, '[REDACTED]');
   } catch {
-    return '';
+    return '<invalid-url>';
   }
 }
 
-function bootstrapInputError(message: string): ErrorEnvelopeError {
+function normalizeBootstrapSourceUrl(value: string): string {
+  return normalizeSourceUrl(value);
+}
+
+function bootstrapInputError(
+  message: string,
+  diagnosticDetails?: BootstrapDiagnosticDetails,
+): ErrorEnvelopeError {
+  if (!diagnosticDetails) {
+    return new ErrorEnvelopeError(createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+      details: { field: 'marketplaceBootstrap' },
+      message: redactDiagnosticText(message),
+    }));
+  }
+  const expectedSource = diagnosticDetails.expectedSource !== undefined
+    ? {
+        kind: diagnosticDetails.expectedSource.kind,
+        url: redactSourceUrlForDiagnostic(diagnosticDetails.expectedSource.url),
+      }
+    : undefined;
+  const configuredSources = diagnosticDetails.configuredSources !== undefined
+    ? diagnosticDetails.configuredSources.map(source => ({
+        kind: source.kind,
+        url: redactSourceUrlForDiagnostic(source.url),
+      }))
+    : undefined;
+  const allowedUrls = new Set<string>();
+  if (expectedSource?.url && !expectedSource.url.startsWith('<')) {
+    allowedUrls.add(expectedSource.url);
+  }
+  for (const source of configuredSources ?? []) {
+    if (source.url && !source.url.startsWith('<')) {
+      allowedUrls.add(source.url);
+    }
+  }
+  const details = {
+    field: 'marketplaceBootstrap',
+    reason: diagnosticDetails.reason,
+    ...(diagnosticDetails.packageId !== undefined ? { packageId: redactDiagnosticText(diagnosticDetails.packageId, allowedUrls) } : {}),
+    ...(diagnosticDetails.version !== undefined ? { version: redactDiagnosticText(diagnosticDetails.version, allowedUrls) } : {}),
+    ...(expectedSource !== undefined ? { expectedSource } : {}),
+    ...(configuredSources !== undefined ? { configuredSources } : {}),
+  };
   return new ErrorEnvelopeError(createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
-    details: { field: 'marketplaceBootstrap' }, message,
+    details,
+    message: redactDiagnosticText(message, allowedUrls),
   }));
 }
 
@@ -3986,7 +4312,15 @@ function preservedEntryToRecord(preserved: MarketplaceBootstrapPreservedEntry): 
   }
   if (entry.marketplaceSource === 'registry' &&
     (entry.marketplaceSourceChannel === undefined || entry.marketplaceSourceKeyFingerprint === undefined || entry.signatureStatus !== 'verified')) {
-    throw bootstrapInputError(`Preserved Registry entry ${preserved.id} is missing trusted source provenance.`);
+    throw bootstrapInputError(
+      `Preserved Registry entry ${preserved.id} is missing trusted source provenance.`,
+      {
+        reason: 'REGISTRY_PROVENANCE_UNSUPPORTED',
+        packageId: preserved.id,
+        version: entry.version,
+        expectedSource: { kind: entry.marketplaceSource, url: entry.marketplaceSourceUrl },
+      },
+    );
   }
   if (entry.marketplaceSource === 'npm' && entry.signatureStatus !== 'unsigned') {
     throw bootstrapInputError(`Preserved npm entry ${preserved.id} has an unexpected signature status.`);
@@ -4024,8 +4358,115 @@ function isValidMarketplaceIntegrity(value: unknown): value is string {
   return decoded.toString('base64') === encoded && decoded.length === (algorithm === '256' ? 32 : 64);
 }
 
-function keyFingerprint(value?: string): string | undefined {
-  return value ? `sha256-${crypto.createHash('sha256').update(value).digest('hex')}` : undefined;
+const SHA256_FINGERPRINT_RE = /^sha256-([a-f0-9]{64})$/;
+const ED25519_SPKI_DER_BYTES = 44;
+const ED25519_SPKI_PEM_BYTES = 113;
+
+/**
+ * Strictly validate and canonicalize a single Ed25519 SPKI public key PEM block.
+ * Rejects non-strings, empty strings, blank lines, stray whitespace/CR,
+ * non-canonical Base64, DER lengths other than 44 bytes, multi-block PEMs,
+ * private keys, certificates, and non-Ed25519 keys before returning canonical
+ * 113-byte LF+newline SPKI PEM.
+ */
+export function canonicalizeEd25519PublicKeyPem(value: unknown): string {
+  if (typeof value !== 'string') {
+    throw new Error('Ed25519 public key PEM must be a string.');
+  }
+  if (value.length === 0) {
+    throw new Error('Ed25519 public key PEM is empty.');
+  }
+  if (/\r(?!\n)/.test(value)) {
+    throw new Error('Malformed Ed25519 public key PEM line endings.');
+  }
+  const normalized = value.replace(/\r\n/g, '\n');
+  const withoutSingleTrailingLf = normalized.endsWith('\n') ? normalized.slice(0, -1) : normalized;
+  if (!withoutSingleTrailingLf) {
+    throw new Error('Ed25519 public key PEM is empty.');
+  }
+  if (/PRIVATE KEY/.test(withoutSingleTrailingLf)) {
+    throw new Error('Private keys are not accepted where an Ed25519 public key is required.');
+  }
+  if (/CERTIFICATE/.test(withoutSingleTrailingLf)) {
+    throw new Error('Certificates are not accepted where an Ed25519 public key is required.');
+  }
+  const lines = withoutSingleTrailingLf.split('\n');
+  if (lines.length < 3 || lines[0] !== '-----BEGIN PUBLIC KEY-----' || lines[lines.length - 1] !== '-----END PUBLIC KEY-----') {
+    throw new Error('Ed25519 public key must contain exactly one SPKI PUBLIC KEY PEM block.');
+  }
+  const bodyLines = lines.slice(1, -1);
+  if (bodyLines.some(line => line.length === 0 || !/^[A-Za-z0-9+/=]+$/.test(line))) {
+    throw new Error('Malformed SPKI public key PEM body.');
+  }
+  const b64 = bodyLines.join('');
+  if (b64.length === 0 || b64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+    throw new Error('Invalid Base64 encoding in Ed25519 SPKI public key PEM.');
+  }
+  const der = Buffer.from(b64, 'base64');
+  if (der.toString('base64') !== b64 || der.length !== ED25519_SPKI_DER_BYTES) {
+    throw new Error('Invalid Ed25519 SPKI DER payload.');
+  }
+  let keyObject: crypto.KeyObject;
+  try {
+    keyObject = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' });
+  } catch (error) {
+    throw new Error(`Invalid Ed25519 SPKI public key PEM: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (keyObject.type !== 'public' || keyObject.asymmetricKeyType !== 'ed25519') {
+    throw new Error(`Expected an Ed25519 public key, got ${keyObject.asymmetricKeyType ?? keyObject.type}.`);
+  }
+  const canonical = keyObject.export({ type: 'spki', format: 'pem' }).toString();
+  if (Buffer.byteLength(canonical, 'utf8') !== ED25519_SPKI_PEM_BYTES || !canonical.endsWith('\n') || canonical.includes('\r')) {
+    throw new Error('Failed to export canonical Ed25519 SPKI public key PEM.');
+  }
+  return canonical;
+}
+
+function sha256Fingerprint(value: string): string {
+  return `sha256-${crypto.createHash('sha256').update(value).digest('hex')}`;
+}
+
+export function keyFingerprint(value?: string): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const canonical = canonicalizeEd25519PublicKeyPem(value);
+  return sha256Fingerprint(canonical);
+}
+
+/**
+ * Verify that a configured Ed25519 SPKI public key matches a lock fingerprint.
+ * Strictly validates the Ed25519 public key first with no fallback to raw hashing.
+ * Accepts the canonical LF+\n SPKI PEM hash and, for read-only legacy lock
+ * compatibility, the 4 historical line-ending variants of that exact canonical key.
+ */
+export function keyFingerprintMatches(
+  pemValue: string | undefined,
+  expectedLockFingerprint: string | undefined,
+): boolean {
+  if (typeof pemValue !== 'string' || typeof expectedLockFingerprint !== 'string') {
+    return false;
+  }
+  const expectedMatch = SHA256_FINGERPRINT_RE.exec(expectedLockFingerprint);
+  if (!expectedMatch?.[1]) {
+    return false;
+  }
+  let canonical: string;
+  try {
+    canonical = canonicalizeEd25519PublicKeyPem(pemValue);
+  } catch {
+    return false;
+  }
+  const expectedDigest = Buffer.from(expectedMatch[1], 'hex');
+  const lfNoTrailing = canonical.slice(0, -1);
+  const crlf = canonical.replace(/\n/g, '\r\n');
+  const crlfNoTrailing = lfNoTrailing.replace(/\n/g, '\r\n');
+  const candidates = [canonical, lfNoTrailing, crlf, crlfNoTrailing];
+  return candidates.some(encoding => {
+    const candidateDigest = crypto.createHash('sha256').update(encoding).digest();
+    return candidateDigest.length === expectedDigest.length
+      && crypto.timingSafeEqual(candidateDigest, expectedDigest);
+  });
 }
 
 const MUTATION_LOCK_SCHEMA = 'kb.marketplace.mutation-lock/v1';

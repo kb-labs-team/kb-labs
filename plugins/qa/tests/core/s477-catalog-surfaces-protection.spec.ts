@@ -20,7 +20,7 @@ import {
 const tempDirs: string[] = [];
 
 function createTempRepo(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'qa-s468-core-'));
+  const dir = mkdtempSync(join(tmpdir(), 'qa-s477-core-'));
   tempDirs.push(dir);
   return dir;
 }
@@ -31,8 +31,8 @@ afterEach(() => {
   }
 });
 
-describe('S-468.1 & S-468.2 — QA catalog pipes, quarantined claims, unmapped surfaces, protection, and runs states', () => {
-  // case: S-468.1
+describe('S-477.1 & S-477.2 — QA catalog pipes, quarantined claims, unmapped surfaces, protection, and runs states', () => {
+  // case: S-477.1
   it('parses 100% of real workspace scenario Markdown files preserving inline pipes (S-041.6) and password/credentials filenames (S-101, S-216, S-217)', () => {
     const repoRoot = resolve(import.meta.dirname, '..', '..', '..', '..');
     const scenariosDir = join(repoRoot, 'docs', 'qa', 'scenarios');
@@ -53,14 +53,14 @@ describe('S-468.1 & S-468.2 — QA catalog pipes, quarantined claims, unmapped s
     const step6 = s041?.steps.find((s) => s.id === 'S-041.6');
     expect(step6?.expected).toContain('|');
 
-    const s468 = parsed.cases.find((c) => c.id === 'S-468');
-    expect(s468?.scope).toBe('r1');
-    expect(s468?.covers).toContain('plugin:@kb-labs/qa');
-    expect(s468?.covers).toContain('cli:kb qa brief show');
+    const s477 = parsed.cases.find((c) => c.id === 'S-477');
+    expect(s477?.scope).toBe('r1');
+    expect(s477?.covers).toContain('plugin:@kb-labs/qa');
+    expect(s477?.covers).toContain('cli:kb qa brief show');
   });
 
-  // case: S-468.1
-  // case: S-468.2
+  // case: S-477.1
+  // case: S-477.2
   it('enforces token-bounded surface discovery across plugins/adapters/cli/http, invalidates cache on PASS->FAIL outcome shift, and marks missing custom casesPath incomplete', async () => {
     const repo = createTempRepo();
     mkdirSync(join(repo, 'docs', 'qa', 'scenarios'), { recursive: true });
@@ -153,7 +153,7 @@ describe('S-468.1 & S-468.2 — QA catalog pipes, quarantined claims, unmapped s
     expect(buildQAOverviewResponse(missingCustomSnap, [], 0).verdict).toBe('incomplete');
   });
 
-  // case: S-468.1
+  // case: S-477.1
   it('quarantines p0_core_suite.go as untrusted, reconciles 100% of catalog cases, and discovers unmapped public surfaces', async () => {
     const repo = createTempRepo();
     mkdirSync(join(repo, 'docs', 'qa', 'scenarios'), { recursive: true });
@@ -249,7 +249,7 @@ describe('S-468.1 & S-468.2 — QA catalog pipes, quarantined claims, unmapped s
     expect(brief.unmappedSurfaces.map((s) => s.id)).toContain('cli:kb alpha secret export');
   });
 
-  // case: S-468.5
+  // case: S-477.5
   it('returns neutral empty verdict (never green 0/0) when a repository has zero product cases', async () => {
     const emptyRepo = createTempRepo();
     const snapshot = await getOrBuildQAIndexSnapshot({ cwd: emptyRepo, cache: mockCache() });
@@ -259,7 +259,7 @@ describe('S-468.1 & S-468.2 — QA catalog pipes, quarantined claims, unmapped s
     expect(overview.verdict).toBe('empty');
   });
 
-  // case: S-468.2
+  // case: S-477.2
   it('enforces asymmetric identity-aware set inclusion (base <= current), blocks unapproved edits, unlocks on matching receipt, and invalidates stale receipts', () => {
     const repo = createTempRepo();
     const { config, policyDigest } = resolveEffectiveQAConfig(repo, defaultQAConfig);
@@ -432,7 +432,7 @@ describe('S-468.1 & S-468.2 — QA catalog pipes, quarantined claims, unmapped s
     expect(staleReport.errorCode).toBe(QA_ERROR_CODES.APPROVAL_STALE);
   });
 
-  // case: S-468.2
+  // case: S-477.2
   it('distinguishes empty (0 runs, comparedAt: null), insufficientHistory (1 run), and compared (>=2 runs) without Invalid Date', async () => {
     const repo = createTempRepo();
     const db = new InMemoryDocumentDatabase();

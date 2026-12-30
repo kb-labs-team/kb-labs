@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 describe('aggregateQARuns FAIL dominance & candidate tracking', () => {
-  // case: S-468.2
+  // case: S-477.2
   it('ensures FAIL dominates PASS on the same profile and tracks missingCandidateRunFiles on v3 records', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'qa-runs-agg-'));
     tempDirs.push(cwd);

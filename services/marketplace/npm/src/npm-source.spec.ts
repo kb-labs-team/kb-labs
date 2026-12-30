@@ -1453,7 +1453,7 @@ describe('NpmPackageSource', () => {
       id: '@kb-labs/custom', version: '1.0.0', primaryKind: 'plugin',
       integrity: expect.stringMatching(/^sha512-/),
     });
-    expect(fetch).toHaveBeenCalledWith('https://registry.test/@kb-labs%2Fcustom');
+    expect(fetch).toHaveBeenCalledWith('https://registry.test/@kb-labs%2Fcustom', { headers: {}, redirect: 'manual' });
   });
 
   it('classifies the shipped analytics-sqlite package using its published KB metadata', async () => {

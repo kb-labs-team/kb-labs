@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 describe('qa:verify:run', () => {
-  // case: S-468.2
+  // case: S-477.2
   it('separates static protection from --require-evidence readiness and rejects unknown profiles', async () => {
     const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui, cwd });

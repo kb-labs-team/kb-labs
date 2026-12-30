@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 describe('qa:proposal:list', () => {
-  // case: S-468.3
+  // case: S-477.3
   it('fails closed when documentDatabase is absent and filters proposals by --status and --case', async () => {
     const { ui } = createCapturedUI();
     const noDbCtx = createMockContext({ ui, cwd });

@@ -375,7 +375,7 @@ async function configureBrowserWorkspace(
 }
 
 test.describe.serial('Live QA Product Truth, Review Queue, Settings & Responsive UX', () => {
-  test('renders neutral 0-case verdict and honest empty Runs/Review states without Invalid Date @S-468.5', async ({
+  test('renders neutral 0-case verdict and honest empty Runs/Review states without Invalid Date @S-477.5', async ({
     page,
     request,
   }) => {
@@ -443,7 +443,7 @@ test.describe.serial('Live QA Product Truth, Review Queue, Settings & Responsive
     }
   });
 
-  test('exercises real catalog slices, inline pipes, unmapped surfaces, Runs flaky state, exact 403 agent/PAT rejection, and bidirectional Activity Center <-> QA Review sync @S-468.1 @S-468.2 @S-468.3 @S-468.6', async ({
+  test('exercises real catalog slices, inline pipes, unmapped surfaces, Runs flaky state, exact 403 agent/PAT rejection, and bidirectional Activity Center <-> QA Review sync @S-477.1 @S-477.2 @S-477.3 @S-477.6', async ({
     page,
     request,
   }) => {
@@ -638,7 +638,7 @@ test.describe.serial('Live QA Product Truth, Review Queue, Settings & Responsive
     }
   });
 
-  test('persists kb.config.jsonc QA settings across reload and renders RU Dark Tablet/Mobile layouts without overflow @S-468.4 @S-468.5', async ({
+  test('persists kb.config.jsonc QA settings across reload and renders RU Dark Tablet/Mobile layouts without overflow @S-477.4 @S-477.5', async ({
     page,
     request,
   }) => {

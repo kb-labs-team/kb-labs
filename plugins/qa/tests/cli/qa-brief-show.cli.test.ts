@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 describe('qa:brief:show', () => {
-  // case: S-468.1
+  // case: S-477.1
   it('filters governing cases and unmapped surfaces by --paths and --case', async () => {
     const { ui } = createCapturedUI();
     const ctx = createMockContext({ ui, cwd });

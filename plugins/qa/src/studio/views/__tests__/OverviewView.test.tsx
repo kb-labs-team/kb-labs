@@ -31,8 +31,8 @@ vi.mock('@kb-labs/sdk/studio', async (importOriginal) => {
 import { OverviewView } from '../OverviewView.js';
 
 describe('OverviewView localized Russian product summary', () => {
-  // case: S-468.1
-  // case: S-468.5
+  // case: S-477.1
+  // case: S-477.5
   it('renders localized Russian module names, pending review strip without raw cli: prefix, and ready verdict', () => {
     const readyOverview: QAOverviewResponse = {
       schema: 'kb.qa-overview/v2',

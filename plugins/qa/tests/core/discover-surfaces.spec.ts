@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 describe('discoverProductSurfaces multi-family coverage', () => {
-  // case: S-468.1
+  // case: S-477.1
   it('discovers plugins, adapters, CLI commands, REST routes, and E2E specs without substring false positives', () => {
     const repo = mkdtempSync(join(tmpdir(), 'qa-surfaces-spec-'));
     tempDirs.push(repo);

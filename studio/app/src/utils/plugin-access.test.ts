@@ -127,7 +127,7 @@ describe('contributed page access', () => {
       canMountPluginPanel(releasePro, wildcard, { enforcePluginAccess: true }),
     ).toBe(true);
 
-    // case: S-468.5 — headless attentionEntry without panel.entry keeps sidebar auto-collapsed
+    // case: S-477.5 — headless attentionEntry without panel.entry keeps sidebar auto-collapsed
     const headlessAttentionPlugin: StudioPluginEntryV2 = {
       ...releasePro,
       panel: { attentionEntry: './Attention' },

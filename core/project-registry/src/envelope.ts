@@ -45,7 +45,9 @@ export function projectErrorEnvelope(error: unknown): ErrorEnvelope {
     const request = structuredClone(error.request);
     const details = request.details;
     for (const [key, value] of Object.entries(details)) {
-      Object.defineProperty(details, key, { value: redactHome(value), writable: true, enumerable: true, configurable: true });
+      if (typeof value === 'string') {
+        Object.defineProperty(details, key, { value: redactHome(value), writable: true, enumerable: true, configurable: true });
+      }
     }
     return createCatalogErrorEnvelope(request);
   }

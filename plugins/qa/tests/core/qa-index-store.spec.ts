@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 describe('QAIndexSnapshot singleflight, pagination, and projections', () => {
-  // case: S-468.1
+  // case: S-477.1
   it('deduplicates concurrent index builds and filters paginated cases, unmapped surfaces, and case details', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'qa-idx-spec-'));
     tempDirs.push(cwd);

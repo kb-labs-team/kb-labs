@@ -40,8 +40,8 @@ describe('RunsView Russian localization and run failure inspector', () => {
     useDataMock.mockReset();
   });
 
-  // case: S-468.2
-  // case: S-468.5
+  // case: S-477.2
+  // case: S-477.5
   it('renders recent run rows in natural Russian without bureaucratic translations', () => {
     const runsFixture: QARunsResponse = {
       schema: 'kb.qa-runs/v2',

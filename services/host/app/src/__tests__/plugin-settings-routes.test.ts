@@ -434,7 +434,7 @@ describe("Host /api/v1/plugins/settings (ADR-0065)", () => {
     expect(reset.json().data.effective).toEqual({ llm: { temperature: 0.4 } });
   });
 
-  // case: S-468.4
+  // case: S-477.4
   it("enforces shipped @kb-labs/qa manifest.settings contract in kb.config.jsonc, blocks credential keys, persists casesPath/profiles/gates, and isolates userOverridable preferences", async () => {
     const shippedManifestUrl = pathToFileURL(
       path.resolve(import.meta.dirname, "../../../../../plugins/qa/dist/manifest.js"),

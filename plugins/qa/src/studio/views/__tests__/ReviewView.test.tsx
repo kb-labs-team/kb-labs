@@ -58,8 +58,8 @@ describe('ReviewView natural Russian UX, localized modules, and deduplicated hea
     hasPermissionMock.mockReturnValue(true);
   });
 
-  // case: S-468.3
-  // case: S-468.5
+  // case: S-477.3
+  // case: S-477.5
   it('renders natural Russian review surface without English module leak, prefix clutter, or duplicated single-sentence reason', () => {
     const proposals: QAProposalsResponse = {
       schema: 'kb.qa-proposals/v1',

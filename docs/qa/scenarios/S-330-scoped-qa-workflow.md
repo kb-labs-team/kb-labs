@@ -6,7 +6,7 @@ area: quality
 priority: P1
 status: historical
 release: false
-superseded_by: S-468
+superseded_by: S-477
 modes: [local]
 surfaces: [cli]
 ---

@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import type { ModelSettings, PendingMessage, QueueMutationResult } from '../contracts/index.js';
 import type { ThreadAccessProfileId } from '../core/tools/access-profile.js';
 import type { AgentBackendId, VendorSessionBinding } from '../backends/types.js';
+import { invalidateUnreadCountCache } from './unread-count-cache.js';
 
 interface ControlsState {
   pendingMessages: PendingMessage[];
@@ -57,6 +58,7 @@ async function mutate<T>(root: string, sessionId: string, change: (state: Contro
       const temporary = file + '.tmp';
       await fs.writeFile(temporary, JSON.stringify(state), 'utf8');
       await fs.rename(temporary, file);
+      invalidateUnreadCountCache(root);
     }
     return result;
   });

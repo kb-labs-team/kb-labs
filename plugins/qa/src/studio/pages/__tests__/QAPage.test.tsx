@@ -112,8 +112,8 @@ describe('QAPage workspace frame and settings route switching', () => {
     useDataMock.mockReset();
   });
 
-  // case: S-468.4
-  // case: S-468.5
+  // case: S-477.4
+  // case: S-477.5
   it('renders single-page tabs with Review (N) count and switches to SettingsView on ?view=settings', () => {
     urlStateRef.current = {
       view: 'workspace',

@@ -148,6 +148,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /v1/instances/{id}/faults", authed(s.handleSetFaults))
 	mux.HandleFunc("POST /v1/instances/{id}/verify", authed(s.handleVerify))
 	mux.HandleFunc("POST /v1/instances/{id}/github/emit-webhook", authed(s.handleEmitWebhook))
+	mux.HandleFunc("POST /v1/instances/{id}/releases/index", authed(s.handleSetReleasesIndex))
 
 	return mux
 }
@@ -306,6 +307,19 @@ func (s *Server) handleEmitWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleSetReleasesIndex(w http.ResponseWriter, r *http.Request) {
+	var body json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+	if err := s.pool.SetReleasesIndex(r.PathValue("id"), body); err != nil {
+		writePoolError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func writePoolError(w http.ResponseWriter, err error) {

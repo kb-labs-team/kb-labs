@@ -60,7 +60,7 @@ When the case's steps pass, change `status: planned` to `active`. The implementa
 
 - **Docs:** update the user docs the change affects (follow `docs-authoring`). Docs describe what the cases promise, not more.
 - **Decisions:** if you made a product call, add a dated entry to `docs/product/decisions.md` naming the cases it affects.
-- **Coverage:** `node ./cli/bin/dist/bin.js qa coverage show --level release --json` shows PASS, FAIL, NOT RUN or NOT COVERED per step, and `kb-journey audit` checks bidirectional case ↔ YAML spec coverage. Validate Journey evidence strictly with `kb-journey validate --case-run <file.json> --json` (`kb.qa-case-run/v3`). A release case isn't done until its steps are PASS in a journey run.
+- **Coverage & Live Acceptance Gate:** `node ./cli/bin/dist/bin.js qa coverage show --level release --json` shows PASS, FAIL, NOT RUN or NOT COVERED per step, and `kb-journey audit` checks bidirectional case ↔ YAML spec coverage. Validate Journey evidence strictly with `kb-journey validate --case-run <file.json> --json` (`kb.qa-case-run/v3`). **No user-facing feature is accepted or mergeable based on unit or synthetic tests alone:** before marking done or merging, run it live against real services/binaries (plus `tools/kb-testservices` for external 3rd-party protocols such as `llm`, `github`, `s3`, `telegram`, `netproxy`, `releases`), add or update a real-data Journey verifying post-action liveness (not just `/health 200`), and record both in the PR's `## Live Verification & Real-Data Journey` section.
 
 ## Report
 

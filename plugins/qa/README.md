@@ -8,7 +8,7 @@ Codebase engineering health (polyglot LOC anatomy, hotspots, architectural bound
 
 ## Overview
 
-`@kb-labs/qa` treats `docs/qa/scenarios/*.md` as the product truth (`ADR-0050`, `ADR-0073`):
+`@kb-labs/qa` treats `docs/qa/scenarios/*.md` as the product truth (`ADR-0050`, `ADR-0074`):
 
 - **Product case catalog & release matrix** — evaluates every case across required Release 1 profiles (`local-linux`, `local-macos`, `secured-linux`), separating verified release obligations from release blockers, outside-release cases (`release-debt`, `backlog`, `internal`), and archived cases.
 - **Unmapped surface discovery** — scans plugins, CLI commands, `kb-create` subcommands, service HTTP routes, adapters, and untagged E2E specs to highlight public product surfaces lacking a scenario.

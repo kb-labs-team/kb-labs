@@ -35,7 +35,7 @@ describe('useQAUrlState query synchronization', () => {
     }
   });
 
-  // case: S-468.5
+  // case: S-477.5
   it('parses deep-link query params and strips default tab/slice values on updateUrl', () => {
     let capturedState: QAUrlState | null = null;
     let capturedUpdate: ((patch: QAUrlPatch) => void) | null = null;

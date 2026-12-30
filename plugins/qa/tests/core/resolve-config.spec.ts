@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 describe('resolveEffectiveQAConfig & stripJsonComments', () => {
-  // case: S-468.4
+  // case: S-477.4
   it('strips line and block JSONC comments without altering URLs inside string literals', () => {
     const raw = [
       '{',

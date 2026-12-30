@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe('protection-evaluator & materializeGitRevisionForQA', () => {
-  // case: S-468.2
+  // case: S-477.2
   it('extracts long PAX >100-char scenario paths from Git archives and rejects invalid revision syntax', () => {
     const repo = mkdtempSync(join(tmpdir(), 'qa-prot-git-'));
     tempDirs.push(repo);

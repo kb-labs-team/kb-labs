@@ -975,12 +975,16 @@ test('seals canary release index when Marketplace manifest uses the canary sourc
     '--binary-manifest', binaryManifest,
     '--registry', canaryURL,
     '--marketplace-source-url', canaryURL,
+    '--marketplace-source-mode', 'override-npm',
     '--output', output,
   ], { stdio: 'pipe' });
   const index = JSON.parse(readFileSync(output, 'utf8'));
   const sourcesConfig = index.platforms[0].config.find(item => item.id === 'marketplace.sources');
   assert.ok(sourcesConfig, 'sealed release index must include marketplace.sources config');
-  assert.deepEqual(JSON.parse(sourcesConfig.default), [{ kind: 'npm', url: canaryURL }]);
+  assert.deepEqual(JSON.parse(sourcesConfig.default), [
+    platformReleaseConfig.marketplaceSources[0],
+    { kind: 'npm', url: canaryURL },
+  ]);
   assert.ok(index.adapters.length > 0 && index.adapters.every(adapter => adapter.tarball.startsWith(`${canaryURL}/`)));
   assert.ok(index.marketplaceDefaults.length > 0 && index.marketplaceDefaults.every(pin => pin.source.kind === 'npm' && pin.source.url === canaryURL));
 });

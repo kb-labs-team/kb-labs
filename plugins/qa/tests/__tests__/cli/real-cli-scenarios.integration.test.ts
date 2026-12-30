@@ -91,8 +91,8 @@ afterEach(() => {
 });
 
 describe('Real Workspace CLI End-to-End QA Scenarios (zero mocks)', () => {
-  // case: S-468.1
-  // case: S-468.5
+  // case: S-477.1
+  // case: S-477.5
   it('executes real kb qa CLI on 0-case and populated Git repositories with password/credentials filenames, inline pipes, unmapped commands, and quarantined suites', () => {
       const repo = makeTempDir('qa-real-cli-repo-');
       const kbHome = makeTempDir('qa-real-cli-home-');
@@ -267,8 +267,8 @@ describe('Real Workspace CLI End-to-End QA Scenarios (zero mocks)', () => {
       expect(inv.totals.cases).toBe(3); // 100% catalog reconciliation across S-101, S-102, S-103
   }, 60_000);
 
-  // case: S-468.2
-  // case: S-468.3
+  // case: S-477.2
+  // case: S-477.3
   it('enforces Git base->head protection (monotonic additions pass, unapproved expectation edits fail with QA_REVIEW_REQUIRED), creates idempotent proposals, and rejects deleted/forbidden CLI commands', () => {
       const repo = makeTempDir('qa-real-cli-protect-');
       const kbHome = makeTempDir('qa-real-cli-protect-home-');
@@ -768,7 +768,7 @@ describe('Real Workspace CLI End-to-End QA Scenarios (zero mocks)', () => {
   }, 90_000);
 
   // case: S-315.2
-  // case: S-468.1
+  // case: S-477.1
   it('verifies kb.qa-case-run/v3 SHA-256 artifact digests via real CLI, fails closed on tampered logs, and ingests flaky shards', () => {
       const repo = makeTempDir('qa-real-cli-evidence-');
       const kbHome = makeTempDir('qa-real-cli-evidence-home-');

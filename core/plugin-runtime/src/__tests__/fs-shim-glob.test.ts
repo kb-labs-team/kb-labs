@@ -599,7 +599,7 @@ describe('fs-shim glob pattern matching', () => {
       expect(matches).not.toContain(path.join('config', 'api.key'));
     });
 
-    // case: S-468.1
+    // case: S-477.1
     it('allows reading Markdown docs under docs/ whose filenames mention password or credentials while still blocking non-doc or symlinked credential files', async () => {
       await fs.mkdir(path.join(testDir, 'docs', 'qa', 'scenarios'), { recursive: true });
       await fs.writeFile(

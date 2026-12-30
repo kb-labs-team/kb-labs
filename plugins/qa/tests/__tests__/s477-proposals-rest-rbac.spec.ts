@@ -37,7 +37,7 @@ import attentionHandler from '../../src/rest/handlers/attention-handler.js';
 const tempDirs: string[] = [];
 
 function createFixtureRepo(): string {
-  const repo = mkdtempSync(join(tmpdir(), 'qa-s468-rest-'));
+  const repo = mkdtempSync(join(tmpdir(), 'qa-s477-rest-'));
   tempDirs.push(repo);
   mkdirSync(join(repo, 'docs', 'qa', 'scenarios'), { recursive: true });
   writeFileSync(
@@ -143,8 +143,8 @@ afterEach(() => {
   }
 });
 
-describe('S-468.3 & S-468.4 — QA REST handlers, Tier-2 RBAC, browser-only approval guard, and kb.config.jsonc schema', () => {
-  // case: S-468.3
+describe('S-477.3 & S-477.4 — QA REST handlers, Tier-2 RBAC, browser-only approval guard, and kb.config.jsonc schema', () => {
+  // case: S-477.3
   it('supports idempotent proposal creation, updates attention count, blocks viewer/developer/PAT/self-approval, and issues kb.qa-approval/v1 for browser-session admin', async () => {
     const cwd = createFixtureRepo();
     const db = new InMemoryDocumentDatabase();
@@ -319,7 +319,7 @@ describe('S-468.3 & S-468.4 — QA REST handlers, Tier-2 RBAC, browser-only appr
     expect(listed.pendingCount).toBe(1);
   });
 
-  // case: S-468.4
+  // case: S-477.4
   it('enforces strict additionalProperties: false on manifest.settings schema (rejecting credential keys) and allowlists only userOverridable display preferences', () => {
     expect(qaSettingsSchema.additionalProperties).toBe(false);
     expect(qaSettingsSchema.properties).not.toHaveProperty('githubToken');
@@ -329,7 +329,7 @@ describe('S-468.3 & S-468.4 — QA REST handlers, Tier-2 RBAC, browser-only appr
     expect(QA_USER_OVERRIDABLE_SETTINGS).toEqual(['defaultScope', 'attentionMode']);
   });
 
-  // case: S-468.6
+  // case: S-477.6
   it('synchronizes QA proposals bidirectionally with real ActivityService (For you operatorOnly inbox <-> QA Review), blocking machine/PAT and secured self-approval', async () => {
     const cwd = createFixtureRepo();
     const db = new InMemoryDocumentDatabase();

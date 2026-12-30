@@ -189,7 +189,7 @@ export function resolveModuleForPath(relPath: string): QAModuleDescriptor {
 
 /**
  * Partition every scenario into exactly one category so `in-release + outside-release + archived === totalCases`.
- * Note: per ADR-0073 and `docs/qa/README.md`, a `historical` case still marked `release: true` remains
+ * Note: per ADR-0074 and `docs/qa/README.md`, a `historical` case still marked `release: true` remains
  * an in-release obligation until retired cleanly.
  */
 export function classifyCaseCategory(testCase: QACase): QACaseCategory {

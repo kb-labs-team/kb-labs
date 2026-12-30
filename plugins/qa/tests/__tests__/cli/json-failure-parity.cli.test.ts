@@ -24,7 +24,7 @@ afterEach(() => {
 
 describe('QA CLI JSON and human failure parity', () => {
   // case: S-203.1
-  // case: S-468.2
+  // case: S-477.2
   it('returns identical structured error envelopes in JSON and human mode when qa verify run detects broken catalog claims', async () => {
     const cwd = makeRoot();
     mkdirSync(join(cwd, 'docs', 'qa', 'scenarios'), { recursive: true });
@@ -74,7 +74,7 @@ describe('QA CLI JSON and human failure parity', () => {
   });
 
   // case: S-203.1
-  // case: S-468.3
+  // case: S-477.3
   it('returns identical structured input validation failures for qa proposal create and list', async () => {
     const cwd = makeRoot();
     const { ui: ui1 } = createCapturedUI();

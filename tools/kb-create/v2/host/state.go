@@ -81,6 +81,7 @@ func (s State) Control() string          { return filepath.Join(s.Dir, "control.
 func (s State) HostExit() string         { return filepath.Join(s.Dir, "host-exit.json") }
 func (s State) UpdateRequests() string   { return filepath.Join(s.Dir, "update-requests.json") }
 func (s State) RestartOperation() string { return filepath.Join(s.Dir, "restart-operation.json") }
+func (s State) OperationsDir() string    { return filepath.Join(s.Dir, "operations") }
 func (s State) OperationLock() string    { return operationlock.Path(s.Dir) }
 
 // ValidateDirectory rejects symlinked installation lifecycle state before any write.

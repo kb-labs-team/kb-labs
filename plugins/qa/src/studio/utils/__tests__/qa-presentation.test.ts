@@ -26,7 +26,7 @@ const ruDict = JSON.parse(
 const ruT: TranslateFn = (key, _params, fallback) => ruDict.ui?.[key] ?? fallback ?? key;
 
 describe('qa-presentation localization & proposal title helpers', () => {
-  // case: S-468.5
+  // case: S-477.5
   it('localizes canonical module IDs and English backend module labels into Russian', () => {
     expect(resolveLocalizedModuleLabel('runtime-host', ruT)).toBe('Хост, рантайм и песочница');
     expect(resolveLocalizedModuleLabel('Host, Runtime & Sandbox', ruT)).toBe(
@@ -38,8 +38,8 @@ describe('qa-presentation localization & proposal title helpers', () => {
     expect(resolveLocalizedModuleLabel('', ruT)).toBe('Общее');
   });
 
-  // case: S-468.3
-  // case: S-468.5
+  // case: S-477.3
+  // case: S-477.5
   it('strips redundant case, step, and unmapped surface prefixes and detects duplicate 1-sentence rationale', () => {
     expect(formatSurfaceTargetLabel('cli:kb marketplace doctor')).toBe('kb marketplace doctor');
     expect(formatSurfaceTargetLabel('rest:POST /v1/plugins/qa/proposals')).toBe(

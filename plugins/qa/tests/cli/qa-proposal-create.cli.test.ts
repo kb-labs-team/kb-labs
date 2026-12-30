@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe('qa:proposal:create', () => {
-  // case: S-468.3
+  // case: S-477.3
   it('validates trigger and reason, supports --dry-run, and creates idempotent pending proposals', async () => {
     const { ui } = createCapturedUI();
     const db = new InMemoryDocumentDatabase();

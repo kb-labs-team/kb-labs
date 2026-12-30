@@ -111,7 +111,7 @@ describe('plugin registry routes', () => {
     expect(widget.headers['content-type']).toContain('javascript');
     expect(widget.body).toContain('fixtureRemote');
 
-    // case: S-468.5 — headless attention-only panel (no panel.entry) serializes cleanly
+    // case: S-477.5 — headless attention-only panel (no panel.entry) serializes cleanly
     snapshot.manifests[0]!.manifest.studio = {
       ...snapshot.manifests[0]!.manifest.studio!,
       panel: { attentionEntry: './Attention' },

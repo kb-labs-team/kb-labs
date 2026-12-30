@@ -52,8 +52,8 @@ describe('CasesView catalog, unmapped surfaces, and Case Inspector', () => {
     hasPermissionMock.mockReturnValue(true);
   });
 
-  // case: S-468.1
-  // case: S-468.5
+  // case: S-477.1
+  // case: S-477.5
   it('renders Russian cases catalog, unmapped surfaces table, and open Case Inspector drawer', () => {
     const casesResponse: QACasesListResponse = {
       schema: 'kb.qa-cases-list/v2',

@@ -202,6 +202,9 @@ type ResolvedInstallPlan struct {
 	Schema                   string                  `json:"schema"`
 	BinarySource             string                  `json:"binarySource,omitempty"`
 	Registry                 string                  `json:"registry,omitempty"`
+	ResolvedRegistry         string                  `json:"resolvedRegistry,omitempty"`
+	RegistryOverride         string                  `json:"registryOverride,omitempty"`
+	RegistryIsExplicit       bool                    `json:"registryIsExplicit,omitempty"`
 	MarketplaceNpmURL        string                  `json:"marketplaceNpmUrl,omitempty"`
 	Request                  InstallRequest          `json:"request"`
 	Artifacts                []Artifact              `json:"artifacts"`

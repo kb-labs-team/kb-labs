@@ -5,7 +5,7 @@ persona: developer
 area: quality
 priority: P1
 status: historical
-superseded_by: S-468
+superseded_by: S-477
 release: false
 modes: [local]
 surfaces: [cli]
