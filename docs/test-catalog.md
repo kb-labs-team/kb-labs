@@ -16354,7 +16354,7 @@
 - **QA V3 manifest**
   - exposes only verb-last QA truth commands, excludes proposal decision from CLI/MCP, and drops DevKit wrappers
   - declares standard kb.config.jsonc settings with userOverridable display keys, Tier-2 RBAC, and headless Studio attention
-  - grants scoped platform.activity permissions and declares qa-proposal and qa-case activityReferences backed by GET routes
+  - grants scoped platform.activity permissions and declares qa-proposal, qa-case, and qa-ci-slo activityReferences backed by GET routes
   - declares lowercase kebab-case CLI flag names so commands and MCP tools register cleanly
 
 **`plugins/qa/tests/__tests__/s477-proposals-rest-rbac.spec.ts`**
