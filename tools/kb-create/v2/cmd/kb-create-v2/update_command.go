@@ -48,6 +48,7 @@ type updateCommandResult struct {
 	ProjectRegistrationNotice string                           `json:"projectRegistrationNotice,omitempty"`
 	LauncherUpdate            *launcherUpdateResult            `json:"launcherUpdate,omitempty"`
 	Warnings                  []preflight.DiskPreflightWarning `json:"warnings,omitempty"`
+	reexecExitCode            *int
 }
 
 type updateCommandInput struct {
@@ -116,7 +117,7 @@ func executeUpdate(ctx context.Context, input updateCommandInput, commandDeps co
 						failure.Meta["reexecError"] = reexecErr.Error()
 						return updateCommandResult{}, failure
 					}
-					os.Exit(exitCode)
+					return updateCommandResult{reexecExitCode: &exitCode}, nil
 				}
 			}
 		}

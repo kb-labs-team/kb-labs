@@ -87,7 +87,11 @@ var operationDescriptors = []operationDescriptor{
 			return nil, contracts.NewDiag(contracts.CodeOperationFailed, "the update invocation could not be reconstructed", "rerun the command with its original flags", err)
 		}
 		input := updateCommandInput{Index: flags.String("index"), RequestFile: flags.String("input"), ConfigFile: flags.String("config"), ScenarioID: flags.String("scenario"), Answers: flags.String("scenario-answers"), Direct: readUpdateRequest(flags), RetryCommand: invocation, Resume: flags.Bool("resume"), Executable: deps.Executable, SecretEnv: flags.String("secret-env"), ArtifactRunner: deps.ArtifactRunner, TelemetryEndpoint: flags.String("telemetry-endpoint"), TelemetryConsent: flags.Bool("telemetry-consent"), Arguments: command.Arguments(cmd)}
-		return executeUpdate(ctx, input, deps)
+		output, failure := executeUpdate(ctx, input, deps)
+		if failure == nil && output.reexecExitCode != nil {
+			return streamCompletion{ExitStatus: diag.ProcessExitStatus(*output.reexecExitCode)}, nil
+		}
+		return output, failure
 	}},
 	{Name: "uninstall", Short: "Remove the installation", Args: cobra.NoArgs, Flags: []string{"platform-root", "registry", "yes"}, Human: renderUninstall, Handler: func(ctx context.Context, cmd *cobra.Command, flags *commandFlagReader, deps commandDependencies) (any, *diag.Diag) {
 		var artifactInstaller runtime.ArtifactInstaller
