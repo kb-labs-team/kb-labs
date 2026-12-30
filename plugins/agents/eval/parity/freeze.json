@@ -1,0 +1,11 @@
+{
+  "independent/suite.sha256": "12002493629612470fcbd33b6b31b7f29b13aba48ac6381df80eafa2c6d67d09",
+  "paired.py": "5bd6b9a1537a433e8207d3bff4c71df9b30ad44ac89f3f25a339c4111ba83ac9",
+  "parity/code_cases.py": "59024a8f42301180fb2b672156125a8895f230eb2ca5777a11262c6a3228847e",
+  "parity/memory_cases.py": "65d19ee2f813fd1d14c8d0a7a78e6c3da3ef7ea06058cdde278e1fe616f57c35",
+  "parity/platform_cases.py": "6845fcc5234146dbdd50102ae78ee445c042fa704ea7426a603290ed3f10a4f7",
+  "parity/protocol.txt": "9da3f0f673e3d93723d4cf049ce29d20cd9a73a8f47d9a304700dddf776bc1c9",
+  "parity/recovery_cases.py": "cfd4ec8ef7d86b87c8feb530f57edfadd3d1c6e3e9c738a1fe76f9190d5472b4",
+  "parity/run_parity.py": "65aa89d0657be4ff563f021351799ae015cbbdbdc99c4fa6bb11f514a628fc3b",
+  "recovery/results.py": "a4e4ca421298510efa0b75399c8552659b32fc0380d2e1ceebf1a21e42da5890"
+}
