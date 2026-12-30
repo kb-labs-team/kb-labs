@@ -148,6 +148,13 @@ export interface UserAuthServiceForRoutes {
 }
 
 export interface UserAuthRouteDeps {
+  /** Optional Host-owned destination. The plaintext never goes to the browser. */
+  bindBuiltinMcp?: (input: {
+    projectId: string;
+    tokenId: string;
+    token: string;
+    expiresAt: number;
+  }) => Promise<void>;
   localMode?: boolean;
   userAuthService: UserAuthServiceForRoutes;
   users: UsersStore;
@@ -1582,6 +1589,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       allowedPermissions?: string[] | null;
       profile?: string | null;
       purpose?: TokenPurpose;
+      delivery?: 'builtin-mcp';
     };
   }>('/auth/tokens', { config: { authScope: 'self' } }, async (request, reply) => {
     const ctx = await requireTokenManager(request, reply, { mutating: true });
@@ -1608,6 +1616,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       'allowedPermissions',
       'profile',
       'purpose',
+      'delivery',
     ]);
     for (const key of Object.keys(rawBody)) {
       if (!allowedKeys.has(key)) {
@@ -1710,6 +1719,20 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       });
     }
     const { allowedPermissions, profileId } = resolvedPerms;
+    const bind = rawBody.delivery === 'builtin-mcp' ? deps.bindBuiltinMcp : undefined;
+    if (rawBody.delivery !== undefined && (
+      !localMode || !bind || purpose !== 'mcp' || allowedProjectIds?.length !== 1 ||
+      !allowedPermissions?.length || allowedPermissions.includes(WILDCARD_PERMISSION) ||
+      expiresInDays === undefined || expiresInDays > 30
+    )) {
+      return reply.code(400).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+          details: { field: 'delivery' },
+          message: 'Built-in MCP requires a local project, explicit permissions and expiry within 30 days.',
+        }),
+      });
+    }
 
     // Authoritative ceiling & project verification for EVERY issuance (`profile: 'all'`, `role:<id>`, explicit perms).
     if (!isUnifiedPdp(pdp)) {
@@ -1811,6 +1834,27 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       ...(profileId !== undefined ? { profileId } : {}),
       ...(purpose !== undefined ? { purpose } : {}),
     });
+    if (bind) {
+      try {
+        await bind({
+          projectId: allowedProjectIds![0]!,
+          tokenId: created.record.tokenId,
+          token: created.token,
+          expiresAt: created.record.expiresAt!,
+        });
+      } catch {
+        await apiTokens.revokeByUser(created.record.tokenId, ctx.userId, {
+          tenantId: ctx.tenantId, realm: tokenRealm,
+        });
+        return reply.code(503).send({
+          ok: false,
+          error: createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+            message: 'Could not bind project access. Enable the built-in server and check Host credential storage.',
+          }),
+        });
+      }
+      return reply.code(201).send({ bound: true, tokenRecord: created.record });
+    }
     return reply.code(201).send({ token: created.token, tokenRecord: created.record });
   });
 

@@ -12,6 +12,7 @@
  * - Sandbox: networkAllowed, allowedPaths from MCPServerConfig.permissions
  */
 
+import type { IMcpClient } from '@kb-labs/sdk';
 import type { ToolPack, PackedTool, ToolPermissions, ToolConflictPolicy } from '../../contracts/index.js';
 import { createHash } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -90,6 +91,8 @@ export interface MCPServerConfig {
 }
 
 export interface MCPPackCallbacks {
+  /** The built-in endpoint is delegated to the Host and has no plugin-side transport. */
+  builtinClient?: Pick<IMcpClient, 'searchTools' | 'callTool'>;
   /** Recheck a host-owned grant immediately before an invocation. */
   canCall?: (toolName: string) => Promise<boolean>;
   /** Called before each tool execution (for audit trail) */
@@ -162,6 +165,13 @@ export class MCPToolPack implements ToolPack {
    */
   async connect(): Promise<void> {
     if (this._connected) {
+      return;
+    }
+
+    if (this.callbacks.builtinClient) {
+      await this.discoverTools();
+      this._connected = true;
+      this.callbacks.onConnected?.(this.config.name, this._tools.length);
       return;
     }
 
@@ -253,16 +263,23 @@ export class MCPToolPack implements ToolPack {
   // ── Tool Discovery ───────────────────────────────────────────────────
 
   private async discoverTools(): Promise<void> {
-    if (!this.client) {
+    const builtin = this.callbacks.builtinClient;
+    if (!this.client && !builtin) {
       throw new Error('MCPToolPack: client not initialized');
     }
 
-    const serverTools: Awaited<ReturnType<Client['listTools']>>['tools'] = [];
+    const serverTools: DiscoveredTool[] = [];
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
     for (let page = 0; page < 20; page++) {
-      const response = await this.client.listTools(cursor ? { cursor } : undefined, { timeout: 5000 });
-      serverTools.push(...response.tools);
+      const response = builtin
+        ? await builtin.searchTools({ serverId: this.config.name, requireBuiltin: true, limit: 100, ...(cursor ? { cursor } : {}) })
+        : await this.client!.listTools(cursor ? { cursor } : undefined, { timeout: 5000 });
+      for (const tool of response.tools) {
+        serverTools.push(builtin && 'readOnlyHint' in tool && tool.readOnlyHint === true
+          ? { ...tool, annotations: { readOnlyHint: true } }
+          : tool);
+      }
       if (serverTools.length >= 2000) {
         break;
       }
@@ -410,7 +427,8 @@ export class MCPToolPack implements ToolPack {
     toolName: string,
     input: Record<string, unknown>,
   ) {
-    if (!this.client || !this._connected) {
+    const builtin = this.callbacks.builtinClient;
+    if ((!this.client && !builtin) || !this._connected) {
       return {
         success: false,
         error: `MCPToolPack "${this.config.name}" is not connected`,
@@ -427,13 +445,16 @@ export class MCPToolPack implements ToolPack {
     }
 
     try {
-      const result = await this.client.callTool({ name: toolName, arguments: input });
+      const result = builtin
+        ? await builtin.callTool({ serverId: this.config.name, requireBuiltin: true, toolName, arguments: input })
+        : await this.client!.callTool({ name: toolName, arguments: input });
 
       // Collect text content from MCP response
       let output = '';
       if (Array.isArray(result.content)) {
         for (const item of result.content) {
-          if (item.type === 'text') {
+          if (item && typeof item === 'object' && 'type' in item && item.type === 'text'
+              && 'text' in item && typeof item.text === 'string') {
             output += item.text;
           }
         }

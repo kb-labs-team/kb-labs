@@ -27,7 +27,7 @@ import {
   runRbacStartupMigration,
 } from '@kb-labs/gateway-auth';
 import { createAuthMiddleware } from '../middleware.js';
-import { registerUserAuthRoutes } from '../user-routes.js';
+import { registerUserAuthRoutes, type UserAuthRouteDeps } from '../user-routes.js';
 import { registerExecuteRoutes } from '../../execute/routes.js';
 import { registerAggregatedDocsRoutes } from '../../docs/routes.js';
 import { registerLLMGatewayRoutes } from '../../llm/routes.js';
@@ -39,6 +39,7 @@ const JWT = { secret: 'local-rbac-test-secret-with-at-least-32-chars' };
 
 async function buildLocalAndSecuredPair(
   setupRoutes?: (app: ReturnType<typeof Fastify>, deps: { localPdp: ReturnType<typeof createPolicyPDP> }) => Promise<void> | void,
+  bindBuiltinMcp?: UserAuthRouteDeps['bindBuiltinMcp'],
 ) {
   const docs = createInMemoryDocumentDatabase();
   const cache = new InMemoryCache();
@@ -143,6 +144,7 @@ async function buildLocalAndSecuredPair(
   }));
   registerUserAuthRoutes(localApp, {
     localMode: true,
+    bindBuiltinMcp,
     userAuthService,
     users,
     memberships,
@@ -235,6 +237,36 @@ describe('Unified Local RBAC & realm isolation (S-103.11)', () => {
     expect(proxied.statusCode).toBe(403);
 
     await localApp.close();
+  });
+
+  // case: S-374.19
+  it('delivers only a time-limited single-project grant to Host and revokes failed deliveries', async () => {
+    let calls = 0;
+    let lastId = '';
+    const { localApp, apiTokens } = await buildLocalAndSecuredPair(undefined, async ({ projectId, tokenId }) => {
+      expect(projectId).toBe('proj-a');
+      lastId = tokenId;
+      if (++calls === 2) throw new Error('unavailable');
+    });
+    try {
+      const bind = (extra = {}) => localApp.inject({
+        method: 'POST', url: '/auth/tokens', remoteAddress: '127.0.0.1',
+        headers: { host: '127.0.0.1:4020' },
+        payload: { name: 'builtin', purpose: 'mcp', delivery: 'builtin-mcp', expiresInDays: 30,
+          allowedProjectIds: ['proj-a'], allowedPermissions: ['projects:read'], ...extra },
+      });
+      expect((await bind({ allowedProjectIds: ['proj-a', 'proj-b'] })).statusCode).toBe(400);
+      expect((await bind({ expiresInDays: 31 })).statusCode).toBe(400);
+      expect((await bind({ purpose: 'cli' })).statusCode).toBe(400);
+      expect(calls).toBe(0);
+      const receipt = await bind();
+      expect(receipt.statusCode).toBe(201);
+      expect(receipt.json().bound).toBe(true);
+      expect(receipt.body.includes('kbl_pat_')).toBe(false);
+      expect(lastId).toBe(receipt.json().tokenRecord.tokenId);
+      expect((await bind()).statusCode).toBe(503);
+      expect(await apiTokens.findActiveById(lastId, 'local')).toBeNull();
+    } finally { await localApp.close(); }
   });
 
   // case: S-103.11

@@ -212,3 +212,43 @@ test('built-in MCP search exposes the workflow schema without executing the tool
   await page.getByText('Technical details', { exact: true }).first().click();
   await expect(page.getByText(/inputSchema/).first()).toBeVisible();
 });
+
+test('bind scoped built-in access without disclosing a token @S-374.19 @S-374.11', async ({ page }) => {
+  test.skip(process.env.KB_TEST_BUILTIN_BINDING !== '1' || process.env.KB_ACCESS_MODE !== 'local',
+    'Requires a disposable authenticated local installation with built-in MCP');
+  await openInstalledStudio(page, '/admin/platform/mcp?scope=project');
+  const projectName = process.env.KB_TEST_BUILTIN_PROJECT_NAME;
+  if (projectName) {
+    await page.getByRole('button', { name: /Active project:/ }).click();
+    await page.getByRole('menuitem', { name: projectName, exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Active project: ' + projectName })).toBeVisible();
+  }
+  await page.getByRole('button', { name: 'Connect built-in KB Labs MCP' }).click();
+  await page.getByRole('button', { name: 'Enable server', exact: true }).click();
+  const open = page.getByRole('button', { name: 'Authorize built-in MCP' });
+  const drawer = page.getByRole('dialog').filter({ hasText: 'Authorize built-in MCP' });
+  let issued = 0;
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/auth/tokens' && request.method() === 'POST') issued++;
+  });
+  await open.click();
+  const authorize = drawer.getByRole('button', { name: 'Authorize', exact: true });
+  await expect(authorize).toBeDisabled();
+  await drawer.getByRole('button', { name: 'Cancel' }).click();
+  await expect(drawer).toBeHidden();
+  expect(issued).toBe(0);
+  await open.click();
+  await drawer.getByPlaceholder('Search plugins or permissions…').fill('projects:read');
+  await drawer.locator('label').filter({ hasText: 'projects:read' }).first().click();
+  const receipt = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/tokens' && r.request().method() === 'POST');
+  await authorize.click();
+  const response = await receipt;
+  expect(response.status()).toBe(201);
+  const result = await response.json();
+  expect(result.data.bound).toBe(true);
+  expect(result.data.tokenRecord.allowedProjectIds).toEqual([process.env.KB_STUDIO_PROJECT_ID ?? process.env.KB_PROJECT_ID]);
+  expect(Object.hasOwn(result.data, 'token')).toBe(false);
+  expect(Object.hasOwn(result, 'token')).toBe(false);
+  expect(issued).toBe(1);
+  await expect(drawer).toBeHidden();
+});

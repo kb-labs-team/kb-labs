@@ -139,13 +139,19 @@ describe('project-scoped MCP tool catalog isolation', () => {
       ok: true, data: { from, to, complete: true, counts: { warn: 1, error: 1 },
         warningSources: [{ source: 'runner', count: 1 }], errorSources: [{ source: 'runner', count: 1 }], example: { at: from, source: 'runner' } },
     });
-    for (const invalid of [{ from: to, to: from }, { from: 'invalid', to }, { from, to, projectId: 'B' }]) {
+    for (const invalid of [
+      { from: to, to: from }, { from: 'invalid', to }, { from, to, projectId: 'B' },
+      {}, { from }, { to }, { lastMinutes: 0 }, { lastMinutes: 1441 }, { lastMinutes: 1.5 },
+      { lastMinutes: '30' }, { lastMinutes: null }, { lastMinutes: 30, from }, { lastMinutes: 30, to },
+      { lastMinutes: 30, from, to }, { lastMinutes: 30, projectId: 'B' },
+    ]) {
       expect(await call(port, invalid)).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_MCP_INVALID_ARGUMENTS' } });
     }
     const denied = await startProjectMcp(await mkdtemp(join(tmpdir(), 'kb-mcp-denied-')), [],
       { projectId: 'A', logs, localSimulatePermissions: [] });
     expect(await listTools(denied, 3)).not.toContain(name);
     expect(await call(denied, { from, to })).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
+    expect(await call(denied, { lastMinutes: 30 })).toMatchObject({ ok: false, error: { code: 'KB_AUTH_FORBIDDEN' } });
     expect(query).toHaveBeenCalledTimes(1);
     for (const grant of ['projects:read', 'project-log-summary:read']) {
       const partial = await startProjectMcp(await mkdtemp(join(tmpdir(), 'kb-mcp-partial-')), [],
@@ -168,6 +174,24 @@ describe('project-scoped MCP tool catalog isolation', () => {
       ok: true, data: { counts: { warn: 0, error: 0 }, errorSources: [] },
     });
     expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ level: 'warn', source: 'other' }), { limit: 1000 });
+    expect(catalog.find(tool => tool.name === name)).toMatchObject({
+      inputSchema: { properties: { lastMinutes: { type: 'integer', minimum: 1, maximum: 1440 } } },
+    });
+    const end = Date.parse(to);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(end);
+    try {
+      for (const lastMinutes of [1, 30, 1440]) {
+        const start = end - lastMinutes * 60_000;
+        const included = lastMinutes >= 26 ? 1 : 0;
+        expect(await call(scoped, { lastMinutes, source: 'runner' })).toMatchObject({
+          ok: true, data: { from: new Date(start).toISOString(), to, complete: true,
+            counts: { warn: included, error: included, fatal: 0 } },
+        });
+        expect(query).toHaveBeenLastCalledWith({ from: start, to: end, level: 'warn', source: 'runner' }, { limit: 1000 });
+      }
+    } finally {
+      clock.mockRestore();
+    }
     query.mockRejectedValueOnce(new Error('log reader offline'));
     expect(await call(port, { from, to })).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_LOGS_UNAVAILABLE' } });
   });

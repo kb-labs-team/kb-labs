@@ -3,16 +3,16 @@ import { invalidMcpToolArguments, mcpToolError, mcpToolSuccessValue, validateToo
 
 export const LOG_SUMMARY_TOOL = {
   name: 'kb-labs__logs_summary',
-  description: 'Read project logs for a UTC interval. Returns warning and error counts, top warning and error sources and a timestamped example without message contents. If incomplete, query narrower intervals.',
+  description: 'Read project log counts, top warning and error sources and a timestamped example without messages. For recent logs use lastMinutes alone (server clock). For a fixed UTC interval use both from and to. Narrow incomplete queries.',
   annotations: { readOnlyHint: true },
   inputSchema: {
     type: 'object' as const,
     properties: {
+      lastMinutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'Minutes ending now, e.g. 30 for the last half hour. Omit from and to.' },
       source: { type: 'string', description: 'Optional exact service log source, e.g. kb-host.' },
       from: { type: 'string', description: 'Inclusive UTC timestamp, e.g. 2026-01-01T10:00:00Z' },
       to: { type: 'string', description: 'Inclusive UTC timestamp, e.g. 2026-01-01T10:30:00Z' },
     },
-    required: ['from', 'to'],
     additionalProperties: false,
   },
 };
@@ -32,10 +32,15 @@ export async function projectLogSummary(
 ) {
   const invalid = validateToolArguments(LOG_SUMMARY_TOOL.inputSchema, args);
   if (invalid) {return invalidMcpToolArguments(invalid);}
-  const from = utc(args.from);
-  const to = utc(args.to);
+  const { lastMinutes } = args;
+  if (lastMinutes !== undefined && (typeof lastMinutes !== 'number' || lastMinutes < 1 || lastMinutes > 1440
+    || 'from' in args || 'to' in args)) {
+    return invalidMcpToolArguments({ path: 'lastMinutes', expected: 'an integer from 1 to 1440 without from or to' });
+  }
+  const to = lastMinutes === undefined ? utc(args.to) : Date.now();
+  const from = lastMinutes === undefined ? utc(args.from) : to - lastMinutes * 60_000;
   if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) {
-    return invalidMcpToolArguments({ path: 'from/to', expected: 'ordered ISO 8601 UTC timestamps ending in Z' });
+    return invalidMcpToolArguments({ path: 'from/to', expected: 'ordered ISO 8601 UTC timestamps ending in Z or lastMinutes alone' });
   }
 
   if (args.source !== undefined && (typeof args.source !== 'string' || !args.source.trim() || args.source.length > 100)) {
@@ -68,7 +73,9 @@ export async function projectLogSummary(
   const top = (map: Map<string, number>) => Array.from(map, ([source, count]) => ({ source, count }))
     .sort((a, b) => b.count - a.count || a.source.localeCompare(b.source)).slice(0, 10);
   return mcpToolSuccessValue({
-    from: args.from, to: args.to, counts, warningSources: top(sources), errorSources: top(errors), example, complete,
+    from: args.from ?? new Date(from).toISOString(),
+    to: args.to ?? new Date(to).toISOString(),
+    counts, warningSources: top(sources), errorSources: top(errors), example, complete,
     ...(!complete ? { hint: 'Partial counts. Query shorter non-overlapping UTC intervals or filter by exact source.' } : {}),
     scope: 'Stored records tagged with this project only. Untagged platform logs are excluded.',
   });

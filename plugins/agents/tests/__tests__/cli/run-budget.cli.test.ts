@@ -59,7 +59,8 @@ vi.mock('../../../src/runtime/index.js', () => ({
   createDefaultResponseRequirementsSelector: () => ({ select: async () => ({}) }),
 }));
 
-vi.mock('../../../src/tracing/index.js', () => ({
+vi.mock('../../../src/tracing/index.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../src/tracing/index.js')>(),
   IncrementalTraceWriter: class {
     trace() {}
     getEntries() { return []; }

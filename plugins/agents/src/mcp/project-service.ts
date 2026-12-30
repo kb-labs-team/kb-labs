@@ -5,7 +5,7 @@ import { deriveProjectId, getHostServiceAddress, resolveRuntimeStatePath } from 
 import { z } from 'zod';
 import type { BuiltinMcpEndpoint, McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
 export type { BuiltinMcpEndpoint, McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
-import { MCPToolPack } from './client/mcp-tool-pack.js';
+import { MCPToolPack, type MCPPackCallbacks } from './client/mcp-tool-pack.js';
 import { buildBuiltinMcpEndpoint, isConnectionRefused, resolveBuiltinMcpEndpoint } from './builtin-endpoint.js';
 import { assertSafeMcpTarget, assertSafeMcpTargetResolved } from '../rest/handlers/operator-gate.js';
 
@@ -45,6 +45,12 @@ interface State {
   proposals: McpProposal[];
   discoveries?: Record<string, { config: string; discovery: McpDiscovery }>;
 }
+interface PackOptions {
+  securedMode?: boolean;
+  client?: MCPPackCallbacks['builtinClient'];
+  allowedToolFilter?: (serverId: string, toolName: string) => boolean;
+}
+
 const writes = new Map<string, Promise<void>>();
 
 function resolveReferences(values?: Record<string, string>): Record<string, string> | undefined {
@@ -268,9 +274,11 @@ export class ProjectMcpService {
     config: McpServerConfig,
     discover = false,
     endpoint?: string,
-    extra?: { allowedToolFilter?: (serverId: string, toolName: string) => boolean },
+    extra?: PackOptions,
   ): MCPToolPack {
     const parsed = configSchema.parse(config);
+    const governed = !discover && extra?.securedMode === false && this.isPinnedBuiltin(parsed);
+    if (governed && !extra.client) { throw new Error('Built-in MCP requires the platform client'); }
     const env = resolveReferences(parsed.envRefs);
     const headers = resolveReferences(parsed.headerRefs);
     const filter = extra?.allowedToolFilter;
@@ -281,6 +289,7 @@ export class ProjectMcpService {
       permissions: { networkAllowed: true, auditTrail: true },
       ...(discover ? {} : { allowedTools: parsed.allowedTools, restrictTools: true, deferLargeCatalog: true }),
     }, discover ? {} : {
+      ...(governed ? { builtinClient: extra.client } : {}),
       canCall: async toolName => {
         if (filter && !filter(parsed.id, toolName)) { return false; }
         return (await this.list()).some(server =>
@@ -325,7 +334,7 @@ export class ProjectMcpService {
   private async connectPack(
     config: McpServerConfig,
     discover = false,
-    opts?: { securedMode?: boolean; allowedToolFilter?: (serverId: string, toolName: string) => boolean },
+    opts?: PackOptions,
   ): Promise<MCPToolPack> {
     const explicitLocalMode =
       process.env.KB_MCP_AUTH_MODE === 'local' && process.env.KB_SECURED_MODE !== 'true';
@@ -334,7 +343,7 @@ export class ProjectMcpService {
       (!explicitLocalMode && (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET)));
     const pinned = this.isPinnedBuiltin(config);
     if (!pinned) { await assertSafeMcpTargetResolved(config, { securedMode }); }
-    let pack = this.createPack(config, discover, pinned ? config.url : undefined, opts);
+    let pack = this.createPack(config, discover, pinned ? config.url : undefined, { ...opts, securedMode });
     try { await pack.connect(); return pack; }
     catch (error) {
       await pack.dispose();
@@ -357,10 +366,7 @@ export class ProjectMcpService {
     if (!config || !cached || cached.config !== JSON.stringify(config)) { throw new Error('Test the server to discover its tools first'); }
     return cached.discovery;
   }
-  async activePacks(opts?: {
-    securedMode?: boolean;
-    allowedToolFilter?: (serverId: string, toolName: string) => boolean;
-  }): Promise<MCPToolPack[]> {
+  async activePacks(opts?: PackOptions): Promise<MCPToolPack[]> {
     const results = await Promise.all((await this.list()).filter(config => config.enabled).map(async config => {
       let pack: MCPToolPack | undefined;
       try {

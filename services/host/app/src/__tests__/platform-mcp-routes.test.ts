@@ -2236,3 +2236,38 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
     await expect(service.approve(proposal.proposalId, 'owner-1')).rejects.toThrow(/allowedRemoteDomains/i);
   });
 });
+
+// case: S-374.19
+it('binds only the saved project endpoint and isolates grants from edits, removal and other projects', async () => {
+  const { LocalBuiltinAccess } = await import('../local-builtin-access.js');
+  const { McpTokenVault } = await import('../mcp-token-vault.js');
+  const platformRoot = await makeTempDir();
+  const projectId = 'prj_0123456789abcdef';
+  const origin = 'http://127.0.0.1:4020';
+  const server = {
+    id: 'kb-labs', name: 'KB Labs', transport: 'http' as const, enabled: true,
+    url: origin + '/api/v1/projects/' + projectId + '/mcp', allowedTools: [],
+  };
+  const vault = new McpTokenVault({ platformRoot, securedMode: false, env: {} });
+  let saved = false;
+  const revoked: string[] = [];
+  const access = new LocalBuiltinAccess(vault, () => origin, async () => saved ? [server] : [],
+    async id => { revoked.push(id); });
+  const input = { projectId, token: 'test-value', tokenId: 'test-id', expiresAt: Date.now() + 120000 };
+  await expect(access.bind(input)).rejects.toThrow();
+  saved = true;
+  await access.bind(input);
+  const local = { kind: 'local', tenantId: 'local', userId: 'local-admin',
+    principalId: 'local-admin', assurance: 'none' } as const;
+  expect(await access.token(local, projectId, { ...server, allowedTools: ['one'] })).toBe(input.token);
+  expect(await access.token(local, projectId, { ...server, url: origin + '/elsewhere' })).toBeNull();
+  expect(await access.token(local, projectId, { ...server, headerRefs: { X: '${SOME_REF}' } })).toBeNull();
+  expect(await access.token(local, 'prj_2222222222222222', server)).toBeNull();
+  expect(await access.token({ ...local, tenantId: 'foreign' }, projectId, server)).toBeNull();
+  await expect(access.token(local, projectId, { ...server, auth: { type: 'none' } })).resolves.toBe(input.token);
+  await access.bind({ ...input, tokenId: 'replacement' });
+  expect(revoked).toEqual(['test-id']);
+  await access.disconnect(projectId);
+  expect(revoked).toEqual(['test-id', 'replacement']);
+  expect(await access.token(local, projectId, server)).toBeNull();
+});

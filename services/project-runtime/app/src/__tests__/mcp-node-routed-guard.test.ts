@@ -148,6 +148,7 @@ async function startStubMcpServer() {
 async function withStartedRuntime<T>(
   options: {
     stubUrl: string;
+    builtin?: boolean;
     mcpNodeRoutedGuard?: NodeRoutedMcpGuard;
     resolveMcpServerBinding?: (serverId: string) => {
       readonly projectId?: string;
@@ -185,6 +186,10 @@ async function withStartedRuntime<T>(
     setEnv(key, undefined);
   }
   setEnv("KB_PROJECT_ROOT", root);
+  if (options.builtin) {
+    setEnv("KB_GATEWAY_URL", options.stubUrl);
+    setEnv("KB_MCP_AUTH_MODE", "local");
+  }
 
   const projectStateDir = resolveProjectStateDir(root);
   await mkdir(join(projectStateDir, "agents"), { recursive: true });
@@ -193,10 +198,10 @@ async function withStartedRuntime<T>(
     JSON.stringify({
       servers: [
         {
-          id: "jira-private",
+          id: options.builtin ? "kb-labs" : "jira-private",
           name: "Jira Private",
           transport: "http",
-          url: options.stubUrl,
+          url: options.builtin ? `${options.stubUrl}/api/v1/projects/${projectId}/mcp` : options.stubUrl,
           enabled: true,
           allowedTools: ["get_issue", "delete_issue"],
         },
@@ -258,6 +263,43 @@ async function withStartedRuntime<T>(
 }
 
 describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-442.3)", () => {
+  // case: S-374.11
+  it("delegates the authenticated local built-in to Host only for the project operator", async () => {
+    const requests: string[] = [];
+    const gateway = createServer(async (req, res) => {
+      requests.push(req.url ?? "");
+      let raw = "";
+      for await (const chunk of req) { raw += String(chunk); }
+      const body = JSON.parse(raw);
+      if (req.url !== "/api/v1/platform/mcp/execute" || req.method !== "POST"
+        || req.headers["x-kb-project-runtime-token"] !== TOKEN || req.headers["x-kb-mcp-plugin-id"] !== "@kb-labs/agents"
+        || req.headers.authorization || body.serverId !== "kb-labs" || body.method !== "tools/call") {
+        res.writeHead(403).end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: { result: { content: [{ type: "text", text: body.projectId }] } } }));
+    });
+    await new Promise<void>(resolve => gateway.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = gateway.address();
+      if (!address || typeof address === "string") { throw new Error("Missing gateway address"); }
+      await withStartedRuntime({ stubUrl: `http://127.0.0.1:${address.port}`, builtin: true }, async projectId => {
+        const factory = getMcpClientFactory()!;
+        const input = { pluginId: "@kb-labs/agents", projectId, tenantId: "local", userId: "local-admin" };
+        const call = { serverId: "kb-labs", toolName: "get_issue", arguments: {}, requireBuiltin: true };
+        await expect(factory({ ...input, allowPersonalServers: false })!.callTool(call)).rejects.toThrow(/built-in/);
+        expect(requests).toEqual([]);
+        const result = await factory({ ...input, allowPersonalServers: true })!.callTool(call);
+        expect(result.content).toEqual([{ type: "text", text: projectId }]);
+        expect(requests).toEqual(["/api/v1/platform/mcp/execute"]);
+      });
+    } finally {
+      gateway.closeAllConnections();
+      await new Promise<void>(resolve => gateway.close(() => resolve()));
+    }
+  });
+
   // case: S-442.3
   it("fails closed for unattended automation calls when no guard or context is injected", async () => {
     const stub = await startStubMcpServer();

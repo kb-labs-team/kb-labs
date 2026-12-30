@@ -154,6 +154,40 @@ describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', (
   });
 
   // case: S-374.11
+  it('uses the governed client for the local built-in, preserves hints and fails closed on revocation or missing SDK', async () => {
+    const { service } = await fixture();
+    const host = await startHttpMcpServer(['direct_fallback']);
+    vi.stubEnv('KB_GATEWAY_URL', new URL(host.url).origin);
+    const name = 'kb-labs__logs_summary';
+    const config = await service.save({ ...service.builtinEndpoint()!, enabled: true, allowedTools: [name, 'direct_fallback'] });
+    expect(await service.activePacks({ securedMode: false })).toEqual([]);
+    const calls: string[] = [];
+    const client: Pick<sdk.IMcpClient, 'searchTools' | 'callTool'> = {
+      async searchTools(input) {
+        expect(input).toMatchObject({ serverId: config.id, requireBuiltin: true });
+        return { total: 1, tools: [{ serverId: config.id, name, readOnlyHint: true,
+          inputSchema: { type: 'object', properties: {} } }] };
+      },
+      async callTool(input) {
+        expect(input).toMatchObject({ serverId: config.id, requireBuiltin: true, toolName: name });
+        calls.push(input.toolName);
+        return { serverId: config.id, toolName: name, content: [{ type: 'text', text: 'project summary' }] };
+      },
+    };
+    const packs = await service.activePacks({ securedMode: false, client });
+    try {
+      expect(packs.flatMap(pack => pack.tools.map(tool => tool.definition.function.name))).toEqual([name]);
+      const tool = packs[0]!.tools[0]!;
+      expect(tool).toMatchObject({ readOnlyHint: true, readOnly: false });
+      expect(await tool.execute({})).toMatchObject({ success: true, output: 'project summary' });
+      await service.save({ ...config, allowedTools: [] });
+      expect(await tool.execute({})).toMatchObject({ success: false });
+      expect(calls).toEqual([name]);
+      expect(host.calls).toEqual([]);
+    } finally { await Promise.all(packs.map(pack => pack.dispose())); }
+  });
+
+  // case: S-374.11
   it('refuses redirects on the first pinned HTTP request', async () => {
     const { service } = await fixture();
     const paths: string[] = [];

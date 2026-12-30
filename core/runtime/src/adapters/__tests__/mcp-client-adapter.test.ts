@@ -213,8 +213,41 @@ describe('PlatformMcpClient (ADR-0068 / S-428)', () => {
     expect((await patClient.listServers()).map((s) => s.id)).toEqual(['shared']);
   });
 
+  // case: S-374.11
+  it('binds local built-in calls to Host, the exact project endpoint and the current allowlist', async () => {
+    const platformRoot = await makeTempDir();
+    const projectStateDir = await makeTempDir();
+    const file = path.join(projectStateDir, 'agents', 'mcp-servers.json');
+    const trustedBuiltinUrl = 'http://127.0.0.1:42133/api/v1/projects/p1/mcp';
+    const config = { id: 'kb-labs', name: 'KB Labs', transport: 'http' as const, url: trustedBuiltinUrl,
+      enabled: true, allowedTools: ['summary'] };
+    await saveMcpServerToFile(file, config);
+    const options = { platformRoot, projectStateDir, cwd: projectStateDir, securedMode: false, trustedBuiltinUrl };
+    const call = { serverId: config.id, toolName: 'summary', arguments: {}, requireBuiltin: true };
+    await expect(new PlatformMcpClient(options).callTool(call)).rejects.toThrow(/Host-side/);
+    const methods: string[] = [];
+    const client = new PlatformMcpClient({ ...options, hostRpcHandler: async ({ method }) => {
+      methods.push(method);
+      return method === 'tools/list'
+        ? { tools: [{ name: 'summary', inputSchema: {}, annotations: { readOnlyHint: true } }, { name: 'other' }] }
+        : { content: [{ type: 'text', text: 'ok' }] };
+    } });
+    expect((await client.searchTools({ serverId: config.id, requireBuiltin: true })).tools).toEqual([
+      { serverId: config.id, name: 'summary', inputSchema: {}, readOnlyHint: true },
+    ]);
+    expect((await client.callTool(call)).content).toEqual([{ type: 'text', text: 'ok' }]);
+    await saveMcpServerToFile(file, { ...config, allowedTools: [] });
+    await expect(client.callTool(call)).rejects.toThrow(/not enabled or allowed/);
+    for (const change of [{ url: trustedBuiltinUrl.replace('p1', 'p2') }, { headerRefs: { Authorization: '${KB_MCP_TOKEN}' } }]) {
+      await saveMcpServerToFile(file, { ...config, ...change });
+      await expect(client.callTool(call)).rejects.toThrow(/built-in/);
+      await expect(client.searchTools({ serverId: config.id, requireBuiltin: true })).rejects.toThrow(/built-in/);
+    }
+    expect(methods).toEqual(['tools/list', 'tools/call']);
+  });
+
   // case: S-437.4
-  it('delegates OAuth-backed MCP servers exclusively to oauthRpcHandler and fails closed without it', async () => {
+  it('delegates OAuth-backed MCP servers exclusively to hostRpcHandler and fails closed without it', async () => {
     const platformRoot = await makeTempDir();
     const projectStateDir = await makeTempDir();
     await savePlatformMcpServer(platformRoot, {
@@ -243,7 +276,7 @@ describe('PlatformMcpClient (ADR-0068 / S-428)', () => {
       projectStateDir,
       cwd: projectStateDir,
       securedMode: false,
-      oauthRpcHandler: async (req) => {
+      hostRpcHandler: async (req) => {
         calls.push({ serverId: req.serverId, method: req.method, params: req.params });
         return { content: [{ type: 'text', text: 'ok-from-host' }] };
       },

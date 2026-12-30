@@ -359,6 +359,21 @@ export function PlatformMcpPage() {
 
   // Built-in activation confirmation modal (S-374.9)
   const [builtinModalOpen, setBuiltinModalOpen] = React.useState(false);
+  const [builtinAuthorizationOpen, setBuiltinAuthorizationOpen] = React.useState(false);
+  const [builtinPermissions, setBuiltinPermissions] = React.useState<string[]>([]);
+  const [builtinAuthorizationPending, setBuiltinAuthorizationPending] = React.useState(false);
+  const [builtinAuthorizationError, setBuiltinAuthorizationError] = React.useState<string | null>(null);
+  const [builtinAuthorized, setBuiltinAuthorized] = React.useState(false);
+  const builtinAuthorizationGeneration = React.useRef(0);
+
+  React.useEffect(() => {
+    builtinAuthorizationGeneration.current += 1;
+    setBuiltinAuthorizationOpen(false);
+    setBuiltinPermissions([]);
+    setBuiltinAuthorizationPending(false);
+    setBuiltinAuthorizationError(null);
+    setBuiltinAuthorized(false);
+  }, [projectId, queryScope]);
 
   // Editor drawer state
   const [drawerOpen, setDrawerOpen] = React.useState(false);
@@ -412,7 +427,7 @@ export function PlatformMcpPage() {
 
   // Load role profiles and RBAC catalog through Studio's own authClient when on Connect tab.
   React.useEffect(() => {
-    if (activeTab !== 'connect' || !canMintTokens) {
+    if ((activeTab !== 'connect' && !builtinAuthorizationOpen) || !canMintTokens) {
       return;
     }
     let cancelled = false;
@@ -443,7 +458,7 @@ export function PlatformMcpPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeTab, canMintTokens, selectedRoleId]);
+  }, [activeTab, canMintTokens, selectedRoleId, builtinAuthorizationOpen]);
 
   const handleTabChange = (key: string) => {
     const next = new URLSearchParams(searchParams);
@@ -686,6 +701,43 @@ export function PlatformMcpPage() {
       UIMessage.success(t('admin.mcp.builtinConnectedToast', undefined, 'Built-in KB Labs MCP enabled for this project.'));
     } catch (err) {
       UIMessage.error(err instanceof Error ? err.message : t('admin.mcp.saveFailed', undefined, 'Failed to save server.'));
+    }
+  };
+
+  const handleAuthorizeBuiltin = async () => {
+    if (!projectId || queryScope !== 'project' || securedMode || !builtinEnabled || !canMintTokens ||
+        !builtinPermissions.length || builtinPermissions.some(permission => permission.includes('*'))) {
+      return;
+    }
+    const generation = ++builtinAuthorizationGeneration.current;
+    setBuiltinAuthorizationPending(true);
+    setBuiltinAuthorizationError(null);
+    try {
+      const receipt = await authClient.fetch<{ bound: boolean }>('/auth/tokens', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'KB Labs built-in MCP',
+          purpose: 'mcp',
+          allowedProjectIds: [projectId],
+          allowedPermissions: builtinPermissions,
+          expiresInDays: 30,
+          delivery: 'builtin-mcp',
+        }),
+      });
+      if (!receipt.bound) { throw new Error(t('admin.mcp.builtinAuthorizationFailed', undefined, 'Could not authorize built-in MCP.')); }
+      if (builtinAuthorizationGeneration.current === generation) {
+        setBuiltinAuthorized(true);
+        setBuiltinAuthorizationOpen(false);
+        setBuiltinPermissions([]);
+        UIMessage.success(t('admin.mcp.builtinAuthorized', undefined, 'Authorized for 30 days. Test the connection, then select allowed tools. Revoke the token in API Tokens.'));
+      }
+    } catch (error) {
+      if (builtinAuthorizationGeneration.current === generation) {
+        setBuiltinAuthorizationError(error instanceof Error ? error.message :
+          t('admin.mcp.builtinAuthorizationFailed', undefined, 'Could not authorize built-in MCP.'));
+      }
+    } finally {
+      if (builtinAuthorizationGeneration.current === generation) { setBuiltinAuthorizationPending(false); }
     }
   };
 
@@ -1180,6 +1232,30 @@ export function PlatformMcpPage() {
                   );
                 })}
               </ul>
+            </section>
+          )}
+
+          {queryScope === 'project' && snapshot && builtin && mcpAuthRequired && !securedMode && builtinEnabled && canMintTokens && (
+            <section className={styles.panel}>
+              <div className={styles.panelBody}>
+                <div className={styles.panelTitleBlock}>
+                  <h2 className={styles.panelTitle}>{t('admin.mcp.builtinTitle', undefined, 'Built-in KB Labs MCP')}</h2>
+                  <p className={styles.panelDesc}>
+                    {builtinAuthorized
+                      ? t('admin.mcp.builtinAuthorized', undefined, 'Authorized for 30 days. Test the connection, then select allowed tools. Revoke the token in API Tokens.')
+                      : t('admin.mcp.builtinAuthorizationDescription', undefined, 'Authorize this project with a scoped token valid for 30 days. Revoke it in API Tokens.')}
+                  </p>
+                </div>
+                <div className={styles.builtinActions}>
+                  <UIButton variant="default" onClick={() => {
+                    setBuiltinPermissions([]);
+                    setBuiltinAuthorizationError(null);
+                    setBuiltinAuthorizationOpen(true);
+                  }}>
+                    {t('admin.mcp.authorizeBuiltin', undefined, 'Authorize built-in MCP')}
+                  </UIButton>
+                </div>
+              </div>
             </section>
           )}
 
@@ -2115,6 +2191,36 @@ export function PlatformMcpPage() {
         onConfirm={() => void handleConfirmTest()}
         onCancel={() => setConfirmTestOpen(false)}
       />
+
+      <UIDrawer
+        open={builtinAuthorizationOpen}
+        onClose={() => { if (!builtinAuthorizationPending) { setBuiltinAuthorizationOpen(false); } }}
+        title={t('admin.mcp.authorizeBuiltin', undefined, 'Authorize built-in MCP')}
+        width={620}
+        footer={
+          <div className={styles.drawerFooterGroup}>
+            <UIButton variant="default" disabled={builtinAuthorizationPending} onClick={() => setBuiltinAuthorizationOpen(false)}>
+              {t('admin.platform.cancel', undefined, 'Cancel')}
+            </UIButton>
+            <UIButton variant="primary" loading={builtinAuthorizationPending}
+              disabled={!builtinPermissions.length || builtinPermissions.some(permission => permission.includes('*'))}
+              onClick={() => void handleAuthorizeBuiltin()}>
+              {t('admin.mcp.authorizeAction', undefined, 'Authorize')}
+            </UIButton>
+          </div>
+        }
+      >
+        <p>{t('admin.mcp.builtinAuthorizationDescription', undefined, 'Authorize this project with a scoped token valid for 30 days. Revoke it in API Tokens.')}</p>
+        <UIField label={t('admin.mcp.selectPermissionsLabel', undefined, 'Allowed permissions')}>
+          {catalogUnavailable ? (
+            <UIAlert variant="info" message={t('admin.mcp.builtinCatalogUnavailable', undefined, 'Permission catalog unavailable.')} />
+          ) : (
+            <McpPermissionPicker options={catalogPermissions.filter(option => !option.value.includes('*'))}
+              selected={builtinPermissions} onChange={setBuiltinPermissions} />
+          )}
+        </UIField>
+        {builtinAuthorizationError && <UIAlert variant="error" message={builtinAuthorizationError} />}
+      </UIDrawer>
 
       <UIConfirmModal
         open={builtinModalOpen}

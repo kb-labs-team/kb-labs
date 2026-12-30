@@ -264,7 +264,8 @@ test('project log summaries respect scoped grants and revocation @S-374.16', asy
           ? ['projects:read', 'project-log-summary:read'] : ['projects:read'] }),
     });
     expect(created.status).toBe(201);
-    const { token, tokenRecord } = await created.json();
+    const receipt = await created.json();
+    const { token, tokenRecord } = receipt.data ?? receipt;
     const rpc = (method: string) => fetch(endpoint, {
       method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json',
         accept: 'application/json, text/event-stream', authorization: 'Bearer ' + token },
@@ -295,5 +296,61 @@ test('project log summaries respect scoped grants and revocation @S-374.16', asy
     const after = await rpc('tools/call');
     await after.body?.cancel();
     expect(after.status).toBe(401);
+  }
+});
+
+test('workflow MCP returns compact evidence and the full page on demand @S-374.20', async () => {
+  const workflow = process.env.KB_TEST_FAILED_WORKFLOW;
+  test.skip(!workflow || process.env.KB_ACCESS_MODE !== 'local', 'Requires an isolated local project with a failed workflow run');
+  const projectId = requireActiveProjectId();
+  const base = new URL(GATEWAY);
+  expect(['localhost', '127.0.0.1', '[::1]']).toContain(base.hostname);
+  const endpoint = new URL('/api/v1/projects/' + encodeURIComponent(projectId) + '/mcp', base);
+  const created = await fetch(new URL('/auth/tokens', base), {
+    method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Journey workflow evidence', purpose: 'mcp', expiresInDays: 1,
+      allowedProjectIds: [projectId], allowedPermissions: ['projects:read', 'workflows:read'] }),
+  });
+  expect(created.status).toBe(201);
+  const receipt = await created.json();
+  const { token, tokenRecord } = receipt.data ?? receipt;
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const response = await fetch(endpoint, {
+      method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json',
+        accept: 'application/json, text/event-stream', authorization: 'Bearer ' + token },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    const result = JSON.parse(raw.split(/\r?\n/).find(line => line.startsWith('data:'))?.slice(5) ?? raw).result;
+    expect(result.structuredContent.ok).toBe(true);
+    const page = JSON.parse(result.structuredContent.data);
+    expect(page.ok).toBe(true);
+    return page.data;
+  };
+  try {
+    const name = 'workflow__workflow_runs_list';
+    const args = { workflow, status: 'failed', limit: 1 };
+    const compact = await call(name, args);
+    const original = await call(name, { ...args, full: true });
+    const run = original.runs[0];
+    expect(compact.runs[0]).toMatchObject({ id: run.id, status: 'failed', startedAt: run.startedAt });
+    expect(compact.runs[0]).not.toHaveProperty('metadata');
+    expect(compact.runs[0]).not.toHaveProperty('trigger');
+    expect(JSON.stringify(compact).length).toBeLessThan(JSON.stringify(original).length);
+    const logsName = 'workflow__workflow_runs_logs';
+    const logs = await call(logsName, { 'run-id': run.id });
+    const full = await call(logsName, { 'run-id': run.id, full: true });
+    expect(full.logs.length).toBeGreaterThan(0);
+    expect(logs.logs.length + logs.omitted).toBe(full.logs.length);
+    if (logs.omitted) expect(logs.partial).toBe(true);
+    for (const log of logs.logs) {
+      expect(full.logs.some((entry: { message: string }) => entry.message === log.message)).toBe(true);
+      expect(log).not.toHaveProperty('context');
+    }
+  } finally {
+    const revoked = await fetch(new URL('/auth/tokens/' + encodeURIComponent(tokenRecord.tokenId) + '/revoke', base),
+      { method: 'POST', redirect: 'error' });
+    expect(revoked.ok).toBe(true);
   }
 });

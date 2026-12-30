@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises';
-import { useCache } from '@kb-labs/sdk';
+import { useCache, useMcp } from '@kb-labs/sdk';
 import type { AgentConfig, ToolPack } from './contracts/index.js';
 import { createCoreToolPack, createSessionMemoryBridge } from './core/index.js';
 import { projectToolApprovals } from './core/tools/project-tool-approvals.js';
@@ -63,6 +63,7 @@ export async function openRunTools(ctx: Parameters<typeof projectToolApprovals>[
   });
   const approvals = projectToolApprovals(ctx);
   const packs = mcp ? await mcp.activePacks({
+    client: useMcp(),
     securedMode,
     allowedToolFilter: (_serverId, name) => isToolPermittedByAccessProfile(profile, {
       name, readOnly: false, capability: 'mcp', isMcp: true,

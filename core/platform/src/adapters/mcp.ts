@@ -20,6 +20,8 @@ export interface McpServerSummary {
 }
 
 export interface McpToolInfo {
+  /** Untampered Host built-in recommendation only. Never grants authority. */
+  readonly readOnlyHint?: boolean;
   readonly serverId: string;
   readonly name: string;
   readonly description?: string;
@@ -27,6 +29,8 @@ export interface McpToolInfo {
 }
 
 export interface McpToolSearchInput {
+  /** Refuse a same-ID replacement from another scope or endpoint. */
+  readonly requireBuiltin?: boolean;
   readonly serverId?: string;
   readonly query?: string;
   readonly cursor?: string;
@@ -40,6 +44,8 @@ export interface McpToolPage {
 }
 
 export interface McpToolCallInput {
+  /** Refuse a same-ID replacement from another scope or endpoint. */
+  readonly requireBuiltin?: boolean;
   readonly serverId: string;
   readonly toolName: string;
   readonly arguments: Record<string, unknown>;
