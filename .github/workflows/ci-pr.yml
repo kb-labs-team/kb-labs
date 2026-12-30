@@ -1160,6 +1160,7 @@ jobs:
       cache-mode: off
     permissions:
       contents: read
+      actions: read
 
   affected-e2e-docker:
     name: E2E / Affected / ${{ matrix.suite }}

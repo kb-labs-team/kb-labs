@@ -41,6 +41,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   validate-source-sha:
@@ -78,6 +79,7 @@ jobs:
       KB_DEVKIT_REMOTE_CACHE_SECRET_KEY: ${{ secrets.KB_DEVKIT_REMOTE_CACHE_SECRET_KEY }}
     permissions:
       contents: read
+      actions: read
 
   e2e:
     needs: prepare

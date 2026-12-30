@@ -124,6 +124,7 @@ jobs:
       checkout-ref: ${{ github.sha }}
     permissions:
       contents: read
+      actions: read
 
   master-ci:
     name: Full master CI checks

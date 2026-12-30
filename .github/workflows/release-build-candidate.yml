@@ -188,6 +188,7 @@ jobs:
       prebuilt-dist-artifact: ${{ needs.resolve-gate-policy.outputs.master_dist_artifact }}
     permissions:
       contents: read
+      actions: read
 
   prepare-candidate:
     name: Prepare unsigned candidate ${{ inputs.candidate_id }}

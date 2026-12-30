@@ -490,4 +490,4 @@ jobs:
     uses: ./.github/workflows/reusable-master-launcher-e2e.yml
     with:
       checkout-ref: ${{ inputs.checkout-ref || github.sha }}
-      dist-artifact: workspace-dist-${{ env.CI_SOURCE_SHA }}
+      dist-artifact: workspace-dist-${{ inputs.checkout-ref || github.sha }}
