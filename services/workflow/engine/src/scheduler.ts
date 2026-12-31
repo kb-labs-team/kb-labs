@@ -27,6 +27,7 @@ export class Scheduler {
   private readonly defaultPriority: JobPriority
   private readonly lookAheadMs: number
   private readonly priorityOrder: JobPriority[] = ['high', 'normal', 'low']
+  private readonly enqueueListeners = new Set<(delayMs?: number) => void>()
 
   constructor(
     cache: ICache,
@@ -36,6 +37,19 @@ export class Scheduler {
     this.cache = cache
     this.defaultPriority = options.defaultPriority ?? 'normal'
     this.lookAheadMs = options.lookAheadMs ?? 1000
+  }
+
+  onEnqueue(listener: (delayMs?: number) => void): () => void {
+    this.enqueueListeners.add(listener)
+    return () => {
+      this.enqueueListeners.delete(listener)
+    }
+  }
+
+  notifyEnqueued(delayMs?: number): void {
+    for (const listener of this.enqueueListeners) {
+      listener(delayMs)
+    }
   }
 
   async scheduleRun(run: WorkflowRun): Promise<void> {
@@ -91,6 +105,7 @@ export class Scheduler {
       entry.availableAt,
       JSON.stringify(entry),
     )
+    this.notifyEnqueued(0)
     this.logger.debug('Job enqueued', { runId, jobId: job.id, priority })
   }
 
@@ -106,7 +121,7 @@ export class Scheduler {
     return null
   }
 
-  async reschedule(entry: JobQueueEntry, delayMs: number): Promise<void> {
+  async reschedule(entry: JobQueueEntry, delayMs: number, options?: { notify?: boolean }): Promise<void> {
     const availableAt = Date.now() + delayMs
     const next: JobQueueEntry = {
       ...entry,
@@ -118,6 +133,9 @@ export class Scheduler {
       availableAt,
       JSON.stringify(next),
     )
+    if (options?.notify !== false) {
+      this.notifyEnqueued(delayMs > 0 ? delayMs : 0)
+    }
     this.logger.debug('Job rescheduled', {
       runId: entry.runId,
       jobId: entry.jobId,
@@ -141,7 +159,7 @@ export class Scheduler {
     const eligibleEntries = await this.cache.zrangebyscore(
       key,
       0,
-      Date.now() + this.lookAheadMs,
+      Date.now(),
     )
     if (eligibleEntries.length === 0) {
       return null
@@ -152,7 +170,7 @@ export class Scheduler {
       const results = await this.cache.zrangebyscore(
         key,
         0,
-        now + this.lookAheadMs,
+        now,
       )
 
       // Handle LIMIT manually - take only first result
@@ -171,6 +189,8 @@ export class Scheduler {
         this.logger.error('Failed to parse job queue entry', error instanceof Error ? error : undefined)
         return null
       }
+      // Guard against future-dated entries even if a cache backend rounds scores.
+      if (entry.availableAt > now) { return null }
       // Once zrem is sent, the job is admitted and must be drained by the worker.
       // There must be no await between this check and sending the removal.
       if (signal?.aborted) { return null }

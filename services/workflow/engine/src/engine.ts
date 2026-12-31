@@ -142,6 +142,7 @@ export class WorkflowEngine {
   private readonly pendingActivityApprovals = new Set<string>()
   private readonly retryTasks = new Set<Promise<void>>()
   private readonly deferredRetrySelections = new Map<string, number>()
+  private retryAdmissionBackoffUntil = 0
   private readonly activityProgressUpdates = new Map<string, Promise<void>>()
   private readonly pendingActivityProjections = new Set<string>()
   private readonly activeConcurrencyRuns = new Map<string, string>()
@@ -2540,6 +2541,71 @@ export class WorkflowEngine {
   }
 
   /**
+   * Subscribe to in-process enqueue/reschedule wake-up notifications so a
+   * single worker dispatcher can back off while idle and wake immediately when
+   * work arrives (`S-480.2`).
+   */
+  onWorkAvailable(listener: (delayMs?: number) => void): () => void {
+    return this.scheduler.onEnqueue(listener)
+  }
+
+  /**
+   * Return milliseconds until the earliest pending durable retry or deferred
+   * selection becomes eligible, so the worker dispatcher bounds idle sleep.
+   */
+  async getNextRetryDelayMs(): Promise<number | null> {
+    const now = Date.now()
+    let earliest: number | null = null
+    for (const [id, until] of this.deferredRetrySelections) {
+      if (until <= now) {
+        this.deferredRetrySelections.delete(id)
+        return 0
+      }
+      if (earliest === null || until < earliest) {
+        earliest = until
+      }
+    }
+    if (this.options.documentDatabase) {
+      const registrationId = this.options.projectAdmission?.registrationId
+      const earliestDurableAt = await this.stateStore.getEarliestRetryAt(registrationId)
+      if (earliestDurableAt !== null) {
+        if (earliestDurableAt > now) {
+          if (earliest === null || earliestDurableAt < earliest) {
+            earliest = earliestDurableAt
+          }
+        } else {
+          if (now < this.retryAdmissionBackoffUntil) {
+            if (earliest === null || this.retryAdmissionBackoffUntil < earliest) {
+              earliest = this.retryAdmissionBackoffUntil
+            }
+          } else {
+            const dueRuns = await this.stateStore.getDueRetryRuns(registrationId, now)
+            for (const run of dueRuns) {
+              if (!this.ownsRun(run)) { continue }
+              for (const job of run.jobs) {
+                if (!hasPendingWorkflowRetry(job)) { continue }
+                if (job.retryIntent.dueAt <= now) {
+                  const entryId = `${job.id}:retry:${job.retryIntent.attempt}`
+                  if (!this.deferredRetrySelections.has(entryId)) {
+                    return 0
+                  }
+                } else if (earliest === null || job.retryIntent.dueAt < earliest) {
+                  earliest = job.retryIntent.dueAt
+                }
+              }
+            }
+          }
+          const futureDurableAt = await this.stateStore.getEarliestRetryAt(registrationId, now)
+          if (futureDurableAt !== null && (earliest === null || futureDurableAt < earliest)) {
+            earliest = futureDurableAt
+          }
+        }
+      }
+    }
+    return earliest === null ? null : Math.max(0, earliest - now)
+  }
+
+  /**
    * Renew this instance's daemon liveness lease. Call once cleanupStaleRuns
    * has decided this instance is safe to proceed, then periodically (see
    * `DAEMON_LEASE_HEARTBEAT_INTERVAL_MS`) for as long as the daemon stays
@@ -3532,7 +3598,9 @@ export class WorkflowEngine {
     } catch (error) {
       if (admission.isUnavailable(error)) { return null }
       // A transient registry/storage failure must not discard this dispatch.
-      await this.scheduler.reschedule(entry, 1000)
+      // Requeue immediately (delayMs=0) for direct callers while suppressing
+      // wake-up notification so WorkflowWorker backs off on the thrown error.
+      await this.scheduler.reschedule(entry, 0, { notify: false })
       throw error
     }
   }
@@ -3562,7 +3630,10 @@ export class WorkflowEngine {
     try {
       return admission ? await admission.admit(() => signal?.aborted ? null : candidate) : candidate
     } catch (error) {
-      if (admission?.isUnavailable(error) || admission?.isTransientlyUnavailable?.(error)) { return null }
+      if (admission?.isUnavailable(error) || admission?.isTransientlyUnavailable?.(error)) {
+        this.retryAdmissionBackoffUntil = Date.now() + 1000
+        return null
+      }
       throw error
     }
   }
@@ -3571,7 +3642,9 @@ export class WorkflowEngine {
     if (entry.retryAttempt !== undefined) {
       // The intent remains durable. Delay only this runtime's selection so
       // other jobs can run while preparation or admission is unavailable.
-      this.deferredRetrySelections.set(entry.id, Date.now() + Math.max(1000, delayMs))
+      const effectiveDelayMs = Math.max(1000, delayMs)
+      this.deferredRetrySelections.set(entry.id, Date.now() + effectiveDelayMs)
+      this.scheduler.notifyEnqueued(effectiveDelayMs)
       return
     }
     await this.scheduler.reschedule(entry, delayMs)

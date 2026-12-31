@@ -14,6 +14,7 @@ import { ConsoleLogger } from "@kb-labs/core-platform/inmemory";
 import {
   createHttpLogger,
   logRequestCompleted,
+  resolveRequestKind,
   HttpObservabilityCollector,
   createServiceReadyResponse,
   getListenOptions,
@@ -211,7 +212,10 @@ class StateDaemonRuntime {
           url: request.routeOptions.url ?? request.url,
           operation: "http.request",
         });
-        request.kbLogger.debug("HTTP request started");
+        const requestKind = resolveRequestKind(request, reply);
+        request.kbLogger.debug("HTTP request started", {
+          "http.request_kind": requestKind,
+        });
 
         if (request.headers.origin !== undefined) {
           reply.code(403).send({
@@ -377,7 +381,13 @@ class StateDaemonRuntime {
       });
     });
 
-    server.get("/stats", { config: { kbRequestKind: "probe" } }, async () => this.getBrokerStats());
+    server.get("/stats", { config: { kbRequestKind: "probe" } }, async () => {
+      const stats = await this.getBrokerStats();
+      if (this.broker instanceof AppendOnlyJournalStateBroker) {
+        return { ...stats, journal: this.broker.getJournalStats() };
+      }
+      return stats;
+    });
 
     server.get("/metrics", { config: { kbRequestKind: "probe" } }, async (_request, reply) => {
       const health = await this.getBrokerHealth();
@@ -522,7 +532,7 @@ class StateDaemonRuntime {
       return null;
     });
 
-    server.post("/state/clear", async (request, reply) => {
+    server.post("/state/clear", { config: { kbRequestKind: "polling" } }, async (request, reply) => {
       const pattern = (request.query as { pattern?: string }).pattern;
       await this.observability.observeOperation("state.clear", () =>
         this.broker.clear(pattern),

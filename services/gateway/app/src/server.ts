@@ -9,6 +9,7 @@ import { platform, getAdapterStatus } from "@kb-labs/core-runtime";
 import {
   createHttpLogger,
   logRequestCompleted,
+  resolveRequestKind,
   createServiceReadyResponse,
   registerOpenAPI,
 } from "@kb-labs/shared-http";
@@ -588,7 +589,9 @@ export async function createServer(
       url: request.url,
       operation: "http.request",
     });
-    request.kbLogger.debug("HTTP request started");
+    request.kbLogger.debug("HTTP request started", {
+      "http.request_kind": resolveRequestKind(request, reply),
+    });
   });
 
   app.addHook("onSend", async (_request, reply, payload) => {

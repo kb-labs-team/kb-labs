@@ -152,6 +152,10 @@ export class StateStore {
     })
   }
 
+  async getEarliestRetryAt(registrationId: string | undefined, afterMs?: number): Promise<number | null> {
+    return (await this.documents?.earliestRetryAt(registrationId, afterMs)) ?? null
+  }
+
   private decodeRun(runId: string, payload: string): WorkflowRun | null {
     try {
       const run: unknown = JSON.parse(payload)

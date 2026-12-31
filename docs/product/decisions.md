@@ -1,5 +1,16 @@
 # Product decisions log
 
+## 2026-12-31
+
+### Wave 1 platform idle efficiency, declarative telemetry persistence, and supervisor resilience (`S-480`)
+
+- **Telemetry filtering belongs in declarative persistence policy, not adapter hacks:** `shared/http` tags both `"HTTP request started"` and `"HTTP request completed"` with `http.request_kind` (`probe | polling | business`). `core/platform` adds `requestKind` to `LogRetentionRuleMatch` and defaults routine `probe`/`polling` `debug`/`trace` logs to `maxAgeMs: 0` (placed after `DEFAULT_HIGH_RETENTION_EVENT_PATTERNS` so `S-479` audit events always win). `adapters/log-document` remains driver-agnostic and enforces `maxAgeMs === 0` before buffering (`policyDroppedRecords`), leaving explicit `append(record, { tx })` and slow/non-2xx/5xx escalations (`ADR-0036`) untouched.
+- **Stop idle write/poll amplification at the producers without breaking adapter boundaries:** `WorkflowWorker` uses a single shared queue dispatcher with in-process `onWorkAvailable` wake-up and adaptive idle backoff while preserving full `concurrency` execution. `HistoricalMetricsCollector` serves `metrics:history:*` from a single bounded in-memory ring buffer (zero 5-second cache read-modify-write amplification) and persists heatmaps at most once per minute when updated.
+- **Event-loop-aware supervision:** `ProjectRuntimeManager` accepts classified probe outcomes (`healthy | observer_stalled | dependency_degraded | runtime_unresponsive | process_exited`) from `probeRuntimeDetailed`, deferring failure counts during bounded host event-loop stalls (`observerStallDeferrals`) while still recovering genuinely unresponsive runtimes or stalls exceeding `maxConsecutiveStalledProbes`.
+- **Single-collection `logs`, `ICache`, `IEventBus`, and `IDocumentDatabase` contracts remain unchanged** (`ADR-0034`, `ADR-0039`, `S-280`, `S-479`). `S-480` stays `status: planned` until Journey soak evidence runs.
+
+Cases: S-480, S-226, S-270, S-280, S-378, S-479.
+
 ## 2026-12-30
 
 ### Retire `FirstWinMissionCard` from the Studio Dashboard (`S-415.2`, `S-415.3`)

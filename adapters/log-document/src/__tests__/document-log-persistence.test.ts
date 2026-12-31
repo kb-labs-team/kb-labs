@@ -592,4 +592,60 @@ describe('DocumentLogPersistence hardening', () => {
     await adapter.close();
     await db.close();
   });
+
+  // case: S-480.1
+  // case: S-480.5
+  it('drops probe/polling debug/trace records before buffering while persisting escalated, business debug, and audit append()', async () => {
+    const db = createSqliteDocumentDatabase({ filename: ':memory:', ttlSweepIntervalMs: 0 });
+    const insertManySpy = vi.spyOn(db, 'insertMany');
+    const adapter = new DocumentLogPersistence({
+      documentDatabase: db,
+      collection: 'policy_drop_test',
+      retentionOwner: false,
+      retention: { maxAgeDebug: 30 * 60_000 },
+    });
+
+    await adapter.write(record({ id: 'poll-dbg', level: 'debug', fields: { 'http.request_kind': 'polling' } }));
+    await adapter.write(record({ id: 'probe-trc', level: 'trace', fields: { 'http.request_kind': 'probe' } }));
+    await adapter.writeBatch([
+      record({ id: 'batch-poll-dbg', level: 'debug', fields: { 'http.request_kind': 'polling' } }),
+      record({ id: 'batch-probe-dbg', level: 'debug', fields: { 'http.request_kind': 'probe' } }),
+    ]);
+
+    expect((adapter as unknown as { policyDroppedRecords: number }).policyDroppedRecords).toBe(4);
+    await adapter.flush();
+    expect(insertManySpy).not.toHaveBeenCalled();
+
+    await adapter.write(record({ id: 'biz-dbg', level: 'debug', fields: { 'http.request_kind': 'business' } }));
+    await adapter.write(record({ id: 'no-kind-dbg', level: 'debug', fields: {} }));
+    await adapter.write(record({ id: 'poll-slow-info', level: 'info', fields: { 'http.request_kind': 'polling' } }));
+    await adapter.write(record({ id: 'probe-5xx-warn', level: 'warn', fields: { 'http.request_kind': 'probe' } }));
+    await db.transaction(async (tx) => {
+      await adapter.append(
+        record({
+          id: 'audit-append',
+          level: 'debug',
+          fields: { 'http.request_kind': 'probe', origin: 'platform', event: 'auth.login' },
+        }),
+        { tx },
+      );
+      await adapter.append(
+        record({
+          id: 'tx-policy-exempt',
+          level: 'debug',
+          fields: { 'http.request_kind': 'polling' },
+        }),
+        { tx },
+      );
+    });
+    await adapter.flush();
+
+    const stored = await adapter.query({}, { limit: 20 });
+    const ids = stored.logs.map((l) => l.id).sort();
+    expect(ids).toEqual(['audit-append', 'biz-dbg', 'no-kind-dbg', 'poll-slow-info', 'probe-5xx-warn', 'tx-policy-exempt']);
+    expect(adapter.policyDroppedRecords).toBe(4);
+
+    await adapter.close();
+    await db.close();
+  });
 });

@@ -74,6 +74,21 @@ export interface RuntimeProcess {
   recordHealthStatus?(statusCode: number, body: string): void;
 }
 
+export type RuntimeProbeStatus =
+  | "healthy"
+  | "observer_stalled"
+  | "dependency_degraded"
+  | "runtime_unresponsive"
+  | "process_exited";
+
+export interface RuntimeProbeOutcome {
+  status: RuntimeProbeStatus;
+  statusCode?: number;
+  durationMs?: number;
+  observerLagMs?: number;
+  detail?: string;
+}
+
 export interface RuntimeLauncher {
   /** Spawns the runtime. Does not wait for it to become healthy. */
   launch(
@@ -82,6 +97,8 @@ export interface RuntimeLauncher {
   ): Promise<RuntimeProcess>;
   /** True when the runtime answers its health check. */
   probe(runtime: RuntimeProcess): Promise<boolean>;
+  /** Optional classified health check used to distinguish host stalls from runtime hangs. */
+  probeDetailed?(runtime: RuntimeProcess): Promise<RuntimeProbeOutcome>;
 }
 
 export interface RestartPolicy {
@@ -128,6 +145,8 @@ export interface ManagerSnapshot {
   limit: number;
   /** Runtimes that are starting, running or restarting. */
   active: number;
+  /** Total health probes deferred because the host event loop stalled during the probe window. */
+  observerStallDeferrals?: number;
   runtimes: RuntimeSnapshot[];
 }
 
@@ -145,6 +164,8 @@ export interface ProjectRuntimeManagerOptions {
   healthIntervalMs?: number;
   /** Consecutive failed health checks after which a runtime is killed and restarted. */
   healthFailureThreshold?: number;
+  /** Maximum consecutive observer-stalled probes deferred before counting as failures. Default: 6. */
+  maxConsecutiveStalledProbes?: number;
   /** Interval of the idle sweep. */
   sweepIntervalMs?: number;
   /** Maximum time reload() waits for active leases to drain before forcing restart. */
@@ -243,6 +264,7 @@ interface Entry {
   stopped?: Promise<void>;
   healthTimer?: NodeJS.Timeout;
   healthFailures: number;
+  stalledProbes: number;
   pluginSetDigest?: string;
   reloadTask?: Promise<void>;
   drained?: Deferred;
@@ -289,6 +311,7 @@ export class ProjectRuntimeManager {
   private readonly restartPolicy: RestartPolicy;
   private readonly now: () => number;
   private sweepTimer: NodeJS.Timeout | undefined;
+  private observerStallDeferrals = 0;
   private closed = false;
   private draining = false;
   /** Serializes the creation of entries so the limit check cannot race. */
@@ -624,6 +647,7 @@ export class ProjectRuntimeManager {
       limit: this.options.maxActiveProjects,
       active: [...this.entries.values()].filter((e) => e.state !== "stopping")
         .length,
+      observerStallDeferrals: this.observerStallDeferrals,
       runtimes,
     };
   }
@@ -828,6 +852,7 @@ export class ProjectRuntimeManager {
       ready: deferred(),
       task: Promise.resolve(),
       healthFailures: 0,
+      stalledProbes: 0,
       pluginSetDigest,
       revokeController: new AbortController(),
     };
@@ -1232,6 +1257,7 @@ export class ProjectRuntimeManager {
     entry.state = "ready";
     entry.readySince = this.now();
     entry.healthFailures = 0;
+    entry.stalledProbes = 0;
     entry.lastError = undefined;
     this.startHealthMonitor(entry);
     entry.ready.resolve();
@@ -1314,6 +1340,7 @@ export class ProjectRuntimeManager {
   private startHealthMonitor(entry: Entry): void {
     const interval = this.options.healthIntervalMs ?? 5000;
     const threshold = this.options.healthFailureThreshold ?? 3;
+    const maxStalled = this.options.maxConsecutiveStalledProbes ?? 6;
     const runtime = entry.process;
     if (!runtime) {
       return;
@@ -1329,21 +1356,53 @@ export class ProjectRuntimeManager {
           if (!this.isState(entry, "ready") || entry.process !== runtime) {
             return;
           }
-          const healthy = await this.options.launcher
-            .probe(runtime)
-            .catch(() => false);
+          const outcome: RuntimeProbeOutcome = this.options.launcher.probeDetailed
+            ? await this.options.launcher.probeDetailed(runtime).catch(
+                (error: unknown): RuntimeProbeOutcome => ({
+                  status: "runtime_unresponsive",
+                  detail: error instanceof Error ? error.message : String(error),
+                }),
+              )
+            : (await this.options.launcher.probe(runtime).catch(() => false))
+              ? { status: "healthy" }
+              : { status: "runtime_unresponsive" };
           if (!this.isState(entry, "ready") || entry.process !== runtime) {
             return;
           }
-          if (healthy) {
+          if (outcome.status === "healthy") {
             entry.healthFailures = 0;
+            entry.stalledProbes = 0;
             return;
+          }
+          if (outcome.status === "observer_stalled") {
+            entry.stalledProbes += 1;
+            if (entry.stalledProbes <= maxStalled) {
+              this.observerStallDeferrals += 1;
+              if (entry.stalledProbes === 1) {
+                this.options.logger.warn(
+                  "Project runtime health check deferred due to host event-loop stall",
+                  {
+                    projectId: entry.project.id,
+                    stalledProbes: entry.stalledProbes,
+                    maxConsecutiveStalledProbes: maxStalled,
+                    observerLagMs: outcome.observerLagMs,
+                    durationMs: outcome.durationMs,
+                    inflight: entry.inflight,
+                  },
+                );
+              }
+              return;
+            }
+          } else {
+            entry.stalledProbes = 0;
           }
           entry.healthFailures += 1;
           const diagnostics = {
             projectId: entry.project.id,
             failures: entry.healthFailures,
             threshold,
+            probeStatus: outcome.status,
+            observerLagMs: outcome.observerLagMs,
             inflight: entry.inflight,
             lastHealthStatus: runtime.lastHealthStatus?.(),
           };

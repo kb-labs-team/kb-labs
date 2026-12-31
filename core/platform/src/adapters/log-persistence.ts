@@ -297,6 +297,8 @@ export interface LogRetentionRuleMatch {
   event?: readonly string[];
   source?: readonly string[];
   origin?: readonly LogOrigin[];
+  /** HTTP request classification (`fields["http.request_kind"]`). */
+  requestKind?: readonly ("business" | "probe" | "polling")[];
 }
 
 /** Declarative per-record retention policy resolved at write time (first match wins). */
@@ -461,6 +463,10 @@ export function buildDefaultLogRetentionRules(
       maxAgeMs: DEFAULT_HIGH_RETENTION_MAX_AGE_MS,
       immediateFlush: true,
     },
+    {
+      match: { level: ["debug", "trace"], requestKind: ["probe", "polling"] },
+      maxAgeMs: 0,
+    },
     { match: { level: ["fatal"] }, maxAgeMs: merged.maxAgeFatal, immediateFlush: true },
     { match: { level: ["error"] }, maxAgeMs: merged.maxAgeError, immediateFlush: true },
     { match: { level: ["warn"] }, maxAgeMs: merged.maxAgeWarn },
@@ -496,6 +502,15 @@ export function matchesLogRetentionRule(
   if (match.event && match.event.length > 0) {
     const recEvent = typeof record.fields.event === "string" ? record.fields.event : "";
     if (!recEvent || !match.event.some((pat) => matchesRetentionEventPattern(recEvent, pat))) {
+      return false;
+    }
+  }
+  if (match.requestKind && match.requestKind.length > 0) {
+    const recKind = record.fields["http.request_kind"];
+    if (
+      typeof recKind !== "string" ||
+      !match.requestKind.includes(recKind as "business" | "probe" | "polling")
+    ) {
       return false;
     }
   }

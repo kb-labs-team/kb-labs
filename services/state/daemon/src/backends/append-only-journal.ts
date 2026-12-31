@@ -57,6 +57,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
   private snapshotRecordCount = 0;
   private snapshotBytes = 0;
   private compactionCount = 0;
+  private lastCompactionDurationMs: number | null = null;
   private nextCompactionRetryAt = 0;
   private corrupted = false;
   private corruptionKind: JournalCorruptionKind | null = null;
@@ -117,6 +118,39 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
 
   get compactions(): number {
     return this.compactionCount;
+  }
+
+  getJournalStats(): {
+    compactions: number;
+    lastCompactionDurationMs: number | null;
+    appendedRecords: number;
+    appendedBytes: number;
+    snapshotRecordCount: number;
+    snapshotBytes: number;
+    keyPrefixes: Record<string, number>;
+  } {
+    const counts = new Map<string, number>();
+    for (const entry of this.snapshotEntries()) {
+      const parts = entry.key.split(':');
+      const prefix = parts.slice(0, Math.min(3, parts.length)).join(':');
+      counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+    }
+    const keyPrefixes: Record<string, number> = {};
+    const topPrefixes = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 20);
+    for (const [prefix, count] of topPrefixes) {
+      keyPrefixes[prefix] = count;
+    }
+    return {
+      compactions: this.compactionCount,
+      lastCompactionDurationMs: this.lastCompactionDurationMs,
+      appendedRecords: this.appendedRecords,
+      appendedBytes: this.appendedBytes,
+      snapshotRecordCount: this.snapshotRecordCount,
+      snapshotBytes: this.snapshotBytes,
+      keyPrefixes,
+    };
   }
 
   override async set<T>(key: string, value: T, ttl = DEFAULT_TTL_MS): Promise<void> {
@@ -551,6 +585,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
       this.keyExpiries.set(entry.key, entry.expiresAt);
     }
     const temporaryPath = `${this.journalPath}.${process.pid}.${Date.now()}.tmp`;
+    const compactionStartedAt = Date.now();
     let renamed = false;
     let writtenBytes = 0;
     try {
@@ -584,6 +619,7 @@ export class AppendOnlyJournalStateBroker extends InMemoryStateBroker {
       this.appendedRecords = 0;
       this.appendedBytes = 0;
       this.compactionCount++;
+      this.lastCompactionDurationMs = Date.now() - compactionStartedAt;
       this.nextCompactionRetryAt = 0;
     } catch (error) {
       if (renamed) {
