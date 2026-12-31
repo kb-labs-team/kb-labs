@@ -55,11 +55,17 @@ describe('@kb-labs/marketplace-registry auth-status CLI command', () => {
 
     expect(result).toEqual({
       authenticated: false,
+      status: 'Not signed in',
+      scope: 'unknown (imported token)',
       tokens: [],
       storePath: tokensFilePath(),
+      note: 'Your Hub publisher account is separate from your Platform account (check `kb auth status`).',
     });
     expect(ctx.ui.write).toHaveBeenCalledWith(
-      'No saved registry API tokens. Run `kb hub auth login --registry <url> --token-stdin`.\n',
+      expect.stringContaining('Status: Not signed in'),
+    );
+    expect(ctx.ui.write).toHaveBeenCalledWith(
+      expect.stringContaining('kb hub auth register --registry <url> --handle <your-handle>'),
     );
   });
 
@@ -131,7 +137,10 @@ describe('@kb-labs/marketplace-registry auth-status CLI command', () => {
       flags: { registry: originA, json: false },
     });
     expect(ctx.ui.write).toHaveBeenCalledWith(
-      `API token: ${originA} (handle: alice) [expired-key] — expired\n`,
+      expect.stringContaining(`Registry: ${originA}\nHandle: alice\nScope: unknown (imported token)`),
+    );
+    expect(ctx.ui.write).toHaveBeenCalledWith(
+      expect.stringContaining('Status: Expired [expired-key]'),
     );
     expect(ctx.ui.write).toHaveBeenCalledWith(`Session: ${originA}\n`);
     expect(ctx.ui.write).toHaveBeenCalledWith(`Machine credential: ${originA}\n`);
