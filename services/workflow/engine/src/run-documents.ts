@@ -96,7 +96,7 @@ export class WorkflowRunDocuments {
       {
         projectId: this.projectId,
         registrationId: registrationId ?? null,
-        nextRetryAt: afterMs !== undefined ? { $gt: afterMs } : { $gte: 0 },
+        nextRetryAt: afterMs !== undefined ? { $ne: null, $gt: afterMs } : { $ne: null, $gte: 0 },
       },
       { sort: { nextRetryAt: 1 }, limit: 1 },
     )

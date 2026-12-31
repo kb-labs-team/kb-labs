@@ -392,4 +392,169 @@ describe('WorkflowWorker single dispatcher with wake-up and backoff (S-480.2)', 
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  // case: S-480.2
+  it('ignores non-retrying runs with null nextRetryAt when finding earliest durable retry', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kb-wf-disp-null-retry-'));
+    const logger = mockLogger();
+    const secretProvider = new EnvSecretProvider();
+    const engine = new WorkflowEngine({
+      projectId: 'prj_dispatcher_null_retry',
+      workspaceRoot: root,
+      cache: new InMemoryCache(),
+      storage: new InMemoryStorage(),
+      documentDatabase: new InMemoryDocumentDatabase(),
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider,
+    });
+    try {
+      const runWithRetry = await engine.createRun({ spec: SHELL_SPEC, trigger: { type: 'manual' } });
+      await engine.getStateStore().updateRun(runWithRetry.id, (draft) => {
+        draft.status = 'running';
+        const target = draft.jobs[0]!;
+        target.status = 'failed';
+        target.blocked = false;
+        target.attempt = 1;
+        target.retryIntent = {
+          attempt: 1,
+          dueAt: Date.now() + 2000,
+          state: 'pending',
+        };
+      });
+
+      // Normal non-retrying run persists nextRetryAt: null.
+      await engine.createRun({ spec: SHELL_SPEC, trigger: { type: 'manual' } });
+
+      const delay = await engine.getNextRetryDelayMs();
+      expect(delay).not.toBeNull();
+      expect(delay!).toBeGreaterThan(0);
+      expect(delay!).toBeLessThanOrEqual(2500);
+    } finally {
+      await engine.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-480.2
+  it('bounds getNextRetryDelayMs to admission backoff expiry for overdue durable retries', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kb-wf-disp-adm-backoff-'));
+    const logger = mockLogger();
+    const secretProvider = new EnvSecretProvider();
+    let blockAdmission = false;
+    const engine = new WorkflowEngine({
+      projectId: 'prj_dispatcher_adm_backoff',
+      workspaceRoot: root,
+      cache: new InMemoryCache(),
+      storage: new InMemoryStorage(),
+      documentDatabase: new InMemoryDocumentDatabase(),
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider,
+      projectAdmission: {
+        registrationId: 'reg_backoff',
+        admit: async <T>(fn: () => Promise<T> | T): Promise<T> => {
+          if (blockAdmission) {
+            throw Object.assign(new Error('transient'), { transient: true });
+          }
+          return fn();
+        },
+        isUnavailable: () => false,
+        isTransientlyUnavailable: (err: unknown) => Boolean((err as { transient?: boolean })?.transient),
+      },
+    });
+    try {
+      const run = await engine.createRun({ spec: SHELL_SPEC, trigger: { type: 'manual' } });
+      await engine.nextJob();
+      await engine.getStateStore().updateRun(run.id, (draft) => {
+        draft.status = 'running';
+        const target = draft.jobs[0]!;
+        target.status = 'failed';
+        target.blocked = false;
+        target.attempt = 1;
+        target.retryIntent = {
+          attempt: 1,
+          dueAt: Date.now() - 100,
+          state: 'pending',
+        };
+      });
+
+      blockAdmission = true;
+      expect(await engine.nextJob()).toBeNull();
+
+      const delay = await engine.getNextRetryDelayMs();
+      expect(delay).not.toBeNull();
+      expect(delay!).toBeGreaterThan(0);
+      expect(delay!).toBeLessThanOrEqual(1100);
+    } finally {
+      await engine.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-480.2
+  it('does not drop the 65th distinct pending future wakeup deadline', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kb-wf-disp-65-deadlines-'));
+    const { engine, logger, secretProvider } = makeEngine(root, 'prj_dispatcher_65_deadlines');
+    try {
+      await engine.createRun({ spec: SHELL_SPEC, trigger: { type: 'manual' } });
+      const entry = await engine.nextJob();
+      expect(entry).not.toBeNull();
+
+      const t0 = Date.now();
+      let admittedAt: number | undefined;
+      let markAdmitted!: () => void;
+      const admitted = new Promise<void>((resolve) => { markAdmitted = resolve; });
+
+      const fixture = createWorkflowExecutionBackendFixture();
+      fixture.execute.mockImplementation(async () => {
+        admittedAt = Date.now() - t0;
+        markAdmitted();
+        return { ok: true as const, data: { status: 'success', outputs: {} }, executionTimeMs: 1 };
+      });
+
+      const worker = await createWorkflowWorker({
+        engine,
+        secretProvider,
+        cliApi: {} as IEntityRegistry,
+        logger,
+        platform: {
+          executionBackend: fixture.backend,
+          hasExecutionBackend: true,
+          getAdapter: () => undefined,
+        },
+        workspaceRoot: root,
+        projectRoot: root,
+        projectId: 'prj_dispatcher_65_deadlines',
+        concurrency: 1,
+        idlePollMinMs: 2000,
+        idlePollMaxMs: 5000,
+      });
+
+      const running = worker.start();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      for (let i = 0; i < 64; i++) {
+        engine.getScheduler().notifyEnqueued(40 + i);
+      }
+      await engine.rescheduleJob(entry!, 180);
+
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        admitted,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('timed out waiting for 65th deadline job')), 1200);
+        }),
+      ]);
+      if (timer) { clearTimeout(timer); }
+
+      await worker.stop();
+      await running;
+
+      expect(admittedAt).toBeDefined();
+      expect(admittedAt!).toBeLessThan(600);
+    } finally {
+      await engine.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

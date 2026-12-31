@@ -2574,7 +2574,11 @@ export class WorkflowEngine {
             earliest = earliestDurableAt
           }
         } else {
-          if (now >= this.retryAdmissionBackoffUntil) {
+          if (now < this.retryAdmissionBackoffUntil) {
+            if (earliest === null || this.retryAdmissionBackoffUntil < earliest) {
+              earliest = this.retryAdmissionBackoffUntil
+            }
+          } else {
             const dueRuns = await this.stateStore.getDueRetryRuns(registrationId, now)
             for (const run of dueRuns) {
               if (!this.ownsRun(run)) { continue }

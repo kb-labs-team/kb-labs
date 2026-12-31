@@ -451,24 +451,24 @@ export async function createWorkflowWorker(
         shortenTo: (deadlineAt: number) => void;
       }
     | undefined;
-  const pendingWorkDeadlines: number[] = [];
+  const pendingWorkDeadlines = new Set<number>();
   let unsubscribeWorkAvailable: (() => void) | undefined;
 
   const recordWorkDeadline = (deadlineAt: number): void => {
-    if (pendingWorkDeadlines.includes(deadlineAt)) {
-      return;
+    if (pendingWorkDeadlines.size > 64) {
+      const now = Date.now();
+      for (const value of pendingWorkDeadlines) {
+        if (value <= now) {
+          pendingWorkDeadlines.delete(value);
+        }
+      }
     }
-    pendingWorkDeadlines.push(deadlineAt);
-    if (pendingWorkDeadlines.length > 64) {
-      pendingWorkDeadlines.sort((a, b) => a - b);
-      pendingWorkDeadlines.length = 64;
-    }
+    pendingWorkDeadlines.add(deadlineAt);
   };
 
   const popEarliestPendingDeadline = (now: number): number | undefined => {
     let minValue = Infinity;
-    for (let i = 0; i < pendingWorkDeadlines.length; i++) {
-      const value = pendingWorkDeadlines[i]!;
+    for (const value of pendingWorkDeadlines) {
       if (value < minValue) {
         minValue = value;
       }
@@ -477,9 +477,9 @@ export async function createWorkflowWorker(
       return undefined;
     }
     if (minValue <= now) {
-      for (let i = pendingWorkDeadlines.length - 1; i >= 0; i--) {
-        if (pendingWorkDeadlines[i]! <= now) {
-          pendingWorkDeadlines.splice(i, 1);
+      for (const value of pendingWorkDeadlines) {
+        if (value <= now) {
+          pendingWorkDeadlines.delete(value);
         }
       }
     }
@@ -2466,10 +2466,7 @@ export async function createWorkflowWorker(
       if (remaining <= effectiveTimeoutMs) {
         effectiveTimeoutMs = remaining;
         wakeKind = "work";
-        const idx = pendingWorkDeadlines.indexOf(earliestPending);
-        if (idx !== -1) {
-          pendingWorkDeadlines.splice(idx, 1);
-        }
+        pendingWorkDeadlines.delete(earliestPending);
       }
     }
 
@@ -2647,7 +2644,7 @@ export async function createWorkflowWorker(
       logger.info("Starting workflow worker", { concurrency });
       isRunning = true;
       stopRequested = false;
-      pendingWorkDeadlines.length = 0;
+      pendingWorkDeadlines.clear();
       dequeueController = new AbortController();
       if (typeof engine.onWorkAvailable === "function") {
         unsubscribeWorkAvailable = engine.onWorkAvailable((delayMs) => {
@@ -2686,7 +2683,7 @@ export async function createWorkflowWorker(
         isRunning = false;
         unsubscribeWorkAvailable?.();
         unsubscribeWorkAvailable = undefined;
-        pendingWorkDeadlines.length = 0;
+        pendingWorkDeadlines.clear();
         dequeueController.abort();
         wakeDispatcher(0);
         // Keep the same settled results across timeout and subsequent stop calls.
