@@ -5,7 +5,7 @@ persona: agent-developer
 area: agents
 priority: P0
 status: planned
-release: false
+release: true
 modes: [local, secured]
 surfaces: [agent, cli, studio]
 ---
