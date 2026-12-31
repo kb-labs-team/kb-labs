@@ -443,27 +443,67 @@ export async function createWorkflowWorker(
   const processingJobs = new Set<Promise<boolean>>();
   // Active dispatched job executions capped at `concurrency`.
   const activeExecutions = new Set<Promise<boolean>>();
-  let wakeWaiter: ((reason: { kind: "work"; delayMs?: number } | { kind: "abort" }) => void) | undefined;
-  let wakeWaiterDeadlineAt = Infinity;
-  let queuedWorkHintAt: number | undefined;
+  type WakeResult = { kind: "timeout" } | { kind: "work" } | { kind: "abort" };
+  let wakeWaiter:
+    | {
+        deadlineAt: number;
+        wakeNow: () => void;
+        shortenTo: (deadlineAt: number) => void;
+      }
+    | undefined;
+  const pendingWorkDeadlines: number[] = [];
   let unsubscribeWorkAvailable: (() => void) | undefined;
+
+  const recordWorkDeadline = (deadlineAt: number): void => {
+    if (pendingWorkDeadlines.includes(deadlineAt)) {
+      return;
+    }
+    pendingWorkDeadlines.push(deadlineAt);
+    if (pendingWorkDeadlines.length > 64) {
+      pendingWorkDeadlines.sort((a, b) => a - b);
+      pendingWorkDeadlines.length = 64;
+    }
+  };
+
+  const popEarliestPendingDeadline = (now: number): number | undefined => {
+    let minValue = Infinity;
+    for (let i = 0; i < pendingWorkDeadlines.length; i++) {
+      const value = pendingWorkDeadlines[i]!;
+      if (value < minValue) {
+        minValue = value;
+      }
+    }
+    if (minValue === Infinity) {
+      return undefined;
+    }
+    if (minValue <= now) {
+      for (let i = pendingWorkDeadlines.length - 1; i >= 0; i--) {
+        if (pendingWorkDeadlines[i]! <= now) {
+          pendingWorkDeadlines.splice(i, 1);
+        }
+      }
+    }
+    return minValue;
+  };
 
   const wakeDispatcher = (delayMs?: number): void => {
     const normalized = delayMs !== undefined && Number.isFinite(delayMs) ? Math.max(0, delayMs) : 0;
     const deadlineAt = Date.now() + normalized;
     if (wakeWaiter) {
-      // Only wake immediately when due now; for future deadlines preserve the
-      // earliest deadline if the waiter already sleeps until sooner.
-      const resolve = wakeWaiter;
-      if (normalized <= 0 || deadlineAt < wakeWaiterDeadlineAt) {
-        wakeWaiter = undefined;
-        resolve({ kind: "work", delayMs: normalized });
+      if (normalized <= 0) {
+        wakeWaiter.wakeNow();
+        return;
       }
+      if (deadlineAt < wakeWaiter.deadlineAt) {
+        wakeWaiter.shortenTo(deadlineAt);
+        return;
+      }
+      // Current waiter expires sooner than this future work deadline; preserve
+      // the future deadline so subsequent idle backoff does not overshoot it.
+      recordWorkDeadline(deadlineAt);
       return;
     }
-    if (queuedWorkHintAt === undefined || deadlineAt < queuedWorkHintAt) {
-      queuedWorkHintAt = deadlineAt;
-    }
+    recordWorkDeadline(deadlineAt);
   };
 
   // Hold a dequeued entry until an earlier execution releases the same job.
@@ -2409,57 +2449,89 @@ export async function createWorkflowWorker(
     });
   }
 
-  function waitForWake(
-    timeoutMs: number,
-    signal: AbortSignal,
-  ): Promise<{ kind: "timeout" } | { kind: "work"; delayMs?: number } | { kind: "abort" }> {
+  function waitForWake(timeoutMs: number, signal: AbortSignal): Promise<WakeResult> {
     if (signal.aborted || stopRequested || !isRunning) {
       return Promise.resolve({ kind: "abort" });
     }
     const now = Date.now();
-    if (queuedWorkHintAt !== undefined) {
-      const remaining = queuedWorkHintAt - now;
+    const earliestPending = popEarliestPendingDeadline(now);
+    let wakeKind: "timeout" | "work" = "timeout";
+    let effectiveTimeoutMs = Math.max(0, timeoutMs);
+
+    if (earliestPending !== undefined) {
+      const remaining = earliestPending - now;
       if (remaining <= 0) {
-        queuedWorkHintAt = undefined;
-        return Promise.resolve({ kind: "work", delayMs: 0 });
+        return Promise.resolve({ kind: "work" });
       }
-      if (remaining <= timeoutMs) {
-        timeoutMs = remaining;
-        queuedWorkHintAt = undefined;
+      if (remaining <= effectiveTimeoutMs) {
+        effectiveTimeoutMs = remaining;
+        wakeKind = "work";
+        const idx = pendingWorkDeadlines.indexOf(earliestPending);
+        if (idx !== -1) {
+          pendingWorkDeadlines.splice(idx, 1);
+        }
       }
     }
-    return new Promise((resolve) => {
+
+    return new Promise<WakeResult>((resolve) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const onAbort = (): void => {
-        if (timer) {
-          clearTimeout(timer);
-          timer = undefined;
-        }
-        if (wakeWaiter === settle) {
-          wakeWaiter = undefined;
-          wakeWaiterDeadlineAt = Infinity;
-        }
-        resolve({ kind: "abort" });
-      };
-      const settle = (
-        result: { kind: "timeout" } | { kind: "work"; delayMs?: number } | { kind: "abort" },
-      ): void => {
+      let currentKind: "timeout" | "work" = wakeKind;
+
+      const cleanup = (): void => {
         if (timer) {
           clearTimeout(timer);
           timer = undefined;
         }
         signal.removeEventListener("abort", onAbort);
-        if (wakeWaiter === settle) {
+        if (wakeWaiter === handle) {
           wakeWaiter = undefined;
-          wakeWaiterDeadlineAt = Infinity;
         }
+      };
+
+      const settle = (result: WakeResult): void => {
+        cleanup();
         resolve(result);
       };
-      wakeWaiter = settle;
-      wakeWaiterDeadlineAt = now + timeoutMs;
+
+      const onAbort = (): void => {
+        settle({ kind: "abort" });
+      };
+
+      const armTimer = (delayMs: number): void => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        timer = setTimeout(() => settle({ kind: currentKind }), Math.max(0, delayMs));
+        timer.unref?.();
+      };
+
+      const handle = {
+        deadlineAt: now + effectiveTimeoutMs,
+        wakeNow: (): void => {
+          if (currentKind === "work" && handle.deadlineAt > Date.now()) {
+            recordWorkDeadline(handle.deadlineAt);
+          }
+          settle({ kind: "work" });
+        },
+        shortenTo: (newDeadlineAt: number): void => {
+          if (currentKind === "work" && handle.deadlineAt > newDeadlineAt) {
+            recordWorkDeadline(handle.deadlineAt);
+          }
+          currentKind = "work";
+          handle.deadlineAt = newDeadlineAt;
+          const remaining = newDeadlineAt - Date.now();
+          if (remaining <= 0) {
+            settle({ kind: "work" });
+          } else {
+            armTimer(remaining);
+          }
+        },
+      };
+
+      wakeWaiter = handle;
       signal.addEventListener("abort", onAbort, { once: true });
-      timer = setTimeout(() => settle({ kind: "timeout" }), timeoutMs);
-      timer.unref?.();
+      armTimer(effectiveTimeoutMs);
     });
   }
 
@@ -2536,13 +2608,6 @@ export async function createWorkflowWorker(
           break;
         }
         if (wakeResult.kind === "work") {
-          if ((wakeResult.delayMs ?? 0) > 0) {
-            const boundedWait = Math.min(idlePollMaxMs, wakeResult.delayMs!);
-            const delayedWake = await waitForWake(boundedWait, signal);
-            if (delayedWake.kind === "abort") {
-              break;
-            }
-          }
           idleDelayMs = idlePollMinMs;
         } else {
           idleDelayMs = Math.min(idlePollMaxMs, idleDelayMs * 2);
@@ -2582,8 +2647,7 @@ export async function createWorkflowWorker(
       logger.info("Starting workflow worker", { concurrency });
       isRunning = true;
       stopRequested = false;
-      queuedWorkHintAt = undefined;
-      wakeWaiterDeadlineAt = Infinity;
+      pendingWorkDeadlines.length = 0;
       dequeueController = new AbortController();
       if (typeof engine.onWorkAvailable === "function") {
         unsubscribeWorkAvailable = engine.onWorkAvailable((delayMs) => {
@@ -2622,6 +2686,7 @@ export async function createWorkflowWorker(
         isRunning = false;
         unsubscribeWorkAvailable?.();
         unsubscribeWorkAvailable = undefined;
+        pendingWorkDeadlines.length = 0;
         dequeueController.abort();
         wakeDispatcher(0);
         // Keep the same settled results across timeout and subsequent stop calls.

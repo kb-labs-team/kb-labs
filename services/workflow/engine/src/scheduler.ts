@@ -46,7 +46,7 @@ export class Scheduler {
     }
   }
 
-  private notifyEnqueued(delayMs?: number): void {
+  notifyEnqueued(delayMs?: number): void {
     for (const listener of this.enqueueListeners) {
       listener(delayMs)
     }

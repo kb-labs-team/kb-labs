@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
-import { InMemoryCache, InMemoryEventBus, InMemoryStorage } from '@kb-labs/core-platform/inmemory';
+import { InMemoryCache, InMemoryDocumentDatabase, InMemoryEventBus, InMemoryStorage } from '@kb-labs/core-platform/inmemory';
 import { mockLogger } from '@kb-labs/shared-testing';
 import { EnvSecretProvider, WorkflowEngine } from '@kb-labs/workflow-engine';
 import { createWorkflowExecutionBackendFixture } from '../../test-fixtures/execution-backend-fixture.js';
@@ -237,6 +237,158 @@ describe('WorkflowWorker single dispatcher with wake-up and backoff (S-480.2)', 
       await running;
       expect(run.id).toBeTruthy();
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-480.2
+  it('does not storm polls when an overdue durable retry is deferred in memory', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kb-wf-disp-defer-'));
+    const logger = mockLogger();
+    const secretProvider = new EnvSecretProvider();
+    const engine = new WorkflowEngine({
+      projectId: 'prj_dispatcher_defer',
+      workspaceRoot: root,
+      cache: new InMemoryCache(),
+      storage: new InMemoryStorage(),
+      documentDatabase: new InMemoryDocumentDatabase(),
+      events: new InMemoryEventBus(),
+      logger,
+      secretProvider,
+    });
+    try {
+      const run = await engine.createRun({ spec: SHELL_SPEC, trigger: { type: 'manual' } });
+      // Drain the initial queued entry so only the durable retry remains.
+      await engine.nextJob();
+      const job = run.jobs[0]!;
+      const overdueAt = Date.now() - 100;
+      await engine.getStateStore().updateRun(run.id, (draft) => {
+        draft.status = 'running';
+        const target = draft.jobs[0]!;
+        target.status = 'failed';
+        target.blocked = false;
+        target.attempt = 1;
+        target.retryIntent = {
+          attempt: 1,
+          dueAt: overdueAt,
+          state: 'pending',
+        };
+      });
+
+      await engine.rescheduleJob(
+        {
+          id: `${job.id}:retry:1`,
+          runId: run.id,
+          jobId: job.id,
+          jobName: job.jobName,
+          priority: 'normal',
+          enqueuedAt: new Date().toISOString(),
+          availableAt: overdueAt,
+          retryAttempt: 1,
+        },
+        5000,
+      );
+
+      const delay = await engine.getNextRetryDelayMs();
+      expect(delay).not.toBeNull();
+      expect(delay!).toBeGreaterThan(1000);
+
+      const nextJobSpy = vi.spyOn(engine, 'nextJob');
+      const fixture = createWorkflowExecutionBackendFixture();
+      const worker = await createWorkflowWorker({
+        engine,
+        secretProvider,
+        cliApi: {} as IEntityRegistry,
+        logger,
+        platform: {
+          executionBackend: fixture.backend,
+          hasExecutionBackend: true,
+          getAdapter: () => undefined,
+        },
+        workspaceRoot: root,
+        projectRoot: root,
+        projectId: 'prj_dispatcher_defer',
+        concurrency: 1,
+        idlePollMinMs: 60,
+        idlePollMaxMs: 500,
+      });
+
+      const running = worker.start();
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      await worker.stop();
+      await running;
+
+      // Without deferral awareness this spun ~200+ polls in 250ms.
+      expect(nextJobSpy.mock.calls.length).toBeLessThanOrEqual(6);
+      nextJobSpy.mockRestore();
+    } finally {
+      await engine.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-480.2
+  it('preserves a delayed wakeup arriving while a shorter idle wait is active', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'kb-wf-disp-delayed-wake-'));
+    const { engine, logger, secretProvider } = makeEngine(root, 'prj_dispatcher_delayed_wake');
+    try {
+      await engine.createRun({ spec: SHELL_SPEC, trigger: { type: 'manual' } });
+      const entry = await engine.nextJob();
+      expect(entry).not.toBeNull();
+
+      const t0 = Date.now();
+      let admittedAt: number | undefined;
+      let markAdmitted!: () => void;
+      const admitted = new Promise<void>((resolve) => { markAdmitted = resolve; });
+
+      const fixture = createWorkflowExecutionBackendFixture();
+      fixture.execute.mockImplementation(async () => {
+        admittedAt = Date.now() - t0;
+        markAdmitted();
+        return { ok: true as const, data: { status: 'success', outputs: {} }, executionTimeMs: 1 };
+      });
+
+      const worker = await createWorkflowWorker({
+        engine,
+        secretProvider,
+        cliApi: {} as IEntityRegistry,
+        logger,
+        platform: {
+          executionBackend: fixture.backend,
+          hasExecutionBackend: true,
+          getAdapter: () => undefined,
+        },
+        workspaceRoot: root,
+        projectRoot: root,
+        projectId: 'prj_dispatcher_delayed_wake',
+        concurrency: 1,
+        idlePollMinMs: 100,
+        idlePollMaxMs: 1000,
+      });
+
+      const running = worker.start();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // Due around t=140ms — later than the active ~100ms waiter, but well
+      // before the subsequent ~300ms exponential backoff wakeup.
+      await engine.rescheduleJob(entry!, 120);
+
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        admitted,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('timed out waiting for delayed job')), 1000);
+        }),
+      ]);
+      if (timer) { clearTimeout(timer); }
+
+      await worker.stop();
+      await running;
+
+      expect(admittedAt).toBeDefined();
+      expect(admittedAt!).toBeGreaterThanOrEqual(110);
+      expect(admittedAt!).toBeLessThan(230);
+    } finally {
+      await engine.dispose();
       await rm(root, { recursive: true, force: true });
     }
   });

@@ -89,14 +89,14 @@ export class WorkflowRunDocuments {
     })
   }
 
-  async earliestRetryAt(registrationId: string | undefined): Promise<number | null> {
+  async earliestRetryAt(registrationId: string | undefined, afterMs?: number): Promise<number | null> {
     await this.ready()
     const rows = await this.database.find<RunDocument>(
       COLLECTION,
       {
         projectId: this.projectId,
         registrationId: registrationId ?? null,
-        nextRetryAt: { $gte: 0 },
+        nextRetryAt: afterMs !== undefined ? { $gt: afterMs } : { $gte: 0 },
       },
       { sort: { nextRetryAt: 1 }, limit: 1 },
     )
