@@ -72,8 +72,9 @@ test('buildCrossCompileCommands emits linux/amd64 and darwin/arm64 static Go bui
 
 test('selectShardsForOS returns all manifest shards for linux, 4 for macos, and throws for unknown OS', () => {
   const linux = selectShardsForOS('linux', ALL_SHARDS);
-  assert.equal(linux.length, 15);
+  assert.equal(linux.length, 16);
   assert.ok(linux.includes('plugin-finops'));
+  assert.ok(linux.includes('workspace-harnesses'));
   assert.deepEqual(linux, [...ALL_SHARDS]);
   assert.notEqual(linux, ALL_SHARDS, 'should return a copy');
 
@@ -408,9 +409,23 @@ test('CLI matrix enforces --os-filter and --shard-filter end-to-end', () => {
   assert.equal(normalizeTierFilter(undefined), 'all');
   assert.equal(normalizeTierFilter('CORE'), 'core');
   assert.equal(normalizeTierFilter('plugin'), 'plugin');
+  assert.equal(normalizeTierFilter('harness'), 'harness');
   assert.throws(() => normalizeTierFilter('bogus'), /Unsupported --tier-filter/);
   assert.equal(SHARD_TIERS['plugin-mind'], 'plugin');
   assert.equal(SHARD_TIERS['runtime-mcp'], 'core');
+  assert.equal(SHARD_TIERS['workspace-harnesses'], 'harness');
+
+  const harnessOnly = JSON.parse(runMatrix(['--tier-filter', 'harness']));
+  assert.deepEqual(harnessOnly, {
+    linux: ['workspace-harnesses'],
+    macos: [],
+  });
+
+  const liveDefault = JSON.parse(runMatrix(['--os-filter', 'linux', '--exclude-harness', '--exclude-excluded-plugins']));
+  assert.ok(!liveDefault.linux.includes('workspace-harnesses'));
+  assert.ok(!liveDefault.linux.includes('plugin-finops'));
+  assert.ok(liveDefault.linux.includes('foundation'));
+  assert.ok(liveDefault.linux.includes('plugin-mind'));
 
   const coreOnly = JSON.parse(runMatrix(['--tier-filter', 'core']));
   assert.equal(coreOnly.linux.length, 8);

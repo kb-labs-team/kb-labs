@@ -340,6 +340,95 @@ func specReferencesEnv(sp *spec.JourneySpec, steps map[string]*spec.CompositeSte
 	return false
 }
 
+func specContainsToken(sp *spec.JourneySpec, token string) bool {
+	if sp == nil || strings.TrimSpace(token) == "" {
+		return false
+	}
+	raw, err := json.Marshal(sp)
+	return err == nil && strings.Contains(string(raw), token)
+}
+
+func extractRunIDFromCLIOutput(raw string) string {
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &doc); err != nil {
+		return ""
+	}
+	if data, ok := doc["data"].(map[string]any); ok {
+		for _, k := range []string{"runId", "id"} {
+			if s, ok := data[k].(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	for _, k := range []string{"runId", "id"} {
+		if s, ok := doc[k].(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
+func runManagedCLI(ctx context.Context, managed *host.ManagedHost, env map[string]string, cwd string, args ...string) (string, error) {
+	cliBin := strings.TrimSpace(managed.KBBin)
+	if cliBin == "" {
+		cliBin = "kb"
+	}
+	cmd := exec.CommandContext(ctx, cliBin, args...)
+	if cwd != "" {
+		cmd.Dir = cwd
+	}
+	merged := os.Environ()
+	for k, v := range env {
+		merged = append(merged, k+"="+v)
+	}
+	cmd.Env = merged
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err != nil {
+		return stdout.String(), fmt.Errorf("kb %s failed: %w (stdout=%s stderr=%s)",
+			strings.Join(args, " "), err, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
+	}
+	return stdout.String(), nil
+}
+
+func configureSnapshotLLMBaseURL(platformRoot, llmBaseURL string) error {
+	cfgPath := filepath.Join(platformRoot, "state", "kb.config.json")
+	var doc map[string]any
+	if raw, err := os.ReadFile(cfgPath); err == nil {
+		_ = json.Unmarshal(raw, &doc)
+	}
+	if doc == nil {
+		doc = make(map[string]any)
+	}
+	plat, _ := doc["platform"].(map[string]any)
+	if plat == nil {
+		plat = make(map[string]any)
+	}
+	opts, _ := plat["adapterOptions"].(map[string]any)
+	if opts == nil {
+		opts = make(map[string]any)
+	}
+	llm, _ := opts["llm"].(map[string]any)
+	if llm == nil {
+		llm = make(map[string]any)
+	}
+	llm["baseUrl"] = strings.TrimRight(llmBaseURL, "/") + "/v1"
+	opts["llm"] = llm
+	plat["adapterOptions"] = opts
+	doc["platform"] = plat
+	encoded, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	encoded = append(encoded, '\n')
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o750); err != nil {
+		return err
+	}
+	return os.WriteFile(cfgPath, encoded, 0o600)
+}
+
 func lookupSuiteEnv(env map[string]string, key string) string {
 	if env != nil {
 		if v := strings.TrimSpace(env[key]); v != "" {
@@ -1172,9 +1261,10 @@ func runShardSpecIsolated(
 	}
 
 	var llmFx *host.LLMFixture
+	isAgentChatSpec := loadedSpec.Name == "studio-agent-chat-experience" || specContainsToken(loadedSpec, "agent-chats.spec.ts")
 	llmEnvRefs := make(map[string]struct{}, 1)
 	llmEnvRefs["KB_JOURNEY_LLM_URL"] = struct{}{}
-	needsLLM := false
+	needsLLM := isAgentChatSpec
 	for key := range llmEnvRefs {
 		if specReferencesEnv(loadedSpec, loadedSteps, key) && strings.TrimSpace(provisionEnv[key]) == "" {
 			needsLLM = true
@@ -1191,20 +1281,30 @@ func runShardSpecIsolated(
 	}
 
 	var securedPasswords map[string]string
-	if opts.Mode == "secured" {
-		ownerPass, err := generateEphemeralPassword()
+	needsSecured := opts.Mode == "secured"
+	if !needsSecured && specContainsToken(loadedSpec, "auth-login") {
+		needsSecured = true
+	}
+	var ownerPass, memberPass, viewerPass, activatePass string
+	if needsSecured {
+		var err error
+		ownerPass, err = generateEphemeralPassword()
 		if err != nil {
 			return nil, err
 		}
-		memberPass, err := generateEphemeralPassword()
+		memberPass, err = generateEphemeralPassword()
 		if err != nil {
 			return nil, err
 		}
-		viewerPass, err := generateEphemeralPassword()
+		viewerPass, err = generateEphemeralPassword()
 		if err != nil {
 			return nil, err
 		}
-		securedPasswords = make(map[string]string, 17)
+		activatePass, err = generateEphemeralPassword()
+		if err != nil {
+			return nil, err
+		}
+		securedPasswords = make(map[string]string, 23)
 		securedPasswords["GATEWAY_BOOTSTRAP_ADMIN_EMAIL"] = "admin@kb-labs.local"
 		securedPasswords["GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"] = ownerPass
 		securedPasswords["KB_SECURED_OWNER_EMAIL"] = "admin@kb-labs.local"
@@ -1215,6 +1315,13 @@ func runShardSpecIsolated(
 		securedPasswords["KB_JOURNEY_ADMIN_PASSWORD"] = ownerPass
 		securedPasswords["KB_JOURNEY_OWNER_PASSWORD"] = ownerPass
 		securedPasswords["KB_AUDIT_ORG_ADMIN_PASSWORD"] = ownerPass
+		securedPasswords["KB_JOURNEY_ORG_ADMIN_PASSWORD"] = ownerPass
+		securedPasswords["KB_JOURNEY_PROJECT_ADMIN_PASSWORD"] = ownerPass
+		securedPasswords["KB_JOURNEY_VASYA_PASSWORD"] = activatePass
+		securedPasswords["KB_JOURNEY_USERS_READER_PASSWORD"] = ownerPass
+		securedPasswords["KB_JOURNEY_TENANT_B_ADMIN_PASSWORD"] = ownerPass
+		securedPasswords["KB_JOURNEY_SMOKE_READER_PASSWORD"] = activatePass
+		securedPasswords["KB_JOURNEY_ACTIVATE_PASSWORD"] = activatePass
 		securedPasswords["KB_SECURED_DEV_EMAIL"] = "member@kb-labs.local"
 		securedPasswords["KB_SECURED_DEV_PASSWORD"] = memberPass
 		securedPasswords["KB_JOURNEY_MEMBER_EMAIL"] = "member@kb-labs.local"
@@ -1224,6 +1331,74 @@ func runShardSpecIsolated(
 		securedPasswords["KB_DEPLOYMENT_MODE"] = "secured"
 		for k, v := range securedPasswords {
 			provisionEnv[k] = v
+		}
+	}
+
+	// Foundation release-boundary loopback fixtures (S-375 / S-377).
+	extraFixtureEnv := make(map[string]string)
+	envDefaults := make(map[string]string, 5)
+	envDefaults["KB_CANDIDATE_ID"] = "cand-journey-local"
+	envDefaults["KB_SOURCE_COMMIT"] = "0000000000000000000000000000000000000000"
+	envDefaults["KB_SOURCE_RUN_ID"] = "run-journey-local"
+	envDefaults["KB_RC_VERSION"] = "2.124.0-rc.1"
+	envDefaults["KB_ROLLBACK_SNAPSHOT_ID"] = "snap-rollback-local"
+	for k, defVal := range envDefaults {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			envDefaults[k] = v
+		} else {
+			envDefaults[k] = defVal
+		}
+	}
+	candID := envDefaults["KB_CANDIDATE_ID"]
+	srcCommit := envDefaults["KB_SOURCE_COMMIT"]
+	srcRunID := envDefaults["KB_SOURCE_RUN_ID"]
+	rcVersion := envDefaults["KB_RC_VERSION"]
+	rollbackSnapID := envDefaults["KB_ROLLBACK_SNAPSHOT_ID"]
+	releaseRefKeys := make(map[string]struct{}, 8)
+	releaseRefKeys["KB_STAGE_URL"] = struct{}{}
+	releaseRefKeys["KB_MISSING_DEFAULT_REGISTRY"] = struct{}{}
+	releaseRefKeys["KB_TAMPERED_DEFAULT_REGISTRY"] = struct{}{}
+	releaseRefKeys["KB_CANDIDATE_ID"] = struct{}{}
+	releaseRefKeys["KB_SOURCE_RUN_ID"] = struct{}{}
+	releaseRefKeys["KB_RC_VERSION"] = struct{}{}
+	releaseRefKeys["KB_SOURCE_COMMIT"] = struct{}{}
+	releaseRefKeys["KB_ROLLBACK_SNAPSHOT_ID"] = struct{}{}
+	needsReleaseFixtures := false
+	for k := range releaseRefKeys {
+		if specReferencesEnv(loadedSpec, loadedSteps, k) {
+			needsReleaseFixtures = true
+			break
+		}
+	}
+	if needsReleaseFixtures {
+		extraFixtureEnv["KB_CANDIDATE_ID"] = candID
+		extraFixtureEnv["KB_SOURCE_RUN_ID"] = srcRunID
+		extraFixtureEnv["KB_RC_VERSION"] = rcVersion
+		extraFixtureEnv["KB_SOURCE_COMMIT"] = srcCommit
+		extraFixtureEnv["KB_ROLLBACK_SNAPSHOT_ID"] = rollbackSnapID
+		if stageFx, err := host.StartStageFixture(candID, srcCommit); err == nil {
+			defer func() { _ = stageFx.Close() }()
+			extraFixtureEnv["KB_STAGE_URL"] = stageFx.URL
+		}
+		if missingFx, err := host.StartMissingRegistryFixture(); err == nil {
+			defer func() { _ = missingFx.Close() }()
+			extraFixtureEnv["KB_MISSING_DEFAULT_REGISTRY"] = missingFx.URL
+		}
+		if tamperedFx, err := host.StartTamperedRegistryFixture(); err == nil {
+			defer func() { _ = tamperedFx.Close() }()
+			extraFixtureEnv["KB_TAMPERED_DEFAULT_REGISTRY"] = tamperedFx.URL
+		}
+	}
+
+	whCheck := make(map[string]struct{}, 1)
+	whCheck["KB_JOURNEY_AUTOMATION_WEBHOOK_URL"] = struct{}{}
+	for k := range whCheck {
+		if specReferencesEnv(loadedSpec, loadedSteps, k) {
+			if whFx, err := host.StartAutomationWebhookFixture(); err == nil {
+				defer func() { _ = whFx.Close() }()
+				extraFixtureEnv["KB_JOURNEY_AUTOMATION_WEBHOOK_URL"] = whFx.URL
+				extraFixtureEnv["KB_JOURNEY_AUTOMATION_GRANT_ID"] = "grant-journey-auto"
+			}
 		}
 	}
 
@@ -1245,10 +1420,14 @@ func runShardSpecIsolated(
 		timing.TeardownMs += time.Since(teardownStart).Milliseconds()
 	}()
 
-	if opts.Mode == "secured" {
+	if needsSecured {
 		if err := enableSecuredHostConfig(specManaged.PlatformRoot); err != nil {
 			return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to enable secured host config for spec %q.", loadedSpec.Name))
 		}
+	}
+	if isAgentChatSpec && llmFx != nil {
+		_ = configureSnapshotLLMBaseURL(specManaged.PlatformRoot, llmFx.URL)
+		extraFixtureEnv["KB_TEST_LIVE_AGENT"] = "1"
 	}
 
 	timing.PlatformRoot = specManaged.PlatformRoot
@@ -1257,6 +1436,9 @@ func runShardSpecIsolated(
 
 	specEnv := specManaged.EnvMap()
 	for k, v := range securedPasswords {
+		specEnv[k] = v
+	}
+	for k, v := range extraFixtureEnv {
 		specEnv[k] = v
 	}
 	if llmFx != nil {
@@ -1285,6 +1467,9 @@ func runShardSpecIsolated(
 			for k, v := range securedPasswords {
 				specEnv[k] = v
 			}
+			for k, v := range extraFixtureEnv {
+				specEnv[k] = v
+			}
 			if llmFx != nil {
 				specEnv["KB_JOURNEY_LLM_URL"] = llmFx.URL
 			}
@@ -1302,11 +1487,73 @@ func runShardSpecIsolated(
 		}
 	}
 
+	// Seed real secured Gateway users, invites, revoked invite, and PATs when running secured auth specs.
+	if needsSecured && specBaseURL != "" {
+		seedRes, seedErr := host.SeedSecuredAuthFixtures(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, memberPass, activatePass)
+		if seedErr == nil {
+			if seedRes.MemberUserID != "" {
+				specEnv["KB_JOURNEY_MEMBER_USER_ID"] = seedRes.MemberUserID
+			}
+			if seedRes.InviteID != "" {
+				specEnv["KB_JOURNEY_INVITE_ID"] = seedRes.InviteID
+			}
+			if seedRes.InviteToken != "" {
+				specEnv["KB_JOURNEY_INVITE_TOKEN"] = seedRes.InviteToken
+			}
+			if seedRes.RevokedInviteToken != "" {
+				specEnv["KB_JOURNEY_REVOKED_INVITE_TOKEN"] = seedRes.RevokedInviteToken
+			}
+			if seedRes.OwnerUserID != "" {
+				specEnv["KB_JOURNEY_OWNER_USER_ID"] = seedRes.OwnerUserID
+			}
+			if seedRes.VasyaUserID != "" {
+				specEnv["KB_JOURNEY_VASYA_USER_ID"] = seedRes.VasyaUserID
+			}
+			if seedRes.VasyaPATToken != "" {
+				specEnv["KB_JOURNEY_VASYA_PAT_TOKEN"] = seedRes.VasyaPATToken
+			}
+		}
+	}
+
+	// Provision isolated tenant-b CoW ManagedHost when required by audit-and-actor-logs.
+	tbCheck := make(map[string]struct{}, 1)
+	tbCheck["KB_JOURNEY_TENANT_B_BASE_URL"] = struct{}{}
+	for k := range tbCheck {
+		if specReferencesEnv(loadedSpec, loadedSteps, k) {
+			tbEnv := make(map[string]string, len(provisionEnv)+2)
+			for pk, pv := range provisionEnv {
+				tbEnv[pk] = pv
+			}
+			tbEnv["GATEWAY_BOOTSTRAP_ADMIN_EMAIL"] = "admin@tenant-b.local"
+			tbEnv["GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"] = ownerPass
+			if tenantB, tbErr := host.ProvisionManagedHost(ctx, host.ManagedHostConfig{
+				SnapshotDir:           provisionFrom,
+				AllowCandidateNpmOnly: true,
+				Env:                   tbEnv,
+			}); tbErr == nil {
+				defer func() {
+					tc, cancel := context.WithTimeout(context.Background(), host.DefaultStopGrace+5*time.Second)
+					_ = tenantB.Close(tc)
+					cancel()
+				}()
+				if err := enableSecuredHostConfig(tenantB.PlatformRoot); err == nil && tenantB.CanStart() {
+					if startErr := tenantB.Start(ctx); startErr == nil {
+						specEnv["KB_JOURNEY_TENANT_B_BASE_URL"] = tenantB.BaseURL
+					}
+				}
+			}
+		}
+	}
+
 	// Provision isolated workspace/project fixtures on demand when a spec expects them.
 	if specManaged.WorkDir != "" {
 		emptyHome := filepath.Join(specManaged.WorkDir, "empty-home")
 		if mkErr := os.MkdirAll(emptyHome, 0o750); mkErr == nil {
 			specEnv["KB_JOURNEY_EMPTY_HOME"] = emptyHome
+		}
+		cliHome := filepath.Join(specManaged.WorkDir, "cli-home")
+		if mkErr := os.MkdirAll(cliHome, 0o750); mkErr == nil {
+			specEnv["KB_JOURNEY_CLI_HOME"] = cliHome
 		}
 		siblingDir := filepath.Join(specManaged.WorkDir, "sibling-dir")
 		if mkErr := os.MkdirAll(siblingDir, 0o750); mkErr == nil {
@@ -1326,11 +1573,50 @@ func runShardSpecIsolated(
 			specEnv["KB_JOURNEY_PROJECT_A_DIR"] = projADir
 			specEnv["KB_JOURNEY_PROJECT_ALPHA_DIR"] = projADir
 			specEnv["KB_PROJECT_ID"] = projAID
+			specEnv["KB_JOURNEY_PROJECT_ID"] = projAID
 			specEnv["KB_STUDIO_PROJECT_ID"] = projAID
 			specEnv["KB_JOURNEY_PROJECT_ALPHA_CLI_ID"] = projAID
 			specEnv["KB_STUDIO_PROJECT_NAME"] = filepath.Base(projADir)
 			specEnv["KB_STUDIO_PROJECT_A_NAME"] = filepath.Base(projADir)
+
+			// Run a real workflow in Project A when KB_JOURNEY_RUN_A_ID is referenced.
+			runACheck := make(map[string]struct{}, 1)
+			runACheck["KB_JOURNEY_RUN_A_ID"] = struct{}{}
+			for k := range runACheck {
+				if specReferencesEnv(loadedSpec, loadedSteps, k) {
+					if out, rErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "workflow", "run", "--workflow-id=journey-hello", "--json"); rErr == nil {
+						if rid := extractRunIDFromCLIOutput(out); rid != "" {
+							specEnv["KB_JOURNEY_RUN_A_ID"] = rid
+						}
+					}
+				}
+			}
+
+			// Install a real second candidate plugin in Project A when KB_JOURNEY_SECOND_PLUGIN_ID is referenced.
+			secondPluginCheck := make(map[string]struct{}, 1)
+			secondPluginCheck["KB_JOURNEY_SECOND_PLUGIN_ID"] = struct{}{}
+			for k := range secondPluginCheck {
+				if specReferencesEnv(loadedSpec, loadedSteps, k) {
+					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "marketplace", "install", "@kb-labs/commit", "--scope", "project", "--json"); iErr == nil {
+						specEnv["KB_JOURNEY_SECOND_PLUGIN_ID"] = "@kb-labs/commit"
+					}
+				}
+			}
 		}
+
+		// Link a real local failing plugin for diagnostics-and-observability (S-270.2 / S-270.3).
+		failPluginCheck := make(map[string]struct{}, 1)
+		failPluginCheck["KB_JOURNEY_FAILING_PLUGIN_ID"] = struct{}{}
+		for k := range failPluginCheck {
+			if specReferencesEnv(loadedSpec, loadedSteps, k) {
+				if failDir, failID, fErr := host.CreateLocalFailingPlugin(specManaged.WorkDir); fErr == nil {
+					if _, lErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "link", "--scope", "platform", "--link", failDir, "--external", "--json"); lErr == nil {
+						specEnv["KB_JOURNEY_FAILING_PLUGIN_ID"] = failID
+					}
+				}
+			}
+		}
+
 		projBRefs := make(map[string]struct{}, 3)
 		projBRefs["KB_STUDIO_PROJECT_B_ID"] = struct{}{}
 		projBRefs["KB_JOURNEY_PROJECT_B_DIR"] = struct{}{}
@@ -1348,6 +1634,18 @@ func runShardSpecIsolated(
 				specEnv["KB_JOURNEY_PROJECT_BETA_DIR"] = projBDir
 				specEnv["KB_STUDIO_PROJECT_B_ID"] = projBID
 				specEnv["KB_STUDIO_PROJECT_B_NAME"] = filepath.Base(projBDir)
+
+				runBCheck := make(map[string]struct{}, 1)
+				runBCheck["KB_JOURNEY_RUN_B_ID"] = struct{}{}
+				for k := range runBCheck {
+					if specReferencesEnv(loadedSpec, loadedSteps, k) {
+						if out, rErr := runManagedCLI(ctx, specManaged, specEnv, projBDir, "workflow", "run", "--workflow-id=journey-hello", "--json"); rErr == nil {
+							if rid := extractRunIDFromCLIOutput(out); rid != "" {
+								specEnv["KB_JOURNEY_RUN_B_ID"] = rid
+							}
+						}
+					}
+				}
 			}
 		}
 		unregRefs := make(map[string]struct{}, 1)
@@ -1370,6 +1668,9 @@ func runShardSpecIsolated(
 		}
 	}
 
+	if needsSecured {
+		opts.Mode = "secured"
+	}
 	opts.InstallRoot = specManaged.PlatformRoot
 	opts.BaseURL = specBaseURL
 	opts.ManagedBaseURL = specManagedBaseURL

@@ -26,13 +26,14 @@ on:
         required: false
         default: ''
       tier_filter:
-        description: 'Shard tier filter: all, core, or plugin'
+        description: 'Shard tier filter: all, core, plugin, or harness'
         type: choice
         default: all
         options:
           - all
           - core
           - plugin
+          - harness
       shard_filter:
         description: 'Comma-separated shard IDs to run, or "all"'
         type: string
@@ -185,6 +186,9 @@ jobs:
           extra_args=()
           if [[ "$MODE" == "live" && "$SHARD_FILTER" == "all" ]]; then
             extra_args+=(--exclude-excluded-plugins)
+            if [[ "$TIER_FILTER" == "all" ]]; then
+              extra_args+=(--exclude-harness)
+            fi
           fi
           node scripts/ci/kb-journey-prepare-snapshot.mjs matrix \
             --tier-filter "$TIER_FILTER" \
@@ -576,6 +580,9 @@ jobs:
           KB_STUDIO_ADMIN_LOCAL_JOURNEY: '1'
           KB_STUDIO_ADMIN_SECURED_JOURNEY: '1'
           KB_STUDIO_S393_JOURNEY: '1'
+          KB_CANDIDATE_ID: ${{ inputs.candidate_artifact }}
+          KB_SOURCE_RUN_ID: ${{ inputs.candidate_run_id || github.run_id }}
+          KB_SOURCE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
@@ -814,6 +821,9 @@ jobs:
           KB_STUDIO_ADMIN_LOCAL_JOURNEY: '1'
           KB_STUDIO_ADMIN_SECURED_JOURNEY: '1'
           KB_STUDIO_S393_JOURNEY: '1'
+          KB_CANDIDATE_ID: ${{ inputs.candidate_artifact }}
+          KB_SOURCE_RUN_ID: ${{ inputs.candidate_run_id || github.run_id }}
+          KB_SOURCE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"

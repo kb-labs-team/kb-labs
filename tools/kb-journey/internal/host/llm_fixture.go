@@ -95,6 +95,13 @@ func (f *LLMFixture) handleChatCompletions(w http.ResponseWriter, r *http.Reques
 	var req struct {
 		Model    string `json:"model"`
 		Stream   bool   `json:"stream"`
+		Tools    []struct {
+			Type     string `json:"type"`
+			Function struct {
+				Name       string         `json:"name"`
+				Parameters map[string]any `json:"parameters"`
+			} `json:"function"`
+		} `json:"tools"`
 		Messages []struct {
 			Role    string `json:"role"`
 			Content any    `json:"content"`
@@ -105,9 +112,112 @@ func (f *LLMFixture) handleChatCompletions(w http.ResponseWriter, r *http.Reques
 	if model == "" {
 		model = f.Model
 	}
-	reply := synthesizeFixtureReply(req.Messages)
+	hasToolResult := false
+	for _, m := range req.Messages {
+		if m.Role == "tool" {
+			hasToolResult = true
+			break
+		}
+	}
+	emitToolCall := len(req.Tools) > 0 && !hasToolResult && strings.TrimSpace(req.Tools[0].Function.Name) != ""
 	created := time.Now().UTC().Unix()
 	id := fmt.Sprintf("chatcmpl-journey-%d", created)
+
+	if emitToolCall {
+		toolName := strings.TrimSpace(req.Tools[0].Function.Name)
+		toolArgs := synthesizeToolArgs(req.Tools[0].Function.Parameters)
+		callID := fmt.Sprintf("call_journey_%d", created)
+		if req.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.WriteHeader(http.StatusOK)
+			flusher, _ := w.(http.Flusher)
+			chunk := map[string]any{
+				"id":      id,
+				"object":  "chat.completion.chunk",
+				"created": created,
+				"model":   model,
+				"choices": []map[string]any{
+					{
+						"index": 0,
+						"delta": map[string]any{
+							"role": "assistant",
+							"tool_calls": []map[string]any{
+								{
+									"index": 0,
+									"id":    callID,
+									"type":  "function",
+									"function": map[string]any{
+										"name":      toolName,
+										"arguments": toolArgs,
+									},
+								},
+							},
+						},
+						"finish_reason": nil,
+					},
+				},
+			}
+			if b, err := json.Marshal(chunk); err == nil {
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+			}
+			doneChunk := map[string]any{
+				"id":      id,
+				"object":  "chat.completion.chunk",
+				"created": created,
+				"model":   model,
+				"choices": []map[string]any{
+					{
+						"index":         0,
+						"delta":         map[string]any{},
+						"finish_reason": "tool_calls",
+					},
+				},
+			}
+			if b, err := json.Marshal(doneChunk); err == nil {
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+			}
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id":      id,
+			"object":  "chat.completion",
+			"created": created,
+			"model":   model,
+			"choices": []map[string]any{
+				{
+					"index": 0,
+					"message": map[string]any{
+						"role":    "assistant",
+						"content": nil,
+						"tool_calls": []map[string]any{
+							{
+								"id":   callID,
+								"type": "function",
+								"function": map[string]any{
+									"name":      toolName,
+									"arguments": toolArgs,
+								},
+							},
+						},
+					},
+					"finish_reason": "tool_calls",
+				},
+			},
+			"usage": map[string]any{
+				"prompt_tokens":     20,
+				"completion_tokens": 12,
+				"total_tokens":      32,
+			},
+		})
+		return
+	}
+
+	reply := synthesizeFixtureReply(req.Messages)
 
 	if req.Stream {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -210,16 +320,56 @@ func (f *LLMFixture) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func synthesizeToolArgs(params map[string]any) string {
+	args := map[string]any{}
+	props, _ := params["properties"].(map[string]any)
+	required, _ := params["required"].([]any)
+	for _, item := range required {
+		key, ok := item.(string)
+		if !ok || key == "" {
+			continue
+		}
+		prop, _ := props[key].(map[string]any)
+		switch prop["type"] {
+		case "number", "integer":
+			args[key] = 1
+		case "boolean":
+			args[key] = true
+		case "array":
+			args[key] = []any{}
+		case "object":
+			args[key] = map[string]any{}
+		default:
+			args[key] = "."
+		}
+	}
+	encoded, err := json.Marshal(args)
+	if err != nil {
+		return "{}"
+	}
+	return string(encoded)
+}
+
 func synthesizeFixtureReply(messages []struct {
 	Role    string `json:"role"`
 	Content any    `json:"content"`
 }) string {
 	var joined strings.Builder
+	var toolSummary string
 	for _, m := range messages {
 		if s, ok := m.Content.(string); ok {
+			if m.Role == "tool" && toolSummary == "" && strings.TrimSpace(s) != "" {
+				toolSummary = strings.TrimSpace(s)
+				if len(toolSummary) > 120 {
+					toolSummary = toolSummary[:120]
+				}
+			}
 			joined.WriteString(s)
 			joined.WriteByte('\n')
 		}
+	}
+	if toolSummary != "" {
+		return "Completed tool inspection: " + toolSummary
 	}
 	lower := strings.ToLower(joined.String())
 	if strings.Contains(lower, "src/plugins.ts") || strings.Contains(lower, "plugin") {

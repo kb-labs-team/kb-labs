@@ -52,7 +52,7 @@ export function loadShardsManifest(shardsYamlPath = DEFAULT_SHARDS_YAML_PATH) {
     if (seen.has(current.name)) {
       throw new Error(`Duplicate shard "${current.name}" in ${shardsYamlPath}`);
     }
-    if (current.tier !== 'core' && current.tier !== 'plugin') {
+    if (current.tier !== 'core' && current.tier !== 'plugin' && current.tier !== 'harness') {
       throw new Error(
         `Shard "${current.name}" has missing or invalid tier "${current.tier ?? ''}" in ${shardsYamlPath}`,
       );
@@ -250,7 +250,7 @@ export function normalizeOsFilter(osFilter) {
 }
 
 /**
- * Normalizes and validates `--tier-filter` ("core", "plugin", or "all").
+ * Normalizes and validates `--tier-filter` ("core", "plugin", "harness", or "all").
  * Defaults to "all" when omitted.
  */
 export function normalizeTierFilter(tierFilter) {
@@ -258,23 +258,26 @@ export function normalizeTierFilter(tierFilter) {
     return 'all';
   }
   if (typeof tierFilter !== 'string') {
-    throw new Error('--tier-filter requires a string value (<core|plugin|all>).');
+    throw new Error('--tier-filter requires a string value (<core|plugin|harness|all>).');
   }
 
   const normalized = tierFilter.trim().toLowerCase();
-  if (normalized === 'all' || normalized === 'core' || normalized === 'plugin') {
+  if (normalized === 'all' || normalized === 'core' || normalized === 'plugin' || normalized === 'harness') {
     return normalized;
   }
 
   throw new Error(
-    `Unsupported --tier-filter "${tierFilter}". Expected "core", "plugin", or "all".`,
+    `Unsupported --tier-filter "${tierFilter}". Expected "core", "plugin", "harness", or "all".`,
   );
 }
 
-function applyTierFilter(allShards, tierFilter, shardTiers = SHARD_TIERS) {
+function applyTierFilter(allShards, tierFilter, shardTiers = SHARD_TIERS, { includeHarness = true } = {}) {
   const normalizedTier = normalizeTierFilter(tierFilter);
   if (normalizedTier === 'all') {
-    return [...allShards];
+    if (includeHarness) {
+      return [...allShards];
+    }
+    return allShards.filter((shard) => shardTiers[shard] !== 'harness');
   }
   return allShards.filter((shard) => shardTiers[shard] === normalizedTier);
 }
@@ -320,11 +323,14 @@ export function selectMatrix({
   shardTiers = SHARD_TIERS,
   shardPlugins = SHARD_PLUGINS,
   excludeExcludedPlugins = false,
+  excludeHarness = false,
   excludedPlugins = null,
 } = {}) {
   const normalizedOs = normalizeOsFilter(osFilter);
   const requested = parseShardFilter(shardFilter);
-  let tierShards = applyTierFilter(allShards, tierFilter, shardTiers);
+  let tierShards = applyTierFilter(allShards, tierFilter, shardTiers, {
+    includeHarness: !excludeHarness,
+  });
   if (excludeExcludedPlugins) {
     const excluded = excludedPlugins instanceof Set ? excludedPlugins : loadExcludedPlugins();
     tierShards = tierShards.filter((shard) => {
@@ -584,7 +590,9 @@ function runMatrixCli(flags) {
   if (flags.os !== undefined) {
     const osName = String(flags.os).trim().toLowerCase();
     // Validate --os before comparing against --os-filter.
-    let tierShards = applyTierFilter(ALL_SHARDS, flags['tier-filter']);
+    let tierShards = applyTierFilter(ALL_SHARDS, flags['tier-filter'], SHARD_TIERS, {
+      includeHarness: !flags['exclude-harness'],
+    });
     if (flags['exclude-excluded-plugins']) {
       const excluded = loadExcludedPlugins();
       tierShards = tierShards.filter((shard) => {
@@ -610,6 +618,7 @@ function runMatrixCli(flags) {
     shardFilter: flags['shard-filter'],
     tierFilter: flags['tier-filter'],
     excludeExcludedPlugins: Boolean(flags['exclude-excluded-plugins']),
+    excludeHarness: Boolean(flags['exclude-harness']),
   });
 
   if (flags['github-output']) {

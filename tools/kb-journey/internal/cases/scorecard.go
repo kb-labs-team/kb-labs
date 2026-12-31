@@ -239,6 +239,9 @@ func classifyEvidenceTier(relPath string, runID string, manifest *shards.Manifes
 				if sh.Tier == shards.TierCore {
 					return shards.TierCore, ""
 				}
+				if sh.Tier == shards.TierHarness {
+					return shards.TierHarness, ""
+				}
 			}
 		}
 	}
