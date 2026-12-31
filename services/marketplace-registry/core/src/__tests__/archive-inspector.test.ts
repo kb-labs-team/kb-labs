@@ -542,7 +542,7 @@ describe('RegistryService Layer 1 anti-spam, quotas, rate limits & kill-switch',
         const packedLine = out.trim().split('\n').at(-1)!.trim();
         const packedPath = path.isAbsolute(packedLine) ? packedLine : path.join(packOut, packedLine);
         const descriptor = {
-          schemaVersion: 1,
+          schemaVersion: 1 as const,
           packageName: pkgName,
           version: '1.0.0',
           identity,
