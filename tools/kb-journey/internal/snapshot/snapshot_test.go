@@ -190,6 +190,7 @@ func TestIsForbiddenSecretFile(t *testing.T) {
 		".env",
 		"app/.env.local",
 		"app/.env.production",
+		"node_modules/pkg/.secret-state-abc",
 	}
 	for _, rel := range forbidden {
 		if !IsForbiddenSecretFile(rel) {
@@ -203,6 +204,8 @@ func TestIsForbiddenSecretFile(t *testing.T) {
 		"app/.env.template",
 		"app/.ENV.EXAMPLE",
 		"docs/keys.md",
+		"versions/2.125.0-canary.c311d9e5f/node_modules/.pnpm/@fastify+reply-from@12.9.2/node_modules/@fastify/reply-from/test/fixtures/fastify.key",
+		"node_modules/pkg/.env.test",
 	}
 	for _, rel := range allowed {
 		if IsForbiddenSecretFile(rel) {
@@ -290,5 +293,20 @@ func TestCreateCopyWithSanitizeSecrets(t *testing.T) {
 	}
 	if _, err := CreateCopy(context.Background(), src, filepath.Join(work, "ok-snap"), filepath.Join(work, "ok.manifest.json"), Options{SanitizeSecrets: true}); err != nil {
 		t.Fatalf("expected CreateCopy with SanitizeSecrets to succeed, got: %v", err)
+	}
+}
+
+func TestSnapshotAllowsNodeModulesTestKeyFixture(t *testing.T) {
+	src := buildFixtureRoot(t)
+	fixturePath := filepath.Join(src, "versions", "2.125.0", "node_modules", "pkg", "test", "fixtures", "fastify.key")
+	if err := os.MkdirAll(filepath.Dir(fixturePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fixturePath, []byte("PUBLIC TEST FIXTURE KEY"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	if _, err := CreateCopy(context.Background(), src, filepath.Join(work, "nm-snap"), filepath.Join(work, "nm.manifest.json"), Options{}); err != nil {
+		t.Fatalf("expected CreateCopy to allow node_modules test fixture key, got: %v", err)
 	}
 }
