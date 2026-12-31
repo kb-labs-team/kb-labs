@@ -16,6 +16,10 @@
  * ```
  */
 
+import { access, readFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { parse as parseYaml } from 'yaml';
+import { WorkflowSpecSchema, type WorkflowSpec } from '@kb-labs/workflow-contracts';
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
 import type {
   WorkflowHandlerDecl,
@@ -25,8 +29,8 @@ import type {
 } from '@kb-labs/plugin-contracts';
 import { ManifestConverter } from './manifest-converter.js';
 
-// 'v1' guard: increment when WorkflowRuntime format changes to prevent stale cache reads
-const CACHE_KEY_WORKFLOWS = 'manifest-scanner:v1:workflows' as const;
+// 'v2' guard: bumped when template workflows began loading their YAML spec into `input`/`inputSchema`
+const CACHE_KEY_WORKFLOWS = 'manifest-scanner:v2:workflows' as const;
 
 /**
  * Workflow trigger type
@@ -200,17 +204,34 @@ export class ManifestScanner {
       // ManifestV3 has workflows?: { templates?: WorkflowTemplateDecl[] } — no cast needed
       const manifest = entry.manifest as ManifestV3;
       const templates = manifest.workflows?.templates ?? [];
+      if (templates.length === 0) {
+        continue;
+      }
+      const packageRoot = entry.pluginRoot
+        ? await this.resolvePluginPackageRoot(entry.pluginRoot)
+        : undefined;
       for (const templateDecl of templates) {
         const id = `plugin:${entry.pluginId}/${templateDecl.id}`;
+        const spec = packageRoot && templateDecl.path
+          ? await this.loadPluginTemplateSpec(packageRoot, templateDecl.path, entry.pluginId, templateDecl.id)
+          : undefined;
         workflows.push({
           id,
           source: 'plugin',
           pluginId: entry.pluginId,
-          name: templateDecl.describe ?? templateDecl.id,
-          description: templateDecl.describe,
+          manifestPath: entry.pluginRoot,
+          name: templateDecl.describe ?? spec?.name ?? templateDecl.id,
+          description: templateDecl.describe ?? spec?.description,
           tags: templateDecl.tags,
           triggers: [{ type: 'manual' }],
           status: 'active',
+          ...(spec
+            ? {
+                input: spec,
+                inputSchema: spec.inputs,
+                version: spec.version,
+              }
+            : {}),
         });
         templatesCount++;
       }
@@ -258,5 +279,75 @@ export class ManifestScanner {
         callback(workflows);
       }
     });
+  }
+
+  private async resolvePluginPackageRoot(pluginRoot: string): Promise<string> {
+    let currentDir = resolve(pluginRoot);
+    while (currentDir !== dirname(currentDir)) {
+      try {
+        await access(join(currentDir, 'package.json'));
+        return currentDir;
+      } catch {
+        currentDir = dirname(currentDir);
+      }
+    }
+    return resolve(pluginRoot);
+  }
+
+  private async loadPluginTemplateSpec(
+    packageRoot: string,
+    templatePath: string,
+    pluginId: string,
+    templateId: string,
+  ): Promise<WorkflowSpec | undefined> {
+    const resolvedPath = resolve(packageRoot, templatePath);
+    const rel = relative(packageRoot, resolvedPath);
+    if (rel.startsWith('..') || isAbsolute(rel)) {
+      this.platform.logger?.warn('ManifestScanner: Skipping plugin workflow template outside plugin root', {
+        pluginId,
+        templateId,
+        templatePath,
+      });
+      return undefined;
+    }
+
+    let raw: string;
+    try {
+      raw = await readFile(resolvedPath, 'utf-8');
+    } catch (error) {
+      this.platform.logger?.warn('ManifestScanner: Failed to read plugin workflow template', {
+        pluginId,
+        templateId,
+        path: resolvedPath,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = parseYaml(raw);
+    } catch (error) {
+      this.platform.logger?.warn('ManifestScanner: Failed to parse plugin workflow template YAML', {
+        pluginId,
+        templateId,
+        path: resolvedPath,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
+
+    const validation = WorkflowSpecSchema.safeParse(parsed);
+    if (!validation.success) {
+      this.platform.logger?.warn('ManifestScanner: Invalid plugin workflow template spec', {
+        pluginId,
+        templateId,
+        path: resolvedPath,
+        issues: validation.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; '),
+      });
+      return undefined;
+    }
+
+    return validation.data;
   }
 }
