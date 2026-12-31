@@ -5,13 +5,16 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import type { ILogger } from '@kb-labs/core-platform';
 import {
   checkCanonicalObservabilityMetrics,
   validateServiceObservabilityDescribe,
   validateServiceObservabilityHealth,
 } from '@kb-labs/core-contracts';
-import { StateDaemonServer } from '../server.js';
+import { createDurableStateDaemon, StateDaemonServer } from '../server.js';
 
 describe('StateDaemonServer', () => {
   let server: StateDaemonServer;
@@ -452,6 +455,76 @@ describe('StateDaemonServer', () => {
       expect(stats.hitRate).toBeGreaterThan(0);
       expect(stats.missRate).toBeGreaterThan(0);
       expect(stats.hitRate + stats.missRate).toBeCloseTo(1, 5);
+    });
+
+    // case: S-480.1
+    it('tags HTTP request started debug logs with http.request_kind for probe and polling routes', async () => {
+      logged.length = 0;
+      await fetch(`${baseURL}/health`);
+      await fetch(`${baseURL}/state/kind-check`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: 1, ttl: 5_000 }),
+      });
+
+      const started = logged.filter(
+        (entry) => Array.isArray(entry) && entry[0] === 'HTTP request started',
+      ) as Array<[string, Record<string, unknown>]>;
+      expect(started.length).toBeGreaterThanOrEqual(2);
+      expect(started[0]?.[1]?.['http.request_kind']).toBe('probe');
+      expect(started[1]?.[1]?.['http.request_kind']).toBe('polling');
+    });
+
+    // case: S-480.5
+    it('exposes durable journal compaction and bounded keyPrefix counts in GET /stats', async () => {
+      const dataRoot = await mkdtemp(path.join(tmpdir(), 'kb-state-stats-'));
+      let boundPort = 0;
+      const durable = createDurableStateDaemon(
+        {
+          port: 0,
+          host: '127.0.0.1',
+          logger,
+          publishListenAddress: async ({ port }) => { boundPort = port; },
+        },
+        dataRoot,
+      );
+      try {
+        await durable.start();
+        for (let i = 0; i < 22; i += 1) {
+          await fetch(`http://127.0.0.1:${boundPort}/state/kb:ns${i}:item`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ value: { i }, ttl: 60_000 }),
+          });
+        }
+        await fetch(`http://127.0.0.1:${boundPort}/state/kb:workflow:project:a:run1`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value: { ok: true }, ttl: 60_000 }),
+        });
+        await fetch(`http://127.0.0.1:${boundPort}/state/kb:eventbus:kb:wf:events`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value: ['e1'], ttl: 60_000 }),
+        });
+
+        const res = await fetch(`http://127.0.0.1:${boundPort}/stats`);
+        expect(res.status).toBe(200);
+        const body = await res.json() as Record<string, any>;
+        expect(body.journal).toMatchObject({
+          compactions: 0,
+          appendedRecords: 24,
+          appendedBytes: expect.any(Number),
+          snapshotRecordCount: expect.any(Number),
+          snapshotBytes: expect.any(Number),
+          lastCompactionDurationMs: null,
+        });
+        expect(Object.keys(body.journal.keyPrefixes).length).toBeLessThanOrEqual(20);
+        expect(body.journal.keyPrefixes['kb:eventbus:kb']).toBe(1);
+      } finally {
+        await durable.stop();
+        await rm(dataRoot, { recursive: true, force: true });
+      }
     });
   });
 });

@@ -2540,6 +2540,44 @@ export class WorkflowEngine {
   }
 
   /**
+   * Subscribe to in-process enqueue/reschedule wake-up notifications so a
+   * single worker dispatcher can back off while idle and wake immediately when
+   * work arrives (`S-480.2`).
+   */
+  onWorkAvailable(listener: (delayMs?: number) => void): () => void {
+    return this.scheduler.onEnqueue(listener)
+  }
+
+  /**
+   * Return milliseconds until the earliest pending durable retry or deferred
+   * selection becomes eligible, so the worker dispatcher bounds idle sleep.
+   */
+  async getNextRetryDelayMs(): Promise<number | null> {
+    const now = Date.now()
+    let earliest: number | null = null
+    for (const until of this.deferredRetrySelections.values()) {
+      if (until <= now) {
+        return 0
+      }
+      if (earliest === null || until < earliest) {
+        earliest = until
+      }
+    }
+    if (this.options.documentDatabase) {
+      const durableAt = await this.stateStore.getEarliestRetryAt(this.options.projectAdmission?.registrationId)
+      if (durableAt !== null) {
+        if (durableAt <= now) {
+          return 0
+        }
+        if (earliest === null || durableAt < earliest) {
+          earliest = durableAt
+        }
+      }
+    }
+    return earliest === null ? null : Math.max(0, earliest - now)
+  }
+
+  /**
    * Renew this instance's daemon liveness lease. Call once cleanupStaleRuns
    * has decided this instance is safe to proceed, then periodically (see
    * `DAEMON_LEASE_HEARTBEAT_INTERVAL_MS`) for as long as the daemon stays

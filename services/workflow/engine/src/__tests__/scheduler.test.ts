@@ -218,6 +218,21 @@ describe('Scheduler', () => {
     expect(rescheduled.availableAt).toBeGreaterThan(Date.now() + 4000);
   });
 
+  // case: S-480.2
+  it('does not dequeue entries rescheduled for the future even within 1s', async () => {
+    const entry: JobQueueEntry = {
+      id: 'entry-future',
+      runId: 'run-1',
+      jobId: 'run-1:build',
+      jobName: 'build',
+      priority: 'normal',
+      enqueuedAt: new Date().toISOString(),
+      availableAt: Date.now(),
+    };
+    await scheduler.reschedule(entry, 500);
+    expect(await scheduler.dequeueJob()).toBeNull();
+  });
+
   // ── getDefaultPriority ───────────────────────────────────────────────
 
   it('returns configured default priority', () => {

@@ -3,7 +3,7 @@ import { createServer as createNetServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createContextLogger, type IContextLogger } from '@kb-labs/core-platform';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
-import { probeRuntime } from '../project-runtime/launcher.js';
+import { probeRuntime, probeRuntimeDetailed } from '../project-runtime/launcher.js';
 import {
   ProjectRuntimeManager,
   type RuntimeLauncher,
@@ -240,6 +240,147 @@ describe('project-runtime health probe diagnostics', () => {
       await vi.advanceTimersByTimeAsync(120);
       expect(stopCalls).toBe(1);
       expect(warns.some((w) => w.meta?.failures === 2 && w.meta?.threshold === 2 && String(w.meta?.lastHealthStatus).includes('503'))).toBe(true);
+
+      await manager.stopAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // case: S-480.4
+  // case: S-480.5
+  it('defers health failure counting during observer_stalled probes up to the grace cap, then recovers', async () => {
+    vi.useFakeTimers();
+    try {
+      const { logger, warns } = captureContextLogger();
+      let probeCalls = 0;
+      let stopCalls = 0;
+      let resolveExit!: (exit: { code: number | null; signal: NodeJS.Signals | null }) => void;
+
+      const runtime: RuntimeProcess = {
+        pid: undefined,
+        address: { host: '127.0.0.1', port: 43211 },
+        token: 'tok',
+        exited: new Promise((resolve) => { resolveExit = resolve; }),
+        stop: async () => {
+          stopCalls += 1;
+          resolveExit({ code: 0, signal: null });
+        },
+        outputTail: () => '',
+      };
+
+      const launcher = {
+        launch: async () => runtime,
+        probe: async () => true,
+        probeDetailed: async () => {
+          probeCalls += 1;
+          if (probeCalls === 1) {
+            return { status: 'healthy' as const, statusCode: 200, durationMs: 5, observerLagMs: 1 };
+          }
+          return { status: 'observer_stalled' as const, durationMs: 2005, observerLagMs: 1500, detail: 'host stalled' };
+        },
+      } as RuntimeLauncher;
+
+      const manager = new ProjectRuntimeManager({
+        launcher,
+        logger,
+        maxActiveProjects: 2,
+        idleTimeoutMs: 0,
+        startTimeoutMs: 5_000,
+        startPollMs: 10,
+        healthIntervalMs: 100,
+        healthFailureThreshold: 2,
+        maxConsecutiveStalledProbes: 3,
+      } as ConstructorParameters<typeof ProjectRuntimeManager>[0]);
+
+      const lease = await manager.acquire({ id: 'prj_stall', root: '/tmp/prj_stall' });
+      lease.release();
+
+      // Startup uses boolean probe(); monitor tick 1 (100ms) is healthy,
+      // ticks 2-4 (200-400ms) are observer_stalled -> deferred (cap=3), runtime NOT stopped.
+      await vi.advanceTimersByTimeAsync(450);
+      expect(stopCalls).toBe(0);
+      expect(warns.some((w) => w.message.includes('deferred'))).toBe(true);
+      expect(manager.status().observerStallDeferrals).toBe(3);
+
+      // Ticks 5 & 6 (500-600ms) exceed grace cap=3 and reach healthFailureThreshold=2 -> stopped.
+      await vi.advanceTimersByTimeAsync(250);
+      expect(stopCalls).toBe(1);
+      // Deferrals counter counts ONLY probes actually deferred inside the grace cap.
+      expect(manager.status().observerStallDeferrals).toBe(3);
+
+      await manager.stopAll();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // case: S-480.4
+  it('returns runtime_unresponsive cleanly without throwing or leaking timers on invalid timeout', async () => {
+    const runtime: RuntimeProcess = {
+      pid: undefined,
+      address: { host: '127.0.0.1', port: 43213 },
+      token: 'tok',
+      exited: new Promise(() => {}),
+      stop: async () => {},
+      outputTail: () => '',
+    };
+    const outcome = await probeRuntimeDetailed(runtime, { timeoutMs: -1 });
+    expect(outcome.status).toBe('runtime_unresponsive');
+    expect(outcome.detail).toBe('invalid_timeout');
+  });
+
+  // case: S-480.4
+  it('still stops and restarts a runtime on runtime_unresponsive probes', async () => {
+    vi.useFakeTimers();
+    try {
+      const { logger } = captureContextLogger();
+      let probeCalls = 0;
+      let stopCalls = 0;
+      let resolveExit!: (exit: { code: number | null; signal: NodeJS.Signals | null }) => void;
+
+      const runtime: RuntimeProcess = {
+        pid: undefined,
+        address: { host: '127.0.0.1', port: 43212 },
+        token: 'tok',
+        exited: new Promise((resolve) => { resolveExit = resolve; }),
+        stop: async () => {
+          stopCalls += 1;
+          resolveExit({ code: 0, signal: null });
+        },
+        outputTail: () => '',
+      };
+
+      const launcher = {
+        launch: async () => runtime,
+        probe: async () => true,
+        probeDetailed: async () => {
+          probeCalls += 1;
+          if (probeCalls === 1) {
+            return { status: 'healthy' as const, statusCode: 200, durationMs: 2, observerLagMs: 1 };
+          }
+          return { status: 'runtime_unresponsive' as const, durationMs: 2001, observerLagMs: 5, detail: 'timeout' };
+        },
+      } as RuntimeLauncher;
+
+      const manager = new ProjectRuntimeManager({
+        launcher,
+        logger,
+        maxActiveProjects: 2,
+        idleTimeoutMs: 0,
+        startTimeoutMs: 5_000,
+        startPollMs: 10,
+        healthIntervalMs: 100,
+        healthFailureThreshold: 2,
+      });
+
+      const lease = await manager.acquire({ id: 'prj_hang', root: '/tmp/prj_hang' });
+      lease.release();
+
+      // Startup uses boolean probe(); first monitor tick (100ms) sees healthy,
+      // ticks at 200ms and 300ms return runtime_unresponsive -> threshold=2 -> stop.
+      await vi.advanceTimersByTimeAsync(350);
+      expect(stopCalls).toBe(1);
 
       await manager.stopAll();
     } finally {

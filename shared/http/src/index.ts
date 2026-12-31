@@ -32,6 +32,7 @@ export { redactHttpUrl } from "./redact-http-url.js";
 export {
   SLOW_REQUEST_THRESHOLD_MS,
   logRequestCompleted,
+  resolveRequestKind,
   type RequestKind,
 } from "./request-completion-log.js";
 export {

@@ -89,6 +89,21 @@ export class WorkflowRunDocuments {
     })
   }
 
+  async earliestRetryAt(registrationId: string | undefined): Promise<number | null> {
+    await this.ready()
+    const rows = await this.database.find<RunDocument>(
+      COLLECTION,
+      {
+        projectId: this.projectId,
+        registrationId: registrationId ?? null,
+        nextRetryAt: { $gte: 0 },
+      },
+      { sort: { nextRetryAt: 1 }, limit: 1 },
+    )
+    const nextRetryAt = rows[0]?.nextRetryAt
+    return typeof nextRetryAt === 'number' && Number.isFinite(nextRetryAt) ? nextRetryAt : null
+  }
+
   async startedRetries(): Promise<RunDocument[]> {
     await this.ready()
     return this.database.find<RunDocument>(COLLECTION, { projectId: this.projectId, hasStartedRetry: true })

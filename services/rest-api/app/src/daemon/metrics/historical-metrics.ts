@@ -101,12 +101,21 @@ export class HistoricalMetricsCollector {
   private intervalHandle: NodeJS.Timeout | null = null;
   private logger: Console | any;
   private startTimeMs: number = Date.now();
+  private snapshots: MetricsSnapshot[] = [];
+  private readonly maxRingPoints: number;
+  private heatmapData: Record<'latency' | 'errors' | 'requests', HeatmapCell[]> | null = null;
+  private lastHeatmapPersistAt = 0;
 
   constructor(cache: CacheAdapter, config: HistoricalMetricsConfig = {}, logger: Console | any = console) {
     this.cache = cache;
     const { scopeKey, ...restConfig } = config;
     this.scopeKey = (scopeKey ?? (process.env.KB_PROJECT_ID || `pid-${process.pid}`)).replace(/[^a-zA-Z0-9._-]/g, '_');
     this.config = { ...DEFAULT_CONFIG, ...restConfig, maxPoints: { ...DEFAULT_CONFIG.maxPoints, ...restConfig.maxPoints } };
+    this.maxRingPoints = Math.max(
+      1,
+      this.config.maxPoints['1h'] ?? 720,
+      ...Object.values(this.config.maxPoints).filter((n): n is number => typeof n === 'number' && n > 0),
+    );
     this.logger = logger;
   }
 
@@ -133,6 +142,7 @@ export class HistoricalMetricsCollector {
         this.log('error', 'Failed to collect metrics', { err });
       });
     }, this.config.intervalMs);
+    this.intervalHandle.unref?.();
   }
 
   /**
@@ -178,16 +188,13 @@ export class HistoricalMetricsCollector {
       })),
     };
 
-    // Store in each time range bucket
-    await Promise.all([
-      this.appendToTimeSeries('1m', snapshot, 2 * 60 * 1000), // TTL: 2 minutes
-      this.appendToTimeSeries('5m', snapshot, 10 * 60 * 1000), // TTL: 10 minutes
-      this.appendToTimeSeries('10m', snapshot, 20 * 60 * 1000), // TTL: 20 minutes
-      this.appendToTimeSeries('30m', snapshot, 60 * 60 * 1000), // TTL: 1 hour
-      this.appendToTimeSeries('1h', snapshot, 2 * 60 * 60 * 1000), // TTL: 2 hours
-    ]);
+    // Append to single bounded in-memory ring buffer (`S-480.3`): zero 5s cache RMW.
+    this.snapshots.push(snapshot);
+    if (this.snapshots.length > this.maxRingPoints) {
+      this.snapshots.splice(0, this.snapshots.length - this.maxRingPoints);
+    }
 
-    // Update heatmap aggregation (less frequently - every minute)
+    // Update heatmap aggregation in memory (persist at most once per minute)
     if (now % 60000 < this.config.intervalMs) {
       await this.updateHeatmapAggregation(snapshot).catch(err => {
         this.log('error', 'Failed to update heatmap', { err });
@@ -202,28 +209,17 @@ export class HistoricalMetricsCollector {
   }
 
   /**
-   * Append snapshot to time series bucket
+   * Slice the in-memory ring buffer for the requested time range.
    */
-  private async appendToTimeSeries(range: keyof typeof DEFAULT_CONFIG.maxPoints, snapshot: MetricsSnapshot, ttlMs: number): Promise<void> {
-    const key = `metrics:history:${this.scopeKey}:${range}`;
+  private getSnapshotsForRange(range: keyof typeof DEFAULT_CONFIG.maxPoints): MetricsSnapshot[] {
     const maxPoints = this.config.maxPoints[range] ?? 120;
-
-    // Get existing time series
-    let timeSeries = await this.cache.get<MetricsSnapshot[]>(key);
-    if (!timeSeries || !Array.isArray(timeSeries)) {
-      timeSeries = [];
+    if (maxPoints <= 0 || this.snapshots.length === 0) {
+      return [];
     }
-
-    // Append new snapshot
-    timeSeries.push(snapshot);
-
-    // Trim to max points (FIFO)
-    if (timeSeries.length > maxPoints) {
-      timeSeries = timeSeries.slice(timeSeries.length - maxPoints);
+    if (this.snapshots.length <= maxPoints) {
+      return this.snapshots;
     }
-
-    // Store back with TTL
-    await this.cache.set(key, timeSeries, ttlMs);
+    return this.snapshots.slice(this.snapshots.length - maxPoints);
   }
 
   /**
@@ -233,11 +229,27 @@ export class HistoricalMetricsCollector {
     const key = `metrics:heatmap:${this.scopeKey}:7d`;
     const ttlMs = 24 * 60 * 60 * 1000; // 24 hours
 
-    // Get existing heatmap data
-    let heatmapData = await this.cache.get<Record<string, HeatmapCell[]>>(key);
-    if (!heatmapData || typeof heatmapData !== 'object') {
-      heatmapData = { latency: [], errors: [], requests: [] };
+    if (!this.heatmapData) {
+      let cached: Record<string, HeatmapCell[]> | null;
+      try {
+        cached = await this.cache.get<Record<string, HeatmapCell[]>>(key);
+      } catch (err) {
+        // Distinguish transient read failure from cache miss so we never overwrite
+        // existing persisted heatmap history with an empty structure (Astra P2 #4).
+        this.log('warn', 'Failed to load heatmap snapshot; deferring update', { err });
+        return;
+      }
+      if (cached && typeof cached === 'object') {
+        this.heatmapData = {
+          latency: Array.isArray(cached.latency) ? [...cached.latency] : [],
+          errors: Array.isArray(cached.errors) ? [...cached.errors] : [],
+          requests: Array.isArray(cached.requests) ? [...cached.requests] : [],
+        };
+      } else {
+        this.heatmapData = { latency: [], errors: [], requests: [] };
+      }
     }
+    const heatmapData = this.heatmapData;
 
     // Calculate current day and hour
     const date = new Date(snapshot.timestamp);
@@ -276,8 +288,15 @@ export class HistoricalMetricsCollector {
       heatmapData[metricType] = cells;
     }
 
-    // Store back with TTL
-    await this.cache.set(key, heatmapData, ttlMs);
+    // Persist at most once per minute; advance timestamp only after write succeeds.
+    if (snapshot.timestamp - this.lastHeatmapPersistAt >= 60_000) {
+      try {
+        await this.cache.set(key, heatmapData, ttlMs);
+        this.lastHeatmapPersistAt = snapshot.timestamp;
+      } catch (err) {
+        this.log('warn', 'Failed to persist heatmap snapshot', { err });
+      }
+    }
   }
 
   /**
@@ -288,11 +307,8 @@ export class HistoricalMetricsCollector {
     range: '1m' | '5m' | '10m' | '30m' | '1h';
     interval?: '5s' | '1m' | '5m';
   }): Promise<HistoricalDataPoint[]> {
-    const key = `metrics:history:${this.scopeKey}:${params.range}`;
-
-    // Get time series from cache
-    const timeSeries = await this.cache.get<MetricsSnapshot[]>(key);
-    if (!timeSeries || !Array.isArray(timeSeries)) {
+    const timeSeries = this.getSnapshotsForRange(params.range);
+    if (timeSeries.length === 0) {
       return [];
     }
 
@@ -338,9 +354,19 @@ export class HistoricalMetricsCollector {
   }): Promise<HeatmapCell[]> {
     const key = `metrics:heatmap:${this.scopeKey}:7d`;
 
-    // Get heatmap data from cache
-    const heatmapData = await this.cache.get<Record<string, HeatmapCell[]>>(key);
-    if (!heatmapData || typeof heatmapData !== 'object') {
+    let heatmapData = this.heatmapData;
+    if (!heatmapData) {
+      const cached = await this.cache.get<Record<string, HeatmapCell[]>>(key).catch(() => null);
+      if (cached && typeof cached === 'object') {
+        heatmapData = {
+          latency: Array.isArray(cached.latency) ? cached.latency : [],
+          errors: Array.isArray(cached.errors) ? cached.errors : [],
+          requests: Array.isArray(cached.requests) ? cached.requests : [],
+        };
+        this.heatmapData = heatmapData;
+      }
+    }
+    if (!heatmapData) {
       // Return empty heatmap structure
       return this.generateEmptyHeatmap();
     }
@@ -467,12 +493,11 @@ export class HistoricalMetricsCollector {
       heatmap: { cells: 0, metrics: [] },
     };
 
-    // Check each time range
+    // Check each time range from the in-memory ring buffer
     for (const range of ['1m', '5m', '10m', '30m', '1h'] as const) {
-      const key = `metrics:history:${this.scopeKey}:${range}`;
-      const timeSeries = await this.cache.get<MetricsSnapshot[]>(key);
+      const timeSeries = this.getSnapshotsForRange(range);
 
-      if (timeSeries && Array.isArray(timeSeries)) {
+      if (timeSeries.length > 0) {
         stats.timeSeries[range] = {
           points: timeSeries.length,
           oldestTimestamp: timeSeries[0]?.timestamp ?? null,
@@ -483,11 +508,14 @@ export class HistoricalMetricsCollector {
       }
     }
 
-    // Check heatmap
-    const heatmapData = await this.cache.get<Record<string, HeatmapCell[]>>(`metrics:heatmap:${this.scopeKey}:7d`);
+    // Check heatmap (in-memory first, cache fallback only when cold)
+    const heatmapData =
+      this.heatmapData ??
+      (await this.cache.get<Record<string, HeatmapCell[]>>(`metrics:heatmap:${this.scopeKey}:7d`).catch(() => null));
     if (heatmapData && typeof heatmapData === 'object') {
-      const metrics = Object.keys(heatmapData);
-      const totalCells = metrics.reduce((sum, m) => sum + (heatmapData[m]?.length ?? 0), 0);
+      const heatmapRecord: Record<string, HeatmapCell[]> = heatmapData;
+      const metrics = Object.keys(heatmapRecord);
+      const totalCells = metrics.reduce((sum, m) => sum + (heatmapRecord[m]?.length ?? 0), 0);
       stats.heatmap = { cells: totalCells, metrics };
     }
 

@@ -119,4 +119,19 @@ describe("request-completion log policy (x279)", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]?.fields?.["http.status_code"]).toBe(200);
   });
+
+  // case: S-480.1
+  it("tags HTTP request started debug logs with http.request_kind matching route config", async () => {
+    const records: Recorded[] = [];
+    const server = await make(records);
+    await server.inject("/health");
+    await server.inject("/poll");
+    await server.inject("/business");
+
+    const started = records.filter((r) => r.message === "HTTP request started" && r.level === "debug");
+    expect(started).toHaveLength(3);
+    expect(started[0]?.fields?.["http.request_kind"]).toBe("probe");
+    expect(started[1]?.fields?.["http.request_kind"]).toBe("polling");
+    expect(started[2]?.fields?.["http.request_kind"]).toBe("business");
+  });
 });

@@ -152,6 +152,10 @@ export interface CreateWorkflowWorkerOptions {
   projectRoot?: string;
   projectId: string;
   concurrency?: number;
+  /** Minimum idle poll delay (ms) for the shared queue dispatcher. Default: 1000 */
+  idlePollMinMs?: number;
+  /** Maximum idle poll delay (ms) for the shared queue dispatcher backoff. Default: 10000 */
+  idlePollMaxMs?: number;
   /** Default timeout for step execution (ms). Default: 120000 (2 minutes) */
   defaultTimeout?: number;
   /** Platform analytics adapter (OPTIONAL) */
@@ -390,6 +394,8 @@ export async function createWorkflowWorker(
     projectRoot = process.env["KB_PROJECT_ROOT"] ?? workspaceRoot,
     projectId,
     concurrency = 5,
+    idlePollMinMs = 1000,
+    idlePollMaxMs = 10_000,
     defaultTimeout,
     analytics,
     debugMode = process.env["WORKFLOW_DEBUG"] === "true",
@@ -435,6 +441,30 @@ export async function createWorkflowWorker(
   const runningJobs = new Map<string, Promise<void>>();
   // Includes pending dequeues and setup before a job enters runningJobs.
   const processingJobs = new Set<Promise<boolean>>();
+  // Active dispatched job executions capped at `concurrency`.
+  const activeExecutions = new Set<Promise<boolean>>();
+  let wakeWaiter: ((reason: { kind: "work"; delayMs?: number } | { kind: "abort" }) => void) | undefined;
+  let wakeWaiterDeadlineAt = Infinity;
+  let queuedWorkHintAt: number | undefined;
+  let unsubscribeWorkAvailable: (() => void) | undefined;
+
+  const wakeDispatcher = (delayMs?: number): void => {
+    const normalized = delayMs !== undefined && Number.isFinite(delayMs) ? Math.max(0, delayMs) : 0;
+    const deadlineAt = Date.now() + normalized;
+    if (wakeWaiter) {
+      // Only wake immediately when due now; for future deadlines preserve the
+      // earliest deadline if the waiter already sleeps until sooner.
+      const resolve = wakeWaiter;
+      if (normalized <= 0 || deadlineAt < wakeWaiterDeadlineAt) {
+        wakeWaiter = undefined;
+        resolve({ kind: "work", delayMs: normalized });
+      }
+      return;
+    }
+    if (queuedWorkHintAt === undefined || deadlineAt < queuedWorkHintAt) {
+      queuedWorkHintAt = deadlineAt;
+    }
+  };
 
   // Hold a dequeued entry until an earlier execution releases the same job.
   // Resume and gate restart can enqueue while the previous worker is unwinding.
@@ -961,13 +991,9 @@ export async function createWorkflowWorker(
   }
 
   /**
-   * Process a single job from the queue.
+   * Execute an already-dequeued job entry.
    */
-  async function processJob(): Promise<boolean> {
-    const entry = await engine.nextJob(dequeueController.signal);
-    if (!entry) {
-      return false; // No job available
-    }
+  async function executeEntry(entry: JobQueueEntry): Promise<boolean> {
     const jobKey = `${entry.runId}:${entry.jobId}`;
     return claimedJobs.withClaim(jobKey, async () => {
       // Read after acquiring the claim so a resumed job uses its latest state.
@@ -2366,47 +2392,173 @@ export async function createWorkflowWorker(
     return true;
   }
 
+  function logWorkerLoopError(error: unknown): void {
+    logDiagnosticEvent(logger, {
+      domain: "workflow",
+      event: "workflow.worker.loop",
+      level: "error",
+      reasonCode: "worker_loop_error",
+      message: "Worker loop error",
+      outcome: "failed",
+      error: error instanceof Error ? error : new Error(String(error)),
+      serviceId: "workflow",
+      evidence: {
+        errorMessage: error instanceof Error ? error.message : String(error),
+        errorStack: error instanceof Error ? error.stack : undefined,
+      },
+    });
+  }
+
+  function waitForWake(
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<{ kind: "timeout" } | { kind: "work"; delayMs?: number } | { kind: "abort" }> {
+    if (signal.aborted || stopRequested || !isRunning) {
+      return Promise.resolve({ kind: "abort" });
+    }
+    const now = Date.now();
+    if (queuedWorkHintAt !== undefined) {
+      const remaining = queuedWorkHintAt - now;
+      if (remaining <= 0) {
+        queuedWorkHintAt = undefined;
+        return Promise.resolve({ kind: "work", delayMs: 0 });
+      }
+      if (remaining <= timeoutMs) {
+        timeoutMs = remaining;
+        queuedWorkHintAt = undefined;
+      }
+    }
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const onAbort = (): void => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        if (wakeWaiter === settle) {
+          wakeWaiter = undefined;
+          wakeWaiterDeadlineAt = Infinity;
+        }
+        resolve({ kind: "abort" });
+      };
+      const settle = (
+        result: { kind: "timeout" } | { kind: "work"; delayMs?: number } | { kind: "abort" },
+      ): void => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        signal.removeEventListener("abort", onAbort);
+        if (wakeWaiter === settle) {
+          wakeWaiter = undefined;
+          wakeWaiterDeadlineAt = Infinity;
+        }
+        resolve(result);
+      };
+      wakeWaiter = settle;
+      wakeWaiterDeadlineAt = now + timeoutMs;
+      signal.addEventListener("abort", onAbort, { once: true });
+      timer = setTimeout(() => settle({ kind: "timeout" }), timeoutMs);
+      timer.unref?.();
+    });
+  }
+
   /**
-   * Worker loop - continuously processes jobs from the queue.
+   * Single shared dispatcher loop (`S-480.2`): polls the queue from one loop
+   * with event-driven wake-up and adaptive idle backoff, while executing up to
+   * `concurrency` jobs concurrently.
    */
-  async function workerLoop(signal: AbortSignal): Promise<void> {
-    // IMPORTANT: This is a polling loop, must run sequentially
+  async function dispatchLoop(signal: AbortSignal): Promise<void> {
+    let idleDelayMs = idlePollMinMs;
 
     while (isRunning && !signal.aborted && !stopRequested) {
+      if (activeExecutions.size >= concurrency) {
+        await waitForWake(idlePollMaxMs, signal);
+        continue;
+      }
+
       try {
-        const processing = processJob();
-        processingJobs.add(processing);
-        let processed: boolean;
-        try {
-          processed = await processing;
-        } finally {
-          processingJobs.delete(processing);
+        // Keep dequeue AND any resulting execution inside ONE promise tracked in
+        // `processingJobs` so `stop()` drain always waits for a job returned by
+        // `nextJob()` even if `stop()` races `zrem` (`registration-dispatch`).
+        let dequeueDone!: (entry: JobQueueEntry | null) => void;
+        let dequeueFail!: (error: unknown) => void;
+        const dequeued = new Promise<JobQueueEntry | null>((resolve, reject) => {
+          dequeueDone = resolve;
+          dequeueFail = reject;
+        });
+
+        const slotPromise = engine.nextJob(signal).then(
+          (admitted) => {
+            if (!admitted) {
+              dequeueDone(null);
+              return false;
+            }
+            const execution = executeEntry(admitted);
+            activeExecutions.add(execution);
+            dequeueDone(admitted);
+            // Log separately so any execution rejection is preserved on `slotPromise`
+            // for `stop()` drain reporting (Astra P1 #2).
+            void execution.catch((error: unknown) => {
+              logWorkerLoopError(error);
+            });
+            return execution.finally(() => {
+              activeExecutions.delete(execution);
+              wakeDispatcher(0);
+            });
+          },
+          (error: unknown) => {
+            dequeueFail(error);
+            throw error;
+          },
+        );
+        processingJobs.add(slotPromise);
+        void slotPromise.then(
+          () => { processingJobs.delete(slotPromise); },
+          () => { processingJobs.delete(slotPromise); },
+        );
+
+        const entry = await dequeued;
+        if (entry) {
+          idleDelayMs = idlePollMinMs;
+          continue;
         }
 
-        if (!processed) {
-          // No job available, wait before polling again
-          await sleep(1000);
+        let boundedSleepMs = idleDelayMs;
+        if (typeof engine.getNextRetryDelayMs === "function") {
+          const retryDelayMs = await engine.getNextRetryDelayMs().catch(() => null);
+          if (retryDelayMs !== null) {
+            boundedSleepMs = Math.min(boundedSleepMs, retryDelayMs);
+          }
+        }
+        const wakeResult = await waitForWake(boundedSleepMs, signal);
+        if (wakeResult.kind === "abort") {
+          break;
+        }
+        if (wakeResult.kind === "work") {
+          if ((wakeResult.delayMs ?? 0) > 0) {
+            const boundedWait = Math.min(idlePollMaxMs, wakeResult.delayMs!);
+            const delayedWake = await waitForWake(boundedWait, signal);
+            if (delayedWake.kind === "abort") {
+              break;
+            }
+          }
+          idleDelayMs = idlePollMinMs;
+        } else {
+          idleDelayMs = Math.min(idlePollMaxMs, idleDelayMs * 2);
         }
       } catch (error) {
-        logDiagnosticEvent(logger, {
-          domain: "workflow",
-          event: "workflow.worker.loop",
-          level: "error",
-          reasonCode: "worker_loop_error",
-          message: "Worker loop error",
-          outcome: "failed",
-          error: error instanceof Error ? error : new Error(String(error)),
-          serviceId: "workflow",
-          evidence: {
-            errorMessage:
-              error instanceof Error ? error.message : String(error),
-            errorStack: error instanceof Error ? error.stack : undefined,
-          },
-        });
-        if (!signal.aborted) { await sleep(5000); }
+        logWorkerLoopError(error);
+        if (!signal.aborted) {
+          await waitForWake(5000, signal);
+        }
       }
     }
 
+    // Drain any in-flight executions launched by this dispatcher loop before returning.
+    if (activeExecutions.size > 0) {
+      await Promise.allSettled([...activeExecutions]);
+    }
     logger.info("Worker loop stopped");
   }
 
@@ -2430,7 +2582,14 @@ export async function createWorkflowWorker(
       logger.info("Starting workflow worker", { concurrency });
       isRunning = true;
       stopRequested = false;
+      queuedWorkHintAt = undefined;
+      wakeWaiterDeadlineAt = Infinity;
       dequeueController = new AbortController();
+      if (typeof engine.onWorkAvailable === "function") {
+        unsubscribeWorkAvailable = engine.onWorkAvailable((delayMs) => {
+          wakeDispatcher(delayMs);
+        });
+      }
 
       // Track worker start
       analytics
@@ -2439,13 +2598,12 @@ export async function createWorkflowWorker(
         })
         .catch(() => {});
 
-      // Start multiple worker loops for concurrency
-      const promises: Promise<void>[] = [];
-      for (let i = 0; i < concurrency; i++) {
-        promises.push(workerLoop(dequeueController.signal));
+      try {
+        await dispatchLoop(dequeueController.signal);
+      } finally {
+        unsubscribeWorkAvailable?.();
+        unsubscribeWorkAvailable = undefined;
       }
-
-      await Promise.all(promises);
     },
 
     stop(): Promise<void> {
@@ -2462,7 +2620,10 @@ export async function createWorkflowWorker(
         });
         stopRequested = true;
         isRunning = false;
+        unsubscribeWorkAvailable?.();
+        unsubscribeWorkAvailable = undefined;
         dequeueController.abort();
+        wakeDispatcher(0);
         // Keep the same settled results across timeout and subsequent stop calls.
         drain = Promise.allSettled([...processingJobs, ...runningJobs.values()]);
       }

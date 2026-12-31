@@ -209,6 +209,7 @@ export class DocumentLogPersistence implements ILogPersistence {
 
   private buffer: LogRecord[] = [];
   private droppedCount = 0;
+  private policyDroppedCount = 0;
   private flushTimer: NodeJS.Timeout | null = null;
   private retentionTimer: NodeJS.Timeout | null = null;
   private activeRetention: Promise<void> | null = null;
@@ -258,6 +259,11 @@ export class DocumentLogPersistence implements ILogPersistence {
     return this.droppedCount;
   }
 
+  /** Number of log records dropped before buffering by retention/persistence policy. */
+  get policyDroppedRecords(): number {
+    return this.policyDroppedCount;
+  }
+
   private ensureInitialised(): Promise<void> {
     if (!this.initialised) {
       const init = this.initializeCollections();
@@ -272,10 +278,8 @@ export class DocumentLogPersistence implements ILogPersistence {
   }
 
   private shouldDropRecord(record: LogRecord): boolean {
-    return (
-      this.retention.maxAgeDebug === 0 &&
-      (record.level === "debug" || record.level === "trace")
-    );
+    const resolved = resolveLogRetention(record, this.retention);
+    return resolved.maxAgeMs === 0;
   }
 
   private enqueueRecords(records: readonly LogRecord[]): void {
@@ -433,7 +437,11 @@ export class DocumentLogPersistence implements ILogPersistence {
   }
 
   async write(record: LogRecord): Promise<void> {
-    if (this.closed || this.shouldDropRecord(record)) {
+    if (this.closed) {
+      return;
+    }
+    if (this.shouldDropRecord(record)) {
+      this.policyDroppedCount += 1;
       return;
     }
     const resolved = resolveLogRetention(record, this.retention);
@@ -454,10 +462,14 @@ export class DocumentLogPersistence implements ILogPersistence {
     if (records.length === 0) {
       return;
     }
-    const kept =
-      this.retention.maxAgeDebug === 0
-        ? records.filter((r) => !this.shouldDropRecord(r))
-        : records;
+    const kept: LogRecord[] = [];
+    for (const record of records) {
+      if (this.shouldDropRecord(record)) {
+        this.policyDroppedCount += 1;
+      } else {
+        kept.push(record);
+      }
+    }
     if (kept.length === 0) {
       return;
     }
