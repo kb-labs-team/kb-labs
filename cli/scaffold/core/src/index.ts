@@ -34,6 +34,7 @@ export type { Severity, Finding, ScanResult } from './doctor/scan.js';
 export {
   validatePackageName,
   validateScope,
+  validateAuthorHandle,
   validateSemver,
   validateIdentifier,
   runValidator,
