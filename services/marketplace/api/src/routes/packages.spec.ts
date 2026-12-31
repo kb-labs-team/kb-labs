@@ -1161,22 +1161,25 @@ describe('Marketplace API error boundary', () => {
       },
     }));
 
+    await mkdir(path.join(root, '.kb'), { recursive: true });
+    await writeFile(path.join(root, '.kb', 'marketplace.lock'), JSON.stringify({
+      schema: 'kb.marketplace/3',
+      plugins: {
+        '@kb-labs/agents': {
+          link: './plugins/agents',
+          enabled: true,
+          source: 'local',
+          version: '1.0.0',
+        },
+      },
+    }));
+
     const { logger } = makeContextLogger();
     const service = makeMarketplaceService({
       platformRoot: root,
       logger,
       source: createFailingSource(new Error('unused'), true),
     });
-    vi.spyOn(service, 'list').mockResolvedValue([{
-      id: '@kb-labs/agents',
-      version: '1.0.0',
-      source: 'local',
-      scope: 'platform',
-      link: pluginRoot,
-      integrity: 'sha256-test',
-      primaryKind: 'plugin',
-      enabled: true,
-    }]);
 
     const server = await createServer({ service, logger });
     servers.push(server);

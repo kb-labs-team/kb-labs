@@ -39,7 +39,7 @@ import {
   readContainedJsonStrict,
   readManifestCache,
 } from '@kb-labs/marketplace-core';
-import type { InstallResultEntry, RegistryCatalogPackage, RegistryCatalogSummary, ScopeContext } from '@kb-labs/marketplace-contracts';
+import type { InstallResultEntry, QueryScopeContext, RegistryCatalogPackage, RegistryCatalogSummary, ScopeContext } from '@kb-labs/marketplace-contracts';
 import { RegistryCatalogClientError } from '@kb-labs/marketplace-npm';
 import {
   isOwnerReauthenticatedHeaders,
@@ -786,7 +786,7 @@ async function enrichInstalledEntryDetails<
   },
 >(
   marketplace: FastifyInstance['marketplace'],
-  ctx: ScopeContext,
+  ctx: QueryScopeContext,
   entry: T,
 ): Promise<T & { permissions?: string[]; studioRoute?: string }> {
   const existingPermissions = Array.isArray(entry.permissions) ? entry.permissions : undefined;

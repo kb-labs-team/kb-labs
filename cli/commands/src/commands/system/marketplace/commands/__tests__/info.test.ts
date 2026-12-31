@@ -2,6 +2,7 @@
  * Unit tests for `kb marketplace info`.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createCapturedUI, createMockContext } from '@kb-labs/shared-testing-e2e/cli';
 
 vi.mock('../../http.js', () => ({
   get: vi.fn(),
@@ -21,19 +22,6 @@ import infoCommand from '../info.js';
 
 const mockGet = vi.mocked(get);
 const mockResolveScope = vi.mocked(resolveCliQueryScope);
-
-function makeCtx() {
-  return {
-    host: 'cli',
-    cwd: '/tmp/project-a',
-    ui: {
-      error: vi.fn(),
-      info: vi.fn(),
-      success: vi.fn(),
-      json: vi.fn(),
-    },
-  };
-}
 
 describe('marketplace info', () => {
   beforeEach(() => {
@@ -57,11 +45,9 @@ describe('marketplace info', () => {
       }],
       total: 1,
     });
-    const ctx = makeCtx();
-    const result = await infoCommand.execute(
-      ctx as Parameters<typeof infoCommand.execute>[0],
-      { argv: ['@kb-labs/agents'], flags: {} },
-    );
+    const { ui, captured } = createCapturedUI();
+    const ctx = createMockContext({ cwd: '/tmp/project-a', ui });
+    const result = await infoCommand.execute(ctx, { argv: ['@kb-labs/agents'], flags: {} });
 
     expect(result).toMatchObject({
       package: {
@@ -70,17 +56,10 @@ describe('marketplace info', () => {
         permissions: ['fs:read', 'network:fetch'],
       },
     });
-    expect(ctx.ui.success).toHaveBeenCalledWith(
-      '@kb-labs/agents@1.2.0',
-      expect.objectContaining({
-        sections: [expect.objectContaining({
-          items: expect.arrayContaining([
-            'Permissions: fs:read, network:fetch',
-            'Open in Studio: /p/agent',
-          ]),
-        })],
-      }),
-    );
+    expect(captured.success).toHaveLength(1);
+    expect(captured.success[0]?.message).toBe('@kb-labs/agents@1.2.0');
+    expect(JSON.stringify(captured.success[0]?.opts)).toContain('Permissions: fs:read, network:fetch');
+    expect(JSON.stringify(captured.success[0]?.opts)).toContain('Open in Studio: /p/agent');
   });
 
   // case: S-435.1
@@ -104,11 +83,9 @@ describe('marketplace info', () => {
           signatureStatus: 'verified',
         }],
       });
-    const ctx = makeCtx();
-    const result = await infoCommand.execute(
-      ctx as Parameters<typeof infoCommand.execute>[0],
-      { argv: ['@kb-labs/demo'], flags: { json: true } },
-    );
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ cwd: '/tmp/project-a', ui });
+    const result = await infoCommand.execute(ctx, { argv: ['@kb-labs/demo'], flags: { json: true } });
 
     expect(mockGet).toHaveBeenNthCalledWith(1, '/packages', { scope: 'all', projectRoot: '/tmp/project-a' });
     expect(mockGet).toHaveBeenNthCalledWith(2, '/registry/catalog/packages/kb-labs/demo');
@@ -131,13 +108,11 @@ describe('marketplace info', () => {
     mockGet
       .mockResolvedValueOnce({ entries: [], total: 0 })
       .mockRejectedValueOnce(new Error('404 Not Found'));
-    const ctx = makeCtx();
-    const result = await infoCommand.execute(
-      ctx as Parameters<typeof infoCommand.execute>[0],
-      { argv: ['@acme/missing'], flags: {} },
-    );
+    const { ui, captured } = createCapturedUI();
+    const ctx = createMockContext({ cwd: '/tmp/project-a', ui });
+    const result = await infoCommand.execute(ctx, { argv: ['@acme/missing'], flags: {} });
 
     expect(result).toEqual({ package: null });
-    expect(ctx.ui.info).toHaveBeenCalledWith('Package @acme/missing is not installed (all).');
+    expect(captured.infos.map((item) => item.message)).toContain('Package @acme/missing is not installed (all).');
   });
 });
