@@ -2,6 +2,7 @@ import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { IStorage } from '@kb-labs/core-platform';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { RegistryEntry } from '@kb-labs/marketplace-registry-contracts';
 import { RegistryService } from '../registry-service.js';
 
@@ -27,6 +28,7 @@ describe('RegistryService version history projections', () => {
     const svc = new RegistryService({
       storage: createMemoryStorage(),
       cache: new InMemoryCache(),
+      logger: new NoOpLogger(),
       baseUrl: 'http://127.0.0.1:4000',
     });
 
@@ -97,6 +99,7 @@ describe('RegistryService version history projections', () => {
     const svc = new RegistryService({
       storage: createMemoryStorage(),
       cache: new InMemoryCache(),
+      logger: new NoOpLogger(),
       baseUrl: 'http://127.0.0.1:4000',
     });
 
@@ -141,6 +144,7 @@ describe('RegistryService version history projections', () => {
     const svc = new RegistryService({
       storage: createMemoryStorage(),
       cache: new InMemoryCache(),
+      logger: new NoOpLogger(),
       baseUrl: 'http://127.0.0.1:4000',
       signingPrivateKey: privateKey,
     });
