@@ -20,6 +20,7 @@ import {
   QUALITY_CONFIG_SECTION,
   QUALITY_ROUTES,
   type ArchitectureResponse,
+  type AuditResponse,
   type HotspotsResponse,
   type OverviewResponse,
   type SettingsResponse,
@@ -994,5 +995,123 @@ describe('Quality Studio v2 UI & EN/RU Localization (S-475.5)', () => {
     const loadingHtml = renderQuality('', 'en');
     expect(loadingHtml).toContain('data-ui="skeleton"');
     expect(loadingHtml).not.toContain('90d');
+  });
+
+  // case: S-475.8
+  it('wires Audit as the 5th tab and renders localized pass-through audit report', () => {
+    const auditPayload: AuditResponse = {
+      status: 'ready',
+      available: true,
+      checkedAt: '2026-12-30T10:00:00Z',
+      scannedSha: 'deadbeef12345678',
+      cached: false,
+      ok: false,
+      strict: false,
+      detectors: [
+        {
+          id: 'dead-checks',
+          status: 'clean',
+          errors: 0,
+          warnings: 0,
+          info: 0,
+          baselined: 0,
+          findings: [],
+        },
+        {
+          id: 'uncovered-surface',
+          status: 'clean',
+          errors: 0,
+          warnings: 0,
+          info: 0,
+          baselined: 0,
+          findings: [],
+        },
+        {
+          id: 'zone-drift',
+          status: 'error',
+          errors: 1,
+          warnings: 0,
+          info: 0,
+          baselined: 0,
+          findings: [
+            {
+              id: 'AUDIT_ZONE_DRIFT',
+              detector: 'zone-drift',
+              severity: 'error',
+              target: 'devkit.yaml',
+              file: 'devkit.yaml',
+              line: 42,
+              message: 'Zone glob matches zero workspace packages.',
+              fix: 'Update zone glob in devkit.yaml.',
+              fingerprint: 'sha256:abc123',
+              baselined: false,
+            },
+          ],
+        },
+        {
+          id: 'ci-semantics',
+          status: 'clean',
+          errors: 0,
+          warnings: 0,
+          info: 0,
+          baselined: 0,
+          findings: [],
+        },
+      ],
+      findings: [
+        {
+          id: 'AUDIT_ZONE_DRIFT',
+          detector: 'zone-drift',
+          severity: 'error',
+          target: 'devkit.yaml',
+          file: 'devkit.yaml',
+          line: 42,
+          message: 'Zone glob matches zero workspace packages.',
+          fix: 'Update zone glob in devkit.yaml.',
+          fingerprint: 'sha256:abc123',
+          baselined: false,
+        },
+      ],
+      staleBaselineEntries: [],
+      summary: {
+        total: 1,
+        errors: 1,
+        warnings: 0,
+        info: 0,
+        baselined: 0,
+        staleBaseline: 0,
+        detectorsTotal: 4,
+        detectorsClean: 3,
+        byDetector: {
+          'dead-checks': 0,
+          'uncovered-surface': 0,
+          'zone-drift': 1,
+          'ci-semantics': 0,
+        },
+      },
+    };
+    mockApiData.set(`${QUALITY_BASE_PATH}${QUALITY_ROUTES.AUDIT}`, auditPayload);
+
+    const enHtml = renderQuality('?tab=audit', 'en');
+    expect(enHtml).toContain('Audit');
+    expect(enHtml).toContain('Unused checks');
+    expect(enHtml).toContain('Repository coverage');
+    expect(enHtml).toContain('Zone alignment');
+    expect(enHtml).toContain('CI consistency');
+    expect(enHtml).not.toContain('AUDIT_ZONE_DRIFT');
+    expect(enHtml).toContain('1 active');
+    expect(enHtml).not.toContain('pnpm kb quality');
+
+    const ruHtml = renderQuality('?tab=audit', 'ru');
+    expect(ruHtml).toContain('Аудит');
+    expect(ruHtml).toContain('Неиспользуемые проверки');
+    expect(ruHtml).toContain('Покрытие репозитория');
+    expect(ruHtml).toContain('Согласованность зон');
+    expect(ruHtml).toContain('Согласованность CI');
+    expect(ruHtml).not.toContain('Мета-аудит');
+    expect(ruHtml).not.toContain('Чистые детекторы');
+    expect(ruHtml).not.toContain('в базе');
+    expect(ruHtml).not.toContain('объект');
+    expect(ruHtml).not.toContain('pnpm kb quality');
   });
 });

@@ -16,11 +16,9 @@ import { writeCheckResult } from './lib/check-result.mjs';
  *   DEVSERVICES_PORT_DISAGREE  same service name has different ports across runtime and stand devservices
  *   PROD_NO_COMPOSE_PORT       prod service (compose:true) has no matching ports: in docker-compose
  *   PROD_CONTAINER_MISMATCH    registry container name != docker-compose container_name
- *   PROD_NO_SMOKE_TEST         prod service has no smoke test in deploy.yml
- *   PROD_PORT_MISMATCH         a deploy smoke-test port matches no prod service in the registry
- *   PROD_SMOKE_PATH_MISMATCH   smoke test hits the right port but the wrong path
  *   STALE_PORTS_DOC            docs/ports.md differs from freshly generated content
  *
+ * Production VPS deployment and smoke tests live in kb-labs-infra.
  * Reference: docs/adr/0024-port-allocation-policy.md
  */
 
@@ -33,7 +31,6 @@ import {
   loadDevservices,
   loadComposePorts,
   loadComposeContainers,
-  loadDeploySmokeTests,
   findDevservicesPortConflicts,
   classifyPort,
   renderDoc,
@@ -96,10 +93,9 @@ function validate() {
     });
   }
 
-  // Prod contract — cross-validate against docker-compose + deploy smoke tests
+  // Prod contract — cross-validate against docker-compose (deployment & smoke live in kb-labs-infra)
   const composePorts = loadComposePorts();
   const composeContainers = loadComposeContainers();
-  const smokeTests = loadDeploySmokeTests();
 
   for (const p of registry.prod) {
     if (p.compose) {
@@ -123,44 +119,9 @@ function validate() {
           severity: 'error',
           message: `Prod service "${p.service}" registry container "${p.container}" != docker-compose container_name "${composeContainer}"`,
           file: rel(PATHS.registry),
-          fix: `Set container to "${composeContainer}" in ${rel(PATHS.registry)}, or fix container_name in ${rel(PATHS.compose)} — and ensure deploy.yml rollback uses the same name`,
+          fix: `Set container to "${composeContainer}" in ${rel(PATHS.registry)}, or fix container_name in ${rel(PATHS.compose)}`,
         });
       }
-    }
-
-    // Rule: PROD_NO_SMOKE_TEST / PROD_SMOKE_PATH_MISMATCH
-    const smokeAtPort = smokeTests.find((s) => Number(s.port) === Number(p.port));
-    if (!smokeAtPort) {
-      issues.push({
-        check: CHECK_NAME,
-        severity: 'error',
-        message: `Prod service "${p.service}" (port ${p.port}) has no smoke test in deploy.yml`,
-        file: rel(PATHS.deploy),
-        fix: `Add  check "${p.service}" "http://localhost:${p.port}${p.smoke_path}"  to the smoke-test step`,
-      });
-    } else if (smokeAtPort.path !== p.smoke_path) {
-      issues.push({
-        check: CHECK_NAME,
-        severity: 'error',
-        message: `Smoke test for port ${p.port} hits "${smokeAtPort.path}" but registry smoke_path is "${p.smoke_path}"`,
-        file: rel(PATHS.deploy),
-        fix: `Change the smoke test path to "${p.smoke_path}" (or update smoke_path in ${rel(PATHS.registry)})`,
-      });
-    }
-  }
-
-  // Rule: PROD_PORT_MISMATCH — a smoke test whose port matches no prod entry
-  // (catches "deploy still points at the old port")
-  const prodPorts = new Set(registry.prod.map((p) => Number(p.port)));
-  for (const s of smokeTests) {
-    if (!prodPorts.has(Number(s.port))) {
-      issues.push({
-        check: CHECK_NAME,
-        severity: 'error',
-        message: `Smoke test "${s.name}" targets port ${s.port}, which matches no prod service in the registry`,
-        file: rel(PATHS.deploy),
-        fix: `Update the smoke test port to match infra/port-registry.yaml, or add the service to the prod list`,
-      });
     }
   }
 

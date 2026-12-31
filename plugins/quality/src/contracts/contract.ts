@@ -8,6 +8,14 @@ export const pluginContractsManifest = {
   contractsVersion,
   artifacts: {},
   commands: {
+    'quality:audit:show': {
+      id: 'quality:audit:show',
+      description: 'Run kb-devkit meta-audit across dead checks, uncovered surfaces, zone drift, and CI semantics.',
+      examples: [
+        'kb quality audit show --json',
+        'kb quality audit show --only zone-drift --severity error --json',
+      ],
+    },
     'quality:brief:show': {
       id: 'quality:brief:show',
       description: 'Return pre-edit file budget headroom, hotspot guidance, and zone import rules for target paths or package.',
@@ -80,6 +88,12 @@ export const pluginContractsManifest = {
           method: 'GET',
           path: QUALITY_ROUTES.STANDARDS,
           description: 'Engineering standards ledger across providers, debt ceilings, and dead-code hygiene.',
+        },
+        'quality.rest.audit': {
+          id: 'quality.rest.audit',
+          method: 'GET',
+          path: QUALITY_ROUTES.AUDIT,
+          description: 'Pass-through kb-devkit meta-audit of checks, uncovered surfaces, zone drift, and CI semantics.',
         },
         'quality.rest.settings.get': {
           id: 'quality.rest.settings.get',

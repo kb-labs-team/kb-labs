@@ -11,8 +11,8 @@ const relevantPatterns = [
   /^\.github\/(?:workflows\/|actions\/kb-create-install\/)/,
   /^\.goreleaser(?:[.-].*|\/.*)?$/,
   /^scripts\/ci\//,
-  /^\.kb\/(?:compatibility\.json|release\/)/,
-  /^e2e\/(?:kb-create|install-flow|_global|shared|scripts|platform|journey|publisher|delivery|deploy)\//,
+  /^\.kb\/release\//,
+  /^e2e\/(?:kb-create|_global|shared|scripts|platform|journey|publisher|delivery|deploy)\//,
   /^e2e\/docker-compose(?:\.[^/]+)?\.yml$/,
 ];
 
@@ -50,7 +50,12 @@ function selectLauncherContracts(plan) {
     paths.push(...change.paths);
   }
 
-  return plan.warnings.length > 0 || paths.some((file) => relevantPatterns.some((pattern) => pattern.test(file)) || !isKnownUnrelated(file));
+  const warningTriggersLauncher = plan.warnings.some((w) => {
+    const file = typeof w?.file === 'string' ? w.file : '';
+    if (!file) return true;
+    return relevantPatterns.some((pattern) => pattern.test(file)) || !isKnownUnrelated(file);
+  });
+  return warningTriggersLauncher || paths.some((file) => relevantPatterns.some((pattern) => pattern.test(file)) || !isKnownUnrelated(file));
 }
 
 exports.selectLauncherContracts = selectLauncherContracts;

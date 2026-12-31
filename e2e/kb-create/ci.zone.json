@@ -5,9 +5,7 @@
     "tools/kb-create/**",
     "e2e/kb-create/**",
     ".github/actions/kb-create-install/**",
-    ".kb/release/**",
-    ".kb/compatibility.json",
-    "e2e/install-flow/**"
+    ".kb/release/**"
   ],
   "suites": ["e2e-kb-create"]
 }

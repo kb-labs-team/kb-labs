@@ -242,7 +242,12 @@ export interface RegistryCatalogVersion {
   publishedAt: string;
   integrity: string;
   primaryKind: EntityKind;
+  channel?: string;
+  visibility?: string;
   yanked?: boolean;
+  yankReason?: string;
+  sizeBytes?: number;
+  releaseNotes?: string;
   meta?: RegistryCatalogMeta;
 }
 
@@ -252,8 +257,25 @@ export interface RegistryCatalogPackage {
   authorHandle: string;
   name: string;
   primaryKind: EntityKind;
+  stableVersion?: string;
+  channels?: Record<string, { version: string; updatedAt: string; revision?: number }>;
+  deprecated?: boolean;
+  deprecateMessage?: string;
+  trust?: string;
   meta: RegistryCatalogMeta;
   versions: RegistryCatalogVersion[];
+}
+
+/** Explicit Registry-only installation request shared across CLI, Host, and Studio. */
+export interface RegistryInstallRequest {
+  /** Exact canonical `identity@version` spec. */
+  spec: string;
+  /** Permit installing a lower valid non-yanked version (default: false). */
+  allowDowngrade?: boolean;
+  /** Atomically replace an active local `--link` entry without deleting source files (default: false). */
+  replaceLink?: boolean;
+  /** Optimistic concurrency guard returning 409 if current installed version drifted. */
+  expectedCurrentVersion?: string;
 }
 
 export interface RegistryCatalogStatus {

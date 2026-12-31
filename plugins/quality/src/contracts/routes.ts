@@ -14,6 +14,8 @@ export const QUALITY_ROUTES = {
   HOTSPOTS: '/hotspots',
   /** GET /standards */
   STANDARDS: '/standards',
+  /** GET /audit?refresh=true|1&only=csv&severity=error|warning|info */
+  AUDIT: '/audit',
   /** GET /history?branch=...&limit=... */
   HISTORY: '/history',
   /** POST /providers/refresh */

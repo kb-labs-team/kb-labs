@@ -31,27 +31,27 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { permissionSetAllows } from '../../core/contracts/dist/index.js'
-import { createErrorEnvelope } from '../../core/platform/dist/index.js'
+import { permissionSetAllows } from '@kb-labs/core-contracts'
+import { createErrorEnvelope } from '@kb-labs/core-platform'
 import {
   InMemoryCache,
   InMemoryEventBus,
   createInMemoryDocumentDatabase,
   createInMemoryKVStore,
-} from '../../core/platform/dist/inmemory/index.js'
-import { NoOpLogger } from '../../core/platform/dist/noop/index.js'
-import { decodeVerifiedForwardedHeaders } from '../../core/plugin-execution/dist/index.js'
-import { mountRoutes } from '../../core/plugin-execution/dist/http/index.js'
-import { createProjectRegistry } from '../../core/project-registry/dist/index.js'
-import { startGateway } from '../../services/gateway/app/dist/index.js'
+} from '@kb-labs/core-platform/inmemory'
+import { NoOpLogger } from '@kb-labs/core-platform/noop'
+import { decodeVerifiedForwardedHeaders } from '@kb-labs/plugin-execution'
+import { mountRoutes } from '@kb-labs/plugin-execution/http'
+import { createProjectRegistry } from '@kb-labs/core-project-registry'
+import { startGateway } from '@kb-labs/gateway-app'
 import {
   BUILTIN_ROLE_IDS,
   ProviderRegistry,
   createEmailPasswordProvider,
   recoverOwner,
-} from '../../services/gateway/auth/dist/index.js'
-import { createProjectsRoutes } from '../../services/host/app/dist/index.js'
-import { registerPluginRegistryRoutes } from '../../shared/http/dist/index.js'
+} from '@kb-labs/gateway-auth'
+import { createProjectsRoutes } from '@kb-labs/host-app'
+import { registerPluginRegistryRoutes } from '@kb-labs/shared-http'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, '../..')
@@ -1340,7 +1340,7 @@ async function main() {
     })
 
     // Hash helper using the real credentials store via createUserAuthService / password policy
-    const { createPasswordHash } = await import('../../services/gateway/auth/dist/index.js').catch(() => ({}))
+    const { createPasswordHash } = await import('@kb-labs/gateway-auth').catch(() => ({}))
     const setLocalPassword = async (userId, password) => {
       if (typeof createPasswordHash === 'function') {
         await providerDeps.credentials.setCredential({

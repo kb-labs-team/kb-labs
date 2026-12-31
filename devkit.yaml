@@ -74,6 +74,7 @@ workspace:
         - "e2e/studio"
         - "e2e/rest-api"
         - "e2e/mcp"
+        - "e2e/auth"
       language: typescript
       preset: e2e-suite
 
@@ -293,7 +294,6 @@ presets:
     dependencies:
       check_links: true
       check_circular: true
-      check_version_consistency: true
       allowed_kb_deps:
         - "@kb-labs/sdk"
         - "@kb-labs/devkit"
@@ -340,7 +340,6 @@ presets:
     dependencies:
       check_links: true
       check_circular: true
-      check_version_consistency: true
 
   # Candidate fixtures only require the manifest identity consumed by packers.
   candidate-fixture:
@@ -366,7 +365,6 @@ presets:
     dependencies:
       check_links: true
       check_circular: true
-      check_version_consistency: true
       allowed_kb_deps:
         - "@kb-labs/sdk"
         - "@kb-labs/sdk/*"
@@ -458,32 +456,12 @@ presets:
       required_files:
         - go.mod
         - Makefile
-    go:
-      min_version: "1.22"
 
   # All TypeScript package presets inherit the runtime-only construction boundary.
   backend-construction-boundary:
     dependencies:
       forbidden_kb_imports:
         - "@kb-labs/plugin-execution-factory/construct"
-
-# ──────────────────────────────────────────────────────────────────────────────
-# STRUCTURE CHECKS — plugin/core package conventions
-# ──────────────────────────────────────────────────────────────────────────────
-
-structure_checks:
-  # Core packages MUST have contracts/ (types/) as foundation
-  core:
-    scope: "core"
-    required_packages:
-      - name: types
-        description: "Base type definitions for entire platform"
-        rules:
-          - no_runtime_deps
-      - name: contracts
-        description: "Platform contracts"
-        rules:
-          - no_runtime_deps
 
 # ──────────────────────────────────────────────────────────────────────────────
 # SCAFFOLDING — kb-devkit generate <template> --dest <path> --name <pkg-name>
@@ -569,7 +547,7 @@ ciZones:
     paths: [.github, scripts/ci, infra/devkit, devkit.yaml, pnpm-workspace.yaml, package.json, pnpm-lock.yaml]
   - id: core-sdk-shared
     label: Core / SDK / shared
-    paths: [core, sdk, shared, contracts]
+    paths: [core, sdk, shared]
   - id: services-cli-adapters
     label: Services / CLI / adapters
     paths: [services, cli, adapters]
@@ -917,7 +895,7 @@ tasks:
         - "package.json"
       outputs: []
 
-    - categories: [ts-lib, ts-app]
+    - categories: [ts-lib, ts-app, adapter, studio-ui-kit]
       command: vitest run --passWithNoTests
       inputs:
         - "src/**"
@@ -978,7 +956,7 @@ tasks:
         - "^build"
 
   test:coverage:
-    - categories: [ts-lib, ts-app]
+    - categories: [ts-lib, ts-app, adapter, studio-ui-kit]
       command: npx vitest run --passWithNoTests --coverage
       inputs:
         - "src/**"
@@ -1336,6 +1314,7 @@ custom_checks:
   - name: seo-lint
     run: node sites/web/scripts/seo-check.mjs
     on: [check]
+    anchor_packages: ["kb-labs-web"]
 
   # Docs structural audit for @kb-labs/docs-site.
   # Rules sourced from sites/web/apps/docs/CONVENTIONS.md.
@@ -1432,6 +1411,7 @@ custom_checks:
   - name: manifest-command-naming
     run: node scripts/checks/check-manifest-command-naming.mjs 1>&2
     on: [check]
+    anchor_packages: ["@kb-labs/devkit"]
 
 # ──────────────────────────────────────────────────────────────────────────────
 # COVERAGE THRESHOLDS

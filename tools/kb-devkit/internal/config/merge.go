@@ -121,9 +121,6 @@ func mergePresets(base, child Preset) Preset {
 	if child.Deps.CheckCircular {
 		result.Deps.CheckCircular = true
 	}
-	if child.Deps.CheckVersionConsistency {
-		result.Deps.CheckVersionConsistency = true
-	}
 	if len(child.Deps.AllowedKbDeps) > 0 {
 		result.Deps.AllowedKbDeps = child.Deps.AllowedKbDeps
 	}
@@ -150,11 +147,6 @@ func mergePresets(base, child Preset) Preset {
 	}
 	if child.Deps.IsolatePeers {
 		result.Deps.IsolatePeers = true
-	}
-
-	// Go
-	if child.Go.MinVersion != "" {
-		result.Go.MinVersion = child.Go.MinVersion
 	}
 
 	return result

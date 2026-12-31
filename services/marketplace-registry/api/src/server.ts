@@ -86,7 +86,7 @@ export async function createRegistryServer(opts: RegistryServerOptions): Promise
         if (code === 'TARBALL_TOO_LARGE' || code === 'INVALID_MANIFEST' || code === 'INVALID_METADATA' || code === 'INVALID_CHANNEL') {
           return reply.code(422).send({ error: 'UnprocessableEntity', code, message: err.message, ...(hint ? { hint } : {}) });
         }
-        if (code === 'FORBIDDEN' || code === 'VERSION_YANKED' || code === 'OFFICIAL_NAMESPACE_FORBIDDEN') {
+        if (code === 'FORBIDDEN' || code === 'VERSION_YANKED' || code === 'OFFICIAL_NAMESPACE_FORBIDDEN' || code === 'PUBLISHER_PERMISSION_REQUIRED') {
           return reply.code(403).send({ error: 'Forbidden', code, message: err.message, ...(hint ? { hint } : {}) });
         }
         if (err.statusCode === 401) {

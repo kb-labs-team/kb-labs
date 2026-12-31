@@ -20,6 +20,7 @@ export type {
   RegistryCatalogSummary,
   RegistryCatalogPackage,
   RegistryCatalogVersion,
+  RegistryInstallRequest,
   MarketplaceAdapterConfigHint,
   MarketplaceAdapterMeta,
   MarketplaceEntryWithId,

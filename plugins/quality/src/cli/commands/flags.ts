@@ -159,3 +159,45 @@ export interface RatchetSyncFlags {
   'request-id'?: string;
   json?: boolean;
 }
+
+export const auditShowFlags = {
+  only: {
+    type: 'string' as const,
+    description: 'Comma-separated detector IDs to include (dead-checks, uncovered-surface, zone-drift, ci-semantics).',
+  },
+  severity: {
+    type: 'string' as const,
+    choices: ['error', 'warning', 'info'] as const,
+    description: 'Filter findings by severity (error, warning, info).',
+  },
+  refresh: {
+    type: 'boolean' as const,
+    description: 'Bypass cached audit snapshot and rerun kb-devkit audit.',
+  },
+  strict: {
+    type: 'boolean' as const,
+    description: 'Fail with exit code 1 when any active error, warning, or unavailable/error audit state occurs.',
+  },
+  'no-baseline': {
+    type: 'boolean' as const,
+    description: 'Ignore .kb/devkit-audit-baseline.json and report all findings as active.',
+  },
+  'include-baselined': {
+    type: 'boolean' as const,
+    description: 'Include baselined findings in returned lists while preserving summary counts.',
+  },
+  json: {
+    type: 'boolean' as const,
+    description: 'Return structured JSON payload.',
+  },
+};
+
+export interface AuditShowFlags {
+  only?: string;
+  severity?: string;
+  refresh?: boolean;
+  strict?: boolean;
+  'no-baseline'?: boolean;
+  'include-baselined'?: boolean;
+  json?: boolean;
+}

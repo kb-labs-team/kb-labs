@@ -1,5 +1,5 @@
 ---
-description: Turn a product intent ("users should be able to…", a bug report, a feature idea) into a change through product cases first — case, then tests top-down, then code. Use at the start of any task that changes user-visible behavior of KB Labs.
+description: Turn a product intent ("users should be able to…", a bug report, a feature idea) into a change product-first (JTBD, deployment modes, role model), then product cases, UI/UX design, architecture, zero-mock full-path TDD, and 4-gate acceptance. Use at the start of any task that changes user-visible behavior of KB Labs.
 name: intent-flow
 paths:
     - docs/qa/scenarios/**

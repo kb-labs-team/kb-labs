@@ -1,0 +1,432 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "fingerprint": "sha256:1b3448156abe1f7977e9cd50f85c5fea74c39ea17bc2f1b1a5ac852d3c66b50a",
+      "id": "AUDIT_MANUAL_ONLY_TASK_VARIANT",
+      "detector": "ci-semantics",
+      "target": "task:build[5]",
+      "message": "Task variant build[5] is marked manualOnly: true and skipped from automatic runs."
+    },
+    {
+      "fingerprint": "sha256:50d00b9b7650d2b54f0e3d89960f9566d2b38fc2ca711e14c819affd6de48a17",
+      "id": "AUDIT_MANUAL_ONLY_TASK_VARIANT",
+      "detector": "ci-semantics",
+      "target": "task:lint[2]",
+      "message": "Task variant lint[2] is marked manualOnly: true and skipped from automatic runs."
+    },
+    {
+      "fingerprint": "sha256:5bb01e0cea07778d5a4907f5518d150e52e9b074456c4d7ab5111219e448139a",
+      "id": "AUDIT_MANUAL_ONLY_TASK_VARIANT",
+      "detector": "ci-semantics",
+      "target": "task:test:coverage:go[0]",
+      "message": "Task variant test:coverage:go[0] is marked manualOnly: true and skipped from automatic runs."
+    },
+    {
+      "fingerprint": "sha256:b40d87806d91a1b1d4d0dcf9ac04fa99426ba52b6d27f4c66230907d67e134e9",
+      "id": "AUDIT_MANUAL_ONLY_TASK_VARIANT",
+      "detector": "ci-semantics",
+      "target": "task:test[7]",
+      "message": "Task variant test[7] is marked manualOnly: true and skipped from automatic runs."
+    },
+    {
+      "fingerprint": "sha256:f31c38de40ffd90914821c0380beec059ac65a2a662b15127b91e1844c456af6",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/agents",
+      "message": "Package \"@kb-labs/agents\" (plugins/agents) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:915022cf1e70a6f136e6e7b3bd0334ea60f40aded8d4965794a6f687ab755886",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/analytics",
+      "message": "Package \"@kb-labs/analytics\" (plugins/analytics) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:a2f6a14cefca9dc46b68ab8a7d5efaf5fb5908ba5269d0da020547cf8643a9b6",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/clickup",
+      "message": "Package \"@kb-labs/clickup\" (plugins/clickup) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:cfcc6cd6a0d607008cceca201bd5717a4188b90612a1572d521f881553f80ea5",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/commit",
+      "message": "Package \"@kb-labs/commit\" (plugins/commit) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:c3b1886ae5a84ca1afdf9f6a083ce8a0709acfd319b4713568561b7531aacd45",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/devlink",
+      "message": "Package \"@kb-labs/devlink\" (plugins/devlink) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:d196985d0aba42e89529fec73e533c2e961f93316b94023d716ca5483d927cb1",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/finops",
+      "message": "Package \"@kb-labs/finops\" (plugins/finops) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:d6f24be56ea7732b4af024ae06d3db163776e541091ceb0f5b70e8eb3ca08314",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/github",
+      "message": "Package \"@kb-labs/github\" (plugins/github) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:b52802867b552bdcd2a33e893fb89676bd4b283aeec1a6faa1c13816bfd585b0",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/inbox",
+      "message": "Package \"@kb-labs/inbox\" (plugins/inbox) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:5d551b15b6bca6b1d23f26bd50418dc9f07d53db21512e75ba8576221913539c",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/infra-worker",
+      "message": "Package \"@kb-labs/infra-worker\" (plugins/infra-worker) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:d5860276ea3ad19fa1b58b7fe29979cecdc30537f8d5183103c4e1cabd9d2068",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/marketplace-registry",
+      "message": "Package \"@kb-labs/marketplace-registry\" (plugins/marketplace-registry) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:de24dcf5e5d4158a4f8994434d0792695eb570a6ec7ef5eef67bc0d7f3fa6457",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/mind",
+      "message": "Package \"@kb-labs/mind\" (plugins/mind) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:d2d12e6a7a4cec36cc43e779829c5a415aae9f35eb2f2801be16812cde21f7a2",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/ops",
+      "message": "Package \"@kb-labs/ops\" (plugins/ops) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:381070ad7667effb8372a9bbdc2f107581e9a55097e26a92ce58aaf1da3aea71",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/preview",
+      "message": "Package \"@kb-labs/preview\" (plugins/preview) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:be9a3ab9ea794e99c3bec90e3f6cc5021134eed34448ad2697dabcb0f6e876c4",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/qa",
+      "message": "Package \"@kb-labs/qa\" (plugins/qa) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:d9e64cf6ab3480a80ef9de8a352cb2552af9df793388eaa4fb90d6eb6d3afd5e",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/quality",
+      "message": "Package \"@kb-labs/quality\" (plugins/quality) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:3cdefddfff30851237fe76cd897da372bb097464ea9694bd2c58690fc7d28dcd",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/release",
+      "message": "Package \"@kb-labs/release\" (plugins/release) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:965e1882c6515e28a65fa1a7e2783327cafbca74bded289d2d2c3474955640c4",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/site-tools",
+      "message": "Package \"@kb-labs/site-tools\" (plugins/site-tools) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:8d087949fd1cacf27b9d1ce83be6557e2f6ac5a17e07281823e89409f9e8dba5",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/steward",
+      "message": "Package \"@kb-labs/steward\" (plugins/steward) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:bb6617ec064e0c12ff74b38cfa94ca5353c6d4d3754cd7b90a4f92f3a75287b0",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/studio-app",
+      "message": "Package \"@kb-labs/studio-app\" (studio/app) defines a lint script but category \"spa\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:590eae545a41174d2d5819d4bdc04be1956a23d7e7dd899d5645b4d5326dcf61",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/studio-ui-kit",
+      "message": "Package \"@kb-labs/studio-ui-kit\" (studio/ui-kit) defines a lint script but category \"studio-ui-kit\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:f60c3762de6e5ddc68fcb3cc58984eb10b92c400d78d08ab29c2abf03611c69e",
+      "id": "AUDIT_SLEEPING_LINT_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/viewer",
+      "message": "Package \"@kb-labs/viewer\" (plugins/viewer) defines a lint script but category \"plugin-entry\" has no automatic tasks.lint variant."
+    },
+    {
+      "fingerprint": "sha256:26f02e562b7d75b3aa5b991aee6bb471b8ebddab8b3f0f2fe4b787333cc7492c",
+      "id": "AUDIT_SLEEPING_TEST_SUITE",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/core-runtime",
+      "message": "Package \"@kb-labs/core-runtime\" (core/runtime) contains test files but category \"core-runtime\" has no automatic tasks.test variant."
+    },
+    {
+      "fingerprint": "sha256:61ea0d6484df887000299939545c0299764f13f5a9cf1dd2098c4d6209d0950d",
+      "id": "AUDIT_SLEEPING_TEST_SUITE",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/docs-site",
+      "message": "Package \"@kb-labs/docs-site\" (sites/web/apps/docs) contains test files but category \"site-app\" has no automatic tasks.test variant."
+    },
+    {
+      "fingerprint": "sha256:03e4b1d59636f142eac2f0a3bd693c3e9fddac72d48a2d283dc649b04d32a18e",
+      "id": "AUDIT_SLEEPING_TEST_SUITE",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/e2e-auth",
+      "message": "Package \"@kb-labs/e2e-auth\" (e2e/auth) contains test files but category \"e2e-suite\" has no automatic tasks.test variant."
+    },
+    {
+      "fingerprint": "sha256:51a174fecae03711d0dfc5244988917a8549fb8eb0414d8bf264e6a9f9c1da05",
+      "id": "AUDIT_SLEEPING_TEST_SUITE",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/e2e-marketplace",
+      "message": "Package \"@kb-labs/e2e-marketplace\" (e2e/marketplace) contains test files but category \"plugin-e2e-suite\" has no automatic tasks.test variant."
+    },
+    {
+      "fingerprint": "sha256:2bfa3199e8078ac58fce62cc94eeb15e1d0f8b3fee7b23678da67b96c50bf121",
+      "id": "AUDIT_SLEEPING_TEST_SUITE",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/e2e-marketplace-registry",
+      "message": "Package \"@kb-labs/e2e-marketplace-registry\" (e2e/marketplace-registry) contains test files but category \"e2e-suite\" has no automatic tasks.test variant."
+    },
+    {
+      "fingerprint": "sha256:13ecdcae99d928de9ca234e6f5734a23fb4e0e637e2a96d0c3f6217291a75e49",
+      "id": "AUDIT_SLEEPING_TEST_SUITE",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/e2e-mind",
+      "message": "Package \"@kb-labs/e2e-mind\" (e2e/mind) contains test files but category \"plugin-e2e-suite\" has no automatic tasks.test variant."
+    },
+    {
+      "fingerprint": "sha256:7154c8d47ec4e0c918fd24960b831e4b943882c878e847769fc3309408d0f380",
+      "id": "AUDIT_SLEEPING_TEST_SUITE",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/e2e-plugins",
+      "message": "Package \"@kb-labs/e2e-plugins\" (e2e/plugins) contains test files but category \"plugin-e2e-suite\" has no automatic tasks.test variant."
+    },
+    {
+      "fingerprint": "sha256:36c3cdcb98a12cd552d950741b95e13cb6e84eb3335eeb668256d86455c640c2",
+      "id": "AUDIT_SLEEPING_TEST_SUITE",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/e2e-rest-api",
+      "message": "Package \"@kb-labs/e2e-rest-api\" (e2e/rest-api) contains test files but category \"e2e-suite\" has no automatic tasks.test variant."
+    },
+    {
+      "fingerprint": "sha256:3aa129c31a3484b85666ef03d9ff1f65b154af458707b3f205ab80c0ae31e453",
+      "id": "AUDIT_SLEEPING_TEST_SUITE",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/e2e-services",
+      "message": "Package \"@kb-labs/e2e-services\" (e2e/services) contains test files but category \"e2e-suite\" has no automatic tasks.test variant."
+    },
+    {
+      "fingerprint": "sha256:c6fea074710160850d915dcd6429ece68c3582a992ae0694f433d57ee19ca999",
+      "id": "AUDIT_SLEEPING_TEST_SUITE",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/e2e-workflows",
+      "message": "Package \"@kb-labs/e2e-workflows\" (e2e/workflows) contains test files but category \"plugin-e2e-suite\" has no automatic tasks.test variant."
+    },
+    {
+      "fingerprint": "sha256:90e297c66a3fab20f67b21e4e1d86890fe3623274afebdb5581c42fe2e9840c6",
+      "id": "AUDIT_SLEEPING_TEST_SUITE",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/studio-app",
+      "message": "Package \"@kb-labs/studio-app\" (studio/app) contains test files but category \"spa\" has no automatic tasks.test variant."
+    },
+    {
+      "fingerprint": "sha256:78a7bb2dbcc0bf748d6a92bb85c045c06550287004677dba5612fd9533096c9e",
+      "id": "AUDIT_SLEEPING_TEST_SUITE",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/web-site",
+      "message": "Package \"@kb-labs/web-site\" (sites/web/apps/web) contains test files but category \"site-app\" has no automatic tasks.test variant."
+    },
+    {
+      "fingerprint": "sha256:c639ca8f0e7a1537d3c3df7bd170427f0b65d5b215715075c64f1eea9d5f54e9",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/agents",
+      "message": "Package \"@kb-labs/agents\" (plugins/agents) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:b567f58c0db89aed4b2e886fa8d6a03b0977b85a283bf131443055139267db86",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/analytics",
+      "message": "Package \"@kb-labs/analytics\" (plugins/analytics) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:ba8ddc27bd11df4c735193c92c715ede02c96ee2ad4beee616b7218a381b484b",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/clickup",
+      "message": "Package \"@kb-labs/clickup\" (plugins/clickup) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:6dc78dd6268f9a0b7fa4d369576403d798a182057cd97c0cc741d42bea4b3add",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/commit",
+      "message": "Package \"@kb-labs/commit\" (plugins/commit) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:34f116b40638ec061d8e40dbf901c622ca8be7aba9fbc79d5fc500bfef5b1ca5",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/devlink",
+      "message": "Package \"@kb-labs/devlink\" (plugins/devlink) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:f7934b768c996e8590324795730e32fb462a517a75264d8ec5c2f4d2d9ed4ee6",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/finops",
+      "message": "Package \"@kb-labs/finops\" (plugins/finops) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:c57d3ef5e0e418b277afea0d24f05a230fc09df4438bb425cf1a9af764d3e190",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/github",
+      "message": "Package \"@kb-labs/github\" (plugins/github) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:e6c90dbc81cc7f9e68027f9b1f432c6b1387e797dd81f93c4d5505b82ecf6d2b",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/inbox",
+      "message": "Package \"@kb-labs/inbox\" (plugins/inbox) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:7e4f8d914d42df916df5390cf11e793c7890390e1804f06e0cc20d7ac8a73799",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/infra-worker",
+      "message": "Package \"@kb-labs/infra-worker\" (plugins/infra-worker) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:99f523d383ba26f0b413503cae40acbbaef4f46fa84725c740320c4c6e6ace3d",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/marketplace-registry",
+      "message": "Package \"@kb-labs/marketplace-registry\" (plugins/marketplace-registry) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:2f958d37f9b54133ece0af492e4703d1935019cd2b2f5fe9250761823987e65d",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/mind",
+      "message": "Package \"@kb-labs/mind\" (plugins/mind) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:2f7682d2df153d42201880c8dc3ba4690c449aac615449db7b465629a780a17b",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/ops",
+      "message": "Package \"@kb-labs/ops\" (plugins/ops) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:2677db9f64d5253777c4fadb74cc839fae6070d8126d5a45c255e76559498ae1",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/preview",
+      "message": "Package \"@kb-labs/preview\" (plugins/preview) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:8594766ee2b3d4cefbade69f4740bfd59f006c7ce17f3abecd28ab40d494ac7b",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/qa",
+      "message": "Package \"@kb-labs/qa\" (plugins/qa) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:7a3035acd4e10c57587e120db599f0acf3ee2537123c45d9f64293495061b7f7",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/quality",
+      "message": "Package \"@kb-labs/quality\" (plugins/quality) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:4b1aad98d8655bd9d365375c5e1a9249abe08073d3feab1a1c9cf341d78e824a",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/release",
+      "message": "Package \"@kb-labs/release\" (plugins/release) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:0a30c0224a35943ab7ef53af1abab7db63eda62715d6944f8f48987f140afafb",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/site-tools",
+      "message": "Package \"@kb-labs/site-tools\" (plugins/site-tools) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:ef5076e882240a6a5f11aaf5d33521f5bddaf3cd59c954ff95d868dc26c49db0",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/steward",
+      "message": "Package \"@kb-labs/steward\" (plugins/steward) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:6db58e271ef39fc71baabb7baa6db317f17bbeab623672358b4b227eb738827d",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/studio-app",
+      "message": "Package \"@kb-labs/studio-app\" (studio/app) defines a type-check script but category \"spa\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:d769e7e2864927b7b3562bdd2b2b0e005143760ebe06f222cfd28fb2e98cbf6f",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/studio-ui-kit",
+      "message": "Package \"@kb-labs/studio-ui-kit\" (studio/ui-kit) defines a type-check script but category \"studio-ui-kit\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:86fe58dc1e83d1f18266e23f5d7a622f3488a37e5ecfd4e966d72605e8ebe7dc",
+      "id": "AUDIT_SLEEPING_TYPECHECK_SCRIPT",
+      "detector": "uncovered-surface",
+      "target": "@kb-labs/viewer",
+      "message": "Package \"@kb-labs/viewer\" (plugins/viewer) defines a type-check script but category \"plugin-entry\" has no automatic tasks.type-check variant."
+    },
+    {
+      "fingerprint": "sha256:2afb6b68965c274957ac8f565a9cf656d306343e576d3ccd9788d08aa343c92f",
+      "id": "AUDIT_UNCOVERED_PACKAGE_DIR",
+      "detector": "uncovered-surface",
+      "target": "infra/devkit/cmd/kb-devkit",
+      "message": "Workspace directory \"infra/devkit/cmd/kb-devkit\" contains a manifest but is not matched by devkit.yaml workspace.categories or workspace.exclude."
+    },
+    {
+      "fingerprint": "sha256:2fe83e79ddb6ebcc415266ce04462abece440268574f13d2300104fb5d53a259",
+      "id": "AUDIT_UNCOVERED_PACKAGE_DIR",
+      "detector": "uncovered-surface",
+      "target": "sdk/sdk/test/packed-consumer",
+      "message": "Workspace directory \"sdk/sdk/test/packed-consumer\" contains a manifest but is not matched by devkit.yaml workspace.categories or workspace.exclude."
+    },
+    {
+      "fingerprint": "sha256:3d0361b20bfc61c5d1d6942afc6b18608651ab1b6df638569b445324f57a38a7",
+      "id": "AUDIT_UNCOVERED_PACKAGE_DIR",
+      "detector": "uncovered-surface",
+      "target": "tools/release/rc-smoke-image",
+      "message": "Workspace directory \"tools/release/rc-smoke-image\" contains a manifest but is not matched by devkit.yaml workspace.categories or workspace.exclude."
+    }
+  ]
+}

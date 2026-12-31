@@ -63,6 +63,7 @@ describe('@kb-labs/quality Manifest V3 & Contracts governance', () => {
       'filter',
       'file',
       'standard',
+      'rule',
       'q',
     ]);
 
@@ -94,6 +95,7 @@ describe('@kb-labs/quality Manifest V3 & Contracts governance', () => {
   it('complies with CLI verb naming, non-hyphenated segments, mutate --json flag, and contract parity', () => {
     const commands = manifest.cli?.commands ?? [];
     expect(commands.map((c) => c.path)).toEqual([
+      'quality audit show',
       'quality brief show',
       'quality diff',
       'quality debt list',
@@ -114,7 +116,7 @@ describe('@kb-labs/quality Manifest V3 & Contracts governance', () => {
 
     const semverPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-.]+)?(?:\+[0-9A-Za-z-.]+)?$/;
     expect(semverPattern.test(contractsVersion)).toBe(true);
-    expect(Object.keys(pluginContractsManifest.api.rest.routes)).toHaveLength(13);
-    expect(manifest.rest?.routes).toHaveLength(13);
+    expect(Object.keys(pluginContractsManifest.api.rest.routes)).toHaveLength(14);
+    expect(manifest.rest?.routes).toHaveLength(14);
   });
 });

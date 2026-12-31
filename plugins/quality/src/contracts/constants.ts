@@ -23,6 +23,7 @@ export const CACHE_KEYS = {
   STANDARDS: 'quality:snap:standards',
   DEVKIT_DEPS: 'quality:snap:devkit-deps',
   DEVKIT_CHECK: 'quality:snap:devkit-check',
+  DEVKIT_AUDIT: 'quality:snap:devkit-audit',
   KNIP: 'quality:snap:knip',
   PROVIDER_EPOCH: 'quality:provider-epoch',
   LOCK_PREFIX: 'quality:lock:',

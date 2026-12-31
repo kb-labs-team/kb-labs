@@ -1,7 +1,7 @@
 {
   "source": "core/platform/src/error-envelope/errors.catalog.json",
   "version": 1,
-  "totalCodes": 333,
+  "totalCodes": 334,
   "environmentVariables": [
     "KB_API_TOKEN",
     "KB_AUTH_NO_BROWSER",
@@ -2388,6 +2388,16 @@
           "httpStatus": 500,
           "message": "A deployment wave did not complete.",
           "hint": "Inspect the reported service failures, fix their cause, then rerun `kb-deploy apply`."
+        },
+        {
+          "code": "KB_DEVKIT_AUDIT_FAILED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 500,
+          "message": "Workspace governance audit found active issues.",
+          "hint": "Review the audit findings, fix them or update the baseline only for pre-existing debt, then rerun `kb-devkit audit`."
         },
         {
           "code": "KB_DEVKIT_CHECK_EXECUTION_FAILED",

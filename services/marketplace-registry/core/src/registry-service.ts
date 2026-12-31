@@ -115,7 +115,15 @@ function parsePromotionMarkerPath(
 type StoredRegistryEntry = RegistryEntry & {
   committedPromotions?: CommittedChannelPromotion[];
   _writeFenceToken?: number;
+  legacyAuthorNamespaceId?: string;
 };
+
+interface HandleOwnerRecord {
+  handle: string;
+  publisherId: string;
+  createdAt: string;
+  migratedFromNamespaceId?: string;
+}
 
 interface WriteLockEntry {
   owner: string;
@@ -663,14 +671,26 @@ export class RegistryService {
           { code: 'VERSION_ALREADY_EXISTS' },
         );
       }
+      await this.ensureHandleOwnerRecord(authorHandle, authorNamespaceId);
     } else {
-      const entries = await this.loadResolveEntries();
-      const handleOwner = entries.find(candidate => candidate.authorHandle.toLowerCase() === authorHandle.toLowerCase());
-      if (handleOwner && handleOwner.authorNamespaceId !== authorNamespaceId) {
+      const persistedOwner = await this.loadHandleOwner(authorHandle);
+      if (persistedOwner && persistedOwner.publisherId !== authorNamespaceId) {
         throw Object.assign(
           new Error(`Namespace ${authorNamespaceId} does not own handle ${authorHandle}`),
           { code: 'FORBIDDEN' },
         );
+      }
+      if (!persistedOwner) {
+        const entries = await this.loadResolveEntries();
+        const handleOwner = entries.find(candidate => candidate.authorHandle.toLowerCase() === authorHandle.toLowerCase());
+        if (handleOwner && handleOwner.authorNamespaceId !== authorNamespaceId) {
+          await this.ensureHandleOwnerRecord(handleOwner.authorHandle, handleOwner.authorNamespaceId);
+          throw Object.assign(
+            new Error(`Namespace ${authorNamespaceId} does not own handle ${authorHandle}`),
+            { code: 'FORBIDDEN' },
+          );
+        }
+        await this.claimHandleOwner(authorHandle, authorNamespaceId);
       }
     }
 
@@ -835,6 +855,7 @@ export class RegistryService {
     channel: RegistryChannel,
     req: PromoteChannelRequest,
     updatedBy?: string,
+    options?: { callerPublisherId?: string },
   ): Promise<PromoteChannelResponse> {
     validateReadAddress(authorHandle, name);
     validateChannel(channel);
@@ -861,6 +882,12 @@ export class RegistryService {
     return this.withHandleLock(authorHandle, () =>
       this.withDistributedWriteLock(authorHandle, name, async (writeLock) => {
         const entry = await this.requireEntry(authorHandle, name);
+        if (options?.callerPublisherId !== undefined && entry.authorNamespaceId !== options.callerPublisherId) {
+          throw Object.assign(
+            new Error(`Namespace ${options.callerPublisherId} does not own ${authorHandle}/${name}`),
+            { code: 'FORBIDDEN' },
+          );
+        }
         const targetVersion = entry.versions.find(v => v.version === req.version);
         if (!targetVersion) {
           throw Object.assign(new Error(`Version ${req.version} not found`), { code: 'VERSION_NOT_FOUND' });
@@ -1811,7 +1838,181 @@ export class RegistryService {
     });
   }
 
+  /**
+   * Idempotently migrate legacy tenant-keyed ownership (`authorNamespaceId`)
+   * to explicit `RegistryPublisherPrincipal` IDs and persist the `_handles/` index.
+   */
+  async migratePublisherOwnership(
+    mapping: ReadonlyMap<string, string> | Readonly<Record<string, string>>,
+  ): Promise<{ migratedPackages: number; skippedPackages: number; migratedHandles: number }> {
+    const lookup = (id: string): string | undefined =>
+      mapping instanceof Map ? mapping.get(id) : (mapping as Readonly<Record<string, string>>)[id];
+
+    const allPaths = await this.storage.list(`${STORAGE_PREFIX}/packages/`);
+    const metaPaths = allPaths.filter((p) => p.endsWith('/meta.json'));
+
+    let migratedPackages = 0;
+    let skippedPackages = 0;
+    let migratedHandles = 0;
+    let rebuildRequired = false;
+    const touchedHandles = new Map<string, { handle: string; from: string; to: string }>();
+
+    for (const metaPath of metaPaths) {
+      const raw = await this.storage.read(metaPath);
+      if (!raw) { continue; }
+      const parsed = JSON.parse(raw.toString('utf8')) as StoredRegistryEntry;
+      const mappedFromCurrent = lookup(parsed.authorNamespaceId);
+      const alreadyMigratedFrom = parsed.legacyAuthorNamespaceId
+        ? lookup(parsed.legacyAuthorNamespaceId)
+        : undefined;
+
+      // Recoverable idempotency: if a previous run migrated meta.json before failing
+      // to write _handles/<handle>.json or rebuild the index, keep tracking this handle.
+      if (alreadyMigratedFrom && parsed.authorNamespaceId === alreadyMigratedFrom) {
+        touchedHandles.set(parsed.authorHandle.toLowerCase(), {
+          handle: parsed.authorHandle,
+          from: parsed.legacyAuthorNamespaceId!,
+          to: alreadyMigratedFrom,
+        });
+        if (parsed.visibility === 'public') {
+          rebuildRequired = true;
+        }
+        skippedPackages += 1;
+        continue;
+      }
+
+      if (!mappedFromCurrent || mappedFromCurrent === parsed.authorNamespaceId) {
+        skippedPackages += 1;
+        continue;
+      }
+
+      const previousOwner = parsed.authorNamespaceId;
+      await this.withHandleLock(parsed.authorHandle, () =>
+        this.withDistributedWriteLock(parsed.authorHandle, parsed.name, async (writeLock) => {
+          const latest = await this.loadEntry(parsed.authorHandle, parsed.name);
+          if (!latest) {
+            skippedPackages += 1;
+            return;
+          }
+          if (latest.authorNamespaceId === mappedFromCurrent && latest.legacyAuthorNamespaceId === previousOwner) {
+            touchedHandles.set(latest.authorHandle.toLowerCase(), {
+              handle: latest.authorHandle,
+              from: previousOwner,
+              to: mappedFromCurrent,
+            });
+            if (latest.visibility === 'public') { rebuildRequired = true; }
+            skippedPackages += 1;
+            return;
+          }
+          if (latest.authorNamespaceId !== previousOwner) {
+            skippedPackages += 1;
+            return;
+          }
+          const updated: StoredRegistryEntry = {
+            ...latest,
+            authorNamespaceId: mappedFromCurrent,
+            legacyAuthorNamespaceId: latest.legacyAuthorNamespaceId ?? previousOwner,
+            _writeFenceToken: (latest._writeFenceToken ?? 0) + 1,
+            updatedAt: new Date().toISOString(),
+          };
+          await this.saveEntry(latest.authorHandle, latest.name, updated, {
+            writeLock,
+            expectedWriteFenceToken: latest._writeFenceToken ?? 0,
+          });
+          await this.invalidateCaches(latest.authorHandle, latest.name);
+          migratedPackages += 1;
+          if (latest.visibility === 'public') { rebuildRequired = true; }
+          touchedHandles.set(latest.authorHandle.toLowerCase(), {
+            handle: latest.authorHandle,
+            from: previousOwner,
+            to: mappedFromCurrent,
+          });
+        }),
+      );
+    }
+
+    for (const { handle, from, to } of touchedHandles.values()) {
+      await this.withHandleLock(handle, async () => {
+        const existingOwner = await this.loadHandleOwner(handle);
+        if (!existingOwner || existingOwner.publisherId === from) {
+          const record: HandleOwnerRecord = {
+            handle: existingOwner?.handle ?? handle.toLowerCase(),
+            publisherId: to,
+            createdAt: existingOwner?.createdAt ?? new Date().toISOString(),
+            migratedFromNamespaceId: existingOwner?.migratedFromNamespaceId ?? from,
+          };
+          await this.storage.write(this.handleOwnerPath(handle), Buffer.from(JSON.stringify(record)));
+          migratedHandles += 1;
+        }
+      });
+    }
+
+    if (rebuildRequired) {
+      await this.rebuildIndex();
+    }
+
+    return { migratedPackages, skippedPackages, migratedHandles };
+  }
+
   // ── Private helpers ────────────────────────────────────────────────────────
+
+  private handleOwnerPath(handle: string): string {
+    return `${STORAGE_PREFIX}/_handles/${handle.toLowerCase()}.json`;
+  }
+
+  private async loadHandleOwner(handle: string): Promise<HandleOwnerRecord | null> {
+    const raw = await this.storage.read(this.handleOwnerPath(handle));
+    if (!raw) { return null; }
+    return JSON.parse(raw.toString('utf8')) as HandleOwnerRecord;
+  }
+
+  private async ensureHandleOwnerRecord(handle: string, publisherId: string): Promise<void> {
+    const existing = await this.loadHandleOwner(handle);
+    if (existing) { return; }
+    const record: HandleOwnerRecord = {
+      handle: handle.toLowerCase(),
+      publisherId,
+      createdAt: new Date().toISOString(),
+    };
+    const payload = Buffer.from(JSON.stringify(record));
+    if (typeof this.storage.writeIfNotExists === 'function') {
+      await this.storage.writeIfNotExists(this.handleOwnerPath(handle), payload);
+    } else {
+      await this.storage.write(this.handleOwnerPath(handle), payload);
+    }
+  }
+
+  private async claimHandleOwner(handle: string, publisherId: string): Promise<void> {
+    const record: HandleOwnerRecord = {
+      handle: handle.toLowerCase(),
+      publisherId,
+      createdAt: new Date().toISOString(),
+    };
+    const payload = Buffer.from(JSON.stringify(record));
+    if (typeof this.storage.writeIfNotExists === 'function') {
+      const claimed = await this.storage.writeIfNotExists(this.handleOwnerPath(handle), payload);
+      if (!claimed) {
+        const owner = await this.loadHandleOwner(handle);
+        if (owner && owner.publisherId !== publisherId) {
+          throw Object.assign(
+            new Error(`Namespace ${publisherId} does not own handle ${handle}`),
+            { code: 'FORBIDDEN' },
+          );
+        }
+      }
+      return;
+    }
+    const existing = await this.loadHandleOwner(handle);
+    if (existing && existing.publisherId !== publisherId) {
+      throw Object.assign(
+        new Error(`Namespace ${publisherId} does not own handle ${handle}`),
+        { code: 'FORBIDDEN' },
+      );
+    }
+    if (!existing) {
+      await this.storage.write(this.handleOwnerPath(handle), payload);
+    }
+  }
 
   private metaPath(handle: string, name: string): string {
     return `${STORAGE_PREFIX}/packages/${handle}/${name}/meta.json`;
