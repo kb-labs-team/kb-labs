@@ -219,6 +219,15 @@ func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperation
 	if sourcesErr != nil {
 		return nil, contracts.NewDiag(contracts.CodeApplyFailed, "The installed Marketplace source configuration could not be read.", "Run `kb-create status` to inspect the source configuration, repair the installed configuration, then retry `kb-create doctor`.", sourcesErr)
 	}
+	cacheRoot, cacheErr := layout.SharedRuntimePath(".kb/v2/cache")
+	if cacheErr != nil {
+		cacheRoot = ""
+	}
+	loopbackEntries, loopbackErr := doctor.InspectMarketplaceLockLoopback(platformRoot, cacheRoot)
+	if loopbackErr != nil {
+		return nil, contracts.NewDiag(contracts.CodeApplyFailed, "The installed Marketplace lock could not be inspected.", "Inspect `.kb/marketplace.lock`, then retry `kb-create doctor`.", loopbackErr)
+	}
+	response.MarketplaceLoopback = loopbackEntries
 	installation := doctor.InspectInstallation(platformRoot, state)
 	if in.Executable != "" && shimClassification.Kind != shim.ClassificationOwned {
 		hint := "Run `" + contracts.ShellCommand("kb-create", "doctor", "--fix", "--platform-root", root) + "` to repair the command shim."
@@ -249,7 +258,14 @@ func executeDoctor(_ context.Context, input doctorCommandInput) (doctorOperation
 		platform = in.inspectPlatform()
 	}
 	response.Installation, response.Platform = &installation, &platform
-	response.OK = !doctor.HasErrors(response.Findings) && installation.OK && platform.OK
+	loopbackHealthy := true
+	for _, entry := range loopbackEntries {
+		if entry.Classification == doctor.LoopbackClassificationMissingArchive || entry.Classification == doctor.LoopbackClassificationIntegrityMismatch {
+			loopbackHealthy = false
+			break
+		}
+	}
+	response.OK = !doctor.HasErrors(response.Findings) && installation.OK && platform.OK && loopbackHealthy
 	response.Installed = installation.OK
 	for _, check := range platform.Checks {
 		if check.ID == "host-process" && check.OK {

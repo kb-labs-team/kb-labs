@@ -199,9 +199,6 @@ func TestYAMLUnmarshalErrorsAndMapping(t *testing.T) {
 				Deps: yamlDeps{
 					CheckLinks: true,
 				},
-				Go: yamlGo{
-					MinVersion: "1.22",
-				},
 			},
 		},
 		Custom: []yamlCustomCheck{
@@ -239,7 +236,7 @@ func TestYAMLUnmarshalErrorsAndMapping(t *testing.T) {
 	}
 
 	preset := mapPreset(raw.Presets["custom"])
-	if !preset.TSup.MustUsePreset || !preset.ESLint.MustUsePreset || preset.Go.MinVersion != "1.22" {
+	if !preset.TSup.MustUsePreset || !preset.ESLint.MustUsePreset {
 		t.Fatalf("mapPreset = %+v", preset)
 	}
 }

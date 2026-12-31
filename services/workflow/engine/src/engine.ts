@@ -16,7 +16,22 @@ import {
   type WorkflowEventName,
   type TerminalRunState,
 } from '@kb-labs/workflow-constants'
-import type { ActivityService, ActivityContext, ActivityStatus, ICache, IDocumentDatabase, IStorage, IEventBus, ILogger, IAnalytics, ISnapshotManager, Unsubscribe } from '@kb-labs/core-platform'
+import {
+  computeLogExpiresAt,
+  resolveLogRetention,
+  type ActivityService,
+  type ActivityContext,
+  type ActivityStatus,
+  type ICache,
+  type IDocumentDatabase,
+  type IStorage,
+  type IEventBus,
+  type ILogger,
+  type IAnalytics,
+  type ISnapshotManager,
+  type LogRetentionPolicy,
+  type Unsubscribe,
+} from '@kb-labs/core-platform'
 import type { ClassifiedFailure, RetryPolicyConfig } from '@kb-labs/core-contracts'
 import { isProcessIdentityAlive } from '@kb-labs/plugin-contracts'
 import { classifyFailure, decideRetry } from '@kb-labs/core-retry'
@@ -36,9 +51,16 @@ import { EventBusBridge, type WorkflowEvent } from './event-bus'
 import { WorkflowLoader } from './workflow-loader'
 import type { SecretProvider } from './secrets'
 import type { CreateRunInput, EngineLogger, RunContext, SubmitAutomationInput, SubmitAutomationResult } from './types'
-import { RunSnapshotStorage, type RunSnapshot } from './run-snapshot'
+import {
+  RunSnapshotStorage,
+  WORKFLOW_SNAPSHOT_TTL_MS,
+  sweepExpiredStoragePrefix,
+  withStoragePathLock,
+  type RunSnapshot,
+} from './run-snapshot'
 import { ProjectScopedCache } from './project-scoped-cache'
-import { workflowDeadLetterCacheKey } from './dead-letter-key'
+import { workflowDeadLetterIdentity } from './dead-letter-key'
+import { workflowDeadLetterPath, workflowProjectDeadLetterPrefix } from './project-run-storage.js'
 
 export interface WorkflowAncillaryFailure {
   operation: string
@@ -81,6 +103,8 @@ export interface WorkflowEngineOptions {
   storage: IStorage
   /** Authoritative workflow run state and retry intent for the project daemon. */
   documentDatabase?: IDocumentDatabase
+  /** Optional log retention policy shared with `logPersistence` for durable workflow audit events. */
+  logRetention?: LogRetentionPolicy
   /** Platform event bus adapter (REQUIRED) */
   events: IEventBus
   /** Platform logger (REQUIRED) */
@@ -125,12 +149,15 @@ export class WorkflowEngine {
   private readonly pendingActivityApprovals = new Set<string>()
   private readonly retryTasks = new Set<Promise<void>>()
   private readonly deferredRetrySelections = new Map<string, number>()
+  private retryAdmissionBackoffUntil = 0
   private readonly activityProgressUpdates = new Map<string, Promise<void>>()
   private readonly pendingActivityProjections = new Set<string>()
   private readonly activeConcurrencyRuns = new Map<string, string>()
   private readonly uncertainRecoveryLeases = new Map<string, string>()
   private disposing = false
   private activityDeliveryRunning = false
+  private artifactSweepTimer: ReturnType<typeof setInterval> | null = null
+  private artifactSweepInFlight: Promise<void> | null = null
 
   constructor(options: WorkflowEngineOptions) {
     const projectCache = new ProjectScopedCache(options.cache, options.projectId)
@@ -170,14 +197,63 @@ export class WorkflowEngine {
     this.events = new EventBusBridge(options.events, this.logger)
     this.loader = new WorkflowLoader(this.logger, this.secretProvider)
     this.maxWorkflowDepth = options.maxWorkflowDepth ?? 2
-    this.snapshotStorage = new RunSnapshotStorage(projectCache, this.logger)
+    this.snapshotStorage = new RunSnapshotStorage(options.storage, options.projectId, this.logger, projectCache)
+    this.scheduleArtifactSweep()
+  }
+
+  private scheduleArtifactSweep(): void {
+    // Non-overlapping startup + daily sweep for expired snapshots & DLQ artifacts.
+    const runSweep = () => {
+      if (this.disposing) { return }
+      void this.sweepExpiredArtifacts().catch((error: unknown) => {
+        this.logger.warn('Workflow artifact expiry sweep failed', {
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
+    }
+    const startupTimer = setTimeout(runSweep, 30_000)
+    startupTimer.unref?.()
+    this.artifactSweepTimer = setInterval(runSweep, 6 * 60 * 60 * 1000)
+    this.artifactSweepTimer.unref?.()
+  }
+
+  async sweepExpiredArtifacts(now: number = Date.now()): Promise<{ snapshots: number; dlq: number }> {
+    if (this.artifactSweepInFlight) {
+      await this.artifactSweepInFlight
+      return { snapshots: 0, dlq: 0 }
+    }
+    let result = { snapshots: 0, dlq: 0 }
+    const sweep = (async () => {
+      const snapshots = await this.snapshotStorage.sweepExpired(now)
+      const dlq = await sweepExpiredStoragePrefix(
+        this.options.storage,
+        workflowProjectDeadLetterPrefix(this.options.projectId),
+        now,
+        this.logger,
+      )
+      result = { snapshots, dlq }
+    })().finally(() => {
+      if (this.artifactSweepInFlight === sweep) {
+        this.artifactSweepInFlight = null
+      }
+    })
+    this.artifactSweepInFlight = sweep
+    await sweep
+    return result
   }
 
   async dispose(): Promise<void> {
     this.disposing = true
+    if (this.artifactSweepTimer) {
+      clearInterval(this.artifactSweepTimer)
+      this.artifactSweepTimer = null
+    }
     // A retry is a producer from timer registration through its final enqueue.
     // Preserve its backoff and await it before releasing engine resources.
-    await Promise.allSettled(this.retryTasks)
+    await Promise.allSettled([
+      ...this.retryTasks,
+      ...(this.artifactSweepInFlight ? [this.artifactSweepInFlight] : []),
+    ])
     this.pendingActivityApprovals.clear()
   }
 
@@ -241,7 +317,24 @@ export class WorkflowEngine {
     const updated = await this.stateStore.finishRun(runId, status, mutate)
     if (updated) {
       await this.reconcileTerminalActivity(updated)
-      this.logger.info('Workflow run terminal state persisted', { runId, status })
+      const triggerActor = updated.trigger?.actor
+      const tenantId = updated.activityTenantId ?? updated.tenantId
+      const isAutomation = updated.trigger?.type === 'schedule' || updated.trigger?.type === 'webhook' || updated.trigger?.type === 'push' || updated.trigger?.type === 'workflow'
+      const actorType = isAutomation ? 'automation' : triggerActor ? 'user' : 'system'
+      await this.emitWorkflowAudit('Workflow run terminal state persisted', {
+        origin: 'platform',
+        event: 'workflow.completed',
+        outcome: status === 'success' ? 'success' : status === 'cancelled' ? 'cancelled' : 'failure',
+        ...(tenantId ? { tenantId } : {}),
+        actorType,
+        ...(triggerActor ? { actorId: triggerActor } : {}),
+        executorType: 'worker',
+        runId,
+        status,
+        targetType: 'workflow',
+        targetId: updated.name,
+        ...(this.options.projectId ? { projectId: this.options.projectId } : {}),
+      })
     }
     return updated
   }
@@ -325,6 +418,24 @@ export class WorkflowEngine {
     if (run.metadata?.concurrencyGroup) {
       this.activeConcurrencyRuns.set(run.id, run.metadata.concurrencyGroup)
     }
+    const triggerActor = input.trigger?.actor
+    const tenantId = run.activityTenantId ?? run.tenantId
+    const isAutomation = input.trigger?.type === 'schedule' || input.trigger?.type === 'webhook' || input.trigger?.type === 'push' || input.trigger?.type === 'workflow'
+    const actorType = isAutomation ? 'automation' : triggerActor ? 'user' : 'system'
+    await this.emitWorkflowAudit('Workflow run triggered', {
+      origin: 'platform',
+      event: 'workflow.triggered',
+      outcome: 'success',
+      ...(tenantId ? { tenantId } : {}),
+      actorType,
+      ...(triggerActor ? { actorId: triggerActor } : {}),
+      executorType: 'worker',
+      runId: run.id,
+      targetType: 'workflow',
+      targetId: run.name,
+      ...(this.options.projectId ? { projectId: this.options.projectId } : {}),
+      triggerType: input.trigger?.type,
+    })
     await this.scheduler.scheduleRun(run)
 
     return run
@@ -492,6 +603,39 @@ export class WorkflowEngine {
       }
       return
     }
+  }
+
+  private async emitWorkflowAudit(message: string, fields: Record<string, unknown>): Promise<void> {
+    if (this.options.documentDatabase) {
+      try {
+        const ts = Date.now()
+        const logId = randomUUID()
+        const level = fields.outcome === 'failure' ? 'warn' : 'info'
+        const eventFields = { eventId: logId, ...fields }
+        const resolved = resolveLogRetention(
+          { level, source: 'workflow', fields: eventFields },
+          this.options.logRetention,
+        )
+        const expiresAt = computeLogExpiresAt(ts, resolved.maxAgeMs)
+        await this.options.documentDatabase.insertOne('logs', {
+          logId,
+          timestamp: ts,
+          ...(expiresAt !== undefined ? { expiresAt } : {}),
+          level,
+          message,
+          source: 'workflow',
+          fields: expiresAt === undefined ? { ...eventFields, retentionUnlimited: true } : eventFields,
+        })
+        return
+      } catch (err) {
+        this.logger.warn('Failed to durably persist workflow audit event', {
+          event: fields.event,
+          runId: fields.runId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+    this.logger.info(message, fields)
   }
 
   private logActivityFailure(error: unknown): void {
@@ -2455,6 +2599,71 @@ export class WorkflowEngine {
   }
 
   /**
+   * Subscribe to in-process enqueue/reschedule wake-up notifications so a
+   * single worker dispatcher can back off while idle and wake immediately when
+   * work arrives (`S-480.2`).
+   */
+  onWorkAvailable(listener: (delayMs?: number) => void): () => void {
+    return this.scheduler.onEnqueue(listener)
+  }
+
+  /**
+   * Return milliseconds until the earliest pending durable retry or deferred
+   * selection becomes eligible, so the worker dispatcher bounds idle sleep.
+   */
+  async getNextRetryDelayMs(): Promise<number | null> {
+    const now = Date.now()
+    let earliest: number | null = null
+    for (const [id, until] of this.deferredRetrySelections) {
+      if (until <= now) {
+        this.deferredRetrySelections.delete(id)
+        return 0
+      }
+      if (earliest === null || until < earliest) {
+        earliest = until
+      }
+    }
+    if (this.options.documentDatabase) {
+      const registrationId = this.options.projectAdmission?.registrationId
+      const earliestDurableAt = await this.stateStore.getEarliestRetryAt(registrationId)
+      if (earliestDurableAt !== null) {
+        if (earliestDurableAt > now) {
+          if (earliest === null || earliestDurableAt < earliest) {
+            earliest = earliestDurableAt
+          }
+        } else {
+          if (now < this.retryAdmissionBackoffUntil) {
+            if (earliest === null || this.retryAdmissionBackoffUntil < earliest) {
+              earliest = this.retryAdmissionBackoffUntil
+            }
+          } else {
+            const dueRuns = await this.stateStore.getDueRetryRuns(registrationId, now)
+            for (const run of dueRuns) {
+              if (!this.ownsRun(run)) { continue }
+              for (const job of run.jobs) {
+                if (!hasPendingWorkflowRetry(job)) { continue }
+                if (job.retryIntent.dueAt <= now) {
+                  const entryId = `${job.id}:retry:${job.retryIntent.attempt}`
+                  if (!this.deferredRetrySelections.has(entryId)) {
+                    return 0
+                  }
+                } else if (earliest === null || job.retryIntent.dueAt < earliest) {
+                  earliest = job.retryIntent.dueAt
+                }
+              }
+            }
+          }
+          const futureDurableAt = await this.stateStore.getEarliestRetryAt(registrationId, now)
+          if (futureDurableAt !== null && (earliest === null || futureDurableAt < earliest)) {
+            earliest = futureDurableAt
+          }
+        }
+      }
+    }
+    return earliest === null ? null : Math.max(0, earliest - now)
+  }
+
+  /**
    * Renew this instance's daemon liveness lease. Call once cleanupStaleRuns
    * has decided this instance is safe to proceed, then periodically (see
    * `DAEMON_LEASE_HEARTBEAT_INTERVAL_MS`) for as long as the daemon stays
@@ -3331,12 +3540,11 @@ export class WorkflowEngine {
   private async deadLetterJob(runId: string, jobId: string, error: Error): Promise<void> {
     this.logger.warn('Job dead-lettered after max retries', { runId, jobId })
 
-    const dlqKey = workflowDeadLetterCacheKey(runId, jobId)
+    const dlqPath = workflowDeadLetterPath(this.options.projectId, workflowDeadLetterIdentity(runId, jobId))
     const run = await this.stateStore.getRun(runId)
     const job = run?.jobs.find((j) => j.id === jobId)
-
-    await this.options.cache.set(
-      dlqKey,
+    const now = Date.now()
+    const payload = Buffer.from(
       JSON.stringify({
         runId,
         jobId,
@@ -3345,10 +3553,15 @@ export class WorkflowEngine {
           message: error.message,
           stack: error.stack,
         },
-        timestamp: new Date().toISOString(),
+        timestamp: new Date(now).toISOString(),
+        expiresAt: now + WORKFLOW_SNAPSHOT_TTL_MS,
         attempts: job?.attempt || 0,
       }),
-      7 * 24 * 60 * 60 * 1000 // TTL 7 days
+      'utf8',
+    )
+
+    await withStoragePathLock(this.options.storage, dlqPath, () =>
+      this.options.storage.write(dlqPath, payload),
     )
   }
 
@@ -3447,7 +3660,9 @@ export class WorkflowEngine {
     } catch (error) {
       if (admission.isUnavailable(error)) { return null }
       // A transient registry/storage failure must not discard this dispatch.
-      await this.scheduler.reschedule(entry, 1000)
+      // Requeue immediately (delayMs=0) for direct callers while suppressing
+      // wake-up notification so WorkflowWorker backs off on the thrown error.
+      await this.scheduler.reschedule(entry, 0, { notify: false })
       throw error
     }
   }
@@ -3477,7 +3692,10 @@ export class WorkflowEngine {
     try {
       return admission ? await admission.admit(() => signal?.aborted ? null : candidate) : candidate
     } catch (error) {
-      if (admission?.isUnavailable(error) || admission?.isTransientlyUnavailable?.(error)) { return null }
+      if (admission?.isUnavailable(error) || admission?.isTransientlyUnavailable?.(error)) {
+        this.retryAdmissionBackoffUntil = Date.now() + 1000
+        return null
+      }
       throw error
     }
   }
@@ -3486,7 +3704,9 @@ export class WorkflowEngine {
     if (entry.retryAttempt !== undefined) {
       // The intent remains durable. Delay only this runtime's selection so
       // other jobs can run while preparation or admission is unavailable.
-      this.deferredRetrySelections.set(entry.id, Date.now() + Math.max(1000, delayMs))
+      const effectiveDelayMs = Math.max(1000, delayMs)
+      this.deferredRetrySelections.set(entry.id, Date.now() + effectiveDelayMs)
+      this.scheduler.notifyEnqueued(effectiveDelayMs)
       return
     }
     await this.scheduler.reschedule(entry, delayMs)

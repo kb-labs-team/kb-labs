@@ -69,7 +69,12 @@ export function UIFilterBar({
                 className={styles.mobileFiltersButton}
                 aria-label={filterLabel}
               >
-                {filterLabel}
+                <span>{messages.filters.title}</span>
+                {activeFilterCount > 0 && (
+                  <span className={styles.countPill} aria-hidden="true">
+                    {activeFilterCount}
+                  </span>
+                )}
               </UIButton>
             )}
           </div>

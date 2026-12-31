@@ -26,7 +26,7 @@ import {
   UIMessage,
   UIModal,
   UISelect,
-  UISkeleton,
+  UISkeletonList,
   UISwitch,
   UITooltip,
 } from '@kb-labs/studio-ui-kit';
@@ -278,10 +278,13 @@ export function PlatformAdaptersEditor() {
 
   if (query.isLoading) {
     return (
-      <div role="status">
-        <p>{t('admin.platform.loading', undefined, 'Loading platform configuration…')}</p>
-        <UISkeleton active lines={6} />
-      </div>
+      <UISkeletonList
+        sections={3}
+        rows={3}
+        avatar="square"
+        trailing="meta"
+        label={t('admin.platform.loading', undefined, 'Loading platform configuration…')}
+      />
     );
   }
 
@@ -420,7 +423,7 @@ export function PlatformAdaptersEditor() {
         phase: 'waiting-boot',
       });
     } catch (error) {
-      if (error instanceof KBError && error.code === 'KB_RESTART_WORK_IN_FLIGHT') {
+      if (error instanceof KBError && (error.code === 'KB_RESTART_WORK_IN_FLIGHT' || error.code === 'KB_HOST_ACTIVE_WORK')) {
         const rawItems = error.envelope?.details?.items;
         const items: ActiveWorkItem[] = Array.isArray(rawItems)
           ? rawItems.filter(
@@ -764,13 +767,9 @@ export function PlatformAdaptersEditor() {
               )}
               {draft.binding === DISABLED_BINDING && (
                 <p className={styles.fieldDesc}>
-                  {locale === 'ru'
-                    ? 'Провайдер не выбран. '
-                    : 'No provider selected. '}
+                  {t('admin.platform.noProviderSelected', undefined, 'No provider selected.')}{' '}
                   <Link to="/marketplace?kind=adapter">
-                    {locale === 'ru'
-                      ? 'Установить адаптер из Маркетплейса →'
-                      : 'Install an adapter from Marketplace →'}
+                    {t('admin.platform.installAdapterFromMarketplace', undefined, 'Install an adapter from Marketplace')}
                   </Link>
                 </p>
               )}

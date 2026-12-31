@@ -54,6 +54,8 @@ export const PERMISSIONS = Object.freeze({
   ACCOUNT_WRITE: 'account:write',
   PLATFORM_SETTINGS_READ: 'platform-settings:read',
   PLATFORM_SETTINGS_WRITE: 'platform-settings:write',
+  /** Apply platform updates and restart the installation (browser-operator only, ADR-0073). */
+  PLATFORM_UPDATES_MANAGE: 'platform-updates:manage',
   /** Create, edit, and delete custom RBAC role definitions (ADR-0063). */
   IAM_ROLES_MANAGE: 'iam:roles:manage',
   /** Manage organization users, role bindings, and invitations (ADR-0063). */
@@ -66,8 +68,14 @@ export const PERMISSIONS = Object.freeze({
   PROJECT_AUTOMATIONS_MANAGE: 'project:automations:manage',
   /** Manage privileged installation-wide authentication providers (Owner step-up, ADR-0063). */
   AUTH_PROVIDERS_MANAGE: 'auth:providers:manage',
+  /** Read platform-originated audit trail events in allowed org/project scope. */
+  AUDIT_READ: 'audit:read',
+  /** Read technical/operational logs in allowed org/project scope. */
+  LOGS_READ: 'logs:read',
   /** Perform administrative mutations on Marketplace Registry (ADR-0063). */
   REGISTRY_ADMIN: 'registry:admin',
+  /** Publish and manage own packages in Marketplace Registry (ADR-0063). */
+  REGISTRY_PUBLISH: 'registry:publish',
 } as const);
 
 /**

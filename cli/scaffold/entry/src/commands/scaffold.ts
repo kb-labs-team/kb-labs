@@ -38,6 +38,7 @@ export async function resolveTemplatesRoot(moduleUrl = import.meta.url): Promise
 
 const SCAFFOLD_FLAGS = [
   { name: 'scope', description: 'npm scope, e.g. @my-org' },
+  { name: 'author', description: 'publisher handle for standalone external plugins (sets @<handle>/<name>)' },
   { name: 'blocks', description: 'comma-separated block ids to include' },
   { name: 'out', description: 'custom output directory' },
   { name: 'force', description: 'overwrite existing output directory' },
@@ -45,6 +46,7 @@ const SCAFFOLD_FLAGS = [
 ];
 
 interface ScaffoldFlags {
+  author?: string;
   blocks?: string;
   force?: boolean;
   'dry-run'?: boolean;
@@ -235,13 +237,108 @@ async function runDefault(
     return validationError(`Invalid name "${nameArg}": ${problem}`, 'Name must be lowercase, no spaces, valid npm package name.');
   }
 
-  let rendered: Awaited<ReturnType<typeof renderScaffold>>;
+  const entity = await loadEntity(templatesRoot, entityArg);
+
+  const entityModeDefault = entity.variables.find((v) => v.name === 'mode')?.default;
+  const resolvedMode = (input.mode ?? (typeof entityModeDefault === 'string' ? entityModeDefault : 'standalone')) as
+    | 'in-workspace'
+    | 'standalone';
+
+  let normalizedAuthor: string | undefined;
+  let derivedScope: string | undefined;
+  if (input.author !== undefined) {
+    if (entityArg !== 'plugin' && entityArg !== 'adapter') {
+      return validationError(
+        `Flag --author is only supported for "plugin" and "adapter" scaffolds, not "${entityArg}".`,
+        'Use `kb scaffold run plugin <name> --author <handle>` or `kb scaffold run adapter <name> --author <handle>`.',
+      );
+    }
+    if (resolvedMode !== 'standalone') {
+      return validationError(
+        'Flag --author is only supported in standalone mode.',
+        'Omit `--mode` (standalone is the default) or pass `--mode standalone` to scaffold under your publisher handle.',
+      );
+    }
+    const trimmed = input.author.trim();
+    normalizedAuthor = trimmed.startsWith('@') ? trimmed.slice(1) : trimmed;
+    const authorProblem = runValidator('authorHandle', normalizedAuthor);
+    if (authorProblem) {
+      const hint = /reserved/i.test(authorProblem)
+        ? 'The official @kb-labs/* namespace and platform handles are reserved. Pass your own handle, e.g. `--author alice`.'
+        : 'Use 2–32 lowercase characters (a-z, 0-9, -), starting with a letter and ending with a letter or digit.';
+      return validationError(`Invalid author handle "${input.author}": ${authorProblem}`, hint);
+    }
+    derivedScope = `@${normalizedAuthor}`;
+    if (input.scope !== undefined && input.scope.trim() !== '' && input.scope.trim() !== derivedScope) {
+      return validationError(
+        `Conflicting --author "${input.author}" and --scope "${input.scope}".`,
+        `Omit --scope or set --scope ${derivedScope} to match --author ${normalizedAuthor}.`,
+      );
+    }
+  }
+
+  const vars: Record<string, unknown> = {};
+  for (const v of entity.variables) {
+    if (v.name === 'scope' && (derivedScope !== undefined || input.scope !== undefined)) {
+      vars[v.name] = derivedScope ?? input.scope;
+    } else if (v.name === 'mode' && input.mode !== undefined) {
+      vars[v.name] = input.mode;
+    } else {
+      vars[v.name] = v.default ?? '';
+    }
+  }
+  if (derivedScope !== undefined && vars.scope === undefined) {
+    vars.scope = derivedScope;
+  }
+  if (normalizedAuthor !== undefined) {
+    vars.author = normalizedAuthor;
+  }
+
+  let selectedBlocks: string[];
+  if (input.blocks) {
+    selectedBlocks = input.blocks
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  } else {
+    selectedBlocks = entity.defaults?.blocks ?? entity.blocks.map((b) => b.id);
+  }
+
+  for (const blockId of selectedBlocks) {
+    const block = entity.blocks.find((b) => b.id === blockId);
+    for (const v of block?.variables ?? []) {
+      vars[v.name] = v.default ?? '';
+    }
+  }
+
+  const scope = (vars.scope as string) ?? input.scope ?? '';
+  const mode = resolvedMode;
+
+  const versions = await detectVersions();
+
+  const context: RenderContext = {
+    name: nameArg,
+    scope,
+    vars,
+    blocks: selectedBlocks,
+    mode,
+    versions,
+  };
+
+  let result: Awaited<ReturnType<typeof build>>;
   try {
-    rendered = await renderScaffold(templatesRoot, entityArg, nameArg, input);
+    result = await build({
+      entity,
+      selectedBlockIds: selectedBlocks,
+      context,
+    });
   } catch (error) {
     return handleError(error);
   }
-  const { result, scope, mode } = rendered;
+
+  if (entityArg === 'plugin') {
+    ensureWorkspaceBuildPolicyInFiles(result.files);
+  }
   const outRoot = input.out ?? result.outRoot;
   const state = await inspectTarget(outRoot);
 
@@ -274,10 +371,14 @@ async function runDefault(
     return validationError(message, 'Check the platform with `kb-create status`, then start it with `kb-create start`.');
   }
 
-  const packageDir = relative(ctx.cwd, resolve(ctx.cwd, outRoot)) || '.';
-  const linkPath = /^[A-Za-z0-9_./@-]+$/.test(packageDir)
-    ? packageDir
-    : `'${packageDir.replaceAll("'", "'\\''")}'`;
+  const isSinglePackagePlugin = entityArg === 'plugin' && result.files.some((f) => f.path === 'package.json');
+  const isSinglePackageAdapter = entityArg === 'adapter' && result.files.some((f) => f.path === 'package.json');
+  const rawLinkPath = relative(ctx.cwd, entityArg === 'plugin' && !isSinglePackagePlugin
+    ? resolve(outRoot, 'packages', `${nameArg}-entry`)
+    : outRoot) || '.';
+  const linkPath = /^[A-Za-z0-9_./@-]+$/.test(rawLinkPath)
+    ? rawLinkPath
+    : `'${rawLinkPath.replaceAll("'", "'\\''")}'`;
 
   const timing = Date.now() - start;
 
@@ -298,14 +399,16 @@ async function runDefault(
         ] : entityArg === 'plugin' ? [
           `cd ${outRoot}`,
           'pnpm install',
-          'pnpm -w build',
+          isSinglePackagePlugin ? 'pnpm build' : 'pnpm -w build',
+          ...(isSinglePackagePlugin && mode === 'standalone' ? [`cd ${ctx.cwd}`, 'kb project add .'] : []),
           `kb marketplace link ${linkPath}`,
           `kb ${nameArg} hello`,
+          `${isSinglePackagePlugin && mode === 'standalone' ? 'kb' : 'pnpm kb'} scaffold doctor --path ${dirname(outRoot)}`,
         ] : [
           `cd ${outRoot}`,
           'pnpm install',
-          'pnpm -w build',
-          `kb marketplace link --scope platform --link ${linkPath}`,
+          isSinglePackageAdapter ? 'pnpm build' : 'pnpm -w build',
+          `kb marketplace link --scope platform ${linkPath}`,
           `kb marketplace bind <slot> ${scope ? `${scope}/` : ''}${nameArg}`,
         ],
       },
@@ -329,15 +432,18 @@ export const scaffoldRun = defineSystemCommand({
     'dry-run': { type: 'boolean', description: 'Print the tree that would be written and exit' },
     out: { type: 'string', description: 'Override the output directory' },
     scope: { type: 'string', description: 'npm scope for the generated package' },
+    author: { type: 'string', description: 'Publisher handle for standalone plugins and adapters (sets @<handle>/<name>)' },
     mode: {
       type: 'string',
-      description: 'Layout mode: "in-workspace" (workspace:* deps) or "standalone" (semver deps + pnpm-workspace.yaml)',
+      description: 'Layout mode: "standalone" (default, semver deps) or "in-workspace" (workspace:* deps)',
     },
   },
   examples: [
     'kb scaffold run plugin my-plugin',
-    'kb scaffold run adapter my-llm --blocks base',
+    'kb scaffold run plugin demo --author alice --out ./demo --yes',
+    'kb scaffold run adapter my-llm --author alice --out ./my-llm --yes',
     'kb scaffold run plugin ui --scope @acme --yes',
+    'kb scaffold run plugin demo --mode in-workspace --yes',
     'kb scaffold run plugin demo --dry-run',
   ],
   async handler(ctx, argv, flags) {

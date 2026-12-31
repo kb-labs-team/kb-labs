@@ -11,6 +11,7 @@ import {
   UICodeBlock,
   UIDrawer,
   UIEmptyState,
+  UIIcon,
   UIKeyValueList,
   UIStatusMark,
   UITag,
@@ -237,7 +238,8 @@ export function ReleaseExecutionDrawer({
                         const attUrl = formatAttemptRunUrl(att);
                         return attUrl ? (
                           <a href={attUrl} target="_blank" rel="noreferrer" className="kb-rel-link">
-                            {t('drawer.openRun', undefined, 'Open in GitHub Actions')} ↗
+                            <UIIcon name="external-link" size="xs" />
+                            <span>{t('drawer.openRun', undefined, 'Open in GitHub Actions')}</span>
                           </a>
                         ) : null;
                       })()}
@@ -269,7 +271,8 @@ export function ReleaseExecutionDrawer({
           {execution.runUrl && (
             <div className="kb-rel-drawer-actions">
               <a href={execution.runUrl} target="_blank" rel="noreferrer" className="kb-rel-link">
-                {t('drawer.openRun', undefined, 'Workflow run')} ↗
+                <UIIcon name="external-link" size="xs" />
+                <span>{t('drawer.openRun', undefined, 'Workflow run')}</span>
               </a>
             </div>
           )}

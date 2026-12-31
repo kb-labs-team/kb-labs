@@ -5,16 +5,22 @@ on:
     branches: ['batch/**']
   workflow_dispatch:
     inputs:
-      baseline:
-        description: Optional baseline label recorded in batch metadata
-        required: false
-        type: string
       mode:
         description: Execution mode for kb-journey live gate (validate or live)
         required: false
         type: choice
         options: [validate, live]
         default: validate
+      candidate_artifact:
+        description: Name of the uploaded candidate platform artifact to snapshot (required when mode=live)
+        required: false
+        type: string
+        default: ''
+      candidate_run_id:
+        description: Optional workflow run ID that produced candidate_artifact for cross-run download
+        required: false
+        type: string
+        default: ''
       shard_filter:
         description: Comma-separated shard IDs to run, or "all"
         required: false
@@ -40,8 +46,52 @@ permissions:
   actions: read
 
 jobs:
+  prepare:
+    name: Validate batch inputs and resolve selection
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      selection: ${{ steps.resolve.outputs.selection }}
+      shard_filter: ${{ steps.resolve.outputs.shard_filter }}
+    steps:
+      - name: Validate mode=live requirements
+        env:
+          MODE: ${{ inputs.mode || 'validate' }}
+          CANDIDATE_ARTIFACT: ${{ inputs.candidate_artifact || '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$MODE" == "live" && -z "${CANDIDATE_ARTIFACT}" ]]; then
+            echo "::error::mode=live requires inputs.candidate_artifact before starting batch jobs." >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: scripts/ci/journey-batch-selection.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Resolve batch ref selection
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_SHARD_FILTER: ${{ inputs.shard_filter || 'all' }}
+        run: |
+          set -euo pipefail
+          selection_line="$(node scripts/ci/journey-batch-selection.mjs resolve "$EVENT_NAME" "$REF_NAME")"
+          selection="${selection_line#selection=}"
+          echo "selection=${selection}" >> "$GITHUB_OUTPUT"
+          if [[ "$selection" == cases:* || "$selection" == area:* ]]; then
+            ids="$(node scripts/ci/journey-batch-selection.mjs ids "$selection")"
+            echo "::notice::Partial journey batch selection resolved (${selection} -> ${ids}); forwarding shard_filter='${INPUT_SHARD_FILTER}'."
+          fi
+          echo "shard_filter=${INPUT_SHARD_FILTER}" >> "$GITHUB_OUTPUT"
+
   kb-journey-gate:
     name: kb-journey validate, audit, and unit tests
+    needs: prepare
     uses: ./.github/workflows/kb-journey-gate.yml
     permissions:
       contents: read
@@ -52,6 +102,8 @@ jobs:
     uses: ./.github/workflows/kb-journey-live-gate.yml
     with:
       mode: ${{ inputs.mode || 'validate' }}
+      candidate_artifact: ${{ inputs.candidate_artifact || '' }}
+      candidate_run_id: ${{ inputs.candidate_run_id || '' }}
       shard_filter: ${{ inputs.shard_filter || 'all' }}
       os_filter: ${{ inputs.os_filter || 'all' }}
     permissions:

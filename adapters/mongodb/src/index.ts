@@ -48,19 +48,20 @@ import {
   type AnyBulkWriteOperation,
   type IndexSpecification,
 } from 'mongodb';
-import type {
-  IDocumentDatabase,
-  IDocumentTransaction,
-  BaseDocument,
-  DocumentFilter,
-  DocumentUpdate,
-  FindOptions,
-  ProjectOpts,
-  SignalOpts,
-  EnsureCollectionOpts,
-  IndexSpec,
-  BulkOp,
-  BulkResult,
+import {
+  validateObsoleteIndexes,
+  type IDocumentDatabase,
+  type IDocumentTransaction,
+  type BaseDocument,
+  type DocumentFilter,
+  type DocumentUpdate,
+  type FindOptions,
+  type ProjectOpts,
+  type SignalOpts,
+  type EnsureCollectionOpts,
+  type IndexSpec,
+  type BulkOp,
+  type BulkResult,
 } from '@kb-labs/sdk/adapters';
 
 export { manifest } from './manifest.js';
@@ -494,6 +495,7 @@ export class MongoDBAdapter implements IDocumentDatabase {
 
   async ensureCollection(name: string, opts?: EnsureCollectionOpts): Promise<void> {
     await this.ensureConnected();
+    validateObsoleteIndexes(opts?.indexes, opts?.obsoleteIndexes);
 
     // Idempotent collection creation.
     const existing = await this.db.listCollections({ name }).toArray();
@@ -548,12 +550,61 @@ export class MongoDBAdapter implements IDocumentDatabase {
       }
     }
 
+    if (opts?.obsoleteIndexes && opts.obsoleteIndexes.length > 0) {
+      await this.pruneObsoleteIndexes(name, opts.obsoleteIndexes);
+    }
+
     await this.db.collection<MetaDoc>(META_COLLECTION).updateOne(
       { _id: name },
       { $set: { _id: name, ttlPath: ttlPath ?? undefined, ttlMs: ttlMs ?? undefined } },
       { upsert: true },
     );
     this.meta.set(name, { ttlPath, ttlMs });
+  }
+
+  private async pruneObsoleteIndexes(collection: string, obsoleteIndexes: readonly IndexSpec[]): Promise<void> {
+    const col = this.db.collection(collection);
+    if (typeof col.listIndexes !== 'function' || typeof col.dropIndex !== 'function') {
+      return;
+    }
+    const existing = await col.listIndexes().toArray();
+    for (const idx of obsoleteIndexes) {
+      const targetName = this.indexName(idx);
+      const targetKeys = Object.entries(this.indexKey(idx));
+      const matched = existing.find((candidate) => {
+        if (candidate.name !== targetName || candidate.name === '_id_') {
+          return false;
+        }
+        if (
+          candidate.unique ||
+          candidate.sparse ||
+          candidate.expireAfterSeconds !== undefined ||
+          candidate.partialFilterExpression !== undefined ||
+          candidate.collation !== undefined ||
+          candidate.hidden === true ||
+          candidate.wildcardProjection !== undefined
+        ) {
+          return false;
+        }
+        const candKeys = Object.entries((candidate.key ?? {}) as Record<string, unknown>);
+        return (
+          candKeys.length === targetKeys.length &&
+          candKeys.every(([k, v], i) => k === targetKeys[i]![0] && v === targetKeys[i]![1])
+        );
+      });
+      if (!matched?.name) {
+        continue;
+      }
+      try {
+        await col.dropIndex(matched.name);
+      } catch (err) {
+        const mongoErr = err as { code?: unknown; codeName?: unknown };
+        if (mongoErr?.code === 27 || mongoErr?.codeName === 'IndexNotFound') {
+          continue;
+        }
+        throw err;
+      }
+    }
   }
 
   private indexKey(idx: IndexSpec): Record<string, 1> {

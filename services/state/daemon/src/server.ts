@@ -14,6 +14,7 @@ import { ConsoleLogger } from "@kb-labs/core-platform/inmemory";
 import {
   createHttpLogger,
   logRequestCompleted,
+  resolveRequestKind,
   HttpObservabilityCollector,
   createServiceReadyResponse,
   getListenOptions,
@@ -211,7 +212,10 @@ class StateDaemonRuntime {
           url: request.routeOptions.url ?? request.url,
           operation: "http.request",
         });
-        request.kbLogger.debug("HTTP request started");
+        const requestKind = resolveRequestKind(request, reply);
+        request.kbLogger.debug("HTTP request started", {
+          "http.request_kind": requestKind,
+        });
 
         if (request.headers.origin !== undefined) {
           reply.code(403).send({
@@ -377,7 +381,13 @@ class StateDaemonRuntime {
       });
     });
 
-    server.get("/stats", { config: { kbRequestKind: "probe" } }, async () => this.getBrokerStats());
+    server.get("/stats", { config: { kbRequestKind: "probe" } }, async () => {
+      const stats = await this.getBrokerStats();
+      if (this.broker instanceof AppendOnlyJournalStateBroker) {
+        return { ...stats, journal: this.broker.getJournalStats() };
+      }
+      return stats;
+    });
 
     server.get("/metrics", { config: { kbRequestKind: "probe" } }, async (_request, reply) => {
       const health = await this.getBrokerHealth();
@@ -483,6 +493,36 @@ class StateDaemonRuntime {
       return members;
     });
 
+    server.delete("/state/:key/range", { config: { kbRequestKind: "polling" } }, async (request, reply) => {
+      const { key } = request.params as { key: string };
+      const query = request.query as { min?: unknown; max?: unknown };
+      const parseBound = (raw: unknown): number | null => {
+        if (typeof raw !== "string" || raw.trim().length === 0) {
+          return null;
+        }
+        const parsed = Number(raw);
+        return Number.isFinite(parsed) ? parsed : null;
+      };
+      const min = parseBound(query.min);
+      const max = parseBound(query.max);
+      if (min === null || max === null) {
+        reply.code(400);
+        return {
+          ok: false,
+          error: createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+            message: "Query parameters min and max must be finite numbers.",
+            hint: "Pass numeric min and max query parameters (for example ?min=0&max=1000).",
+          }),
+        };
+      }
+      const removed = await this.observability.observeOperation(
+        "state.zremrangebyscore",
+        () => this.broker.zremrangebyscore(key, min, max),
+      );
+      reply.type("application/json");
+      return { removed };
+    });
+
     server.delete("/state/:key", { config: { kbRequestKind: "polling" } }, async (request, reply) => {
       const { key } = request.params as { key: string };
       await this.observability.observeOperation("state.delete", () =>
@@ -492,7 +532,7 @@ class StateDaemonRuntime {
       return null;
     });
 
-    server.post("/state/clear", async (request, reply) => {
+    server.post("/state/clear", { config: { kbRequestKind: "polling" } }, async (request, reply) => {
       const pattern = (request.query as { pattern?: string }).pattern;
       await this.observability.observeOperation("state.clear", () =>
         this.broker.clear(pattern),

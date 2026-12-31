@@ -103,6 +103,8 @@ async function buildMarketplaceSourcesAndCatalog(platformRoot: string, logger: I
     throw new ErrorEnvelopeError(createErrorEnvelope('KB_CONFIG_INVALID', { details: { path: 'marketplace.sources' } }));
   }
   const artifactCacheRoot = path.join(resolveKbHome(), 'store', 'artifacts');
+  const firstNpmSource = sourcesConfig.find(source => source?.kind === 'npm' && typeof source.url === 'string' && source.url.trim().length > 0);
+  const dependencyRegistryUrl = firstNpmSource?.url;
   const sources = [
     ...sourcesConfig.flatMap(source => {
       if (source?.kind !== 'registry') { return []; }
@@ -118,6 +120,7 @@ async function buildMarketplaceSourcesAndCatalog(platformRoot: string, logger: I
         signingPublicKey: source.signingPublicKey,
         authToken: source.authToken,
         artifactCacheRoot,
+        ...(dependencyRegistryUrl ? { dependencyRegistryUrl } : {}),
       })];
     }),
     ...sourcesConfig.flatMap(source => source?.kind === 'npm'
@@ -154,7 +157,7 @@ export async function createMarketplaceService(
   const platformCfg = isRecord(cfgData.platform) ? cfgData.platform : {};
   const deploymentCfg = isRecord(platformCfg.deployment) ? platformCfg.deployment : {};
   const topology = typeof deploymentCfg.topology === 'string' ? deploymentCfg.topology : undefined;
-  const allowLocalPaths = topology === undefined || topology === 'local';
+  const allowLocalPaths = topology === 'local';
 
   const resolveAdapterSlots = async (packageId: string): Promise<string[]> => {
     const currentConfig = await loadEffectiveConfig({ platformRoot });

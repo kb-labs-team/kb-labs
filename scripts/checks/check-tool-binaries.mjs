@@ -23,11 +23,11 @@ import { execSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 
-const cwd = process.cwd();
+const cwd = process.env.KB_DEVKIT_PACKAGE_DIR || process.cwd();
 const name = basename(cwd);
 
 function git(args) {
-  return execSync(`git ${args}`, { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  return execSync(`git ${args}`, { cwd, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 }
 
 function emit(result) {
@@ -59,6 +59,11 @@ function main() {
   if (changed.length === 0) return emit({ ok: true, items });
 
   const binPath = `${prefix}${name}`;
+  try {
+    git(`ls-files --error-unmatch -- ${name}`);
+  } catch {
+    return emit({ ok: true, items }); // binary is not tracked in git → skip
+  }
   const binChanged = changed.includes(binPath);
   const sourceChanged = changed.some(
     (f) => f !== binPath && /(\.go|\/go\.mod|\/go\.sum|\/Makefile)$/.test(f),

@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -84,6 +85,7 @@ func run() diag.ExitStatus {
 	var controlServer *http.Server
 	controlCredential := os.Getenv(contracts.HostControlCredentialEnv)
 	var controlAddress string
+	shutdownCh := make(chan struct{}, 1)
 	if controlCredential != "" {
 		controlListener, controlErr := net.Listen("tcp", "127.0.0.1:0")
 		if controlErr != nil {
@@ -92,13 +94,109 @@ func run() diag.ExitStatus {
 		}
 		controlAddress = "http://" + controlListener.Addr().String()
 		controlMux := http.NewServeMux()
-		controlMux.HandleFunc("/v1/active-work", func(w http.ResponseWriter, request *http.Request) {
-			if request.Header.Get("Authorization") != "Bearer "+controlCredential {
+		var leaseMu sync.Mutex
+		var leaseState string // "", "draining", "shutting-down"
+		var leaseOwner string
+		var leaseExpires time.Time
+		const leaseTTL = 30 * time.Second
+		readDrainToken := func(w http.ResponseWriter, r *http.Request) (string, bool) {
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusNotFound)
+				return "", false
+			}
+			var body struct {
+				DrainToken string `json:"drainToken"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.DrainToken) == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				return "", false
+			}
+			return body.DrainToken, true
+		}
+		authorize := func(w http.ResponseWriter, r *http.Request) bool {
+			if r.Header.Get("Authorization") != "Bearer "+controlCredential {
 				w.WriteHeader(http.StatusForbidden)
+				return false
+			}
+			return true
+		}
+		controlMux.HandleFunc("/v1/active-work", func(w http.ResponseWriter, request *http.Request) {
+			if !authorize(w, request) {
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, *activeWorkJSON)
+		})
+		controlMux.HandleFunc("/v1/drain", func(w http.ResponseWriter, request *http.Request) {
+			if !authorize(w, request) {
+				return
+			}
+			token, ok := readDrainToken(w, request)
+			if !ok {
+				return
+			}
+			leaseMu.Lock()
+			defer leaseMu.Unlock()
+			if leaseState == "shutting-down" {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			now := time.Now()
+			if leaseState == "draining" && now.Before(leaseExpires) && leaseOwner != token {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			leaseState = "draining"
+			leaseOwner = token
+			leaseExpires = now.Add(leaseTTL)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"draining":true}`))
+		})
+		controlMux.HandleFunc("/v1/undrain", func(w http.ResponseWriter, request *http.Request) {
+			if !authorize(w, request) {
+				return
+			}
+			token, ok := readDrainToken(w, request)
+			if !ok {
+				return
+			}
+			leaseMu.Lock()
+			defer leaseMu.Unlock()
+			if leaseState != "draining" || time.Now().After(leaseExpires) || leaseOwner != token {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			leaseState = ""
+			leaseOwner = ""
+			leaseExpires = time.Time{}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"draining":false}`))
+		})
+		controlMux.HandleFunc("/v1/shutdown", func(w http.ResponseWriter, request *http.Request) {
+			if !authorize(w, request) {
+				return
+			}
+			token, ok := readDrainToken(w, request)
+			if !ok {
+				return
+			}
+			leaseMu.Lock()
+			if leaseState != "draining" || time.Now().After(leaseExpires) || leaseOwner != token {
+				leaseMu.Unlock()
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			leaseState = "shutting-down"
+			leaseMu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"shuttingDown":true}`))
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			select {
+			case shutdownCh <- struct{}{}:
+			default:
+			}
 		})
 		controlServer = &http.Server{Handler: controlMux}
 		go func() { _ = controlServer.Serve(controlListener) }()
@@ -157,7 +255,10 @@ func run() diag.ExitStatus {
 	server := &http.Server{Handler: mux}
 	go func() { _ = server.Serve(listener) }()
 	fmt.Fprintln(os.Stderr, "fakehost: ready")
-	<-signals
+	select {
+	case <-signals:
+	case <-shutdownCh:
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	_ = server.Shutdown(ctx)

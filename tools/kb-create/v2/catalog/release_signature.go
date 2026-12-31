@@ -26,6 +26,13 @@ func releaseIndexKey() (ed25519.PublicKey, error) {
 	return key, nil
 }
 
+// IsPinnedReleaseIndexKey reports whether this launcher was built with a
+// compile-time pinned Ed25519 release-index public key. When true, no env var
+// or flag may relax signature, sequence ledger, or raw-bytes hash verification.
+func IsPinnedReleaseIndexKey() bool {
+	return pinnedReleaseIndexKey != ""
+}
+
 // HasTrustedReleaseIndexKey reports whether a pinned or environment-configured
 // Ed25519 release-index public key is present.
 func HasTrustedReleaseIndexKey() bool {
@@ -36,18 +43,31 @@ func HasTrustedReleaseIndexKey() bool {
 	return configured
 }
 
-// VerifyIndexSignature verifies a detached Ed25519 signature over the exact
-// file bytes, including any final newline.
-func VerifyIndexSignature(data, encoded []byte) error {
+// VerifyDetachedSignature verifies a detached Ed25519 signature over the exact
+// raw bytes using the trusted release-index public key.
+func VerifyDetachedSignature(data, encoded []byte) error {
 	key, err := releaseIndexKey()
 	if err != nil {
 		return err
 	}
+	return verifyDetachedSignatureWithKey(key, "release-index.json", data, encoded)
+}
+
+func verifyDetachedSignatureWithKey(key ed25519.PublicKey, label string, data, encoded []byte) error {
+	if len(key) != ed25519.PublicKeySize {
+		return fmt.Errorf("%s requires a valid Ed25519 public key", label)
+	}
 	sig, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(string(encoded)))
 	if err != nil || len(sig) != ed25519.SignatureSize || !ed25519.Verify(key, data, sig) {
-		return fmt.Errorf("invalid release-index.json Ed25519 signature")
+		return fmt.Errorf("invalid %s Ed25519 signature", label)
 	}
 	return nil
+}
+
+// VerifyIndexSignature verifies a detached Ed25519 signature over the exact
+// file bytes, including any final newline.
+func VerifyIndexSignature(data, encoded []byte) error {
+	return VerifyDetachedSignature(data, encoded)
 }
 
 // LoadReleaseIndex verifies launcher inputs before decoding the catalog.

@@ -87,7 +87,7 @@ async function readOnboardingMetadata(options: OnboardingRouteOptions): Promise<
  */
 export function createOnboardingRoute(options: OnboardingRouteOptions = {}): HostRoutes {
   return async function onboardingRoute(app: FastifyInstance) {
-    app.get("/api/v1/onboarding", async (_request, reply) => {
+    app.get("/api/v1/onboarding", { config: { authScope: "public" } }, async (_request, reply) => {
       const metadata = await readOnboardingMetadata(options);
       return sendData(reply, metadata);
     });

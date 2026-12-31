@@ -172,6 +172,19 @@ export class Worker extends EventEmitter<WorkerEvents> {
   }
 
   /**
+   * Atomically reserve an idle worker for manual recycle so concurrent
+   * execute() calls cannot acquire it before shutdown begins.
+   */
+  beginRecycle(): boolean {
+    if (this._state !== 'idle') {
+      return false;
+    }
+    this._state = 'draining';
+    this._info.healthy = false;
+    return true;
+  }
+
+  /**
    * Spawn worker subprocess.
    */
   async spawn(): Promise<void> {
@@ -267,7 +280,7 @@ export class Worker extends EventEmitter<WorkerEvents> {
             clearTimeout(startupTimeout);
             this._state = 'idle';
             this._info.healthy = true;
-            this._info.pid = (msg as ReadyMessage).pid;
+            this._info.pid = this.process?.pid ?? (msg as ReadyMessage).pid;
 
             // Send adapter middleware declarations once after ready.
             // Worker resolves them asynchronously and caches before first execute.

@@ -35,10 +35,15 @@ on:
         required: true
         type: string
       channel:
-        description: Candidate release channel selected by the workflow engine
+        description: Candidate release channel selected by the workflow engine (stable only; use release-deliver-canary.yml for canary)
         required: true
         type: choice
-        options: [canary, stable]
+        options: [stable]
+      promote_channel_pointer:
+        description: Promote signed-v3 release-pointers/<channel> via Git CAS after asset upload (set false when release-promote-rollback.yml owns pointer promotion)
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -46,7 +51,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: release-delivery-${{ inputs.candidate_id }}-${{ inputs.channel }}
+  group: release-promote-${{ inputs.channel }}
   cancel-in-progress: false
 
 jobs:
@@ -55,10 +60,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Reject RC candidates on legacy delivery
+      - name: Reject RC and canary candidates on stable delivery workflow
         env:
           CANDIDATE_ID: ${{ inputs.candidate_id }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
+          if [[ "$CHANNEL" == "canary" ]]; then
+            echo "Canary candidates must be delivered via .github/workflows/release-deliver-canary.yml." >&2
+            exit 1
+          fi
           if [[ "$CANDIDATE_ID" =~ ^platform-[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ ]]; then
             echo "RC candidates require a verified isolated release receipt." >&2
             exit 1
@@ -72,6 +82,15 @@ jobs:
           name: release-candidate-${{ inputs.candidate_id }}
           path: ${{ runner.temp }}/candidate-bundle
 
+      - name: Download candidate manifest artifact (when present)
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: candidate-manifest-${{ inputs.candidate_id }}
+          path: ${{ runner.temp }}/candidate-manifest
+
       - name: Checkout candidate delivery tooling
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -84,6 +103,48 @@ jobs:
           set -euo pipefail
           mkdir -p .kb/release
           cp -R "$RUNNER_TEMP/candidate-bundle" .kb/release/bundle
+          if [[ -f "$RUNNER_TEMP/candidate-manifest/candidate-manifest.json" ]]; then
+            cp "$RUNNER_TEMP/candidate-manifest/candidate-manifest.json" .kb/release/candidate-manifest.json
+          fi
+          if [[ -f "$RUNNER_TEMP/candidate-manifest/candidate-manifest.json.sig" ]]; then
+            cp "$RUNNER_TEMP/candidate-manifest/candidate-manifest.json.sig" .kb/release/candidate-manifest.json.sig
+          fi
+          if [[ -f "$RUNNER_TEMP/candidate-manifest/release-index.v3.json" ]]; then
+            cp "$RUNNER_TEMP/candidate-manifest/release-index.v3.json" .kb/release/release-index.v3.json
+          fi
+          if [[ -f "$RUNNER_TEMP/candidate-manifest/release-index.v3.json.sig" ]]; then
+            cp "$RUNNER_TEMP/candidate-manifest/release-index.v3.json.sig" .kb/release/release-index.v3.json.sig
+          fi
+
+      - name: Verify candidate manifest and resolve channel/version (when present)
+        id: candidate-manifest
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_VERSION: ${{ inputs.version }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          manifest_path=""
+          if [[ -f ".kb/release/candidate-manifest.json" ]]; then
+            manifest_path=".kb/release/candidate-manifest.json"
+          elif [[ -f ".kb/release/bundle/candidate-manifest.json" ]]; then
+            manifest_path=".kb/release/bundle/candidate-manifest.json"
+          fi
+          if [[ -n "$manifest_path" ]]; then
+            node tools/release/candidate-manifest.mjs verify \
+              --manifest "$manifest_path" \
+              --bundle-path .kb/release/bundle
+            resolved="$(node tools/release/candidate-manifest.mjs resolve --manifest "$manifest_path")"
+            manifest_channel="$(node -p 'JSON.parse(process.argv[1]).channel' "$resolved")"
+            manifest_version="$(node -p 'JSON.parse(process.argv[1]).version' "$resolved")"
+            if [[ "$manifest_channel" != "$INPUT_CHANNEL" || "$manifest_version" != "$INPUT_VERSION" ]]; then
+              echo "Candidate manifest ($manifest_channel/$manifest_version) disagrees with dispatch inputs ($INPUT_CHANNEL/$INPUT_VERSION)." >&2
+              exit 1
+            fi
+            printf 'channel=%s\nversion=%s\nsource=candidate-manifest\n' "$manifest_channel" "$manifest_version" >> "$GITHUB_OUTPUT"
+          else
+            printf 'channel=%s\nversion=%s\nsource=legacy-inputs\n' "$INPUT_CHANNEL" "$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Download same-candidate Marketplace artifact
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -210,6 +271,7 @@ jobs:
           NODE
 
       - name: Verify or sign release index
+        id: signing-gate
         if: inputs.flow == 'platform'
         env:
           CHANNEL: ${{ inputs.channel }}
@@ -220,46 +282,41 @@ jobs:
           mkdir -p .kb/release
           rm -f .kb/release/release-index.json.sig
           bundle_sig=".kb/release/bundle/release-index.json.sig"
-          if [[ "$CHANNEL" == "stable" ]]; then
-            if [[ -z "$KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" ]]; then
-              echo "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required for stable delivery." >&2
-              exit 1
-            fi
-            if [[ ! -s "$bundle_sig" ]]; then
-              echo "Stable candidate bundle is missing release-index.json.sig." >&2
-              exit 1
-            fi
-            node tools/release/sign-and-seal-candidate-index.mjs verify-sig \
-              --index .kb/release/bundle/release-index.json \
-              --sig "$bundle_sig"
-            cp "$bundle_sig" .kb/release/release-index.json.sig
-            test -s .kb/release/release-index.json.sig
-            exit 0
-          fi
-          if [[ -s "$bundle_sig" ]]; then
-            if [[ -n "$KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" ]]; then
+
+          # Authoritative signing-gate check via sign-and-seal-candidate-index.mjs:
+          #   - Set+Set (or verified pre-signed bundle_sig + publicKey): signed-v3
+          #   - Unset+Unset (no bundle_sig): frozen-v2-compat (warning + summary, zero .sig/channel.v3.json)
+          #   - Half-configured (Set+Unset, Unset+Set without bundle_sig, or bundle_sig without publicKey): fail closed
+          if [[ -n "$RELEASE_INDEX_SIGNING_KEY" ]]; then
+            node tools/release/sign-and-seal-candidate-index.mjs verify-keypair --channel "$CHANNEL"
+            if [[ -s "$bundle_sig" ]]; then
               node tools/release/sign-and-seal-candidate-index.mjs verify-sig \
                 --index .kb/release/bundle/release-index.json \
                 --sig "$bundle_sig"
-            fi
-            cp "$bundle_sig" .kb/release/release-index.json.sig
-            test -s .kb/release/release-index.json.sig
-            exit 0
-          fi
-          if [[ -z "$RELEASE_INDEX_SIGNING_KEY" ]]; then
-            if [[ -n "$KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" ]]; then
-              echo "RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured." >&2
+              cp "$bundle_sig" .kb/release/release-index.json.sig
+            elif [[ "$CHANNEL" == "canary" ]]; then
+              public_key="$(node tools/kb-create/scripts/sign-release-index.mjs .kb/release/bundle/release-index.json .kb/release/release-index.json.sig)"
+              if [[ "$public_key" != "$KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" ]]; then
+                echo 'RELEASE_INDEX_SIGNING_KEY does not match KB_CREATE_RELEASE_INDEX_PUBLIC_KEY.' >&2
+                exit 1
+              fi
+            else
+              echo "Stable candidate bundle is missing release-index.json.sig." >&2
               exit 1
             fi
-            echo "RELEASE_INDEX_SIGNING_KEY is unset for canary delivery; publishing the release index without an Ed25519 signature."
+            test -s .kb/release/release-index.json.sig
+            printf 'signed=true\nmode=signed-v3\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          public_key="$(node tools/kb-create/scripts/sign-release-index.mjs .kb/release/bundle/release-index.json .kb/release/release-index.json.sig)"
-          if [[ -n "$KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" && "$public_key" != "$KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" ]]; then
-            echo 'RELEASE_INDEX_SIGNING_KEY does not match KB_CREATE_RELEASE_INDEX_PUBLIC_KEY.' >&2
+
+          node tools/release/sign-and-seal-candidate-index.mjs verify-consumer-gate \
+            --index .kb/release/bundle/release-index.json \
+            --sig "$bundle_sig" \
+            --channel "$CHANNEL"
+          if [[ -n "$KB_CREATE_RELEASE_INDEX_PUBLIC_KEY" ]]; then
+            echo "::error::Unset+Set half-configured signing state (KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is set while RELEASE_INDEX_SIGNING_KEY is unset); refusing to publish before promotion." >&2
             exit 1
           fi
-          test -s .kb/release/release-index.json.sig
 
       - name: Deliver exact candidate tarballs
         env:
@@ -302,6 +359,13 @@ jobs:
           registry_args=(--expected-registry "$TARGET_REGISTRY")
           if [[ "$CHANNEL" == canary ]]; then
             registry_args+=(--allow-loopback-registry)
+            canary_registry="$(node --input-type=module -e '
+              import { platformFlowPolicies } from "./plugins/release/src/core/platform-flow-policy.mjs";
+              process.stdout.write(platformFlowPolicies.platform.deliveryTargets.canary.registry ?? "");
+            ')"
+            if [[ -n "$canary_registry" ]]; then
+              registry_args+=(--marketplace-source-url "$canary_registry" --marketplace-source-mode override-npm)
+            fi
           fi
           node tools/kb-create/scripts/deliver-marketplace-candidate.mjs \
             --artifacts-dir "$MARKETPLACE_ARTIFACTS_DIR" \
@@ -319,10 +383,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
           CHANNEL: ${{ inputs.channel }}
+          SIGNED_MODE: ${{ steps.signing-gate.outputs.signed }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
           EXPECTED_DIGEST: ${{ inputs.expected_digest }}
           REPOSITORY: ${{ github.repository }}
           CANDIDATE_ID: ${{ inputs.candidate_id }}
+          RELEASE_INDEX_SIGNING_KEY: ${{ secrets.RELEASE_INDEX_SIGNING_KEY }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           test -s .kb/release/bundle/binary-manifest.json
@@ -372,15 +439,69 @@ jobs:
           const indexDigest = crypto.createHash('sha256').update(fs.readFileSync(indexDest)).digest('hex');
           fs.appendFileSync(path.join(outputDir, 'checksums.txt'), `${indexDigest}  release-index.json\n`);
           const signatureSource = '.kb/release/release-index.json.sig';
-          if (fs.existsSync(signatureSource)) {
+          if (process.env.SIGNED_MODE === 'true') {
+            if (!fs.existsSync(signatureSource)) {
+              throw new Error('signed-v3 delivery requires release-index.json.sig');
+            }
             const sigDest = `${indexDest}.sig`;
             fs.copyFileSync(signatureSource, sigDest);
             const sigDigest = crypto.createHash('sha256').update(fs.readFileSync(sigDest)).digest('hex');
             fs.appendFileSync(path.join(outputDir, 'checksums.txt'), `${sigDigest}  release-index.json.sig\n`);
-          } else if (process.env.CHANNEL === 'stable') {
-            throw new Error('stable delivery requires release-index.json.sig');
+            const resolveExtra = (name) => {
+              const inBundle = path.join('.kb/release/bundle', name);
+              if (fs.existsSync(inBundle)) return inBundle;
+              const sibling = path.join('.kb/release', name);
+              if (fs.existsSync(sibling)) return sibling;
+              return '';
+            };
+            const v3IndexSrc = resolveExtra('release-index.v3.json');
+            const v3SigSrc = resolveExtra('release-index.v3.json.sig');
+            if (!v3IndexSrc || !v3SigSrc) {
+              throw new Error('signed-v3 delivery requires both release-index.v3.json and release-index.v3.json.sig');
+            }
+            for (const [extraName, extraSrc] of [
+              ['release-index.v3.json', v3IndexSrc],
+              ['release-index.v3.json.sig', v3SigSrc],
+            ]) {
+              const extraDest = path.join(outputDir, extraName);
+              fs.copyFileSync(extraSrc, extraDest);
+              const extraDigest = crypto.createHash('sha256').update(fs.readFileSync(extraDest)).digest('hex');
+              fs.appendFileSync(path.join(outputDir, 'checksums.txt'), `${extraDigest}  ${extraName}\n`);
+            }
+          } else if (fs.existsSync(signatureSource)) {
+            throw new Error('unexpected release-index.json.sig present in frozen-v2-compat mode');
           }
           NODE
+          if [[ "$SIGNED_MODE" == "true" ]]; then
+            node tools/release/sign-and-seal-candidate-index.mjs verify-sig \
+              --index .kb/release/upload-assets/release-index.v3.json \
+              --sig .kb/release/upload-assets/release-index.v3.json.sig \
+              --label release-index.v3.json.sig
+            node tools/release/promote-channel-pointer.mjs prepare-bootstrap \
+              --channel "$CHANNEL" \
+              --repo-dir "$GITHUB_WORKSPACE" \
+              --remote origin \
+              --tag "$binary_tag" \
+              --candidate-id "$CANDIDATE_ID" \
+              --platform-version "$VERSION" \
+              --launcher-version "$VERSION" \
+              --release-index .kb/release/upload-assets/release-index.v3.json \
+              --binary-manifest .kb/release/bundle/binary-manifest.json \
+              --assets-dir .kb/release/upload-assets \
+              --binaries-base-url "https://github.com/${REPOSITORY}/releases/download/${binary_tag}" \
+              --output-dir .kb/release/upload-assets
+            node - <<'NODE'
+          const crypto = require('node:crypto');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const outputDir = '.kb/release/upload-assets';
+          for (const extraName of ['launcher-bootstrap.json', 'launcher-bootstrap.json.sig']) {
+            const extraPath = path.join(outputDir, extraName);
+            const extraDigest = crypto.createHash('sha256').update(fs.readFileSync(extraPath)).digest('hex');
+            fs.appendFileSync(path.join(outputDir, 'checksums.txt'), `${extraDigest}  ${extraName}\n`);
+          }
+          NODE
+          fi
           mapfile -t assets < <(find .kb/release/upload-assets -maxdepth 1 -type f -print | sort)
           test "${#assets[@]}" -gt 0
           if gh release view "$binary_tag" --repo "$REPOSITORY" >/dev/null 2>&1; then
@@ -431,6 +552,7 @@ jobs:
         env:
           KB_CREATE_RELEASE_INDEX: ${{ github.workspace }}/.kb/release/upload-assets/release-index.json
           KB_CREATE_CHANNEL: ${{ inputs.channel }}
+          SIGNED_MODE: ${{ steps.signing-gate.outputs.signed }}
           KB_CREATE_PACKAGE_TAG: candidate-${{ inputs.candidate_id }}
           KB_REGISTRY_URL: ${{ inputs.channel == 'canary' && steps.delivery-target.outputs.registry || '' }}
         run: |
@@ -440,11 +562,9 @@ jobs:
           unset KB_CREATE_RELEASE_INDEX_PUBLIC_KEY
           binary="${{ github.workspace }}/.kb/release/upload-assets/kb-create-linux-amd64"
           test -x "$binary"
-          # Negative check: with KB_CREATE_RELEASE_INDEX_PUBLIC_KEY unset, a binary
-          # built without pinnedReleaseIndexKey would silently accept an explicit
-          # --index even with a forged .sig (see LoadReleaseIndex). Rejecting the
-          # forged .sig proves the shipped binary enforces its embedded trust root.
-          if [[ "$KB_CREATE_CHANNEL" == "stable" || -s "${KB_CREATE_RELEASE_INDEX}.sig" ]]; then
+          # Negative check: run in signed-v3 mode (or whenever a .sig exists).
+          # Skipped ONLY in explicit Unset+Unset frozen-v2-compat mode with no .sig.
+          if [[ "$SIGNED_MODE" == "true" || -s "${KB_CREATE_RELEASE_INDEX}.sig" ]]; then
             tamper_dir="$(mktemp -d)"
             trap 'rm -rf "$tamper_dir"' EXIT
             cp "$KB_CREATE_RELEASE_INDEX" "$tamper_dir/release-index.json"
@@ -464,6 +584,8 @@ jobs:
             fi
             rm -rf "$tamper_dir"
             trap - EXIT
+          else
+            echo "::warning::Skipping negative tamper smoke in unsigned frozen v2 compat mode (both signing keys unset and no release-index.json.sig present)."
           fi
           set +e
           # Retries here are for genuine transient issues only (npm registry/CDN
@@ -478,6 +600,225 @@ jobs:
             if [ "$attempt" -lt 5 ]; then sleep 20; fi
           done
           exit "$status"
+
+      - name: Promote channel pointer via Git CAS (signed v3 only)
+        id: promote-v3
+        if: inputs.flow == 'platform' && inputs.promote_channel_pointer != false && steps.signing-gate.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          CHANNEL: ${{ steps.candidate-manifest.outputs.channel }}
+          VERSION: ${{ steps.candidate-manifest.outputs.version }}
+          CANDIDATE_ID: ${{ inputs.candidate_id }}
+          RELEASE_INDEX_SIGNING_KEY: ${{ secrets.RELEASE_INDEX_SIGNING_KEY }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RELEASE_INDEX_SIGNING_KEY" ]]; then
+            echo "RELEASE_INDEX_SIGNING_KEY is required to promote signed-v3 release-pointers/${CHANNEL}." >&2
+            exit 1
+          fi
+          binary_tag="v${VERSION}-binaries"
+          index_path=".kb/release/bundle/release-index.v3.json"
+          sig_path=".kb/release/bundle/release-index.v3.json.sig"
+          if [[ ! -f "$index_path" && -f ".kb/release/release-index.v3.json" ]]; then
+            index_path=".kb/release/release-index.v3.json"
+            sig_path=".kb/release/release-index.v3.json.sig"
+          fi
+          if [[ ! -f "$index_path" ]]; then
+            echo "Signed-v3 promotion requires release-index.v3.json; refusing fallback to frozen v2 index." >&2
+            exit 1
+          fi
+          if [[ ! -s "$sig_path" ]]; then
+            echo "Signed-v3 promotion requires release-index.v3.json.sig; refusing unsigned v3 index." >&2
+            exit 1
+          fi
+          node tools/release/sign-and-seal-candidate-index.mjs verify-sig \
+            --index "$index_path" \
+            --sig "$sig_path" \
+            --label release-index.v3.json.sig
+          promote_out="$(node tools/release/promote-channel-pointer.mjs promote \
+            --channel "$CHANNEL" \
+            --repo-dir "$GITHUB_WORKSPACE" \
+            --remote origin \
+            --tag "$binary_tag" \
+            --candidate-id "$CANDIDATE_ID" \
+            --platform-version "$VERSION" \
+            --launcher-version "$VERSION" \
+            --release-index "$index_path" \
+            --bootstrap-path .kb/release/upload-assets/launcher-bootstrap.json \
+            --bootstrap-sig-path .kb/release/upload-assets/launcher-bootstrap.json.sig \
+            --output-dir .kb/release/pointer-staged)"
+          printf '%s\n' "$promote_out"
+          promoted_head="$(node -p 'JSON.parse(process.argv[1]).commitSha' "$promote_out")"
+          test -n "$promoted_head"
+          # Publish channel.v3.json + launcher-bootstrap.json + .sig to
+          # binaries-<channel> so the Go client verifies both normal promotions
+          # and forward-only rollbacks without mutating immutable <tag>/ assets.
+          pointer_tag="binaries-${CHANNEL}"
+          pointer_files=(
+            .kb/release/pointer-staged/channel.v3.json
+            .kb/release/pointer-staged/launcher-bootstrap.json
+            .kb/release/pointer-staged/launcher-bootstrap.json.sig
+          )
+          if gh release view "$pointer_tag" --repo "$REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$pointer_tag" "${pointer_files[@]}" --clobber --repo "$REPOSITORY"
+          else
+            gh release create "$pointer_tag" "${pointer_files[@]}" \
+              --repo "$REPOSITORY" \
+              --title "KB Labs ${CHANNEL} channel pointer" \
+              --notes "Signed v3 channel pointer mirror for release-pointers/${CHANNEL}."
+          fi
+          printf 'promoted_head=%s\n' "$promoted_head" >> "$GITHUB_OUTPUT"
+
+      - name: Run post-promotion public-channel zero-override consumer smoke
+        id: post-promo-smoke
+        if: inputs.flow == 'platform' && inputs.channel == 'stable' && inputs.promote_channel_pointer != false
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          SIGNED_MODE: ${{ steps.signing-gate.outputs.signed }}
+          CHANNEL: ${{ steps.candidate-manifest.outputs.channel }}
+          VERSION: ${{ steps.candidate-manifest.outputs.version }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          expected_tag="v${VERSION}-binaries"
+          smoke_dir="$(mktemp -d "${RUNNER_TEMP}/post-promo-readback.XXXXXXXX")"
+          trap 'rm -rf "$smoke_dir"' EXIT
+          if [[ "$SIGNED_MODE" == "true" ]]; then
+            # Read back from the exact public release URLs consumed by Go's
+            # refreshSavedReleaseIndexV3 (pointer bundle from binaries-<channel>/,
+            # sealed index + signatures + checksums from v<version>-binaries/).
+            for asset in channel.v3.json launcher-bootstrap.json launcher-bootstrap.json.sig; do
+              curl --fail --silent --show-error --location \
+                "https://github.com/${REPOSITORY}/releases/download/binaries-${CHANNEL}/${asset}" \
+                -o "$smoke_dir/${asset}"
+            done
+            for asset in release-index.v3.json release-index.v3.json.sig checksums.txt; do
+              curl --fail --silent --show-error --location \
+                "https://github.com/${REPOSITORY}/releases/download/${expected_tag}/${asset}" \
+                -o "$smoke_dir/${asset}"
+            done
+            node tools/release/sign-and-seal-candidate-index.mjs verify-sig \
+              --index "$smoke_dir/release-index.v3.json" \
+              --sig "$smoke_dir/release-index.v3.json.sig" \
+              --label release-index.v3.json.sig
+            node tools/release/sign-and-seal-candidate-index.mjs verify-sig \
+              --index "$smoke_dir/launcher-bootstrap.json" \
+              --sig "$smoke_dir/launcher-bootstrap.json.sig" \
+              --label launcher-bootstrap.json.sig
+            node --input-type=module - "$smoke_dir" "$CHANNEL" "$VERSION" "$expected_tag" <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { verifyChannelV3Envelope, verifyLauncherBootstrapSignature } from './tools/release/promote-channel-pointer.mjs';
+
+          const [dir, expectedChannel, expectedVersion, expectedTag] = process.argv.slice(2);
+          const pubKey = process.env.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY ?? '';
+          const envelope = JSON.parse(readFileSync(join(dir, 'channel.v3.json'), 'utf8'));
+          const payload = verifyChannelV3Envelope(envelope, pubKey);
+          if (payload.schema !== 3) throw new Error(`unexpected schema: ${payload.schema}`);
+          if (payload.channel !== expectedChannel) throw new Error(`channel mismatch: ${payload.channel} != ${expectedChannel}`);
+          if (payload.platformVersion !== expectedVersion) throw new Error(`platformVersion mismatch: ${payload.platformVersion} != ${expectedVersion}`);
+          if (payload.tag !== expectedTag) throw new Error(`tag mismatch: ${payload.tag} != ${expectedTag}`);
+
+          const bootstrapBytes = readFileSync(join(dir, 'launcher-bootstrap.json'));
+          const bootstrapSigBytes = readFileSync(join(dir, 'launcher-bootstrap.json.sig'));
+          verifyLauncherBootstrapSignature(bootstrapBytes, bootstrapSigBytes.toString('utf8'), pubKey);
+          const bootstrapSha = createHash('sha256').update(bootstrapBytes).digest('hex');
+          const bootstrapSigSha = createHash('sha256').update(bootstrapSigBytes).digest('hex');
+          if (bootstrapSha !== payload.launcherBootstrapSha256) {
+            throw new Error(`launcher-bootstrap.json SHA-256 mismatch: ${bootstrapSha} != ${payload.launcherBootstrapSha256}`);
+          }
+
+          const indexBytes = readFileSync(join(dir, 'release-index.v3.json'));
+          const indexSigBytes = readFileSync(join(dir, 'release-index.v3.json.sig'));
+          const indexSha = createHash('sha256').update(indexBytes).digest('hex');
+          const indexSigSha = createHash('sha256').update(indexSigBytes).digest('hex');
+          if (indexSha !== payload.releaseIndexSha256) {
+            throw new Error(`release-index.v3.json SHA-256 mismatch: ${indexSha} != ${payload.releaseIndexSha256}`);
+          }
+
+          const checksums = readFileSync(join(dir, 'checksums.txt'), 'utf8').split(/\r?\n/);
+          for (const [name, expected] of [
+            ['launcher-bootstrap.json', bootstrapSha],
+            ['launcher-bootstrap.json.sig', bootstrapSigSha],
+            ['release-index.v3.json', indexSha],
+            ['release-index.v3.json.sig', indexSigSha],
+          ]) {
+            const line = checksums.find((entry) => entry.endsWith(`  ${name}`));
+            if (!line || line.split(/\s+/)[0] !== expected) {
+              throw new Error(`checksums.txt missing or mismatched entry for ${name}`);
+            }
+          }
+          console.log(`Verified signed-v3 public pointer + tag asset readback: ${payload.channel} ${payload.tag} (seq ${payload.sequence})`);
+          NODE
+          else
+            # In frozen v2 compat mode (Unset+Unset), binaries-<channel>/channel.json
+            # is promoted later by release-train.yml; verify the uploaded release tag
+            # assets directly so delivery never fails on a not-yet-promoted mirror.
+            curl --fail --silent --show-error --location \
+              "https://github.com/${REPOSITORY}/releases/download/${expected_tag}/release-index.json" \
+              -o "$smoke_dir/release-index.json"
+            curl --fail --silent --show-error --location \
+              "https://github.com/${REPOSITORY}/releases/download/${expected_tag}/checksums.txt" \
+              -o "$smoke_dir/checksums.txt"
+            node --input-type=module - "$smoke_dir/release-index.json" "$smoke_dir/checksums.txt" "$VERSION" <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+
+          const [path, checksumsPath, expectedVersion] = process.argv.slice(2);
+          const indexBytes = readFileSync(path);
+          const index = JSON.parse(indexBytes.toString('utf8'));
+          if (index.schema !== 'kb.create.release-index/v2') {
+            throw new Error(`unexpected frozen v2 index schema: ${index.schema}`);
+          }
+          const platform = (index.platforms ?? []).find(p => p.id === 'platform');
+          if (!platform || platform.version !== expectedVersion) {
+            throw new Error(`release-index.json platform version mismatch: ${platform?.version} != ${expectedVersion}`);
+          }
+          const expectedIndexSha = createHash('sha256').update(indexBytes).digest('hex');
+          const checksumLine = readFileSync(checksumsPath, 'utf8')
+            .split(/\r?\n/)
+            .find((line) => line.endsWith('  release-index.json'));
+          if (!checksumLine) {
+            throw new Error('checksums.txt is missing release-index.json entry');
+          }
+          const listedSha = checksumLine.split(/\s+/)[0];
+          if (listedSha !== expectedIndexSha) {
+            throw new Error(`checksums.txt release-index.json SHA-256 mismatch: ${listedSha} != ${expectedIndexSha}`);
+          }
+          console.log(`Verified frozen v2 compat release assets for ${expectedVersion} (channel mirror promoted by release-train.yml)`);
+          NODE
+          fi
+
+      - name: Forward-only rollback of v3 channel pointer on smoke failure
+        if: failure() && inputs.flow == 'platform' && steps.signing-gate.outputs.signed == 'true' && steps.promote-v3.outcome == 'success' && steps.post-promo-smoke.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          CHANNEL: ${{ steps.candidate-manifest.outputs.channel }}
+          FAILED_HEAD_SHA: ${{ steps.promote-v3.outputs.promoted_head }}
+          RELEASE_INDEX_SIGNING_KEY: ${{ secrets.RELEASE_INDEX_SIGNING_KEY }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$FAILED_HEAD_SHA" ]]; then
+            echo "Cannot run forward-only rollback without FAILED_HEAD_SHA." >&2
+            exit 1
+          fi
+          node tools/release/promote-channel-pointer.mjs rollback \
+            --channel "$CHANNEL" \
+            --repo-dir "$GITHUB_WORKSPACE" \
+            --remote origin \
+            --failed-head-sha "$FAILED_HEAD_SHA" \
+            --output-dir .kb/release/rollback-staged
+          gh release upload "binaries-${CHANNEL}" \
+            .kb/release/rollback-staged/channel.v3.json \
+            .kb/release/rollback-staged/launcher-bootstrap.json \
+            .kb/release/rollback-staged/launcher-bootstrap.json.sig \
+            --clobber --repo "$REPOSITORY"
 
       - name: Remove run-owned canary registry
         if: always() && inputs.channel == 'canary'

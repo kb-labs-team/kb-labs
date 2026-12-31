@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  UISkeleton,
+  UISkeletonDetail,
   UIButton,
   UITabs,
   type UITabItem,
@@ -119,7 +119,7 @@ export function PluginDetailPage() {
   if (loading) {
     return (
       <UIPage>
-        <UISkeleton active avatar lines={6} />
+        <UISkeletonDetail variant="page" />
       </UIPage>
     );
   }

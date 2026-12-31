@@ -147,7 +147,6 @@ type yamlPreset struct {
 	ESLint      yamlESLint      `yaml:"eslint"`
 	Structure   yamlStructure   `yaml:"structure"`
 	Deps        yamlDeps        `yaml:"dependencies"`
-	Go          yamlGo          `yaml:"go"`
 }
 
 type yamlPackageJSON struct {
@@ -181,18 +180,17 @@ type yamlStructure struct {
 }
 
 type yamlDeps struct {
-	CheckLinks              bool     `yaml:"check_links"`
-	CheckUnused             bool     `yaml:"check_unused"`
-	CheckCircular           bool     `yaml:"check_circular"`
-	CheckVersionConsistency bool     `yaml:"check_version_consistency"`
-	AllowedKbDeps           []string `yaml:"allowed_kb_deps"`
+	CheckLinks         bool     `yaml:"check_links"`
+	CheckCircular      bool     `yaml:"check_circular"`
+	AllowedKbDeps      []string `yaml:"allowed_kb_deps"`
 	ForbiddenKbDeps         []string `yaml:"forbidden_kb_deps"`
 	AllowedKbImports        []string `yaml:"allowed_kb_imports"`
 	ForbiddenKbImports      []string `yaml:"forbidden_kb_imports"`
-}
-
-type yamlGo struct {
-	MinVersion string `yaml:"min_version"`
+	AllowedDeps             []string `yaml:"allowed_deps"`
+	ForbiddenDeps           []string `yaml:"forbidden_deps"`
+	AllowedImports          []string `yaml:"allowed_imports"`
+	ForbiddenImports        []string `yaml:"forbidden_imports"`
+	IsolatePeers       bool     `yaml:"isolate_peers"`
 }
 
 type yamlScaffolding struct {
@@ -230,8 +228,9 @@ type yamlSyncTarget struct {
 }
 
 type yamlRun struct {
-	Concurrency  int `yaml:"concurrency"`
-	TaskMemoryMB int `yaml:"task_memory_mb"`
+	Concurrency      int            `yaml:"concurrency"`
+	TaskMemoryMB     int            `yaml:"task_memory_mb"`
+	CategoryMemoryMB map[string]int `yaml:"category_memory_mb"`
 }
 
 type yamlCustomCheck struct {
@@ -244,6 +243,7 @@ type yamlCustomCheck struct {
 	AnchorPackages []string `yaml:"anchor_packages"`
 	RequiresBuild  []string `yaml:"requires_build"`
 	Scope          string   `yaml:"scope"`
+	Fast           bool     `yaml:"fast"`
 }
 
 type yamlChecks struct {
@@ -412,8 +412,9 @@ func mapYAML(raw yamlConfig) *DevkitConfig {
 			Exclude:        raw.Workspace.Exclude,
 		},
 		Run: RunConfig{
-			Concurrency:  raw.Run.Concurrency,
-			TaskMemoryMB: raw.Run.TaskMemoryMB,
+			Concurrency:      raw.Run.Concurrency,
+			TaskMemoryMB:     raw.Run.TaskMemoryMB,
+			CategoryMemoryMB: raw.Run.CategoryMemoryMB,
 		},
 		Affected: AffectedConfig{
 			Strategy:   raw.Affected.Strategy,
@@ -515,6 +516,7 @@ func mapYAML(raw yamlConfig) *DevkitConfig {
 			AnchorPackages: c.AnchorPackages,
 			RequiresBuild:  c.RequiresBuild,
 			Scope:          c.Scope,
+			Fast:           c.Fast,
 		})
 	}
 
@@ -561,17 +563,17 @@ func mapPreset(v yamlPreset) Preset {
 			RequiredFiles: v.Structure.RequiredFiles,
 		},
 		Deps: DepsRules{
-			CheckLinks:              v.Deps.CheckLinks,
-			CheckUnused:             v.Deps.CheckUnused,
-			CheckCircular:           v.Deps.CheckCircular,
-			CheckVersionConsistency: v.Deps.CheckVersionConsistency,
-			AllowedKbDeps:           v.Deps.AllowedKbDeps,
-			ForbiddenKbDeps:         v.Deps.ForbiddenKbDeps,
-			AllowedKbImports:        v.Deps.AllowedKbImports,
-			ForbiddenKbImports:      v.Deps.ForbiddenKbImports,
-		},
-		Go: GoRules{
-			MinVersion: v.Go.MinVersion,
+			CheckLinks:         v.Deps.CheckLinks,
+			CheckCircular:      v.Deps.CheckCircular,
+			AllowedKbDeps:      v.Deps.AllowedKbDeps,
+			ForbiddenKbDeps:    v.Deps.ForbiddenKbDeps,
+			AllowedKbImports:   v.Deps.AllowedKbImports,
+			ForbiddenKbImports: v.Deps.ForbiddenKbImports,
+			AllowedDeps:        v.Deps.AllowedDeps,
+			ForbiddenDeps:      v.Deps.ForbiddenDeps,
+			AllowedImports:     v.Deps.AllowedImports,
+			ForbiddenImports:   v.Deps.ForbiddenImports,
+			IsolatePeers:       v.Deps.IsolatePeers,
 		},
 	}
 	return p

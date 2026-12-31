@@ -9,7 +9,7 @@
 import * as React from 'react';
 import { Select as AntSelect } from 'antd';
 import type { SelectProps as AntSelectProps } from 'antd';
-import { UIFlex } from '../primitives/UIFlex';
+import clsx from 'clsx';
 import { toAntSize } from '../core/UISize';
 import type { UICompatibleSize } from '../core/UISize';
 import styles from './UISelect.module.css';
@@ -27,13 +27,33 @@ export interface UISelectOption {
   description?: string;
 }
 
+export type UISelectWidth = 'sm' | 'md' | 'lg' | 'full' | number | string;
+
+const WIDTH_PRESETS: Record<'sm' | 'md' | 'lg' | 'full', number | string> = {
+  sm: 120,
+  md: 168,
+  lg: 240,
+  full: '100%',
+};
+
+function resolveWidth(width?: UISelectWidth, fullWidth?: boolean): number | string | undefined {
+  if (width !== undefined) {
+    return typeof width === 'string' && width in WIDTH_PRESETS
+      ? WIDTH_PRESETS[width as keyof typeof WIDTH_PRESETS]
+      : width;
+  }
+  return fullWidth ? '100%' : undefined;
+}
+
 export interface UISelectProps extends Omit<AntSelectProps, 'options' | 'onChange' | 'size'> {
   /** Select options */
   options: UISelectOption[];
   /** Wrap long selected labels and options within the control and popup. */
   wrapLabels?: boolean;
-  /** Fill the available width of the containing column. */
+  /** Fill the available width of the containing column (alias for width="full"). */
   fullWidth?: boolean;
+  /** Control width preset or explicit CSS width value. */
+  width?: UISelectWidth;
   /** Selected value */
   value?: string | number | (string | number)[];
   /** Default value */
@@ -80,9 +100,14 @@ export interface UISelectProps extends Omit<AntSelectProps, 'options' | 'onChang
 export function UISelect({
   options = [],
   fullWidth = false,
+  width,
   wrapLabels = false,
   className,
   classNames,
+  popupMatchSelectWidth = false,
+  maxTagCount,
+  optionRender,
+  labelRender,
   virtual,
   value,
   defaultValue,
@@ -97,32 +122,83 @@ export function UISelect({
   style,
   ...rest
 }: UISelectProps) {
-  // Transform options to support icon + description
-  const transformedOptions = options.map((opt) => ({
-    label: opt.icon || opt.description ? (
-      <UIFlex align="center" gap={2} style={{ width: '100%' }}>
-        {opt.icon && <span>{opt.icon}</span>}
-        <span style={{ flex: 1 }}>{opt.label}</span>
+  const resolvedWidth = resolveWidth(width, fullWidth);
+  const hasExplicitWidth = resolvedWidth !== undefined || style?.width !== undefined;
+  const isMulti = mode === 'multiple' || mode === 'tags';
+
+  const { optionMap, transformedOptions, hasIcons } = React.useMemo(() => {
+    const map = new Map<string | number, UISelectOption>();
+    let anyIcon = false;
+    const mapped = options.map((opt) => {
+      map.set(opt.value, opt);
+      if (opt.icon) {
+        anyIcon = true;
+      }
+      return {
+        label: opt.label,
+        value: opt.value,
+        disabled: opt.disabled,
+      };
+    });
+    return { optionMap: map, transformedOptions: mapped, hasIcons: anyIcon };
+  }, [options]);
+
+  const resolvedOptionRender: NonNullable<AntSelectProps['optionRender']> = (option) => {
+    const opt = optionMap.get(option.value as string | number);
+    if (!opt || (!opt.icon && !opt.description)) {
+      return option.label;
+    }
+    return (
+      <div className={styles.optionRow}>
+        {opt.icon && <span className={styles.optionIcon}>{opt.icon}</span>}
+        <span className={styles.optionLabel}>{opt.label}</span>
         {opt.description && (
-          <span style={{ fontSize: '0.85em', opacity: 0.7 }}>
+          <span className={styles.optionDescription}>
             {opt.description}
           </span>
         )}
-      </UIFlex>
-    ) : opt.label,
-    value: opt.value,
-    disabled: opt.disabled,
-  }));
+      </div>
+    );
+  };
+
+  const resolvedLabelRender: AntSelectProps['labelRender'] = labelRender ?? (hasIcons
+    ? (item) => {
+        const opt = optionMap.get(item.value);
+        if (!opt?.icon) {
+          return item.label;
+        }
+        return (
+          <span className={styles.selectedLabel}>
+            <span className={styles.optionIcon}>{opt.icon}</span>
+            <span className={styles.selectedLabelText}>{opt.label}</span>
+          </span>
+        );
+      }
+    : undefined);
+
+  const mergedClassNames: AntSelectProps['classNames'] = {
+    ...classNames,
+    popup: {
+      ...classNames?.popup,
+      root: clsx(styles.popup, wrapLabels && styles.wrapPopup, classNames?.popup?.root),
+    },
+  };
 
   return (
     <AntSelect
-      className={[className, wrapLabels && styles.wrapLabels].filter(Boolean).join(' ')}
-      classNames={wrapLabels ? {
-        ...classNames,
-        popup: { ...classNames?.popup, root: [classNames?.popup?.root, styles.wrapPopup].filter(Boolean).join(' ') },
-      } : classNames}
+      className={clsx(
+        styles.select,
+        !hasExplicitWidth && styles.defaultMinWidth,
+        wrapLabels && styles.wrapLabels,
+        className,
+      )}
+      classNames={mergedClassNames}
+      popupMatchSelectWidth={popupMatchSelectWidth}
+      maxTagCount={maxTagCount ?? (isMulti ? 'responsive' : undefined)}
+      optionRender={optionRender ?? resolvedOptionRender}
+      labelRender={resolvedLabelRender}
       virtual={wrapLabels ? false : virtual}
-      style={{ ...(fullWidth ? { width: '100%' } : {}), ...style }}
+      style={{ ...(resolvedWidth !== undefined ? { width: resolvedWidth } : {}), ...style }}
       options={transformedOptions}
       value={value}
       defaultValue={defaultValue}

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  UIButton, UICopyButton, UIFlex, UIInput, UISelect, UISwitch, UITag, UITypographyText, UITabs, UIList, UIListItem,
-  UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISkeleton, UIPage, UIPageHeader, UIModal,
+  UIButton, UICopyButton, UIFlex, UIInput, UISelect, UISwitch, UITypographyText, UITabs, UIList, UIListItem,
+  UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISkeleton, UISkeletonDetail, UISkeletonList, UIPage, UIPageHeader, UIModal,
   UIMarkdownEditor, useData, useMutateData, usePluginI18n, useProjectScope, useShellBack,
 } from '@kb-labs/sdk/studio';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
@@ -473,7 +473,7 @@ function SkillsSettings() {
             </UITypographyText>
           </UIFlex>
         )}
-        {skills.isLoading && <UISkeleton active lines={3} />}
+        {skills.isLoading && <UISkeletonList rows={4} trailing="action" compact />}
         {skills.isError && <UIAlert variant="error" showIcon message={errorText(skills.error, fallbackErr)} action={<UIButton onClick={() => void skills.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} />}
         {!skills.isLoading && !skills.isError && !allSkills.length && (
           <UIEmptyState
@@ -534,7 +534,7 @@ function SkillsSettings() {
         )}
         <UIModal open={!!selected} title={selected ? t('settings.skillContentTitle', { name: selected }, selected + ' · Skill content') : t('settings.skillContentFallback', undefined, 'Skill content')} width="large"
           onCancel={() => setSelected(null)} footer={<UIButton autoFocus onClick={() => setSelected(null)}>{t('common.close', undefined, 'Close')}</UIButton>}>
-          {detail.isLoading ? <UISkeleton active lines={5} /> : detail.isError ? <UIAlert variant="error" message={errorText(detail.error, fallbackErr)} />
+          {detail.isLoading ? <UISkeletonDetail variant="document" /> : detail.isError ? <UIAlert variant="error" message={errorText(detail.error, fallbackErr)} />
             : <WorkspaceMarkdown content={skillMarkdown(detail.data?.skill.content ?? '')} style={{ padding: 0 }} />}
         </UIModal>
         {error && <UIAlert variant="error" showIcon message={error} />}
@@ -582,7 +582,7 @@ function InstructionsSettings() {
               {t('settings.instructionsHint', undefined, 'Standing rules loaded for the agent in matching project directories.')}
             </UITypographyText>
           </div>
-          {files.isLoading && <UISkeleton active lines={3} />}
+          {files.isLoading && <UISkeletonList rows={3} compact />}
           {files.isError && <UIAlert variant="error" showIcon message={errorText(files.error, fallbackErr)} action={<UIButton onClick={() => void files.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} />}
           {!files.isLoading && !files.isError && !files.data?.files.length && (
             <UIEmptyState
@@ -632,7 +632,7 @@ function InstructionsSettings() {
                   </UIStack>
                 </> : <>
                   <div><UIButton size="small" disabled={file.isLoading || file.isError} onClick={() => { setEditing(true); setNotice(''); }}>{t('common.edit', undefined, 'Edit')}</UIButton></div>
-                  {file.isLoading ? <UISkeleton active lines={4} /> : file.data && <WorkspaceMarkdown content={file.data.content ?? ''} style={{ padding: 0 }} />}
+                  {file.isLoading ? <UISkeletonDetail variant="document" /> : file.data && <WorkspaceMarkdown content={file.data.content ?? ''} style={{ padding: 0 }} />}
                 </>}
               </UIStack>
             </div>
@@ -677,7 +677,7 @@ function InstructionsSettings() {
           {effectivePath !== null && (
             <div style={settingsPanelDividerStyle}>
               <UIStack spacing={2}>
-                {effective.isLoading ? <UISkeleton active lines={4} /> : effective.isError ? <UIAlert variant="error" message={errorText(effective.error, fallbackErr)} /> : <>
+                {effective.isLoading ? <UISkeletonDetail variant="document" /> : effective.isError ? <UIAlert variant="error" message={errorText(effective.error, fallbackErr)} /> : <>
                   <UITypographyText strong className={styles.tokenCount}>{t('common.tokens', { count: effective.data?.tokenEstimate ?? 0 }, '{count, plural, one {# token} other {# tokens}}')}</UITypographyText>
                   <div className={styles.effectivePaths}>
                     {effective.data?.files.map(item => (

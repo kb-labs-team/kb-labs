@@ -93,14 +93,85 @@ scenarios:
             - "untrusted"
             - "trust grant"
           noSecret: true
-      - id: verify-drift-revokes-trust
-        name: Confirm updating artifact digest revokes pinned version trust grant
+      - id: grant-pinned-trust-before-drift
+        name: Grant pinned trust to unsigned local plugin v1.0.0 before mutating artifact
+        cases:
+          - S-433.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - trust
+            - grant
+            - "@acme/untrusted-demo"
+            - --scope
+            - project
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - "grant"
+            - "pinned"
+          noSecret: true
+      - id: mutate-untrusted-package-version
+        name: Bump package.json to v1.0.1 for untrusted plugin drift check
+        cases:
+          - S-433.5
+        fs:
+          action: write
+          path: "${{ vars.untrustedPluginDir }}/package.json"
+          content: |
+            {
+              "name": "@acme/untrusted-demo",
+              "version": "1.0.1",
+              "type": "module",
+              "kb": { "manifest": "./dist/manifest.js" }
+            }
+      - id: mutate-untrusted-manifest-for-drift
+        name: Update manifest digest and permissions to trigger pinned trust drift
         cases:
           - S-433.5
         fs:
           action: write
           path: "${{ vars.untrustedPluginDir }}/dist/manifest.js"
           content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/untrusted-demo', version: '1.0.1', permissions: { fs: { write: ['**/*'], read: ['**/*'] } } };\n"
+      - id: reinstall-mutated-untrusted-local
+        name: Reinstall mutated local plugin archive so lockfile records new version and SHA-256
+        cases:
+          - S-433.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "./${{ vars.untrustedPluginDir }}"
+            - --scope
+            - project
+            - --replace
+            - --json
+        expect:
+          exitCode: 0
+          contains:
+            - "@acme/untrusted-demo"
+            - "1.0.1"
+          noSecret: true
+      - id: verify-drift-revokes-trust
+        name: Confirm updating artifact digest revokes pinned version trust grant
+        cases:
+          - S-433.5
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - info
+            - "@acme/untrusted-demo"
+            - --json
+        expect:
+          contains:
+            - "untrusted"
+            - "trust grant"
+          noSecret: true
       - id: verify-studio-trust-gate-and-diff
         name: Run Playwright specs for Module Federation gate, Trust/Revoke buttons, and authoritative PermissionDiffGate
         cases:

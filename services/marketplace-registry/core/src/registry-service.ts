@@ -3,13 +3,14 @@
  * No direct filesystem or DB dependencies — swap adapters in kb.config.json.
  */
 
-import { createHash, randomBytes, sign as cryptoSign } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, sign as cryptoSign, verify as cryptoVerify, type KeyObject } from 'node:crypto';
 import semver from 'semver';
 import type { IStorage, ICache, ILogger } from '@kb-labs/core-platform';
 import {
   validateTriggerTemplates,
   type RegistryEntry,
   type RegistryVersionEntry,
+  type RegistryVersionHistoryView,
   type RegistryChannel,
   type RegistryChannelPointer,
   type PromoteChannelRequest,
@@ -24,6 +25,7 @@ import {
   type MarketplaceOutboxRecord,
 } from '@kb-labs/marketplace-registry-contracts';
 import type { EntitySignature } from '@kb-labs/plugin-contracts';
+import { inspectRegistryArchive } from './archive-inspector.js';
 import {
   MarketplaceOutboxStore,
   type OutboxDrainOptions,
@@ -37,7 +39,42 @@ const STORAGE_PREFIX = 'marketplace-registry';
 const CACHE_TTL_META = 5 * 60 * 1000;
 const CACHE_TTL_SEARCH = 60 * 1000;
 const CACHE_TTL_SHARE_DEFAULT = 7 * 24 * 60 * 60 * 1000; // 7 days
-const MAX_TARBALL_SIZE = 50 * 1024 * 1024; // 50 MB
+const MAX_TARBALL_SIZE = 50 * 1024 * 1024; // 50 MB (official ceiling)
+
+/**
+ * Concrete anti-spam, quota, and rate-limit configuration for RegistryService.
+ * Authorized `officialPublisherNamespaces` are exempt from community rate limits
+ * and small community quotas so multi-plugin `@kb-labs/*` release waves never self-throttle.
+ */
+export interface RegistryLimitsConfig {
+  readonly maxTarballBytes: number;
+  readonly maxOfficialTarballBytes: number;
+  readonly maxUncompressedBytes: number;
+  readonly maxArchiveEntries: number;
+  readonly maxPackagesPerAuthor: number;
+  readonly maxVersionsPerPackage: number;
+  readonly maxTotalBytesPerAuthor: number;
+  readonly maxTotalRegistryBytes: number;
+  readonly maxPublishesPerAuthorPerHour: number;
+  readonly maxPublishesPerAuthorPerDay: number;
+  readonly maxGlobalPublishesPerHour: number;
+  readonly publishSuspended: boolean | (() => boolean);
+}
+
+export const DEFAULT_REGISTRY_LIMITS: RegistryLimitsConfig = Object.freeze({
+  maxTarballBytes: 15 * 1024 * 1024, // 15 MB community compressed cap
+  maxOfficialTarballBytes: MAX_TARBALL_SIZE, // 50 MB official compressed cap
+  maxUncompressedBytes: 64 * 1024 * 1024, // 64 MB community uncompressed cap
+  maxArchiveEntries: 2_000, // 2,000 community archive entries
+  maxPackagesPerAuthor: 25,
+  maxVersionsPerPackage: 100,
+  maxTotalBytesPerAuthor: 200 * 1024 * 1024, // 200 MB per community author
+  maxTotalRegistryBytes: 5 * 1024 * 1024 * 1024, // 5 GB global community cap
+  maxPublishesPerAuthorPerHour: 10,
+  maxPublishesPerAuthorPerDay: 30,
+  maxGlobalPublishesPerHour: 100,
+  publishSuspended: false,
+});
 const SHARE_TOKEN_PATTERN = /^kbrt_(?:[a-f0-9]{32}|[A-Za-z0-9_-]{43})$/;
 const SHARE_TOKEN_DIGEST_PREFIX = 'sha256:';
 const MAX_PACKAGE_CACHE_ALIASES = 4096;
@@ -115,7 +152,15 @@ function parsePromotionMarkerPath(
 type StoredRegistryEntry = RegistryEntry & {
   committedPromotions?: CommittedChannelPromotion[];
   _writeFenceToken?: number;
+  legacyAuthorNamespaceId?: string;
 };
+
+interface HandleOwnerRecord {
+  handle: string;
+  publisherId: string;
+  createdAt: string;
+  migratedFromNamespaceId?: string;
+}
 
 interface WriteLockEntry {
   owner: string;
@@ -271,6 +316,74 @@ function selectChannelVersion(
   return versions.filter(version => (version.channel ?? 'stable') === channel).at(-1);
 }
 
+/**
+ * Resolve the stable channel version strictly distinct from max SemVer.
+ * When an explicit `channels.stable` pointer exists, only that version counts
+ * (returning `undefined` if inaccessible or yanked). For legacy records without
+ * an explicit pointer, pick the highest non-yanked, non-prerelease `stable` version.
+ */
+function resolveStableVersion(
+  entry: RegistryEntry,
+  accessibleVersions: readonly RegistryVersionEntry[],
+): string | undefined {
+  const pointer = entry.channels?.stable;
+  if (pointer) {
+    const target = accessibleVersions.find(v => v.version === pointer.version);
+    return target && !target.yanked ? target.version : undefined;
+  }
+  const legacyStable = sortVersionsDescSemver(
+    accessibleVersions.filter(v => !v.yanked && (v.channel ?? 'stable') === 'stable' && !semver.prerelease(v.version)),
+  );
+  return legacyStable[0]?.version;
+}
+
+/** Return a new array sorted descending by SemVer without mutating the source array. */
+function sortVersionsDescSemver<T extends { version: string; publishedAt: string }>(versions: readonly T[]): T[] {
+  return [...versions].sort((a, b) => {
+    const aValid = semver.valid(a.version, { loose: false });
+    const bValid = semver.valid(b.version, { loose: false });
+    if (aValid && bValid) {
+      const cmp = semver.rcompare(aValid, bValid);
+      if (cmp !== 0) { return cmp; }
+    } else if (aValid !== bValid) {
+      return aValid ? -1 : 1;
+    }
+    return b.publishedAt.localeCompare(a.publishedAt);
+  });
+}
+
+function verifyVersionSignature(
+  entry: RegistryEntry,
+  version: RegistryVersionEntry,
+  signingPublicKey: KeyObject | null,
+): 'verified' | 'unsigned' | 'invalid' {
+  if (!version.signature) {
+    return 'unsigned';
+  }
+  if (!signingPublicKey || version.signature.algorithm !== 'ed25519' || typeof version.signature.value !== 'string') {
+    return 'invalid';
+  }
+  try {
+    const payload = Buffer.from(JSON.stringify({ integrity: version.integrity, pkg: `${entry.authorHandle}/${entry.name}@${version.version}` }));
+    const sigBytes = Buffer.from(version.signature.value, 'base64');
+    return cryptoVerify(null, payload, signingPublicKey, sigBytes) ? 'verified' : 'invalid';
+  } catch {
+    return 'invalid';
+  }
+}
+
+function projectVersionEntry(
+  entry: RegistryEntry,
+  version: RegistryVersionEntry,
+  signingPublicKey: KeyObject | null,
+): RegistryVersionEntry {
+  return {
+    ...version,
+    channel: version.channel ?? 'stable',
+    signatureStatus: verifyVersionSignature(entry, version, signingPublicKey),
+  };
+}
+
 function shortIdentity(identity: string): string {
   return identity.slice(identity.lastIndexOf('/') + 1);
 }
@@ -300,6 +413,7 @@ function rejectInvalidMetadata(message: string): never {
   throw Object.assign(new Error(message), { code: 'INVALID_METADATA' });
 }
 
+const MAX_RELEASE_NOTES_LENGTH = 16_384;
 const MAX_META_DESCRIPTION_LENGTH = 2000;
 const MAX_META_README_LENGTH = 256_000;
 const MAX_META_KEYWORDS_COUNT = 32;
@@ -344,6 +458,11 @@ function validatePublishRequest(req: unknown): asserts req is PublishRequest {
   }
   if (req.channel !== undefined) {
     validateChannel(req.channel);
+  }
+  if (req.releaseNotes !== undefined) {
+    if (typeof req.releaseNotes !== 'string' || req.releaseNotes.length > MAX_RELEASE_NOTES_LENGTH) {
+      rejectInvalidMetadata(`releaseNotes must be a string <= ${MAX_RELEASE_NOTES_LENGTH} chars`);
+    }
   }
   if (req.meta.identity !== undefined && typeof req.meta.identity !== 'string') {
     rejectInvalidMetadata('Metadata field identity must be a string');
@@ -393,6 +512,12 @@ function validateReadAddress(handle: string, name: string, version?: string): vo
   }
 }
 
+function buildPackageDownloadUrl(baseUrl: string, authorHandle: string, name: string, version: string): string {
+  const normalized = baseUrl.replace(/\/+$/, '');
+  const apiPrefix = normalized.endsWith('/api/v1/registry') || normalized.endsWith('/api/v1') ? '' : '/api/v1';
+  return `${normalized}${apiPrefix}/packages/${authorHandle}/${encodeURIComponent(name)}/${version}/tarball`;
+}
+
 function validatePublishAddress(handle: string, name: string, version: string): void {
   validateReadAddress(handle, name, version);
 }
@@ -418,6 +543,8 @@ export interface RegistryServiceOptions {
   officialPublisherNamespaces?: readonly string[];
   /** Site URL for marketplace pages (e.g. https://kblabs.ru) */
   siteUrl?: string;
+  /** Optional anti-spam, quota, and rate-limit overrides for community publishes. */
+  limits?: Partial<RegistryLimitsConfig>;
 }
 
 export interface RegistryReadAccess {
@@ -431,11 +558,14 @@ export class RegistryService {
   private readonly log: ILogger;
   private readonly baseUrl: string;
   private readonly signingPrivateKey?: string;
+  private readonly signingPublicKey: KeyObject | null;
   private readonly officialHandles: Set<string>;
   private readonly officialScopes: Set<string>;
   private readonly officialPublisherNamespaces: Set<string>;
   private readonly siteUrl?: string;
+  private readonly limits: RegistryLimitsConfig;
   private readonly publishTails = new Map<string, Promise<void>>();
+  private readonly rateLimitTails = new Map<string, Promise<void>>();
   private readonly packageCacheKeys = new Map<string, string>();
   private readonly outbox: MarketplaceOutboxStore;
 
@@ -445,6 +575,11 @@ export class RegistryService {
     this.log = opts.logger;
     this.baseUrl = opts.baseUrl;
     this.signingPrivateKey = opts.signingPrivateKey;
+    this.signingPublicKey = opts.signingPrivateKey
+      ? (() => {
+        try { return createPublicKey(opts.signingPrivateKey); } catch { return null; }
+      })()
+      : null;
     const official = normalizeOfficialNamespaces(opts.officialNamespaces);
     this.officialHandles = official.handles;
     this.officialScopes = official.scopes;
@@ -452,12 +587,180 @@ export class RegistryService {
       (opts.officialPublisherNamespaces ?? []).map(ns => ns.trim()).filter(Boolean),
     );
     this.siteUrl = opts.siteUrl;
+    this.limits = {
+      ...DEFAULT_REGISTRY_LIMITS,
+      ...opts.limits,
+    };
     this.outbox = new MarketplaceOutboxStore({
       storage: this.storage,
       cache: this.cache,
       storagePrefix: STORAGE_PREFIX,
       logger: this.log,
     });
+  }
+
+  /** Exposed for API-layer mutation rate-limiter exemption checks. */
+  isOfficialPublisherNamespace(publisherId: string): boolean {
+    return this.isOfficialPublisher(publisherId);
+  }
+
+  private isPublishSuspended(): boolean {
+    return typeof this.limits.publishSuspended === 'function'
+      ? this.limits.publishSuspended()
+      : this.limits.publishSuspended;
+  }
+
+  private async incrementRateLimitWindow(
+    key: string,
+    max: number,
+    windowMs: number,
+    nowMs: number,
+  ): Promise<{ allowed: boolean; retryAfter: number }> {
+    const previous = this.rateLimitTails.get(key) ?? Promise.resolve();
+    let release: () => void = () => undefined;
+    const tail = new Promise<void>((resolve) => { release = resolve; });
+    const queuedTail = previous.then(() => tail);
+    this.rateLimitTails.set(key, queuedTail);
+
+    await previous;
+    try {
+      const current = await this.cache.get<number>(key);
+      const count = typeof current === 'number' && Number.isFinite(current) ? current : 0;
+      const elapsedInWindow = nowMs % windowMs;
+      const retryAfter = Math.max(1, Math.ceil((windowMs - elapsedInWindow) / 1000));
+      if (count >= max) {
+        return { allowed: false, retryAfter };
+      }
+      await this.cache.set(key, count + 1, windowMs);
+      return { allowed: true, retryAfter };
+    } finally {
+      release();
+      if (this.rateLimitTails.get(key) === queuedTail) {
+        this.rateLimitTails.delete(key);
+      }
+    }
+  }
+
+  private async enforceCommunityPublishRateLimits(authorNamespaceId: string): Promise<void> {
+    const nowMs = Date.now();
+    const hourMs = 3_600_000;
+    const dayMs = 86_400_000;
+    const hourBucket = Math.floor(nowMs / hourMs);
+    const dayBucket = Math.floor(nowMs / dayMs);
+
+    const checks: Array<{ key: string; max: number; windowMs: number; label: string }> = [
+      {
+        key: `registry:rl:publish:author-hour:${authorNamespaceId}:${hourBucket}`,
+        max: this.limits.maxPublishesPerAuthorPerHour,
+        windowMs: hourMs,
+        label: `author hourly limit (${this.limits.maxPublishesPerAuthorPerHour}/hour)`,
+      },
+      {
+        key: `registry:rl:publish:author-day:${authorNamespaceId}:${dayBucket}`,
+        max: this.limits.maxPublishesPerAuthorPerDay,
+        windowMs: dayMs,
+        label: `author daily limit (${this.limits.maxPublishesPerAuthorPerDay}/day)`,
+      },
+      {
+        key: `registry:rl:publish:global-hour:${hourBucket}`,
+        max: this.limits.maxGlobalPublishesPerHour,
+        windowMs: hourMs,
+        label: `global hourly publish limit (${this.limits.maxGlobalPublishesPerHour}/hour)`,
+      },
+    ];
+
+    for (const check of checks) {
+      if (check.max <= 0) {
+        continue;
+      }
+      const res = await this.incrementRateLimitWindow(check.key, check.max, check.windowMs, nowMs);
+      if (!res.allowed) {
+        throw Object.assign(
+          new Error(`Publish rate limit exceeded: ${check.label}.`),
+          {
+            code: 'RATE_LIMITED',
+            statusCode: 429,
+            retryAfter: res.retryAfter,
+            hint: `Wait ${res.retryAfter}s before publishing again.`,
+          },
+        );
+      }
+    }
+  }
+
+  private async enforceCommunityQuotas(
+    authorNamespaceId: string,
+    existing: StoredRegistryEntry | null,
+    incomingBytes: number,
+  ): Promise<void> {
+    if (existing && existing.versions.length >= this.limits.maxVersionsPerPackage) {
+      throw Object.assign(
+        new Error(
+          `Package ${existing.authorHandle}/${existing.name} reached the maximum version limit (${this.limits.maxVersionsPerPackage}).`,
+        ),
+        {
+          code: 'QUOTA_EXCEEDED',
+          statusCode: 422,
+          hint: 'Publish under a new package or contact the Registry operator to request a higher quota.',
+        },
+      );
+    }
+
+    const entries = await this.loadResolveEntries();
+    let authorPackageCount = 0;
+    let authorBytes = 0;
+    let globalCommunityBytes = 0;
+
+    for (const entry of entries) {
+      if (this.isOfficialPublisher(entry.authorNamespaceId) || entry.trust === 'trusted') {
+        continue;
+      }
+      const entryBytes = entry.versions.reduce((sum, v) => sum + (v.sizeBytes ?? 0), 0);
+      globalCommunityBytes += entryBytes;
+      if (entry.authorNamespaceId === authorNamespaceId) {
+        authorPackageCount += 1;
+        authorBytes += entryBytes;
+      }
+    }
+
+    if (!existing && authorPackageCount >= this.limits.maxPackagesPerAuthor) {
+      throw Object.assign(
+        new Error(
+          `Author reached the maximum package limit (${this.limits.maxPackagesPerAuthor} packages).`,
+        ),
+        {
+          code: 'QUOTA_EXCEEDED',
+          statusCode: 422,
+          hint: 'Update existing packages instead of creating new ones, or contact the Registry operator to request a higher quota.',
+        },
+      );
+    }
+
+    if (authorBytes + incomingBytes > this.limits.maxTotalBytesPerAuthor) {
+      throw Object.assign(
+        new Error(
+          `Author storage quota exceeded (${this.limits.maxTotalBytesPerAuthor} bytes max across all versions).`,
+        ),
+        {
+          code: 'QUOTA_EXCEEDED',
+          statusCode: 422,
+          hint: 'Reduce tarball size or contact the Registry operator to request a higher storage quota.',
+        },
+      );
+    }
+
+    if (globalCommunityBytes + incomingBytes > this.limits.maxTotalRegistryBytes) {
+      throw Object.assign(
+        new Error(
+          `Registry community storage capacity exceeded (${this.limits.maxTotalRegistryBytes} bytes max).`,
+        ),
+        {
+          code: 'REGISTRY_CAPACITY_EXCEEDED',
+          statusCode: 507,
+          hint: 'Publishing is temporarily paused while Registry storage capacity is expanded.',
+        },
+      );
+    }
   }
 
   private isReservedOfficialTarget(authorHandle: string, name: string, identity?: string): boolean {
@@ -587,6 +890,7 @@ export class RegistryService {
     req: PublishRequest,
     authorHandle: string,
     authorNamespaceId: string,
+    options?: { officialPublisherAuthorized?: boolean },
   ): Promise<PublishResponse> {
     validatePublishRequest(req);
     const { name, version } = req.meta;
@@ -595,7 +899,30 @@ export class RegistryService {
       rejectPublishAddress('author handle');
     }
     const isOfficialTarget = this.isReservedOfficialTarget(authorHandle, name, req.meta.identity);
-    const isOfficialPublisher = this.isOfficialPublisher(authorNamespaceId);
+    const isOfficialPublisher = Boolean(options?.officialPublisherAuthorized) || this.isOfficialPublisher(authorNamespaceId);
+    if (!isOfficialPublisher && this.isPublishSuspended()) {
+      throw Object.assign(
+        new Error('Community publishing is temporarily suspended.'),
+        {
+          code: 'REGISTRY_PUBLISH_SUSPENDED',
+          statusCode: 503,
+          hint: 'Community publishing is temporarily suspended; downloads and existing packages remain available.',
+        },
+      );
+    }
+    const maxCompressedBytes = isOfficialPublisher
+      ? this.limits.maxOfficialTarballBytes
+      : this.limits.maxTarballBytes;
+    if (tarball.length > maxCompressedBytes) {
+      throw Object.assign(
+        new Error(`Tarball exceeds ${maxCompressedBytes} bytes limit.`),
+        {
+          code: 'TARBALL_TOO_LARGE',
+          statusCode: 422,
+          hint: 'Exclude unnecessary artifacts or reduce package size before publishing again.',
+        },
+      );
+    }
     if (isOfficialTarget && !isOfficialPublisher) {
       throw Object.assign(
         new Error(
@@ -625,6 +952,7 @@ export class RegistryService {
           req,
           authorHandle,
           authorNamespaceId,
+          isOfficialPublisher,
           isOfficialTarget && isOfficialPublisher,
           writeLock,
         ),
@@ -637,6 +965,7 @@ export class RegistryService {
     req: PublishRequest,
     authorHandle: string,
     authorNamespaceId: string,
+    isOfficialPublisher: boolean,
     canSignOfficial: boolean,
     writeLock: WriteLockContext,
   ): Promise<PublishResponse> {
@@ -644,8 +973,18 @@ export class RegistryService {
     const channel: RegistryChannel = req.channel ?? 'stable';
     const { name, version } = meta;
 
-    if (tarball.length > MAX_TARBALL_SIZE) {
-      throw Object.assign(new Error('Tarball exceeds 50 MB limit'), { code: 'TARBALL_TOO_LARGE' });
+    const maxCompressedBytes = isOfficialPublisher
+      ? this.limits.maxOfficialTarballBytes
+      : this.limits.maxTarballBytes;
+    if (tarball.length > maxCompressedBytes) {
+      throw Object.assign(
+        new Error(`Tarball exceeds ${maxCompressedBytes} bytes limit.`),
+        {
+          code: 'TARBALL_TOO_LARGE',
+          statusCode: 422,
+          hint: 'Exclude unnecessary artifacts or reduce package size before publishing again.',
+        },
+      );
     }
 
     const existing = await this.loadEntry(authorHandle, name);
@@ -664,13 +1003,54 @@ export class RegistryService {
         );
       }
     } else {
-      const entries = await this.loadResolveEntries();
-      const handleOwner = entries.find(candidate => candidate.authorHandle.toLowerCase() === authorHandle.toLowerCase());
-      if (handleOwner && handleOwner.authorNamespaceId !== authorNamespaceId) {
+      const persistedOwner = await this.loadHandleOwner(authorHandle);
+      if (persistedOwner && persistedOwner.publisherId !== authorNamespaceId) {
         throw Object.assign(
           new Error(`Namespace ${authorNamespaceId} does not own handle ${authorHandle}`),
           { code: 'FORBIDDEN' },
         );
+      }
+    }
+
+    // Layer 1 anti-spam: enforce rate limits & quotas BEFORE decompressing tarballs
+    // (protects CPU/memory from gunzip spam) and BEFORE any storage write or handle claim.
+    if (!isOfficialPublisher) {
+      await this.enforceCommunityPublishRateLimits(authorNamespaceId);
+      await this.enforceCommunityQuotas(authorNamespaceId, existing, tarball.length);
+    }
+
+    // P0.4: Bounded, strictly non-executing archive inspection BEFORE claiming handles
+    // or writing any tarball, signature, or metadata blobs to storage.
+    await inspectRegistryArchive(tarball, req, {
+      limits: {
+        maxCompressedBytes,
+        maxUncompressedBytes: isOfficialPublisher ? 128 * 1024 * 1024 : this.limits.maxUncompressedBytes,
+        maxEntries: isOfficialPublisher ? 5_000 : this.limits.maxArchiveEntries,
+      },
+    });
+
+    if (existing) {
+      await this.ensureHandleOwnerRecord(authorHandle, authorNamespaceId);
+    } else {
+      const persistedOwner = await this.loadHandleOwner(authorHandle);
+      if (persistedOwner) {
+        if (persistedOwner.publisherId !== authorNamespaceId) {
+          throw Object.assign(
+            new Error(`Namespace ${authorNamespaceId} does not own handle ${authorHandle}`),
+            { code: 'FORBIDDEN' },
+          );
+        }
+      } else {
+        const entries = await this.loadResolveEntries();
+        const handleOwner = entries.find(candidate => candidate.authorHandle.toLowerCase() === authorHandle.toLowerCase());
+        if (handleOwner && handleOwner.authorNamespaceId !== authorNamespaceId) {
+          await this.ensureHandleOwnerRecord(handleOwner.authorHandle, handleOwner.authorNamespaceId);
+          throw Object.assign(
+            new Error(`Namespace ${authorNamespaceId} does not own handle ${authorHandle}`),
+            { code: 'FORBIDDEN' },
+          );
+        }
+        await this.claimHandleOwner(authorHandle, authorNamespaceId);
       }
     }
 
@@ -700,6 +1080,8 @@ export class RegistryService {
       visibility,
       meta,
       primaryKind,
+      sizeBytes: tarball.length,
+      ...(req.releaseNotes !== undefined ? { releaseNotes: req.releaseNotes } : {}),
       signature,
     };
 
@@ -835,6 +1217,7 @@ export class RegistryService {
     channel: RegistryChannel,
     req: PromoteChannelRequest,
     updatedBy?: string,
+    options?: { callerPublisherId?: string },
   ): Promise<PromoteChannelResponse> {
     validateReadAddress(authorHandle, name);
     validateChannel(channel);
@@ -861,6 +1244,12 @@ export class RegistryService {
     return this.withHandleLock(authorHandle, () =>
       this.withDistributedWriteLock(authorHandle, name, async (writeLock) => {
         const entry = await this.requireEntry(authorHandle, name);
+        if (options?.callerPublisherId !== undefined && entry.authorNamespaceId !== options.callerPublisherId) {
+          throw Object.assign(
+            new Error(`Namespace ${options.callerPublisherId} does not own ${authorHandle}/${name}`),
+            { code: 'FORBIDDEN' },
+          );
+        }
         const targetVersion = entry.versions.find(v => v.version === req.version);
         if (!targetVersion) {
           throw Object.assign(new Error(`Version ${req.version} not found`), { code: 'VERSION_NOT_FOUND' });
@@ -1531,7 +1920,9 @@ export class RegistryService {
     callerNamespaceId: string | null,
     shareToken?: { pkg: string } | null,
   ): RegistryEntry | null {
-    const versions = entry.versions.filter(version => this.canAccess(entry, callerNamespaceId, shareToken, version.version));
+    const versions = entry.versions
+      .filter(version => this.canAccess(entry, callerNamespaceId, shareToken, version.version))
+      .map(version => projectVersionEntry(entry, version, this.signingPublicKey));
     const latest = selectChannelVersion(entry, versions, 'stable') ?? versions.at(-1);
     if (!latest) { return null; }
     const isOwner = callerNamespaceId === entry.authorNamespaceId;
@@ -1542,6 +1933,7 @@ export class RegistryService {
         Object.entries(entry.channels).filter(([, pointer]) => pointer && accessibleVersions.has(pointer.version)),
       ) as Partial<Record<RegistryChannel, RegistryChannelPointer>>
       : undefined;
+    const stableVersion = resolveStableVersion(entry, versions);
     const {
       committedPromotions: _committedPromotions,
       _writeFenceToken: _discardWriteFenceToken,
@@ -1559,7 +1951,41 @@ export class RegistryService {
       primaryKind: latest.primaryKind ?? entry.primaryKind,
       meta,
       versions,
+      ...(stableVersion !== undefined ? { stableVersion } : {}),
       ...(channels ? { channels } : {}),
+    };
+  }
+
+  /**
+   * Build a visibility-filtered, non-mutating SemVer-sorted version history view
+   * keeping `stableVersion` strictly distinct from highest SemVer.
+   */
+  getVersionHistoryView(
+    entry: RegistryEntry,
+    callerNamespaceId: string | null,
+    shareToken?: { pkg: string } | null,
+    installedVersion?: string,
+  ): RegistryVersionHistoryView | null {
+    const visible = entry.versions
+      .filter(version => this.canAccess(entry, callerNamespaceId, shareToken, version.version))
+      .map(version => projectVersionEntry(entry, version, this.signingPublicKey));
+    if (visible.length === 0) {
+      return null;
+    }
+    const accessibleVersions = new Set(visible.map(version => version.version));
+    const channels = entry.channels
+      ? Object.fromEntries(
+        Object.entries(entry.channels).filter(([, pointer]) => pointer && accessibleVersions.has(pointer.version)),
+      ) as Partial<Record<RegistryChannel, RegistryChannelPointer>>
+      : {};
+    const stableVersion = resolveStableVersion(entry, visible);
+    return {
+      ...(installedVersion !== undefined ? { installedVersion } : {}),
+      ...(stableVersion !== undefined ? { stableVersion } : {}),
+      channels,
+      versions: sortVersionsDescSemver(visible),
+      deprecated: entry.deprecated,
+      ...(entry.deprecateMessage !== undefined ? { deprecateMessage: entry.deprecateMessage } : {}),
     };
   }
 
@@ -1660,6 +2086,24 @@ export class RegistryService {
       return this.resolutionForEntry(entry, callerNamespaceId, shareToken, inaccessibleExact, requestedVersion, identity, qualifiedIdentity, effectiveChannel);
     }
 
+    if (requestedVersion) {
+      const yankedMatch = entries.find(candidate => candidate.versions.some(version => {
+        if (!version.yanked || version.version !== requestedVersion) { return false; }
+        const candidateIdentity = versionIdentity(candidate, version);
+        if (!candidateIdentity) { return false; }
+        const identityMatches = qualifiedIdentity
+          ? candidateIdentity === identity
+          : shortIdentity(candidateIdentity) === identity;
+        return identityMatches && this.canAccess(candidate, callerNamespaceId, shareToken, version.version);
+      }));
+      if (yankedMatch) {
+        throw Object.assign(
+          new Error(`Version ${requestedVersion} of ${identity} has been yanked`),
+          { code: 'VERSION_YANKED' },
+        );
+      }
+    }
+
     const namespace = canonicalIdentityNamespace(identity);
     if (namespace && entries.some(candidate => {
       const candidateIdentity = candidate.meta?.identity;
@@ -1717,7 +2161,7 @@ export class RegistryService {
         integrity: latest.integrity,
         ...(latest.signature ? { signature: latest.signature } : {}),
         primaryKind: latest.primaryKind ?? entry.primaryKind,
-        downloadUrl: `${this.baseUrl}/api/v1/packages/${entry.authorHandle}/${encodeURIComponent(entry.name)}/${latest.version}/tarball`,
+        downloadUrl: buildPackageDownloadUrl(this.baseUrl, entry.authorHandle, entry.name, latest.version),
         signatureSubject: `${entry.authorHandle}/${entry.name}`,
       },
     };
@@ -1811,7 +2255,181 @@ export class RegistryService {
     });
   }
 
+  /**
+   * Idempotently migrate legacy tenant-keyed ownership (`authorNamespaceId`)
+   * to explicit `RegistryPublisherPrincipal` IDs and persist the `_handles/` index.
+   */
+  async migratePublisherOwnership(
+    mapping: ReadonlyMap<string, string> | Readonly<Record<string, string>>,
+  ): Promise<{ migratedPackages: number; skippedPackages: number; migratedHandles: number }> {
+    const lookup = (id: string): string | undefined =>
+      mapping instanceof Map ? mapping.get(id) : (mapping as Readonly<Record<string, string>>)[id];
+
+    const allPaths = await this.storage.list(`${STORAGE_PREFIX}/packages/`);
+    const metaPaths = allPaths.filter((p) => p.endsWith('/meta.json'));
+
+    let migratedPackages = 0;
+    let skippedPackages = 0;
+    let migratedHandles = 0;
+    let rebuildRequired = false;
+    const touchedHandles = new Map<string, { handle: string; from: string; to: string }>();
+
+    for (const metaPath of metaPaths) {
+      const raw = await this.storage.read(metaPath);
+      if (!raw) { continue; }
+      const parsed = JSON.parse(raw.toString('utf8')) as StoredRegistryEntry;
+      const mappedFromCurrent = lookup(parsed.authorNamespaceId);
+      const alreadyMigratedFrom = parsed.legacyAuthorNamespaceId
+        ? lookup(parsed.legacyAuthorNamespaceId)
+        : undefined;
+
+      // Recoverable idempotency: if a previous run migrated meta.json before failing
+      // to write _handles/<handle>.json or rebuild the index, keep tracking this handle.
+      if (alreadyMigratedFrom && parsed.authorNamespaceId === alreadyMigratedFrom) {
+        touchedHandles.set(parsed.authorHandle.toLowerCase(), {
+          handle: parsed.authorHandle,
+          from: parsed.legacyAuthorNamespaceId!,
+          to: alreadyMigratedFrom,
+        });
+        if (parsed.visibility === 'public') {
+          rebuildRequired = true;
+        }
+        skippedPackages += 1;
+        continue;
+      }
+
+      if (!mappedFromCurrent || mappedFromCurrent === parsed.authorNamespaceId) {
+        skippedPackages += 1;
+        continue;
+      }
+
+      const previousOwner = parsed.authorNamespaceId;
+      await this.withHandleLock(parsed.authorHandle, () =>
+        this.withDistributedWriteLock(parsed.authorHandle, parsed.name, async (writeLock) => {
+          const latest = await this.loadEntry(parsed.authorHandle, parsed.name);
+          if (!latest) {
+            skippedPackages += 1;
+            return;
+          }
+          if (latest.authorNamespaceId === mappedFromCurrent && latest.legacyAuthorNamespaceId === previousOwner) {
+            touchedHandles.set(latest.authorHandle.toLowerCase(), {
+              handle: latest.authorHandle,
+              from: previousOwner,
+              to: mappedFromCurrent,
+            });
+            if (latest.visibility === 'public') { rebuildRequired = true; }
+            skippedPackages += 1;
+            return;
+          }
+          if (latest.authorNamespaceId !== previousOwner) {
+            skippedPackages += 1;
+            return;
+          }
+          const updated: StoredRegistryEntry = {
+            ...latest,
+            authorNamespaceId: mappedFromCurrent,
+            legacyAuthorNamespaceId: latest.legacyAuthorNamespaceId ?? previousOwner,
+            _writeFenceToken: (latest._writeFenceToken ?? 0) + 1,
+            updatedAt: new Date().toISOString(),
+          };
+          await this.saveEntry(latest.authorHandle, latest.name, updated, {
+            writeLock,
+            expectedWriteFenceToken: latest._writeFenceToken ?? 0,
+          });
+          await this.invalidateCaches(latest.authorHandle, latest.name);
+          migratedPackages += 1;
+          if (latest.visibility === 'public') { rebuildRequired = true; }
+          touchedHandles.set(latest.authorHandle.toLowerCase(), {
+            handle: latest.authorHandle,
+            from: previousOwner,
+            to: mappedFromCurrent,
+          });
+        }),
+      );
+    }
+
+    for (const { handle, from, to } of touchedHandles.values()) {
+      await this.withHandleLock(handle, async () => {
+        const existingOwner = await this.loadHandleOwner(handle);
+        if (!existingOwner || existingOwner.publisherId === from) {
+          const record: HandleOwnerRecord = {
+            handle: existingOwner?.handle ?? handle.toLowerCase(),
+            publisherId: to,
+            createdAt: existingOwner?.createdAt ?? new Date().toISOString(),
+            migratedFromNamespaceId: existingOwner?.migratedFromNamespaceId ?? from,
+          };
+          await this.storage.write(this.handleOwnerPath(handle), Buffer.from(JSON.stringify(record)));
+          migratedHandles += 1;
+        }
+      });
+    }
+
+    if (rebuildRequired) {
+      await this.rebuildIndex();
+    }
+
+    return { migratedPackages, skippedPackages, migratedHandles };
+  }
+
   // ── Private helpers ────────────────────────────────────────────────────────
+
+  private handleOwnerPath(handle: string): string {
+    return `${STORAGE_PREFIX}/_handles/${handle.toLowerCase()}.json`;
+  }
+
+  private async loadHandleOwner(handle: string): Promise<HandleOwnerRecord | null> {
+    const raw = await this.storage.read(this.handleOwnerPath(handle));
+    if (!raw) { return null; }
+    return JSON.parse(raw.toString('utf8')) as HandleOwnerRecord;
+  }
+
+  private async ensureHandleOwnerRecord(handle: string, publisherId: string): Promise<void> {
+    const existing = await this.loadHandleOwner(handle);
+    if (existing) { return; }
+    const record: HandleOwnerRecord = {
+      handle: handle.toLowerCase(),
+      publisherId,
+      createdAt: new Date().toISOString(),
+    };
+    const payload = Buffer.from(JSON.stringify(record));
+    if (typeof this.storage.writeIfNotExists === 'function') {
+      await this.storage.writeIfNotExists(this.handleOwnerPath(handle), payload);
+    } else {
+      await this.storage.write(this.handleOwnerPath(handle), payload);
+    }
+  }
+
+  private async claimHandleOwner(handle: string, publisherId: string): Promise<void> {
+    const record: HandleOwnerRecord = {
+      handle: handle.toLowerCase(),
+      publisherId,
+      createdAt: new Date().toISOString(),
+    };
+    const payload = Buffer.from(JSON.stringify(record));
+    if (typeof this.storage.writeIfNotExists === 'function') {
+      const claimed = await this.storage.writeIfNotExists(this.handleOwnerPath(handle), payload);
+      if (!claimed) {
+        const owner = await this.loadHandleOwner(handle);
+        if (owner && owner.publisherId !== publisherId) {
+          throw Object.assign(
+            new Error(`Namespace ${publisherId} does not own handle ${handle}`),
+            { code: 'FORBIDDEN' },
+          );
+        }
+      }
+      return;
+    }
+    const existing = await this.loadHandleOwner(handle);
+    if (existing && existing.publisherId !== publisherId) {
+      throw Object.assign(
+        new Error(`Namespace ${publisherId} does not own handle ${handle}`),
+        { code: 'FORBIDDEN' },
+      );
+    }
+    if (!existing) {
+      await this.storage.write(this.handleOwnerPath(handle), payload);
+    }
+  }
 
   private metaPath(handle: string, name: string): string {
     return `${STORAGE_PREFIX}/packages/${handle}/${name}/meta.json`;
@@ -2224,6 +2842,13 @@ export class RegistryService {
       const publicVersions = entry.versions.filter(v => !v.yanked && (v.visibility ?? 'private') === 'public');
       const latest = selectChannelVersion(entry, publicVersions, 'stable');
       if (!latest) { continue; }
+      const publicVersionSet = new Set(publicVersions.map(v => v.version));
+      const stableVersion = resolveStableVersion(entry, publicVersions);
+      const publicChannels = entry.channels
+        ? Object.fromEntries(
+          Object.entries(entry.channels).filter(([, pointer]) => pointer && publicVersionSet.has(pointer.version)),
+        ) as Partial<Record<RegistryChannel, RegistryChannelPointer>>
+        : undefined;
 
       const stats = await this.getStats(entry.authorHandle, entry.name);
       const meta = latest.meta ?? entry.meta;
@@ -2234,6 +2859,10 @@ export class RegistryService {
         fullName: `${entry.authorHandle}/${entry.name}`,
         ...(identity ? { identity } : {}),
         version: latest.version,
+        ...(stableVersion !== undefined ? { stableVersion } : {}),
+        ...(publicChannels && Object.keys(publicChannels).length > 0 ? { channels: publicChannels } : {}),
+        ...(entry.deprecated ? { deprecated: true } : {}),
+        ...(entry.deprecateMessage !== undefined ? { deprecateMessage: entry.deprecateMessage } : {}),
         description: meta.description,
         author: meta.author,
         keywords: meta.keywords,

@@ -17,6 +17,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 const SIGN_SCRIPT_PATH = resolve(fileURLToPath(new URL('../kb-create/scripts/sign-release-index.mjs', import.meta.url)));
 
+export const FROZEN_V2_COMPAT_WARNING =
+  'Unsigned frozen v2 compat mode: both RELEASE_INDEX_SIGNING_KEY and KB_CREATE_RELEASE_INDEX_PUBLIC_KEY are unset; skipping v3 signing, channel.v3.json, and negative tamper smoke.';
+
+const OPTIONAL_DETACHED_ARTIFACTS = [
+  'release-index.v3.json',
+  'launcher-bootstrap.json',
+  'candidate-manifest.json',
+];
+
 function sha256Hex(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -63,45 +72,79 @@ export function deriveRawPublicKeyFromPrivateKey(encodedPrivateKey) {
 export function verifyKeyPairMatches(encodedPrivateKey, expectedPublicKey, { channel = 'stable' } = {}) {
   const priv = (encodedPrivateKey ?? '').trim();
   const pub = (expectedPublicKey ?? '').trim();
-  if (channel === 'stable') {
-    if (!priv) {
-      throw new Error('RELEASE_INDEX_SIGNING_KEY is required for stable candidates');
-    }
-    if (!pub) {
-      throw new Error('KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required for stable candidates');
-    }
-  } else if (!priv) {
-    if (pub) {
-      throw new Error('RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured');
-    }
-    return { configured: false, publicKey: '' };
-  } else if (!pub) {
+  if (!priv && !pub) {
+    // Explicit frozen v2 compat mode on both stable and canary when neither key is set.
+    return { configured: false, mode: 'frozen-v2-compat', publicKey: '', channel };
+  }
+  if (!priv && pub) {
+    throw new Error('RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured');
+  }
+  if (priv && !pub) {
     throw new Error('KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required when RELEASE_INDEX_SIGNING_KEY is configured');
   }
 
   // Validate public key format strictly before comparing.
-  if (pub) {
-    decodeStrictBase64(pub, 32, 'KB_CREATE_RELEASE_INDEX_PUBLIC_KEY');
-  }
+  decodeStrictBase64(pub, 32, 'KB_CREATE_RELEASE_INDEX_PUBLIC_KEY');
   const derivedPublicKey = deriveRawPublicKeyFromPrivateKey(priv);
-  if (pub && derivedPublicKey !== pub) {
+  if (derivedPublicKey !== pub) {
     throw new Error('RELEASE_INDEX_SIGNING_KEY does not match KB_CREATE_RELEASE_INDEX_PUBLIC_KEY');
   }
-  return { configured: true, publicKey: derivedPublicKey };
+  return { configured: true, mode: 'signed-v3', publicKey: derivedPublicKey, channel };
 }
 
-export function verifyReleaseIndexSignature(indexBytes, encodedSignature, expectedRawPublicKey) {
+export function resolveSigningGate({ signingKey = '', publicKey = '', bundleSigPresent = false } = {}) {
+  const priv = (signingKey ?? '').trim();
+  const pub = (publicKey ?? '').trim();
+  if (!priv && !pub) {
+    if (bundleSigPresent) {
+      throw new Error('KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required when release-index.json.sig is present');
+    }
+    return { signed: false, mode: 'frozen-v2-compat', publicKey: '' };
+  }
+  if (!priv && pub) {
+    throw new Error('RELEASE_INDEX_SIGNING_KEY is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured');
+  }
+  if (priv && !pub) {
+    throw new Error('KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required when RELEASE_INDEX_SIGNING_KEY is configured');
+  }
+  const verified = verifyKeyPairMatches(priv, pub);
+  return { signed: true, mode: 'signed-v3', publicKey: verified.publicKey };
+}
+
+// Separate gate strictly for consumer/verification-only jobs (such as
+// release-train.yml verify_scorecard) that receive KB_CREATE_RELEASE_INDEX_PUBLIC_KEY
+// without RELEASE_INDEX_SIGNING_KEY. Build/sign jobs must always use resolveSigningGate.
+export function resolveConsumerVerificationGate({ publicKey = '', bundleSigPresent = false } = {}) {
+  const pub = (publicKey ?? '').trim();
+  if (!pub && !bundleSigPresent) {
+    return { verify: false, signed: false, mode: 'frozen-v2-compat', publicKey: '' };
+  }
+  if (!pub && bundleSigPresent) {
+    throw new Error('KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is required when release-index.json.sig is present');
+  }
+  if (pub && !bundleSigPresent) {
+    throw new Error('release-index.json.sig is required when KB_CREATE_RELEASE_INDEX_PUBLIC_KEY is configured');
+  }
+  decodeStrictBase64(pub, 32, 'KB_CREATE_RELEASE_INDEX_PUBLIC_KEY');
+  return { verify: true, signed: true, mode: 'signed-v3', publicKey: pub };
+}
+
+export function verifyArtifactSignature(artifactBytes, encodedSignature, expectedRawPublicKey, label = 'release-index.json.sig') {
   const rawPublicKey = decodeStrictBase64(expectedRawPublicKey, 32, 'KB_CREATE_RELEASE_INDEX_PUBLIC_KEY');
-  const signatureBytes = decodeStrictBase64(encodedSignature, 64, 'release-index.json.sig');
+  const signatureBytes = decodeStrictBase64(encodedSignature, 64, label);
   const publicKey = createPublicKey({
     key: Buffer.concat([ED25519_SPKI_PREFIX, rawPublicKey]),
     format: 'der',
     type: 'spki',
   });
-  if (!verify(null, indexBytes, publicKey, signatureBytes)) {
-    throw new Error('invalid release-index.json Ed25519 signature');
+  if (!verify(null, artifactBytes, publicKey, signatureBytes)) {
+    throw new Error(`invalid ${label.replace(/\.sig$/, '')} Ed25519 signature`);
   }
   return true;
+}
+
+export function verifyReleaseIndexSignature(indexBytes, encodedSignature, expectedRawPublicKey) {
+  return verifyArtifactSignature(indexBytes, encodedSignature, expectedRawPublicKey, 'release-index.json.sig');
 }
 
 function filesUnder(directory, root = directory) {
@@ -175,11 +218,26 @@ export function sealCandidateBundle(bundlePath) {
   return completeProvenance;
 }
 
+function computeDirectoryStatsForManifest(bundleDir) {
+  const files = filesUnder(bundleDir);
+  let artifactSize = 0;
+  for (const file of files) {
+    artifactSize += lstatSync(join(bundleDir, file)).size;
+  }
+  const shaPath = join(bundleDir, 'bundle.sha256');
+  const extractedManifestDigest = existsSync(shaPath)
+    ? sha256Hex(readFileSync(shaPath))
+    : sha256Hex(files.map((file) => `${sha256Hex(readFileSync(join(bundleDir, file)))}  ./${file}\n`).join(''));
+  return { artifactSize, extractedManifestDigest };
+}
+
 export function signAndSealCandidateBundle({
   bundleDir,
   signingKey,
   expectedPublicKey,
   channel,
+  manifestPath,
+  v3IndexPath,
   signScriptPath = SIGN_SCRIPT_PATH,
 }) {
   if (channel !== 'stable' && channel !== 'canary') {
@@ -187,7 +245,7 @@ export function signAndSealCandidateBundle({
   }
   const keyCheck = verifyKeyPairMatches(signingKey, expectedPublicKey, { channel });
   if (!keyCheck.configured) {
-    return { signed: false, publicKey: '' };
+    return { signed: false, mode: 'frozen-v2-compat', publicKey: '', signedArtifacts: [] };
   }
 
   const resolvedBundleDir = resolve(bundleDir);
@@ -197,31 +255,85 @@ export function signAndSealCandidateBundle({
     throw new Error(`Candidate bundle is missing release-index.json: ${indexPath}`);
   }
 
-  const signResult = spawnSync(process.execPath, [signScriptPath, indexPath, signaturePath], {
-    encoding: 'utf8',
-    env: { ...process.env, RELEASE_INDEX_SIGNING_KEY: signingKey.trim() },
-  });
-  if (signResult.status !== 0) {
-    throw new Error(`sign-release-index.mjs failed: ${(signResult.stderr || signResult.stdout || '').trim()}`);
-  }
-  chmodSync(signaturePath, 0o644);
+  const signFile = (targetPath, label) => {
+    const sigPath = `${targetPath}.sig`;
+    const signResult = spawnSync(process.execPath, [signScriptPath, targetPath, sigPath], {
+      encoding: 'utf8',
+      env: { ...process.env, RELEASE_INDEX_SIGNING_KEY: signingKey.trim() },
+    });
+    if (signResult.status !== 0) {
+      throw new Error(`sign-release-index.mjs failed for ${label}: ${(signResult.stderr || signResult.stdout || '').trim()}`);
+    }
+    chmodSync(sigPath, 0o644);
+    const emittedPublicKey = signResult.stdout.trim();
+    if (emittedPublicKey !== keyCheck.publicKey) {
+      throw new Error(`Emitted signing public key for ${label} does not match verified key pair`);
+    }
+    verifyArtifactSignature(
+      readFileSync(targetPath),
+      readFileSync(sigPath, 'utf8'),
+      emittedPublicKey,
+      `${label}.sig`,
+    );
+    return { label, sigPath, emittedPublicKey };
+  };
 
-  const emittedPublicKey = signResult.stdout.trim();
-  if (emittedPublicKey !== keyCheck.publicKey) {
-    throw new Error('Emitted signing public key does not match verified key pair');
+  const primary = signFile(indexPath, 'release-index.json');
+  const signedArtifacts = ['release-index.json'];
+  for (const optionalArtifact of OPTIONAL_DETACHED_ARTIFACTS) {
+    const optionalPath = join(resolvedBundleDir, optionalArtifact);
+    if (existsSync(optionalPath)) {
+      signFile(optionalPath, optionalArtifact);
+      signedArtifacts.push(optionalArtifact);
+    }
   }
-
-  const indexBytes = readFileSync(indexPath);
-  const signatureText = readFileSync(signaturePath, 'utf8');
-  verifyReleaseIndexSignature(indexBytes, signatureText, emittedPublicKey);
 
   const completeProvenance = sealCandidateBundle(resolvedBundleDir);
+
+  // If release-index.v3.json was emitted as a sibling outside bundleDir (so the
+  // sealed v2 bundle stays untouched), sign and verify its detached .sig here.
+  let signedV3IndexPath = null;
+  if (v3IndexPath && existsSync(resolve(v3IndexPath))) {
+    const resolvedV3IndexPath = resolve(v3IndexPath);
+    if (!signedArtifacts.includes('release-index.v3.json') || resolvedV3IndexPath !== join(resolvedBundleDir, 'release-index.v3.json')) {
+      signFile(resolvedV3IndexPath, 'release-index.v3.json');
+      if (!signedArtifacts.includes('release-index.v3.json')) {
+        signedArtifacts.push('release-index.v3.json');
+      }
+    }
+    signedV3IndexPath = resolvedV3IndexPath;
+  }
+
+  // After final bundle sealing, refresh and sign any sibling candidate-manifest.json
+  // so its bundleDigest, artifactSize, and extractedManifestDigest match the final sealed bytes.
+  let signedManifestPath = null;
+  if (manifestPath && existsSync(resolve(manifestPath))) {
+    const resolvedManifestPath = resolve(manifestPath);
+    const manifestObj = JSON.parse(readFileSync(resolvedManifestPath, 'utf8'));
+    const stats = computeDirectoryStatsForManifest(resolvedBundleDir);
+    const updatedManifest = {
+      ...manifestObj,
+      bundleDigest: completeProvenance.bundleDigest,
+      artifactSize: stats.artifactSize,
+      extractedManifestDigest: stats.extractedManifestDigest,
+    };
+    writeFileSync(resolvedManifestPath, `${JSON.stringify(updatedManifest, null, 2)}\n`);
+    chmodSync(resolvedManifestPath, 0o644);
+    signFile(resolvedManifestPath, 'candidate-manifest.json');
+    signedArtifacts.push('candidate-manifest.json');
+    signedManifestPath = resolvedManifestPath;
+  }
+
   return {
     signed: true,
-    publicKey: emittedPublicKey,
+    mode: 'signed-v3',
+    publicKey: primary.emittedPublicKey,
     bundleDigest: completeProvenance.bundleDigest,
     signaturePath,
     signatureSha256: sha256Hex(readFileSync(signaturePath)),
+    signedArtifacts,
+    signedManifestPath,
+    signedV3IndexPath,
     provenance: completeProvenance,
   };
 }
@@ -237,6 +349,30 @@ function parseArgs(argv) {
   return args;
 }
 
+function writeCompatNotice(channel) {
+  process.stdout.write(`::warning::${FROZEN_V2_COMPAT_WARNING} (channel=${channel})\n`);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(
+      process.env.GITHUB_STEP_SUMMARY,
+      [
+        '## Signing Gate: Frozen v2 Compat Mode',
+        '',
+        `> **Warning:** ${FROZEN_V2_COMPAT_WARNING}`,
+        '',
+        `- **channel:** \`${channel}\``,
+        '- **mode:** `frozen-v2-compat`',
+        '',
+      ].join('\n'),
+    );
+  }
+}
+
+function writeGitHubOutputs(values) {
+  if (!process.env.GITHUB_OUTPUT) return;
+  const lines = Object.entries(values).map(([k, v]) => `${k}=${v}`).join('\n');
+  appendFileSync(process.env.GITHUB_OUTPUT, `${lines}\n`);
+}
+
 function main() {
   const [command, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
@@ -250,8 +386,10 @@ function main() {
     );
     if (result.configured) {
       process.stdout.write(`Verified Ed25519 signing key pair matches public key ${result.publicKey}\n`);
+      writeGitHubOutputs({ signed: 'true', mode: 'signed-v3' });
     } else {
-      process.stdout.write(`Ed25519 signing key pair is unset for ${channel} channel\n`);
+      writeCompatNotice(channel);
+      writeGitHubOutputs({ signed: 'false', mode: 'frozen-v2-compat' });
     }
     return;
   }
@@ -259,41 +397,73 @@ function main() {
   if (command === 'verify-sig') {
     const indexPath = resolve(args.index ?? '');
     const sigPath = resolve(args.sig ?? '');
+    const label = args.label ?? 'release-index.json.sig';
     const publicKey = process.env.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY ?? '';
     if (!args.index || !args.sig) {
       throw new Error('--index and --sig are required');
     }
     if (!existsSync(indexPath)) throw new Error(`Missing release index: ${indexPath}`);
     if (!existsSync(sigPath)) throw new Error(`Missing release index signature: ${sigPath}`);
-    verifyReleaseIndexSignature(readFileSync(indexPath), readFileSync(sigPath, 'utf8'), publicKey);
+    verifyArtifactSignature(readFileSync(indexPath), readFileSync(sigPath, 'utf8'), publicKey, label);
     process.stdout.write(`Verified Ed25519 signature for ${indexPath}\n`);
+    return;
+  }
+
+  if (command === 'verify-consumer-gate') {
+    const indexPath = args.index ? resolve(args.index) : '';
+    const sigPath = args.sig ? resolve(args.sig) : '';
+    const channel = args.channel ?? 'stable';
+    const sigPresent = Boolean(sigPath && existsSync(sigPath));
+    const result = resolveConsumerVerificationGate({
+      publicKey: process.env.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY ?? '',
+      bundleSigPresent: sigPresent,
+    });
+    if (result.verify) {
+      if (!indexPath || !existsSync(indexPath)) {
+        throw new Error(`Missing release index: ${indexPath}`);
+      }
+      verifyArtifactSignature(readFileSync(indexPath), readFileSync(sigPath, 'utf8'), result.publicKey, args.label ?? 'release-index.json.sig');
+      process.stdout.write(`Verified Ed25519 signature for ${indexPath}\n`);
+      writeGitHubOutputs({ signed: 'true', mode: 'signed-v3' });
+    } else {
+      writeCompatNotice(channel);
+      writeGitHubOutputs({ signed: 'false', mode: 'frozen-v2-compat' });
+    }
     return;
   }
 
   if (command === 'sign-and-seal') {
     const bundleDir = args['bundle-dir'];
     const channel = args.channel ?? 'stable';
+    const manifestPath = args.manifest;
+    const v3IndexPath = args['v3-index'];
     if (!bundleDir) throw new Error('--bundle-dir is required');
     const result = signAndSealCandidateBundle({
       bundleDir,
       signingKey: process.env.RELEASE_INDEX_SIGNING_KEY ?? '',
       expectedPublicKey: process.env.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY ?? '',
       channel,
+      manifestPath,
+      v3IndexPath,
     });
     if (!result.signed) {
-      process.stdout.write(`RELEASE_INDEX_SIGNING_KEY unset for ${channel}; leaving candidate bundle unsigned.\n`);
+      writeCompatNotice(channel);
+      writeGitHubOutputs({ signed: 'false', mode: 'frozen-v2-compat' });
       return;
     }
-    process.stdout.write(`Signed release-index.json and re-sealed candidate bundle.\n`);
+    process.stdout.write(`Signed ${result.signedArtifacts.join(', ')} and re-sealed candidate bundle.\n`);
     process.stdout.write(`Trusted candidate bundle digest: ${result.bundleDigest}\n`);
+    writeGitHubOutputs({ signed: 'true', mode: 'signed-v3' });
     if (process.env.GITHUB_STEP_SUMMARY) {
       appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,
         [
           '## Signed candidate bundle trust values (post-signing)',
           '',
+          `- **mode:** \`signed-v3\``,
           `- **bundleDigest:** \`${result.bundleDigest}\``,
           `- **releaseIndexSignatureSha256:** \`${result.signatureSha256}\``,
+          `- **signedArtifacts:** \`${result.signedArtifacts.join(', ')}\``,
           '',
         ].join('\n'),
       );
@@ -301,7 +471,7 @@ function main() {
     return;
   }
 
-  throw new Error('Usage: sign-and-seal-candidate-index.mjs <verify-keypair|verify-sig|sign-and-seal> [options]');
+  throw new Error('Usage: sign-and-seal-candidate-index.mjs <verify-keypair|verify-sig|verify-consumer-gate|sign-and-seal> [options]');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

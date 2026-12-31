@@ -73,13 +73,22 @@ const PUBLIC_ROUTES = new Map<string, ReadonlySet<string>>([
 
 type WebhookManifest = { pluginId: string; manifest: ManifestV3 };
 
+const PUBLIC_SIGNUP_ROUTES = new Map<string, ReadonlySet<string>>([
+  ['/auth/signup', new Set(['POST'])],
+  ['/auth/recover/code', new Set(['POST'])],
+  ['/auth/hub/login', new Set(['POST'])],
+]);
+
 export function isPlatformPublicRoute(
   method: string,
   routePath: string,
-  options: { readonly authEnabled?: boolean } = {},
+  options: { readonly authEnabled?: boolean; readonly publicSignupEnabled?: boolean } = {},
 ): boolean {
   const authEnabled = options.authEnabled ?? true;
   if (PUBLIC_ROUTES.get(routePath)?.has(method)) { return true; }
+  if (options.publicSignupEnabled === true && PUBLIC_SIGNUP_ROUTES.get(routePath)?.has(method)) {
+    return true;
+  }
   if (['GET', 'HEAD'].includes(method) && isRegistryPublicReadRoute(routePath)) { return true; }
   const oauthSegments = routePath.split('/').filter(Boolean);
   if (oauthSegments[0] === 'auth' && oauthSegments[1] === 'oauth' && oauthSegments.length === 4) {
@@ -101,7 +110,7 @@ export function isPlatformPublicRoute(
 
 function isRegistryPublicReadRoute(routePath: string): boolean {
   const path = routePath.replace(/\/+$/, '') || '/';
-  const publicReads = '(?:resolve|packages|packages/[^/]+/[^/]+(?:/stats|/channels|/[^/]+/tarball)?)';
+  const publicReads = '(?:resolve|packages|packages/[^/]+/[^/]+(?:/stats|/channels|/versions|/[^/]+/tarball)?)';
   const apiReads = `api/v1/${publicReads}`;
   return new RegExp(`^/api/v1/registry/${publicReads}$`).test(path) ||
     new RegExp(`^/api/v1/marketplace-registry/${apiReads}$`).test(path) ||
@@ -253,6 +262,33 @@ function isLocalStudioRequest(request: FastifyRequest): boolean {
   }
 }
 
+function attachActorToRequestLogger(request: FastifyRequest, auth: AuthContext | undefined): void {
+  if (!auth || !request.kbLogger) {
+    return;
+  }
+  const actorType =
+    auth.namespaceId === 'local'
+      ? 'local'
+      : auth.source === 'api-token' || auth.type === 'user'
+        ? 'user'
+        : 'machine';
+  const bindings: Record<string, unknown> = {
+    tenantId: auth.namespaceId,
+    actorId: auth.userId,
+    actorType,
+    ...(auth.projectId ? { projectId: auth.projectId } : {}),
+  };
+  const logger = request.kbLogger as {
+    with?: (ctx: Record<string, unknown>) => FastifyRequest['kbLogger'];
+    child?: (ctx: Record<string, unknown>) => FastifyRequest['kbLogger'];
+  };
+  if (typeof logger.with === 'function') {
+    request.kbLogger = logger.with(bindings);
+  } else if (typeof logger.child === 'function') {
+    request.kbLogger = logger.child(bindings);
+  }
+}
+
 /** The single gateway authentication hook. It authenticates users first, then machine tokens. */
 export function createAuthMiddleware(
   cache: ICache,
@@ -265,6 +301,7 @@ export function createAuthMiddleware(
     studioEnabled?: boolean;
     studioPublicAsset?: (method: string, path: string) => Promise<boolean>;
     hostTokenResolver?: HostTokenResolver;
+    publicSignupEnabled?: boolean;
     localSimulatePermissions?: readonly string[];
     getLocalSimulatePermissions?: () => Promise<readonly string[] | undefined> | readonly string[] | undefined;
   } = {},
@@ -427,6 +464,7 @@ export function createAuthMiddleware(
         : isLocalOp
           ? { ...baseCtx, assurance: 'owner-reauthenticated' }
           : { ...baseCtx, assurance: 'none' };
+      attachActorToRequestLogger(request, request.authContext);
       Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));
       return;
     }
@@ -445,7 +483,10 @@ export function createAuthMiddleware(
       request.method === 'GET' &&
       /^\/auth\/oauth\/[^/]+\/start$/.test(routePath) &&
       (query['stepUp'] === '1' || query['link'] === '1');
-    if (!isAuthenticatedOauthStart && isPlatformPublicRoute(request.method, routePath, { authEnabled }) && !registryPublicRead) {
+    if (!isAuthenticatedOauthStart && isPlatformPublicRoute(request.method, routePath, {
+      authEnabled,
+      publicSignupEnabled: options.publicSignupEnabled,
+    }) && !registryPublicRead) {
       if (claimedProxyHeaders.length > 0 && !peerTrustedProxy) {
         stripUntrustedProxyHeaders(request.headers as Record<string, unknown>, claimedProxyHeaders);
       }

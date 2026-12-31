@@ -2,7 +2,10 @@
  * UITag styles — interactive feedback for clickable tags
  */
 
-.kb-ui-tag { transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease; }
+.kb-ui-tag {
+  font-variant-numeric: tabular-nums;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
 
 .kb-ui-tag--clickable {
   cursor: pointer;

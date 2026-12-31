@@ -1,10 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('@kb-labs/sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@kb-labs/sdk')>();
-  return { ...actual, useConfig: vi.fn().mockResolvedValue(null) };
-});
-
+import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -14,7 +8,7 @@ import command from '../../../src/cli/commands/qa-cases-validate.js';
 
 const dirs: string[] = [];
 
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { for (const dir of dirs.splice(0)) {rmSync(dir, { recursive: true, force: true });} });
 
 describe('qa:cases-validate', () => {
   it('returns findings in the shared error diagnostics field', async () => {

@@ -78,6 +78,18 @@ func (c *Client) GetRestartOperation(ctx context.Context, operationID string) (R
 	return out, c.do(ctx, http.MethodGet, "/v1/host/restart/"+operationID, nil, &out)
 }
 
+// ApplyUpdate calls POST /v1/update/apply.
+func (c *Client) ApplyUpdate(ctx context.Context, input ApplyUpdateRequest) (ApplyUpdateResponse, error) {
+	var out ApplyUpdateResponse
+	return out, c.do(ctx, http.MethodPost, "/v1/update/apply", input, &out)
+}
+
+// GetUpdateOperation calls GET /v1/update/operations/{id}.
+func (c *Client) GetUpdateOperation(ctx context.Context, operationID string) (UpdateOperationResponse, error) {
+	var out UpdateOperationResponse
+	return out, c.do(ctx, http.MethodGet, "/v1/update/operations/"+operationID, nil, &out)
+}
+
 // RequestUpdate calls POST /v1/update-request.
 func (c *Client) RequestUpdate(ctx context.Context, input UpdateRequestInput) (UpdateRequestResponse, error) {
 	var out UpdateRequestResponse

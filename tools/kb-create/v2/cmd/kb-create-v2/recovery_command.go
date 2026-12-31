@@ -209,6 +209,11 @@ func executeRollback(ctx context.Context, input rollbackCommandInput) (recoveryC
 		return recoveryCommandResult{}, asDiag(err)
 	}
 	defer release()
+	if _, recoverErr := layout.RecoverInstallerTx(); recoverErr != nil {
+		return recoveryCommandResult{}, contracts.NewDiag(contracts.CodeOperationFailed,
+			"the previous interrupted operation could not be recovered before rollback",
+			"inspect state/installer-tx.json and rerun `kb-create rollback`", recoverErr)
+	}
 	active, err := receipt.Read(platformRoot)
 	if err != nil {
 		failure := contracts.NewDiag(contracts.CodeReceiptUnavailable, "active V2 receipt could not be read", "run apply first or restore a named V2 snapshot", err)
@@ -347,6 +352,20 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 						return "", err
 					}
 					err = switchVersion(targetReceipt, func() error {
+						txBackups, backupErr := captureRollbackTxBackups(layout, correlationID)
+						if backupErr != nil {
+							return backupErr
+						}
+						if txErr := layout.BeginInstallerTx(versionroot.InstallerTxRecord{
+							OperationID:         correlationID,
+							State:               versionroot.InstallerTxStateRollingBack,
+							PreviousVersionRoot: outgoingRoot,
+							TargetVersionRoot:   intactRoot,
+							ReusedTarget:        true,
+							Files:               txBackups,
+						}); txErr != nil {
+							return txErr
+						}
 						activation, err = layout.ActivateExistingRollback(intactRoot, outgoingRoot, versionroot.UpdateMetadata{SnapshotID: recovery.ID, LogPath: logRelative})
 						return err
 					})
@@ -405,6 +424,19 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 				return "", err
 			}
 			err = switchVersion(restored, func() error {
+				txBackups, backupErr := captureRollbackTxBackups(layout, correlationID)
+				if backupErr != nil {
+					return backupErr
+				}
+				if txErr := layout.BeginInstallerTx(versionroot.InstallerTxRecord{
+					OperationID:         correlationID,
+					State:               versionroot.InstallerTxStateRollingBack,
+					StageRoot:           stage,
+					PreviousVersionRoot: outgoingRoot,
+					Files:               txBackups,
+				}); txErr != nil {
+					return txErr
+				}
 				activation, err = layout.ActivateRollback(stage, outgoingRoot, versionroot.UpdateMetadata{SnapshotID: recovery.ID, LogPath: logRelative})
 				return err
 			})
@@ -417,15 +449,40 @@ func runVersionRollback(ctx context.Context, input rollbackCommandInput, layout 
 	}
 	result, err := swap.Run(ctx, lifecycle, operation)
 	if err != nil {
+		if _, recoverErr := layout.RecoverInstallerTx(); recoverErr != nil {
+			fmt.Fprintf(transcript, "Recover interrupted rollback transaction journal: %v\n", recoverErr)
+		}
 		return recoveryMutationResult{}, operationDiagnostic(root, correlationID, transcript.Path(), asDiag(err), nil)
 	}
 	if err := activation.Commit(); err != nil {
 		return recoveryMutationResult{}, operationDiagnostic(root, correlationID, transcript.Path(), asDiag(err), nil)
 	}
+	if _, txErr := layout.TransitionInstallerTx(versionroot.InstallerTxStateCommitted); txErr != nil {
+		return recoveryMutationResult{}, operationDiagnostic(root, correlationID, transcript.Path(),
+			contracts.NewDiag(contracts.CodeApplyFailed, "the rollback activated but failed to durably commit its recovery journal", "run `kb-create doctor` before retrying", txErr), nil)
+	}
+	if clearErr := layout.ClearInstallerTx(); clearErr != nil {
+		fmt.Fprintf(transcript, "Clear committed rollback transaction journal: %v\n", clearErr)
+	}
 	if err := layout.Retain(""); err != nil {
 		fmt.Fprintf(transcript, "Prune obsolete version roots: %v\n", err)
 	}
 	return recoveryMutationResult{Snapshot: recovery, WasRunning: result.WasRunning, LogPath: transcript.Path()}, nil
+}
+
+func captureRollbackTxBackups(layout versionroot.Layout, operationID string) ([]versionroot.InstallerTxFileBackup, error) {
+	backups := make([]versionroot.InstallerTxFileBackup, 0, 2)
+	for _, metaPath := range []string{
+		filepath.Join(layout.InstallerStateDir(), "layout.json"),
+		filepath.Join(layout.InstallerStateDir(), "update-operation.json"),
+	} {
+		backup, err := layout.BackupTxFile(operationID, metaPath)
+		if err != nil {
+			return nil, fmt.Errorf("back up rollback metadata %s: %w", filepath.Base(metaPath), err)
+		}
+		backups = append(backups, backup)
+	}
+	return backups, nil
 }
 
 func findIntactRollbackRoot(layout versionroot.Layout, snapshot contracts.Snapshot, targetReceipt contracts.InstallReceipt, outgoingRoot string) (string, bool) {

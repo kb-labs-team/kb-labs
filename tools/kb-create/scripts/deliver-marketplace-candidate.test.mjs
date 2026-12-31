@@ -212,7 +212,14 @@ test('allows declared canary registry only when allowCanaryRegistry is enabled',
   assert.equal(f.publishCalls.length, 0);
 
   const canaryRegistry = 'https://npm.kblabs.ru';
-  const canaryFixture = await fixture(t, { registryUrl: 'https://registry.npmjs.org' });
+  const canaryFixture = await fixture(t, { registryUrl: canaryRegistry });
+  const prodLikeConfig = {
+    ...canaryFixture.releaseConfig,
+    marketplaceSources: [
+      { kind: 'registry', url: 'https://api.kblabs.ru/api/v1/registry' },
+      { kind: 'npm', url: 'https://registry.npmjs.org' },
+    ],
+  };
   setPlatformRegistry({ ...canaryFixture, registry: canaryRegistry });
   const mockFetch = async (url) => {
     const parsed = new URL(String(url));
@@ -243,7 +250,7 @@ test('allows declared canary registry only when allowCanaryRegistry is enabled',
     tag: 'candidate-candidate-abc',
     expectedRegistry: canaryRegistry,
     allowCanaryRegistry: true,
-    releaseConfig: canaryFixture.releaseConfig,
+    releaseConfig: prodLikeConfig,
     fetchImpl: mockFetch,
     publishPackage: canaryFixture.publishPackage,
     retryDelayMs: 0,
@@ -251,6 +258,123 @@ test('allows declared canary registry only when allowCanaryRegistry is enabled',
   assert.equal(canaryFixture.publishCalls.length, 1);
   assert.equal(canaryFixture.publishCalls[0].registry, `${canaryRegistry}/`);
   assert.deepEqual(result.results, [{ package: packageName, version: '1.2.3', status: 'published' }]);
+
+  const verified = await verifyMarketplaceCandidateRegistry({
+    artifactsDir: canaryFixture.artifactsDir,
+    platformArtifactsDir: canaryFixture.platformArtifactsDir,
+    candidate,
+    expectedRegistry: canaryRegistry,
+    allowCanaryRegistry: true,
+    releaseConfig: prodLikeConfig,
+    fetchImpl: mockFetch,
+    retryDelayMs: 0,
+    maxAttempts: 1,
+  });
+  assert.deepEqual(verified.results, [{ package: packageName, version: '1.2.3', status: 'verified' }]);
+
+  const npmjsFixture = await fixture(t, { registryUrl: 'https://registry.npmjs.org' });
+  await assert.rejects(deliverMarketplaceCandidate({
+    artifactsDir: npmjsFixture.artifactsDir,
+    platformArtifactsDir: npmjsFixture.platformArtifactsDir,
+    candidate,
+    tag: 'candidate-candidate-abc',
+    expectedRegistry: canaryRegistry,
+    allowCanaryRegistry: true,
+    releaseConfig: prodLikeConfig,
+    fetchImpl: mockFetch,
+    publishPackage: npmjsFixture.publishPackage,
+    retryDelayMs: 0,
+  }), /source is not declared in platform marketplace\.sources/);
+  assert.equal(npmjsFixture.publishCalls.length, 0);
+
+  // Explicit cross-channel marketplaceSourceURL overrides must fail closed in both directions.
+  await assert.rejects(deliverMarketplaceCandidate({
+    artifactsDir: npmjsFixture.artifactsDir,
+    platformArtifactsDir: npmjsFixture.platformArtifactsDir,
+    candidate,
+    tag: 'candidate-candidate-abc',
+    expectedRegistry: canaryRegistry,
+    allowCanaryRegistry: true,
+    marketplaceSourceURL: 'https://registry.npmjs.org',
+    releaseConfig: prodLikeConfig,
+    fetchImpl: mockFetch,
+    publishPackage: npmjsFixture.publishPackage,
+    retryDelayMs: 0,
+  }), /Marketplace source override does not match the allowed release channel registry/);
+  await assert.rejects(verifyMarketplaceCandidateRegistry({
+    artifactsDir: npmjsFixture.artifactsDir,
+    platformArtifactsDir: npmjsFixture.platformArtifactsDir,
+    candidate,
+    expectedRegistry: canaryRegistry,
+    allowCanaryRegistry: true,
+    marketplaceSourceURL: 'https://registry.npmjs.org',
+    releaseConfig: prodLikeConfig,
+    fetchImpl: mockFetch,
+    retryDelayMs: 0,
+    maxAttempts: 1,
+  }), /Marketplace source override does not match the allowed release channel registry/);
+  await assert.rejects(deliverMarketplaceCandidate({
+    artifactsDir: canaryFixture.artifactsDir,
+    platformArtifactsDir: canaryFixture.platformArtifactsDir,
+    candidate,
+    tag: 'candidate-candidate-abc',
+    expectedRegistry: 'https://registry.npmjs.org',
+    allowCanaryRegistry: true,
+    marketplaceSourceURL: canaryRegistry,
+    releaseConfig: prodLikeConfig,
+    fetchImpl: mockFetch,
+    publishPackage: canaryFixture.publishPackage,
+    retryDelayMs: 0,
+  }), /Marketplace source override does not match the allowed release channel registry/);
+  await assert.rejects(verifyMarketplaceCandidateRegistry({
+    artifactsDir: canaryFixture.artifactsDir,
+    platformArtifactsDir: canaryFixture.platformArtifactsDir,
+    candidate,
+    expectedRegistry: 'https://registry.npmjs.org',
+    allowCanaryRegistry: true,
+    marketplaceSourceURL: canaryRegistry,
+    releaseConfig: prodLikeConfig,
+    fetchImpl: mockFetch,
+    retryDelayMs: 0,
+    maxAttempts: 1,
+  }), /Marketplace source override does not match the allowed release channel registry/);
+  assert.equal(npmjsFixture.publishCalls.length, 0);
+  assert.equal(canaryFixture.publishCalls.length, 1);
+
+  const loopback = await fixture(t);
+  await assert.rejects(deliverMarketplaceCandidate({
+    artifactsDir: canaryFixture.artifactsDir,
+    platformArtifactsDir: canaryFixture.platformArtifactsDir,
+    candidate,
+    tag: 'candidate-candidate-abc',
+    expectedRegistry: loopback.registry,
+    allowLoopbackRegistry: true,
+    marketplaceSourceURL: 'https://evil.example.com',
+    releaseConfig: prodLikeConfig,
+    publishPackage: loopback.publishPackage,
+    retryDelayMs: 0,
+  }), /Marketplace source override does not match the allowed release channel registry/);
+  assert.equal(loopback.publishCalls.length, 0);
+
+  setPlatformRegistry(loopback);
+  for (const [pkg, bytes] of Object.entries(canaryFixture.platformBytes)) {
+    const ver = pkg === '@kb-labs/sdk' ? '2.0.0' : '3.0.0';
+    loopback.files.set(`${pkg}@${ver}`, bytes);
+  }
+  const loopbackResult = await deliverMarketplaceCandidate({
+    artifactsDir: canaryFixture.artifactsDir,
+    platformArtifactsDir: canaryFixture.platformArtifactsDir,
+    candidate,
+    tag: 'candidate-candidate-abc',
+    expectedRegistry: loopback.registry,
+    allowLoopbackRegistry: true,
+    marketplaceSourceURL: canaryRegistry,
+    releaseConfig: prodLikeConfig,
+    publishPackage: loopback.publishPackage,
+    retryDelayMs: 0,
+  });
+  assert.equal(loopback.publishCalls.length, 1);
+  assert.deepEqual(loopbackResult.results, [{ package: packageName, version: '1.2.3', status: 'published' }]);
 });
 
 test('treats identical registry bytes as idempotent and rejects a different digest', async t => {
@@ -812,4 +936,24 @@ test('S-375.6 hosted fixture uses npm and run-owned Verdaccio for candidate deli
       else process.env[name] = value;
     }
   }
+});
+
+test('deliverMarketplaceCandidate rejects preserve mode combined with override URL even when URL matches configured', async t => {
+  const f = await fixture(t, { registryUrl: 'http://127.0.0.1:4873' });
+  await assert.rejects(
+    () => deliverMarketplaceCandidate({
+      artifactsDir: f.artifactsDir,
+      platformArtifactsDir: f.platformArtifactsDir,
+      candidate,
+      tag: `candidate-${candidate.id}`,
+      expectedRegistry: f.registry,
+      allowLoopbackRegistry: true,
+      marketplaceSourceURL: f.registry,
+      marketplaceSourceMode: 'preserve',
+      releaseConfig: f.releaseConfig,
+      retryDelayMs: 0,
+      maxAttempts: 1,
+    }),
+    /cannot be combined/,
+  );
 });

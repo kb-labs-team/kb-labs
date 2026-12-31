@@ -65,6 +65,9 @@ export interface UITableProps<T = any> {
   onRow?: (record: T) => {
     onClick?: () => void;
     onDoubleClick?: () => void;
+    onKeyDown?: React.KeyboardEventHandler<HTMLElement>;
+    className?: string;
+    tabIndex?: number;
   };
   /** Table size */
   size?: UICompatibleSize;
@@ -166,11 +169,12 @@ export function UITable<T extends Record<string, any> = any>({
         {dataSource.map((record, index) => {
           const key = typeof rowKey === 'function' ? rowKey(record) : String(record[rowKey] ?? index);
           const rowHandlers = onRow?.(record);
-          const clickable = Boolean(rowHandlers?.onClick);
+          const clickable = Boolean(rowHandlers?.onClick || rowHandlers?.onDoubleClick);
           return (
             <div
               key={key}
               role="listitem"
+              data-clickable={clickable ? 'true' : undefined}
               className={[styles.mobileCard, clickable && styles.mobileCardClickable].filter(Boolean).join(' ')}
               onClick={rowHandlers?.onClick}
               onDoubleClick={rowHandlers?.onDoubleClick}
@@ -182,6 +186,37 @@ export function UITable<T extends Record<string, any> = any>({
       </div>
     );
   }
+
+  const resolvedOnRow = onRow
+    ? (record: T) => {
+        const rowHandlers = onRow(record);
+        if (!rowHandlers) {
+          return {};
+        }
+        const clickable = Boolean(rowHandlers.onClick || rowHandlers.onDoubleClick);
+        if (!clickable) {
+          return rowHandlers;
+        }
+        return {
+          ...rowHandlers,
+          'data-clickable': 'true',
+          className: [styles.clickableRow, rowHandlers.className].filter(Boolean).join(' '),
+          tabIndex: rowHandlers.tabIndex ?? 0,
+          onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
+            rowHandlers.onKeyDown?.(event);
+            if (
+              !event.defaultPrevented &&
+              rowHandlers.onClick &&
+              event.target === event.currentTarget &&
+              (event.key === 'Enter' || event.key === ' ')
+            ) {
+              event.preventDefault();
+              rowHandlers.onClick();
+            }
+          },
+        } as React.HTMLAttributes<HTMLElement>;
+      }
+    : undefined;
 
   return (
     <div className={styles.tableScrollWrap}>
@@ -196,7 +231,7 @@ export function UITable<T extends Record<string, any> = any>({
         } : undefined}
         pagination={pagination}
         rowSelection={rowSelection}
-        onRow={onRow}
+        onRow={resolvedOnRow}
         size={toAntSize(size)}
         bordered={bordered}
         expandable={expandable}

@@ -43,7 +43,8 @@ test('administration diagnostics preserve the workspace @S-362.2', async ({ page
   for (const name of ['Users', 'Invites', 'Platform apps']) {
     await expect(page.getByRole('menuitem', { name, exact: true })).toHaveCount(0)
   }
-  for (const name of ['State Broker', 'System Events']) {
+  await expect(page.getByRole('menuitem', { name: 'System Events', exact: true })).toHaveCount(0)
+  for (const name of ['State Broker']) {
     await page.getByRole('menuitem', { name, exact: true }).click()
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: /Administration$/ })).toHaveAttribute('aria-current', 'page')

@@ -86,6 +86,16 @@ func (d doctorCommandResult) human() string {
 		}
 		lines = append(lines, line)
 	}
+	for _, entry := range d.MarketplaceLoopback {
+		line := fmt.Sprintf("Marketplace loopback: %s@%s %s reachable=%t classification=%s", entry.PackageID, entry.Version, entry.SourceURL, entry.Reachable, entry.Classification)
+		if entry.CachePath != "" {
+			line += " cache=" + entry.CachePath
+		}
+		lines = append(lines, line)
+		if entry.Detail != "" {
+			lines = append(lines, "Detail: "+entry.Detail)
+		}
+	}
 	if d.PendingRestart != nil {
 		lines = append(lines, renderPendingRestart(d.PendingRestart))
 	}

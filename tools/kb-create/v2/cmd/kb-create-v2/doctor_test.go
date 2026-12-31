@@ -3,12 +3,19 @@
 package v2cli
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kb-labs/clikit/operationlock"
@@ -17,6 +24,7 @@ import (
 	"github.com/kb-labs/create/v2/gateway"
 	"github.com/kb-labs/create/v2/host"
 	"github.com/kb-labs/create/v2/installed"
+	"github.com/kb-labs/create/v2/marketplace"
 	"github.com/kb-labs/create/v2/receipt"
 	"github.com/kb-labs/create/v2/shim"
 	"github.com/kb-labs/create/v2/versionroot"
@@ -617,5 +625,194 @@ func TestDoctorHandlesSpacesAndUnicodePaths(t *testing.T) {
 	_, fixFailure, fixCode, _ := executeForTest(t, operationTestSetup{Operation: "doctor", PlatformRoot: root, Fix: true, JSON: true})
 	if fixCode != 0 || fixFailure != nil {
 		t.Fatalf("doctor --fix unicode/spaces failed: code=%d failure=%#v", fixCode, fixFailure)
+	}
+}
+
+// case: S-468.9
+func TestDoctorReportsLoopbackLockClassificationsWithoutCredentialsOrMutation(t *testing.T) {
+	const (
+		npmSentinel   = "cli-npm-token-sentinel-s468-9"
+		nodeSentinel  = "cli-node-auth-sentinel-s468-9"
+		querySentinel = "cli-query-token-sentinel-s468-9"
+	)
+	t.Setenv("NPM_TOKEN", npmSentinel)
+	t.Setenv("NODE_AUTH_TOKEN", nodeSentinel)
+
+	var liveRequests atomic.Int64
+	liveServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		liveRequests.Add(1)
+		for _, header := range []string{"Authorization", "Proxy-Authorization", "Cookie"} {
+			if value := r.Header.Get(header); value != "" {
+				t.Errorf("doctor loopback probe sent %s=%q", header, value)
+			}
+		}
+		if r.URL.RawQuery != "" {
+			t.Errorf("doctor loopback probe sent query %q", r.URL.RawQuery)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer liveServer.Close()
+
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPort := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	inst := newInstallation(t)
+	activeRoot := platformRootForTest(t, inst.root)
+	layout, err := versionroot.ForPlatformPath(inst.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheRoot, err := layout.SharedRuntimePath(".kb/v2/cache")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packagesDir := filepath.Join(cacheRoot, "marketplace", "packages")
+	if err := os.MkdirAll(packagesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	validData := []byte("valid-cli-archive")
+	validSum := sha256.Sum256(validData)
+	validSHA := hex.EncodeToString(validSum[:])
+	validSRI := "sha256-" + base64.StdEncoding.EncodeToString(validSum[:])
+	validArchive := filepath.Join(packagesDir, validSHA+".tgz")
+	if err := os.WriteFile(validArchive, validData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	missingSum := sha256.Sum256([]byte("missing-cli-archive"))
+	missingSHA := hex.EncodeToString(missingSum[:])
+	missingSRI := "sha256-" + base64.StdEncoding.EncodeToString(missingSum[:])
+
+	corruptSum := sha256.Sum256([]byte("expected-cli-archive"))
+	corruptSHA := hex.EncodeToString(corruptSum[:])
+	corruptSRI := "sha256-" + base64.StdEncoding.EncodeToString(corruptSum[:])
+	corruptBytes := []byte("corrupt-cli-archive")
+	corruptArchive := filepath.Join(packagesDir, corruptSHA+".tgz")
+	if err := os.WriteFile(corruptArchive, corruptBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	lock := marketplace.Lock{
+		Schema: marketplace.Schema,
+		Plugins: map[string]marketplace.Item{
+			"@kb/valid-cached": {
+				Version:              "1.0.0",
+				Source:               "marketplace",
+				MarketplaceSource:    "registry",
+				MarketplaceSourceURL: fmt.Sprintf("http://127.0.0.1:%d/reg?token=%s", closedPort, querySentinel),
+				ArtifactSHA256:       validSHA,
+				Integrity:            validSRI,
+				SignatureStatus:      "verified",
+				Enabled:              true,
+			},
+			"@kb/missing-cached": {
+				Version:              "1.0.1",
+				Source:               "marketplace",
+				MarketplaceSource:    "registry",
+				MarketplaceSourceURL: fmt.Sprintf("http://localhost:%d/reg", closedPort),
+				ArtifactSHA256:       missingSHA,
+				Integrity:            missingSRI,
+				SignatureStatus:      "verified",
+				Enabled:              true,
+			},
+			"@kb/corrupt-cached": {
+				Version:              "1.0.2",
+				Source:               "marketplace",
+				MarketplaceSource:    "registry",
+				MarketplaceSourceURL: fmt.Sprintf("http://127.0.0.1:%d/corrupt", closedPort),
+				ArtifactSHA256:       corruptSHA,
+				Integrity:            corruptSRI,
+				SignatureStatus:      "verified",
+				Enabled:              true,
+			},
+			"@kb/live-probe": {
+				Version:              "1.0.3",
+				Source:               "marketplace",
+				MarketplaceSource:    "registry",
+				MarketplaceSourceURL: liveServer.URL + "/live?token=" + querySentinel,
+				SignatureStatus:      "verified",
+				Enabled:              true,
+			},
+		},
+	}
+	lockPath := filepath.Join(activeRoot, ".kb", "marketplace.lock")
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockBytes, err := json.MarshalIndent(lock, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, lockBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result, code, jsonRaw := inst.run("doctor", "--json")
+	if code != 0 {
+		t.Fatalf("doctor --json failed: code=%d raw=%s", code, jsonRaw)
+	}
+	if result["ok"] != false || result["status"] != "unhealthy" {
+		t.Fatalf("expected unhealthy status for missing/corrupt loopback archives, got ok=%v status=%v", result["ok"], result["status"])
+	}
+	for _, secret := range []string{npmSentinel, nodeSentinel, querySentinel} {
+		if strings.Contains(jsonRaw, secret) {
+			t.Fatalf("doctor --json leaked sentinel %q: %s", secret, jsonRaw)
+		}
+	}
+	loopbackRaw, ok := result["marketplaceLoopback"].([]any)
+	if !ok || len(loopbackRaw) != 4 {
+		t.Fatalf("expected 4 marketplaceLoopback records, got %#v", result["marketplaceLoopback"])
+	}
+	gotClass := map[string]string{}
+	for _, item := range loopbackRaw {
+		rec := item.(map[string]any)
+		gotClass[rec["packageId"].(string)] = rec["classification"].(string)
+	}
+	wantClass := map[string]string{
+		"@kb/valid-cached":   doctor.LoopbackClassificationValidCachedArchive,
+		"@kb/missing-cached": doctor.LoopbackClassificationMissingArchive,
+		"@kb/corrupt-cached": doctor.LoopbackClassificationIntegrityMismatch,
+		"@kb/live-probe":     doctor.LoopbackClassificationReachable,
+	}
+	for id, want := range wantClass {
+		if gotClass[id] != want {
+			t.Fatalf("classification for %s = %q, want %q (all=%v)", id, gotClass[id], want, gotClass)
+		}
+	}
+	if got := liveRequests.Load(); got != 1 {
+		t.Fatalf("expected live loopback listener to receive 1 probe, got %d", got)
+	}
+
+	_, humanCode, humanRaw := inst.run("doctor")
+	if humanCode != 0 {
+		t.Fatalf("human doctor failed: code=%d raw=%s", humanCode, humanRaw)
+	}
+	for _, want := range []string{"valid-cached-archive", "missing-archive", "integrity-mismatch"} {
+		if !strings.Contains(humanRaw, want) {
+			t.Fatalf("human doctor output omitted %q: %s", want, humanRaw)
+		}
+	}
+	for _, secret := range []string{npmSentinel, nodeSentinel, querySentinel} {
+		if strings.Contains(humanRaw, secret) {
+			t.Fatalf("human doctor leaked sentinel %q: %s", secret, humanRaw)
+		}
+	}
+
+	// Ensure doctor --fix in WP 8 does NOT mutate marketplace.lock or cached archives.
+	_, _, _ = inst.run("doctor", "--fix", "--yes", "--json")
+
+	if after, err := os.ReadFile(lockPath); err != nil || string(after) != string(lockBytes) {
+		t.Fatalf("marketplace.lock was mutated by doctor/doctor --fix: err=%v", err)
+	}
+	if after, err := os.ReadFile(validArchive); err != nil || string(after) != string(validData) {
+		t.Fatalf("valid cached archive was mutated: err=%v", err)
+	}
+	if after, err := os.ReadFile(corruptArchive); err != nil || string(after) != string(corruptBytes) {
+		t.Fatalf("corrupt cached archive was mutated: err=%v", err)
 	}
 }

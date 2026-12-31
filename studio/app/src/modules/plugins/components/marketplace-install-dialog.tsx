@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { UIButton, UIModal, UIAlert, UIMessage, UISkeleton } from '@kb-labs/studio-ui-kit';
+import { UIButton, UIModal, UIAlert, UIMessage, UISkeletonKeyValue } from '@kb-labs/studio-ui-kit';
 import { useProjects } from '@kb-labs/studio-data-client';
 import { KBError } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
@@ -10,7 +10,7 @@ import { useAuth } from '@/auth/auth-provider';
 import { getCsrfHeaders } from '@/auth/http-client';
 import { runMarketplaceOperation } from './marketplace-operation';
 import { canManagePackage } from '../model/marketplace-access';
-import { getKindDescriptor, type PackageKind } from '../model/marketplace-catalog';
+import { getKindDescriptor, type PackageKind, type PlatformCompatibilityIssue } from '../model/marketplace-catalog';
 import {
   PermissionDiffGate,
   PluginTrustMatrixNotice,
@@ -25,6 +25,7 @@ export interface MarketplaceInstallRequest {
   version?: string;
   permissions?: string[];
   previousPermissions?: string[];
+  compatibilityIssue?: PlatformCompatibilityIssue | null;
   source: 'gateway' | 'registry' | 'direct';
   trusted?: boolean;
   isUpdate?: boolean;
@@ -228,6 +229,7 @@ export function MarketplaceInstallDialog({ request, previousPermissions, onClose
   const projectName = projects?.find((project) => project.id === projectId)?.name ?? projectId;
   const allowed = !!request && (getKindDescriptor(request.kind).targetScope === 'platform' || !!projectId)
     && canManagePackage(auth, request.kind)
+    && !request.compatibilityIssue
     && (request.source !== 'registry' || request.trusted === true)
     && (request.kind !== 'adapter' || request.source === 'registry')
     && (!needsPlan || planReady)
@@ -371,7 +373,7 @@ export function MarketplaceInstallDialog({ request, previousPermissions, onClose
         <MarketplaceInstallReview request={{ ...request, permissions: displayedNextPermissions }} projectName={projectName} projectId={projectId} />
         <div className={styles.noticeStack}>
           {needsPlan && planState.status === 'loading' && (
-            <UISkeleton active lines={2} />
+            <UISkeletonKeyValue rows={3} bordered={false} />
           )}
           {needsPlan && planState.status === 'error' && (
             <UIAlert
@@ -395,6 +397,27 @@ export function MarketplaceInstallDialog({ request, previousPermissions, onClose
             />
           )}
           <PluginTrustMatrixNotice />
+          {request.compatibilityIssue && (
+            <UIAlert
+              variant="warning"
+              showIcon
+              message={request.compatibilityIssue.requiredRange
+                ? t('plugins.discover.incompatibleRange', { range: request.compatibilityIssue.requiredRange }, 'Requires platform {range}')
+                : t('plugins.discover.incompatibleGeneric', undefined, 'Incompatible with platform')}
+              description={request.compatibilityIssue.reason
+                ?? (request.compatibilityIssue.requiredRange && request.compatibilityIssue.currentVersion
+                  ? t(
+                    'plugins.detail.incompatibleBannerDesc',
+                    { range: request.compatibilityIssue.requiredRange, current: request.compatibilityIssue.currentVersion },
+                    'This package requires platform {range}, but this installation is running v{current}. Update the platform before installing.',
+                  )
+                  : t(
+                    'plugins.detail.incompatibleBannerTitle',
+                    undefined,
+                    'This package is not compatible with the current platform version.',
+                  ))}
+            />
+          )}
           {request.source === 'registry' && request.trusted !== true && <UIAlert variant="warning" message={t('plugins.detail.installUnavailable', undefined, 'Installation unavailable')} description={t('plugins.detail.trustedRegistryRequired', undefined, 'A trusted Registry URL and signing key are required.')} showIcon />}
           {getKindDescriptor(request.kind).targetScope === 'project' && !projectId && <UIAlert variant="warning" message={t('plugins.install.selectProjectBefore', undefined, 'Select a project before installing.')} showIcon />}
           {!canManagePackage(auth, request.kind) && <UIAlert variant="warning" message={request.kind === 'adapter' ? t('plugins.install.platformWriteRequired', undefined, 'Platform write permission is required.') : t('plugins.install.pluginWriteRequired', undefined, 'Plugin write permission is required.')} showIcon />}

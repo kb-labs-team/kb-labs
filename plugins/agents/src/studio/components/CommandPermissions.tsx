@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   UIAlert, UIButton, UIEmptyState, UIForm, UIFormItem, UIInput, UIList, UIListItem,
-  UISkeleton, UIStack, UITypographyText, useData, useMutateData, usePluginI18n,
+  UISkeletonList, UIStack, UITypographyText, useData, useMutateData, usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type { ProjectToolApproval } from '../../contracts/index.js';
 import { SettingsPanel, inlineCodeStyle, settingsPanelHeaderStyle, settingsPanelTitleStyle } from './SettingsPanel';
@@ -80,7 +80,7 @@ export function CommandPermissions() {
       <SettingsPanel>
         <UIStack spacing={3}>
           <h2 style={settingsPanelTitleStyle}>{t('commands.savedTitle', undefined, 'Saved permissions')}</h2>
-          {list.isLoading ? <UISkeleton active lines={3} /> : list.isError ? <UIAlert variant="error" showIcon
+          {list.isLoading ? <UISkeletonList rows={3} trailing="badge" compact /> : list.isError ? <UIAlert variant="error" showIcon
             message={list.error?.message ?? t('commands.loadError', undefined, 'Could not load permissions')}
             action={<UIButton onClick={() => void list.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} />
             : !list.data?.approvals?.length ? (

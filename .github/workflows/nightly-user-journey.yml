@@ -25,7 +25,7 @@ on:
 
 permissions:
   contents: read
-  actions: read
+  actions: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -124,6 +124,7 @@ jobs:
       checkout-ref: ${{ github.sha }}
     permissions:
       contents: read
+      actions: read
 
   master-ci:
     name: Full master CI checks
@@ -133,8 +134,10 @@ jobs:
     with:
       checkout-ref: ${{ github.sha }}
       run-full: true
+      skip-release-preflight: ${{ needs.schedule-gate.outputs.journey_mode == 'live' }}
     permissions:
       contents: read
+      actions: write
 
   master-smoke:
     name: Master installed smoke

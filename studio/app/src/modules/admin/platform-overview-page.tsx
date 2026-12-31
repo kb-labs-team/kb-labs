@@ -2,7 +2,7 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useHealthStatus, usePlatformConfig } from '@kb-labs/studio-data-client';
 import {
-  UIAccordion, UIAlert, UIIcon, UIPage, UIPageHeader, UISkeleton, UITypographyText,
+  UIAccordion, UIAlert, UIIcon, UIPage, UIPageHeader, UISkeletonKeyValue, UISkeletonText, UITypographyText,
 } from '@kb-labs/studio-ui-kit';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { getConfigurationRows } from './platform-view-data';
@@ -52,7 +52,7 @@ function PlatformOverview({ mode, adapters, pendingRestart }: {
             <dt>{t('admin.platform.health', undefined, 'Health')}</dt>
             <dd>
               {health.isLoading
-                ? t('admin.platform.loadingValue', undefined, 'Loading…')
+                ? <UISkeletonText width={72} height="14px" />
                 : snapshot?.status
                   ? (
                       <span className={styles.checkStatus} data-status={snapshot.status === 'healthy' ? 'ok' : snapshot.status === 'degraded' ? 'warn' : 'error'}>
@@ -155,7 +155,7 @@ function Configuration({ options, redacted }: { options: Record<string, unknown>
                     'Sensitive paths and internal connection settings are withheld from this read-only view. Manage active providers on the Adapters page.',
                   )}{' '}
                   <Link to={PLATFORM_ADMIN_PATHS.ADAPTERS} className={styles.inlineLink}>
-                    {t('admin.platform.configureAdaptersLink', undefined, 'Open Adapters →')}
+                    {t('admin.platform.configureAdaptersLink', undefined, 'Open Adapters')}
                   </Link>
                 </p>
                 <ul className={styles.withheldList}>
@@ -185,7 +185,7 @@ export function PlatformOverviewPage() {
   }
 
   const state = isLoading ? (
-    <div role="status"><p>{t('admin.platform.loading', undefined, 'Loading platform configuration…')}</p><UISkeleton active lines={4} /></div>
+    <UISkeletonKeyValue rows={5} label={t('admin.platform.loading', undefined, 'Loading platform configuration…')} />
   ) : isError ? (
     <UIAlert variant="error" showIcon message={t('admin.platform.loadError', undefined, 'Failed to load platform configuration')} />
   ) : !data ? (

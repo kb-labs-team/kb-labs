@@ -1,7 +1,13 @@
 import Fastify, { type FastifyRequest, type RouteOptions } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PERMISSIONS } from '@kb-labs/core-contracts';
-import { createRegistryAuthMiddleware } from '../auth-middleware.js';
+import {
+  createRegistryAuthMiddleware,
+  deriveRegistryPublisherId,
+  hasEffectiveRegistryAdminPermission,
+  hasRegistryPublishPermission,
+  isAuthorizedOfficialPublisher,
+} from '../auth-middleware.js';
 import { registerPackageRoutes } from '../routes/packages.js';
 import type { RegistryService } from '@kb-labs/marketplace-registry-core';
 
@@ -113,7 +119,20 @@ describe('registry gateway identity', () => {
     await app.ready();
 
     expect(routes.length).toBeGreaterThan(0);
-    expect(routes.every((route) => ['public', 'service', 'user', 'admin'].includes(String(route.access)))).toBe(true);
+    expect(routes.every((route) => ['public', 'service', 'user', 'publisher', 'admin'].includes(String(route.access)))).toBe(true);
+
+    const mutationPaths = [
+      '/api/v1/packages/publish',
+      '/api/v1/packages/:handle/:name/channels/:channel/promote',
+      '/api/v1/packages/:handle/:name/meta',
+      '/api/v1/packages/:handle/:name/:version/yank',
+      '/api/v1/packages/:handle/:name/deprecate',
+      '/api/v1/packages/:handle/:name/share/allowlist',
+      '/api/v1/packages/:handle/:name/share/token',
+    ];
+    for (const url of mutationPaths) {
+      expect(routes.find((r) => r.url === url)?.access, `expected publisher access on ${url}`).toBe('publisher');
+    }
   });
 
   // case: S-401.10
@@ -176,5 +195,242 @@ describe('registry gateway identity', () => {
 
     const user = await app.inject({ method: 'GET', url: '/service', headers: userHeaders });
     expect(user.statusCode).toBe(401);
+  });
+
+  // case: S-026.10
+  it('derives distinct RegistryPublisherPrincipal IDs per user within the same tenant', () => {
+    const alice = deriveRegistryPublisherId({
+      type: 'user',
+      userId: 'usr_alice',
+      namespaceId: 'tenant-1',
+      tier: 'free',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH],
+    });
+    const bob = deriveRegistryPublisherId({
+      type: 'user',
+      userId: 'usr_bob',
+      namespaceId: 'tenant-1',
+      tier: 'free',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH],
+    });
+    expect(alice).toBe('user:tenant-1:usr_alice');
+    expect(bob).toBe('user:tenant-1:usr_bob');
+    expect(alice).not.toBe(bob);
+
+    const machine = deriveRegistryPublisherId({
+      type: 'machine',
+      userId: 'host_1',
+      namespaceId: 'ns-machine',
+      tier: 'free',
+      permissions: ['host:connect'],
+    });
+    expect(machine).toBe('ns-machine');
+  });
+
+  // case: S-026.10
+  it('enforces registry:publish permission AND patAllowedPermissions independently on publisher routes', async () => {
+    app = Fastify();
+    app.addHook('onRequest', createRegistryAuthMiddleware('registry-internal-secret'));
+    app.post('/publish', { config: { registryAccess: 'publisher' } }, async (request: FastifyRequest) => ({
+      publisher: (request as FastifyRequest & { registryPublisher?: unknown }).registryPublisher,
+    }));
+    await app.ready();
+
+    // Missing identity -> 401
+    expect((await app.inject({ method: 'POST', url: '/publish', headers })).statusCode).toBe(401);
+
+    // User with registry:publish -> 200
+    const allowed = await app.inject({
+      method: 'POST',
+      url: '/publish',
+      headers: {
+        ...userHeaders,
+        'x-kb-auth-user-id': 'usr_alice',
+        'x-kb-auth-permissions': JSON.stringify([PERMISSIONS.REGISTRY_PUBLISH]),
+      },
+    });
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.json()).toMatchObject({
+      publisher: {
+        publisherId: 'user:tenant-1:usr_alice',
+        permissions: [PERMISSIONS.REGISTRY_PUBLISH],
+      },
+    });
+
+    // Wildcard user without PAT restriction -> 200
+    const wildcard = await app.inject({
+      method: 'POST',
+      url: '/publish',
+      headers: { ...userHeaders, 'x-kb-auth-permissions': JSON.stringify(['*']) },
+    });
+    expect(wildcard.statusCode).toBe(200);
+
+    // Broad account holding restricted PAT lacking registry:publish -> 403
+    const restrictedPat = await app.inject({
+      method: 'POST',
+      url: '/publish',
+      headers: {
+        ...userHeaders,
+        'x-kb-auth-permissions': JSON.stringify(['*']),
+        'x-kb-auth-pat-permissions': JSON.stringify([PERMISSIONS.PROJECTS_READ]),
+      },
+    });
+    expect(restrictedPat.statusCode).toBe(403);
+    expect(restrictedPat.json()).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_AUTH_FORBIDDEN',
+        details: { permission: PERMISSIONS.REGISTRY_PUBLISH },
+      },
+    });
+
+    // Broad account holding PAT explicitly scoped to registry:publish -> 200
+    const scopedPat = await app.inject({
+      method: 'POST',
+      url: '/publish',
+      headers: {
+        ...userHeaders,
+        'x-kb-auth-permissions': JSON.stringify(['*']),
+        'x-kb-auth-pat-permissions': JSON.stringify([PERMISSIONS.REGISTRY_PUBLISH]),
+      },
+    });
+    expect(scopedPat.statusCode).toBe(200);
+
+    // Non-publisher permissions (plugins:write, packages:read, empty) -> 403
+    for (const perms of [[PERMISSIONS.PLUGINS_WRITE], ['packages:read'], []]) {
+      const denied = await app.inject({
+        method: 'POST',
+        url: '/publish',
+        headers: { ...userHeaders, 'x-kb-auth-permissions': JSON.stringify(perms) },
+      });
+      expect(denied.statusCode, `perms=${JSON.stringify(perms)}`).toBe(403);
+    }
+
+    // Machine token holding only host:connect -> 403
+    const machineDenied = await app.inject({
+      method: 'POST',
+      url: '/publish',
+      headers: {
+        ...headers,
+        'x-kb-auth-type': 'machine',
+        'x-kb-auth-user-id': 'host_1',
+        'x-kb-auth-namespace-id': 'ns-1',
+        'x-kb-auth-tier': 'free',
+        'x-kb-auth-permissions': JSON.stringify(['host:connect']),
+      },
+    });
+    expect(machineDenied.statusCode).toBe(403);
+
+    // Expired authorityValidUntil -> 401
+    const expired = await app.inject({
+      method: 'POST',
+      url: '/publish',
+      headers: {
+        ...userHeaders,
+        'x-kb-auth-permissions': JSON.stringify([PERMISSIONS.REGISTRY_PUBLISH]),
+        'x-kb-auth-valid-until': String(Date.now() - 1000),
+      },
+    });
+    expect(expired.statusCode).toBe(401);
+
+    expect(hasRegistryPublishPermission({
+      type: 'user',
+      userId: 'u1',
+      namespaceId: 't1',
+      tier: 'free',
+      permissions: ['*'],
+      patAllowedPermissions: [PERMISSIONS.REGISTRY_PUBLISH],
+    })).toBe(true);
+    expect(hasRegistryPublishPermission({
+      type: 'user',
+      userId: 'u1',
+      namespaceId: 't1',
+      tier: 'free',
+      permissions: ['*'],
+      patAllowedPermissions: [PERMISSIONS.PLUGINS_READ],
+    })).toBe(false);
+  });
+
+  // case: S-338.1
+  it('enforces effective registry admin permissions and official publisher allowlist', () => {
+    const isAllowlisted = (candidate: string) =>
+      candidate === 'kblabs-cloud' ||
+      candidate === 'ns-official-machine' ||
+      candidate === 'user:tenant-a:usr_pinned';
+
+    // Exact machine publisherId
+    expect(isAuthorizedOfficialPublisher({
+      type: 'machine',
+      userId: 'svc_release',
+      namespaceId: 'ns-official-machine',
+      tier: 'free',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH],
+    }, isAllowlisted)).toBe(true);
+
+    // Exact user:<tenant>:<userId>
+    expect(isAuthorizedOfficialPublisher({
+      type: 'user',
+      userId: 'usr_pinned',
+      namespaceId: 'tenant-a',
+      tier: 'free',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH],
+    }, isAllowlisted)).toBe(true);
+
+    // Tenant-allowlisted user with registry:admin
+    expect(isAuthorizedOfficialPublisher({
+      type: 'user',
+      userId: 'usr_admin',
+      namespaceId: 'kblabs-cloud',
+      tier: 'free',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH, PERMISSIONS.REGISTRY_ADMIN],
+    }, isAllowlisted)).toBe(true);
+
+    // Tenant-allowlisted user with platform:settings:write
+    expect(isAuthorizedOfficialPublisher({
+      type: 'user',
+      userId: 'usr_settings_admin',
+      namespaceId: 'kblabs-cloud',
+      tier: 'free',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH, PERMISSIONS.PLATFORM_SETTINGS_WRITE],
+    }, isAllowlisted)).toBe(true);
+
+    // Tenant-allowlisted community registry-author -> false
+    expect(isAuthorizedOfficialPublisher({
+      type: 'user',
+      userId: 'usr_community',
+      namespaceId: 'kblabs-cloud',
+      tier: 'free',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH],
+    }, isAllowlisted)).toBe(false);
+
+    // Tenant-allowlisted org-admin with narrowed PAT lacking admin permission -> false
+    const narrowedAdmin = {
+      type: 'user' as const,
+      userId: 'usr_admin',
+      namespaceId: 'kblabs-cloud',
+      tier: 'free' as const,
+      permissions: ['*'],
+      patAllowedPermissions: [PERMISSIONS.REGISTRY_PUBLISH],
+    };
+    expect(hasEffectiveRegistryAdminPermission(narrowedAdmin)).toBe(false);
+    expect(isAuthorizedOfficialPublisher(narrowedAdmin, isAllowlisted)).toBe(false);
+
+    // Unlisted tenant org-admin -> false
+    expect(isAuthorizedOfficialPublisher({
+      type: 'user',
+      userId: 'usr_other_admin',
+      namespaceId: 'other-tenant',
+      tier: 'free',
+      permissions: ['*'],
+    }, isAllowlisted)).toBe(false);
+
+    // Empty allowlist -> false (fail-closed)
+    expect(isAuthorizedOfficialPublisher({
+      type: 'user',
+      userId: 'usr_admin',
+      namespaceId: 'kblabs-cloud',
+      tier: 'free',
+      permissions: ['*'],
+    }, () => false)).toBe(false);
   });
 });

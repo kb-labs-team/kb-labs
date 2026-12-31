@@ -16,7 +16,7 @@ import {
   UIPage,
   UIPageHeader,
   UIAlert,
-  UISkeleton,
+  UISkeletonList,
   UISwitch,
   UITable,
   UITag,
@@ -181,7 +181,7 @@ export function ProjectPluginsPage() {
         />
       )}
       {!projectId ? null : isLoading ? (
-        <UISkeleton active lines={4} />
+        <UISkeletonList rows={4} avatar="square" trailing="action" />
       ) : !plugins || plugins.length === 0 ? (
         <UIEmptyState
           title={t('plugins.projectPlugins.emptyTitle', undefined, 'No plugins found')}

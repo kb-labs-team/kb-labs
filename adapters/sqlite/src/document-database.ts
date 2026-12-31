@@ -41,7 +41,7 @@ import type {
   BulkOp,
   BulkResult,
 } from '@kb-labs/sdk';
-import type { PlatformDataContext } from '@kb-labs/sdk/adapters';
+import { validateObsoleteIndexes, type PlatformDataContext } from '@kb-labs/sdk/adapters';
 
 interface CollectionMeta {
   /** Path inside the doc whose value (plus ttlMs) becomes `expires_at`. */
@@ -392,6 +392,7 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
 
   private async applyEnsureCollection(name: string, opts?: EnsureCollectionOpts): Promise<void> {
     this.checkOpen();
+    validateObsoleteIndexes(opts?.indexes, opts?.obsoleteIndexes);
     const table = tableFor(name);
     this.db.exec(
       `CREATE TABLE IF NOT EXISTS ${table} (
@@ -422,6 +423,12 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
       this.db.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_expires ON ${table}(expires_at)`);
     }
 
+    if (opts?.obsoleteIndexes && opts.obsoleteIndexes.length > 0) {
+      for (const obs of opts.obsoleteIndexes) {
+        this.pruneOrdinaryIndex(name, obs);
+      }
+    }
+
     this.db
       .prepare(
         `INSERT INTO ${META_TABLE}(name, ttl_path, ttl_ms) VALUES (?, ?, ?)
@@ -430,6 +437,30 @@ export class SqliteDocumentDatabase implements IDocumentDatabase {
       .run(name, ttlPath ?? null, ttlMs ?? null);
 
     this.meta.set(name, { ttlPath, ttlMs });
+  }
+
+  private pruneOrdinaryIndex(collection: string, idx: IndexSpec): void {
+    const table = tableFor(collection);
+    const paths = Array.isArray(idx.path) ? idx.path : [idx.path];
+    const cols = paths.map(jsonExtract).join(', ');
+    const nameSuffix = paths.map((p) => p.replace(/\./g, '_')).join('__');
+    const indexName = `idx_${table}__${nameSuffix}`;
+    const row = this.db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ? AND tbl_name = ?`)
+      .get(indexName, table) as { sql?: string | null } | undefined;
+    if (!row?.sql) {
+      return;
+    }
+    const normalizeSql = (sql: string) =>
+      sql
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/^create\s+index\s+(\S+)\s+on\s+/i, 'CREATE INDEX $1 ON ');
+    const expectedSql = normalizeSql(`CREATE INDEX ${indexName} ON ${table}(${cols})`);
+    if (normalizeSql(row.sql) !== expectedSql) {
+      return;
+    }
+    this.db.exec(`DROP INDEX IF EXISTS ${indexName}`);
   }
 
   private applyIndex(collection: string, idx: IndexSpec): void {

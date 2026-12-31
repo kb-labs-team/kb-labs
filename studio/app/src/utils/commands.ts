@@ -70,6 +70,8 @@ export function getCommands(config: CommandsConfig): Command[] {
       path: PLATFORM_ADMIN_PATHS.CONFIGURATION, icon: icon('file-json'), priority: 70 },
     { id: 'nav-api-routes', title: 'API routes', category: 'navigation',
       path: PLATFORM_ADMIN_PATHS.API_ROUTES, icon: icon('list-tree'), priority: 70 },
+    { id: 'nav-audit', title: 'Audit log', category: 'navigation', path: '/admin/audit',
+      icon: icon('scroll-text'), tags: ['audit', 'security', 'logs', 'rbac'], priority: 72 },
     { id: 'nav-users', title: 'People', category: 'navigation', path: '/admin/users',
       icon: icon('users'), tags: ['users', 'members', 'invites'], priority: 70 },
     { id: 'nav-invites', title: 'Invites', category: 'navigation', path: '/admin/invites',
@@ -78,8 +80,6 @@ export function getCommands(config: CommandsConfig): Command[] {
       icon: icon('shield-check'), tags: ['rbac', 'permissions', 'capabilities'], priority: 70 },
     { id: 'nav-state-broker', title: tr('observability.stateBroker.title', 'State Broker'), category: 'navigation',
       path: OBSERVABILITY_PATHS.STATE_BROKER, icon: icon('radio'), priority: 70 },
-    { id: 'nav-system-events', title: tr('observability.systemEvents.title', 'System Events'), category: 'navigation',
-      path: OBSERVABILITY_PATHS.EVENTS, icon: icon('clipboard-list'), priority: 70 },
     { id: 'nav-logs', title: tr('observability.logs.title', 'Logs'), category: 'navigation', path: OBSERVABILITY_PATHS.LOGS,
       icon: icon('file-text'), shortcut: formatShortcut('goLogs'), tags: ['observability'], priority: 75 },
     { id: 'nav-metrics', title: tr('observability.metrics.title', 'Metrics'), category: 'navigation', path: OBSERVABILITY_PATHS.PROMETHEUS,
@@ -131,8 +131,7 @@ export function getCommands(config: CommandsConfig): Command[] {
       case 'nav-platform-adapters':
       case 'nav-platform-configuration':
       case 'nav-api-routes':
-      case 'nav-state-broker':
-      case 'nav-system-events': return access.canViewPlatform;
+      case 'nav-state-broker': return access.canViewPlatform;
       default: return true;
     }
   });

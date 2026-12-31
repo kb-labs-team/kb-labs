@@ -19,9 +19,10 @@ import {
   UIPageHeader,
   UISegmented,
   UISelect,
-  UISkeleton,
+  UISkeletonTable,
   UIStatusBadge,
   UITable,
+  UITabs,
   UITag,
   UITimestamp,
   UITooltip,
@@ -32,12 +33,14 @@ import { authClient } from '@/auth/shared-client';
 import { DataSourcesContext } from '@/providers/data-sources-provider';
 import { useOptionalSettings } from '@/providers/settings-provider';
 import { ExecutionSettings } from '@/modules/settings/components/execution-settings';
+import { LocalWorkersPanel } from './local-workers-panel';
 import { NodeLogsDrawer } from './node-logs-drawer';
 import styles from './platform-views.module.css';
 
 export type HostNodeStatus = 'online' | 'draining' | 'offline' | 'reconnecting';
 type StatusFilter = 'all' | 'online' | 'draining' | 'offline';
 type OnboardingMode = 'agent' | 'cli';
+type ExecutionNodesTab = 'workers' | 'nodes' | 'policy';
 
 export type HostGpuPassport = NodeGpuPassport;
 
@@ -204,6 +207,12 @@ export function NodesAdminPage({ projects: explicitProjects }: NodesAdminPagePro
   const [searchQuery, setSearchQuery] = React.useState(urlSearch);
   const logsPanelNodeId =
     searchParams.get('panel') === 'logs' ? searchParams.get('nodeId') : null;
+  const rawTab = searchParams.get('tab');
+  const activeTab: ExecutionNodesTab = logsPanelNodeId
+    ? 'nodes'
+    : rawTab === 'workers' || rawTab === 'nodes' || rawTab === 'policy'
+      ? rawTab
+      : 'nodes';
 
   React.useEffect(() => {
     setSearchQuery(urlSearch);
@@ -676,106 +685,75 @@ export function NodesAdminPage({ projects: explicitProjects }: NodesAdminPagePro
     { value: 'offline', label: t('admin.nodes.filters.offline', undefined, 'Offline') },
   ];
 
-  return (
-    <UIPage>
-      <UIPageHeader
-        title={t('admin.nodes.title', undefined, 'Nodes')}
-        description={t(
-          'admin.nodes.description',
-          undefined,
-          ru
-            ? 'Выберите, где выполняются задачи, и управляйте подключёнными удалёнными машинами.'
-            : 'Choose where runs execute and manage connected remote worker machines.',
-        )}
-        actions={(
-          <>
-            <UIButton
-              icon={<UIIcon name="refresh" size="sm" />}
-              onClick={() => { void loadNodes(); }}
-            >
-              {t('admin.nodes.refresh', undefined, 'Refresh')}
+  const remoteNodesContent = (
+    <div className={styles.nodesStack}>
+      {nodes.length > 0 && (
+        <div aria-label={t('admin.nodes.poolSummaryAria', undefined, 'Node pool summary')}>
+          <UIMetricStrip
+            loading={loading && nodes.length === 0}
+            metrics={[
+              {
+                key: 'total',
+                label: t('admin.nodes.metrics.total', undefined, 'Total nodes'),
+                value: summary.total,
+                tone: summary.total > 0 ? 'default' : 'muted',
+              },
+              {
+                key: 'online',
+                label: t('admin.nodes.metrics.online', undefined, 'Online'),
+                value: summary.online,
+                tone: summary.online > 0 ? 'success' : 'muted',
+              },
+              {
+                key: 'draining',
+                label: t('admin.nodes.metrics.draining', undefined, 'Draining'),
+                value: summary.draining,
+                tone: summary.draining > 0 ? 'warning' : 'muted',
+              },
+              {
+                key: 'offline',
+                label: t('admin.nodes.metrics.offline', undefined, 'Offline'),
+                value: summary.offline,
+                tone: summary.offline > 0 ? 'default' : 'muted',
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      {loading ? (
+        <UISkeletonTable
+          columns={['2fr', '110px', '120px', '120px', '90px']}
+          rows={5}
+          label={t('admin.nodes.loading', undefined, 'Loading execution nodes…')}
+        />
+      ) : error ? (
+        <UIErrorState
+          layout="panel"
+          title={t('admin.nodes.loadErrorTitle', undefined, 'Failed to load execution nodes')}
+          description={error}
+          showRetry
+          retryText={t('admin.nodes.retry', undefined, 'Retry')}
+          onRetry={() => { void loadNodes(); }}
+        />
+      ) : nodes.length === 0 ? (
+        <UIEmptyState
+          title={t('admin.nodes.emptyTitle', undefined, 'No execution nodes connected')}
+          description={t(
+            'admin.nodes.emptyDescription',
+            undefined,
+            'Enroll a machine or container worker via outbound WSS using a single-use token.',
+          )}
+          action={(
+            <UIButton variant="primary" onClick={() => setOnboardingOpen(true)}>
+              {t('admin.nodes.connectFirstNode', undefined, 'Connect first node')}
             </UIButton>
-            {nodes.length > 0 && (
-              <UIButton
-                variant="primary"
-                icon={<UIIcon name="plus" size="sm" />}
-                onClick={() => setOnboardingOpen(true)}
-              >
-                {t('admin.nodes.connectNode', undefined, 'Connect node')}
-              </UIButton>
-            )}
-          </>
-        )}
-      />
-
-      <div className={styles.nodesStack}>
-        {optionalSettings ? <ExecutionSettings /> : null}
-
-        {nodes.length > 0 && (
-          <div aria-label={t('admin.nodes.poolSummaryAria', undefined, 'Node pool summary')}>
-            <UIMetricStrip
-              loading={loading && nodes.length === 0}
-              metrics={[
-                {
-                  key: 'total',
-                  label: t('admin.nodes.metrics.total', undefined, 'Total nodes'),
-                  value: summary.total,
-                  tone: summary.total > 0 ? 'default' : 'muted',
-                },
-                {
-                  key: 'online',
-                  label: t('admin.nodes.metrics.online', undefined, 'Online'),
-                  value: summary.online,
-                  tone: summary.online > 0 ? 'success' : 'muted',
-                },
-                {
-                  key: 'draining',
-                  label: t('admin.nodes.metrics.draining', undefined, 'Draining'),
-                  value: summary.draining,
-                  tone: summary.draining > 0 ? 'warning' : 'muted',
-                },
-                {
-                  key: 'offline',
-                  label: t('admin.nodes.metrics.offline', undefined, 'Offline'),
-                  value: summary.offline,
-                  tone: summary.offline > 0 ? 'default' : 'muted',
-                },
-              ]}
-            />
-          </div>
-        )}
-
-        {loading ? (
-          <div role="status" aria-label={t('admin.nodes.loading', undefined, 'Loading execution nodes…')}>
-            <UISkeleton active lines={5} />
-          </div>
-        ) : error ? (
-          <UIErrorState
-            layout="panel"
-            title={t('admin.nodes.loadErrorTitle', undefined, 'Failed to load execution nodes')}
-            description={error}
-            showRetry
-            retryText={t('admin.nodes.retry', undefined, 'Retry')}
-            onRetry={() => { void loadNodes(); }}
-          />
-        ) : nodes.length === 0 ? (
-          <UIEmptyState
-            title={t('admin.nodes.emptyTitle', undefined, 'No execution nodes connected')}
-            description={t(
-              'admin.nodes.emptyDescription',
-              undefined,
-              'Enroll a machine or container worker via outbound WSS using a single-use token.',
-            )}
-            action={(
-              <UIButton variant="primary" onClick={() => setOnboardingOpen(true)}>
-                {t('admin.nodes.connectFirstNode', undefined, 'Connect first node')}
-              </UIButton>
-            )}
-          />
-        ) : (
-          <>
-            <div className={styles.nodeToolbar}>
-              <div className={styles.nodeToolbarLeft}>
+          )}
+        />
+      ) : (
+        <>
+          <div className={styles.nodeToolbar}>
+            <div className={styles.nodeToolbarLeft}>
                 <UISegmented
                   value={statusFilter}
                   options={statusFilterOptions}
@@ -878,7 +856,83 @@ export function NodesAdminPage({ projects: explicitProjects }: NodesAdminPagePro
             )}
           </>
         )}
-      </div>
+    </div>
+  );
+
+  const policyContent = optionalSettings ? (
+    <ExecutionSettings />
+  ) : (
+    <UIEmptyState
+      title={t('admin.nodes.policyUnavailableTitle', undefined, 'Routing policy unavailable')}
+      description={t(
+        'admin.nodes.policyUnavailableDescription',
+        undefined,
+        'Execution residency settings are unavailable in this context.',
+      )}
+    />
+  );
+
+  return (
+    <UIPage>
+      <UIPageHeader
+        title={t('admin.nodes.title', undefined, 'Nodes')}
+        description={t(
+          'admin.nodes.description',
+          undefined,
+          ru
+            ? 'Выберите, где выполняются задачи, и управляйте локальными воркерами и удалёнными машинами.'
+            : 'Choose where runs execute and manage local workers and connected remote machines.',
+        )}
+        actions={activeTab === 'nodes' ? (
+          <>
+            <UIButton
+              icon={<UIIcon name="refresh" size="sm" />}
+              onClick={() => { void loadNodes(); }}
+            >
+              {t('admin.nodes.refresh', undefined, 'Refresh')}
+            </UIButton>
+            {nodes.length > 0 && (
+              <UIButton
+                variant="primary"
+                icon={<UIIcon name="plus" size="sm" />}
+                onClick={() => setOnboardingOpen(true)}
+              >
+                {t('admin.nodes.connectNode', undefined, 'Connect node')}
+              </UIButton>
+            )}
+          </>
+        ) : undefined}
+      />
+
+      <UITabs
+        activeKey={activeTab}
+        onChange={(key) => {
+          if (key === 'workers' || key === 'nodes' || key === 'policy') {
+            updateSearchParams({ tab: key, nodeId: null, panel: null });
+          }
+        }}
+        items={[
+          {
+            key: 'workers',
+            label: t('admin.nodes.tabs.workers', undefined, 'Local Workers'),
+            children: (
+              <LocalWorkersPanel
+                projects={explicitProjects ?? loadedProjects}
+              />
+            ),
+          },
+          {
+            key: 'nodes',
+            label: t('admin.nodes.tabs.nodes', undefined, 'Remote Nodes'),
+            children: remoteNodesContent,
+          },
+          {
+            key: 'policy',
+            label: t('admin.nodes.tabs.policy', undefined, 'Routing & Policy'),
+            children: policyContent,
+          },
+        ]}
+      />
 
       <UIDrawer
         open={onboardingOpen}
@@ -1046,8 +1100,8 @@ export function NodesAdminPage({ projects: explicitProjects }: NodesAdminPagePro
 
           <div className={styles.onboardingFooter}>
             <a className={styles.docsLink} href={onboarding.docsUrl}>
+              <UIIcon name="book" size="sm" />
               <span>{t('admin.nodes.onboarding.docsLink', undefined, 'Execution nodes documentation')}</span>
-              <UIIcon name="arrow-right" size="sm" />
             </a>
           </div>
         </div>

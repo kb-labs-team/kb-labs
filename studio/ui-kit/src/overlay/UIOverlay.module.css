@@ -1,0 +1,31 @@
+.popover {
+  max-width: min(360px, calc(100vw - 24px));
+}
+
+.popover :global(.ant-popover-title),
+.popover :global(.ant-popover-inner-content) {
+  overflow-wrap: anywhere;
+}
+
+.popconfirm {
+  max-width: min(360px, calc(100vw - 24px));
+}
+
+.popconfirm :global(.ant-popconfirm-title),
+.popconfirm :global(.ant-popconfirm-description) {
+  overflow-wrap: anywhere;
+}
+
+.tooltip {
+  max-width: min(280px, calc(100vw - 24px));
+}
+
+.tooltip :global(.ant-tooltip-inner) {
+  min-height: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 16px;
+  font-weight: 450;
+  overflow-wrap: anywhere;
+}

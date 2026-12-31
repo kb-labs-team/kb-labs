@@ -6,7 +6,7 @@ import {
   UIIcon,
   UIInput,
   UIMarkdownViewer,
-  UISkeleton,
+  UISkeletonDetail,
 } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { parseChangelogSections, type ChangelogSection } from './changelog-parser';
@@ -58,7 +58,7 @@ export function ChangelogTab({ content, loading, error, onRetry }: ChangelogTabP
   }, [sections, normalizedQuery]);
 
   if (loading) {
-    return <UISkeleton active lines={6} />;
+    return <UISkeletonDetail variant="document" />;
   }
 
   if (error) {

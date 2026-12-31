@@ -478,6 +478,9 @@ describe('Gateway global auth gate', () => {
     const paths = [
       '/api/v1/marketplace-registry/api/v1/resolve?identity=%40acme%2Fwidget',
       '/api/v1/marketplace-registry/api/v1/packages/acme/widget/1.2.3/tarball',
+      '/api/v1/registry/packages/acme/widget/versions',
+      '/api/v1/marketplace-registry/api/v1/packages/acme/widget/versions',
+      '/api/v1/projects/prj_demo/marketplace-registry/api/v1/packages/acme/widget/versions',
     ];
     for (const path of paths) {
       app.get(path.split('?')[0]!, async (request) => ({
@@ -485,13 +488,38 @@ describe('Gateway global auth gate', () => {
         user: request.headers['x-kb-auth-user-id'],
       }));
     }
+    const versionPaths = [
+      '/api/v1/registry/packages/acme/widget/versions',
+      '/api/v1/marketplace-registry/api/v1/packages/acme/widget/versions',
+      '/api/v1/projects/prj_demo/marketplace-registry/api/v1/packages/acme/widget/versions',
+    ];
+    for (const path of versionPaths) {
+      app.post(path, async () => ({ ok: true }));
+      app.delete(path, async () => ({ ok: true }));
+    }
+    app.get('/auth/tokens', async () => ({ ok: true }));
+    app.post('/api/v1/registry/packages/publish', async () => ({ ok: true }));
+    app.post('/api/v1/registry/packages/acme/widget/versions/1.0.0/yank', async () => ({ ok: true }));
     app.post('/api/v1/marketplace-registry/api/v1/packages/publish', async () => ({ ok: true }));
     await app.ready();
 
     for (const path of paths) {
       const response = await app.inject({ method: 'GET', url: path });
-      expect(response.statusCode, path).toBe(200);
-      expect(response.json(), path).toEqual({ secret: 'gateway-internal-secret' });
+      expect(response.statusCode, `GET ${path}`).toBe(200);
+      expect(response.json(), `GET ${path}`).toEqual({ secret: 'gateway-internal-secret' });
+    }
+    for (const path of versionPaths) {
+      const head = await app.inject({ method: 'HEAD', url: path });
+      expect(head.statusCode, `HEAD ${path}`).toBe(200);
+      const forgedGet = await app.inject({
+        method: 'GET',
+        url: path,
+        headers: { 'x-internal-secret': 'forged', 'x-kb-auth-user-id': 'forged-user' },
+      });
+      expect(forgedGet.statusCode, `forged GET ${path}`).toBe(200);
+      expect(forgedGet.json(), `forged GET ${path}`).toEqual({ secret: 'gateway-internal-secret' });
+      expect((await app.inject({ method: 'POST', url: path })).statusCode, `POST ${path}`).toBe(401);
+      expect((await app.inject({ method: 'DELETE', url: path })).statusCode, `DELETE ${path}`).toBe(401);
     }
 
     const forged = await app.inject({
@@ -502,6 +530,9 @@ describe('Gateway global auth gate', () => {
     expect(forged.statusCode).toBe(200);
     expect(forged.json()).toEqual({ secret: 'gateway-internal-secret' });
 
+    expect((await app.inject({ method: 'GET', url: '/auth/tokens' })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: '/api/v1/registry/packages/publish' })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'POST', url: '/api/v1/registry/packages/acme/widget/versions/1.0.0/yank' })).statusCode).toBe(401);
     const publish = await app.inject({ method: 'POST', url: '/api/v1/marketplace-registry/api/v1/packages/publish' });
     expect(publish.statusCode).toBe(401);
   });
@@ -528,20 +559,28 @@ describe('Gateway global auth gate', () => {
     expect(isPlatformPublicRoute('GET', '/api/v1/projects/prj_demo/marketplace-registry/api/v1/resolve')).toBe(true);
     expect(isPlatformPublicRoute('GET', '/api/v1/projects/prj_demo/marketplace-registry/api/v1/packages/acme/pkg/1.2.3/tarball')).toBe(true);
     expect(isPlatformPublicRoute('GET', '/api/v1/projects/prj_demo/marketplace-registry/api/v1/packages/acme/pkg/channels')).toBe(true);
-    // Public /api/v1/registry alias reads (GET & HEAD)
+    // Public /api/v1/registry alias and marketplace-registry reads (GET & HEAD)
     for (const method of ['GET', 'HEAD'] as const) {
       expect(isPlatformPublicRoute(method, '/api/v1/registry/resolve')).toBe(true);
       expect(isPlatformPublicRoute(method, '/api/v1/registry/packages')).toBe(true);
       expect(isPlatformPublicRoute(method, '/api/v1/registry/packages/acme/pkg')).toBe(true);
       expect(isPlatformPublicRoute(method, '/api/v1/registry/packages/acme/pkg/stats')).toBe(true);
       expect(isPlatformPublicRoute(method, '/api/v1/registry/packages/acme/pkg/channels')).toBe(true);
+      expect(isPlatformPublicRoute(method, '/api/v1/registry/packages/acme/pkg/versions')).toBe(true);
       expect(isPlatformPublicRoute(method, '/api/v1/registry/packages/acme/pkg/1.2.3/tarball')).toBe(true);
+      expect(isPlatformPublicRoute(method, '/api/v1/marketplace-registry/api/v1/packages/acme/pkg/versions')).toBe(true);
+      expect(isPlatformPublicRoute(method, '/api/v1/projects/prj_demo/marketplace-registry/api/v1/packages/acme/pkg/versions')).toBe(true);
     }
     // Mutating, private, and admin routes remain strictly authenticated
+    expect(isPlatformPublicRoute('GET', '/auth/tokens')).toBe(false);
     expect(isPlatformPublicRoute('POST', '/api/v1/registry/resolve')).toBe(false);
     expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/publish')).toBe(false);
     expect(isPlatformPublicRoute('PATCH', '/api/v1/registry/packages/acme/pkg/meta')).toBe(false);
     expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/acme/pkg/1.2.3/yank')).toBe(false);
+    expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/acme/pkg/versions')).toBe(false);
+    expect(isPlatformPublicRoute('DELETE', '/api/v1/registry/packages/acme/pkg/versions')).toBe(false);
+    expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/acme/pkg/versions/1.0.0/yank')).toBe(false);
+    expect(isPlatformPublicRoute('GET', '/api/v1/registry/packages/acme/pkg/versions/1.0.0/yank')).toBe(false);
     expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/acme/pkg/deprecate')).toBe(false);
     expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/acme/pkg/channels/stable/promote')).toBe(false);
     expect(isPlatformPublicRoute('POST', '/api/v1/registry/packages/acme/pkg/share/token')).toBe(false);
@@ -549,7 +588,12 @@ describe('Gateway global auth gate', () => {
     expect(isPlatformPublicRoute('GET', '/api/v1/registry/my/packages')).toBe(false);
     expect(isPlatformPublicRoute('POST', '/api/v1/registry/admin/packages/acme/pkg/feature')).toBe(false);
     expect(isPlatformPublicRoute('POST', '/api/v1/marketplace-registry/api/v1/resolve')).toBe(false);
-    expect(isPlatformPublicRoute('GET', '/api/v1/marketplace-registry/api/v1/packages/acme/pkg/versions')).toBe(false);
+    expect(isPlatformPublicRoute('POST', '/api/v1/marketplace-registry/api/v1/packages/acme/pkg/versions')).toBe(false);
+    expect(isPlatformPublicRoute('DELETE', '/api/v1/marketplace-registry/api/v1/packages/acme/pkg/versions')).toBe(false);
+    expect(isPlatformPublicRoute('GET', '/api/v1/marketplace-registry/api/v1/packages/acme/pkg/versions/1.0.0/yank')).toBe(false);
+    expect(isPlatformPublicRoute('POST', '/api/v1/projects/prj_demo/marketplace-registry/api/v1/packages/acme/pkg/versions')).toBe(false);
+    expect(isPlatformPublicRoute('DELETE', '/api/v1/projects/prj_demo/marketplace-registry/api/v1/packages/acme/pkg/versions')).toBe(false);
+    expect(isPlatformPublicRoute('GET', '/api/v1/projects/prj_demo/marketplace-registry/api/v1/packages/acme/pkg/versions/1.0.0/yank')).toBe(false);
     expect(isPlatformPublicRoute('GET', '/api/v1/plugins/custom/health')).toBe(false);
     expect(isPlatformPublicRoute('POST', '/api/v1/marketplace-registry/api/v1/packages/publish')).toBe(false);
   });

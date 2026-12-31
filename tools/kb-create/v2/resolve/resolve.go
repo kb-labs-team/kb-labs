@@ -31,6 +31,9 @@ import (
 type Options struct {
 	BinarySource                      string
 	Registry                          string
+	ResolvedRegistry                  string
+	RegistryOverride                  string
+	RegistryIsExplicit                bool
 	MarketplaceNpmFromPackageRegistry bool
 	MarketplaceNpmURL                 string
 	ResolvedMarketplaceNpmURL         *string
@@ -105,7 +108,7 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 	// Loaded indexes are already gated by catalog.Decode; this guards a catalog
 	// handed in directly. An in-memory catalog with no schema is the current one.
 	if source.Schema != "" {
-		if err := catalog.CheckSchema(source.Schema); err != nil {
+		if err := catalog.CheckSchemaAny(source.Schema); err != nil {
 			return contracts.ResolvedInstallPlan{}, err
 		}
 	}
@@ -119,6 +122,11 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 		return contracts.ResolvedInstallPlan{}, err
 	}
 	options.Registry = registry
+	registryOverride, err := packageartifacts.NormalizeSourceURL(options.RegistryOverride)
+	if err != nil {
+		return contracts.ResolvedInstallPlan{}, err
+	}
+	options.RegistryOverride = registryOverride
 	goos, goarch := options.OS, options.Arch
 	if goos == "" {
 		goos = runtime.GOOS
@@ -246,7 +254,7 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 			return contracts.ResolvedInstallPlan{}, err
 		}
 		plan := contracts.ResolvedInstallPlan{
-			Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, MarketplaceNpmURL: resolvedMarketplaceNpmURL(request, nil, options), Request: request, Artifacts: clientArtifacts,
+			Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, ResolvedRegistry: effectiveResolvedRegistry(request, clientArtifacts, options), RegistryOverride: options.RegistryOverride, RegistryIsExplicit: options.RegistryIsExplicit, MarketplaceNpmURL: resolvedMarketplaceNpmURL(request, nil, options), Request: request, Artifacts: clientArtifacts,
 			ServiceGraph: graph, PlatformChannel: resolvedChannel(source, request.Platform, platform.Version),
 			ReleaseDigest: source.Digest, ScenarioStateDigest: request.ScenarioStateDigest,
 		}
@@ -395,7 +403,7 @@ func planWith(request contracts.InstallRequest, source catalog.Catalog, options 
 		}
 	}
 	marketplaceDefaultConfig := marketplaceDefaultRequirements(marketplaceDefaults, source.Adapters)
-	plan := contracts.ResolvedInstallPlan{Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, MarketplaceNpmURL: resolvedMarketplaceNpmURL(request, patches, options), Request: request, Artifacts: artifacts, PlatformRuntimeArtifacts: platformRuntimeArtifacts, PlatformRuntimeProviders: platformRuntimeProviders, MarketplaceDefaults: marketplaceDefaults, MarketplaceDefaultConfig: marketplaceDefaultConfig, ServiceGraph: graph, PlatformChannel: resolvedChannel(source, request.Platform, platform.Version), ProviderBindings: bindings, Host: selectedHost, ConfigPatches: patches, ReleaseDigest: source.Digest, ScenarioStateDigest: request.ScenarioStateDigest}
+	plan := contracts.ResolvedInstallPlan{Schema: contracts.ResolvedPlanSchema, BinarySource: options.BinarySource, Registry: options.Registry, ResolvedRegistry: effectiveResolvedRegistry(request, artifacts, options), RegistryOverride: options.RegistryOverride, RegistryIsExplicit: options.RegistryIsExplicit, MarketplaceNpmURL: resolvedMarketplaceNpmURL(request, patches, options), Request: request, Artifacts: artifacts, PlatformRuntimeArtifacts: platformRuntimeArtifacts, PlatformRuntimeProviders: platformRuntimeProviders, MarketplaceDefaults: marketplaceDefaults, MarketplaceDefaultConfig: marketplaceDefaultConfig, ServiceGraph: graph, PlatformChannel: resolvedChannel(source, request.Platform, platform.Version), ProviderBindings: bindings, Host: selectedHost, ConfigPatches: patches, ReleaseDigest: source.Digest, ScenarioStateDigest: request.ScenarioStateDigest}
 	plan.PlanHash = hash(plan)
 	return plan, nil
 }
@@ -694,6 +702,49 @@ func configureGatewayAddress(address string, graph *contracts.ServiceGraph, host
 	return nil
 }
 
+func effectiveResolvedRegistry(request contracts.InstallRequest, artifacts []contracts.Artifact, options Options) string {
+	if resolved := strings.TrimSpace(options.ResolvedRegistry); resolved != "" {
+		return resolved
+	}
+	if options.Registry != "" {
+		return options.Registry
+	}
+	for _, item := range artifacts {
+		if item.IsBinary() {
+			continue
+		}
+		for _, candidate := range []string{item.ResolvedURL, item.Tarball} {
+			if candidate == "" {
+				continue
+			}
+			parsed, err := url.Parse(candidate)
+			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+				continue
+			}
+			// Strip "/@scope/pkg/-/file.tgz" or "/pkg/-/file.tgz" when present.
+			basePath := parsed.EscapedPath()
+			if item.Package != "" {
+				marker := "/" + item.Package + "/-/"
+				if idx := strings.Index(basePath, marker); idx >= 0 {
+					basePath = basePath[:idx]
+				} else {
+					basePath = ""
+				}
+			} else {
+				basePath = ""
+			}
+			base := parsed.Scheme + "://" + parsed.Host + basePath
+			if normalized, err := packageartifacts.NormalizeSourceURL(base); err == nil && normalized != "" {
+				return normalized
+			}
+		}
+	}
+	if request.Source == contracts.SourceOffline {
+		return "offline"
+	}
+	return "release-index"
+}
+
 func resolvedMarketplaceNpmURL(request contracts.InstallRequest, patches []contracts.ConfigPatch, options Options) string {
 	if options.ResolvedMarketplaceNpmURL != nil {
 		return *options.ResolvedMarketplaceNpmURL
@@ -704,6 +755,16 @@ func resolvedMarketplaceNpmURL(request contracts.InstallRequest, patches []contr
 		}
 		if options.MarketplaceNpmFromPackageRegistry {
 			return options.Registry
+		}
+		// Keep the target bundle's manifest default npm source alongside a
+		// Registry-only source override, without inventing a phantom URL from
+		// ambient registry env vars or a stale prior receipt.
+		for _, patch := range patches {
+			if patch.Path == "/marketplace/sources" && strings.HasPrefix(patch.Owner, "manifest:") {
+				if value := npmURLFromMarketplaceSources(patch.JSON); value != "" {
+					return value
+				}
+			}
 		}
 		return ""
 	}

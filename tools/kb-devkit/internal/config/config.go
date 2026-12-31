@@ -183,7 +183,6 @@ type Preset struct {
 	ESLint      ESLintRules      `yaml:"eslint"`
 	Structure   StructureRules   `yaml:"structure"`
 	Deps        DepsRules        `yaml:"dependencies"`
-	Go          GoRules          `yaml:"go"`
 }
 
 // PackageJSONRules defines requirements for package.json.
@@ -223,10 +222,8 @@ type StructureRules struct {
 
 // DepsRules defines dependency analysis rules.
 type DepsRules struct {
-	CheckLinks              bool `yaml:"check_links"`
-	CheckUnused             bool `yaml:"check_unused"`
-	CheckCircular           bool `yaml:"check_circular"`
-	CheckVersionConsistency bool `yaml:"check_version_consistency"`
+	CheckLinks    bool `yaml:"check_links"`
+	CheckCircular bool `yaml:"check_circular"`
 
 	// AllowedKbDeps is an allowlist of @kb-labs/* dependencies the package
 	// is permitted to import (both via package.json and source code).
@@ -242,11 +239,13 @@ type DepsRules struct {
 	// Unlike dependency patterns, these match one exact package subpath.
 	AllowedKbImports   []string `yaml:"allowed_kb_imports"`
 	ForbiddenKbImports []string `yaml:"forbidden_kb_imports"`
-}
 
-// GoRules defines rules for Go packages.
-type GoRules struct {
-	MinVersion string `yaml:"min_version"`
+	// Neutral workspace-agnostic dependency and import boundary rules.
+	AllowedDeps      []string `yaml:"allowed_deps"`
+	ForbiddenDeps    []string `yaml:"forbidden_deps"`
+	AllowedImports   []string `yaml:"allowed_imports"`
+	ForbiddenImports []string `yaml:"forbidden_imports"`
+	IsolatePeers     bool     `yaml:"isolate_peers"`
 }
 
 // ─── Scaffolding ─────────────────────────────────────────────────────────────
@@ -301,8 +300,21 @@ type RunConfig struct {
 	Concurrency int `yaml:"concurrency"`
 	// TaskMemoryMB is the expected peak memory of one running task. The
 	// scheduler starts a task only while running tasks plus this estimate fit
-	// the host memory budget. Zero disables memory admission.
+	// the host memory budget. Zero disables memory admission unless a package
+	// matches CategoryMemoryMB.
 	TaskMemoryMB int `yaml:"task_memory_mb"`
+	// CategoryMemoryMB overrides TaskMemoryMB for specific workspace categories.
+	// Missing or non-positive entries fall back to TaskMemoryMB.
+	CategoryMemoryMB map[string]int `yaml:"category_memory_mb"`
+}
+
+// TaskMemoryForCategory returns the configured memory estimate in MiB for
+// category, falling back to TaskMemoryMB when no positive override exists.
+func (r RunConfig) TaskMemoryForCategory(category string) int {
+	if mb, ok := r.CategoryMemoryMB[category]; ok && mb > 0 {
+		return mb
+	}
+	return r.TaskMemoryMB
 }
 
 // ─── Custom checks ────────────────────────────────────────────────────────────
@@ -318,6 +330,13 @@ type CustomCheck struct {
 	AnchorPackages []string `yaml:"anchor_packages"` // package contexts where the check runs
 	RequiresBuild  []string `yaml:"requires_build"`  // workspace packages whose dist output the check reads
 	Scope          string   `yaml:"scope"`           // package | workspace
+	Fast           bool     `yaml:"fast"`
+}
+
+// IsFast reports whether this custom check is eligible for `kb-devkit check --fast`.
+// Checks that depend on built artifacts are never considered fast.
+func (c CustomCheck) IsFast() bool {
+	return c.Fast && len(c.RequiresBuild) == 0
 }
 
 type ChecksConfig struct {

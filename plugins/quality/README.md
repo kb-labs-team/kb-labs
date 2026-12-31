@@ -1,165 +1,85 @@
 # @kb-labs/quality
 
-> Monorepo quality analysis — dependency graph, build health, type safety, dead code detection.
-
-![license](https://img.shields.io/badge/license-MIT-green)
-![platform](https://img.shields.io/badge/kb--labs-%3E%3D0.1.0-orange)
-![tags](https://img.shields.io/badge/tags-quality%20%7C%20monorepo%20%7C%20analysis%20%7C%20devtools-lightgrey)
+> Polyglot codebase telemetry, architectural zone boundaries, file modularity hotspots, shrink-only debt ceilings, and Studio governance.
 
 ---
 
 ## Overview
 
-Quality Tools gives you a health dashboard for your monorepo: dependency graph
-analysis, circular dependency detection, build staleness checks, TypeScript type
-coverage, test status, and dead code elimination — all from one CLI. Results are
-cached and served via REST API to the Studio UI.
+`@kb-labs/quality` is the engineering standards and codebase health control plane for KB Labs repositories:
+
+- **Layer 1 — Zero-Config Polyglot Telemetry**: Deterministic single-pass line/comment/indentation metrics, Tornhill hotspot pressure scoring (`churn × size × nesting`), reverse `--numstat` retroactive Git growth trends, and built-in polyglot (`JS/TS`, `Go`, `Python`, `Rust`) architectural zone & diff-guard enforcement.
+- **Layer 2 — Pluggable Standards Providers**: Auto-detects `kb-devkit` (`deps --json`, `check --fast --json`) and `knip` (`--reporter json`) without fabricating scores when providers are absent or unrun.
+- **Layer 3 — Shrink-Only Governance**: Reads engineering budgets, classification globs, fallback zones, diff guards, and agent guardrails from `kb.config.jsonc` (`plugins.quality` via `useConfig()` and Host `/api/v1/plugins/settings` per ADR-0052 & ADR-0065) without creating repository files; stores active shrink-only debt ceilings (`ratchets`), exception requests, and commit-keyed burn-down history in project `documentDatabase`.
 
 ---
 
-## Features
+## Configuration (`kb.config.jsonc`)
 
-- Overall health score (0–100, grade A–F) with actionable recommendations
-- Dependency graph: topological build order, circular dependency detection, visualizations
-- Auto-fix dependency issues: remove unused, add missing workspace deps, align duplicates
-- Build staleness detection: `dist/` older than `src/`
-- TypeScript type coverage + `any` usage and `@ts-ignore` audit
-- Test execution and coverage tracking
-- Dead code detection from import graph — with backup/restore for safe removal
-- Results cached for 5–10 minutes across all commands
+Configure `@kb-labs/quality` under `plugins.quality` in `kb.config.jsonc` (or via Studio **Quality → Settings** / `kb config set plugins.quality.*`):
 
----
-
-## Requirements
-
-**KB Labs platform** `>= 0.1.0`
-
-**Platform services**
-
-| Service | Required | Purpose |
-|---------|----------|---------|
-| `cache` | Required | Result caching (5–10 min TTL) |
-| `storage` | Required | Persistent state |
-| `analytics` | Optional | Usage tracking |
-
----
-
-## Installation
-
-```bash
-pnpm kb marketplace install @kb-labs/quality
+```jsonc
+{
+  "plugins": {
+    "quality": {
+      "defaultWindow": "30d",
+      "knipMode": "cached",
+      "budgets": {
+        "prodFileLines": { "warn": 700, "error": 1100 },
+        "testFileLines": { "warn": 1000, "error": 1600 },
+        "maxNestingWarn": 6
+      },
+      "agentGuardrails": {
+        "blockOversizedGrowth": true,
+        "maxOversizedGrowthLines": 20,
+        "enforceDiffGuards": true,
+        "enforceRatchets": true
+      }
+    }
+  }
+}
 ```
 
 ---
 
-## Commands
+## CLI & MCP Surface
 
-### Overview
-
-```bash
-kb quality stats show                                # monorepo stats + health score
-kb quality stats show --health --json
-kb quality health show                               # health score with recommendations
-kb quality health show --package @kb-labs/core       # single package health
-```
-
-### Dependencies
-
-```bash
-kb quality build-order                          # topological build order with layers
-kb quality build-order --package @kb-labs/core  # deps of one package
-kb quality cycles list                               # find all circular dependency chains
-kb quality fix-deps --dry-run                   # preview dependency fixes
-kb quality fix-deps --remove-unused             # remove unused dependencies
-kb quality fix-deps --align-versions            # align duplicate versions
-kb quality fix-deps --all                       # all fixes at once
-kb quality graph show --stats                    # graph statistics
-kb quality graph show --tree --package @kb-labs/sdk
-kb quality graph show --reverse --package @kb-labs/core  # who depends on this
-kb quality graph show --impact --package @kb-labs/core   # what changes affect
-kb quality graph show --dot > deps.dot           # export for graphviz
-```
-
-### Checks
-
-```bash
-kb quality check-builds                         # stale build detection
-kb quality check-builds --package @kb-labs/core --refresh
-kb quality check-types                          # TypeScript type coverage
-kb quality check-types --errors-only
-kb quality check-tests                          # run tests + collect coverage
-kb quality check-tests --with-coverage
-kb quality dead-code                            # unreachable source files
-kb quality dead-code --package @kb-labs/core
-kb quality dead-code --auto-remove --dry-run   # preview removal
-kb quality dead-code --auto-remove             # remove with backup
-kb quality dead-code --list-backups
-kb quality dead-code --restore 2026-05-01T10-00-00
-```
-
-**Full command reference**
-
-| Command | Description |
-|---------|-------------|
-| `kb quality stats show` | Monorepo statistics and health score |
-| `kb quality health show` | Health score with recommendations |
-| `kb quality fix-deps` | Auto-fix dependency issues |
-| `kb quality build-order` | Topological build order |
-| `kb quality cycles list` | Circular dependency detection |
-| `kb quality graph show` | Dependency graph visualization |
-| `kb quality check-builds` | Build staleness check |
-| `kb quality check-types` | TypeScript type safety analysis |
-| `kb quality check-tests` | Test execution and coverage |
-| `kb quality dead-code` | Unreachable file detection |
+| Command | Mode | Description |
+| :--- | :--- | :--- |
+| `kb quality brief show --paths <csv> --json` | `read` | Pre-edit file budget headroom, hotspot decomposition directives, zone import rules, and active conventions. |
+| `kb quality diff [--base <ref>] [--staged] [--strict] --json` | `read` | Verifies `git merge-base` diff + untracked files (`-M` rename-aware); exits `1` with `QUALITY_GATE_FAILED` + `diagnostics` on breach. |
+| `kb quality debt list [--kind all\|hotspots\|ratchets\|dead-code] --json` | `read` | Prioritized refactoring queue of modularity hotspots, active debt-ceiling targets, and unused code. |
+| `kb quality overview show [--window 7d\|30d\|90d] --json` | `read` | Polyglot LOC anatomy, growth trends, top hotspots, and debt-ceiling burn-down summary. |
+| `kb quality ratchet update --action tighten\|freeze\|lock-strict --standard <id> --json` | `mutate` | Freezes, tightens downward, or locks strict (`0`) a scoped debt ceiling in project `documentDatabase`. |
+| `kb quality ratchet request --standard <id> --reason <text> --json` | `mutate` | Escalates an `operatorOnly` debt-ceiling exception request into Studio Activity (`For you`) without mutating active debt ceilings. |
+| `kb quality ratchet sync [--request-id <id>] --json` | `mutate` | Reconciles answered operator decisions from Studio Activity into project `documentDatabase` debt ceilings. |
 
 ---
 
-## REST API
+## REST API (`/v1/plugins/quality`)
 
-Requires the `gateway` plugin.
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/v1/plugins/quality/stats` | Monorepo statistics |
-| `GET` | `/v1/plugins/quality/health` | Health score |
-| `GET` | `/v1/plugins/quality/dependencies` | Dependency data |
-| `GET` | `/v1/plugins/quality/build-order` | Build order |
-| `GET` | `/v1/plugins/quality/cycles` | Circular dependencies |
-| `GET` | `/v1/plugins/quality/graph` | Full dependency graph |
-| `GET` | `/v1/plugins/quality/stale` | Stale builds |
-| `GET` | `/v1/plugins/quality/builds` | Build status |
-| `GET` | `/v1/plugins/quality/types` | TypeScript analysis |
-| `GET` | `/v1/plugins/quality/tests` | Test results |
+| Method | Path | RBAC | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/overview` | `access` | Consolidated Overview payload (`verdict`, `metrics`, `trends`, `anatomyByZone`, `anatomyByLanguage`, `topHotspots`, `topCeilings`). |
+| `GET` | `/architecture` | `access` | Topological zone layers, outbound edges, boundary breaches, and package cycles. |
+| `GET` | `/hotspots` | `access` | Filterable file modularity, Git churn, and nesting hotspots with agent briefs. |
+| `GET` | `/standards` | `access` | Engineering standards ledger across builtin, `kb-devkit`, external baselines, and `knip`. |
+| `GET` | `/history` | `access` | Commit-keyed Track B history from `documentDatabase` (`workspace: 'none'`). |
+| `GET` | `/settings` | `access` | Effective `plugins.quality` settings, active debt ceilings, runtime preferences, and provider health. |
+| `POST` | `/providers/refresh` | `ratchet-tighten` | Singleflight-guarded `devkit` / `knip` scan refresh. |
+| `POST` | `/settings/preview` | `manage` | Dry-run budget threshold preview with 3-case debt-ceiling transition recommendation. |
+| `PUT` | `/settings` | `manage` | Apply updated `plugins.quality` settings state, optional ceiling transition, and snapshot cache flush. |
+| `POST` | `/ratchets` | `ratchet-tighten` / `manage` | Tighten (`ratchet-tighten`), lock strict, or freeze (`manage`) a scoped debt ceiling in `documentDatabase`. |
 
 ---
 
-## Studio
+## Platform Requirements
 
-Adds a **Quality** page to KB Labs Studio (sidebar order 40).
-
-| Page | Route | Description |
-|------|-------|-------------|
-| Quality | `/p/quality` | Health dashboard, dependency graph, checks |
-
----
-
-## Permissions
-
-| Category | Scope | Reason |
-|----------|-------|--------|
-| Filesystem (rw) | `**` | Monorepo analysis and fixes |
-| Environment | `KB_*` | Platform configuration |
-| Platform | `cache`, `analytics` | Result caching and tracking |
-| Quotas (standard) | 5 min timeout, 1 GB RAM | Analysis operations |
-| Quotas (heavy) | 10 min timeout, 2 GB RAM | Build, type, test checks |
-
----
-
-## Changelog
-
-### 0.1.0
-
-- Initial release: stats, health, fix-deps, build-order, cycles, visualize, check-builds, check-types, check-tests, dead-code
+| Capability | Requirement | Purpose |
+| :--- | :--- | :--- |
+| `cache` | Required | Sharded file-stat index (`quality:file-index`), workspace-stamped snapshot TTLs, and cross-worker singleflight locks. |
+| `documentDatabase` | Required | Scoped debt ceilings (`ratchets`), exception requests (`exception_requests`), and commit-keyed Track B ledger (`history`, max 500 records). |
+| `kvStore`, `analytics`, `logger` | Optional | Optional platform observability and KV extensions. |
 
 ---
 

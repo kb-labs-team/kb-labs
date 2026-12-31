@@ -247,3 +247,155 @@ export function buildReliabilityCliCommand(
   }
   return parts.join(' ');
 }
+
+export type ReleaseSloStatus = 'GREEN' | 'WARN' | 'BREACH' | 'NO_DATA';
+
+export interface ReleaseSloMetricInput {
+  id: string;
+  group: 'ci' | 'release' | 'resources';
+  label: string;
+  value: number | null;
+  unit: string;
+  status: ReleaseSloStatus;
+  target: number;
+  warn: number;
+  breach: number;
+  consecutiveBreaches?: number;
+}
+
+export interface ReleaseSloSnapshotInput {
+  schemaVersion: 'kb.ci-slo-snapshot/v1';
+  generatedAt: string;
+  repo: string;
+  windowDays: number;
+  overallStatus: ReleaseSloStatus;
+  breachCount?: number;
+  warnCount?: number;
+  consecutiveBreachAlerts?: string[];
+  metrics: ReleaseSloMetricInput[];
+}
+
+export interface ReleaseSloTile {
+  id: string;
+  label: string;
+  valueText: string;
+  targetText: string;
+  status: ReleaseSloStatus;
+  tone: 'success' | 'warning' | 'error' | 'muted';
+  consecutiveBreaches: number;
+}
+
+export interface ReleaseSloSlice {
+  generatedAt: string;
+  windowDays: number;
+  overallStatus: ReleaseSloStatus;
+  tiles: ReleaseSloTile[];
+  hasBreach: boolean;
+  hasWarn: boolean;
+  consecutiveBreachIds: string[];
+}
+
+export const RELEASE_SLO_METRIC_ORDER = [
+  'canary_e2e_p50_min',
+  'canary_e2e_p95_min',
+  'rc_p50_min',
+  'rc_p95_min',
+  'stable_p50_min',
+  'stable_p95_min',
+  'canary_deliver_p95_min',
+  'canary_success_rate_pct',
+  'rollback_mttr_min',
+] as const;
+
+export function formatSloValue(value: number | null, unit: string): string {
+  if (value === null || !Number.isFinite(value)) {
+    return '—';
+  }
+  if (unit === 'pct') {
+    return `${value}%`;
+  }
+  if (unit === 'min') {
+    return `${value} min`;
+  }
+  if (unit === 'gb') {
+    return `${value} GB`;
+  }
+  if (unit === 'mb') {
+    return `${value} MB`;
+  }
+  return String(value);
+}
+
+export function sloStatusToTone(status: ReleaseSloStatus): 'success' | 'warning' | 'error' | 'muted' {
+  switch (status) {
+    case 'GREEN':
+      return 'success';
+    case 'WARN':
+      return 'warning';
+    case 'BREACH':
+      return 'error';
+    default:
+      return 'muted';
+  }
+}
+
+export function computeOverallSloStatus(statuses: ReleaseSloStatus[]): ReleaseSloStatus {
+  if (statuses.length === 0 || statuses.every((s) => s === 'NO_DATA')) {
+    return 'NO_DATA';
+  }
+  if (statuses.includes('BREACH')) {
+    return 'BREACH';
+  }
+  if (statuses.includes('WARN')) {
+    return 'WARN';
+  }
+  return 'GREEN';
+}
+
+export function extractReleaseSloSlice(
+  snapshot: ReleaseSloSnapshotInput | null | undefined,
+): ReleaseSloSlice | null {
+  if (!snapshot || !Array.isArray(snapshot.metrics)) {
+    return null;
+  }
+  const orderIndex = new Map<string, number>(
+    RELEASE_SLO_METRIC_ORDER.map((id, idx) => [id, idx]),
+  );
+  const releaseMetrics = snapshot.metrics
+    .filter((metric) => metric.group === 'release')
+    .slice()
+    .sort((a, b) => {
+      const idxA = orderIndex.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const idxB = orderIndex.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      return idxA - idxB || a.id.localeCompare(b.id);
+    });
+
+  if (releaseMetrics.length === 0) {
+    return null;
+  }
+
+  const tiles: ReleaseSloTile[] = releaseMetrics.map((metric) => ({
+    id: metric.id,
+    label: metric.label,
+    valueText: formatSloValue(metric.value, metric.unit),
+    targetText: formatSloValue(metric.target, metric.unit),
+    status: metric.status,
+    tone: sloStatusToTone(metric.status),
+    consecutiveBreaches: metric.consecutiveBreaches ?? 0,
+  }));
+
+  const overallStatus = computeOverallSloStatus(tiles.map((tile) => tile.status));
+  const consecutiveBreachIds = tiles
+    .filter((tile) => tile.consecutiveBreaches >= 2)
+    .map((tile) => tile.id);
+
+  return {
+    generatedAt: snapshot.generatedAt,
+    windowDays: snapshot.windowDays,
+    overallStatus,
+    tiles,
+    hasBreach: overallStatus === 'BREACH',
+    hasWarn: overallStatus === 'WARN',
+    consecutiveBreachIds,
+  };
+}

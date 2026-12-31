@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kb-labs/kb-journey/internal/cases"
 	"github.com/kb-labs/kb-journey/internal/host"
 	"github.com/kb-labs/kb-journey/internal/playwright"
 	"github.com/kb-labs/kb-journey/internal/primitives/auth"
@@ -169,7 +170,7 @@ func TestGitIsolatedAndCLIAndHostAndLogsAndPTYAndPlaywright(t *testing.T) {
 		Host:          hostSess,
 		Env:           map[string]string{"API_TOKEN": secret},
 		PlaywrightRunner: func(_ context.Context, cfg playwright.RunConfig) (*playwright.ParsedReport, error) {
-			return &playwright.ParsedReport{}, nil
+			return minimalPassingPlaywrightReport("pw-stub-1"), nil
 		},
 	}
 	defer func() { _ = state.Close() }()
@@ -491,7 +492,7 @@ func TestRunPlaywrightForwardsGatewayAndStudioURLFromStateEnv(t *testing.T) {
 					gotEnv[k] = v
 				}
 			}
-			return &playwright.ParsedReport{}, nil
+			return minimalPassingPlaywrightReport("pw-stub-2"), nil
 		},
 	}
 	t.Setenv("STUDIO_URL", "")
@@ -508,4 +509,502 @@ func TestRunPlaywrightForwardsGatewayAndStudioURLFromStateEnv(t *testing.T) {
 	if gotEnv["STUDIO_URL"] != "http://127.0.0.1:45123" {
 		t.Fatalf("expected STUDIO_URL defaulted to GATEWAY_URL, got %q", gotEnv["STUDIO_URL"])
 	}
+}
+
+func minimalPassingPlaywrightReport(runID string, claimIDs ...string) *playwright.ParsedReport {
+	claims := make([]cases.Claim, 0, len(claimIDs))
+	for _, cid := range claimIDs {
+		claims = append(claims, cases.Claim{
+			ClaimID: cid,
+			Kind:    "e2e",
+			Status:  "PASS",
+		})
+	}
+	total := len(claimIDs)
+	if total == 0 {
+		total = 1
+	}
+	return &playwright.ParsedReport{
+		TotalSpecs:    total,
+		ExecutedSpecs: total,
+		TotalTests:    total,
+		TotalResults:  total,
+		CaseRun: &cases.CaseRun{
+			Schema: cases.CaseRunSchema,
+			RunID:  runID,
+			Mode:   "local",
+			Claims: claims,
+		},
+	}
+}
+
+func TestRunPlaywrightFailClosedMatrix(t *testing.T) {
+	runFromJSON := func(rawJSON string, runErr error) PlaywrightRunner {
+		return func(_ context.Context, cfg playwright.RunConfig) (*playwright.ParsedReport, error) {
+			parsed, parseErr := playwright.ParseReport([]byte(rawJSON), cfg.ParseOptions)
+			if parseErr != nil {
+				return nil, errors.Join(runErr, parseErr)
+			}
+			return parsed, runErr
+		}
+	}
+
+	t.Run("1_exit_0_all_specs_and_expected_claims_pass", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 first","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]},
+			{"title":"@S-016.2 second","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			Args:          []string{"studio.spec.ts"},
+			ExpectedCases: []string{"S-016.1", "S-016.2"},
+		}, state)
+		if err != nil {
+			t.Fatalf("expected PASS when all specs and expected claims pass, got: %v", err)
+		}
+	})
+
+	t.Run("2_exit_1_valid_json_where_all_parsed_claims_say_pass", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 first","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, errors.New("playwright execution failed: exit status 1"))}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-016.1"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when runner returns non-zero exit error despite passing JSON claims")
+		}
+	})
+
+	t.Run("3a_exit_0_one_tagged_spec_fail", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]},
+			{"title":"@S-016.2 fail","ok":false,"tests":[{"status":"unexpected","results":[{"status":"failed","error":{"message":"boom"}}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-016.1"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when a tagged spec failed")
+		}
+	})
+
+	t.Run("3b_exit_0_one_untagged_spec_fail", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]},
+			{"title":"untagged layout regression","ok":false,"tests":[{"status":"unexpected","results":[{"status":"failed","error":{"message":"overflow"}}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-016.1"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when an untagged spec failed")
+		}
+	})
+
+	t.Run("4_exit_0_one_pass_and_one_skipped", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]},
+			{"title":"@S-016.2 skipped","ok":true,"tests":[{"status":"skipped","results":[{"status":"skipped"}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-016.1"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when any spec is skipped")
+		}
+		if !strings.Contains(err.Error(), "skipped") || !strings.Contains(err.Error(), "S-016.2") {
+			t.Errorf("expected skipped error mentioning S-016.2, got: %v", err)
+		}
+	})
+
+	t.Run("5_exit_0_3_of_4_expected_claims_pass_4th_missing", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]},
+			{"title":"@S-016.2 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]},
+			{"title":"@S-016.3 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-016.1", "S-016.2", "S-016.3", "S-016.4"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when 4th expected YAML claim S-016.4 is missing")
+		}
+		if !strings.Contains(err.Error(), "S-016.4") {
+			t.Errorf("expected error to name missing claim S-016.4, got: %v", err)
+		}
+	})
+
+	t.Run("6_exit_0_report_errors_non_empty", func(t *testing.T) {
+		raw := `{"errors":[{"message":"SyntaxError in global teardown"}],"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 pass","ok":true,"tests":[{"status":"expected","results":[{"status":"passed"}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-016.1"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when report.errors is non-empty")
+		}
+		if !strings.Contains(err.Error(), "SyntaxError in global teardown") {
+			t.Errorf("expected report error message surfaced, got: %v", err)
+		}
+	})
+
+	t.Run("7_exit_0_flaky_spec_rejected_even_if_allowFlaky_true", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 flaky","ok":true,"tests":[{"status":"flaky","results":[
+				{"status":"failed","error":{"message":"attempt 1"}},
+				{"status":"passed"}
+			]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			AllowFlaky:    true,
+			ExpectedCases: []string{"S-016.1"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL on flaky spec even when AllowFlaky=true")
+		}
+		if !strings.Contains(err.Error(), "flaky") {
+			t.Errorf("expected 'flaky' in error message, got: %v", err)
+		}
+	})
+
+	t.Run("8_all_specs_skipped", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-016.1 skipped","ok":true,"tests":[{"status":"skipped","results":[{"status":"skipped"}]}]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		if _, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{}, state); err == nil {
+			t.Fatal("expected FAIL when all specs are skipped")
+		}
+	})
+
+	t.Run("9_zero_specs_in_report", func(t *testing.T) {
+		stateFromParser := &State{PlaywrightRunner: runFromJSON(`{"suites":[]}`, nil)}
+		if _, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{}, stateFromParser); err == nil {
+			t.Fatal("expected FAIL when JSON report contains 0 specs")
+		}
+
+		stateEmptyStruct := &State{PlaywrightRunner: func(_ context.Context, _ playwright.RunConfig) (*playwright.ParsedReport, error) {
+			return &playwright.ParsedReport{}, nil
+		}}
+		if _, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{}, stateEmptyStruct); err == nil {
+			t.Fatal("expected FAIL when runner returns empty ParsedReport with TotalSpecs=0")
+		}
+	})
+
+	t.Run("10_corrupted_malformed_json_stdout", func(t *testing.T) {
+		state := &State{PlaywrightRunner: runFromJSON(`{"suites":[{"broken`, nil)}
+		if _, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{}, state); err == nil {
+			t.Fatal("expected FAIL on corrupted JSON report")
+		}
+	})
+
+	t.Run("11_multi_project_project_A_pass_project_B_skipped", func(t *testing.T) {
+		raw := `{"suites":[{"title":"s","specs":[
+			{"title":"@S-393.4 responsive","ok":true,"tests":[
+				{"projectName":"desktop-chrome","status":"expected","results":[{"status":"passed"}]},
+				{"projectName":"mobile-chrome","status":"skipped","results":[{"status":"skipped"}]}
+			]}
+		]}]}`
+		state := &State{PlaywrightRunner: runFromJSON(raw, nil)}
+		_, err := Dispatch(context.Background(), NamePlaywright, PlaywrightParams{
+			ExpectedCases: []string{"S-393.4"},
+		}, state)
+		if err == nil {
+			t.Fatal("expected FAIL when one project passes and another project skips")
+		}
+		if !strings.Contains(err.Error(), "skipped") || !strings.Contains(err.Error(), "S-393.4") {
+			t.Errorf("expected error mentioning skipped and S-393.4, got: %v", err)
+		}
+	})
+}
+
+func TestDoMCPStreamableHTTPAndSSEParsing(t *testing.T) {
+	t.Run("defaults Accept to json and event-stream and decodes SSE frame", func(t *testing.T) {
+		var seenAccept string
+		client := &http.Client{
+			Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+				seenAccept = r.Header.Get("Accept")
+				sse := "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"demo\"}]}}\n\n"
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(sse)),
+				}, nil
+			}),
+		}
+		state := &State{BaseURL: "http://host.local", HTTPClient: client}
+		res, err := DoMCP(context.Background(), MCPParams{URL: "/mcp", Method: "tools/list"}, state)
+		if err != nil {
+			t.Fatalf("DoMCP SSE: %v", err)
+		}
+		if !strings.Contains(seenAccept, "application/json") || !strings.Contains(seenAccept, "text/event-stream") {
+			t.Fatalf("expected Accept header to include json and text/event-stream, got %q", seenAccept)
+		}
+		if res.StatusCode != 200 || res.JSONRPC != "2.0" {
+			t.Fatalf("unexpected MCP result: %+v", res)
+		}
+		m, ok := res.Result.(map[string]any)
+		if !ok || len(m["tools"].([]any)) != 1 {
+			t.Fatalf("expected decoded tools list, got %#v", res.Result)
+		}
+	})
+
+	t.Run("honors explicit Accept header override and decodes plain JSON", func(t *testing.T) {
+		var seenAccept string
+		client := &http.Client{
+			Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+				seenAccept = r.Header.Get("Accept")
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"jsonrpc":"2.0","id":7,"result":{"ok":true}}`)),
+				}, nil
+			}),
+		}
+		state := &State{BaseURL: "http://host.local", HTTPClient: client}
+		res, err := DoMCP(context.Background(), MCPParams{
+			URL:     "/mcp",
+			ID:      7,
+			Method:  "initialize",
+			Headers: map[string]string{"Accept": "application/json"},
+		}, state)
+		if err != nil {
+			t.Fatalf("DoMCP JSON: %v", err)
+		}
+		if seenAccept != "application/json" {
+			t.Fatalf("expected explicit Accept override, got %q", seenAccept)
+		}
+		if res.JSONRPC != "2.0" || res.StatusCode != 200 {
+			t.Fatalf("unexpected MCP result: %+v", res)
+		}
+	})
+
+	t.Run("ignores interleaved notifications before and after matching response and compares normalized numeric id", func(t *testing.T) {
+		sse := strings.Join([]string{
+			"event: message",
+			`data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}`,
+			"",
+			"event: message",
+			`data: {"jsonrpc":"2.0","id":42.0,"result":{"matched":true}}`,
+			"",
+			"event: message",
+			`data: {"jsonrpc":"2.0","method":"notifications/message","params":{"text":"trailing"}}`,
+			"",
+			"",
+		}, "\n")
+		client := &http.Client{
+			Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(sse)),
+				}, nil
+			}),
+		}
+		state := &State{BaseURL: "http://host.local", HTTPClient: client}
+		res, err := DoMCP(context.Background(), MCPParams{URL: "/mcp", ID: 42, Method: "tools/call"}, state)
+		if err != nil {
+			t.Fatalf("expected matching SSE response, got %v", err)
+		}
+		m, ok := res.Result.(map[string]any)
+		if !ok || m["matched"] != true {
+			t.Fatalf("expected matched=true result, got %#v", res.Result)
+		}
+	})
+
+	t.Run("ignores responses with mismatched request ids", func(t *testing.T) {
+		sse := strings.Join([]string{
+			`data: {"jsonrpc":"2.0","id":99,"result":{"wrong":true}}`,
+			"",
+			`data: {"jsonrpc":"2.0","id":5,"result":{"right":true}}`,
+			"",
+			"",
+		}, "\n")
+		client := &http.Client{
+			Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(sse)),
+				}, nil
+			}),
+		}
+		state := &State{BaseURL: "http://host.local", HTTPClient: client}
+		res, err := DoMCP(context.Background(), MCPParams{URL: "/mcp", ID: 5, Method: "tools/list"}, state)
+		if err != nil {
+			t.Fatalf("expected matching id=5 response, got %v", err)
+		}
+		m, ok := res.Result.(map[string]any)
+		if !ok || m["right"] != true {
+			t.Fatalf("expected right=true result, got %#v", res.Result)
+		}
+	})
+
+	t.Run("fails when SSE stream contains only notifications", func(t *testing.T) {
+		sse := strings.Join([]string{
+			`data: {"jsonrpc":"2.0","method":"notifications/progress","params":{"progress":1}}`,
+			"",
+			`data: {"jsonrpc":"2.0","id":7,"method":"notifications/progress","params":{"progress":2}}`,
+			"",
+			"",
+		}, "\n")
+		client := &http.Client{
+			Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(sse)),
+				}, nil
+			}),
+		}
+		state := &State{BaseURL: "http://host.local", HTTPClient: client}
+		if _, err := DoMCP(context.Background(), MCPParams{URL: "/mcp", ID: 7, Method: "tools/list"}, state); err == nil {
+			t.Fatalf("expected error when SSE stream ends without a matching JSON-RPC response")
+		}
+	})
+
+	t.Run("returns promptly and closes open SSE stream after matching response", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		defer func() { _ = pw.Close() }()
+		go func() {
+			_, _ = io.WriteString(pw, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"streamed\":true}}\n\n")
+			// Intentionally keep pw open forever to prove DoMCP does not block waiting for EOF.
+		}()
+		client := &http.Client{
+			Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       pr,
+				}, nil
+			}),
+		}
+		state := &State{BaseURL: "http://host.local", HTTPClient: client}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		done := make(chan struct{})
+		var res *MCPResult
+		var callErr error
+		go func() {
+			res, callErr = DoMCP(ctx, MCPParams{URL: "/mcp", ID: 1, Method: "tools/call"}, state)
+			close(done)
+		}()
+		select {
+		case <-done:
+			if callErr != nil {
+				t.Fatalf("DoMCP open SSE stream error: %v", callErr)
+			}
+			m, ok := res.Result.(map[string]any)
+			if !ok || m["streamed"] != true {
+				t.Fatalf("expected streamed=true result, got %#v", res.Result)
+			}
+		case <-time.After(1500 * time.Millisecond):
+			t.Fatalf("DoMCP hung waiting for EOF on open SSE stream")
+		}
+	})
+
+	t.Run("Dispatch preserves exact large integer id and rejects rounded echo", func(t *testing.T) {
+		const exactID = "9007199254740993"
+		const roundedID = "9007199254740992"
+		serverEchoID := exactID
+		client := &http.Client{
+			Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+				body := `{"jsonrpc":"2.0","id":` + serverEchoID + `,"result":{"ok":true}}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			}),
+		}
+		state := &State{BaseURL: "http://host.local", HTTPClient: client}
+		rawParams := json.RawMessage(`{"url":"/mcp","method":"tools/list","id":` + exactID + `}`)
+
+		out, err := Dispatch(context.Background(), NameMCP, rawParams, state)
+		if err != nil {
+			t.Fatalf("Dispatch exact large id failed: %v", err)
+		}
+		res := out.(*MCPResult)
+		gotID, ok := res.ID.(json.Number)
+		if !ok || gotID.String() != exactID {
+			t.Fatalf("expected res.ID = json.Number(%q), got %T(%#v)", exactID, res.ID, res.ID)
+		}
+
+		serverEchoID = roundedID
+		if _, err := Dispatch(context.Background(), NameMCP, rawParams, state); err == nil {
+			t.Fatalf("expected Dispatch to fail when server echoed rounded id %s", roundedID)
+		}
+	})
+
+	t.Run("rejects plain JSON response missing id or missing result and error", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{name: "missing id", body: `{"jsonrpc":"2.0","result":{"ok":true}}`},
+			{name: "missing result and error", body: `{"jsonrpc":"2.0","id":1}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				client := &http.Client{
+					Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Header:     http.Header{"Content-Type": []string{"application/json"}},
+							Body:       io.NopCloser(strings.NewReader(tc.body)),
+						}, nil
+					}),
+				}
+				state := &State{BaseURL: "http://host.local", HTTPClient: client}
+				if _, err := DoMCP(context.Background(), MCPParams{URL: "/mcp", ID: 1, Method: "tools/list"}, state); err == nil {
+					t.Fatalf("expected error for %s (%s)", tc.name, tc.body)
+				}
+			})
+		}
+	})
+
+	t.Run("rejects multiline SSE event exceeding cumulative DefaultMCPSSEMaxFrameBytes", func(t *testing.T) {
+		chunk := strings.Repeat("a", DefaultMCPSSEMaxFrameBytes/2+10)
+		sse := "event: message\ndata: " + chunk + "\ndata: " + chunk + "\n\n"
+		client := &http.Client{
+			Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(sse)),
+				}, nil
+			}),
+		}
+		state := &State{BaseURL: "http://host.local", HTTPClient: client}
+		_, err := DoMCP(context.Background(), MCPParams{URL: "/mcp", ID: 1, Method: "tools/list"}, state)
+		if err == nil || !strings.Contains(err.Error(), "aggregate event frame exceeded") {
+			t.Fatalf("expected aggregate event frame limit error, got: %v", err)
+		}
+	})
+
+	t.Run("rejects leading whitespace exceeding maxMCPWhitespacePrefixBytes", func(t *testing.T) {
+		body := strings.Repeat(" ", maxMCPWhitespacePrefixBytes+1) + `{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`
+		client := &http.Client{
+			Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			}),
+		}
+		state := &State{BaseURL: "http://host.local", HTTPClient: client}
+		_, err := DoMCP(context.Background(), MCPParams{URL: "/mcp", ID: 1, Method: "tools/list"}, state)
+		if err == nil || !strings.Contains(err.Error(), "leading whitespace exceeded") {
+			t.Fatalf("expected leading whitespace limit error, got: %v", err)
+		}
+	})
 }

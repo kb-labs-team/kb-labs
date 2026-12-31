@@ -18,7 +18,7 @@
     "unknownError": "Неизвестная ошибка",
     "noMessage": "Без сообщения",
     "clearNotification": "Удалить уведомление {id}",
-    "viewAllLogs": "Все логи →",
+    "viewAllLogs": "Все логи",
     "unreadLogsLabel": "Уведомления, {count, plural, =0 {нет непрочитанных} one {# непрочитанное} few {# непрочитанных} many {# непрочитанных} other {# непрочитанного}}",
     "pendingApprovals": "Ожидают подтверждения",
     "profile": "Профиль",
@@ -126,8 +126,8 @@
       "updated": "Обновлено {time}",
       "redisEnabled": "Redis: включён",
       "redisDisabled": "Redis: выключен",
-      "redisHealthy": "исправен ✓",
-      "redisUnhealthy": "неисправен ✗",
+      "redisHealthy": "исправен",
+      "redisUnhealthy": "неисправен",
       "status": {
         "healthy": "Исправно",
         "degraded": "Деградация",
@@ -202,9 +202,6 @@
         },
         "nav-state-broker": {
           "title": "State Broker"
-        },
-        "nav-system-events": {
-          "title": "Системные события"
         },
         "nav-logs": {
           "title": "Логи"
@@ -342,6 +339,23 @@
     "observabilityTabs": {
       "metrics": "Метрики",
       "logs": "Логи"
+    },
+    "updateBanner": {
+      "available": "Доступна версия {version}",
+      "nativeAvailable": "Доступно обновление KB Labs Studio {version}",
+      "majorUpdate": "Мажорное обновление",
+      "attentionRequired": "Требуется внимание",
+      "whatsNew": "Что нового / Обновить",
+      "viewAndUpdateApp": "Что нового / Обновить приложение",
+      "dismiss": "Скрыть уведомление об обновлении",
+      "pendingRestart": "Требуется перезапуск для перехода на {version}",
+      "rolledBack": "Обновление до {version} откатилось к предыдущей версии",
+      "failed": "Не удалось обновить до {version}",
+      "openUpdates": "Открыть обновления",
+      "nativeModalTitle": "KB Labs Studio {version}",
+      "installNativeApp": "Обновить приложение",
+      "downloadRelease": "Скачать релиз",
+      "nativeCurrentToLatest": "Установлено: {current} → Доступно: {latest}"
     }
   }
 }

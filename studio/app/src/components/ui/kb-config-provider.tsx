@@ -4,7 +4,13 @@ import type { ConfigProviderProps } from 'antd';
 import enUS from 'antd/locale/en_US';
 import ruRU from 'antd/locale/ru_RU';
 import { createStudioTheme, useLocale } from '@kb-labs/studio-hooks';
-import { registerUIMessageInstance, UIKitLocaleProvider, type UIMessageAPI } from '@kb-labs/studio-ui-kit';
+import {
+  registerUIMessageInstance,
+  registerUINotificationInstance,
+  UIKitLocaleProvider,
+  type UIMessageAPI,
+  type UINotificationAPI,
+} from '@kb-labs/studio-ui-kit';
 import { useOptionalSettings } from '@/providers/settings-provider';
 
 export type ThemeMode = 'light' | 'dark' | 'auto';
@@ -31,11 +37,15 @@ const ANTD_LOCALES = {
 } as const;
 
 function UIMessageBridge() {
-  const { message } = App.useApp();
+  const { message, notification } = App.useApp();
   React.useEffect(() => {
     registerUIMessageInstance(message as unknown as UIMessageAPI);
-    return () => registerUIMessageInstance(null);
-  }, [message]);
+    registerUINotificationInstance(notification as unknown as UINotificationAPI);
+    return () => {
+      registerUIMessageInstance(null);
+      registerUINotificationInstance(null);
+    };
+  }, [message, notification]);
   return null;
 }
 

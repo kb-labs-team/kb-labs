@@ -1,0 +1,37 @@
+schema: kb.journey-spec/v1
+name: studio-audit-and-logs
+description: Live unmocked Playwright journey covering Studio /admin/audit filters, inspector, RBAC diff, pinned link, correlated logs navigation, EN/RU switching, local-mode banner, project /observability/logs Actions vs All logs, and responsive viewports (S-479.10).
+cases:
+  - S-479.10
+vars:
+  playwrightBin: playwright
+  studioE2ECwd: e2e/studio
+  baseUrl: "http://127.0.0.1:5050"
+  reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
+scenarios:
+  - id: studio-audit-trail-experience
+    name: Verify live unmocked Studio Audit page, inspector, i18n, scoping, and responsive layouts
+    cases:
+      - S-479.10
+    auth:
+      role: admin
+      mode: secured
+    steps:
+      - id: verify-gateway-health
+        name: Confirm platform gateway health before running Studio audit spec
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: live-audit-logs-spec
+        name: Run unmocked Playwright live audit logs spec
+        cases:
+          - S-479.10
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: secured
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/live-audit-logs.spec.ts
+            - --grep
+            - '@S-479\.10\b'

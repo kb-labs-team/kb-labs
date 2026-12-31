@@ -14,6 +14,7 @@ const files = [
   '.kb/workflows/scripts/verify-rc-oci.test.mjs',
   '.kb/workflows/scripts/verify-rc-payloads.test.mjs',
   'tools/release/verify_release_candidate_artifacts.mjs',
+  'plugins/release/src/core/platform-flow-policy.mjs',
   'tools/kb-create/config/platform-release.jsonc',
   'tools/kb-create/scripts/deliver-marketplace-candidate.mjs',
   'tools/kb-create/scripts/marketplace-release-artifact.mjs',

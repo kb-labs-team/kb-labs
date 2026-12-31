@@ -1,5 +1,6 @@
 import { defineHandler, rethrowForRest } from '@kb-labs/sdk'
 import type { PublishReleaseInput, PublishReleaseOutput } from '../contracts/index.js'
+import { githubApiUrl } from '../lib/api-url.js'
 import { buildGithubHeaders } from '../lib/token.js'
 
 interface GitHubReleaseResponse {
@@ -36,7 +37,7 @@ export default defineHandler<unknown, PublishReleaseInput, PublishReleaseOutput>
       })
 
       const createRes = await ctx.runtime.fetch(
-        `https://api.github.com/repos/${owner}/${repo}/releases`,
+        githubApiUrl(`/repos/${owner}/${repo}/releases`),
         {
           method: 'POST',
           headers: hdrs,
@@ -57,7 +58,7 @@ export default defineHandler<unknown, PublishReleaseInput, PublishReleaseOutput>
 
       if (createRes.status === 422 && updateIfExists) {
         const existingRes = await ctx.runtime.fetch(
-          `https://api.github.com/repos/${owner}/${repo}/releases/tags/${encodeURIComponent(tagName)}`,
+          githubApiUrl(`/repos/${owner}/${repo}/releases/tags/${encodeURIComponent(tagName)}`),
           { headers: hdrs },
         )
         if (!existingRes.ok) {
@@ -66,7 +67,7 @@ export default defineHandler<unknown, PublishReleaseInput, PublishReleaseOutput>
         const existing = await existingRes.json() as GitHubReleaseResponse
 
         const patchRes = await ctx.runtime.fetch(
-          `https://api.github.com/repos/${owner}/${repo}/releases/${existing.id}`,
+          githubApiUrl(`/repos/${owner}/${repo}/releases/${existing.id}`),
           {
             method: 'PATCH',
             headers: hdrs,

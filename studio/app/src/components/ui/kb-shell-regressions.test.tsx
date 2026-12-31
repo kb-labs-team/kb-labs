@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { KBSidebar, type NavigationItem } from './kb-sidebar';
+import { KBSidebar, shouldAutoCollapsePanel, type NavigationItem } from './kb-sidebar';
 import { KBMobileChrome, KBMobileShell } from './kb-mobile-shell';
 import { KBPageLayout } from './kb-page-layout';
 
@@ -271,5 +271,84 @@ describe('Studio shell regressions', () => {
       expect(reopened.textContent).toContain('Apps — 1 plugin needs attention');
       expect(reopened.closest('.ant-tooltip')?.classList.contains('ant-tooltip-hidden')).toBe(false);
     });
+  });
+
+  it('renders fixed TopBar sidebar toggle and keeps Help in permanent rail when collapsed', () => {
+    render(
+      <KBPageLayout
+        sidebarProps={{ items: BASE_ITEMS, currentPath: '/', onNavigate: vi.fn() }}
+      >
+        <div>Workspace</div>
+      </KBPageLayout>,
+    );
+
+    const toggle = screen.getByTestId('studio-sidebar-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Help' })).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(screen.getByTestId('studio-sidebar-toggle').getAttribute('aria-expanded')).toBe('false');
+    // Help stays accessible in the permanent rail even with the panel collapsed.
+    expect(screen.getByRole('button', { name: 'Help' })).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('studio-sidebar-toggle'));
+    expect(screen.getByTestId('studio-sidebar-toggle').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('auto-collapses and hides TopBar toggle for pinned 1-page plugins without a context panel', () => {
+    const pinnedCommit: NavigationItem = {
+      key: 'plugin-commit',
+      label: 'Commit',
+      path: '/p/commit',
+      pinned: true,
+    };
+    const itemsWithPinned = [...BASE_ITEMS, pinnedCommit];
+
+    expect(shouldAutoCollapsePanel({
+      items: itemsWithPinned,
+      currentPath: '/p/commit',
+      contextKey: 'plugin-commit',
+      hasContextPanel: false,
+    })).toBe(true);
+
+    expect(shouldAutoCollapsePanel({
+      items: itemsWithPinned,
+      currentPath: '/p/commit',
+      contextKey: 'plugin-commit',
+      hasContextPanel: true,
+    })).toBe(false);
+
+    render(
+      <KBPageLayout
+        sidebarProps={{
+          items: itemsWithPinned,
+          currentPath: '/p/commit',
+          contextKey: 'plugin-commit',
+          hasContextPanel: false,
+          onNavigate: vi.fn(),
+        }}
+      >
+        <div>Commit body</div>
+      </KBPageLayout>,
+    );
+
+    expect(screen.queryByTestId('studio-sidebar-toggle')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Help' })).toBeTruthy();
+  });
+
+  it('toggles the panel when repeat-clicking the active rail icon', () => {
+    const onCollapse = vi.fn();
+    render(
+      <KBSidebar
+        items={BASE_ITEMS}
+        currentPath="/observability/logs"
+        collapsed={false}
+        onCollapse={onCollapse}
+        onNavigate={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Observability' }));
+    expect(onCollapse).toHaveBeenCalledWith(true);
   });
 });

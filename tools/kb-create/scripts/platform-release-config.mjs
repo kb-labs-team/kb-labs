@@ -205,15 +205,94 @@ export function validatePlatformArtifactScope({ stagedPackageNames, expectedPack
   }
 }
 
-export function configuredMarketplaceSources(configuredSources, overrideURL) {
-  if (overrideURL === undefined) return configuredSources;
+const MARKETPLACE_SOURCE_MODES = new Set(['preserve', 'override-npm', 'npm-only']);
+const KNOWN_SECRET_TOKEN_RE = /\b(?:kbrt|npm|ghp|gho|ghu|ghs|ghr|glpat)-[A-Za-z0-9._-]+|\b(?:kbrt|npm)_[A-Za-z0-9._-]+/gi;
+const PATH_SECRET_SEGMENT_RE = /(?:token|auth|secret|key|password|access_token|share_token|sig|signature)=[^/]+/gi;
+
+function redactMarketplaceSourceURLForDiagnostic(value) {
+  if (typeof value !== 'string') return '<invalid-url>';
+  const cleaned = value.replace(/[\x00-\x1f\x7f]/g, '').trim();
+  if (!cleaned) return '';
+  try {
+    const url = new URL(cleaned);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '<redacted-url>';
+    url.username = '';
+    url.password = '';
+    url.search = '';
+    url.hash = '';
+    const normPath = url.pathname.replace(/\/+$/, '').replace(KNOWN_SECRET_TOKEN_RE, '[REDACTED]').replace(PATH_SECRET_SEGMENT_RE, '[REDACTED]');
+    url.pathname = normPath === '' ? '/' : normPath;
+    return url.href.replace(/\/$/, '');
+  } catch {
+    return '<invalid-url>';
+  }
+}
+
+function normalizeMarketplaceSourceURL(value, label = 'marketplace source override') {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`${label} must be an absolute HTTP(S) URL`);
+  }
+  const trimmed = value.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('%2f') || lower.includes('%5c') || lower.includes('%2e') || trimmed.includes('\\')) {
+    throw new Error(`${label} must not contain backslashes or percent-encoded path separators or dots`);
+  }
   let url;
-  try { url = new URL(overrideURL); } catch { throw new Error('marketplace source override must be an absolute HTTP(S) URL'); }
+  try { url = new URL(trimmed); } catch { throw new Error(`${label} must be an absolute HTTP(S) URL`); }
   if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password || url.search || url.hash) {
-    throw new Error('marketplace source override must be an absolute HTTP(S) URL without credentials, query, or fragment');
+    throw new Error(`${label} must be an absolute HTTP(S) URL without credentials, query, or fragment`);
   }
   url.pathname = url.pathname.replace(/\/$/, '');
-  return [{ kind: 'npm', url: url.href.replace(/\/$/, '') }];
+  return url.href.replace(/\/$/, '');
+}
+
+export function configuredMarketplaceSources(configuredSources, overrideURL, mode) {
+  const effectiveMode = mode ?? (overrideURL === undefined ? 'preserve' : 'override-npm');
+  if (!MARKETPLACE_SOURCE_MODES.has(effectiveMode)) {
+    throw new Error(`unsupported marketplace source mode "${String(effectiveMode)}"; expected preserve, override-npm, or npm-only`);
+  }
+  if (effectiveMode === 'preserve') {
+    if (overrideURL !== undefined) {
+      throw new Error('marketplace source mode "preserve" cannot be combined with a marketplace source override URL');
+    }
+    return configuredSources;
+  }
+  if (overrideURL === undefined) {
+    throw new Error(`marketplace source mode "${effectiveMode}" requires a marketplace source override URL`);
+  }
+  const normalizedOverride = normalizeMarketplaceSourceURL(overrideURL, 'marketplace source override');
+  if (effectiveMode === 'npm-only') {
+    return [{ kind: 'npm', url: normalizedOverride }];
+  }
+  if (!Array.isArray(configuredSources) || configuredSources.length === 0) {
+    throw new Error('marketplace source mode "override-npm" requires non-empty configured marketplace.sources');
+  }
+  const seenIdentities = new Set();
+  const npmIndices = [];
+  const cloned = configuredSources.map((entry, index) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || !['npm', 'registry'].includes(entry.kind)) {
+      throw new Error(`marketplace.sources[${index}] must declare kind npm or registry`);
+    }
+    const normalizedEntryURL = normalizeMarketplaceSourceURL(entry.url, `marketplace.sources[${index}].url`);
+    const keyIdentity = entry.kind === 'registry' && typeof entry.signingPublicKey === 'string'
+      ? entry.signingPublicKey.replace(/\r\n/g, '\n').trim()
+      : '';
+    const identity = `${entry.kind}\0${normalizedEntryURL}\0${keyIdentity}`;
+    if (seenIdentities.has(identity)) {
+      throw new Error(`marketplace.sources contains duplicate source identity (${entry.kind} ${redactMarketplaceSourceURLForDiagnostic(normalizedEntryURL)})`);
+    }
+    seenIdentities.add(identity);
+    if (entry.kind === 'npm') npmIndices.push(index);
+    return { ...entry };
+  });
+  if (npmIndices.length === 0) {
+    throw new Error('marketplace source mode "override-npm" requires an existing npm entry in marketplace.sources');
+  }
+  if (npmIndices.length > 1) {
+    throw new Error(`marketplace source mode "override-npm" is ambiguous: found ${npmIndices.length} npm entries in marketplace.sources`);
+  }
+  cloned[npmIndices[0]].url = normalizedOverride;
+  return cloned;
 }
 
 function stripJsonComments(source) {

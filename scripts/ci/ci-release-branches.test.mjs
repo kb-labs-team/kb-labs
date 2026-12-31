@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
@@ -12,10 +12,6 @@ const FULL_CI_JOBS = [
   'release-build-preflight',
   'helm-chart-static',
   'launcher-v2-contracts',
-  'build-tools',
-  'build',
-  'checks',
-  'devkit-checks',
   'coverage',
   'launcher-e2e',
 ];
@@ -25,41 +21,39 @@ function evalCondition(expr, ctx) {
     .replaceAll('github.event_name', JSON.stringify(ctx.eventName))
     .replaceAll('github.ref', JSON.stringify(ctx.ref))
     .replaceAll('inputs.run-full', JSON.stringify(ctx.runFull))
+    .replaceAll('inputs.run_full', JSON.stringify(ctx.runFullDispatch))
+    .replaceAll('inputs.skip-release-preflight', JSON.stringify(ctx.skipPreflight))
     .replaceAll('matrix.task', JSON.stringify(ctx.matrixTask))
     .replace(/startsWith\(([^,]+),\s*([^)]+)\)/g, '($1).startsWith($2)');
   return Boolean(new Function(`return (${jsExpr});`)());
 }
 
-test('ci.yml triggers on master, rc/*, and release/* pushes while keeping master-only side effects isolated', () => {
+test('ci.yml triggers on master, rc/*, and release/* pushes and absorbs devkit-cas-seed.yml', () => {
   const ci = workflow('ci.yml');
   assert.deepEqual(ci.on.push.branches, ['master', 'rc/*', 'release/*']);
   assert.equal(ci.permissions.contents, 'read');
   assert.match(ci.concurrency.group, /github\.ref/);
-
-  // Master-only side-effect workflows must not trigger on rc/* or release/* pushes.
-  for (const name of ['devkit-cas-seed.yml', 'deploy.yml']) {
-    const wf = workflow(name);
-    assert.deepEqual(wf.on.push.branches, ['master'], `${name} must stay restricted to master pushes`);
-  }
+  assert.equal(existsSync(join(root, '.github/workflows/devkit-cas-seed.yml')), false);
+  assert.equal(existsSync(join(root, '.github/workflows/deploy.yml')), false);
   assert.equal(workflow('nightly-user-journey.yml').on.push, undefined);
 });
 
-test('ci.yml runs full verification on rc/* and release/* pushes without changing master push or manual/nightly behavior', () => {
+test('ci.yml runs lean authoritative verification on master push and full verification on rc/*, release/*, and nightly', () => {
   const ci = workflow('ci.yml');
-  const checksSteps = ci.jobs.checks.steps;
-  const shippedStep = checksSteps.find((step) => step.name === 'Run ${{ matrix.task }} (shipped lane)');
-  const fullStep = checksSteps.find((step) => step.name === 'Run ${{ matrix.task }} (full nightly scope)');
-  const devkitSteps = ci.jobs['devkit-checks'].steps;
-  const baselineCompare = devkitSteps.find((step) => step.name === 'Compare master workspace standards against its committed snapshot');
-  const strictCheck = devkitSteps.find((step) => step.name === 'Run repository checks through kb-devkit');
+  assert.equal(ci.jobs.deps.if, undefined);
+  assert.equal(ci.jobs.build.if, undefined);
+  assert.equal(ci.jobs['unit-shards'].if, undefined);
+  assert.equal(ci.jobs['devkit-checks'].if, undefined);
+  assert.equal(ci.jobs['go-module-suite'].if, undefined);
+  assert.equal(ci.jobs['source-verification'].if, undefined);
 
   const scenarios = [
-    { label: 'master push', eventName: 'push', ref: 'refs/heads/master', runFull: undefined, expectFullJobs: false, expectTestStep: null, expectBaseline: null },
-    { label: 'rc push', eventName: 'push', ref: 'refs/heads/rc/1.0.0', runFull: undefined, expectFullJobs: true, expectTestStep: 'full', expectBaseline: false },
-    { label: 'release push', eventName: 'push', ref: 'refs/heads/release/v1.0', runFull: undefined, expectFullJobs: true, expectTestStep: 'full', expectBaseline: false },
-    { label: 'workflow_dispatch on master', eventName: 'workflow_dispatch', ref: 'refs/heads/master', runFull: undefined, expectFullJobs: true, expectTestStep: 'shipped', expectBaseline: true },
-    { label: 'nightly workflow_call', eventName: 'workflow_call', ref: 'refs/heads/master', runFull: true, expectFullJobs: true, expectTestStep: 'full', expectBaseline: true },
-    { label: 'non-full workflow_call on rc', eventName: 'workflow_call', ref: 'refs/heads/rc/1.0.0', runFull: false, expectFullJobs: false, expectTestStep: null, expectBaseline: null },
+    { label: 'master push', eventName: 'push', ref: 'refs/heads/master', runFull: undefined, runFullDispatch: false, skipPreflight: undefined, expectFullJobs: false },
+    { label: 'rc push', eventName: 'push', ref: 'refs/heads/rc/1.0.0', runFull: undefined, runFullDispatch: undefined, skipPreflight: undefined, expectFullJobs: true },
+    { label: 'release push', eventName: 'push', ref: 'refs/heads/release/v1.0', runFull: undefined, runFullDispatch: undefined, skipPreflight: undefined, expectFullJobs: true },
+    { label: 'workflow_dispatch default', eventName: 'workflow_dispatch', ref: 'refs/heads/master', runFull: undefined, runFullDispatch: false, skipPreflight: undefined, expectFullJobs: false },
+    { label: 'workflow_dispatch run_full', eventName: 'workflow_dispatch', ref: 'refs/heads/master', runFull: undefined, runFullDispatch: true, skipPreflight: undefined, expectFullJobs: true },
+    { label: 'nightly workflow_call', eventName: 'workflow_call', ref: 'refs/heads/master', runFull: true, runFullDispatch: false, skipPreflight: false, expectFullJobs: true },
   ];
 
   for (const scenario of scenarios) {
@@ -70,16 +64,12 @@ test('ci.yml runs full verification on rc/* and release/* pushes without changin
         `${scenario.label}: unexpected ${jobId} condition result`,
       );
     }
-    assert.equal(ci.jobs.deps.if, undefined, 'deps job always runs');
-
-    if (scenario.expectFullJobs) {
-      for (const task of ['test', 'test:cli']) {
-        const ctx = { ...scenario, matrixTask: task };
-        assert.equal(evalCondition(shippedStep.if, ctx), scenario.expectTestStep === 'shipped', `${scenario.label} (${task}): shipped step`);
-        assert.equal(evalCondition(fullStep.if, ctx), scenario.expectTestStep === 'full', `${scenario.label} (${task}): full step`);
-      }
-      assert.equal(evalCondition(baselineCompare.if, scenario), scenario.expectBaseline, `${scenario.label}: baseline compare step`);
-      assert.equal(evalCondition(strictCheck.if, scenario), !scenario.expectBaseline, `${scenario.label}: strict check step`);
-    }
   }
+  assert.equal(
+    evalCondition(ci.jobs['release-build-preflight'].if, {
+      eventName: 'workflow_call', ref: 'refs/heads/master', runFull: true, skipPreflight: true,
+    }),
+    false,
+    'nightly live mode skips duplicate release-build-preflight in ci.yml',
+  );
 });

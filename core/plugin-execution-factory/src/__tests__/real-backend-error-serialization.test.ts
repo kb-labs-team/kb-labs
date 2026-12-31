@@ -369,6 +369,29 @@ describe.each(backends)('%s real failure dispatch', (mode) => {
       await backend.shutdown();
     }
   });
+
+  // case: S-475.8
+  it('preserves a returned domain payload with ok: false when no error field is present', async () => {
+    const logger = new MemoryLoggerSink();
+    const platform = { logger, getAdapter: () => undefined } as unknown as PlatformServices;
+    const backend = makeBackend(mode, platform, logger);
+    const correlationId = `${mode}-returned-domain-ok-false`;
+
+    try {
+      const result = await backend.execute(makeRequest('returned-domain-ok-false-handler.js', correlationId));
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) {return;}
+      expect(result.data).toEqual({
+        status: 'unavailable',
+        available: false,
+        ok: false,
+      });
+      expect(logger.queryByCorrelationId(correlationId)).toHaveLength(0);
+    } finally {
+      await backend.shutdown();
+    }
+  });
 });
 
 describe('REST handler failure persistence', () => {

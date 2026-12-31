@@ -136,4 +136,62 @@ if (args[0] === 'run' && args[1] === 'list') {
       `expected_digest=${'b'.repeat(64)}`,
     ]));
   });
+
+  it('rejects invalid version/channel/digest/run-id/commit/repo before dispatching gh', async () => {
+    const repoRoot = join(tmpdir(), `kb-versions-promote-invalid-${randomBytes(4).toString('hex')}`);
+    const binDir = join(repoRoot, '.test-bin');
+    const logFile = join(repoRoot, '.gh-calls.jsonl');
+    tempDirs.push(repoRoot);
+    mkdirSync(repoRoot, { recursive: true });
+    writeFileSync(join(repoRoot, 'pnpm-workspace.yaml'), 'packages:\n  - "packages/*"\n');
+
+    restoreFns.push(installPathShim(
+      binDir,
+      'gh',
+      `require('node:fs').appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(process.argv.slice(2)) + '\\n');`,
+    ));
+
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui, cwd: repoRoot });
+
+    const base = {
+      version: '2.125.0-canary.abcdef123',
+      target: 'canary' as const,
+      'candidate-run-id': '51891106248',
+      'candidate-id': 'cand-1234567890ab',
+      commit: 'a'.repeat(40),
+      digest: 'b'.repeat(64),
+      'approved-by': 'kirillbaranov',
+      json: true,
+    };
+
+    const badCases = [
+      { ...base, version: '2.125.0' }, // canary requires prerelease
+      { ...base, target: 'stable' as const, version: '2.125.0-canary.abc' }, // stable forbids prerelease
+      { ...base, 'candidate-run-id': 'not-digits' },
+      { ...base, commit: 'short' },
+      { ...base, digest: 'deadbeef' },
+      { ...base, repo: 'bad/repo/extra' },
+    ];
+
+    for (const flags of badCases) {
+      const out = (await versionsPromoteCli.execute(
+        ctx as never,
+        mockCLIInput({ flags }),
+      )) as { ok: boolean; error?: { code: string } };
+      expect(out.ok).toBe(false);
+      expect(out.error?.code).toBe('TRAIN_VALIDATION_FAILED');
+    }
+
+    expect(existsSync(logFile)).toBe(false);
+  });
+
+  it('loads all built-in changelog templates statically', async () => {
+    const { loadTemplate, BUILTIN_TEMPLATES } = await import('../../../src/changelog/templates/loader.js');
+    for (const name of BUILTIN_TEMPLATES) {
+      const tpl = await loadTemplate(name, process.cwd());
+      expect(tpl.version).toBe('1.0');
+      expect(typeof tpl.render).toBe('function');
+    }
+  });
 });

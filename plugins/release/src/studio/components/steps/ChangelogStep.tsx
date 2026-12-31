@@ -7,7 +7,7 @@ import {
   UIButton,
   UICard,
   UIEmptyState,
-  UISkeleton,
+  UISkeletonDetail,
   UISpace,
   UIMarkdownEditor,
   UITypographyText,
@@ -128,7 +128,7 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
   };
 
   if (changelogLoading) {
-    return <UICard><UISkeleton active lines={5} /></UICard>;
+    return <UICard><UISkeletonDetail variant="document" /></UICard>;
   }
 
   if (!changelogData?.markdown && !markdown) {
@@ -136,7 +136,8 @@ export function ChangelogStep({ selectedScope, onChangelogReady }: ChangelogStep
       <UICard>
         <UIEmptyState
           description={t('changelog.empty', undefined, 'No changelog generated yet')}
-          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          compact
+          icon={<UIIcon name="file-text" size="base" />}
         >
           <UISpace direction="vertical" size="middle" style={{ display: 'flex', alignItems: 'center' }}>
             <UICheckbox checked={useLLM} onChange={(checked) => setUseLLM(checked)}>

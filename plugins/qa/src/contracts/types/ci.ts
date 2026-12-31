@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 /** Provider-neutral evidence produced for one CI workflow run. */
 export interface CiRunDossier {
   schemaVersion: 1;
@@ -87,6 +89,7 @@ export interface CiReliabilityOverview {
   collection: { complete: number; partial: number };
   findings: CiReliabilityFinding[];
   drillDown: { runIds: string[] };
+  slo?: CiSloSnapshotSummary | null;
 }
 
 export interface CiEvidenceSyncResult {
@@ -94,4 +97,81 @@ export interface CiEvidenceSyncResult {
   downloadedRunIds: string[];
   cachedRunIds: string[];
   unavailableRunIds: string[];
+  sloIngest?: CiSloIngestResult;
+}
+
+export const CI_SLO_SCHEMA_VERSION = 'kb.ci-slo-snapshot/v1' as const;
+export const CI_SLO_BREACH_ALERT_THRESHOLD = 2;
+
+export const ciSloStatusSchema = z.enum(['GREEN', 'WARN', 'BREACH', 'NO_DATA']);
+export type CiSloStatus = z.infer<typeof ciSloStatusSchema>;
+
+export const ciSloGroupSchema = z.enum(['ci', 'release', 'resources']);
+export type CiSloGroup = z.infer<typeof ciSloGroupSchema>;
+
+export const ciSloCacheUsageSchema = z.object({
+  bytes: z.number().finite().min(0),
+  gb: z.number().finite().min(0),
+  count: z.number().int().min(0),
+});
+export type CiSloCacheUsage = z.infer<typeof ciSloCacheUsageSchema>;
+
+export const ciSloMetricSchema = z.object({
+  id: z.string().min(1),
+  group: ciSloGroupSchema,
+  label: z.string().min(1),
+  value: z.number().finite().nullable(),
+  unit: z.string().min(1),
+  status: ciSloStatusSchema,
+  target: z.number().finite(),
+  warn: z.number().finite(),
+  breach: z.number().finite(),
+  consecutiveBreaches: z.number().int().min(0).optional(),
+});
+export type CiSloMetric = z.infer<typeof ciSloMetricSchema>;
+
+export const ciSloSnapshotSchema = z.object({
+  schemaVersion: z.literal(CI_SLO_SCHEMA_VERSION),
+  generatedAt: z.string().min(1),
+  repo: z.string().min(1),
+  windowDays: z.number().int().positive(),
+  overallStatus: ciSloStatusSchema,
+  metrics: z.array(ciSloMetricSchema),
+  cacheUsage: ciSloCacheUsageSchema.optional(),
+});
+export type CiSloSnapshot = z.infer<typeof ciSloSnapshotSchema>;
+
+export function parseCiSloSnapshot(raw: unknown): CiSloSnapshot {
+  const result = ciSloSnapshotSchema.safeParse(raw);
+  if (!result.success) {
+    const firstIssue = result.error.issues[0];
+    const path = firstIssue?.path.length ? firstIssue.path.join('.') : 'root';
+    throw new Error(`Invalid CI SLO snapshot (${CI_SLO_SCHEMA_VERSION}) at "${path}": ${firstIssue?.message ?? 'validation failed'}`);
+  }
+  return result.data;
+}
+
+export interface CiSloSnapshotSummary {
+  schemaVersion: typeof CI_SLO_SCHEMA_VERSION;
+  generatedAt: string;
+  repo: string;
+  windowDays: number;
+  overallStatus: CiSloStatus;
+  breachCount: number;
+  warnCount: number;
+  consecutiveBreachAlerts: string[];
+  metrics: CiSloMetric[];
+  cacheUsage?: CiSloCacheUsage;
+}
+
+export interface CiSloIngestResult {
+  id: string;
+  repo: string;
+  generatedAt: string;
+  overallStatus: CiSloStatus;
+  metricsCount: number;
+  breachCount: number;
+  consecutiveBreachAlerts: string[];
+  duplicate: boolean;
+  activityId?: string;
 }

@@ -1,12 +1,60 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import type { QACase, QACaseExecutionModel, QACaseMode, QACasePriority, QACaseStatus, QACaseSurface } from '../../contracts/index.js';
+import type { QACase, QACaseExecutionModel, QACaseMode, QACasePriority, QACaseScope, QACaseStatus, QACaseSurface } from '../../contracts/index.js';
 
 const CASE_ID = /^(?:S|PC)-\d{3}$/;
 const STEP_ID = /^((?:S|PC)-\d{3})\.(\d+)$/;
 const EXECUTION_MODELS: QACaseExecutionModel[] = ['in-process', 'subprocess', 'worker-pool'];
-const FIELDS = ['id', 'title', 'persona', 'area', 'priority', 'status', 'release', 'modes', 'surfaces', 'superseded_by'];
+const SCOPES: QACaseScope[] = ['r1', 'post-r1', 'internal'];
+const FIELDS = ['id', 'title', 'persona', 'area', 'priority', 'status', 'release', 'scope', 'covers', 'modes', 'surfaces', 'superseded_by'];
 const REQUIRED_FIELDS = ['id', 'title', 'persona', 'area', 'priority', 'status', 'release', 'modes', 'surfaces'];
+
+function splitMarkdownTableCells(line: string): string[] {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('|')) {return [];}
+  const cells: string[] = [];
+  let current = '';
+  let inCode = false;
+  let codeFenceLen = 0;
+  let index = 1;
+  while (index < trimmed.length) {
+    const ch = trimmed[index]!;
+    if (ch === '\\' && index + 1 < trimmed.length) {
+      const next = trimmed[index + 1]!;
+      if (next === '|' || (!inCode && next === '\\')) {
+        current += next;
+        index += 2;
+        continue;
+      }
+    }
+    if (ch === '`') {
+      let run = 1;
+      while (index + run < trimmed.length && trimmed[index + run] === '`') {run += 1;}
+      if (!inCode) {
+        inCode = true;
+        codeFenceLen = run;
+      } else if (run === codeFenceLen) {
+        inCode = false;
+        codeFenceLen = 0;
+      }
+      current += trimmed.slice(index, index + run);
+      index += run;
+      continue;
+    }
+    if (ch === '|' && !inCode) {
+      cells.push(current.trim());
+      current = '';
+      index += 1;
+      continue;
+    }
+    current += ch;
+    index += 1;
+  }
+  if (current.trim().length > 0) {
+    cells.push(current.trim());
+  }
+  return cells;
+}
 
 export interface QACatalogDiagnostic { file: string; line: number; message: string }
 export interface QACatalogResult { cases: QACase[]; diagnostics: QACatalogDiagnostic[] }
@@ -51,6 +99,9 @@ function parseCase(file: string, source: string, errors: QACatalogDiagnostic[]):
   let invalid = false;
   for (let i = 1; i < close; i += 1) {
     const line = lines[i] ?? '';
+    if (/^\s+-\s+/.test(line)) {
+      continue;
+    }
     const match = line.match(/^([a-zA-Z][\w-]*):(?:\s*(.*))?$/);
     if (!match) {
       errors.push(diagnostic(file, i + 1, 'invalid frontmatter field; expected `key: value`'));
@@ -88,9 +139,21 @@ function parseCase(file: string, source: string, errors: QACatalogDiagnostic[]):
   if (status === 'draft' && release !== 'false') { errors.push(diagnostic(file, values.get('release')?.line ?? 1, 'draft cases must set release: false')); invalid = true; }
   const modes = list(values.get('modes')?.value, lines, (values.get('modes')?.line ?? 0));
   const surfaces = list(values.get('surfaces')?.value, lines, (values.get('surfaces')?.line ?? 0));
+  const covers = values.has('covers')
+    ? list(values.get('covers')?.value, lines, (values.get('covers')?.line ?? 0))
+    : undefined;
+  const scopeRaw = values.has('scope') ? value('scope') : undefined;
   const supersededBy = value('superseded_by');
   for (const key of ['title', 'persona', 'area']) {
     if (!value(key)) { errors.push(diagnostic(file, values.get(key)?.line ?? 1, `${key} must not be empty`)); invalid = true; }
+  }
+  if (scopeRaw !== undefined && !SCOPES.includes(scopeRaw as QACaseScope)) {
+    errors.push(diagnostic(file, values.get('scope')?.line ?? 1, 'scope must be r1, post-r1, or internal'));
+    invalid = true;
+  }
+  if (covers !== undefined && (covers.length === 0 || covers.some(item => !/^[a-z][\w-]*:\S+/.test(item)))) {
+    errors.push(diagnostic(file, values.get('covers')?.line ?? 1, 'covers must contain non-empty <kind>:<id> entries'));
+    invalid = true;
   }
   if (!modes.length || modes.some(mode => !['local', 'secured'].includes(mode))) { errors.push(diagnostic(file, values.get('modes')?.line ?? 1, 'modes must contain local and/or secured')); invalid = true; }
   if (!surfaces.length || surfaces.some(surface => !['cli', 'studio', 'api', 'agent'].includes(surface))) { errors.push(diagnostic(file, values.get('surfaces')?.line ?? 1, 'surfaces must contain cli, studio, api, and/or agent')); invalid = true; }
@@ -104,7 +167,7 @@ function parseCase(file: string, source: string, errors: QACatalogDiagnostic[]):
     if (/^##\s+Steps\s*$/.test(line)) { inSteps = true; continue; }
     if (inSteps && /^##\s+/.test(line)) {break;}
     if (!inSteps || !/^\s*\|/.test(line) || /^\s*\|\s*[-:| ]+\|?\s*$/.test(line)) {continue;}
-    const cells = line.split('|').slice(1, -1).map(cell => cell.trim());
+    const cells = splitMarkdownTableCells(line);
     if (cells.length < 3 || cells[0] === '#') {continue;}
     const stepId = cells[0] ?? '';
     const action = cells[1] ?? '';
@@ -171,6 +234,8 @@ function parseCase(file: string, source: string, errors: QACatalogDiagnostic[]):
   return {
     id, title: value('title'), persona: value('persona'), area: value('area'),
     priority: priority as QACasePriority, status: status as QACaseStatus, release: release === 'true',
+    ...(scopeRaw ? { scope: scopeRaw as QACaseScope } : {}),
+    ...(covers ? { covers } : {}),
     modes: modes as QACaseMode[], surfaces: surfaces as QACaseSurface[], ...(supersededBy ? { supersededBy } : {}), file, steps,
   };
 }
@@ -188,14 +253,29 @@ export function parseQACatalog(directory: string): QACatalogResult {
   const ids = new Set<string>();
   for (const filePath of files) {
     const file = relative(process.cwd(), filePath);
-    const result = parseCase(file, readFileSync(filePath, 'utf8'), diagnostics);
+    let source: string;
+    try {
+      source = readFileSync(filePath, 'utf8');
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      diagnostics.push(diagnostic(file, 1, `case file cannot be read: ${reason}`));
+      continue;
+    }
+    const result = parseCase(file, source, diagnostics);
     if (!result) {continue;}
     if (ids.has(result.id)) {diagnostics.push(diagnostic(file, 1, `duplicate case id ${result.id}`));}
     else { ids.add(result.id); cases.push(result); }
   }
   for (const testCase of cases) {
     if (testCase.supersededBy && !ids.has(testCase.supersededBy)) {
-      const line = readFileSync(join(directory, testCase.file.split('/').pop() ?? ''), 'utf8').split(/\r?\n/).findIndex(line => /^superseded_by:/.test(line)) + 1;
+      let line = 1;
+      try {
+        line = readFileSync(join(directory, testCase.file.split('/').pop() ?? ''), 'utf8')
+          .split(/\r?\n/)
+          .findIndex(entry => /^superseded_by:/.test(entry)) + 1;
+      } catch {
+        line = 1;
+      }
       diagnostics.push(diagnostic(testCase.file, line || 1, `superseded_by references unknown case ${testCase.supersededBy}`));
     }
   }

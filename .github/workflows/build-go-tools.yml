@@ -15,6 +15,10 @@ on:
         description: Passed through to actions/checkout.
         type: number
         default: 0
+      tools:
+        description: Space-separated Go tools to compile alongside kb-devkit (default builds all)
+        type: string
+        default: 'kb-dev kb-create kb-deploy kb-monitor'
 
 jobs:
   build:
@@ -63,7 +67,7 @@ jobs:
           test "$(go-tools-cache/kb-devkit --version)" = "$expected_version"
           cp go-tools-cache/kb-devkit tools/kb-devkit/kb-devkit
           cp go-tools-cache/kb-devkit go-tools/kb-devkit
-          for tool in kb-dev kb-create kb-deploy kb-monitor; do
+          for tool in ${{ inputs.tools || 'kb-dev kb-create kb-deploy kb-monitor' }}; do
             make -C "tools/$tool" build
             test -x "tools/$tool/$tool"
             cp "tools/$tool/$tool" go-tools/

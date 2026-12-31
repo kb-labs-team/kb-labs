@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/kb-labs/devkit/internal/config"
@@ -85,35 +86,17 @@ func readInternalDeps(dir string, nameToDir map[string]string) []string {
 
 	seen := make(map[string]struct{})
 	var result []string
-	for name := range pkg.Dependencies {
-		if target, ok := nameToDir[name]; ok {
-			seen[target] = struct{}{}
-			result = append(result, target)
-		}
-	}
-	for name := range pkg.DevDependencies {
-		if target, ok := nameToDir[name]; ok {
-			if _, dup := seen[target]; !dup {
-				seen[target] = struct{}{}
-				result = append(result, target)
+	for _, m := range []map[string]string{pkg.Dependencies, pkg.DevDependencies, pkg.OptionalDependencies, pkg.PeerDependencies} {
+		for name := range m {
+			if target, ok := nameToDir[name]; ok {
+				if _, dup := seen[target]; !dup {
+					seen[target] = struct{}{}
+					result = append(result, target)
+				}
 			}
 		}
 	}
-	for name := range pkg.OptionalDependencies {
-		if target, ok := nameToDir[name]; ok {
-			if _, dup := seen[target]; !dup {
-				seen[target] = struct{}{}
-				result = append(result, target)
-			}
-		}
-	}
-	for name := range pkg.PeerDependencies {
-		if target, ok := nameToDir[name]; ok {
-			if _, dup := seen[target]; !dup {
-				result = append(result, target)
-			}
-		}
-	}
+	sort.Strings(result)
 	return result
 }
 
@@ -152,7 +135,12 @@ func tarjan(graph map[string][]string) [][]string {
 		lowlink: make(map[string]int),
 		onStack: make(map[string]bool),
 	}
+	vertices := make([]string, 0, len(graph))
 	for v := range graph {
+		vertices = append(vertices, v)
+	}
+	sort.Strings(vertices)
+	for _, v := range vertices {
 		if _, visited := s.index[v]; !visited {
 			s.strongconnect(v)
 		}

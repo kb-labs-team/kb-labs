@@ -65,6 +65,8 @@ import {
   type RateLimiter,
   type RbacPluginCatalogStore,
   type RecoveryTokensStore,
+  type AuthorRecoveryCodesStore,
+  type RegistryAuthorService,
   type RoleBindingsStore,
   type RolesStore,
   type SecurityAuditStore,
@@ -76,6 +78,10 @@ import {
   type UsersStore,
 } from '@kb-labs/gateway-auth';
 import { registerCliAndRecoveryRoutes } from './cli-and-recovery-routes.js';
+import {
+  registerRegistryAuthorRoutes,
+  type RegistryAuthorRateLimitConfig,
+} from './registry-author-routes.js';
 import { sendAuthError } from './error-response.js';
 import { isVerifiedLocalOperatorRequest } from './health-route.js';
 import { registerOAuthRoutes } from './oauth-routes.js';
@@ -202,6 +208,11 @@ export interface UserAuthRouteDeps {
   authProviderInstances?: AuthProviderInstancesStore;
   userIdentities?: UserIdentitiesStore;
   recoveryTokens?: RecoveryTokensStore;
+  authorRecoveryCodes?: AuthorRecoveryCodesStore;
+  registryAuthorService?: RegistryAuthorService;
+  publicSignupEnabled?: boolean;
+  isPublicSignupSuspended?: () => boolean;
+  registryAuthorRateLimit?: RegistryAuthorRateLimitConfig;
   securityAudit?: SecurityAuditStore;
   catalog?: IEntityRegistry;
   projectExists?: (
@@ -509,6 +520,11 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     authProviderInstances,
     userIdentities,
     recoveryTokens,
+    authorRecoveryCodes: _authorRecoveryCodes,
+    registryAuthorService,
+    publicSignupEnabled,
+    isPublicSignupSuspended,
+    registryAuthorRateLimit,
     securityAudit,
     catalog,
     projectExists,
@@ -617,6 +633,15 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       refreshTtlSec,
       jwtConfig,
       rateLimiter,
+    });
+    registerRegistryAuthorRoutes(app, {
+      registryAuthorService,
+      rateLimiter,
+      tenantResolver,
+      bootstrapTenantId,
+      publicSignupEnabled,
+      isPublicSignupSuspended,
+      rateLimit: registryAuthorRateLimit,
     });
   }
 
@@ -912,6 +937,23 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     }
 
     const onFailedAttempt = async () => {
+      if (securityAudit) {
+        try {
+          await securityAudit.append({
+            tenantId,
+            action: 'auth.login',
+            actorType: 'anonymous',
+            outcome: 'deny',
+            code: 'KB_AUTH_INVALID_CREDENTIALS',
+            requestId: String(request.id),
+          });
+        } catch (auditErr) {
+          request.log.warn(
+            { err: auditErr instanceof Error ? auditErr.message : String(auditErr) },
+            'Failed to persist denied auth.login audit event',
+          );
+        }
+      }
       if (rateLimiter) {
         if (
           !(await recordLoginFailure(reply, request.ip, subjectKey, rateLimiter, authRateLimitCfg))
@@ -994,6 +1036,19 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
           },
           jwtConfig,
         );
+
+        if (securityAudit) {
+          await securityAudit.append({
+            tenantId,
+            action: 'auth.login',
+            actorId: resolved.user.userId,
+            actorType: 'user',
+            actorLabel: resolved.user.displayName || resolved.user.email || resolved.user.userId,
+            outcome: 'allow',
+            requestId: String(request.id),
+            details: { providerId: effectiveProviderId, surface },
+          });
+        }
 
         if (surface === 'cli') {
           return reply.send({
@@ -1085,6 +1140,26 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         },
         jwtConfig,
       );
+
+      if (securityAudit) {
+        try {
+          await securityAudit.append({
+            tenantId,
+            action: 'auth.login',
+            actorId: user.userId,
+            actorType: 'user',
+            actorLabel: user.displayName || user.email || user.userId,
+            outcome: 'allow',
+            requestId: String(request.id),
+            details: { providerId: effectiveProviderId, surface },
+          });
+        } catch (auditErr) {
+          request.log.warn(
+            { event: 'gateway.audit.write_failed', action: 'auth.login', err: auditErr instanceof Error ? auditErr.message : String(auditErr) },
+            'Failed to persist auth.login audit record',
+          );
+        }
+      }
 
       if (surface === 'cli') {
         return reply.send({
@@ -1212,8 +1287,33 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     }
 
     const refreshCookie = getCookies(request)[COOKIE_REFRESH];
+    let logoutRevoked = true;
     if (refreshCookie) {
-      await userAuthService.logout(refreshCookie).catch(() => {});
+      await userAuthService.logout(refreshCookie).catch(() => {
+        logoutRevoked = false;
+      });
+    }
+
+    if (securityAudit) {
+      try {
+        const liveUser = await users.getById(ctx.userId).catch(() => null);
+        await securityAudit.append({
+          tenantId: ctx.tenantId,
+          action: 'auth.logout',
+          actorId: ctx.userId,
+          actorType: 'user',
+          actorLabel: liveUser?.displayName || liveUser?.email || ctx.userId,
+          outcome: logoutRevoked ? 'allow' : 'info',
+          terminalOutcome: logoutRevoked ? 'success' : 'failure',
+          requestId: String(request.id),
+          ...(logoutRevoked ? {} : { details: { revocationSucceeded: false } }),
+        });
+      } catch (auditErr) {
+        request.log.warn(
+          { event: 'gateway.audit.write_failed', action: 'auth.logout', err: auditErr instanceof Error ? auditErr.message : String(auditErr) },
+          'Failed to persist auth.logout audit record',
+        );
+      }
     }
 
     clearSessionCookies(reply, cookieOpts);

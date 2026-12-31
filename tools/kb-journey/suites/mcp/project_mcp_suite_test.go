@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -234,5 +235,35 @@ func TestProjectMCPNormalizeConfigPrefersInjectedEnv(t *testing.T) {
 	})
 	if cfg.BaseURL != "http://127.0.0.1:2222" || cfg.PlatformRoot != "/injected/platform" || cfg.CLIBin != "/injected/kb" {
 		t.Fatalf("expected injected env to take precedence, got BaseURL=%q PlatformRoot=%q CLIBin=%q", cfg.BaseURL, cfg.PlatformRoot, cfg.CLIBin)
+	}
+}
+
+func TestProjectRuntimeWithoutWorkflowScriptIntegrity(t *testing.T) {
+	scriptsDir := filepath.Join("scripts")
+	mainScript := filepath.Join(scriptsDir, "project_runtime_mcp_without_workflow.mjs")
+	helperScript := filepath.Join(scriptsDir, "installed_project_runtime.mjs")
+
+	for _, f := range []string{mainScript, helperScript} {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("missing required script %s: %v", f, err)
+		}
+		if len(raw) == 0 {
+			t.Fatalf("script %s is empty", f)
+		}
+		if cmd := exec.Command("node", "--check", f); cmd != nil {
+			if out, runErr := cmd.CombinedOutput(); runErr != nil {
+				t.Fatalf("node --check %s failed: %v\n%s", f, runErr, string(out))
+			}
+		}
+	}
+
+	mainRaw, err := os.ReadFile(mainScript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainSrc := string(mainRaw)
+	if !strings.Contains(mainSrc, "KB_MCP_LOCAL_AUTH: 'optional'") {
+		t.Fatalf("expected %s to set KB_MCP_LOCAL_AUTH: 'optional' for standalone runtime token probe", mainScript)
 	}
 }

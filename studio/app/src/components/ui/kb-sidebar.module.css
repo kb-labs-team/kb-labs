@@ -31,8 +31,8 @@
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  height: 44px;
-  width: 49px;
+  height: 48px;
+  width: 52px;
   justify-content: center;
 }
 
@@ -40,8 +40,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 0;
   border-radius: 8px;
@@ -84,9 +84,9 @@
 }
 
 .projectMark {
-  flex: 0 0 24px;
-  width: 24px;
-  height: 24px;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
   background: var(--text-primary);
@@ -111,7 +111,7 @@
 }
 
 .projectSelectorCollapsed {
-  width: 49px;
+  width: 52px;
   justify-content: center;
   padding: 0;
   gap: 0;
@@ -124,18 +124,19 @@
 }
 
 .rail {
-  flex: 0 0 49px;
-  width: 49px;
+  box-sizing: border-box;
+  flex: 0 0 52px;
+  width: 52px;
   min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   border-right: 1px solid var(--border-primary);
-  padding: 0 0 8px;
+  padding: 0 0 10px;
 }
 
 .sider[data-collapsed='true'] .rail {
-  border-right: 0;
+  border-right-color: transparent;
 }
 
 .railButton,
@@ -151,9 +152,9 @@
 }
 
 .railButton {
-  width: 34px;
-  height: 34px;
-  margin: 3.5px auto;
+  width: 36px;
+  height: 36px;
+  margin: 0;
   border-radius: 8px;
 }
 
@@ -172,8 +173,23 @@
 .railDivider {
   flex-shrink: 0;
   height: 1px;
-  width: 22px;
-  margin: 0 auto 10px;
+  width: 100%;
+  margin: 0 0 8px;
+  background: var(--border-hairline, var(--border-primary));
+}
+
+.railGroup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.railGroupDivider {
+  flex-shrink: 0;
+  height: 1px;
+  width: 20px;
+  margin: 6px auto;
   background: var(--border-primary);
 }
 
@@ -181,6 +197,8 @@
 .railFooter [role="menu"] {
   display: flex;
   flex-direction: column;
+  align-items: center;
+  gap: 4px;
 }
 
 .railScroll {
@@ -199,24 +217,25 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: 5px;
+  gap: 4px;
+  padding-top: 8px;
 }
 
 .bellWrap {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
 }
 
 .avatarButton {
-  width: 22px;
-  height: 22px;
-  margin: 8px auto 5px;
+  width: 28px;
+  height: 28px;
+  margin: 6px auto 2px;
   border-radius: 50%;
   background: var(--border-secondary);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   position: relative;
 }
@@ -235,19 +254,30 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  padding: 0 9px 10px;
+  padding: 0 8px 12px;
 }
 
 .panelHeader {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-shrink: 0;
-  height: 56px;
-  padding: 0 3px 0 10px;
-  font-size: 14px;
+  height: 48px;
+  margin: 0 -8px 8px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  font-size: 13.5px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--text-primary);
+}
+
+.panelHeaderTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .panelToggle {
@@ -295,7 +325,7 @@
 .panelLink[aria-current='page'] {
   color: var(--text-primary);
   background: var(--bg-tertiary);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .panelLinkIcon {
@@ -315,20 +345,14 @@
   margin-top: 12px;
 }
 
-.groupLabel {
-  padding: 10px 10px 4px;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  font-weight: 500;
-}
-
+.groupLabel,
 .sectionLabel {
   padding: 12px 10px 4px;
   color: var(--text-tertiary);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 16px;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 

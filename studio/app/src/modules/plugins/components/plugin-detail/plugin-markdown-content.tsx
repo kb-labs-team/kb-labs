@@ -1,4 +1,4 @@
-import { UISkeleton, UIAlert, UICard, UIEmptyState, UIMarkdownViewer } from '@kb-labs/studio-ui-kit';
+import { UISkeletonDetail, UIAlert, UICard, UIEmptyState, UIMarkdownViewer } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 
 export interface PluginMarkdownHeaderContext {
@@ -99,7 +99,7 @@ export function PluginMarkdownContent({
   const resolvedEmptyText = emptyText ?? t('plugins.detail.noContent', undefined, 'No content available');
   if (loading) {
     return (
-      <UISkeleton active lines={6} />
+      <UISkeletonDetail variant="document" />
     );
   }
   if (error) {

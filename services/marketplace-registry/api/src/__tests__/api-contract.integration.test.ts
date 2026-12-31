@@ -1,22 +1,24 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createHash, generateKeyPairSync, verify as cryptoVerify } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import Fastify, { type FastifyInstance } from 'fastify';
 import multipart from '@fastify/multipart';
 import type { ICache, ILogger, IStorage } from '@kb-labs/core-platform';
 import { RegistryService } from '@kb-labs/marketplace-registry-core';
 import { registerPackageRoutes } from '../routes/packages.js';
 import { createRegistryAuthMiddleware } from '../auth-middleware.js';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { createRegistryServer } from '../server.js';
 
 const REGISTRY_INTERNAL_SECRET = 'registry-test-internal-secret';
-const gatewayHeaders = (authCtx?: { namespaceId: string; permissions?: string[] }): Record<string, string> => ({
+const gatewayHeaders = (authCtx?: { namespaceId: string; permissions?: string[]; type?: 'user' | 'machine' }): Record<string, string> => ({
   'x-internal-secret': REGISTRY_INTERNAL_SECRET,
   ...(authCtx ? {
-    'x-kb-auth-type': 'user',
+    'x-kb-auth-type': authCtx.type ?? 'machine',
     'x-kb-auth-user-id': 'test-user',
     'x-kb-auth-namespace-id': authCtx.namespaceId,
     'x-kb-auth-tier': 'free',
-    'x-kb-auth-permissions': JSON.stringify(authCtx.permissions ?? []),
+    'x-kb-auth-permissions': JSON.stringify(authCtx.permissions ?? [PERMISSIONS.REGISTRY_PUBLISH]),
   } : {}),
 });
 
@@ -119,6 +121,58 @@ async function buildApp(
   });
 
   return app;
+}
+
+function makeValidTarball(
+  meta: { name: string; version: string; identity?: string },
+  primaryKind: 'plugin' | 'adapter' = 'plugin',
+  marker = 'default',
+): Buffer {
+  const pad512 = (buf: Buffer) => {
+    const rem = buf.length % 512;
+    return rem === 0 ? buf : Buffer.concat([buf, Buffer.alloc(512 - rem)]);
+  };
+  const writeStr = (buf: Buffer, str: string, offset: number, len: number) => {
+    Buffer.from(str, 'utf8').copy(buf, offset, 0, Math.min(Buffer.byteLength(str, 'utf8'), len));
+  };
+  const entries: Array<[string, Buffer]> = [
+    ['package/package.json', Buffer.from(JSON.stringify({
+      name: meta.name,
+      version: meta.version,
+      type: 'module',
+      kb: primaryKind === 'adapter'
+        ? { adapter: { manifest: './dist/manifest.js' } }
+        : { manifest: './dist/manifest.js' },
+    }))],
+    ['package/dist/manifest.js', Buffer.from(`export const manifest = ${JSON.stringify({ id: meta.identity, version: meta.version, marker })};\n`)],
+    ['package/kb.registry.json', Buffer.from(JSON.stringify({
+      schemaVersion: 1,
+      packageName: meta.name,
+      version: meta.version,
+      ...(meta.identity !== undefined ? { identity: meta.identity } : {}),
+      primaryKind,
+    }))],
+  ];
+  const blocks: Buffer[] = [];
+  for (const [name, content] of entries) {
+    const hdr = Buffer.alloc(512);
+    writeStr(hdr, name, 0, 100);
+    writeStr(hdr, '0000644\0', 100, 8);
+    writeStr(hdr, '0000000\0', 108, 8);
+    writeStr(hdr, '0000000\0', 116, 8);
+    writeStr(hdr, `${content.length.toString(8).padStart(11, '0')}\0`, 124, 12);
+    writeStr(hdr, `${Math.floor(Date.now() / 1000).toString(8).padStart(11, '0')}\0`, 136, 12);
+    hdr.fill(0x20, 148, 156);
+    hdr[156] = '0'.charCodeAt(0);
+    writeStr(hdr, 'ustar\0', 257, 6);
+    writeStr(hdr, '00', 263, 2);
+    let sum = 0;
+    for (let i = 0; i < 512; i += 1) { sum += hdr[i]!; }
+    writeStr(hdr, `${sum.toString(8).padStart(6, '0')}\0 `, 148, 8);
+    blocks.push(hdr, pad512(content));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
 }
 
 function publishMultipartBody(tarball: Buffer, meta: Record<string, unknown>): { boundary: string; payload: Buffer } {
@@ -549,10 +603,10 @@ describe('public Registry resolution and tarball access', () => {
     expect(registry.publish).toHaveBeenCalledTimes(2);
     expect(registry.publish).toHaveBeenNthCalledWith(1, expect.any(Buffer), {
       meta: { name: 'widget-public', version: '1.0.0', identity: '@shared/widget' }, visibility: 'public', primaryKind: 'plugin',
-    }, 'public-author', 'ns-public');
+    }, 'public-author', 'ns-public', { officialPublisherAuthorized: false });
     expect(registry.publish).toHaveBeenNthCalledWith(2, expect.any(Buffer), {
       meta: { name: 'widget-private', version: '1.0.0', identity: '@shared/widget' }, visibility: 'private', primaryKind: 'plugin',
-    }, 'private-author', 'ns-private');
+    }, 'private-author', 'ns-private', { officialPublisherAuthorized: false });
   });
 
   // case: S-268.22
@@ -580,7 +634,7 @@ describe('public Registry resolution and tarball access', () => {
       expect(registry.publish).toHaveBeenCalledWith(expect.any(Buffer), {
         meta: { name: 'my-plugin', version: '1.1.0', identity: '@kirill/my-plugin' },
         visibility: 'public', primaryKind: 'plugin',
-      }, 'kirill', 'ns-other');
+      }, 'kirill', 'ns-other', { officialPublisherAuthorized: false });
     } finally { await app.close(); }
   });
 
@@ -904,7 +958,7 @@ describe('official signing and channel HTTP integration', () => {
       expect(spoofRes.json().hint).toBeTruthy();
 
       // 2. Third-party upload succeeds unsigned with intact SHA-256.
-      const thirdPartyBytes = Buffer.from('community-pkg');
+      const thirdPartyBytes = makeValidTarball({ name: 'tool', version: '1.0.0', identity: '@community/tool' }, 'plugin', 'community-pkg');
       const thirdParty = publishMultipartBody(thirdPartyBytes, {
         meta: { name: 'tool', version: '1.0.0', identity: '@community/tool' },
         visibility: 'public',
@@ -925,12 +979,15 @@ describe('official signing and channel HTTP integration', () => {
       expect(thirdPartyRes.json().signature).toBeUndefined();
 
       // 3. Invalid channel on publish returns 422.
-      const badChannel = publishMultipartBody(Buffer.from('bad-ch'), {
-        meta: { name: 'tool', version: '1.0.1', identity: '@community/tool' },
-        visibility: 'public',
-        primaryKind: 'plugin',
-        channel: 'nightly',
-      });
+      const badChannel = publishMultipartBody(
+        makeValidTarball({ name: 'tool', version: '1.0.1', identity: '@community/tool' }, 'plugin', 'bad-ch'),
+        {
+          meta: { name: 'tool', version: '1.0.1', identity: '@community/tool' },
+          visibility: 'public',
+          primaryKind: 'plugin',
+          channel: 'nightly',
+        },
+      );
       const badChannelRes = await app.inject({
         method: 'POST',
         url: '/api/v1/packages/publish',
@@ -945,7 +1002,7 @@ describe('official signing and channel HTTP integration', () => {
       expect(badChannelRes.json()).toMatchObject({ code: 'INVALID_CHANNEL' });
 
       // 4. Official publisher uploads stable 1.0.0, canary 1.1.0-canary.1, and candidate 1.1.0.
-      const stableBytes = Buffer.from('official-stable-1.0.0');
+      const stableBytes = makeValidTarball({ name: 'adapter', version: '1.0.0', identity: '@kb-labs/adapter' }, 'adapter', 'official-stable-1.0.0');
       const stable = publishMultipartBody(stableBytes, {
         meta: { name: 'adapter', version: '1.0.0', identity: '@kb-labs/adapter' },
         visibility: 'public',
@@ -973,12 +1030,15 @@ describe('official signing and channel HTTP integration', () => {
         Buffer.from(stableBody.signature.value, 'base64'),
       )).toBe(true);
 
-      const canary = publishMultipartBody(Buffer.from('official-canary-1.1.0'), {
-        meta: { name: 'adapter', version: '1.1.0-canary.1', identity: '@kb-labs/adapter' },
-        visibility: 'public',
-        primaryKind: 'adapter',
-        channel: 'canary',
-      });
+      const canary = publishMultipartBody(
+        makeValidTarball({ name: 'adapter', version: '1.1.0-canary.1', identity: '@kb-labs/adapter' }, 'adapter', 'official-canary-1.1.0'),
+        {
+          meta: { name: 'adapter', version: '1.1.0-canary.1', identity: '@kb-labs/adapter' },
+          visibility: 'public',
+          primaryKind: 'adapter',
+          channel: 'canary',
+        },
+      );
       expect((await app.inject({
         method: 'POST',
         url: '/api/v1/packages/publish',
@@ -990,7 +1050,8 @@ describe('official signing and channel HTTP integration', () => {
         },
       })).statusCode).toBe(201);
 
-      const candidate = publishMultipartBody(Buffer.from('official-candidate-1.1.0'), {
+      const candidateBytes = makeValidTarball({ name: 'adapter', version: '1.1.0', identity: '@kb-labs/adapter' }, 'adapter', 'official-candidate-1.1.0');
+      const candidate = publishMultipartBody(candidateBytes, {
         meta: { name: 'adapter', version: '1.1.0', identity: '@kb-labs/adapter' },
         visibility: 'public',
         primaryKind: 'adapter',
@@ -1062,7 +1123,7 @@ describe('official signing and channel HTTP integration', () => {
       expect(conflictRes.statusCode).toBe(409);
       expect(conflictRes.json()).toMatchObject({ code: 'CHANNEL_REVISION_CONFLICT' });
 
-      const candidateIntegrity = `sha256-${createHash('sha256').update(Buffer.from('official-candidate-1.1.0')).digest('base64')}`;
+      const candidateIntegrity = `sha256-${createHash('sha256').update(candidateBytes).digest('base64')}`;
       const promoteRes = await app.inject({
         method: 'POST',
         url: '/api/v1/packages/kb-labs/adapter/channels/stable/promote',
@@ -1088,6 +1149,105 @@ describe('official signing and channel HTTP integration', () => {
     }
   });
 
+  // case: S-338.1
+  it('authorizes tenant-allowlisted user with effective registry:admin for official publishing while rejecting community users and narrowed PATs', async () => {
+    const { privateKey } = generateKeyPairSync('ed25519');
+    const registry = new RegistryService({
+      storage: createMemoryStorage(),
+      cache: createMemoryCache(),
+      logger: noopLog,
+      baseUrl: 'https://registry.test',
+      signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      officialPublisherNamespaces: ['kblabs-cloud'],
+    });
+    const app = await createRegistryServer({
+      logger: noopLog,
+      registry,
+      internalSecret: REGISTRY_INTERNAL_SECRET,
+    });
+
+    try {
+      const makeAdapterPayload = () =>
+        publishMultipartBody(
+          makeValidTarball({ name: 'official-adapter', version: '1.0.0', identity: '@kb-labs/official-adapter' }, 'adapter', 'official-tenant-admin'),
+          {
+            meta: { name: 'official-adapter', version: '1.0.0', identity: '@kb-labs/official-adapter' },
+            visibility: 'public',
+            primaryKind: 'adapter',
+          },
+        );
+
+      // Community registry-author in the same allowlisted tenant -> 403 OFFICIAL_NAMESPACE_FORBIDDEN
+      const community = makeAdapterPayload();
+      const communityRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: community.payload,
+        headers: {
+          ...gatewayHeaders({
+            type: 'user',
+            namespaceId: 'kblabs-cloud',
+            permissions: [PERMISSIONS.REGISTRY_PUBLISH],
+          }),
+          'x-kb-auth-user-id': 'usr-community',
+          'x-author-handle': 'kb-labs',
+          'content-type': `multipart/form-data; boundary=${community.boundary}`,
+        },
+      });
+      expect(communityRes.statusCode).toBe(403);
+      expect(communityRes.json()).toMatchObject({ code: 'OFFICIAL_NAMESPACE_FORBIDDEN' });
+
+      // Admin user with narrowed PAT lacking registry:admin -> 403 OFFICIAL_NAMESPACE_FORBIDDEN
+      const narrowed = makeAdapterPayload();
+      const narrowedRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: narrowed.payload,
+        headers: {
+          ...gatewayHeaders({
+            type: 'user',
+            namespaceId: 'kblabs-cloud',
+            permissions: [PERMISSIONS.REGISTRY_PUBLISH, PERMISSIONS.REGISTRY_ADMIN],
+          }),
+          'x-kb-auth-user-id': 'usr-admin',
+          'x-kb-auth-pat-permissions': JSON.stringify([PERMISSIONS.REGISTRY_PUBLISH]),
+          'x-author-handle': 'kb-labs',
+          'content-type': `multipart/form-data; boundary=${narrowed.boundary}`,
+        },
+      });
+      expect(narrowedRes.statusCode).toBe(403);
+      expect(narrowedRes.json()).toMatchObject({ code: 'OFFICIAL_NAMESPACE_FORBIDDEN' });
+
+      // Admin user in allowlisted tenant with effective registry:admin -> 201 official signed
+      const admin = makeAdapterPayload();
+      const adminRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: admin.payload,
+        headers: {
+          ...gatewayHeaders({
+            type: 'user',
+            namespaceId: 'kblabs-cloud',
+            permissions: [PERMISSIONS.REGISTRY_PUBLISH, PERMISSIONS.REGISTRY_ADMIN],
+          }),
+          'x-kb-auth-user-id': 'usr-admin',
+          'x-author-handle': 'kb-labs',
+          'content-type': `multipart/form-data; boundary=${admin.boundary}`,
+        },
+      });
+      expect(adminRes.statusCode).toBe(201);
+      expect(adminRes.json()).toMatchObject({
+        trust: 'trusted',
+        signature: expect.objectContaining({
+          algorithm: 'ed25519',
+          value: expect.any(String),
+        }),
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   it('publishes an unsigned third-party package without meta.identity and returns 201', async () => {
     const { privateKey } = generateKeyPairSync('ed25519');
     const registry = new RegistryService({
@@ -1104,15 +1264,18 @@ describe('official signing and channel HTTP integration', () => {
     });
 
     try {
-      const legacyPayload = publishMultipartBody(Buffer.from('legacy-third-party-tarball'), {
-        meta: {
-          name: 'e2e-pub-12345',
-          version: '1.0.0',
-          description: 'E2E test package',
-          keywords: ['e2e'],
+      const legacyPayload = publishMultipartBody(
+        makeValidTarball({ name: 'e2e-pub-12345', version: '1.0.0' }, 'plugin', 'legacy-third-party-tarball'),
+        {
+          meta: {
+            name: 'e2e-pub-12345',
+            version: '1.0.0',
+            description: 'E2E test package',
+            keywords: ['e2e'],
+          },
+          visibility: 'public',
         },
-        visibility: 'public',
-      });
+      );
       const res = await app.inject({
         method: 'POST',
         url: '/api/v1/packages/publish',
@@ -1144,6 +1307,279 @@ describe('official signing and channel HTTP integration', () => {
       expect(listing.json()).toEqual(
         expect.arrayContaining([expect.objectContaining({ name: 'e2e-pub-12345', trust: 'untrusted' })]),
       );
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('enforces multipart bounds, mutation rate limits (429 + Retry-After), quotas (422), capacity (507), and suspension (503)', async () => {
+    let suspended = false;
+    const registry = new RegistryService({
+      storage: createMemoryStorage(),
+      cache: createMemoryCache(),
+      logger: noopLog,
+      baseUrl: 'https://registry.test',
+      limits: {
+        maxTarballBytes: 1024,
+        maxPackagesPerAuthor: 1,
+        publishSuspended: () => suspended,
+      },
+    });
+    const app = await createRegistryServer({
+      logger: noopLog,
+      registry,
+      internalSecret: REGISTRY_INTERNAL_SECRET,
+      maxUploadBytes: 4096,
+      maxMutationsPerAuthorPerMinute: 2,
+    });
+
+    try {
+      // 1. Oversized multipart upload returns 422 TARBALL_TOO_LARGE
+      const huge = publishMultipartBody(Buffer.alloc(5000, 0x41), {
+        meta: { name: 'big-pkg', version: '1.0.0', identity: '@alice/big-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+      });
+      const hugeRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: huge.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'user:t1:alice' }),
+          'x-author-handle': 'alice',
+          'content-type': `multipart/form-data; boundary=${huge.boundary}`,
+        },
+      });
+      expect(hugeRes.statusCode).toBe(422);
+      expect(hugeRes.json()).toMatchObject({ code: 'TARBALL_TOO_LARGE' });
+
+      // 2. Extra unexpected file part returns 422 INVALID_METADATA
+      const boundary = 'kb-extra-file-boundary';
+      const extraFilePayload = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="tarball"; filename="a.tgz"\r\nContent-Type: application/octet-stream\r\n\r\nhi\r\n`),
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="junk"; filename="b.tgz"\r\nContent-Type: application/octet-stream\r\n\r\nno\r\n`),
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="meta"\r\n\r\n${JSON.stringify({ meta: { name: 'x', version: '1.0.0' }, visibility: 'public' })}\r\n--${boundary}--\r\n`),
+      ]);
+      const extraRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: extraFilePayload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'user:t1:alice' }),
+          'x-author-handle': 'alice',
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+        },
+      });
+      expect(extraRes.statusCode).toBe(422);
+      expect(extraRes.json()).toMatchObject({ code: 'INVALID_METADATA' });
+
+      // 3. Valid publish succeeds; second distinct package hits 422 QUOTA_EXCEEDED
+      const validTar = makeValidTarball({ name: 'ok-pkg', version: '1.0.0', identity: '@alice/ok-pkg' }, 'plugin', 'ok');
+      const okPayload = publishMultipartBody(validTar, {
+        meta: { name: 'ok-pkg', version: '1.0.0', identity: '@alice/ok-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+      });
+      const okRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: okPayload.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'user:t1:alice' }),
+          'x-author-handle': 'alice',
+          'content-type': `multipart/form-data; boundary=${okPayload.boundary}`,
+        },
+      });
+      expect(okRes.statusCode).toBe(201);
+
+      const p2Tar = makeValidTarball({ name: 'second-pkg', version: '1.0.0', identity: '@alice/second-pkg' }, 'plugin', 's2');
+      const p2Payload = publishMultipartBody(p2Tar, {
+        meta: { name: 'second-pkg', version: '1.0.0', identity: '@alice/second-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+      });
+      const p2Res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: p2Payload.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'user:t1:alice' }),
+          'x-author-handle': 'alice',
+          'content-type': `multipart/form-data; boundary=${p2Payload.boundary}`,
+        },
+      });
+      expect(p2Res.statusCode).toBe(422);
+      expect(p2Res.json()).toMatchObject({ code: 'QUOTA_EXCEEDED' });
+
+      // 4. Kill-switch suspension returns 503 REGISTRY_PUBLISH_SUSPENDED
+      suspended = true;
+      const susRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: okPayload.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'user:t1:alice' }),
+          'x-author-handle': 'alice',
+          'content-type': `multipart/form-data; boundary=${okPayload.boundary}`,
+        },
+      });
+      expect(susRes.statusCode).toBe(503);
+      expect(susRes.json()).toMatchObject({ code: 'REGISTRY_PUBLISH_SUSPENDED' });
+      suspended = false;
+
+      // 5. Mutation rate limit returns 429 RATE_LIMITED with Retry-After header
+      const m1 = await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/packages/alice/ok-pkg/meta',
+        headers: gatewayHeaders({ namespaceId: 'user:t1:alice' }),
+        payload: { description: 'first' },
+      });
+      const m2 = await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/packages/alice/ok-pkg/meta',
+        headers: gatewayHeaders({ namespaceId: 'user:t1:alice' }),
+        payload: { description: 'second' },
+      });
+      const m3 = await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/packages/alice/ok-pkg/meta',
+        headers: gatewayHeaders({ namespaceId: 'user:t1:alice' }),
+        payload: { description: 'third' },
+      });
+      expect(m1.statusCode).toBe(204);
+      expect(m2.statusCode).toBe(204);
+      expect(m3.statusCode).toBe(429);
+      expect(m3.headers['retry-after']).toBeTruthy();
+      expect(m3.json()).toMatchObject({ code: 'RATE_LIMITED' });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('persists allowlisted PATCH /meta updates (HTTP 204), rejects oversized multipart metadata fields with 422, and returns HTTP 507 on capacity exhaustion', async () => {
+    const storage = createMemoryStorage();
+    const registry = new RegistryService({
+      storage,
+      cache: createMemoryCache(),
+      logger: noopLog,
+      baseUrl: 'https://registry.test',
+      limits: {
+        maxTotalRegistryBytes: 4096,
+      },
+    });
+    const app = await createRegistryServer({
+      logger: noopLog,
+      registry,
+      internalSecret: REGISTRY_INTERNAL_SECRET,
+      maxUploadBytes: 8192,
+      maxMutationsPerAuthorPerMinute: 10,
+    });
+
+    try {
+      // 1. Metadata field size boundary: 512 KB succeeds past multipart parser; 512 KB + 1 byte returns 422 INVALID_METADATA (never 400)
+      const boundary = 'kb-meta-size-boundary';
+      const exactPad = 'a'.repeat(512 * 1024 - 2);
+      const exactMetaPayload = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="meta"\r\n\r\n"${exactPad}"\r\n--${boundary}--\r\n`),
+      ]);
+      const exactRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: exactMetaPayload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'user:t1:alice' }),
+          'x-author-handle': 'alice',
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+        },
+      });
+      // Valid field passes multipart size gate and stops at missing tarball (400), NOT 422 INVALID_METADATA
+      expect(exactRes.statusCode).toBe(400);
+
+      const overPad = 'a'.repeat(512 * 1024 + 1);
+      const overMetaPayload = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="meta"\r\n\r\n${overPad}\r\n--${boundary}--\r\n`),
+      ]);
+      const overRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: overMetaPayload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'user:t1:alice' }),
+          'x-author-handle': 'alice',
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+        },
+      });
+      expect(overRes.statusCode).toBe(422);
+      expect(overRes.json()).toMatchObject({ code: 'INVALID_METADATA' });
+
+      // 2. Publish valid package, then PATCH allowlisted descriptive metadata (HTTP 204) and verify persistence
+      const validTar = makeValidTarball({ name: 'meta-pkg', version: '1.0.0', identity: '@alice/meta-pkg' }, 'plugin', 'm1');
+      const pubPayload = publishMultipartBody(validTar, {
+        meta: { name: 'meta-pkg', version: '1.0.0', identity: '@alice/meta-pkg', description: 'before' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+      });
+      expect((await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: pubPayload.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'user:t1:alice' }),
+          'x-author-handle': 'alice',
+          'content-type': `multipart/form-data; boundary=${pubPayload.boundary}`,
+        },
+      })).statusCode).toBe(201);
+
+      const patchRes = await app.inject({
+        method: 'PATCH',
+        url: '/api/v1/packages/alice/meta-pkg/meta',
+        headers: gatewayHeaders({ namespaceId: 'user:t1:alice' }),
+        payload: { description: 'after update', keywords: ['cli'], license: 'MIT' },
+      });
+      expect(patchRes.statusCode).toBe(204);
+
+      const getRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/packages/alice/meta-pkg',
+        headers: gatewayHeaders(),
+      });
+      expect(getRes.statusCode).toBe(200);
+      expect(getRes.json().meta).toMatchObject({ description: 'after update', keywords: ['cli'], license: 'MIT' });
+
+      // 3. Capacity exhaustion returns HTTP 507 REGISTRY_CAPACITY_EXCEEDED with hint and no persisted blob
+      const bigEntries = makeValidTarball({ name: 'cap-pkg', version: '1.0.0', identity: '@bob/cap-pkg' }, 'plugin', 'x'.repeat(5000));
+      const capPayload = publishMultipartBody(bigEntries, {
+        meta: { name: 'cap-pkg', version: '1.0.0', identity: '@bob/cap-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+      });
+      // Build a valid tarball > 4096 compressed bytes using pseudo-random buffer
+      const bigTar = await (async () => {
+        const { randomBytes } = await import('node:crypto');
+        const payload = randomBytes(4500).toString('hex');
+        return makeValidTarball({ name: 'cap-pkg', version: '1.0.0', identity: '@bob/cap-pkg' }, 'plugin', payload);
+      })();
+      expect(bigTar.length).toBeGreaterThan(4096);
+      const realCapPayload = publishMultipartBody(bigTar, {
+        meta: { name: 'cap-pkg', version: '1.0.0', identity: '@bob/cap-pkg' },
+        visibility: 'public',
+        primaryKind: 'plugin',
+      });
+      void capPayload;
+      const capRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: realCapPayload.payload,
+        headers: {
+          ...gatewayHeaders({ namespaceId: 'user:t1:bob' }),
+          'x-author-handle': 'bob',
+          'content-type': `multipart/form-data; boundary=${realCapPayload.boundary}`,
+        },
+      });
+      expect(capRes.statusCode).toBe(507);
+      expect(capRes.json()).toMatchObject({ code: 'REGISTRY_CAPACITY_EXCEEDED' });
+      expect(capRes.json().hint).toBeTruthy();
+      expect(await registry.getEntry('bob', 'cap-pkg')).toBeNull();
     } finally {
       await app.close();
     }

@@ -467,3 +467,95 @@ func TestLinuxMemoryClampsByCgroupV2Limit(t *testing.T) {
 		t.Fatalf("limited cgroup: %+v, %v; want total 4 GiB, available 3 GiB", got, err)
 	}
 }
+
+func TestAdmissionUsesCategoryMemoryOverrideAndFallback(t *testing.T) {
+	// Total 4 GiB -> budget fraction 0.7 -> 2867 MiB ceiling.
+	// Default fallback 2048 MiB, ts-lib 512 MiB, spa 2048 MiB.
+	clock := newFakeClock()
+	probe := func() (MemoryReading, error) {
+		return MemoryReading{TotalBytes: 4 * gib, AvailableBytes: 4 * gib}, nil
+	}
+	gate := newAdmissionWithCategories(8, 2048, map[string]int{
+		"ts-lib": 512,
+		"spa":    2048,
+	}, probe, time.Second, 10*time.Second)
+	gate.now, gate.after = clock.Now, clock.After
+
+	lib1 := gate.acquireCategory("ts-lib") // 512 / 2867 MiB
+	lib2 := gate.acquireCategory("ts-lib") // 1024 / 2867 MiB
+	// A fallback (2048 MiB) category would make 3072 MiB > 2867 MiB, so it must wait.
+	waitingFallback := make(chan int, 1)
+	go func() { waitingFallback <- gate.acquireCategory("uncategorized") }()
+	deadline := time.Now().Add(5 * time.Second)
+	for gate.sample(clock.Now()).Waiting != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for uncategorized task to block on fallback estimate")
+		}
+		runtime.Gosched()
+	}
+
+	// Releasing one ts-lib leaves 512 MiB running; fallback (2048 MiB) now fits (2560 <= 2867).
+	gate.release(lib1)
+	fallback := <-waitingFallback
+
+	// Now 512 (lib2) + 2048 (fallback) = 2560 MiB running; a third ts-lib (512 MiB) exceeds 2867 MiB.
+	waitingLib := make(chan int, 1)
+	go func() { waitingLib <- gate.acquireCategory("ts-lib") }()
+	deadline = time.Now().Add(5 * time.Second)
+	for gate.sample(clock.Now()).Waiting != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for ts-lib task to block when budget is full")
+		}
+		runtime.Gosched()
+	}
+
+	gate.release(fallback)
+	lib3 := <-waitingLib
+	gate.release(lib2)
+	gate.release(lib3)
+}
+
+func TestAdmissionCategoryLimitWorksWithZeroDefault(t *testing.T) {
+	clock := newFakeClock()
+	probe := func() (MemoryReading, error) {
+		return MemoryReading{TotalBytes: 4 * gib, AvailableBytes: 4 * gib}, nil
+	}
+	gate := newAdmissionWithCategories(8, 0, map[string]int{"spa": 2048}, probe, time.Second, 10*time.Second)
+	gate.now, gate.after = clock.Now, clock.After
+	if !gate.hasMemoryLimit() {
+		t.Fatal("expected hasMemoryLimit() true when category_memory_mb is set")
+	}
+	if gate.bytesForCategory("ts-lib") != 0 {
+		t.Fatalf("expected 0 bytes for unlisted category when default is 0, got %d", gate.bytesForCategory("ts-lib"))
+	}
+	spa1 := gate.acquireCategory("spa")
+	// Unlisted category has 0 cost so it is admitted without blocking.
+	lib := gate.acquireCategory("ts-lib")
+	// Second spa (2048 + 2048 = 4096 > 2867) must wait.
+	waitingSpa := make(chan int, 1)
+	go func() { waitingSpa <- gate.acquireCategory("spa") }()
+	deadline := time.Now().Add(5 * time.Second)
+	for gate.sample(clock.Now()).Waiting != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for second spa to block")
+		}
+		runtime.Gosched()
+	}
+	gate.release(spa1)
+	spa2 := <-waitingSpa
+	gate.release(lib)
+	gate.release(spa2)
+}
+
+func TestAdmissionNegativeTaskMemoryDoesNotUnderflow(t *testing.T) {
+	probe := func() (MemoryReading, error) {
+		return MemoryReading{TotalBytes: 4 * gib, AvailableBytes: 4 * gib}, nil
+	}
+	gate := newAdmissionWithCategories(4, -512, nil, probe, time.Second, 10*time.Second)
+	if gate.taskBytes != 0 {
+		t.Fatalf("expected negative taskMemoryMB to clamp to 0 bytes, got %d", gate.taskBytes)
+	}
+	if gate.hasMemoryLimit() {
+		t.Fatal("expected hasMemoryLimit() false when taskMemoryMB <= 0 and no category overrides")
+	}
+}

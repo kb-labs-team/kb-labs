@@ -2,8 +2,14 @@ package doctor
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +20,7 @@ import (
 	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/create/v2/contracts"
 	"github.com/kb-labs/create/v2/host"
+	"github.com/kb-labs/create/v2/marketplace"
 	"github.com/kb-labs/create/v2/receipt"
 )
 
@@ -408,5 +415,304 @@ func TestInstallationSectionHandlesSpacesAndUnicodePaths(t *testing.T) {
 	section := InspectInstallation(root, state)
 	if !section.OK {
 		t.Fatalf("unicode/spaces installation section = %+v", section)
+	}
+}
+
+func closedLoopbackPort(t *testing.T, network, addr string) string {
+	t.Helper()
+	ln, err := net.Listen(network, addr)
+	if err != nil {
+		t.Skipf("unable to bind %s %s: %v", network, addr, err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%d", port)
+}
+
+func sha256AndSRI(data []byte) (string, string) {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
+}
+
+// case: S-468.9
+func TestInspectMarketplaceLockLoopbackClassificationsAndReadOnly(t *testing.T) {
+	platformRoot := t.TempDir()
+	cacheRoot := t.TempDir()
+	packagesDir := filepath.Join(cacheRoot, "marketplace", "packages")
+	if err := os.MkdirAll(packagesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(platformRoot, ".kb"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	validBytes := []byte("valid-tarball-payload")
+	validSHA, validSRI := sha256AndSRI(validBytes)
+	validArchivePath := filepath.Join(packagesDir, validSHA+".tgz")
+	if err := os.WriteFile(validArchivePath, validBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	missingBytes := []byte("missing-tarball-payload")
+	missingSHA, missingSRI := sha256AndSRI(missingBytes)
+
+	corruptOriginal := []byte("expected-tarball-payload")
+	corruptSHA, corruptSRI := sha256AndSRI(corruptOriginal)
+	corruptArchivePath := filepath.Join(packagesDir, corruptSHA+".tgz")
+	corruptContents := []byte("corrupted-bytes-on-disk")
+	if err := os.WriteFile(corruptArchivePath, corruptContents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	v4Port := closedLoopbackPort(t, "tcp4", "127.0.0.1:0")
+	v6Port := closedLoopbackPort(t, "tcp6", "[::1]:0")
+
+	lock := marketplace.Lock{
+		Schema: marketplace.Schema,
+		Plugins: map[string]marketplace.Item{
+			"@kb/valid-loopback": {
+				Version:              "1.0.0",
+				Source:               "marketplace",
+				MarketplaceSource:    "registry",
+				MarketplaceSourceURL: "http://127.0.0.1:" + v4Port + "/registry",
+				ArtifactSHA256:       validSHA,
+				Integrity:            validSRI,
+				SignatureStatus:      "verified",
+				Enabled:              true,
+			},
+			"@kb/missing-loopback": {
+				Version:              "1.1.0",
+				Source:               "marketplace",
+				MarketplaceSource:    "registry",
+				MarketplaceSourceURL: "http://localhost:" + v4Port + "/registry",
+				ArtifactSHA256:       missingSHA,
+				Integrity:            missingSRI,
+				SignatureStatus:      "verified",
+				Enabled:              true,
+			},
+			"@kb/non-loopback": {
+				Version:              "2.0.0",
+				Source:               "marketplace",
+				MarketplaceSource:    "registry",
+				MarketplaceSourceURL: "https://registry.example.test/api",
+				SignatureStatus:      "verified",
+				Enabled:              true,
+			},
+		},
+		Adapters: map[string]marketplace.Item{
+			"@kb/corrupt-loopback": {
+				Version:              "1.2.0",
+				Source:               "marketplace",
+				MarketplaceSource:    "registry",
+				MarketplaceSourceURL: "http://[::1]:" + v6Port + "/registry?token=loopback-query-sentinel",
+				ArtifactSHA256:       corruptSHA,
+				Integrity:            corruptSRI,
+				SignatureStatus:      "verified",
+				Enabled:              true,
+			},
+		},
+	}
+	lockPath := filepath.Join(platformRoot, ".kb", "marketplace.lock")
+	lockBytes, err := json.MarshalIndent(lock, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, lockBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := InspectMarketplaceLockLoopback(platformRoot, cacheRoot)
+	if err != nil {
+		t.Fatalf("InspectMarketplaceLockLoopback error = %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("expected 3 loopback entries (excluding non-loopback), got %d: %#v", len(got), got)
+	}
+	byID := make(map[string]MarketplaceLockLoopbackEntry, len(got))
+	for _, entry := range got {
+		byID[entry.PackageID] = entry
+		if entry.Reachable {
+			t.Fatalf("expected unreachable loopback entry: %#v", entry)
+		}
+		if strings.Contains(entry.SourceURL, "loopback-query-sentinel") {
+			t.Fatalf("sourceUrl was not redacted: %#v", entry)
+		}
+	}
+	if e := byID["@kb/valid-loopback"]; e.Classification != LoopbackClassificationValidCachedArchive || e.CachePath != validArchivePath {
+		t.Fatalf("valid-loopback = %#v", e)
+	}
+	if e := byID["@kb/missing-loopback"]; e.Classification != LoopbackClassificationMissingArchive || e.CachePath != filepath.Join(packagesDir, missingSHA+".tgz") {
+		t.Fatalf("missing-loopback = %#v", e)
+	}
+	if e := byID["@kb/corrupt-loopback"]; e.Classification != LoopbackClassificationIntegrityMismatch || e.CachePath != corruptArchivePath {
+		t.Fatalf("corrupt-loopback = %#v", e)
+	}
+
+	// Verify marketplace.lock and cached archives are completely unchanged.
+	if after, err := os.ReadFile(lockPath); err != nil || string(after) != string(lockBytes) {
+		t.Fatalf("marketplace.lock mutated: err=%v", err)
+	}
+	if after, err := os.ReadFile(validArchivePath); err != nil || string(after) != string(validBytes) {
+		t.Fatalf("valid archive mutated: err=%v", err)
+	}
+	if after, err := os.ReadFile(corruptArchivePath); err != nil || string(after) != string(corruptContents) {
+		t.Fatalf("corrupt archive mutated: err=%v", err)
+	}
+}
+
+// case: S-468.9
+func TestInspectMarketplaceLockLoopbackSendsZeroCredentials(t *testing.T) {
+	const (
+		npmSentinel   = "npm-secret-sentinel-s468-9"
+		nodeSentinel  = "node-auth-sentinel-s468-9"
+		tokenSentinel = "test-marker-s468-9"
+		querySentinel = "query-token-sentinel-s468-9"
+		userSentinel  = "basic-pass-sentinel-s468-9"
+	)
+	t.Setenv("NPM_TOKEN", npmSentinel)
+	t.Setenv("NODE_AUTH_TOKEN", nodeSentinel)
+	t.Setenv("KB_MARKETPLACE_TOKEN", tokenSentinel)
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		for _, header := range []string{"Authorization", "Proxy-Authorization", "Cookie"} {
+			if value := r.Header.Get(header); value != "" {
+				t.Errorf("loopback probe sent forbidden header %s=%q", header, value)
+			}
+		}
+		if r.URL.RawQuery != "" {
+			t.Errorf("loopback probe sent raw query %q", r.URL.RawQuery)
+		}
+		if raw := r.RequestURI; strings.Contains(raw, npmSentinel) || strings.Contains(raw, nodeSentinel) ||
+			strings.Contains(raw, tokenSentinel) || strings.Contains(raw, querySentinel) || strings.Contains(raw, userSentinel) {
+			t.Errorf("loopback probe leaked credential sentinel in request URI: %q", raw)
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+
+	sourceWithCreds := strings.Replace(server.URL, "http://", "http://user:"+userSentinel+"@", 1) + "/registry?token=" + querySentinel
+	platformRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(platformRoot, ".kb"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lock := marketplace.Lock{
+		Schema: marketplace.Schema,
+		Plugins: map[string]marketplace.Item{
+			"@kb/live-loopback": {
+				Version:              "1.0.0",
+				Source:               "marketplace",
+				MarketplaceSource:    "registry",
+				MarketplaceSourceURL: sourceWithCreds,
+				SignatureStatus:      "verified",
+				Enabled:              true,
+			},
+		},
+	}
+	data, err := json.Marshal(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(platformRoot, ".kb", "marketplace.lock"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := InspectMarketplaceLockLoopback(platformRoot, t.TempDir())
+	if err != nil {
+		t.Fatalf("InspectMarketplaceLockLoopback error = %v", err)
+	}
+	if requests != 1 || len(got) != 1 || !got[0].Reachable || got[0].Classification != LoopbackClassificationReachable {
+		t.Fatalf("unexpected live loopback result: requests=%d entries=%#v", requests, got)
+	}
+	for _, secret := range []string{npmSentinel, nodeSentinel, tokenSentinel, querySentinel, userSentinel} {
+		if strings.Contains(got[0].SourceURL, secret) || strings.Contains(got[0].Detail, secret) {
+			t.Fatalf("loopback output leaked secret sentinel %q: %#v", secret, got[0])
+		}
+	}
+}
+
+// case: S-468.9
+func TestInspectMarketplaceLockLoopbackSRIGoldenVectors(t *testing.T) {
+	payload := []byte("golden-sri-tarball-payload")
+	sum256 := sha256.Sum256(payload)
+	sum384 := sha512.Sum384(payload)
+	sum512 := sha512.Sum512(payload)
+	sha256Hex := hex.EncodeToString(sum256[:])
+	sri256 := "sha256-" + base64.StdEncoding.EncodeToString(sum256[:])
+	sri384 := "sha384-" + base64.StdEncoding.EncodeToString(sum384[:])
+	sri512 := "sha512-" + base64.StdEncoding.EncodeToString(sum512[:])
+	bad256 := "sha256-" + base64.StdEncoding.EncodeToString(make([]byte, sha256.Size))
+	bad384 := "sha384-" + base64.StdEncoding.EncodeToString(make([]byte, sha512.Size384))
+	bad512 := "sha512-" + base64.StdEncoding.EncodeToString(make([]byte, sha512.Size))
+
+	cacheRoot := t.TempDir()
+	packagesDir := filepath.Join(cacheRoot, "marketplace", "packages")
+	if err := os.MkdirAll(packagesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(packagesDir, sha256Hex+".tgz"), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	closedPort := closedLoopbackPort(t, "tcp4", "127.0.0.1:0")
+
+	cases := []struct {
+		name      string
+		integrity string
+		want      string
+	}{
+		{name: "sha256-valid", integrity: sri256, want: LoopbackClassificationValidCachedArchive},
+		{name: "sha256-mismatch", integrity: bad256, want: LoopbackClassificationIntegrityMismatch},
+		{name: "sha384-valid", integrity: sri384, want: LoopbackClassificationValidCachedArchive},
+		{name: "sha384-mismatch", integrity: bad384, want: LoopbackClassificationIntegrityMismatch},
+		{name: "sha512-valid", integrity: sri512, want: LoopbackClassificationValidCachedArchive},
+		{name: "sha512-mismatch", integrity: bad512, want: LoopbackClassificationIntegrityMismatch},
+		{name: "multi-token-strongest-sha512-valid-ignores-weak-mismatch", integrity: bad256 + " " + bad384 + " " + sri512, want: LoopbackClassificationValidCachedArchive},
+		{name: "multi-token-strongest-sha512-mismatch-fails-despite-valid-weak", integrity: sri256 + " " + sri384 + " " + bad512, want: LoopbackClassificationIntegrityMismatch},
+		{name: "multi-token-sha384-valid-ignores-sha256-mismatch-and-unknown", integrity: bad256 + "\t" + sri384 + " sha999-futureDigest", want: LoopbackClassificationValidCachedArchive},
+		{name: "multi-token-multiple-sha512-one-matches", integrity: bad512 + " " + sri512, want: LoopbackClassificationValidCachedArchive},
+		{name: "unknown-only-fails-closed", integrity: "sha999-futureDigest", want: LoopbackClassificationIntegrityMismatch},
+		{name: "sha1-only-fails-closed", integrity: "sha1-aaaaaaaaaaaaaaaaaaaaaaaaaaa=", want: LoopbackClassificationIntegrityMismatch},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			platformRoot := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(platformRoot, ".kb"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			lock := marketplace.Lock{
+				Schema: marketplace.Schema,
+				Plugins: map[string]marketplace.Item{
+					"@kb/sri-test": {
+						Version:              "1.0.0",
+						Source:               "marketplace",
+						MarketplaceSource:    "registry",
+						MarketplaceSourceURL: "http://127.0.0.1:" + closedPort + "/reg",
+						ArtifactSHA256:       sha256Hex,
+						Integrity:            tc.integrity,
+						SignatureStatus:      "verified",
+						Enabled:              true,
+					},
+				},
+			}
+			data, err := json.Marshal(lock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(platformRoot, ".kb", "marketplace.lock"), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := InspectMarketplaceLockLoopback(platformRoot, cacheRoot)
+			if err != nil {
+				t.Fatalf("InspectMarketplaceLockLoopback error = %v", err)
+			}
+			if len(got) != 1 || got[0].Classification != tc.want {
+				t.Fatalf("integrity %q: got %#v, want classification %q", tc.integrity, got, tc.want)
+			}
+		})
 	}
 }

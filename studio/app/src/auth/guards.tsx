@@ -16,7 +16,8 @@ import { Link, Navigate, useLocation } from 'react-router-dom';
 import { WILDCARD_PERMISSION, type Permission } from '@kb-labs/core-contracts';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { UIBox, UIButton, UIText } from '@kb-labs/studio-ui-kit';
-import { useAuth, type GrantedPermission } from './auth-provider.js';
+import { useAuth, type AuthState, type AuthenticatedState, type GrantedPermission } from './auth-provider.js';
+import { getStudioAccess, type StudioAccess } from './studio-access.js';
 
 // Re-export so tests can inject mock auth state via <AuthContext.Provider>
 // without importing from two different modules.
@@ -125,6 +126,15 @@ export function RequirePermission({ permission, children, fallback }: RequirePer
   );
 }
 
+/**
+ * True while the initial session check or a project-scoped permission refresh is
+ * still in flight. All route access guards share this check so no route can
+ * flash a false 403 during cold boot or project switching.
+ */
+export function isAuthSettling(auth: AuthState): boolean {
+  return auth.status === 'loading' || (auth.status === 'authenticated' && Boolean(auth.isProjectPermissionsLoading));
+}
+
 /** Inner component — only reached when auth.status === 'authenticated'. */
 function PermissionCheck({
   permission,
@@ -136,7 +146,7 @@ function PermissionCheck({
   fallback?: ReactNode;
 }) {
   const auth = useAuth();
-  if (auth.status === 'authenticated' && auth.isProjectPermissionsLoading) {
+  if (isAuthSettling(auth)) {
     return null;
   }
   const allowed =
@@ -146,6 +156,47 @@ function PermissionCheck({
     return <>{fallback ?? <ForbiddenPage />}</>;
   }
 
+  return <>{children}</>;
+}
+
+// ── RequireAccess ─────────────────────────────────────────────────────────────
+
+export interface RequireAccessProps {
+  /** Predicate over computed StudioAccess capabilities and authenticated state. */
+  check: (access: StudioAccess, auth: AuthenticatedState) => boolean;
+  children: ReactNode;
+  /** Custom element to render when access is denied. Defaults to <ForbiddenPage>. */
+  fallback?: ReactNode;
+}
+
+/**
+ * Unified declarative route guard for capability-based Studio access checks
+ * (Marketplace, MCP, Admin, etc.). Waits for auth and project permissions to
+ * settle before evaluating `check`.
+ */
+export function RequireAccess({ check, children, fallback }: RequireAccessProps) {
+  return (
+    <RequireAuth>
+      <AccessCheck check={check} fallback={fallback}>
+        {children}
+      </AccessCheck>
+    </RequireAuth>
+  );
+}
+
+/** Inner component — only reached when auth.status === 'authenticated'. */
+function AccessCheck({
+  check,
+  children,
+  fallback,
+}: RequireAccessProps) {
+  const auth = useAuth();
+  if (isAuthSettling(auth) || auth.status !== 'authenticated') {
+    return null;
+  }
+  if (!check(getStudioAccess(auth), auth)) {
+    return <>{fallback ?? <ForbiddenPage />}</>;
+  }
   return <>{children}</>;
 }
 

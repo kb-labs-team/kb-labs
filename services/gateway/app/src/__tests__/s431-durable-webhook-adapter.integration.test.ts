@@ -15,7 +15,10 @@ import type { SubscriptionRecord } from '@kb-labs/gateway-contracts';
 import { createInMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
 import { WebhookHistoryStore } from '../webhook/history-store.js';
 import { registerWebhookRoutes } from '../webhook/router.js';
-import { createDurableWebhookBridge } from '../webhook/durable-adapter.js';
+import {
+  createDurableWebhookBridge,
+  deriveGitHubCorrelationKey,
+} from '../webhook/durable-adapter.js';
 import { registerConnectionRoutes } from '../connections/routes.js';
 
 describe('Durable webhook bridge integration (ADR-0071 Phase 0)', () => {
@@ -330,5 +333,116 @@ describe('Durable webhook bridge integration (ADR-0071 Phase 0)', () => {
     expect(deliveries.some((d) => d.status === 'delivered' && d.reason === 'duplicate')).toBe(true);
     expect(deliveries.some((d) => d.status === 'rejected' && d.reason === 'replay_rejected')).toBe(true);
     expect(deliveries.some((d) => d.status === 'rejected' && d.reason === 'invalid_signature')).toBe(true);
+  });
+
+  // case: S-440.8
+  it('derives normalized correlationKey only for verified GitHub connections and preserves payload & transport correlationId', async () => {
+    const shaWf = '1111111111111111111111111111111111111111';
+    const shaSuite = '2222222222222222222222222222222222222222';
+    const shaRun = '3333333333333333333333333333333333333333';
+
+    expect(deriveGitHubCorrelationKey('workflow_run.completed', { workflow_run: { head_sha: shaWf.toUpperCase() } })).toBe(shaWf);
+    expect(deriveGitHubCorrelationKey('check_suite.completed', { check_suite: { head_sha: shaSuite } })).toBe(shaSuite);
+    expect(deriveGitHubCorrelationKey('check_run.completed', { check_run: { head_sha: shaRun } })).toBe(shaRun);
+    // Strict event-type scoping & SHA validation
+    expect(deriveGitHubCorrelationKey('check_suite.completed', { workflow_run: { head_sha: shaWf } })).toBeUndefined();
+    expect(deriveGitHubCorrelationKey('workflow_run.completed', { workflow_run: { head_sha: 'not-a-sha' } })).toBeUndefined();
+    expect(deriveGitHubCorrelationKey('issues.opened', { workflow_run: { head_sha: shaWf } })).toBeUndefined();
+
+    const docs = createInMemoryDocumentDatabase();
+    const cache = new InMemoryCache();
+    const logger = new NoOpLogger();
+    const eventBus = new InMemoryEventBus();
+    const broker = new ResourceBroker(new InMemoryRateLimitBackend());
+    const historyStore = new WebhookHistoryStore(docs);
+    const connectionStore = new ConnectionStore({ docs });
+    const eventInboxStore = new EventInboxStore({ docs, eventBus });
+
+    const ghSecret = 'whsec_gh_corr_secret';
+    const customSecret = 'whsec_custom_corr_secret';
+    await connectionStore.create({
+      connectionId: 'conn_gh_corr',
+      tenantId: 'tenant-cloud',
+      provider: 'github',
+      enabled: true,
+      auth: { type: 'hmac', header: 'x-hub-signature-256', prefix: 'sha256=' },
+      currentSecret: ghSecret,
+      idempotencySource: { kind: 'header', path: 'x-github-delivery' },
+      requireBodyHashCheck: true,
+    });
+    await connectionStore.create({
+      connectionId: 'conn_custom_corr',
+      tenantId: 'tenant-cloud',
+      provider: 'custom',
+      enabled: true,
+      auth: { type: 'hmac', header: 'x-hub-signature-256', prefix: 'sha256=' },
+      currentSecret: customSecret,
+      idempotencySource: { kind: 'header', path: 'x-delivery-id' },
+      requireBodyHashCheck: true,
+    });
+
+    const bridge = createDurableWebhookBridge({ connectionStore, eventInboxStore });
+    const app = Fastify({ logger: false });
+    closers.push(async () => {
+      await app.close();
+    });
+    await registerWebhookRoutes(app, {
+      cache,
+      broker,
+      logger,
+      manifests: [],
+      historyStore,
+      connections: bridge.connections,
+      eventIngestor: bridge.eventIngestor,
+    });
+    await app.ready();
+
+    const payload = JSON.stringify({
+      action: 'completed',
+      workflow_run: { head_sha: shaWf, conclusion: 'success' },
+    });
+    const ghRes = await app.inject({
+      method: 'POST',
+      url: '/webhooks/v1/conn_gh_corr',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'workflow_run',
+        'x-github-delivery': 'gh-corr-1',
+        'x-correlation-id': 'transport-req-1',
+        'x-hub-signature-256': `sha256=${createHmac('sha256', ghSecret).update(payload).digest('hex')}`,
+      },
+      payload,
+    });
+    expect(ghRes.statusCode).toBe(202);
+    const ghStored = await eventInboxStore.getEvent(ghRes.json<{ eventId: string }>().eventId);
+    expect(ghStored?.event.correlationKey).toBe(shaWf);
+    expect(ghStored?.event.correlationId).toBe('transport-req-1');
+    expect((ghStored?.event.data as Record<string, unknown>).correlationKey).toBeUndefined();
+
+    // Historical lookup finds the GitHub event by normalized head_sha
+    const historical = await eventInboxStore.findRecentEvents({
+      tenantId: 'tenant-cloud',
+      eventType: 'workflow_run.completed',
+      correlationKey: shaWf,
+    });
+    expect(historical.map((e) => e.eventId)).toEqual([ghStored?.eventId]);
+
+    // Non-GitHub provider carrying identical payload shape must NOT derive GitHub SHA
+    const customRes = await app.inject({
+      method: 'POST',
+      url: '/webhooks/v1/conn_custom_corr',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'workflow_run',
+        'x-delivery-id': 'custom-corr-1',
+        'x-correlation-id': 'transport-req-2',
+        'x-hub-signature-256': `sha256=${createHmac('sha256', customSecret).update(payload).digest('hex')}`,
+      },
+      payload,
+    });
+    expect(customRes.statusCode).toBe(202);
+    const customStored = await eventInboxStore.getEvent(customRes.json<{ eventId: string }>().eventId);
+    expect(customStored?.event.correlationKey).toBeUndefined();
+    expect(customStored?.event.correlationId).toBe('transport-req-2');
   });
 });

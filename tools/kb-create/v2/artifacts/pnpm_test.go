@@ -2703,3 +2703,34 @@ func TestMergeNativeBuildPolicyBackfillsSupplyChainHardening(t *testing.T) {
 		t.Fatalf("blockExoticSubdeps = %#v, want true", got)
 	}
 }
+
+// case: S-468.10
+func TestPackageManagerEnvironmentStripsAmbientTokensAndIsolatesConfigs(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin",
+		"NPM_TOKEN=ambient-npm-secret",
+		"NODE_AUTH_TOKEN=ambient-node-auth-secret",
+		"npm_token=lowercase-npm-secret",
+		"node_auth_token=lowercase-node-auth-secret",
+	}
+	p := mustPnpm(t, PnpmConfig{PackageManagerRoot: t.TempDir(), Offline: true})
+	env := packageManagerEnvironment(base, p.packageManagerEnvironment())
+	got := make(map[string]string, len(env))
+	for _, entry := range env {
+		k, v, ok := strings.Cut(entry, "=")
+		if ok {
+			got[k] = v
+		}
+	}
+	for _, forbidden := range []string{"NPM_TOKEN", "NODE_AUTH_TOKEN", "npm_token", "node_auth_token"} {
+		if _, exists := got[forbidden]; exists {
+			t.Fatalf("environment leaked %s", forbidden)
+		}
+	}
+	if got["npm_config_offline"] != "true" {
+		t.Fatalf("npm_config_offline = %q, want true", got["npm_config_offline"])
+	}
+	if got["npm_config_userconfig"] != os.DevNull || got["npm_config_globalconfig"] != os.DevNull {
+		t.Fatalf("npm config paths not isolated: user=%q global=%q", got["npm_config_userconfig"], got["npm_config_globalconfig"])
+	}
+}

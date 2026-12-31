@@ -823,6 +823,59 @@ export function createProjectsRoutes(
             deferPublish: Boolean(tx),
           });
         }
+        if (rbac.securityAudit && (visibilityChanging || resolvedPatches.length > 0)) {
+          const actorType =
+            callerPrincipal.kind === "local"
+              ? "local"
+              : callerPrincipal.kind === "human" ||
+                  callerPrincipal.kind === "proxy-session" ||
+                  callerPrincipal.kind === "pat"
+                ? "user"
+                : callerPrincipal.kind === "automation"
+                  ? "automation"
+                  : "machine";
+          if (visibilityChanging && payload.visibility !== undefined) {
+            await rbac.securityAudit.append(
+              {
+                tenantId,
+                projectId,
+                action: "rbac.project_membership.updated",
+                actorId,
+                actorType,
+                targetType: "project",
+                targetId: projectId,
+                outcome: "allow",
+                requestId: String(request.id),
+                source: "host",
+                details: { visibility: payload.visibility },
+              },
+              tx ? { tx } : {},
+            );
+          }
+          for (const rp of resolvedPatches) {
+            await rbac.securityAudit.append(
+              {
+                tenantId,
+                projectId,
+                action: "rbac.project_membership.updated",
+                actorId,
+                actorType,
+                targetType: "project-membership",
+                targetId: rp.user.userId,
+                targetLabel: rp.user.displayName || rp.user.email || rp.user.userId,
+                outcome: "allow",
+                requestId: String(request.id),
+                source: "host",
+                details: {
+                  mode: rp.mode,
+                  roleIds: rp.roles.map((r) => r.roleId),
+                  blockIdpSync: rp.blockIdpSync,
+                },
+              },
+              tx ? { tx } : {},
+            );
+          }
+        }
       };
 
       await assertIamImpactAllowed({

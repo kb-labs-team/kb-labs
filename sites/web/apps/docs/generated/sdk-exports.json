@@ -1363,6 +1363,10 @@
               "kind": "type"
             },
             {
+              "name": "computeLogExpiresAt",
+              "kind": "value"
+            },
+            {
               "name": "CreateEnvironmentRequest",
               "kind": "type"
             },
@@ -1372,6 +1376,10 @@
             },
             {
               "name": "decideRetry",
+              "kind": "value"
+            },
+            {
+              "name": "DEFAULT_LOG_RETENTION_POLICY",
               "kind": "value"
             },
             {
@@ -1711,6 +1719,14 @@
               "kind": "type"
             },
             {
+              "name": "LOG_COLLECTION_INDEXES",
+              "kind": "value"
+            },
+            {
+              "name": "LOG_COLLECTION_OBSOLETE_INDEXES",
+              "kind": "value"
+            },
+            {
               "name": "LOG_CONTEXT_FIELDS",
               "kind": "value"
             },
@@ -1751,6 +1767,10 @@
               "kind": "type"
             },
             {
+              "name": "LogRetentionRule",
+              "kind": "type"
+            },
+            {
               "name": "LogRingBufferConfig",
               "kind": "type"
             },
@@ -1772,6 +1792,10 @@
             },
             {
               "name": "MemoryCache",
+              "kind": "value"
+            },
+            {
+              "name": "normalizeIndexPath",
               "kind": "value"
             },
             {
@@ -1821,6 +1845,14 @@
             {
               "name": "ReserveEnvironmentRequest",
               "kind": "type"
+            },
+            {
+              "name": "ResolvedLogRetention",
+              "kind": "type"
+            },
+            {
+              "name": "resolveLogRetention",
+              "kind": "value"
             },
             {
               "name": "resolvePlatformDataRoot",
@@ -1893,6 +1925,10 @@
             {
               "name": "UseLLMOptions",
               "kind": "type"
+            },
+            {
+              "name": "validateObsoleteIndexes",
+              "kind": "value"
             },
             {
               "name": "VectorFilter",

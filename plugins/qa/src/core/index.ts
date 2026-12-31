@@ -1,44 +1,69 @@
-// Devkit integration
-export { resolveDevkitBin } from './devkit/devkit-discovery.js';
-export { DevkitAdapter, NoDevkitTasksSelectedError } from './devkit/devkit-adapter.js';
-export { captureGit } from './devkit/git-capture.js';
-export type { DevkitAdapterOptions } from './devkit/devkit-adapter.js';
-
-// CI evidence
-export { GithubActionsProvider, analyzeCiReliability, loadCiDossiers } from './ci/index.js';
-export type { CiProvider } from './ci/index.js';
-
-// Snapshot store
-export { SnapshotStore } from './snapshot/snapshot-store.js';
-
-// Case-first QA catalog and coverage
+// Pure-Node case catalog, claim scanner, inventory, and coverage
 export { parseQACatalog } from './cases/catalog.js';
 export type { QACatalogDiagnostic, QACatalogResult } from './cases/catalog.js';
-export { scanQACaseClaims } from './cases/claims.js';
+export { isQuarantinedClaimSource, resolveClaimTrust, scanQACaseClaims } from './cases/claims.js';
 export { RELEASE_CASE_CLAIM_BASELINE, validateReleaseCaseClaims } from './cases/release-claim-baseline.js';
 export { computeQACaseCoverage, computeQACaseEvidenceCoverage } from './cases/coverage.js';
 export { buildQACaseEvidenceInventory } from './cases/inventory.js';
 
-// Analysis
-export { analyzeTrends } from './analysis/trend-analyzer.js';
-export { detectRegressions } from './analysis/regression-detector.js';
-export { compareWithBaseline } from './analysis/baseline-comparator.js';
-export { buildPackageTimeline } from './analysis/package-timeline.js';
-export { buildCaseTimeline, analyzeFlakyCases, caseKeyOf } from './analysis/case-timeline.js';
+// Effective QA config & digests
+export { resolveEffectiveQAConfig, sha256Hex, stripJsonComments } from './config/resolve-config.js';
 
-// Report
-export type { ReportSection } from './report/index.js';
+// Product modules & surface discovery
+export { classifyCaseCategory, resolveModuleForArea, resolveModuleForPath } from './modules/module-map.js';
+export { discoverProductSurfaces } from './surfaces/discover-surfaces.js';
+
+// Protection & verification evaluator
 export {
-  formatTaskName,
-  buildRunReport,
-  buildCheckReport,
-  buildStatsReport,
-  buildHistoryTable,
-  buildTrendsReport,
-  buildRegressionsReport,
-  buildBaselineReport,
-  buildBaselineDiffReport,
-  buildRunJsonReport,
-  buildCheckJsonReport,
-  buildStatsJsonReport,
-} from './report/index.js';
+  buildProtectedObligations,
+  computeCaseChangeDigest,
+  evaluateQAVerification,
+  loadCatalogFromGitRef,
+  loadReleaseBaselineEntriesFromRoot,
+  materializeGitRevisionForQA,
+  normalizeRepoRelativeSource,
+} from './protection/protection-evaluator.js';
+export type { MaterializedQARevision } from './protection/protection-evaluator.js';
+
+// Proposals & browser-session approval authority
+export {
+  QAProductError,
+  assertBrowserDecisionOperator,
+  createQAProposal,
+  decideQAProposal,
+  getQAProposalById,
+  listAcceptedApprovalReceipts,
+  listQAProposals,
+  resolveScopeContext,
+} from './proposals/proposal-store.js';
+
+// Runs, CI evidence & E2E flaky history
+export {
+  GithubActionsProvider,
+  analyzeCiReliability,
+  buildCiSloSummary,
+  getLatestCiSloSummary,
+  ingestCiSloSnapshot,
+  loadCiDossiers,
+} from './ci/index.js';
+export type { CiProvider } from './ci/index.js';
+export {
+  FlakySnapshotStore,
+  analyzeFlakyCases,
+  buildCaseTimeline,
+  captureGit,
+  caseKeyOf,
+} from './flaky/flaky-store.js';
+export { aggregateQARuns } from './runs/runs-aggregator.js';
+export type { QARunDocument } from './runs/runs-aggregator.js';
+
+// Versioned QA index & query projections
+export {
+  buildQAAgentBrief,
+  buildQACaseDetail,
+  buildQAOverviewResponse,
+  getOrBuildQAIndexSnapshot,
+  queryQACasesList,
+  queryQAUnmappedSurfaces,
+} from './index-store/qa-index-store.js';
+export type { QAIndexSnapshot } from './index-store/qa-index-store.js';

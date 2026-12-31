@@ -14,6 +14,7 @@ const { privateKey: TEST_PRIVATE_KEY, publicKey: TEST_PUBLIC_KEY } = generateKey
 });
 
 const ENV_KEYS = [
+  'GITHUB_API_URL',
   'GITHUB_WORKFLOW_TOKEN',
   'GITHUB_RELEASE_BOT_TOKEN',
   'GITHUB_APP_ID',
@@ -48,8 +49,8 @@ describe('resolveGithubToken', () => {
     vi.useRealTimers();
     for (const key of ENV_KEYS) {
       const value = savedEnv[key];
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+      if (value === undefined) {delete process.env[key];}
+      else {process.env[key] = value;}
     }
   });
 
@@ -191,6 +192,54 @@ describe('resolveGithubToken', () => {
     // Inside 60s expiry buffer -> refreshes
     vi.setSystemTime(new Date(baseTime.getTime() + 9 * 60_000 + 5_000));
     expect(await resolveGithubTokenAsync({ fetch: fetchMock })).toBe('install-token-2');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('scopes cached GitHub App installation tokens by GITHUB_API_URL origin', async () => {
+    const expiresAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(makeJsonResponse(201, {
+        token: 'token-for-origin-a',
+        expires_at: expiresAt,
+      }))
+      .mockResolvedValueOnce(makeJsonResponse(201, {
+        token: 'token-for-origin-b',
+        expires_at: expiresAt,
+      }));
+
+    process.env.GITHUB_APP_ID = '999';
+    process.env.GITHUB_APP_PRIVATE_KEY = TEST_PRIVATE_KEY;
+    process.env.GITHUB_APP_INSTALLATION_ID = '111';
+
+    const { resolveGithubTokenAsync } = await import('../../src/lib/token.js');
+
+    process.env.GITHUB_API_URL = 'https://github-a.example.test///';
+    expect(await resolveGithubTokenAsync({ fetch: fetchMock })).toBe('token-for-origin-a');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      'https://github-a.example.test/app/installations/111/access_tokens',
+      expect.objectContaining({ method: 'POST' }),
+    );
+
+    // Same normalized origin reuses cached token.
+    process.env.GITHUB_API_URL = 'https://github-a.example.test';
+    expect(await resolveGithubTokenAsync({ fetch: fetchMock })).toBe('token-for-origin-a');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Different origin must not share cached token for the same (appId, installationId).
+    process.env.GITHUB_API_URL = 'https://github-b.example.test';
+    expect(await resolveGithubTokenAsync({ fetch: fetchMock })).toBe('token-for-origin-b');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      'https://github-b.example.test/app/installations/111/access_tokens',
+      expect.objectContaining({ method: 'POST' }),
+    );
+
+    // Original origin still has its own cached entry.
+    process.env.GITHUB_API_URL = 'https://github-a.example.test';
+    expect(await resolveGithubTokenAsync({ fetch: fetchMock })).toBe('token-for-origin-a');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 

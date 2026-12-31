@@ -11,6 +11,7 @@
     "@kb-labs/rest-api-app": "workspace:*",
     "@kb-labs/gateway-app": "workspace:*",
     "@kb-labs/commit": "workspace:*",
+    "@kb-labs/quality": "workspace:*",
     "@playwright/test": "^1.52.0",
     "typescript": "^5.4.0"
   }

@@ -5,12 +5,13 @@ import {
   UIAlert,
   UIButton,
   UICopyButton,
+  UIDropdown,
   UIEmptyState,
   UIIcon,
   UIMessage,
   UIPage,
   UIPageHeader,
-  UISkeleton,
+  UISkeletonDetail,
   UISwitch,
   UITable,
   UITabs,
@@ -21,6 +22,7 @@ import {
 import {
   usePlatformAdapters,
   usePlatformPlugins,
+  usePlatformUpdates,
   useProjectPlugins,
   useSetPlatformPackageEnabled,
   useUpdateProjectPlugin,
@@ -36,9 +38,11 @@ import { getCsrfHeaders } from '@/auth/http-client';
 import { getStudioAccess } from '@/auth/studio-access';
 import { PLATFORM_ADMIN_PATHS } from '@/modules/admin/platform-paths';
 import { canManageInstalledPackage, canManagePackage } from '../model/marketplace-access';
-import { fetchTrustStore } from '../api/trust-sources-client';
+import { computePermissionsFingerprintHex, evaluatePackageTrustState, useMarketplaceTrustStore } from '../model/marketplace-trust';
 import { MarketplaceTrustGate } from '../components/marketplace-trust-gate';
+import { PackageVersionsTab } from '../components/package-versions-tab';
 import {
+  evaluatePlatformCompatibility,
   formatAdapterSlotLabel,
   getAdapterDisplayName,
   isUpdateAvailable,
@@ -103,7 +107,8 @@ function AdapterContents({
         {canViewPlatform && (
           <div>
             <Link to={PLATFORM_ADMIN_PATHS.ADAPTERS} className={styles.factLink}>
-              {t('plugins.adapters.configureInPlatform', undefined, 'Configure in Platform → Adapters')} →
+              <UIIcon name="sliders-horizontal" size="xs" />
+              <span>{t('plugins.adapters.configureInPlatform', undefined, 'Configure in Platform Adapters')}</span>
             </Link>
           </div>
         )}
@@ -163,19 +168,20 @@ export function PackageDetailPage() {
   const sources = useDataSources();
   const auth = useAuth();
   const canViewPlatform = getStudioAccess(auth).canViewPlatform;
-  const { projectId } = useProjectContext();
+  const { projectId: activeProjectId } = useProjectContext();
+  const projectId = searchParams.get('projectId') || activeProjectId;
   const manifestI18n = useManifestI18nBundle(projectId, locale);
   const { registry } = useRegistryV2();
 
-  const trustQuery = useQuery({
-    queryKey: ['marketplace', 'trust'],
-    queryFn: fetchTrustStore,
-    staleTime: 10_000,
-    retry: false,
-  });
+  const trustQuery = useMarketplaceTrustStore();
 
   const isRegistryRoute = Boolean(params.handle && params.name && !params.scope && !params.packageId && !params.pluginId);
-  const routeKind = params.kind === 'adapter' ? 'adapter' : params.kind === 'plugin' ? 'plugin' : undefined;
+  const queryKind = searchParams.get('kind');
+  const routeKind = params.kind === 'adapter' || queryKind === 'adapter'
+    ? 'adapter'
+    : params.kind === 'plugin' || queryKind === 'plugin'
+      ? 'plugin'
+      : undefined;
   const resolvedId = isRegistryRoute ? '' : resolvePackageIdentityFromParams(params);
 
   const registryPkg = useQuery({
@@ -188,6 +194,7 @@ export function PackageDetailPage() {
     queryFn: () => sources.marketplaceRegistry.getStatus(),
     enabled: isRegistryRoute,
   });
+  const platformUpdates = usePlatformUpdates(sources.platform);
 
   const targetIdentity = isRegistryRoute ? (registryPkg.data?.meta.identity ?? '') : resolvedId;
 
@@ -216,6 +223,43 @@ export function PackageDetailPage() {
   });
 
   const [activeTab, setActiveTab] = useState<string>(params.tab || 'overview');
+  const installedRegistryAddress = (() => {
+    if (isRegistryRoute || !targetIdentity) { return null; }
+    if (targetIdentity.startsWith('@') && targetIdentity.includes('/')) {
+      const [scopePart, ...rest] = targetIdentity.slice(1).split('/');
+      const namePart = rest.join('/');
+      if (scopePart && namePart) {
+        return { handle: scopePart, name: namePart };
+      }
+    }
+    return null;
+  })();
+  const installedRegistryLookup = useQuery({
+    queryKey: ['marketplace', 'registry', 'catalog', 'installed-lookup', targetIdentity],
+    queryFn: () => sources.marketplaceRegistry.listPackages(targetIdentity),
+    enabled: !isRegistryRoute && Boolean(targetIdentity) && activeTab === 'versions',
+    staleTime: 30_000,
+    retry: false,
+  });
+  const installedRegistrySummary = !isRegistryRoute
+    ? installedRegistryLookup.data?.find((item) => (item.identity ?? item.fullName) === targetIdentity)
+    : undefined;
+  const effectiveInstalledHandle = installedRegistrySummary?.handle ?? installedRegistryAddress?.handle ?? '';
+  const effectiveInstalledName = installedRegistrySummary?.name ?? installedRegistryAddress?.name ?? '';
+  const installedRegistryPkg = useQuery({
+    queryKey: ['marketplace', 'registry', effectiveInstalledHandle, effectiveInstalledName],
+    queryFn: () => sources.marketplaceRegistry.getPackage(effectiveInstalledHandle, effectiveInstalledName),
+    enabled: !isRegistryRoute && Boolean(effectiveInstalledHandle && effectiveInstalledName) && activeTab === 'versions',
+    staleTime: 30_000,
+    retry: false,
+  });
+  const effectiveRegistryTrust = useQuery({
+    queryKey: ['marketplace', 'registry', 'status'],
+    queryFn: () => sources.marketplaceRegistry.getStatus(),
+    enabled: !isRegistryRoute && activeTab === 'versions',
+    staleTime: 30_000,
+    retry: false,
+  });
   const [rawOpen, setRawOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -233,18 +277,23 @@ export function PackageDetailPage() {
     retry: false,
   });
 
-  const platformPluginEntry = targetIdentity ? platformPlugins.data?.find((item) => item.id === targetIdentity) : undefined;
-  const projectPluginEntry = targetIdentity ? projectPlugins.data?.find((item) => item.id === targetIdentity) : undefined;
+  const projectPluginEntry = targetIdentity
+    ? projectPlugins.data?.find((item) => item.id === targetIdentity && item.scope !== 'platform')
+    : undefined;
+  const platformPluginEntry = targetIdentity
+    ? (platformPlugins.data?.find((item) => item.id === targetIdentity)
+      ?? projectPlugins.data?.find((item) => item.id === targetIdentity && item.scope === 'platform'))
+    : undefined;
   const adapterEntry = targetIdentity ? adapters.data?.find((item) => item.id === targetIdentity) : undefined;
 
   const requestedScope = searchParams.get('scope');
   const installedEntry: MarketplaceInstalledPackage | undefined =
     routeKind === 'adapter'
-      ? adapterEntry
+      ? (requestedScope === 'project' ? undefined : adapterEntry)
       : requestedScope === 'platform'
-        ? platformPluginEntry ?? projectPluginEntry ?? (routeKind === 'plugin' ? undefined : adapterEntry)
+        ? (routeKind === 'plugin' ? platformPluginEntry : (platformPluginEntry ?? adapterEntry))
         : requestedScope === 'project'
-          ? projectPluginEntry ?? platformPluginEntry ?? (routeKind === 'plugin' ? undefined : adapterEntry)
+          ? projectPluginEntry
           : projectPluginEntry ?? platformPluginEntry ?? (routeKind === 'plugin' ? undefined : adapterEntry);
 
   const isAdapter =
@@ -283,48 +332,12 @@ export function PackageDetailPage() {
 
   useEffect(() => {
     let active = true;
-    if (reviewPermissions === undefined || typeof globalThis.crypto?.subtle?.digest !== 'function') {
+    if (!manifest) {
       setComputedPermFp(null);
       return;
     }
-    const normalize = (value: unknown, prefix = ''): string[] => {
-      if (value === undefined || value === null || value === false) return [];
-      if (typeof value === 'string') {
-        const trimmed = value.trim();
-        if (!trimmed) return [];
-        if (!prefix) {
-          const m = trimmed.match(/^([a-zA-Z0-9_.-]+)\s*:\s*(.+)$/);
-          return [m ? `${m[1]}:${m[2]}` : trimmed];
-        }
-        return [`${prefix}:${trimmed}`];
-      }
-      if (typeof value === 'boolean') return value ? [prefix || 'true'] : [];
-      if (typeof value === 'number') return [prefix ? `${prefix}:${String(value)}` : String(value)];
-      if (Array.isArray(value)) {
-        if (value.length === 0) return prefix ? [`${prefix}:[]`] : [];
-        return value.flatMap((entry) => {
-          if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
-            const parts = normalize(entry).sort();
-            return parts.length > 0 ? [`${prefix || 'item'}:{${parts.join(',')}}`] : [];
-          }
-          return normalize(entry, prefix);
-        });
-      }
-      if (typeof value === 'object') {
-        return Object.keys(value as Record<string, unknown>).sort().flatMap((key) =>
-          normalize((value as Record<string, unknown>)[key], prefix ? `${prefix}.${key}` : key),
-        );
-      }
-      return [];
-    };
-    const canonical = [...new Set(normalize(reviewPermissions))].sort();
-    const bytes = new TextEncoder().encode(JSON.stringify(canonical));
-    void globalThis.crypto.subtle.digest('SHA-256', bytes).then((hash) => {
-      if (!active) return;
-      const hex = Array.from(new Uint8Array(hash)).map((b) => b.toString(16).padStart(2, '0')).join('');
-      setComputedPermFp(hex);
-    }).catch(() => {
-      if (active) setComputedPermFp(null);
+    void computePermissionsFingerprintHex(manifest.permissions).then((hex) => {
+      if (active) setComputedPermFp(hex);
     });
     return () => { active = false; };
   }, [rawPermsKey]);
@@ -349,7 +362,7 @@ export function PackageDetailPage() {
     return (
       <UIPage className={styles.page}>
         <MarketplaceBackLink />
-        <UISkeleton active lines={6} />
+        <UISkeletonDetail variant="page" />
       </UIPage>
     );
   }
@@ -448,6 +461,37 @@ export function PackageDetailPage() {
   const hasUpdate = Boolean(
     installedEntry && !isAdapter && canManageInstalled && isUpdateAvailable(installedEntry.version, catalogVersion),
   );
+  const currentPlatformVersion = registryTrust.data?.platformVersion ?? platformUpdates.data?.currentVersion;
+  const compatibilityIssue = evaluatePlatformCompatibility(
+    registryPkg.data?.meta.compatibility ?? (manifest as { compatibility?: Parameters<typeof evaluatePlatformCompatibility>[0] } | undefined)?.compatibility,
+    currentPlatformVersion,
+  );
+  const compatibilityMessage = compatibilityIssue?.requiredRange
+    ? t('plugins.discover.incompatibleRange', { range: compatibilityIssue.requiredRange }, 'Requires platform {range}')
+    : t('plugins.discover.incompatibleGeneric', undefined, 'Incompatible with platform');
+  const compatibilityDescription = compatibilityIssue?.reason
+    ? compatibilityIssue.reason
+    : compatibilityIssue?.requiredRange && compatibilityIssue.currentVersion
+      ? t(
+        'plugins.discover.incompatibleTooltip',
+        { range: compatibilityIssue.requiredRange, current: compatibilityIssue.currentVersion },
+        'Requires platform {range} (current: v{current})',
+      )
+      : undefined;
+  const trustState = installedEntry
+    ? evaluatePackageTrustState({
+        entry: installedEntry,
+        kind: packageKind,
+        scope: isPlatform ? 'platform' : 'project',
+        projectId,
+        version,
+        trustStore: trustQuery.data,
+        computedPermFp,
+        hasManifest: Boolean(manifest),
+        assumeUntrustedWhenStoreUnavailable: true,
+      })
+    : null;
+  const isTrustPaused = Boolean(installedEntry && installedEntry.enabled !== false && trustState?.needsTrust);
 
   const registered = !isAdapter ? registry.plugins.find((item) => item.pluginId === targetIdentity) : undefined;
   const openPage = installedEntry?.enabled && registered
@@ -584,18 +628,36 @@ export function PackageDetailPage() {
   ) > 0);
   const registryReadme = isRegistryRoute ? (registryPkg.data?.meta.readme ?? null) : null;
   const registryPermissions = isRegistryRoute ? registryPkg.data?.meta.permissions : undefined;
-  const registryVersions = isRegistryRoute ? registryPkg.data?.versions : undefined;
-
-  const formatVersionDate = (iso: string) => {
-    const parsed = new Date(iso);
-    if (Number.isNaN(parsed.getTime())) { return iso; }
-    return new Intl.DateTimeFormat(locale === 'ru' ? 'ru-RU' : 'en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    }).format(parsed);
-  };
-
+  const effectiveRegistryPkg = isRegistryRoute ? registryPkg.data : installedRegistryPkg.data;
+  const registryVersions = isRegistryRoute
+    ? registryPkg.data?.versions
+    : (installedRegistryPkg.data?.versions ?? []);
+  const showVersionsTab = isRegistryRoute ? registryPkg.data?.versions !== undefined : Boolean(installedEntry);
+  const versionsHistoryStatus: 'loading' | 'ready' | 'error' | 'unavailable' = isRegistryRoute
+    ? (registryPkg.isLoading ? 'loading' : registryPkg.isError ? 'error' : 'ready')
+    : (installedRegistryPkg.isLoading || (installedRegistryLookup.isLoading && !effectiveInstalledHandle))
+      ? 'loading'
+      : installedRegistryPkg.isError
+        ? 'error'
+        : installedRegistryPkg.data
+          ? 'ready'
+          : (installedRegistryLookup.isError ? 'error' : 'unavailable');
+  const versionsHistoryError = isRegistryRoute
+    ? (registryPkg.error instanceof Error ? registryPkg.error.message : undefined)
+    : (installedRegistryPkg.error instanceof Error
+      ? installedRegistryPkg.error.message
+      : installedRegistryLookup.error instanceof Error
+        ? installedRegistryLookup.error.message
+        : undefined);
+  const versionsTrustedInstallAvailable = isRegistryRoute
+    ? (registryTrust.isSuccess && registryTrust.data?.trustedInstallAvailable === true)
+    : (effectiveRegistryTrust.isSuccess && effectiveRegistryTrust.data?.trustedInstallAvailable === true);
+  const versionsCanMutate = installedEntry
+    ? canManageInstalledPackage(auth, packageKind, isPlatform ? 'platform' : 'project')
+    : canManagePackage(auth, packageKind);
+  const versionsTargetPermissionsMissing = Boolean(
+    effectiveRegistryPkg && !Array.isArray(effectiveRegistryPkg.meta.permissions),
+  );
   const tabItems: UITabItem[] = [
     {
       key: 'overview',
@@ -657,44 +719,48 @@ export function PackageDetailPage() {
         </div>
       ),
     }] : []),
-    ...(isRegistryRoute && registryVersions !== undefined ? [{
+    ...(showVersionsTab ? [{
       key: 'versions',
       label: t('plugins.common.versions', undefined, 'Versions'),
       children: (
-        <div className={styles.adapterSection}>
-          <h3 className={styles.adapterSectionTitle}>
-            {t('plugins.detail.publishedVersions', undefined, 'Published versions')}
-          </h3>
-          {registryVersions.length > 0 ? (
-            <ul className={styles.registryVersionList}>
-              {registryVersions.map((entry) => {
-                const digest = formatShortIntegrity(entry.integrity);
-                return (
-                  <li key={entry.version} className={styles.registryVersionRow}>
-                    <div className={styles.registryVersionMain}>
-                      <span className={styles.registryVersionNum}>{`v${entry.version}`}</span>
-                      {entry.version === registryPkg.data?.meta.version && (
-                        <UITag variant="info">{t('plugins.common.latest', undefined, 'Latest')}</UITag>
-                      )}
-                    </div>
-                    <div className={styles.registryVersionMeta}>
-                      {digest && (
-                        <UITooltip title={entry.integrity}>
-                          <code>{digest}</code>
-                        </UITooltip>
-                      )}
-                      <span>{formatVersionDate(entry.publishedAt)}</span>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className={styles.mutedText}>
-              {t('plugins.detail.noVersionHistory', undefined, 'No version history supplied.')}
-            </p>
-          )}
-        </div>
+        <PackageVersionsTab
+          packageId={targetIdentity}
+          packageName={displayName}
+          kind={packageKind}
+          scope={isPlatform ? 'platform' : 'project'}
+          projectId={projectId}
+          installedVersion={installedEntry?.version}
+          installedSource={installedEntry?.source}
+          installedPinRevision={installedEntry?.pinRevision}
+          isLocalLink={Boolean(installedEntry && (installedEntry.source === 'local' || installedEntry.link))}
+          stableVersion={effectiveRegistryPkg?.stableVersion ?? installedRegistrySummary?.stableVersion}
+          channels={effectiveRegistryPkg?.channels ?? installedRegistrySummary?.channels}
+          deprecated={effectiveRegistryPkg?.deprecated ?? installedRegistrySummary?.deprecated}
+          deprecateMessage={effectiveRegistryPkg?.deprecateMessage ?? installedRegistrySummary?.deprecateMessage}
+          trust={effectiveRegistryPkg?.trust ?? installedEntry?.trust}
+          trustedInstallAvailable={versionsTrustedInstallAvailable}
+          inventoryReady={!inventoryLoading && !inventoryError}
+          canMutate={versionsCanMutate}
+          versions={registryVersions ?? []}
+          historyStatus={versionsHistoryStatus}
+          historyError={versionsHistoryError}
+          permissionDiffUnavailable={Boolean((installedEntry && !manifest) || versionsTargetPermissionsMissing)}
+          onRefresh={async () => {
+            await Promise.all([
+              ...(isRegistryRoute
+                ? [registryPkg.refetch(), registryTrust.refetch()]
+                : [installedRegistryLookup.refetch(), effectiveRegistryTrust.refetch(), ...(effectiveInstalledHandle && effectiveInstalledName ? [installedRegistryPkg.refetch()] : [])]),
+              ...(projectId ? [projectPlugins.refetch()] : []),
+              platformPlugins.refetch(),
+              adapters.refetch(),
+            ]);
+          }}
+          onMutationSuccess={() => {
+            void queryClient.invalidateQueries({ queryKey: ['marketplace'] });
+            void queryClient.invalidateQueries({ queryKey: ['projectPlugins'] });
+            void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
+          }}
+        />
       ),
     }] : []),
     ...(manifestEntry ? [{
@@ -726,7 +792,12 @@ export function PackageDetailPage() {
               </UIButton>
             )}
             {hasUpdate && (
-              <UIButton variant={openPage ? 'default' : 'primary'} loading={updating} onClick={() => { void handleUpdate(); }}>
+              <UIButton
+                variant={openPage ? 'default' : 'primary'}
+                loading={updating}
+                disabled={Boolean(compatibilityIssue)}
+                onClick={() => { void handleUpdate(); }}
+              >
                 {t('plugins.common.update', undefined, 'Update')}
               </UIButton>
             )}
@@ -734,7 +805,7 @@ export function PackageDetailPage() {
               <UIButton
                 variant="primary"
                 loading={inventoryLoading}
-                disabled={inventoryLoading || (packageKind === 'plugin' && !projectId) || (isRegistryRoute && !registryTrust.data?.trustedInstallAvailable)}
+                disabled={inventoryLoading || (packageKind === 'plugin' && !projectId) || (isRegistryRoute && !registryTrust.data?.trustedInstallAvailable) || Boolean(compatibilityIssue)}
                 onClick={() => setInstallRequest({
                   kind: packageKind,
                   identity: targetIdentity,
@@ -743,14 +814,18 @@ export function PackageDetailPage() {
                   source: isRegistryRoute ? 'registry' : 'gateway',
                   trusted: isRegistryRoute ? registryTrust.data?.trustedInstallAvailable : undefined,
                   permissions: permissionLabels(manifest?.permissions ?? registryPkg.data?.meta.permissions),
+                  ...(compatibilityIssue ? { compatibilityIssue } : {}),
                 })}
               >
                 {t('plugins.common.install', undefined, 'Install')}
               </UIButton>
             )}
             {isAdapter && canViewPlatform && (
-              <UIButton onClick={() => navigate(PLATFORM_ADMIN_PATHS.ADAPTERS)}>
-                {t('plugins.adapters.manageSlots', undefined, 'Manage slots')} <UIIcon name="arrow-right" size="xs" />
+              <UIButton
+                icon={<UIIcon name="sliders-horizontal" size="sm" />}
+                onClick={() => navigate(PLATFORM_ADMIN_PATHS.ADAPTERS)}
+              >
+                {t('plugins.adapters.manageSlots', undefined, 'Manage slots')}
               </UIButton>
             )}
             {settingsPath && (
@@ -759,33 +834,71 @@ export function PackageDetailPage() {
               </UIButton>
             )}
             {canToggle && installedEntry && (
-              <UISwitch
-                aria-label={t('plugins.installed.enableAria', { name: displayName }, 'Enable {name}')}
-                checked={installedEntry.enabled}
-                loading={changing}
-                onChange={(checked) => { void toggle(checked); }}
-              />
+              <label className={styles.enableToggle}>
+                <UISwitch
+                  size="small"
+                  aria-label={t('plugins.installed.enableAria', { name: displayName }, 'Enable {name}')}
+                  checked={installedEntry.enabled}
+                  loading={changing}
+                  onChange={(checked) => { void toggle(checked); }}
+                />
+                <span className={styles.enableToggleLabel}>
+                  {installedEntry.enabled
+                    ? t('plugins.common.enabled', undefined, 'Enabled')
+                    : t('plugins.common.disabled', undefined, 'Disabled')}
+                </span>
+              </label>
             )}
-            {installedEntry && (
-              <UIButton icon={<UIIcon name="export" />} onClick={() => setShareOpen(true)}>
-                {t('plugins.detail.share', undefined, 'Share')}
-              </UIButton>
-            )}
-            {manifestEntry && (
-              <UIButton icon={<UIIcon name="QuestionCircleOutlined" />} onClick={() => setAiOpen(true)}>
-                {t('plugins.common.aiAssistant', undefined, 'AI Assistant')}
-              </UIButton>
-            )}
-            {canRemove && installedEntry && (
-              <UIButton danger onClick={() => setRemoving(true)}>
-                {t('plugins.common.remove', undefined, 'Remove')}
-              </UIButton>
-            )}
+            {(() => {
+              const moreItems = [
+                ...(installedEntry ? [{
+                  key: 'share',
+                  label: t('plugins.detail.share', undefined, 'Share'),
+                  icon: <UIIcon name="export" size="sm" />,
+                  onClick: () => setShareOpen(true),
+                }] : []),
+                ...(manifestEntry ? [{
+                  key: 'ai',
+                  label: t('plugins.common.aiAssistant', undefined, 'AI Assistant'),
+                  icon: <UIIcon name="QuestionCircleOutlined" size="sm" />,
+                  onClick: () => setAiOpen(true),
+                }] : []),
+                ...(canRemove && installedEntry ? [
+                  ...((installedEntry || manifestEntry) ? [{ type: 'divider' as const }] : []),
+                  {
+                    key: 'remove',
+                    label: t('plugins.common.remove', undefined, 'Remove'),
+                    icon: <UIIcon name="trash" size="sm" />,
+                    danger: true,
+                    onClick: () => setRemoving(true),
+                  },
+                ] : []),
+              ];
+              if (moreItems.length === 0) return null;
+              return (
+                <UIDropdown trigger={['click']} placement="bottomRight" menu={{ items: moreItems }}>
+                  <UIButton
+                    variant="default"
+                    aria-label={t('plugins.detail.moreActions', undefined, 'More actions')}
+                    icon={<UIIcon name="more-horizontal" size="base" />}
+                  />
+                </UIDropdown>
+              );
+            })()}
           </>
         )}
       />
 
       {actionError && <UIAlert variant="error" message={actionError} showIcon className={styles.alertGap} />}
+      {compatibilityIssue && (
+        <UIAlert
+          variant="warning"
+          message={compatibilityMessage}
+          {...(compatibilityDescription ? { description: compatibilityDescription } : {})}
+          showIcon
+          className={styles.alertGap}
+        />
+      )}
       {inventoryError && (
         <UIAlert
           variant="warning"
@@ -808,66 +921,18 @@ export function PackageDetailPage() {
         />
       )}
 
-      {installedEntry && (() => {
-        const entryExt = installedEntry as {
-          trust?: string;
-          artifactSha256?: string;
-          link?: string;
-          resolvedPath?: string;
-          marketplaceSourceKeyFingerprint?: string;
-        };
-        const isLocalEntry = installedEntry.source === 'local';
-        const showTrustGate = entryExt.trust === 'untrusted' || isLocalEntry;
-        if (!showTrustGate) return null;
-        const sha256 = entryExt.artifactSha256 && /^[a-f0-9]{64}$/i.test(entryExt.artifactSha256)
-          ? entryExt.artifactSha256
-          : undefined;
-        const resolvedPath = entryExt.link ?? entryExt.resolvedPath;
-        const matchingGrant = (trustQuery.data?.grants ?? []).find((grant) => (
-          grant.id === targetIdentity
-          && grant.kind === packageKind
-          && grant.scope === (isPlatform ? 'platform' : 'project')
-          && (isPlatform || (grant.projectId ?? '') === (projectId ?? ''))
-        ));
-        const isLocalTopology = trustQuery.data?.topology === 'local';
-        const isLinkedEntry = Boolean(entryExt.link);
-        const pathDrifted = Boolean(
-          matchingGrant?.mode === 'live-dev-path'
-          && matchingGrant.resolvedPath
-          && resolvedPath
-          && (() => {
-            const normGrant = matchingGrant.resolvedPath.replace(/\\/g, '/').replace(/\/+$/, '');
-            const normEntry = resolvedPath.replace(/\\/g, '/').replace(/\/+$/, '');
-            const isAbsoluteEntry = normEntry.startsWith('/') || /^[a-zA-Z]:\//.test(normEntry);
-            if (isAbsoluteEntry) {
-              return normGrant !== normEntry;
-            }
-            const relEntry = normEntry.replace(/^\.\//, '');
-            return normGrant !== relEntry && !normGrant.endsWith(`/${relEntry}`);
-          })(),
-        );
-        const keyDrifted = Boolean(
-          matchingGrant?.keyId
-          && (!entryExt.marketplaceSourceKeyFingerprint || matchingGrant.keyId !== entryExt.marketplaceSourceKeyFingerprint),
-        );
-        const permissionsDrifted = Boolean(
-          matchingGrant
-          && matchingGrant.permissionsFingerprint
-          && (reviewPermissions === undefined || !computedPermFp || matchingGrant.permissionsFingerprint !== computedPermFp),
-        );
-        const driftReason: 'version' | 'digest' | 'permissions' | 'source' | 'key' | undefined = !matchingGrant
-          ? undefined
-          : matchingGrant.mode === 'live-dev-path'
-            ? (!isLocalTopology || !isLinkedEntry || pathDrifted ? 'source' : (permissionsDrifted ? 'permissions' : undefined))
-            : (matchingGrant.version !== (version || '0.0.0')
-              ? 'version'
-              : (!sha256 || matchingGrant.artifactSha256 !== sha256
-                ? 'digest'
-                : (keyDrifted
-                  ? 'key'
-                  : (permissionsDrifted ? 'permissions' : undefined))));
-        const effectiveTier = matchingGrant && !driftReason ? 'trusted-local' : 'untrusted';
-        return (
+      {installedEntry && (installedEntry as { signatureStatus?: string }).signatureStatus === 'invalid' && (
+        <div className={styles.alertGap}>
+          <UIAlert
+            variant="error"
+            showIcon
+            message={t('plugins.trust.invalidSignatureTitle', undefined, 'Invalid signature detected')}
+            description={t('plugins.trust.invalidSignatureDesc', undefined, 'One or more releases carry an invalid signature and cannot be installed (fail-closed).')}
+          />
+        </div>
+      )}
+
+      {installedEntry && (installedEntry as { signatureStatus?: string }).signatureStatus !== 'invalid' && trustState?.requiresGate && (
           <div className={styles.alertGap}>
             <MarketplaceTrustGate
               id={targetIdentity}
@@ -876,12 +941,12 @@ export function PackageDetailPage() {
               {...(!isPlatform && projectId ? { projectId } : {})}
               version={version || '0.0.0'}
               source={installedEntry.source}
-              tier={effectiveTier}
-              {...(driftReason ? { driftReason } : {})}
-              {...(sha256 ? { artifactSha256: sha256 } : {})}
-              {...(resolvedPath ? { resolvedPath } : {})}
-              isLinked={isLinkedEntry}
-              isLocalTopology={isLocalTopology}
+              tier={trustState.tier}
+              {...(trustState.driftReason ? { driftReason: trustState.driftReason } : {})}
+              {...(trustState.sha256 ? { artifactSha256: trustState.sha256 } : {})}
+              {...(trustState.resolvedPath ? { resolvedPath: trustState.resolvedPath } : {})}
+              isLinked={trustState.isLinked}
+              isLocalTopology={trustQuery.data?.topology === 'local'}
               permissions={permissionLabels(reviewPermissions)}
               rawPermissions={reviewPermissions}
               canManageTrust={getStudioAccess(auth).canManageMarketplaceTrust}
@@ -892,8 +957,7 @@ export function PackageDetailPage() {
               }}
             />
           </div>
-        );
-      })()}
+      )}
 
       <div className={styles.detailLayout}>
         <div className={styles.detailMain}>
@@ -907,45 +971,67 @@ export function PackageDetailPage() {
         <aside className={styles.facts} aria-label={t('plugins.detail.detailsAria', undefined, 'Package details')}>
           <h3 className={styles.factsHeading}>{t('plugins.common.details', undefined, 'Details')}</h3>
 
-          <div className={styles.cliBox}>
-            <UITooltip title={cliInstallCmd}>
-              <code className={styles.cliCode}>{cliInstallCmd}</code>
-            </UITooltip>
-            <UICopyButton
-              value={cliInstallCmd}
-              size="small"
-              aria-label={t('plugins.detail.copyCliCommand', undefined, 'Copy CLI command')}
-              copiedLabel={t('plugins.detail.cliCopied', undefined, 'Copied')}
-            />
-          </div>
-
           {cliRunCmd && (
+            <div className={styles.cliGroup}>
+              <span className={styles.cliLabel}>{t('plugins.detail.cliRunLabel', undefined, 'CLI')}</span>
+              <div className={styles.cliBox}>
+                <UITooltip title={cliRunCmd} onlyWhenTruncated>
+                  <code className={styles.cliCode}>{cliRunCmd}</code>
+                </UITooltip>
+                <UICopyButton
+                  value={cliRunCmd}
+                  size="small"
+                  aria-label={t('plugins.detail.copyCliCommand', undefined, 'Copy CLI command')}
+                  copiedLabel={t('plugins.detail.cliCopied', undefined, 'Copied')}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className={styles.cliGroup}>
+            <span className={styles.cliLabel}>
+              {installedEntry
+                ? t('plugins.detail.cliRemoveLabel', undefined, 'Remove via CLI')
+                : t('plugins.detail.cliInstallLabel', undefined, 'Install via CLI')}
+            </span>
             <div className={styles.cliBox}>
-              <UITooltip title={cliRunCmd}>
-                <code className={styles.cliCode}>{cliRunCmd}</code>
+              <UITooltip title={cliInstallCmd} onlyWhenTruncated>
+                <code className={styles.cliCode}>{cliInstallCmd}</code>
               </UITooltip>
               <UICopyButton
-                value={cliRunCmd}
+                value={cliInstallCmd}
                 size="small"
                 aria-label={t('plugins.detail.copyCliCommand', undefined, 'Copy CLI command')}
                 copiedLabel={t('plugins.detail.cliCopied', undefined, 'Copied')}
               />
             </div>
-          )}
+          </div>
 
           <dl>
             <div className={styles.fact}>
               <dt>{t('plugins.detail.status', undefined, 'Status')}</dt>
               <dd>
                 <span className={styles.statusInline}>
-                  <span className={`${styles.statusDot}${installedEntry?.enabled ? ` ${styles.statusDotInstalled}` : ''}`} />
+                  <span
+                    className={`${styles.statusDot}${
+                      isTrustPaused
+                        ? ` ${styles.statusDotWarning}`
+                        : installedEntry?.enabled
+                          ? ` ${styles.statusDotInstalled}`
+                          : ''
+                    }`}
+                  />
                   <span>
                     {installedEntry
-                      ? installedEntry.enabled
-                        ? isPlatform
-                          ? t('plugins.discover.installedPlatform', undefined, 'Installed · Platform')
-                          : t('plugins.discover.installedProject', undefined, 'Installed · Project')
-                        : t('plugins.common.disabled', undefined, 'Disabled')
+                      ? isTrustPaused
+                        ? trustState?.driftReason
+                          ? t('plugins.trust.pausedStatusReview', undefined, 'Paused · Review required')
+                          : t('plugins.trust.pausedStatusRequired', undefined, 'Paused · Trust required')
+                        : installedEntry.enabled
+                          ? isPlatform
+                            ? t('plugins.discover.installedPlatform', undefined, 'Installed · Platform')
+                            : t('plugins.discover.installedProject', undefined, 'Installed · Project')
+                          : t('plugins.common.disabled', undefined, 'Disabled')
                       : inventoryLoading
                         ? t('plugins.common.loading', undefined, 'Checking…')
                         : inventoryError
@@ -1068,6 +1154,7 @@ export function PackageDetailPage() {
             name: displayName,
             kind: packageKind,
             scope: isPlatform ? 'platform' : 'project',
+            ...(!isPlatform && projectId ? { projectId } : {}),
             ...(isAdapter ? { activeSlots: installedEntry.adapterMeta?.activeSlots ?? [] } : {}),
             ...(shadowsPlatform ? { shadowsPlatform: true } : {}),
           }}

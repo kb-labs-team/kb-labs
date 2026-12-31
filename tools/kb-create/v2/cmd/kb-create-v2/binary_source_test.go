@@ -38,13 +38,26 @@ func writeInstallerSource(t *testing.T, home, source string) {
 	indexPath := filepath.Join(fixtureDir, "index")
 	sumsPath := filepath.Join(fixtureDir, "checksums")
 	name := "kb-create-" + goruntime.GOOS + "-" + goruntime.GOARCH
-	sums := fmt.Sprintf("%x  %s\n%x  release-index.json\n", sha256.Sum256(binary), name, sha256.Sum256(index))
-	for path, data := range map[string][]byte{binaryPath: binary, indexPath: index, sumsPath: []byte(sums)} {
+	for path, data := range map[string][]byte{binaryPath: binary, indexPath: index} {
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	writeSignedTestIndex(t, indexPath, index)
+	sigBytes, err := os.ReadFile(indexPath + ".sig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums := fmt.Sprintf(
+		"%x  %s\n%x  release-index.json\n%x  release-index.json.sig\n",
+		sha256.Sum256(binary),
+		name,
+		sha256.Sum256(index),
+		sha256.Sum256(sigBytes),
+	)
+	if err := os.WriteFile(sumsPath, []byte(sums), 0600); err != nil {
+		t.Fatal(err)
+	}
 	curl := `#!/bin/sh
 url= out=
 while [ "$#" -gt 0 ]; do case "$1" in -o) out=$2; shift;; http*) url=$1;; esac; shift; done

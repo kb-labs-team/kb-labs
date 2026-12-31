@@ -285,6 +285,7 @@ export {
   ORG_ADMIN_DEFAULT_PERMISSIONS,
   ORG_MEMBER_DEFAULT_PERMISSIONS,
   GUEST_DEFAULT_PERMISSIONS,
+  REGISTRY_AUTHOR_DEFAULT_PERMISSIONS,
   PROJECT_ADMIN_DEFAULT_PERMISSIONS,
   DEVELOPER_DEFAULT_PERMISSIONS,
   VIEWER_DEFAULT_PERMISSIONS,
@@ -494,6 +495,52 @@ export type {
   RecoveryTokenRecord,
   InsertRecoveryTokenDigestInput,
 } from './recovery-tokens-store.js';
+
+export {
+  RESERVED_AUTHOR_HANDLES,
+  canonicalizeAuthorHandle,
+  validateAuthorHandle,
+  isReservedAuthorHandle,
+} from './author-handle.js';
+
+export {
+  AuthorHandlesStore,
+} from './author-handles-store.js';
+export type {
+  AuthorHandleRecord,
+  ReserveAuthorHandleInput,
+} from './author-handles-store.js';
+
+export {
+  AuthorRecoveryCodesStore,
+  AUTHOR_RECOVERY_CODE_COUNT,
+  generateAuthorRecoveryCode,
+  normalizeAuthorRecoveryCode,
+  hashAuthorRecoveryCode,
+} from './author-recovery-codes-store.js';
+export type {
+  AuthorRecoveryCodeRecord,
+  IssueAuthorRecoverySetInput,
+  IssueAuthorRecoverySetResult,
+  ConsumeAuthorRecoveryCodeInput,
+} from './author-recovery-codes-store.js';
+
+export {
+  createRegistryAuthorService,
+  RegistryAuthorError,
+  DEFAULT_AUTHOR_PAT_TTL_MS,
+} from './registry-author-service.js';
+export type {
+  RegistryAuthorErrorCode,
+  RegistryAuthorServiceOptions,
+  RegistryAuthorSignupInput,
+  RegistryAuthorRecoverInput,
+  RegistryAuthorLoginInput,
+  RegistryAuthorIssuedToken,
+  RegistryAuthorSignupResult,
+  RegistryAuthorRecoverResult,
+  RegistryAuthorService,
+} from './registry-author-service.js';
 
 export {
   recoverOwner,

@@ -33,6 +33,14 @@ export function adminNavigation(
   }
 
   const accessChildren: NavigationItem[] = [];
+  if (access.canViewAudit) {
+    accessChildren.push({
+      key: 'admin-audit',
+      label: dict.audit,
+      path: '/admin/audit',
+      icon: <UIIcon name="scroll-text" size="base" />,
+    });
+  }
   if (access.canViewUsers || access.canViewInvites) {
     accessChildren.push({
       key: 'admin-users',
@@ -73,10 +81,10 @@ export function adminNavigation(
       label: dict.diagnostics,
       icon: <UIIcon name="activity" size="base" />,
       children: [
-        { key: 'admin-system-events', label: dict.systemEvents, path: OBSERVABILITY_PATHS.EVENTS, icon: <UIIcon name="clipboard-list" size="base" /> },
         { key: 'admin-state-broker', label: 'State Broker', path: OBSERVABILITY_PATHS.STATE_BROKER, icon: <UIIcon name="radio" size="base" /> },
         { key: 'admin-platform-configuration', label: dict.configuration, path: PLATFORM_ADMIN_PATHS.CONFIGURATION, icon: <UIIcon name="file-json" size="base" /> },
         { key: 'admin-api-routes', label: dict.apiRoutes, path: PLATFORM_ADMIN_PATHS.API_ROUTES, icon: <UIIcon name="list-tree" size="base" /> },
+        { key: 'admin-updates', label: dict.updates, path: PLATFORM_ADMIN_PATHS.UPDATES, icon: <UIIcon name="download" size="base" /> },
       ],
     });
   }

@@ -32,7 +32,16 @@ export interface MarketplaceInstalledPackage {
   id: string;
   version: string;
   source: string;
+  marketplaceSource?: string;
   integrity?: string;
+  pinRevision?: string;
+  link?: string;
+  resolvedPath?: string;
+  trust?: string;
+  signatureStatus?: string;
+  artifactSha256?: string;
+  trustApprovalRequired?: boolean;
+  trustReason?: string;
   /** Linked workspace packages can omit release metadata. */
   primaryKind?: string;
   provides?: string[];

@@ -31,14 +31,15 @@
 }
 
 .workspaceBar {
-  flex: 0 0 44px;
+  box-sizing: border-box;
+  flex: 0 0 48px;
   position: relative;
   z-index: var(--z-sticky);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 44px;
+  height: 48px;
   padding: 0 24px;
   background: var(--surface-glass, var(--bg-primary));
   backdrop-filter: blur(18px) saturate(180%);
@@ -46,6 +47,40 @@
   border-bottom: 1px solid var(--border-hairline, var(--border-primary));
   border-left: 1px solid var(--border-primary);
   min-width: 0;
+}
+
+.workspaceNavControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: -6px;
+  flex-shrink: 0;
+}
+
+.workspacePanelToggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+.workspacePanelToggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.workspacePanelToggle:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
 }
 
 .workspaceBarLeft {
@@ -60,14 +95,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  margin-left: -4px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   cursor: pointer;
   flex-shrink: 0;
   text-decoration: none;
@@ -75,7 +109,7 @@
 }
 
 .workspaceBackButton:hover {
-  background: var(--bg-tertiary);
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
 

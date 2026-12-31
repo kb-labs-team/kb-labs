@@ -6,7 +6,7 @@ import { basename, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import semver from 'semver';
-import { readPlatformReleaseConfig } from './platform-release-config.mjs';
+import { configuredMarketplaceSources, readPlatformReleaseConfig } from './platform-release-config.mjs';
 import { configuredAdapterPackageNames, readMarketplaceReleaseManifest } from './marketplace-release-manifest.mjs';
 import { readMarketplacePackageJSON, selectMarketplaceCandidateSource, verifyIntegrity } from './marketplace-release-artifact.mjs';
 
@@ -56,6 +56,8 @@ export async function deliverMarketplaceCandidate({
   expectedRegistry,
   allowLoopbackRegistry = false,
   allowCanaryRegistry = false,
+  marketplaceSourceURL,
+  marketplaceSourceMode,
   releaseConfig,
   fetchImpl = fetch,
   publishPackage = publishWithNpm,
@@ -67,6 +69,14 @@ export async function deliverMarketplaceCandidate({
   if (!/^candidate-[a-z0-9][a-z0-9._-]{0,127}$/.test(tag ?? '')) {
     throw new Error('Marketplace delivery requires a candidate-* dist-tag; release channel tags are promoted separately');
   }
+  const { registry, effectiveConfig } = await resolveDeliveryContext({
+    releaseConfig,
+    expectedRegistry,
+    allowLoopbackRegistry,
+    allowCanaryRegistry,
+    marketplaceSourceURL,
+    marketplaceSourceMode,
+  });
   const stageDirectory = resolve(artifactsDir);
   const manifestPath = join(stageDirectory, 'marketplace-release-manifest.json');
   const verified = readMarketplaceReleaseManifest({
@@ -74,12 +84,11 @@ export async function deliverMarketplaceCandidate({
     artifactsDir: stageDirectory,
     platformArtifactsDir,
     expectedCandidate: candidate,
-    expectedMarketplacePackages: releaseConfig.marketplacePackages,
-    expectedMarketplacePlugins: releaseConfig.marketplacePlugins,
-    configuredAdapters: configuredAdapterPackageNames(releaseConfig.adapters),
-    marketplaceSources: releaseConfig.marketplaceSources,
+    expectedMarketplacePackages: effectiveConfig.marketplacePackages,
+    expectedMarketplacePlugins: effectiveConfig.marketplacePlugins,
+    configuredAdapters: configuredAdapterPackageNames(effectiveConfig.adapters),
+    marketplaceSources: effectiveConfig.marketplaceSources,
   });
-  const registry = await selectedMarketplaceRegistry(releaseConfig, expectedRegistry, allowLoopbackRegistry, allowCanaryRegistry);
   const stageEntries = JSON.parse(readFileSync(join(stageDirectory, 'manifest.json'), 'utf8'));
   const stageByName = new Map(stageEntries.map(item => [item.name, item]));
   const pinsByPackage = new Map(verified.marketplaceDefaults.map(pin => [pin.package, pin]));
@@ -88,7 +97,7 @@ export async function deliverMarketplaceCandidate({
     artifactsDir: stageDirectory,
     platformArtifactsDir,
     candidate,
-    releaseConfig,
+    releaseConfig: effectiveConfig,
     registry,
     fetchImpl,
     retryDelayMs,
@@ -98,7 +107,7 @@ export async function deliverMarketplaceCandidate({
 
   // Validate every local archive and inspect every existing registry version
   // before the first npm publish can move the candidate dist-tag.
-  const allowSha512 = selectMarketplaceCandidateSource(releaseConfig.marketplaceSources).kind === 'npm';
+  const allowSha512 = selectMarketplaceCandidateSource(effectiveConfig.marketplaceSources).kind === 'npm';
   for (const packageRecord of marketplacePackages) {
     const staged = stageByName.get(packageRecord.package);
     if (!staged) throw new Error(`verified Marketplace stage is missing owned package ${packageRecord.package}`);
@@ -226,29 +235,38 @@ export async function verifyMarketplaceCandidateRegistry({
   expectedRegistry,
   allowLoopbackRegistry = false,
   allowCanaryRegistry = false,
+  marketplaceSourceURL,
+  marketplaceSourceMode,
   fetchImpl = fetch,
   retryDelayMs = 1000,
   maxAttempts = 6,
   visibilityDeadlineMs,
   verifyConcurrency = DEFAULT_VERIFY_CONCURRENCY,
 }) {
+  const { registry, effectiveConfig } = await resolveDeliveryContext({
+    releaseConfig,
+    expectedRegistry,
+    allowLoopbackRegistry,
+    allowCanaryRegistry,
+    marketplaceSourceURL,
+    marketplaceSourceMode,
+  });
   const stageDirectory = resolve(artifactsDir);
   const verified = readMarketplaceReleaseManifest({
     path: join(stageDirectory, 'marketplace-release-manifest.json'),
     artifactsDir: stageDirectory,
     platformArtifactsDir,
     expectedCandidate: candidate,
-    expectedMarketplacePackages: releaseConfig.marketplacePackages,
-    expectedMarketplacePlugins: releaseConfig.marketplacePlugins,
-    configuredAdapters: configuredAdapterPackageNames(releaseConfig.adapters),
-    marketplaceSources: releaseConfig.marketplaceSources,
+    expectedMarketplacePackages: effectiveConfig.marketplacePackages,
+    expectedMarketplacePlugins: effectiveConfig.marketplacePlugins,
+    configuredAdapters: configuredAdapterPackageNames(effectiveConfig.adapters),
+    marketplaceSources: effectiveConfig.marketplaceSources,
   });
-  const registry = await selectedMarketplaceRegistry(releaseConfig, expectedRegistry, allowLoopbackRegistry, allowCanaryRegistry);
   const platformDependencies = await verifyMarketplacePlatformRuntimeDependencies({
     artifactsDir: stageDirectory,
     platformArtifactsDir,
     candidate,
-    releaseConfig,
+    releaseConfig: effectiveConfig,
     registry,
     fetchImpl,
     retryDelayMs,
@@ -260,7 +278,7 @@ export async function verifyMarketplaceCandidateRegistry({
   const stageByName = new Map(stageEntries.map(item => [item.name, item]));
   const marketplacePackages = verifiedMarketplacePackageSet(verified, stageEntries);
   const budget = resolveVisibilityBudget(registry, { retryDelayMs, maxAttempts, visibilityDeadlineMs });
-  const allowSha512 = selectMarketplaceCandidateSource(releaseConfig.marketplaceSources).kind === 'npm';
+  const allowSha512 = selectMarketplaceCandidateSource(effectiveConfig.marketplaceSources).kind === 'npm';
   const results = await mapWithConcurrency(marketplacePackages, verifyConcurrency, async packageRecord => {
     const staged = stageByName.get(packageRecord.package);
     if (!staged) throw new Error(`verified Marketplace stage is missing owned package ${packageRecord.package}`);
@@ -536,6 +554,41 @@ export function verifyMarketplaceBundleBinding(bundleDir, artifactsDir) {
   }
 }
 
+async function resolveDeliveryContext({ releaseConfig, expectedRegistry, allowLoopbackRegistry, allowCanaryRegistry, marketplaceSourceURL, marketplaceSourceMode }) {
+  const registry = await selectedMarketplaceRegistry(releaseConfig, expectedRegistry, allowLoopbackRegistry, allowCanaryRegistry);
+  const configured = normalizeRegistry(selectMarketplaceCandidateSource(releaseConfig.marketplaceSources).url);
+  const normalizedTarget = normalizeRegistry(registry.href);
+  let canaryRegistry;
+  if (allowCanaryRegistry || (allowLoopbackRegistry && marketplaceSourceURL !== undefined)) {
+    const { platformFlowPolicies } = await import('@kb-labs/release/core/platform-flow-policy.mjs');
+    canaryRegistry = normalizeRegistry(platformFlowPolicies.platform.deliveryTargets.canary.registry);
+  }
+  let effectiveMarketplaceSources = releaseConfig.marketplaceSources;
+  if (marketplaceSourceURL !== undefined) {
+    const normalizedOverride = normalizeRegistry(marketplaceSourceURL);
+    const allowedDirectOverride = normalizedOverride === normalizedTarget;
+    const allowedLoopbackOverride =
+      allowLoopbackRegistry && isLoopbackRegistry(registry) &&
+      (normalizedOverride === normalizedTarget || normalizedOverride === canaryRegistry);
+    if (!allowedDirectOverride && !allowedLoopbackOverride) {
+      throw new Error('Marketplace source override does not match the allowed release channel registry');
+    }
+    const mode = marketplaceSourceMode ?? 'override-npm';
+    if (mode === 'preserve') {
+      effectiveMarketplaceSources = configuredMarketplaceSources(releaseConfig.marketplaceSources, normalizedOverride, mode);
+    } else if (normalizedOverride === configured && marketplaceSourceMode === undefined) {
+      effectiveMarketplaceSources = releaseConfig.marketplaceSources;
+    } else {
+      effectiveMarketplaceSources = configuredMarketplaceSources(releaseConfig.marketplaceSources, normalizedOverride, mode);
+    }
+  } else if (marketplaceSourceMode !== undefined) {
+    effectiveMarketplaceSources = configuredMarketplaceSources(releaseConfig.marketplaceSources, undefined, marketplaceSourceMode);
+  } else if (allowCanaryRegistry && normalizedTarget === canaryRegistry && canaryRegistry !== configured) {
+    effectiveMarketplaceSources = configuredMarketplaceSources(releaseConfig.marketplaceSources, canaryRegistry, 'override-npm');
+  }
+  return { registry, effectiveConfig: { ...releaseConfig, marketplaceSources: effectiveMarketplaceSources } };
+}
+
 async function selectedMarketplaceRegistry(releaseConfig, expectedRegistry, allowLoopbackRegistry, allowCanaryRegistry = false) {
   const configured = normalizeRegistry(selectMarketplaceCandidateSource(releaseConfig.marketplaceSources).url);
   const target = new URL(expectedRegistry ? normalizeRegistry(expectedRegistry) : configured);
@@ -617,6 +670,8 @@ async function main(argv) {
     expectedRegistry: required('--expected-registry'),
     allowLoopbackRegistry: argv.includes('--allow-loopback-registry'),
     allowCanaryRegistry: argv.includes('--allow-canary-registry'),
+    marketplaceSourceURL: argument(argv, '--marketplace-source-url'),
+    marketplaceSourceMode: argument(argv, '--marketplace-source-mode'),
     releaseConfig,
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);

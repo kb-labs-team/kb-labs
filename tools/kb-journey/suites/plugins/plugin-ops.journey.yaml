@@ -35,6 +35,21 @@ scenarios:
           pluginRef: "${{ vars.pluginPkg }}"
           expectedPluginId: "${{ vars.pluginPkg }}"
           cwd: "${{ vars.repoPath }}"
+      - id: write-ops-config
+        name: Write valid empty Ops config fixture in isolated project
+        fs:
+          action: write
+          path: "${{ vars.repoPath }}/.kb/kb.config.local.jsonc"
+          content: |
+            {
+              "plugins": {
+                "ops": {
+                  "hosts": [],
+                  "buckets": [],
+                  "endpoints": []
+                }
+              }
+            }
       - id: ops-help
         name: Verify ops CLI subcommands are discovered
         cli:
@@ -82,6 +97,24 @@ scenarios:
           contains:
             - "{"
             - '"ok":'
+          noSecret: true
+      - id: ops-unknown-host-rejected
+        name: Reject status query for an unconfigured host with OPS_HOST_NOT_FOUND
+        cases:
+          - S-379.5
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - ops
+            - status
+            - --host
+            - nonexistent-journey-host
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          contains:
+            - OPS_HOST_NOT_FOUND
           noSecret: true
       - id: uninstall-ops
         name: Uninstall @kb-labs/ops cleanly from the project

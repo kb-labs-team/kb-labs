@@ -204,18 +204,32 @@ export interface MarketplaceBootstrapResult {
   }>;
 }
 
+export interface RegistryCatalogCompatibility {
+  platformRange?: string;
+  sdkRange?: string;
+  compatible?: boolean;
+  reason?: string;
+}
+
 export interface RegistryCatalogSummary {
   handle: string;
   name: string;
   fullName: string;
   identity?: string;
   version: string;
+  stableVersion?: string;
+  channels?: Record<string, { version: string; updatedAt: string; revision?: number }>;
+  deprecated?: boolean;
+  deprecateMessage?: string;
   primaryKind: EntityKind;
   description?: string;
+  keywords?: string[];
   featured?: boolean;
   badges?: string[];
   trust?: string;
   installs?: number;
+  compatibility?: RegistryCatalogCompatibility;
+  publishedAt?: string;
 }
 
 export interface RegistryCatalogMeta {
@@ -225,6 +239,7 @@ export interface RegistryCatalogMeta {
   description?: string;
   readme?: string;
   permissions?: string[];
+  compatibility?: RegistryCatalogCompatibility;
 }
 
 export interface RegistryCatalogVersion {
@@ -232,7 +247,15 @@ export interface RegistryCatalogVersion {
   publishedAt: string;
   integrity: string;
   primaryKind: EntityKind;
+  channel?: string;
+  visibility?: string;
   yanked?: boolean;
+  yankReason?: string;
+  deprecated?: boolean;
+  deprecateMessage?: string;
+  sizeBytes?: number;
+  releaseNotes?: string;
+  signatureStatus?: 'verified' | 'unsigned' | 'invalid';
   meta?: RegistryCatalogMeta;
 }
 
@@ -242,13 +265,33 @@ export interface RegistryCatalogPackage {
   authorHandle: string;
   name: string;
   primaryKind: EntityKind;
+  stableVersion?: string;
+  channels?: Record<string, { version: string; updatedAt: string; revision?: number }>;
+  deprecated?: boolean;
+  deprecateMessage?: string;
+  trust?: string;
   meta: RegistryCatalogMeta;
   versions: RegistryCatalogVersion[];
+}
+
+/** Explicit Registry-only installation request shared across CLI, Host, and Studio. */
+export interface RegistryInstallRequest {
+  /** Exact canonical `identity@version` spec. */
+  spec: string;
+  /** Permit installing a lower valid non-yanked version (default: false). */
+  allowDowngrade?: boolean;
+  /** Atomically replace an active local `--link` entry without deleting source files (default: false). */
+  replaceLink?: boolean;
+  /** Optimistic concurrency guard returning 409 if current installed version drifted. */
+  expectedCurrentVersion?: string;
+  /** Immutable optimistic concurrency fingerprint (`computeMarketplacePinRevision` or `'absent'`). */
+  expectedPinRevision?: string;
 }
 
 export interface RegistryCatalogStatus {
   configured: boolean;
   trustedInstallAvailable: boolean;
+  platformVersion?: string;
 }
 
 export interface UnconfiguredRegistryCatalogResponse {
@@ -340,6 +383,7 @@ export type MarketplaceEntryWithId = MarketplaceLockEntry & {
   description?: string;
   author?: string;
   license?: string;
+  pinRevision?: string;
   adapterMeta?: MarketplaceAdapterMeta;
 };
 
@@ -490,6 +534,8 @@ export interface InstallResultEntry {
   signatureStatus: 'verified' | 'unsigned' | 'not-applicable';
   /** Deterministic whole-package tree SHA-256 SRI hash (`sha256-<base64>`). */
   treeIntegrity?: string;
+  /** Deterministic pin revision digest of the committed lock entry. */
+  pinRevision?: string;
 }
 
 export interface InstallResult {

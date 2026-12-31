@@ -16,9 +16,11 @@ export type {
   MarketplaceBootstrapResult,
   MarketplaceBootstrapPreservedEntry,
   MarketplaceRegistryCatalog,
+  RegistryCatalogCompatibility,
   RegistryCatalogSummary,
   RegistryCatalogPackage,
   RegistryCatalogVersion,
+  RegistryInstallRequest,
   MarketplaceAdapterConfigHint,
   MarketplaceAdapterMeta,
   MarketplaceEntryWithId,
@@ -52,3 +54,9 @@ export type {
   DoctorIssue,
   MarketplaceProvenance,
 } from './types.js';
+
+export {
+  ABSENT_PIN_REVISION,
+  computeMarketplacePinRevision,
+  type MarketplacePinRevisionInput,
+} from './pin-revision.js';

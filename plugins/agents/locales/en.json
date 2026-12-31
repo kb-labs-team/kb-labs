@@ -630,7 +630,12 @@
     "handoff.returnToSource": "Return to source page",
     "logs.severityWarn": "Warnings: {count}",
     "logs.severityError": "Errors: {count}",
-    "logs.severityFatal": "Fatal: {count}"
+    "logs.severityFatal": "Fatal: {count}",
+
+    "todo.status.completed": "Completed",
+    "todo.status.inProgress": "In progress",
+    "todo.status.blocked": "Blocked",
+    "todo.status.pending": "Pending"
   },
   "errors": {}
 }

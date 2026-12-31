@@ -225,14 +225,9 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 	if running != nil {
 		return applyCommandResult{}, running
 	}
-	if err := preflight.CheckInstallResources(operationRoot); err != nil {
-		var typed *diag.Diag
-		if errors.As(err, &typed) {
-			return applyCommandResult{}, typed
-		}
-		return applyCommandResult{}, contracts.NewDiag(contracts.CodeResourceCheckFailed,
-			"The launcher could not check available memory and disk space.",
-			"Check that the platform root is on a mounted writable filesystem, then run `kb-create install` again.", err)
+	preflightWarnings, preflightErr := checkCommandDiskPreflight(operationRoot)
+	if preflightErr != nil {
+		return applyCommandResult{}, preflightErr
 	}
 	if planned.Host != nil {
 		if err := host.CheckPorts(planned, "apply"); err != nil {
@@ -317,7 +312,7 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 			"run `"+contracts.ShellCommand("kb-create", "doctor", "--platform-root", installRoot)+"` before retrying the install", err)
 	}
 	prober := host.Prober{PlatformRoot: installRoot, Operation: "apply"}
-	runtimeDeps := runtime.Dependencies{Artifacts: artifactExecutor, CorrelationID: correlationID, Secrets: &store, Progress: input.Progress, MarketplaceBootstrap: marketplace.MachineBootstrapper{Offline: offline, MarketplaceSources: planned.Request.MarketplaceSources}}
+	runtimeDeps := runtime.Dependencies{Artifacts: artifactExecutor, CorrelationID: correlationID, Secrets: &store, Progress: input.Progress, MarketplaceBootstrap: marketplace.MachineBootstrapper{Offline: offline, MarketplaceSources: planned.Request.MarketplaceSources, ProgressWriter: os.Stderr}}
 	if deps.Runtime != nil {
 		if deps.Runtime.Artifacts != nil {
 			runtimeDeps.Artifacts = deps.Runtime.Artifacts
@@ -523,7 +518,47 @@ func applyPlan(ctx context.Context, input applyCommandInput, deps commandDepende
 	return applyCommandResult{OK: true, Operation: "apply", Receipt: applied, LogPath: logPath,
 		Profile: applied.Plan.ServiceGraph.Profile, Services: applied.Plan.ServiceGraph.Services,
 		Shim: optionalShim(input.Executable, shimResult), FirstAdmin: firstAdmin, ProjectRegistrationNotice: registrationNotice,
-		disclosureStoreRoot: store.PlatformRoot}, nil
+		Warnings: preflightWarnings, disclosureStoreRoot: store.PlatformRoot}, nil
+}
+
+func checkCommandDiskPreflight(targetRoot string) ([]preflight.DiskPreflightWarning, *diag.Diag) {
+	if err := preflight.CheckAvailableMemory(); err != nil {
+		var typed *diag.Diag
+		if errors.As(err, &typed) {
+			return nil, typed
+		}
+		return nil, contracts.NewDiag(contracts.CodeResourceCheckFailed,
+			"The launcher could not check available memory and disk space.",
+			"Check that the platform root is on a mounted writable filesystem, then run `kb-create install` again.", err)
+	}
+	requirements := []preflight.DiskRequirement{
+		{Path: targetRoot, RequiredBytes: preflight.MinimumPlatformDisk, Label: "platform-root"},
+		{Path: os.TempDir(), RequiredBytes: preflight.MinimumTempDisk, Label: "temp"},
+	}
+	if layout, err := versionroot.ForPlatformPath(targetRoot); err == nil {
+		requirements = append(requirements, preflight.DiskRequirement{
+			Path:          contracts.PackageManagerPnpmStoreDirectory(layout.PackageManagerStateDir()),
+			RequiredBytes: preflight.MinimumPnpmStoreDisk,
+			Label:         "pnpm-store",
+		})
+	} else {
+		requirements = append(requirements, preflight.DiskRequirement{
+			Path:          filepath.Join(targetRoot, ".kb", "pnpm-store"),
+			RequiredBytes: preflight.MinimumPnpmStoreDisk,
+			Label:         "pnpm-store",
+		})
+	}
+	diskResult, diskErr := preflight.CheckDiskPreflight(requirements)
+	if diskErr != nil {
+		var typed *diag.Diag
+		if errors.As(diskErr, &typed) {
+			return nil, typed
+		}
+		return nil, contracts.NewDiag(contracts.CodeResourceCheckFailed,
+			"The launcher could not check available memory and disk space.",
+			"Check that the platform root is on a mounted writable filesystem, then run `kb-create install` again.", diskErr)
+	}
+	return diskResult.Warnings, nil
 }
 
 func installHostFailure(root string, cause error) *diag.Diag {

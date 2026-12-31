@@ -4,6 +4,11 @@
  * Worker lifecycle management for worker pool.
  */
 
+import type {
+  ExecutionWorkerLimits,
+  ExecutionWorkerRecycleResult,
+  ExecutionWorkersInspection,
+} from '@kb-labs/core-contracts';
 import type { WorkerFailureDiagnostic } from '../../errors.js';
 import { createContextLogger, type IContextLogger } from '@kb-labs/core-platform';
 import type { UIPromptMessage, WorkerPoolBackendOptions, WorkerPoolConfig } from './types.js';
@@ -36,6 +41,8 @@ export interface WorkerPoolServingOwner {
   execute(request: ExecutionRequest, options?: ExecuteOptions): Promise<ExecutionResult>;
   health(): Promise<HealthStatus>;
   stats(): Promise<ExecutionStats>;
+  inspectWorkers(): ExecutionWorkersInspection;
+  recycleWorker(workerId: string): ExecutionWorkerRecycleResult;
   shutdown(): Promise<void>;
 }
 
@@ -358,6 +365,50 @@ export class PoolLifecycleManager implements WorkerPoolServingOwner {
     };
   }
 
+  inspectWorkers(): ExecutionWorkersInspection {
+    const limits: ExecutionWorkerLimits = {
+      min: this.config.min,
+      max: this.config.max,
+      maxRequestsPerWorker: this.config.maxRequestsPerWorker,
+      maxUptimeMsPerWorker: this.config.maxUptimeMsPerWorker,
+      maxQueueSize: this.config.maxQueueSize,
+      acquireTimeoutMs: this.config.acquireTimeoutMs,
+      healthCheckIntervalMs: this.config.healthCheckIntervalMs,
+    };
+    const activePool = this.pool ?? this.startingPool;
+    if (!activePool) {
+      const lastStartFailure = this.getLastStartFailure();
+      return {
+        workers: [],
+        limits,
+        queueLength: 0,
+        treeUnverifiedWorkers: 0,
+        workersRecycled: 0,
+        workerCrashes: 0,
+        acquireTimeouts: 0,
+        queueFullRejections: 0,
+        ...(lastStartFailure ? { lastStartFailure } : {}),
+      };
+    }
+    const inspection = activePool.inspectWorkers();
+    const lastStartFailure = inspection.lastStartFailure ?? this.getLastStartFailure();
+    return {
+      ...inspection,
+      ...(lastStartFailure ? { lastStartFailure } : {}),
+    };
+  }
+
+  recycleWorker(workerId: string): ExecutionWorkerRecycleResult {
+    if (!this.pool) {
+      const startingWorker = this.startingPool?.inspectWorkers().workers.find((w) => w.id === workerId);
+      if (startingWorker) {
+        return { ok: false, reason: 'busy', state: startingWorker.state };
+      }
+      return { ok: false, reason: 'not_found' };
+    }
+    return this.pool.recycleWorkerById(workerId);
+  }
+
   private trackExecutionTime(durationMs: number): void {
     this.executionTimes.push(durationMs);
     if (this.executionTimes.length > 1000) { this.executionTimes.shift(); }
@@ -524,13 +575,34 @@ export class WorkerLifecycleManager {
     }
     this.workers.delete(worker.id);
 
-    // Spawn replacement if not shutting down and below min
-    if (!this.isShuttingDown && this.workers.size < this.config.min) {
-      this.scheduleCapacityRecovery(this.config.min);
+    // Spawn replacement if not shutting down and below desired target (capped at max).
+    const recoveryTarget = Math.min(this.config.max, Math.max(this.config.min, this.desiredWorkerCount));
+    if (!this.isShuttingDown && this.workers.size < recoveryTarget) {
+      this.scheduleCapacityRecovery(recoveryTarget);
     }
 
     // Process queue in case worker freed up work
     this.onProcessQueue();
+  }
+
+  /**
+   * Atomically reserve an idle worker for manual recycle and schedule replacement.
+   */
+  recycleWorkerById(workerId: string): ExecutionWorkerRecycleResult {
+    const worker = this.workers.get(workerId);
+    if (!worker) {
+      return { ok: false, reason: 'not_found' };
+    }
+    if (this.recyclePromises.has(workerId)) {
+      return { ok: false, reason: 'busy', state: worker.state };
+    }
+    if (!worker.beginRecycle()) {
+      return { ok: false, reason: 'busy', state: worker.state };
+    }
+    const target = Math.min(this.config.max, Math.max(this.config.min, this.workers.size));
+    this.desiredWorkerCount = Math.max(this.desiredWorkerCount, target);
+    this.scheduleRecycle(worker);
+    return { ok: true, workerId, state: 'draining' };
   }
 
   /**
@@ -552,8 +624,9 @@ export class WorkerLifecycleManager {
 
     // Replacements use the same capacity owner as initial starts and crash
     // recovery. The exit handler schedules recovery once the old slot is gone.
-    if (!this.isShuttingDown && this.workers.size < this.config.min) {
-      this.scheduleCapacityRecovery(this.config.min);
+    const recoveryTarget = Math.min(this.config.max, Math.max(this.config.min, this.desiredWorkerCount));
+    if (!this.isShuttingDown && !worker.treeUnverified && this.workers.size < recoveryTarget) {
+      this.scheduleCapacityRecovery(recoveryTarget);
     }
   }
 
@@ -580,7 +653,7 @@ export class WorkerLifecycleManager {
 
   private async maintainMinimumWorkers(resolveFirstAttempt: (() => void) | undefined): Promise<void> {
     let firstAttempt = true;
-    while (!this.isShuttingDown && this.workers.size < Math.max(this.config.min, this.desiredWorkerCount)) {
+    while (!this.isShuttingDown && this.workers.size < Math.min(this.config.max, Math.max(this.config.min, this.desiredWorkerCount))) {
       try {
         await this.spawnWorker();
         if (firstAttempt) { resolveFirstAttempt?.(); firstAttempt = false; }

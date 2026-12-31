@@ -81,3 +81,41 @@ export function groupApiRoutes(routes: RouteInfo[]): ApiRouteGroup[] {
   sort(roots);
   return roots;
 }
+
+export interface CompactRouteSection {
+  prefix: string;
+  routes: RouteInfo[];
+}
+
+function getRouteSectionPrefix(url: string): string {
+  const normalized = url.replace(/\/+$/, '') || '/';
+  if (normalized === '/') {
+    return '/';
+  }
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments[0] === 'api' && /^v\d+$/.test(segments[1] ?? '')) {
+    return `/${segments.slice(0, Math.min(3, segments.length)).join('/')}`;
+  }
+  return `/${segments[0]}`;
+}
+
+export function buildCompactRouteSections(routes: RouteInfo[]): CompactRouteSection[] {
+  const map = new Map<string, RouteInfo[]>();
+  for (const route of routes) {
+    const prefix = getRouteSectionPrefix(route.url);
+    const existing = map.get(prefix);
+    if (existing) {
+      existing.push(route);
+    } else {
+      map.set(prefix, [route]);
+    }
+  }
+  return [...map.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([prefix, sectionRoutes]) => ({
+      prefix,
+      routes: [...sectionRoutes].sort(
+        (a, b) => a.url.localeCompare(b.url) || a.method.localeCompare(b.method),
+      ),
+    }));
+}

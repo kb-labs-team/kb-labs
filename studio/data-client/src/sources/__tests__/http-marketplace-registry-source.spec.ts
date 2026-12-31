@@ -52,4 +52,31 @@ describe('HttpMarketplaceRegistrySource', () => {
 
     await expect(source.listPackages()).resolves.toEqual([]);
   });
+
+  // case: S-478.4
+  it('forwards allowDowngrade, replaceLink, expectedCurrentVersion, and expectedPinRevision on installPlugin', async () => {
+    const client = {
+      fetchUx: vi.fn().mockResolvedValue({ installed: [] }),
+    } as unknown as HttpClient;
+    const source = new HttpMarketplaceRegistrySource(client);
+
+    await source.installPlugin('project-a', '@alice/demo@1.0.0', {
+      allowDowngrade: true,
+      replaceLink: true,
+      expectedCurrentVersion: '1.1.0',
+      expectedPinRevision: 'abc123pin',
+    });
+
+    expect(client.fetchUx).toHaveBeenCalledWith('/plugins/install-from-registry', {
+      method: 'POST',
+      data: {
+        projectId: 'project-a',
+        spec: '@alice/demo@1.0.0',
+        allowDowngrade: true,
+        replaceLink: true,
+        expectedCurrentVersion: '1.1.0',
+        expectedPinRevision: 'abc123pin',
+      },
+    });
+  });
 });

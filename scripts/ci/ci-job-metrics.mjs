@@ -5,7 +5,7 @@
 //
 // Usage:
 //   node scripts/ci/ci-job-metrics.mjs collect --repo <owner/repo> --workflows <csv> --limit <N> --out <json>
-//   node scripts/ci/ci-job-metrics.mjs report --input <json> [--baseline <json>] [--threshold-pct 20] [--summary-out <md>] [--format markdown|json]
+//   node scripts/ci/ci-job-metrics.mjs report --input <json> [--baseline <json>] [--threshold-pct 20] [--slo <json>] [--slo-out <json>] [--summary-out <md>] [--format markdown|json]
 
 import { execFile } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -211,28 +211,49 @@ function runQueueStartMs(run) {
 
 /**
  * Aggregate per-workflow, per-job, and per-step telemetry from GitHub Actions runs and jobs.
+ * Splits `ci-pr.yml` runs by `event` (`pull_request` / `merge_group`) into sibling entries
+ * (`ci-pr.yml:pull_request`, `ci-pr.yml:merge_group`) alongside overall `ci-pr.yml`, without
+ * double-counting totals, jobs, or steps.
  */
 export function aggregateWorkflowMetrics(runs, jobsByRun) {
   const safeRuns = runs ?? [];
   const workflowBuckets = new Map();
+  const splitBuckets = new Map();
   const jobBuckets = new Map();
   const stepBuckets = new Map();
   const allJobs = [];
 
+  const getOrCreateBucket = (map, key, name) => {
+    let b = map.get(key);
+    if (!b) {
+      b = {
+        workflow: key,
+        name: name ?? key,
+        runs: [],
+        jobs: [],
+        durationsMin: [],
+        queueWaitsMin: [],
+      };
+      map.set(key, b);
+    }
+    return b;
+  };
+
   for (const run of safeRuns) {
     const workflow = workflowIdForRun(run);
-    const bucket = workflowBuckets.get(workflow) ?? {
-      workflow,
-      name: run.name ?? workflow,
-      runs: [],
-      jobs: [],
-      durationsMin: [],
-      queueWaitsMin: [],
-    };
+    const bucket = getOrCreateBucket(workflowBuckets, workflow, run.name ?? workflow);
     bucket.runs.push(run);
+
+    const splitKey =
+      workflow === 'ci-pr.yml' && (run.event === 'pull_request' || run.event === 'merge_group')
+        ? `${workflow}:${run.event}`
+        : null;
+    const splitBucket = splitKey ? getOrCreateBucket(splitBuckets, splitKey, `${run.name ?? workflow} (${run.event})`) : null;
+    if (splitBucket) splitBucket.runs.push(run);
 
     const jobs = getJobsForRun(jobsByRun, run.id);
     bucket.jobs.push(...jobs);
+    if (splitBucket) splitBucket.jobs.push(...jobs);
     allJobs.push(...jobs);
 
     const startedJobs = jobs
@@ -243,22 +264,29 @@ export function aggregateWorkflowMetrics(runs, jobsByRun) {
     if (startedJobs.length > 0 && !Number.isNaN(queuedAt)) {
       const firstStart = Math.min(...startedJobs.map((t) => t.start));
       if (firstStart >= queuedAt) {
-        bucket.queueWaitsMin.push((firstStart - queuedAt) / MINUTE);
+        const waitMin = (firstStart - queuedAt) / MINUTE;
+        bucket.queueWaitsMin.push(waitMin);
+        if (splitBucket) splitBucket.queueWaitsMin.push(waitMin);
       }
     }
 
     if (run.conclusion === 'success' || run.conclusion === 'failure' || run.conclusion === 'timed_out') {
       const timedJobs = startedJobs.filter((t) => !Number.isNaN(t.end) && t.end >= t.start && t.conclusion !== 'cancelled');
+      let durationMin = null;
       if (timedJobs.length > 0) {
         const firstStart = Math.min(...timedJobs.map((t) => t.start));
         const lastEnd = Math.max(...timedJobs.map((t) => t.end));
-        bucket.durationsMin.push((lastEnd - firstStart) / MINUTE);
+        durationMin = (lastEnd - firstStart) / MINUTE;
       } else {
         const fallbackStart = ms(run.run_started_at ?? run.created_at);
         const fallbackEnd = ms(run.updated_at);
         if (!Number.isNaN(fallbackStart) && !Number.isNaN(fallbackEnd) && fallbackEnd >= fallbackStart) {
-          bucket.durationsMin.push((fallbackEnd - fallbackStart) / MINUTE);
+          durationMin = (fallbackEnd - fallbackStart) / MINUTE;
         }
+      }
+      if (durationMin !== null) {
+        bucket.durationsMin.push(durationMin);
+        if (splitBucket) splitBucket.durationsMin.push(durationMin);
       }
     }
 
@@ -304,8 +332,6 @@ export function aggregateWorkflowMetrics(runs, jobsByRun) {
         stepBuckets.set(stepKey, sb);
       }
     }
-
-    workflowBuckets.set(workflow, bucket);
   }
 
   const jobs = [...jobBuckets.values()]
@@ -347,28 +373,31 @@ export function aggregateWorkflowMetrics(runs, jobsByRun) {
     })
     .sort((a, b) => (b.durationSec.p95 ?? -1) - (a.durationSec.p95 ?? -1) || (b.durationSec.p50 ?? -1) - (a.durationSec.p50 ?? -1) || (b.durationSec.max ?? -1) - (a.durationSec.max ?? -1));
 
-  const workflows = [...workflowBuckets.values()]
-    .map((wb) => {
-      const conclusions = countConclusions(wb.runs);
-      const evaluated = conclusions.success + conclusions.failure + conclusions.timed_out;
-      const flake = computeFlakeStats(wb.runs);
-      const billable = estimateBillableMinutes(wb.jobs);
-      return {
-        workflow: wb.workflow,
-        name: wb.name,
-        runs: wb.runs.length,
-        conclusions,
-        failureRate: rate(conclusions.failure + conclusions.timed_out, evaluated),
-        cancelRate: rate(conclusions.cancelled, wb.runs.length),
-        retriedRuns: flake.retriedRuns,
-        flakyRuns: flake.flakyRuns,
-        flakyShas: flake.flakyShas,
-        flakeRate: flake.flakeRate,
-        durationMin: computePercentiles(wb.durationsMin),
-        queueWaitMin: computePercentiles(wb.queueWaitsMin),
-        billable,
-      };
-    })
+  const summarizeBucket = (wb) => {
+    const conclusions = countConclusions(wb.runs);
+    const evaluated = conclusions.success + conclusions.failure + conclusions.timed_out;
+    const flake = computeFlakeStats(wb.runs);
+    const billable = estimateBillableMinutes(wb.jobs);
+    return {
+      workflow: wb.workflow,
+      name: wb.name,
+      runs: wb.runs.length,
+      conclusions,
+      failureRate: rate(conclusions.failure + conclusions.timed_out, evaluated),
+      cancelRate: rate(conclusions.cancelled, wb.runs.length),
+      retriedRuns: flake.retriedRuns,
+      flakyRuns: flake.flakyRuns,
+      flakyShas: flake.flakyShas,
+      flakeRate: flake.flakeRate,
+      durationMin: computePercentiles(wb.durationsMin),
+      queueWaitMin: computePercentiles(wb.queueWaitsMin),
+      billable,
+    };
+  };
+
+  const primaryWorkflows = [...workflowBuckets.values()].map(summarizeBucket);
+  const splitWorkflows = [...splitBuckets.values()].map(summarizeBucket);
+  const workflows = [...primaryWorkflows, ...splitWorkflows]
     .sort((a, b) => b.billable.totalBillableMinutes - a.billable.totalBillableMinutes || a.workflow.localeCompare(b.workflow));
 
   const totalConclusions = countConclusions(safeRuns);
@@ -380,7 +409,7 @@ export function aggregateWorkflowMetrics(runs, jobsByRun) {
   let totalFlakyRuns = 0;
   let totalRetriedRuns = 0;
   let totalFlakyShas = 0;
-  for (const wf of workflows) {
+  for (const wf of primaryWorkflows) {
     totalFlakyRuns += wf.flakyRuns;
     totalRetriedRuns += wf.retriedRuns;
     totalFlakyShas += wf.flakyShas;
@@ -493,17 +522,136 @@ export function detectRegressions(current, baseline, thresholdPct = 20) {
   });
 }
 
+function classifySloStatus(value, def) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return 'NO_DATA';
+  if (def.direction === 'gte') {
+    if (value >= def.target) return 'GREEN';
+    if (value <= def.breach) return 'BREACH';
+    if (value <= def.warn) return 'WARN';
+    return 'GREEN';
+  }
+  // default: 'lte' (lower is better)
+  if (value <= def.target) return 'GREEN';
+  if (value >= def.breach) return 'BREACH';
+  if (value >= def.warn) return 'WARN';
+  return 'GREEN';
+}
+
+function evaluatedCount(entry) {
+  const c = entry?.conclusions;
+  if (!c) return 0;
+  return (c.success ?? 0) + (c.failure ?? 0) + (c.timed_out ?? 0);
+}
+
+/**
+ * Evaluate a telemetry report against the CI/CD SLO contract (`scripts/ci/ci-slo.json`)
+ * and produce a `kb.ci-slo-snapshot/v1` snapshot with per-metric traffic-light status.
+ */
+export function evaluateSlo(report, sloContract) {
+  const metrics = unwrapMetrics(report);
+  const workflows = metrics?.workflows ?? [];
+  const totals = metrics?.totals ?? {};
+  const byWf = new Map(workflows.map((w) => [w.workflow, w]));
+
+  const prWf = byWf.get('ci-pr.yml:pull_request') ?? byWf.get('ci-pr.yml') ?? null;
+  const mqWf = byWf.get('ci-pr.yml:merge_group') ?? null;
+  const ciWf = byWf.get('ci.yml') ?? null;
+  const nightlyWf = byWf.get('nightly-user-journey.yml') ?? null;
+  const canaryDeliverWf = byWf.get('release-deliver-canary.yml') ?? null;
+  const releaseTrainWf = byWf.get('release-train.yml') ?? null;
+
+  const values = {
+    pr_small_p50_min: prWf?.durationMin?.p50 ?? null,
+    pr_small_p95_min: prWf?.durationMin?.p95 ?? null,
+    mq_p50_min: mqWf?.durationMin?.p50 ?? null,
+    mq_p95_min: mqWf?.durationMin?.p95 ?? null,
+    mq_wait_p95_min: mqWf?.queueWaitMin?.p95 ?? null,
+    mq_first_pass_rate_pct: mqWf && evaluatedCount(mqWf) > 0 ? round2((1 - mqWf.failureRate) * 100) : null,
+    master_p50_min: ciWf?.durationMin?.p50 ?? null,
+    master_p95_min: ciWf?.durationMin?.p95 ?? null,
+    master_green_uptime_pct: ciWf && evaluatedCount(ciWf) > 0 ? round2((1 - ciWf.failureRate) * 100) : null,
+    nightly_p95_min: nightlyWf?.durationMin?.p95 ?? null,
+    canary_deliver_p95_min: canaryDeliverWf?.durationMin?.p95 ?? null,
+    stable_p50_min: releaseTrainWf?.durationMin?.p50 ?? null,
+    stable_p95_min: releaseTrainWf?.durationMin?.p95 ?? null,
+    flake_rate_pct: evaluatedCount(totals) > 0 ? round2(totals.flakeRate * 100) : null,
+    cache_usage_gb: typeof report?.cacheUsage?.gb === 'number' ? report.cacheUsage.gb : null,
+    pr_runner_min: prWf && prWf.runs > 0 ? round2(prWf.billable.totalBillableMinutes / prWf.runs) : null,
+    mq_runner_min: mqWf && mqWf.runs > 0 ? round2(mqWf.billable.totalBillableMinutes / mqWf.runs) : null,
+    macos_billing_share_pct: (totals?.billable?.totalBillableMinutes ?? 0) > 0 ? totals.billable.macosSharePct : null,
+  };
+
+  const evaluated = [];
+  const summary = { green: 0, warn: 0, breach: 0, noData: 0, total: 0 };
+  for (const [id, def] of Object.entries(sloContract?.metrics ?? {})) {
+    const rawValue = Object.hasOwn(values, id) ? values[id] : null;
+    const value = typeof rawValue === 'number' && Number.isFinite(rawValue) ? round2(rawValue) : null;
+    const status = classifySloStatus(value, def);
+    summary.total += 1;
+    if (status === 'GREEN') summary.green += 1;
+    else if (status === 'WARN') summary.warn += 1;
+    else if (status === 'BREACH') summary.breach += 1;
+    else summary.noData += 1;
+    evaluated.push({
+      id,
+      group: def.group,
+      label: def.label,
+      value,
+      unit: def.unit,
+      status,
+      target: def.target,
+      warn: def.warn,
+      breach: def.breach,
+    });
+  }
+
+  const overallStatus = summary.breach > 0
+    ? 'BREACH'
+    : summary.warn > 0
+      ? 'WARN'
+      : summary.green > 0
+        ? 'GREEN'
+        : 'NO_DATA';
+  const rawCache = report?.cacheUsage;
+  const cacheUsage = rawCache
+    && typeof rawCache.bytes === 'number' && Number.isFinite(rawCache.bytes) && rawCache.bytes >= 0
+    && typeof rawCache.gb === 'number' && Number.isFinite(rawCache.gb) && rawCache.gb >= 0
+    && typeof rawCache.count === 'number' && Number.isInteger(rawCache.count) && rawCache.count >= 0
+    ? { bytes: rawCache.bytes, gb: rawCache.gb, count: rawCache.count }
+    : undefined;
+
+  return {
+    schemaVersion: 'kb.ci-slo-snapshot/v1',
+    generatedAt: report?.generatedAt ?? new Date().toISOString(),
+    repo: report?.repo ?? 'unknown',
+    windowDays: sloContract?.windowDays ?? 7,
+    overallStatus,
+    summary,
+    ...(cacheUsage ? { cacheUsage } : {}),
+    metrics: evaluated,
+  };
+}
+
 const fmt = (value, suffix = '') => (value === null || value === undefined ? 'n/a' : `${value}${suffix}`);
 const fmtPct = (ratio) => (ratio === null || ratio === undefined ? 'n/a' : `${round2(ratio * 100)}%`);
 const esc = (value) => String(value ?? '').replace(/[|]/g, '\\|').replace(/\r?\n/g, ' ');
+const statusBadge = (status) => {
+  if (status === 'GREEN') return '🟢 GREEN';
+  if (status === 'WARN') return '🟡 WARN';
+  if (status === 'BREACH') return '🔴 BREACH';
+  return '⚪ NO_DATA';
+};
 
 /** Render a Markdown CI telemetry dashboard suitable for $GITHUB_STEP_SUMMARY. */
-export function formatMetricsMarkdown(report, regressions = []) {
+export function formatMetricsMarkdown(report, regressions = [], sloSnapshot = null) {
   const metrics = unwrapMetrics(report);
   const metaRepo = report?.repo ?? 'unknown';
   const metaDate = report?.generatedAt ? String(report.generatedAt).slice(0, 19).replace('T', ' ') + 'Z' : 'n/a';
   const limitLabel = report?.limit ? ` · limit=${report.limit}/workflow` : '';
   const { totals, workflows = [], topSlowestJobs = [], topSlowestSteps = [] } = metrics;
+  const cacheLabel = report?.cacheUsage
+    ? `${fmt(report.cacheUsage.gb, ' GB')} (${report.cacheUsage.count} caches)`
+    : 'n/a';
 
   const lines = [
     `## CI Job & Step Telemetry — ${esc(metaRepo)}`,
@@ -517,14 +665,36 @@ export function formatMetricsMarkdown(report, regressions = []) {
     `| Completed runs analyzed | ${totals.runs} (${totals.jobs} jobs) |`,
     `| Total wall time | ${fmt(totals.billable.totalWallMinutes, ' min')} |`,
     `| Estimated billable minutes | **${fmt(totals.billable.totalBillableMinutes, ' min')}** (macOS: ${fmt(totals.billable.macosSharePct, '%')}) |`,
+    `| Actions cache usage | ${cacheLabel} |`,
     `| Failure rate | ${fmtPct(totals.failureRate)} (${totals.conclusions.failure + totals.conclusions.timed_out}/${totals.conclusions.success + totals.conclusions.failure + totals.conclusions.timed_out}) |`,
     `| Cancel rate | ${fmtPct(totals.cancelRate)} (${totals.conclusions.cancelled}/${totals.runs}) |`,
     `| Flake rate | ${fmtPct(totals.flakeRate)} (${totals.flakyRuns} flaky runs, ${totals.retriedRuns} retried, ${totals.flakyShas} flaky SHAs) |`,
     `| Queue wait (p50 / p95) | ${fmt(totals.queueWaitMin.p50, ' min')} / ${fmt(totals.queueWaitMin.p95, ' min')} |`,
     '',
+  ];
+
+  if (sloSnapshot?.metrics?.length) {
+    lines.push(
+      '### SLO Status',
+      '',
+      `Summary: ${sloSnapshot.summary.green} GREEN · ${sloSnapshot.summary.warn} WARN · ${sloSnapshot.summary.breach} BREACH · ${sloSnapshot.summary.noData} NO_DATA`,
+      '',
+      '| Status | Group | Metric | Value | Target | Warn | Breach |',
+      '|---|---|---|---:|---:|---:|---:|',
+    );
+    for (const m of sloSnapshot.metrics) {
+      const valStr = m.value === null || m.value === undefined ? 'n/a' : `${m.value} ${m.unit}`;
+      lines.push(
+        `| ${statusBadge(m.status)} | ${esc(m.group)} | ${esc(m.label)} | ${valStr} | ${m.target} ${m.unit} | ${m.warn} ${m.unit} | ${m.breach} ${m.unit} |`,
+      );
+    }
+    lines.push('');
+  }
+
+  lines.push(
     '### Regression Check',
     '',
-  ];
+  );
 
   if (regressions.length === 0) {
     lines.push('No regressions detected against baseline.');
@@ -607,37 +777,78 @@ async function mapLimit(items, fn, concurrency = CONCURRENCY) {
   return results;
 }
 
+const RETRYABLE_HTTP_STATUSES = new Set([429, 500, 502, 503, 504]);
+const MAX_RETRY_DELAY_MS = 30_000;
+
+function parseRetryAfterMs(headerValue) {
+  if (!headerValue) return null;
+  const seconds = Number(headerValue);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(seconds * SECOND, MAX_RETRY_DELAY_MS);
+  }
+  return null;
+}
+
+function isRetryableGhError(err) {
+  const detail = `${err?.stderr ?? ''} ${err?.message ?? ''}`;
+  return /\bHTTP\s+(?:429|500|502|503|504)\b|\b(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up)\b/i.test(detail);
+}
+
 /**
  * Create a read-only GitHub API client. Uses native fetch with GITHUB_TOKEN/GH_TOKEN
  * when provided (ideal for GitHub Actions), falling back to `gh api` locally.
  */
-export function createGitHubClient(env = process.env) {
+export function createGitHubClient(env = process.env, options = {}) {
+  const maxAttempts = Math.max(1, options.maxAttempts ?? 4);
+  const baseDelayMs = Math.max(0, options.baseDelayMs ?? 1000);
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const sleepImpl = options.sleepImpl ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const token = env.GITHUB_TOKEN || env.GH_TOKEN;
   const apiBase = (env.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, '');
   if (token) {
     return {
       async json(path) {
         const cleanPath = path.replace(/^\/+/, '');
-        const res = await fetch(`${apiBase}/${cleanPath}`, {
-          headers: {
-            Accept: 'application/vnd.github+json',
-            Authorization: `Bearer ${token}`,
-            'X-GitHub-Api-Version': '2022-11-28',
-            'User-Agent': 'kb-labs-ci-job-metrics',
-          },
-        });
-        if (!res.ok) {
+        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+          let res;
+          try {
+            res = await fetchImpl(`${apiBase}/${cleanPath}`, {
+              headers: {
+                Accept: 'application/vnd.github+json',
+                Authorization: `Bearer ${token}`,
+                'X-GitHub-Api-Version': '2022-11-28',
+                'User-Agent': 'kb-labs-ci-job-metrics',
+              },
+            });
+          } catch (err) {
+            if (attempt >= maxAttempts) throw err;
+            await sleepImpl(Math.min(baseDelayMs * 2 ** (attempt - 1), MAX_RETRY_DELAY_MS));
+            continue;
+          }
+          if (res.ok) return res.json();
           const text = await res.text().catch(() => '');
+          if (RETRYABLE_HTTP_STATUSES.has(res.status) && attempt < maxAttempts) {
+            const retryAfterMs = parseRetryAfterMs(res.headers?.get?.('retry-after'));
+            const delayMs = retryAfterMs ?? Math.min(baseDelayMs * 2 ** (attempt - 1), MAX_RETRY_DELAY_MS);
+            await sleepImpl(delayMs);
+            continue;
+          }
           throw new Error(`GitHub API GET ${cleanPath} failed: HTTP ${res.status} ${text.slice(0, 200)}`);
         }
-        return res.json();
       },
     };
   }
   return {
     async json(path) {
-      const { stdout } = await execFileAsync('gh', ['api', path], { maxBuffer: 256 * 1024 * 1024 });
-      return JSON.parse(stdout);
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          const { stdout } = await execFileAsync('gh', ['api', path], { maxBuffer: 256 * 1024 * 1024 });
+          return JSON.parse(stdout);
+        } catch (err) {
+          if (!isRetryableGhError(err) || attempt >= maxAttempts) throw err;
+          await sleepImpl(Math.min(baseDelayMs * 2 ** (attempt - 1), MAX_RETRY_DELAY_MS));
+        }
+      }
     },
   };
 }
@@ -669,6 +880,22 @@ async function fetchAllJobsForRun(gh, repo, runId) {
   return jobs;
 }
 
+async function fetchCacheUsage(gh, repo) {
+  try {
+    const data = await gh.json(`repos/${repo}/actions/cache/usage`);
+    const bytes = data?.active_caches_size_in_bytes;
+    const count = data?.active_caches_count;
+    if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return null;
+    return {
+      bytes,
+      gb: round2(bytes / (1024 ** 3)),
+      count: typeof count === 'number' && Number.isFinite(count) ? count : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function collectTelemetry({ gh, repo, workflows, limit = 15, now = new Date() }) {
   const allRuns = [];
   for (const wf of workflows) {
@@ -682,6 +909,7 @@ export async function collectTelemetry({ gh, repo, workflows, limit = 15, now = 
     jobsByRun.set(run.id, jobs);
   });
 
+  const cacheUsage = await fetchCacheUsage(gh, repo);
   const metrics = aggregateWorkflowMetrics(allRuns, jobsByRun);
   return {
     schemaVersion: 1,
@@ -689,6 +917,7 @@ export async function collectTelemetry({ gh, repo, workflows, limit = 15, now = 
     repo,
     workflowsRequested: workflows,
     limit,
+    cacheUsage,
     metrics,
   };
 }
@@ -761,14 +990,23 @@ async function main(argv) {
 
     const baseline = flags.baseline ? JSON.parse(readFileSync(flags.baseline, 'utf8')) : null;
     const regressions = baseline ? detectRegressions(report, baseline, thresholdPct) : [];
-    const markdown = formatMetricsMarkdown(report, regressions);
+    if (flags['slo-out'] && !flags.slo) {
+      throw new Error('--slo-out requires --slo');
+    }
+    const sloContract = flags.slo ? JSON.parse(readFileSync(flags.slo, 'utf8')) : null;
+    const sloSnapshot = sloContract ? evaluateSlo(report, sloContract) : null;
+    if (flags['slo-out'] && sloSnapshot) {
+      writeFileEnsuringDir(flags['slo-out'], `${JSON.stringify(sloSnapshot, null, 2)}\n`);
+    }
+    const markdown = formatMetricsMarkdown(report, regressions, sloSnapshot);
 
     if (flags['summary-out']) {
       writeFileEnsuringDir(flags['summary-out'], markdown);
     }
 
     if (format === 'json') {
-      process.stdout.write(`${JSON.stringify({ report, regressions }, null, 2)}\n`);
+      const payload = sloSnapshot ? { report, regressions, slo: sloSnapshot } : { report, regressions };
+      process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
     } else {
       process.stdout.write(markdown);
     }

@@ -1,4 +1,4 @@
-import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
+import { defineHandler, PluginError, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
 import { ProjectMcpService, type McpServerConfig } from '../../mcp/project-service.js';
 import { effectiveInstructions, listInstructionFiles, listSkillSettings, readInstructionFile, setSkillEnabled, writeInstructionFile } from '../../workspace/project-settings.js';
 import { assertHumanOperator, assertProjectPluginsWrite, assertSafeMcpTarget, isSecuredMode } from './operator-gate.js';
@@ -37,7 +37,7 @@ export const setSkillHandler = defineHandler({
     assertProjectPluginsWrite(ctx);
     const name = param(input, 'name');
     const enabled = body(input).enabled;
-    if (typeof enabled !== 'boolean') { throw new Error('Provide enabled.'); }
+    if (typeof enabled !== 'boolean') { throw new PluginError('Provide enabled.', 'KB_RUNTIME_INPUT_INVALID'); }
     setSkillEnabled(ctx.cwd, name, enabled);
     return { skill: listSkillSettings(ctx.cwd).find(item => item.name === name) };
   },

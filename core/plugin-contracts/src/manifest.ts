@@ -66,9 +66,9 @@ export interface StudioConfig {
   settings?: StudioSettingsRef;
 }
 
-/** Optional remote modules for contextual navigation. */
+/** Optional remote modules for contextual navigation and/or headless attention badges. */
 export interface StudioPanelEntry {
-  entry: string;
+  entry?: string;
   attentionEntry?: string;
   /** Required caller RBAC capabilities (short slugs or canonical permission IDs). */
   requiredPermissions?: readonly string[];

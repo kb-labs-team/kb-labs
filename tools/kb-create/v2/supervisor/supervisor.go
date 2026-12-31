@@ -32,10 +32,13 @@ type Supervisor struct {
 	// launcher redirects to the supervisor log.
 	Log io.Writer
 
-	// Optional hooks for unit testing async restart & rollback semantics.
-	QueryActiveWork func(context.Context) ([]host.ActiveWorkItem, error)
-	RestartHost     func(context.Context) (host.Info, host.Runner, error)
-	VerifyHost      func(ctx context.Context, info host.Info, priorBootID, targetConfigRevision string) (newBootID, activeConfigRevision string, err error)
+	// Optional hooks for unit testing async restart, updates & rollback semantics.
+	QueryActiveWork  func(context.Context) ([]host.ActiveWorkItem, error)
+	RestartHost      func(context.Context) (host.Info, host.Runner, error)
+	VerifyHost       func(ctx context.Context, info host.Info, priorBootID, targetConfigRevision string) (newBootID, activeConfigRevision string, err error)
+	VerifyHostFull   func(ctx context.Context, info host.Info, priorBootID, targetConfigRevision, targetVersion string) (host.HealthDetails, error)
+	RunUpdate        func(ctx context.Context, req control.ApplyUpdateRequest) (installedVersion string, err error)
+	RollbackPlatform func(ctx context.Context, op control.RestartOperation) (restoredVersion string, err error)
 
 	// mu guards Runner and exit; a control restart holds it for the whole swap
 	// so the exit watcher never mistakes an intended stop for a death.
@@ -43,7 +46,9 @@ type Supervisor struct {
 	exit     ExitRecord
 	identity Record
 	changed  chan struct{}
-	async    asyncRestartState
+	async          asyncRestartState
+	updateOp       *control.UpdateOperation
+	updateInFlight bool
 }
 
 // A host child that dies unexpectedly is restarted at most MaxRestarts times
@@ -127,6 +132,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		CommitRestart:        s.commitRestart,
 		GetRestartOperation:  s.getRestartOperation,
 		LastRestartOperation: s.lastRestartOperation,
+		ApplyUpdate:          s.applyUpdate,
+		GetUpdateOperation:   s.getUpdateOperation,
 	}
 	if err := server.Start(); err != nil {
 		_, _ = s.Runner.Stop(context.Background())
@@ -321,17 +328,110 @@ func (s *Supervisor) restart(ctx context.Context, interrupt bool) (control.Resta
 		return control.RestartResponse{}, fmt.Errorf("supervisor restart requires the platform process runner")
 	}
 	if !interrupt && !childExited(previous) {
+		drainToken, tokenErr := host.NewDrainToken()
+		if tokenErr != nil {
+			return control.RestartResponse{}, tokenErr
+		}
+		if drainErr := previous.Drain(ctx, drainToken); drainErr != nil {
+			return control.RestartResponse{}, drainErr
+		}
+		undrainNeeded := true
+		defer func() {
+			if undrainNeeded {
+				undrainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = previous.Undrain(undrainCtx, drainToken)
+			}
+		}()
 		items, queryErr := previous.QueryActiveWork(ctx)
 		if queryErr != nil {
 			return control.RestartResponse{}, queryErr
 		}
 		if len(items) > 0 {
 			interruptCommand := contracts.ShellCommand("kb-create", "restart", "--platform-root", s.PlatformRoot, "--interrupt")
-			failure, err := host.RestartWorkInFlight(items, interruptCommand)
+			failure, err := host.HostActiveWork(items, interruptCommand)
 			if err != nil {
 				return control.RestartResponse{}, err
 			}
 			return control.RestartResponse{}, failure
+		}
+		_ = s.reconcileUpdateOpLocked()
+		_ = s.reconcileAbandonedStagingLocked(true)
+		if s.updateOp != nil && s.updateOp.Phase == "staging" && s.updateInFlight {
+			return control.RestartResponse{}, contracts.NewDiag(
+				"KB_UPDATE_CONFLICT",
+				fmt.Sprintf("Cannot restart while platform update %s is staging.", s.updateOp.OperationID),
+				"Wait for staging to finish before restarting.",
+				nil,
+			)
+		}
+		pendingUpdateID := ""
+		pendingTargetVersion := ""
+		priorBootID := ""
+		if s.updateOp != nil && s.updateOp.Phase == "pendingRestart" {
+			pendingUpdateID = s.updateOp.OperationID
+			if s.updateOp.InstalledVersion != "" {
+				pendingTargetVersion = s.updateOp.InstalledVersion
+			} else {
+				pendingTargetVersion = s.updateOp.TargetVersion
+			}
+			if previous.Spec.HealthURL != "" {
+				if priorDetails, pErr := host.ProbeHealthDetails(ctx, nil, previous.Spec.HealthURL); pErr == nil {
+					priorBootID = priorDetails.BootID
+				}
+			}
+		}
+		savedExit, retired := s.exit, childExited(previous)
+		if retired {
+			s.retireExit()
+		}
+		outcome, err := host.RestartWithRecoveryUsingStop(ctx, s.PlatformRoot, previous,
+			func(stopCtx context.Context, runner *host.ProcessRunner) (host.StopResult, error) {
+				stopped, stopErr := runner.GracefulShutdownWithLease(stopCtx, drainToken)
+				if stopErr == nil {
+					// Once /v1/shutdown returned 200 OK the host is permanently shutting down.
+					undrainNeeded = false
+				} else {
+					// GracefulShutdownWithLease already attempted best-effort undrain without OS signals.
+					undrainNeeded = false
+				}
+				return stopped, stopErr
+			},
+			func(ctx context.Context, runner *host.ProcessRunner) (host.Info, error) {
+				if prepareErr := s.prepareHostStart(runner); prepareErr != nil {
+					return host.Info{}, prepareErr
+				}
+				if pendingUpdateID != "" {
+					runner.DeferHealthyRecord = true
+				}
+				return runner.Start(ctx)
+			})
+		return s.finishRestart(ctx, outcome, err, pendingUpdateID, pendingTargetVersion, priorBootID, savedExit, retired)
+	}
+	_ = s.reconcileUpdateOpLocked()
+	_ = s.reconcileAbandonedStagingLocked(true)
+	if s.updateOp != nil && s.updateOp.Phase == "staging" && s.updateInFlight {
+		return control.RestartResponse{}, contracts.NewDiag(
+			"KB_UPDATE_CONFLICT",
+			fmt.Sprintf("Cannot restart while platform update %s is staging.", s.updateOp.OperationID),
+			"Wait for staging to finish before restarting.",
+			nil,
+		)
+	}
+	pendingUpdateID := ""
+	pendingTargetVersion := ""
+	priorBootID := ""
+	if s.updateOp != nil && s.updateOp.Phase == "pendingRestart" {
+		pendingUpdateID = s.updateOp.OperationID
+		if s.updateOp.InstalledVersion != "" {
+			pendingTargetVersion = s.updateOp.InstalledVersion
+		} else {
+			pendingTargetVersion = s.updateOp.TargetVersion
+		}
+		if previous.Spec.HealthURL != "" {
+			if priorDetails, pErr := host.ProbeHealthDetails(ctx, nil, previous.Spec.HealthURL); pErr == nil {
+				priorBootID = priorDetails.BootID
+			}
 		}
 	}
 	savedExit, retired := s.exit, childExited(previous)
@@ -343,8 +443,48 @@ func (s *Supervisor) restart(ctx context.Context, interrupt bool) (control.Resta
 			if prepareErr := s.prepareHostStart(runner); prepareErr != nil {
 				return host.Info{}, prepareErr
 			}
+			if pendingUpdateID != "" {
+				runner.DeferHealthyRecord = true
+			}
 			return runner.Start(ctx)
 		})
+	return s.finishRestart(ctx, outcome, err, pendingUpdateID, pendingTargetVersion, priorBootID, savedExit, retired)
+}
+
+func (s *Supervisor) finishRestart(
+	ctx context.Context,
+	outcome host.RestartOutcome,
+	err error,
+	pendingUpdateID, pendingTargetVersion, priorBootID string,
+	savedExit ExitRecord,
+	retired bool,
+) (control.RestartResponse, error) {
+	if pendingUpdateID != "" && err == nil {
+		details, probeErr := host.ProbeHealthDetails(ctx, nil, outcome.Info.HealthURL)
+		bootUnchanged := priorBootID != "" && details.BootID == priorBootID
+		if probeErr != nil || details.BootID == "" || bootUnchanged || details.RunningVersion == "" || (pendingTargetVersion != "" && details.RunningVersion != pendingTargetVersion) {
+			reason := fmt.Sprintf("CLI restart did not verify expected platform version %q (observed %q, bootId %q, priorBootId %q).", pendingTargetVersion, details.RunningVersion, details.BootID, priorBootID)
+			if probeErr != nil {
+				reason = host.SanitizeRestartFailure(probeErr, nil)
+			}
+			_ = s.syncUpdateOperationFromRestartLocked(pendingUpdateID, "failed", reason, details.RunningVersion)
+			err = contracts.NewDiag("KB_UPDATE_VERIFY_FAILED", reason, "Run `kb-create doctor` or inspect the host logs before retrying.", probeErr)
+		} else if outcome.Runner != nil {
+			if confirmErr := outcome.Runner.ConfirmHealthy(); confirmErr != nil {
+				reason := fmt.Sprintf("Failed to promote verified version root: %v", confirmErr)
+				_ = s.syncUpdateOperationFromRestartLocked(pendingUpdateID, "failed", reason, details.RunningVersion)
+				err = contracts.NewDiag("KB_UPDATE_VERIFY_FAILED", reason, "Run `kb-create doctor` or inspect the host logs before retrying.", confirmErr)
+			} else if persistErr := s.syncUpdateOperationFromRestartLocked(pendingUpdateID, "succeeded", "", details.RunningVersion); persistErr != nil {
+				reason := fmt.Sprintf("Failed to persist verified update completion: %v", persistErr)
+				err = contracts.NewDiag("KB_UPDATE_VERIFY_FAILED", reason, "Run `kb-create doctor` or inspect the host logs before retrying.", persistErr)
+			}
+		} else if persistErr := s.syncUpdateOperationFromRestartLocked(pendingUpdateID, "succeeded", "", details.RunningVersion); persistErr != nil {
+			reason := fmt.Sprintf("Failed to persist verified update completion: %v", persistErr)
+			err = contracts.NewDiag("KB_UPDATE_VERIFY_FAILED", reason, "Run `kb-create doctor` or inspect the host logs before retrying.", persistErr)
+		}
+	} else if pendingUpdateID != "" && err != nil {
+		_ = s.syncUpdateOperationFromRestartLocked(pendingUpdateID, "failed", host.SanitizeRestartFailure(err, nil), "")
+	}
 	if outcome.Runner != nil {
 		s.Runner = outcome.Runner
 		s.exit.Restarts = nil

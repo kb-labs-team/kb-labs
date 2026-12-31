@@ -7,7 +7,7 @@ import {
   UIEmptyState,
   UIErrorState,
   UIIcon,
-  UISkeleton,
+  UISkeletonList,
   UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { AVAILABLE_ICONS } from '@/components/ui';
@@ -107,7 +107,14 @@ export function InstalledAppsWidget() {
   return (
     <UICard title={title} className={styles.card} data-testid="dashboard-installed-apps">
       {registryLoading && apps.length === 0 ? (
-        <UISkeleton active lines={4} />
+        <UISkeletonList
+          rows={4}
+          avatar="square"
+          trailing="meta"
+          bordered={false}
+          compact
+          label={t('dashboard.apps.loading', undefined, 'Loading apps…')}
+        />
       ) : registryError && apps.length === 0 ? (
         <UIErrorState
           title={t('dashboard.apps.errorTitle', undefined, 'Apps unavailable')}
@@ -118,7 +125,8 @@ export function InstalledAppsWidget() {
         />
       ) : apps.length === 0 ? (
         <UIEmptyState
-          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          compact
+          icon={<UIIcon name="blocks" size="base" />}
           description={t('dashboard.apps.empty', undefined, 'No Studio apps installed for this project yet.')}
         />
       ) : (
@@ -137,7 +145,6 @@ export function InstalledAppsWidget() {
                   </UITooltip>
                 </span>
                 {app.version && <span className={styles.version}>{app.version}</span>}
-                <UIIcon name="arrow-right" size="xs" />
               </Link>
             );
           })}
@@ -150,8 +157,8 @@ export function InstalledAppsWidget() {
             {t('dashboard.apps.footerNote', undefined, 'CLI plugins and adapters live in Marketplace')}
           </span>
           <Link to="/marketplace" className={styles.footerLink}>
+            <UIIcon name="store" size="xs" />
             <span>{t('dashboard.apps.openMarketplace', undefined, 'Open Marketplace')}</span>
-            <UIIcon name="arrow-right" size="xs" />
           </Link>
         </footer>
       )}

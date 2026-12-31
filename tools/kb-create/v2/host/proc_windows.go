@@ -8,19 +8,35 @@ import (
 )
 
 func TerminateProcessIfIdentity(pid int, processIdentity string) bool {
-	return signalWithProcessIdentity(pid, processIdentity, func() error { return child.TerminateTree(pid) })
+	return signalPIDWithIdentity(pid, processIdentity, "") == nil
 }
 
 func KillProcessIfIdentity(pid int, processIdentity string) bool {
-	return signalWithProcessIdentity(pid, processIdentity, func() error { return child.KillTree(pid) })
+	return signalPIDWithIdentity(pid, processIdentity, "") == nil
 }
 
 func TerminateProcessGroupIfIdentity(pid int, processIdentity string) bool {
-	return TerminateProcessIfIdentity(pid, processIdentity)
+	return signalProcessGroupWithIdentity(pid, processIdentity, "", func() error { return child.TerminateTree(pid) }) == nil
 }
 
 func KillProcessGroupIfIdentity(pid int, processIdentity string) bool {
-	return KillProcessIfIdentity(pid, processIdentity)
+	return signalProcessGroupWithIdentity(pid, processIdentity, "", func() error { return child.KillTree(pid) }) == nil
+}
+
+func TerminateProcessGroupVerified(pid int, processIdentity, platformRoot string) error {
+	return signalProcessGroupWithIdentity(pid, processIdentity, platformRoot, func() error { return child.TerminateTree(pid) })
+}
+
+func KillProcessGroupVerified(pid int, processIdentity, platformRoot string) error {
+	return signalProcessGroupWithIdentity(pid, processIdentity, platformRoot, func() error { return child.KillTree(pid) })
+}
+
+func TerminateProcessVerified(pid int, processIdentity, platformRoot string) error {
+	return signalPIDWithIdentity(pid, processIdentity, platformRoot)
+}
+
+func KillProcessVerified(pid int, processIdentity, platformRoot string) error {
+	return signalPIDWithIdentity(pid, processIdentity, platformRoot)
 }
 
 func ProcessAlive(pid int) bool { return processAlive(pid) }

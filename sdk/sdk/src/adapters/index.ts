@@ -144,8 +144,22 @@ export type {
   LogSearchResult,
   LogStats,
 } from '@kb-labs/core-platform/adapters';
-export { generateLogId, LOG_CONTEXT_FIELDS } from '@kb-labs/core-platform/adapters';
-export type { LogContextField } from '@kb-labs/core-platform/adapters';
+export {
+  generateLogId,
+  LOG_COLLECTION_INDEXES,
+  LOG_COLLECTION_OBSOLETE_INDEXES,
+  LOG_CONTEXT_FIELDS,
+  DEFAULT_LOG_RETENTION_POLICY,
+  normalizeIndexPath,
+  validateObsoleteIndexes,
+  resolveLogRetention,
+  computeLogExpiresAt,
+} from '@kb-labs/core-platform/adapters';
+export type {
+  LogContextField,
+  LogRetentionRule,
+  ResolvedLogRetention,
+} from '@kb-labs/core-platform/adapters';
 
 // Event Bus, Invoke, Artifacts
 export type {

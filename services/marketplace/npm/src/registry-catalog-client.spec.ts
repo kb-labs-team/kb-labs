@@ -145,4 +145,87 @@ describe('RegistryCatalogClient', () => {
     expect(summaries[0]?.identity).toBe('@kb-labs/agents');
     expect(summaries[1]?.identity).toBe('acme/widget');
   });
+
+  // case: S-432.3
+  it('normalizes compatibility metadata to the shared Studio contract and ignores malformed values', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify([
+        {
+          handle: 'kb-labs',
+          name: '@kb-labs/future',
+          fullName: 'kb-labs/@kb-labs/future',
+          identity: '@kb-labs/future',
+          version: '3.0.0',
+          primaryKind: 'plugin',
+          compatibility: {
+            platformRange: '>=3.0.0',
+            sdkRange: '>=2.0.0',
+            compatible: false,
+            reason: 'Requires Platform 3.x API',
+          },
+        },
+        {
+          handle: 'kb-labs',
+          name: '@kb-labs/legacy-compat',
+          fullName: 'kb-labs/@kb-labs/legacy-compat',
+          identity: '@kb-labs/legacy-compat',
+          version: '2.0.0',
+          primaryKind: 'plugin',
+          compatibility: {
+            minPlatformVersion: '2.5.0',
+            maxPlatformVersion: '2.9.9',
+            reason: 'Legacy bounds',
+          },
+        },
+        {
+          handle: 'kb-labs',
+          name: '@kb-labs/bad-compat',
+          fullName: 'kb-labs/@kb-labs/bad-compat',
+          identity: '@kb-labs/bad-compat',
+          version: '1.0.0',
+          primaryKind: 'plugin',
+          compatibility: { platform: 123, empty: 'ignored' },
+        },
+      ]), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        authorHandle: 'kb-labs',
+        name: '@kb-labs/future',
+        primaryKind: 'plugin',
+        meta: {
+          name: '@kb-labs/future',
+          identity: '@kb-labs/future',
+          version: '3.0.0',
+          compatibility: {
+            platform: '>=3.0.0',
+            maxPlatformVersion: '4.0.0',
+          },
+        },
+        versions: [{
+          version: '3.0.0',
+          publishedAt: '2026-01-01T00:00:00Z',
+          integrity: 'sha256-future',
+          primaryKind: 'plugin',
+        }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new RegistryCatalogClient('https://api.example.test/api/v1/registry');
+
+    const summaries = await client.listPackages();
+    expect(summaries[0]?.compatibility).toEqual({
+      platformRange: '>=3.0.0',
+      sdkRange: '>=2.0.0',
+      compatible: false,
+      reason: 'Requires Platform 3.x API',
+    });
+    expect(summaries[1]?.compatibility).toEqual({
+      platformRange: '>=2.5.0 <=2.9.9',
+      reason: 'Legacy bounds',
+    });
+    expect(summaries[2]).not.toHaveProperty('compatibility');
+
+    const pkg = await client.getPackage('kb-labs', '@kb-labs/future');
+    expect(pkg?.meta.compatibility).toEqual({
+      platformRange: '>=3.0.0',
+    });
+  });
 });

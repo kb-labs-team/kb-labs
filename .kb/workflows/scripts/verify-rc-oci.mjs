@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { verifyCandidateBundle } from '../../../plugins/release/dist/shared/candidate-bundle.js';
 import { verifyMarketplaceBundleBinding } from '../../../tools/kb-create/scripts/deliver-marketplace-candidate.mjs';
+import { readMarketplaceReleaseManifest } from '../../../tools/kb-create/scripts/marketplace-release-manifest.mjs';
 import { readPlatformReleaseConfig } from '../../../tools/kb-create/scripts/platform-release-config.mjs';
 import { validateMarketplaceArtifact } from '../../../tools/release/verify_release_candidate_artifacts.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -48,7 +49,7 @@ export function verifyRcPayloads(receipt, bundleDigest, candidateZip, marketplac
     }
     const config = readPlatformReleaseConfig(tool('../kb-create/config/platform-release.jsonc'));
     validateMarketplaceArtifact(market, bundle, { candidateId, commitSha: commit, runId, version },
-      config, new Set(artifacts.map(row => row.name)), provenance);
+      config, new Set(artifacts.map(row => row.name)), provenance, { readMarketplaceReleaseManifest });
     return { provenance, indexDigest: actualIndexDigest };
   } finally {
     rmSync(root, { recursive: true, force: true });

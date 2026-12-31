@@ -22,7 +22,7 @@ import {
   UIInputTextArea,
   UIModal,
   UISelect,
-  UISkeleton,
+  UISkeletonList,
   UITag,
   useUIMessage,
   UITooltip,
@@ -414,7 +414,7 @@ export function MarketplaceSourcesTrust({
         </div>
 
         {sourcesQuery.isLoading ? (
-          <div className={styles.skeletonWrap}><UISkeleton active lines={2} /></div>
+          <div className={styles.skeletonWrap}><UISkeletonList rows={2} trailing="badge" bordered={false} compact /></div>
         ) : sourcesQuery.isError ? (
           <UIAlert
             variant="warning"
@@ -460,7 +460,7 @@ export function MarketplaceSourcesTrust({
                     <div className={styles.sourceRowTitle}>
                       <strong>{src.name}</strong>
                       <span className={styles.sourceRowPriority}>#{index + 1}</span>
-                      <UITag color={src.tier === 'official' ? 'blue' : src.tier === 'corporate' ? 'cyan' : 'default'}>
+                      <UITag variant={src.tier === 'official' || src.tier === 'corporate' ? 'info' : 'neutral'}>
                         {src.tier === 'official'
                           ? t('plugins.trust.tierOfficial', undefined, 'Official')
                           : src.tier === 'corporate'
@@ -527,7 +527,7 @@ export function MarketplaceSourcesTrust({
         </div>
 
         {trustQuery.isLoading ? (
-          <div className={styles.skeletonWrap}><UISkeleton active lines={2} /></div>
+          <div className={styles.skeletonWrap}><UISkeletonList rows={2} trailing="badge" bordered={false} compact /></div>
         ) : trustQuery.isError ? (
           <UIAlert
             variant="warning"
@@ -595,7 +595,7 @@ export function MarketplaceSourcesTrust({
                         </Link>
                       </UITooltip>
                       <code className={styles.sourceRowId}>{grant.id}</code>
-                      <UITag color="green">
+                      <UITag variant="success">
                         {grant.mode === 'live-dev-path'
                           ? t('plugins.sources.modeLiveDevPath', undefined, 'Live dev path')
                           : t('plugins.sources.modePinned', { version: grant.version }, 'Pinned v{version}')}

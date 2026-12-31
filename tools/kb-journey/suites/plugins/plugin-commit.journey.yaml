@@ -103,6 +103,39 @@ scenarios:
           contains:
             - '"scope":"root"'
           noSecret: true
+      - id: create-staged-file
+        name: Write a tracked change in the isolated Commit repository
+        fs:
+          action: write
+          path: "${{ vars.repoPath }}/journey-change.txt"
+          content: "change for commit plugin journey\n"
+      - id: stage-file
+        name: Stage journey-change.txt in git
+        git:
+          action: add
+          dir: "${{ vars.repoPath }}"
+          paths:
+            - journey-change.txt
+      - id: git-status-reports-staged
+        name: Verify Commit git-status route reports the real staged file
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/commit/git-status"
+        expect:
+          status: 200
+          contains:
+            - '"path":"journey-change.txt","status":"staged"'
+          noSecret: true
+      - id: plan-before-generate-empty
+        name: Verify Commit plan route reports hasPlan false before plan generation
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/commit/plan"
+        expect:
+          status: 200
+          contains:
+            - '"hasPlan":false'
+          noSecret: true
       - id: internal-prefix-rejected
         name: Confirm internal /api/v1 prefix is not publicly exposed on project REST gateway
         cases:

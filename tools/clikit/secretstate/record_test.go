@@ -124,6 +124,153 @@ func TestSecretStateAccessHasOneRepositoryOwner(t *testing.T) {
 	}
 }
 
+func TestIsPrivateRecordFileAndHasNonIdentitySecrets(t *testing.T) {
+	if !IsPrivateRecordFile("state/secret-state.json") || !IsPrivateRecordFile("state/SECRET-STATE.JSON") {
+		t.Fatalf("expected private record basename to match case-insensitively")
+	}
+	if IsPrivateRecordFile("state/kb.config.jsonc") {
+		t.Fatalf("did not expect kb.config.jsonc to match private record")
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secret-state.json")
+
+	// Missing file is safe.
+	if has, err := HasNonIdentitySecrets(path); err != nil || has {
+		t.Fatalf("missing file: got has=%v err=%v, want false, nil", has, err)
+	}
+
+	// Identity-only record (ordinary local/explore install) is safe.
+	idRec := NewRecord()
+	idRec.SetRequirement("installation.id", "0123456789abcdef0123456789abcdef")
+	raw, err := Encode(idRec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := HasNonIdentitySecrets(path); err != nil || has {
+		t.Fatalf("identity-only record: got has=%v err=%v, want false, nil", has, err)
+	}
+
+	// Record with any secret requirement fails closed.
+	secRec := NewRecord()
+	secRec.SetRequirement("installation.id", "0123456789abcdef0123456789abcdef")
+	secRec.SetRequirement("KB_JWT_SECRET", "super-secret")
+	raw, err = Encode(secRec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := HasNonIdentitySecrets(path); err != nil || !has {
+		t.Fatalf("secret-bearing record: got has=%v err=%v, want true, nil", has, err)
+	}
+
+	// Record with bootstrap password/state fails closed.
+	bootRec := NewRecord()
+	bootRec.SetBootstrapPassword("generated-pass", OriginGenerated)
+	raw, err = Encode(bootRec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := HasNonIdentitySecrets(path); err != nil || !has {
+		t.Fatalf("bootstrap record: got has=%v err=%v, want true, nil", has, err)
+	}
+
+	// Malformed record fails closed.
+	if err := os.WriteFile(path, []byte(`{invalid`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := HasNonIdentitySecrets(path); err == nil || !has {
+		t.Fatalf("malformed record: got has=%v err=%v, want true, non-nil err", has, err)
+	}
+}
+
+func TestIsTemporaryPrivateRecordFileAndCheckSnapshotPrivateFile(t *testing.T) {
+	for _, rel := range []string{
+		".kb/v2/.secret-state-12345",
+		".kb/v2/.SECRET-STATE-12345",
+		".kb/v2/.secret-state.json.tmp-99999",
+		".kb/v2/.SECRET-STATE.JSON.TMP-99999",
+	} {
+		if !IsTemporaryPrivateRecordFile(rel) {
+			t.Errorf("expected %q to match temporary private record file", rel)
+		}
+	}
+	for _, rel := range []string{
+		".kb/v2/secret-state.json",
+		"state/kb.config.jsonc",
+		"notes/.secret-state",
+	} {
+		if IsTemporaryPrivateRecordFile(rel) {
+			t.Errorf("did not expect %q to match temporary private record file", rel)
+		}
+	}
+
+	dir := t.TempDir()
+	tmpOne := filepath.Join(dir, ".secret-state-12345")
+	tmpTwo := filepath.Join(dir, ".secret-state.json.tmp-99999")
+	if err := CheckSnapshotPrivateFile(tmpOne, ".kb/v2/.secret-state-12345"); err == nil {
+		t.Errorf("expected .secret-state-12345 to be rejected")
+	}
+	if err := CheckSnapshotPrivateFile(tmpTwo, ".kb/v2/.secret-state.json.tmp-99999"); err == nil {
+		t.Errorf("expected .secret-state.json.tmp-99999 to be rejected")
+	}
+
+	// Ordinary file is allowed.
+	ordinary := filepath.Join(dir, "kb.config.jsonc")
+	if err := os.WriteFile(ordinary, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSnapshotPrivateFile(ordinary, "state/kb.config.jsonc"); err != nil {
+		t.Errorf("expected ordinary file allowed, got: %v", err)
+	}
+
+	// Identity-only record is allowed.
+	recPath := filepath.Join(dir, "secret-state.json")
+	idRec := NewRecord()
+	idRec.SetRequirement("installation.id", "0123456789abcdef0123456789abcdef")
+	raw, err := Encode(idRec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSnapshotPrivateFile(recPath, ".kb/v2/secret-state.json"); err != nil {
+		t.Errorf("expected identity-only record allowed, got: %v", err)
+	}
+
+	// Secret-bearing record is rejected.
+	secRec := NewRecord()
+	secRec.SetRequirement("installation.id", "0123456789abcdef0123456789abcdef")
+	secRec.SetRequirement("KB_JWT_SECRET", "super-secret")
+	raw, err = Encode(secRec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSnapshotPrivateFile(recPath, ".kb/v2/secret-state.json"); err == nil {
+		t.Errorf("expected secret-bearing record rejected")
+	}
+
+	// Malformed record is rejected.
+	if err := os.WriteFile(recPath, []byte(`{invalid`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSnapshotPrivateFile(recPath, ".kb/v2/secret-state.json"); err == nil {
+		t.Errorf("expected malformed record rejected")
+	}
+}
+
 func TestRecordPathAccessorCannotCompileInAnotherPackage(t *testing.T) {
 	_, currentFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -176,6 +323,76 @@ func TestSecretStateAccessRailRejectsEverySourceLanguage(t *testing.T) {
 				t.Fatalf("access rail violations = %v; want only %s", violations, relative)
 			}
 		})
+	}
+}
+
+func TestSanitizeForSnapshotStripsSecretsAndPreservesIdentity(t *testing.T) {
+	root := t.TempDir()
+	// Missing file is a no-op.
+	missingRes, err := SanitizeForSnapshot(root)
+	if err != nil {
+		t.Fatalf("SanitizeForSnapshot missing: %v", err)
+	}
+	if missingRes.Sanitized || missingRes.PreservedInstallationID || len(missingRes.RemovedTempFiles) != 0 {
+		t.Fatalf("unexpected missing result: %+v", missingRes)
+	}
+
+	stateDir := filepath.Join(root, "state")
+	v2Dir := filepath.Join(root, "current", ".kb", "v2")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(v2Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	secretPath := filepath.Join(stateDir, "secret-state.json")
+	record := NewRecord()
+	record.SetRequirement("installation.id", "inst-12345")
+	record.SetBootstrapPassword("pw-secret", OriginGenerated)
+	record.SetRequirement("gateway.internalSecret", "int-secret")
+	record.SetRequirement("gateway.jwtSecret", "jwt-secret")
+	record.MarkBootstrapDisclosed()
+	encoded, err := Encode(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, ".secret-state-abc123"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(v2Dir, ".secret-state.json.tmp-999"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CheckSnapshotPrivateFile(secretPath, "state/secret-state.json"); err == nil {
+		t.Fatalf("expected CheckSnapshotPrivateFile to reject secret-bearing record before sanitization")
+	}
+
+	res, err := SanitizeForSnapshot(root)
+	if err != nil {
+		t.Fatalf("SanitizeForSnapshot: %v", err)
+	}
+	if !res.Sanitized || !res.PreservedInstallationID || len(res.RemovedTempFiles) != 2 {
+		t.Fatalf("unexpected sanitize result: %+v", res)
+	}
+	if err := CheckSnapshotPrivateFile(secretPath, "state/secret-state.json"); err != nil {
+		t.Fatalf("expected CheckSnapshotPrivateFile to pass after sanitization, got: %v", err)
+	}
+	loaded, exists, err := Load(secretPath)
+	if err != nil || !exists {
+		t.Fatalf("Load after sanitize: exists=%v err=%v", exists, err)
+	}
+	if id, ok := loaded.Requirement("installation.id"); !ok || id != "inst-12345" {
+		t.Fatalf("installation.id not preserved: ok=%v id=%q", ok, id)
+	}
+	if len(loaded.requirements) != 1 {
+		t.Fatalf("expected only installation.id requirement, got %v", loaded.requirements)
+	}
+	if loaded.bootstrap.completed != "" || loaded.bootstrap.passwordOrigin != "" || loaded.bootstrap.passwordDisclosed {
+		t.Fatalf("expected cleared bootstrap metadata, got %+v", loaded.bootstrap)
 	}
 }
 

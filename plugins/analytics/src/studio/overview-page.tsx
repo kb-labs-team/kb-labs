@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { UIButton, UICard, UICol, UIPage, UIPageHeader, UIRow, UISelect, UISkeleton, UIStack, UIStatistic, UITable, UIText, UIAlert, useData, useNavigation, usePluginI18n } from '@kb-labs/sdk/studio';
+import { UIButton, UICard, UICol, UIPage, UIPageHeader, UIRow, UISelect, UISkeletonDashboard, UIStack, UIStatistic, UITable, UIText, UIAlert, useData, useNavigation, usePluginI18n } from '@kb-labs/sdk/studio';
 import type { Overview } from './types.js';
 import styles from './overview-page.module.css';
 
@@ -58,7 +58,7 @@ export default function OverviewPage() {
           />
         }
       />
-      {isLoading ? <UISkeleton active lines={5} /> : error || !data ? (
+      {isLoading ? <UISkeletonDashboard metrics={4} chart={false} tableRows={5} /> : error || !data ? (
         <UIAlert variant="error" message={error && !error.message.includes('KB_') ? t('overview.sourceUnavailable', undefined, 'Analytics source unavailable') : error?.message ?? t('overview.dataUnavailable', undefined, 'Analytics data unavailable')}
           description={error && !error.message.includes('KB_') ? <>
             <div>{t('overview.sourceRestHint', undefined, 'Source: REST API analytics endpoint.')}</div>

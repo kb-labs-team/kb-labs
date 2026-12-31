@@ -19,6 +19,8 @@ export {
   type RestartPolicy,
   type RuntimeLauncher,
   type RuntimeLease,
+  type RuntimeProbeOutcome,
+  type RuntimeProbeStatus,
   type RuntimeProcess,
   type RuntimeProject,
   type RuntimeSnapshot,
@@ -26,7 +28,9 @@ export {
 export {
   createChildProcessLauncher,
   probeRuntime,
+  probeRuntimeDetailed,
   type ChildProcessLauncherOptions,
+  type ProbeRuntimeOptions,
 } from "./project-runtime/launcher.js";
 export { createProjectRouting } from "./project-runtime/routing.js";
 export { createProjectsRoutes, type ProjectsRoutesOptions } from "./projects-routes.js";

@@ -10,7 +10,7 @@ import {
   UIPage,
   UIPageHeader,
   UISegmented,
-  UISkeleton,
+  UISkeletonTable,
   UITable,
   UITag,
   UITimestamp,
@@ -85,7 +85,7 @@ export default function RenewalsPage() {
     return (
       <UIPage>
         <UIPageHeader title={t('renewals.title', undefined, 'Renewals & subscriptions')} />
-        <UISkeleton active lines={6} />
+        <UISkeletonTable columns={['2fr', '120px', '140px', '110px']} rows={6} />
       </UIPage>
     );
   }
@@ -160,7 +160,7 @@ export default function RenewalsPage() {
               <div className={styles.mobileCard}>
                 <div className={styles.mobileHeader}>
                   <span className={styles.mobileTitle}>{item.name}</span>
-                  <UITag color={statusTagColor(item.status)}>{statusLabel(item)}</UITag>
+                  <UITag variant={statusTagColor(item.status)}>{statusLabel(item)}</UITag>
                 </div>
                 <div className={styles.mobileMeta}>
                   {formatMoney(item.amount, item.currency)} / {item.cycle} · {item.nextDueDate} ({formatDueDelta(item.daysUntilDue, t)})
@@ -230,7 +230,7 @@ export default function RenewalsPage() {
               {
                 title: t('renewals.colStatus', undefined, 'Status'),
                 key: 'status',
-                render: (_, item) => <UITag color={statusTagColor(item.status)}>{statusLabel(item)}</UITag>,
+                render: (_, item) => <UITag variant={statusTagColor(item.status)}>{statusLabel(item)}</UITag>,
               },
               {
                 title: t('renewals.colActions', undefined, 'Actions'),

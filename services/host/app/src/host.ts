@@ -92,6 +92,11 @@ import { createPluginSettingsRoutes } from "./plugin-settings-routes.js";
 import { createLauncherControlClient, type LauncherControlClient } from "./launcher-control-client.js";
 import { buildPlatformAdminMeta, createPlatformAdaptersRoutes } from "./platform-adapters-routes.js";
 import {
+  createPlatformUpdatesRoutes,
+  readInstalledReceiptVersion,
+  readMarketplaceV3InstalledPlugins,
+} from "./platform-updates-routes.js";
+import {
   authorizeMcpProposalActor,
   createPlatformMcpRoutes,
   resolveMultiTenantHostFlag,
@@ -107,7 +112,7 @@ import { discoverAdapters } from "@kb-labs/core-runtime";
 import { createOnboardingRoute } from "./onboarding-route.js";
 import { createPluginEnableProposalService } from "./plugin-enable-proposals.js";
 import { sendData, sendEnvelope } from "./envelope.js";
-import { startHostActiveWorkControl } from "./active-work-control.js";
+import { shouldRejectWhileDraining, startHostActiveWorkControl } from "./active-work-control.js";
 import {
   parseHostSettings,
   type HostModuleId,
@@ -723,13 +728,41 @@ export async function createHostConfig(
       });
       const hostControlCredential =
         process.env[catalogEnvironmentVariables.KB_HOST_CONTROL_TOKEN];
+      let hostDraining = false;
       const activeWorkControl = hostControlCredential
         ? await startHostActiveWorkControl(
             hostControlCredential,
             ctx.activeWork,
             manager,
+            {
+              onDrainStart: () => {
+                hostDraining = true;
+                manager.beginDrain();
+              },
+              onDrainEnd: () => {
+                hostDraining = false;
+                manager.endDrain();
+              },
+              onShutdown: () => {
+                hostDraining = true;
+                process.emit("SIGTERM", "SIGTERM");
+              },
+            },
           )
         : undefined;
+      const drainGateRoutes: HostRoutes = Object.assign(
+        async (app: Parameters<HostRoutes>[0]) => {
+          app.addHook("onRequest", async (request, reply) => {
+            if (hostDraining && shouldRejectWhileDraining(request.method, request.url)) {
+              return reply.code(503).send({
+                ok: false,
+                error: "Host is draining for restart.",
+              });
+            }
+          });
+        },
+        { [Symbol.for("skip-override")]: true },
+      );
       const refreshScheduledProjects = async (): Promise<void> => {
         const scheduled = await findScheduledProjects(registry);
         await manager.syncScheduledProjects(scheduled);
@@ -925,6 +958,9 @@ export async function createHostConfig(
         logger,
       });
       const bootId = randomUUID();
+      const installedReceipt = await readInstalledReceiptVersion(ctx.platformRoot);
+      const runningPlatformVersion =
+        installedReceipt?.version || process.env.KB_PLATFORM_VERSION || undefined;
       const activeConfigRevision = await readLivePlatformConfigRevision(ctx.platformRoot)
         .then((snap) => snap.revision)
         .catch(() => "unknown");
@@ -958,6 +994,46 @@ export async function createHostConfig(
           }));
         },
         getActiveConfigRevision: async () => activeConfigRevision,
+      });
+
+      const platformUpdatesRoutes = createPlatformUpdatesRoutes({
+        platformRoot: ctx.platformRoot,
+        bootId,
+        authEnabled,
+        multiTenantHost,
+        launcherClient,
+        platformConfig: ctx.runtime.effectiveConfig as Record<string, unknown> | undefined,
+        getRbac: () =>
+          hostRbacDeps
+            ? {
+                pdp: hostRbacDeps.pdp,
+                securityAudit: hostRbacDeps.securityAudit,
+                bootstrapTenantId: hostRbacDeps.bootstrapTenantId,
+              }
+            : undefined,
+        listInstalledExtensions: async () => {
+          const discovered = await discoverAdapters(ctx.platformRoot);
+          const adapters = [...discovered.values()].map((entry) => {
+            const manifest = entry.module.manifest as unknown as Record<string, unknown>;
+            const compat = typeof manifest.compatibility === "object" && manifest.compatibility !== null
+              ? (manifest.compatibility as Record<string, unknown>)
+              : undefined;
+            return {
+              id: entry.packageName,
+              name:
+                typeof manifest.name === "string" && manifest.name.trim()
+                  ? manifest.name
+                  : entry.packageName,
+              kind: "adapter" as const,
+              version: entry.module.manifest.version,
+              required: true,
+              ...(typeof compat?.platformRange === "string" ? { platformRange: compat.platformRange } : {}),
+              ...(typeof compat?.sdkRange === "string" ? { sdkRange: compat.sdkRange } : {}),
+            };
+          });
+          const plugins = readMarketplaceV3InstalledPlugins(ctx.platformRoot);
+          return [...adapters, ...plugins];
+        },
       });
 
       const resolveGatewayOrigin = (): string => {
@@ -1146,6 +1222,7 @@ export async function createHostConfig(
           platformAdmin: {
             bootId,
             activeConfigRevision,
+            ...(runningPlatformVersion ? { platformVersion: runningPlatformVersion } : {}),
             getAdminMeta: () =>
               buildPlatformAdminMeta({
                 platformRoot: ctx.platformRoot,
@@ -1251,11 +1328,13 @@ export async function createHostConfig(
           projectServiceTransport:
             createProjectServiceTransport(projectRouting),
           hostRoutes: combineHostRoutes(
+            drainGateRoutes,
             createProjectsRoutes({ registry, manager, authEnabled, getRbac }),
             createOnboardingRoute({ platformRoot: ctx.platformRoot }),
             pluginRegistryRoutes,
             pluginSettingsRoutes,
             platformAdaptersRoutes,
+            platformUpdatesRoutes,
             platformMcpRoutes,
             ...pluginsRoutes,
           ),

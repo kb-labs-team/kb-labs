@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/kb-labs/devkit/internal/config"
@@ -26,7 +27,8 @@ func (r *DepsRule) Name() string { return "deps" }
 
 func (r *DepsRule) Check(pkg workspace.Package, preset config.Preset) []Issue {
 	rules := preset.Deps
-	hasBoundaryRules := len(rules.AllowedKbDeps) > 0 || len(rules.ForbiddenKbDeps) > 0 || len(rules.AllowedKbImports) > 0 || len(rules.ForbiddenKbImports) > 0
+	hasKbBoundaryRules := len(rules.AllowedKbDeps) > 0 || len(rules.ForbiddenKbDeps) > 0 || len(rules.AllowedKbImports) > 0 || len(rules.ForbiddenKbImports) > 0
+	hasNeutralBoundaryRules := len(rules.AllowedDeps) > 0 || len(rules.ForbiddenDeps) > 0 || len(rules.AllowedImports) > 0 || len(rules.ForbiddenImports) > 0 || rules.IsolatePeers
 
 	path := filepath.Join(pkg.Dir, "package.json")
 	data, err := os.ReadFile(path)
@@ -43,6 +45,11 @@ func (r *DepsRule) Check(pkg workspace.Package, preset config.Preset) []Issue {
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil
+	}
+
+	selfName := raw.Name
+	if selfName == "" {
+		selfName = pkg.Name
 	}
 
 	var issues []Issue
@@ -70,9 +77,15 @@ func (r *DepsRule) Check(pkg workspace.Package, preset config.Preset) []Issue {
 		issues = append(issues, checkRelativeWorkspaceImports(pkg, r.workspace, r.Name())...)
 	}
 
-	if hasBoundaryRules {
+	if hasKbBoundaryRules {
 		issues = append(issues, checkBoundaryDeps(pkg, raw.Name, allDeps, rules, r.Name())...)
 		issues = append(issues, checkBoundaryImports(pkg, raw.Name, rules, r.Name())...)
+	}
+
+	if hasNeutralBoundaryRules {
+		wsPkgs := workspacePackagesByName(r.workspace)
+		issues = append(issues, checkNeutralBoundaryDeps(pkg, selfName, allDeps, wsPkgs, rules, r.Name())...)
+		issues = append(issues, checkNeutralBoundaryImports(pkg, r.workspace, selfName, wsPkgs, rules, r.Name())...)
 	}
 
 	return issues
@@ -314,6 +327,184 @@ func kbPackageName(spec string) string {
 		return spec[:len("@kb-labs/")+slash]
 	}
 	return spec
+}
+
+func workspacePackagesByName(ws *workspace.Workspace) map[string]workspace.Package {
+	out := make(map[string]workspace.Package)
+	if ws == nil {
+		return out
+	}
+	for _, member := range ws.Packages {
+		if member.Name != "" {
+			out[member.Name] = member
+		}
+	}
+	return out
+}
+
+// packageRootName extracts the package identity from an import specifier
+// ("@scope/name/sub/path" -> "@scope/name", "pkg/sub" -> "pkg").
+// Relative paths and protocol specifiers (such as "node:fs") return "".
+func packageRootName(spec string) string {
+	if spec == "" || strings.HasPrefix(spec, ".") || strings.HasPrefix(spec, "/") || strings.Contains(spec, ":") {
+		return ""
+	}
+	if strings.HasPrefix(spec, "@") {
+		firstSlash := strings.IndexByte(spec, '/')
+		if firstSlash <= 1 || firstSlash+1 >= len(spec) {
+			return ""
+		}
+		rest := spec[firstSlash+1:]
+		if secondSlash := strings.IndexByte(rest, '/'); secondSlash >= 0 {
+			return spec[:firstSlash+1+secondSlash]
+		}
+		return spec
+	}
+	if slash := strings.IndexByte(spec, '/'); slash >= 0 {
+		return spec[:slash]
+	}
+	return spec
+}
+
+func checkNeutralBoundaryDeps(
+	pkg workspace.Package,
+	selfName string,
+	deps map[string]string,
+	wsPkgs map[string]workspace.Package,
+	rules config.DepsRules,
+	checkName string,
+) []Issue {
+	depNames := make([]string, 0, len(deps))
+	for depName := range deps {
+		depNames = append(depNames, depName)
+	}
+	sort.Strings(depNames)
+
+	manifestFile := filepath.Join(pkg.Dir, "package.json")
+	var issues []Issue
+	for _, depName := range depNames {
+		if depName == selfName {
+			continue
+		}
+		exactAllowed := containsExact(rules.AllowedDeps, depName) && !containsExact(rules.ForbiddenDeps, depName)
+		if !exactAllowed && matchAny(depName, rules.ForbiddenDeps) {
+			issues = append(issues, Issue{
+				Check:    checkName,
+				Severity: SeverityError,
+				Message:  fmt.Sprintf("forbidden dependency %q in package.json", depName),
+				File:     manifestFile,
+			})
+			continue
+		}
+		targetPkg, isInternal := wsPkgs[depName]
+		if !isInternal {
+			continue
+		}
+		if exactAllowed || (len(rules.AllowedDeps) > 0 && matchAny(depName, rules.AllowedDeps)) {
+			continue
+		}
+		if rules.IsolatePeers && pkg.Category != "" && targetPkg.Category == pkg.Category {
+			issues = append(issues, Issue{
+				Check:    checkName,
+				Severity: SeverityError,
+				Message:  fmt.Sprintf("peer dependency %q violates isolate_peers for category %q", depName, pkg.Category),
+				File:     manifestFile,
+			})
+			continue
+		}
+		if len(rules.AllowedDeps) > 0 {
+			issues = append(issues, Issue{
+				Check:    checkName,
+				Severity: SeverityError,
+				Message:  fmt.Sprintf("dependency %q is not in allowed_deps", depName),
+				File:     manifestFile,
+			})
+		}
+	}
+	return issues
+}
+
+func checkNeutralBoundaryImports(
+	pkg workspace.Package,
+	ws *workspace.Workspace,
+	selfName string,
+	wsPkgs map[string]workspace.Package,
+	rules config.DepsRules,
+	checkName string,
+) []Issue {
+	var issues []Issue
+	forEachSourceFile(pkg.Dir, ws, func(path string, data []byte) {
+		for _, spec := range findModuleSpecifiers(data) {
+			if strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../") || strings.HasPrefix(spec, "/") {
+				continue
+			}
+			if selfName != "" && (spec == selfName || strings.HasPrefix(spec, selfName+"/")) {
+				continue
+			}
+			if containsExact(rules.AllowedImports, spec) && !containsExact(rules.ForbiddenImports, spec) {
+				continue
+			}
+			if matchAny(spec, rules.ForbiddenImports) {
+				issues = append(issues, Issue{
+					Check:    checkName,
+					Severity: SeverityError,
+					Message:  fmt.Sprintf("forbidden import %q", spec),
+					File:     path,
+				})
+				continue
+			}
+			if len(rules.AllowedImports) > 0 && matchAny(spec, rules.AllowedImports) {
+				continue
+			}
+
+			rootName := packageRootName(spec)
+			exactDepAllowed := rootName != "" && containsExact(rules.AllowedDeps, rootName) && !containsExact(rules.ForbiddenDeps, rootName)
+			if !exactDepAllowed && (matchAny(spec, rules.ForbiddenDeps) || (rootName != "" && matchAny(rootName, rules.ForbiddenDeps))) {
+				issues = append(issues, Issue{
+					Check:    checkName,
+					Severity: SeverityError,
+					Message:  fmt.Sprintf("forbidden import %q", spec),
+					File:     path,
+				})
+				continue
+			}
+
+			targetPkg, isInternal := wsPkgs[rootName]
+			if !isInternal {
+				continue
+			}
+			if exactDepAllowed || (len(rules.AllowedDeps) > 0 && (matchAny(spec, rules.AllowedDeps) || matchAny(rootName, rules.AllowedDeps))) {
+				continue
+			}
+			if rules.IsolatePeers && pkg.Category != "" && targetPkg.Category == pkg.Category {
+				issues = append(issues, Issue{
+					Check:    checkName,
+					Severity: SeverityError,
+					Message:  fmt.Sprintf("peer import %q violates isolate_peers for category %q", spec, pkg.Category),
+					File:     path,
+				})
+				continue
+			}
+			if len(rules.AllowedImports) > 0 {
+				issues = append(issues, Issue{
+					Check:    checkName,
+					Severity: SeverityError,
+					Message:  fmt.Sprintf("import %q is not in allowed_imports", spec),
+					File:     path,
+				})
+				continue
+			}
+			if len(rules.AllowedDeps) > 0 {
+				issues = append(issues, Issue{
+					Check:    checkName,
+					Severity: SeverityError,
+					Message:  fmt.Sprintf("import %q is not in allowed_deps", spec),
+					File:     path,
+				})
+			}
+		}
+	})
+	return issues
 }
 
 func forEachSourceFile(root string, ws *workspace.Workspace, visit func(path string, data []byte)) {

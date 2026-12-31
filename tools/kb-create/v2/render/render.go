@@ -107,14 +107,31 @@ func configureMarketplaceSources(config map[string]any, explicit *contracts.Mark
 			npmURL = explicit.NpmURL
 		}
 		if explicit.RegistryURL != "" {
+			var existingNpm []any
+			for _, entry := range sources {
+				if source, ok := entry.(map[string]any); ok && source["kind"] == "npm" {
+					existingNpm = append(existingNpm, source)
+				}
+			}
+			signingPublicKey := "${" + explicit.SigningPublicKeyEnv + "}"
+			if explicit.SigningPublicKey != "" {
+				canonicalPEM, err := contracts.CanonicalizeEd25519PublicKeyPEM(explicit.SigningPublicKey)
+				if err != nil {
+					return fmt.Errorf("canonicalize inline Registry signing public key: %w", err)
+				}
+				signingPublicKey = canonicalPEM
+			}
 			registry := map[string]any{
 				"kind": "registry", "url": explicit.RegistryURL,
-				"signingPublicKey": "${" + explicit.SigningPublicKeyEnv + "}",
+				"signingPublicKey": signingPublicKey,
 			}
 			if explicit.RegistryTokenEnv != "" {
 				registry["authToken"] = "${" + explicit.RegistryTokenEnv + "}"
 			}
 			sources = []any{registry}
+			if npmURL == "" && len(existingNpm) > 0 {
+				sources = append(sources, existingNpm...)
+			}
 		} else if npmURL == "" {
 			return fmt.Errorf("Marketplace source configuration must include a Registry or npm URL")
 		}

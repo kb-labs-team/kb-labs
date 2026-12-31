@@ -32,6 +32,21 @@ import type { CacheIPCOperation } from '../ipc/adapter-contract.js';
 const UNSUPPORTED_ATOMIC_CACHE_METHOD_PATTERN =
   /^Method '(refreshIfEquals|deleteIfEquals|replaceIfEquals)' not found on adapter 'cache'/;
 
+const UNSUPPORTED_RANGE_DELETE_PATTERN =
+  /^Method 'zremrangebyscore' (?:not found|is not exposed) on adapter 'cache'/;
+
+function rethrowUnsupportedRangeDeleteError(error: unknown): never {
+  if (error instanceof Error && UNSUPPORTED_RANGE_DELETE_PATTERN.test(error.message)) {
+    const unsupported = new Error(
+      "Cache operation 'zremrangebyscore' is not supported by the remote cache adapter.",
+      { cause: error },
+    );
+    unsupported.name = 'UnsupportedCacheOperationError';
+    throw unsupported;
+  }
+  throw error;
+}
+
 function rethrowUnsupportedAtomicCacheError(method: string, error: unknown): never {
   if (error instanceof Error && UNSUPPORTED_ATOMIC_CACHE_METHOD_PATTERN.test(error.message)) {
     const unsupported = new Error(
@@ -135,6 +150,22 @@ export class CacheProxy extends RemoteAdapter<ICache, CacheIPCOperation> impleme
    */
   async zrem(key: string, member: string): Promise<void> {
     await this.callRemote('zrem', [key, member]);
+  }
+
+  /**
+   * Remove members from sorted set within an inclusive score range.
+   *
+   * @param key - Sorted set key
+   * @param min - Minimum score (inclusive)
+   * @param max - Maximum score (inclusive)
+   * @returns Number of removed members
+   */
+  async zremrangebyscore(key: string, min: number, max: number): Promise<number> {
+    try {
+      return (await this.callRemote('zremrangebyscore', [key, min, max])) as number;
+    } catch (error) {
+      rethrowUnsupportedRangeDeleteError(error);
+    }
   }
 
   /**

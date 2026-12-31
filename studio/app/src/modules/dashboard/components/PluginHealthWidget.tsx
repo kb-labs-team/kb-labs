@@ -2,10 +2,11 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { useFormatters, useLocale } from '@kb-labs/studio-hooks';
 import {
+  UIButton,
   UICard,
   UIEmptyState,
   UIIcon,
-  UISkeleton,
+  UISkeletonList,
   UIStatusMark,
   UITooltip,
 } from '@kb-labs/studio-ui-kit';
@@ -78,15 +79,23 @@ export function PluginHealthWidget() {
   return (
     <UICard title={title} className={styles.card}>
       {isLoading ? (
-        <UISkeleton active lines={5} />
+        <UISkeletonList
+          rows={5}
+          trailing="meta"
+          bordered={false}
+          compact
+          label={t('dashboard.plugins.loading', undefined, 'Loading plugins…')}
+        />
       ) : isError ? (
         <UIEmptyState
-          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          compact
+          icon={<UIIcon name="puzzle" size="base" />}
           description={t('dashboard.plugins.registryUnavailable', undefined, 'Plugin registry unavailable')}
         />
       ) : sortedManifests.length === 0 ? (
         <UIEmptyState
-          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          compact
+          icon={<UIIcon name="puzzle" size="base" />}
           description={t('dashboard.plugins.empty', undefined, 'No plugins discovered')}
         />
       ) : (
@@ -134,21 +143,22 @@ export function PluginHealthWidget() {
           </div>
           <footer className={styles.footer}>
             {hasOverflow ? (
-              <button
-                type="button"
+              <UIButton
+                variant="text"
+                size="sm"
                 className={styles.toggleButton}
                 onClick={() => setExpanded((prev) => !prev)}
               >
                 {expanded
                   ? t('dashboard.plugins.showLess', undefined, 'Show less')
                   : t('dashboard.plugins.showAll', { count: sortedManifests.length }, `Show all (${sortedManifests.length})`)}
-              </button>
+              </UIButton>
             ) : (
               <span />
             )}
             <Link to="/marketplace" className={styles.footerLink}>
+              <UIIcon name="store" size="xs" />
               <span>{t('dashboard.plugins.viewInMarketplace', undefined, 'View in Marketplace')}</span>
-              <UIIcon name="arrow-right" size="xs" />
             </Link>
           </footer>
         </>

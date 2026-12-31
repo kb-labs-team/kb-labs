@@ -78,6 +78,9 @@ try {
       releaseConfig,
       expectedRegistry: registry,
       allowLoopbackRegistry: deliveryTarget.kind === 'test',
+      ...(channel === 'canary' && flowPolicy.deliveryTargets.canary?.registry
+        ? { marketplaceSourceURL: flowPolicy.deliveryTargets.canary.registry }
+        : {}),
       retryDelayMs: 2000,
       maxAttempts: 8,
     });

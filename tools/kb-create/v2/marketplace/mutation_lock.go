@@ -104,26 +104,32 @@ func AcquireMutationLease(ctx context.Context, installRoot string) (*MutationLea
 	deadline := time.NewTimer(30 * time.Second)
 	defer deadline.Stop()
 	for {
-		file, createErr := os.OpenFile(guard, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if createErr == nil {
-			if _, err := file.Write(payload); err != nil {
-				file.Close()
-				os.Remove(guard)
-				return nil, err
-			}
-			if err := file.Sync(); err != nil {
-				file.Close()
-				os.Remove(guard)
-				return nil, err
-			}
-			if err := file.Close(); err != nil {
-				os.Remove(guard)
-				return nil, err
-			}
+		initPath := fmt.Sprintf("%s.init.%s", guard, token)
+		file, createErr := os.OpenFile(initPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if createErr != nil {
+			return nil, fmt.Errorf("create Marketplace mutation guard temp file: %w", createErr)
+		}
+		if _, err := file.Write(payload); err != nil {
+			file.Close()
+			os.Remove(initPath)
+			return nil, err
+		}
+		if err := file.Sync(); err != nil {
+			file.Close()
+			os.Remove(initPath)
+			return nil, err
+		}
+		if err := file.Close(); err != nil {
+			os.Remove(initPath)
+			return nil, err
+		}
+		linkErr := os.Link(initPath, guard)
+		_ = os.Remove(initPath)
+		if linkErr == nil {
 			return &MutationLease{token: MutationLockToken{Path: guard, Token: token}}, nil
 		}
-		if !errors.Is(createErr, os.ErrExist) {
-			return nil, fmt.Errorf("create Marketplace mutation guard: %w", createErr)
+		if !errors.Is(linkErr, os.ErrExist) {
+			return nil, fmt.Errorf("publish Marketplace mutation guard: %w", linkErr)
 		}
 		pid, stale := inspectMutationOwner(guard)
 		timer := time.NewTimer(100 * time.Millisecond)

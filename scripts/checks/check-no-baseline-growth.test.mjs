@@ -59,6 +59,49 @@ test('test-pyramid-baseline rejects new plugin keys and new uncovered commands',
   assert.equal(compareGuardedBaseline('scripts/checks/test-pyramid-baseline.json', before, grown).length, 2);
 });
 
+test('qa-release-false-baseline is unconditionally shrink-only and rejects ADR bypass', () => {
+  const before = { entries: ['S-100', 'S-200'] };
+  const shrunk = { entries: ['S-100'] };
+  assert.deepEqual(compareGuardedBaseline('scripts/checks/qa-release-false-baseline.json', before, shrunk), []);
+
+  const grown = { entries: ['S-100', 'S-200', 'S-999'] };
+  const issues = compareGuardedBaseline('scripts/checks/qa-release-false-baseline.json', before, grown);
+  assert.equal(issues.length, 1);
+  assert.match(issues[0].message, /S-999/);
+
+  const substituted = { entries: ['S-200', 'S-999'] };
+  const subIssues = compareGuardedBaseline('scripts/checks/qa-release-false-baseline.json', before, substituted);
+  assert.equal(subIssues.length, 1);
+  assert.match(subIssues[0].message, /S-999/);
+
+  const approved = {
+    entries: [
+      'S-100',
+      'S-200',
+      { id: 'S-999', approvedBy: 'ADR-0071: temporary exception pending infra provisioning' },
+    ],
+  };
+  const approvedIssues = compareGuardedBaseline('scripts/checks/qa-release-false-baseline.json', before, approved);
+  assert.equal(approvedIssues.length, 1);
+  assert.match(approvedIssues[0].message, /S-999/);
+});
+
+test('release-claim-baseline.json is unconditionally shrink-only and rejects substitution', () => {
+  const before = { entries: ['S-364.3', 'S-364.4'] };
+  const shrunk = { entries: ['S-364.3'] };
+  const grown = { entries: ['S-364.3', 'S-364.4', 'S-364.99'] };
+  const substituted = { entries: ['S-364.4', 'S-364.99'] };
+  assert.deepEqual(compareGuardedBaseline('plugins/qa/src/core/cases/release-claim-baseline.json', before, shrunk), []);
+
+  const issues = compareGuardedBaseline('plugins/qa/src/core/cases/release-claim-baseline.json', before, grown);
+  assert.equal(issues.length, 1);
+  assert.match(issues[0].message, /S-364\.99/);
+
+  const subIssues = compareGuardedBaseline('plugins/qa/src/core/cases/release-claim-baseline.json', before, substituted);
+  assert.equal(subIssues.length, 1);
+  assert.match(subIssues[0].message, /S-364\.99/);
+});
+
 test('devkit-baseline rejects newly added findings and allows removals', () => {
   const before = { findings: [['pkg-a', 'lint', 'src/a.ts', 'err 1']] };
   const shrunk = { findings: [] };
@@ -71,4 +114,71 @@ test('devkit-baseline rejects newly added findings and allows removals', () => {
     ],
   };
   assert.equal(compareGuardedBaseline('scripts/ci/devkit-baseline.json', before, grown).length, 1);
+});
+
+// case: S-475.4
+test('.kb/quality.json allows initial ceiling freeze and downward tightening, but rejects ceiling growth or new paths without ADR reason', () => {
+  const before = {
+    schema: 'kb.quality-policy/1',
+    ratchets: {
+      'budgets:prod-file-error': {
+        granularity: 'scoped',
+        initialTotal: 3,
+        ceilingTotal: 3,
+        lockedAt: '2026-12-29T18:00:00Z',
+        entries: { 'src/a.ts': 2, 'src/b.ts': 1 },
+      },
+    },
+  };
+
+  const tightenedAndNewStandard = {
+    schema: 'kb.quality-policy/1',
+    ratchets: {
+      'budgets:prod-file-error': {
+        granularity: 'scoped',
+        initialTotal: 3,
+        ceilingTotal: 1,
+        lockedAt: '2026-12-29T18:00:00Z',
+        entries: { 'src/a.ts': 1 },
+      },
+      'knip:unused-exports': {
+        granularity: 'scoped',
+        initialTotal: 4,
+        ceilingTotal: 4,
+        lockedAt: '2026-12-29T18:10:00Z',
+        entries: { 'src/legacy.ts': 4 },
+      },
+    },
+  };
+  assert.deepEqual(compareGuardedBaseline('.kb/quality.json', before, tightenedAndNewStandard), []);
+
+  const grown = {
+    schema: 'kb.quality-policy/1',
+    ratchets: {
+      'budgets:prod-file-error': {
+        granularity: 'scoped',
+        initialTotal: 3,
+        ceilingTotal: 4,
+        lockedAt: '2026-12-29T18:00:00Z',
+        entries: { 'src/a.ts': 3, 'src/c.ts': 1 },
+      },
+    },
+  };
+  const issues = compareGuardedBaseline('.kb/quality.json', before, grown);
+  assert.equal(issues.length, 3);
+
+  const adrApproved = {
+    schema: 'kb.quality-policy/1',
+    ratchets: {
+      'budgets:prod-file-error': {
+        granularity: 'scoped',
+        initialTotal: 3,
+        ceilingTotal: 4,
+        lockedAt: '2026-12-29T18:00:00Z',
+        reason: 'ADR-0072: temporary split transition during runtime migration',
+        entries: { 'src/a.ts': 3, 'src/c.ts': 1 },
+      },
+    },
+  };
+  assert.deepEqual(compareGuardedBaseline('.kb/quality.json', before, adrApproved), []);
 });

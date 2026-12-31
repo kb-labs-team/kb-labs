@@ -33,6 +33,7 @@ vi.mock('@kb-labs/sdk/studio', () => ({
       : null,
   UIEmptyState: ({ description }: { description?: string }) =>
     React.createElement('div', { 'data-ui': 'empty' }, description),
+  UIIcon: ({ name }: { name: string }) => React.createElement('span', { 'data-icon': name }),
   UIKeyValueList: ({ items }: { items: Array<{ key: string; label: string; value: React.ReactNode }> }) =>
     React.createElement(
       'dl',

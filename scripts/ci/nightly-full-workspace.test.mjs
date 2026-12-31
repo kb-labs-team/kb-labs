@@ -22,26 +22,19 @@ test('nightly calls the reusable full master CI on its exact SHA', () => {
 });
 
 // case: S-261.12
-test('nightly master CI builds once and runs all uncached workspace tasks', () => {
+test('nightly master CI builds once, seeds CAS on master, and runs sharded unit + full checks', () => {
   const ci = workflow('ci.yml');
   const buildSteps = ci.jobs.build.steps;
-  const checkSteps = ci.jobs.checks.steps;
   const run = (steps, name) => steps.find((step) => step.name === name)?.run ?? '';
-  assert.match(run(buildSteps, 'Build (devkit, topological, no cache)'), /run build --no-cache/);
-  assert.match(run(checkSteps, 'Run ${{ matrix.task }} (lint / type-check)'), /\$\{\{ matrix\.task \}\} --no-cache/);
-  const fullTests = run(checkSteps, 'Run ${{ matrix.task }} (full nightly scope)');
-  assert.equal(fullTests, './tools/kb-devkit/kb-devkit run ${{ matrix.task }} --no-cache');
-  assert.doesNotMatch(fullTests, /--lane/);
+  assert.match(run(buildSteps, 'Build workspace and seed remote CAS'), /kb-devkit run build/);
+  assert.match(run(ci.jobs['unit-shards'].steps, 'Run unit test shard'), /--no-deps --concurrency 2/);
   const standardsSteps = ci.jobs['devkit-checks'].steps;
   const standardsCompare = standardsSteps.find((step) => step.name === 'Compare master workspace standards against its committed snapshot');
-  assert.equal(standardsCompare.if, "github.ref == 'refs/heads/master' || inputs.run-full == true");
-  assert.match(standardsCompare.run, /devkit-baseline\.mjs "\$report" "\$CI_SOURCE_SHA"/);
-  const sourceProof = standardsSteps.find((step) => step.name === 'Verify workspace check source SHA');
-  assert.equal(sourceProof.env.EXPECTED_SHA, '${{ env.CI_SOURCE_SHA }}');
-  assert.match(sourceProof.run, /git rev-parse HEAD/);
+  assert.equal(standardsCompare.if, "github.ref == 'refs/heads/master' || inputs.run-full == true || inputs.run_full == true");
+  assert.match(standardsCompare.run, /devkit-baseline\.mjs "\$report" "\$SOURCE_SHA"/);
   const strictCheck = standardsSteps.find((step) => step.name === 'Run repository checks through kb-devkit');
-  assert.equal(strictCheck.if, "github.ref != 'refs/heads/master' && inputs.run-full != true");
-  assert.equal(strictCheck.run, './tools/kb-devkit/kb-devkit check');
+  assert.equal(strictCheck.if, "github.ref != 'refs/heads/master' && inputs.run-full != true && inputs.run_full != true");
+  assert.equal(strictCheck.run, './tools/kb-devkit/kb-devkit check --exclude go-module-suite');
   assert.equal(run(ci.jobs.coverage.steps, 'Run coverage'), 'pnpm coverage');
 });
 
@@ -64,5 +57,32 @@ test('nightly report includes full master CI and both journey outcomes', () => {
   for (const id of ['build-local-candidate', 'installer', 'platform-e2e', 'master-ci', 'master-smoke', 'report']) {
     assert.ok(nightly.jobs[id].needs.includes('schedule-gate'), `${id} must depend on schedule-gate`);
     assert.match(nightly.jobs[id].if, /needs\.schedule-gate\.outputs\.should_run == 'true'/, `${id} must respect schedule-gate should_run`);
+  }
+});
+
+// case: S-261.12
+test('nightly grants every permission requested by jobs in reusable ci.yml', () => {
+  const rank = { none: 0, read: 1, write: 2 };
+  const nightly = workflow('nightly-user-journey.yml');
+  const ci = workflow('ci.yml');
+  const required = { ...(ci.permissions ?? {}) };
+  for (const job of Object.values(ci.jobs ?? {})) {
+    for (const [scope, level] of Object.entries(job.permissions ?? {})) {
+      if ((rank[level] ?? 0) > (rank[required[scope]] ?? 0)) {
+        required[scope] = level;
+      }
+    }
+  }
+  assert.equal(required.actions, 'write', 'ci.yml prune-caches requires actions: write');
+  for (const [label, granted] of [
+    ['nightly top-level permissions', nightly.permissions ?? {}],
+    ['nightly jobs.master-ci.permissions', nightly.jobs['master-ci'].permissions ?? {}],
+  ]) {
+    for (const [scope, level] of Object.entries(required)) {
+      assert.ok(
+        (rank[granted[scope]] ?? 0) >= (rank[level] ?? 0),
+        `${label} must grant ${scope}: ${level} (got ${granted[scope] ?? 'none'})`,
+      );
+    }
   }
 });

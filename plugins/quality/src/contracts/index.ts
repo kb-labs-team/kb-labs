@@ -1,85 +1,27 @@
 /**
  * @kb-labs/quality/contracts
  *
- * Type-safe contracts for Quality Plugin
+ * Authoritative v2 contracts for @kb-labs/quality (Studio UI, REST API, CLI/MCP, and Core Engine).
  */
 
-// Common types
-export type {
-  PackageInfo,
-  RepositoryInfo,
-  IssueSeverity,
-  Issue,
-  Recommendation,
-  BuildCheckResult,
-  TypeAnalysisResult,
-  TestRunResult,
-} from './types/common.js';
-
-// Stats types
-export type {
-  HealthScore,
-  PackageStats,
-  RepositoryStats,
-  DependencyStats,
-  StatsResult,
-} from './types/stats.js';
-
-// Architecture types
-export type {
-  LayeringViolation,
-  LayeringReport,
-  PackageCoupling,
-  CouplingReport,
-} from './types/architecture.js';
-
-// Snapshot / history types
-export type {
-  DimensionScore,
-  DimensionScores,
-  QualitySnapshot,
-  SnapshotDelta,
-  SnapshotHistory,
-} from './types/snapshot.js';
-
-// Config
-export type {
-  QualityPluginConfig,
-  QualityLayerMap,
-  QualityThresholds,
-  QualityKnipConfig,
-} from './types/config.js';
-export { defaultQualityConfig } from './types/config.js';
-
-// Dead code / knip types
-export type {
-  AliveReason,
-  DeadFile,
-  PackageDeadCodeResult,
-  DeadCodeResult,
-  DeadCodeOptions,
-  DeadCodeBackupManifest,
-  DeadCodeRemovalResult,
-  KnipReport,
-  KnipUnusedExport,
-  KnipUnusedDependency,
-} from './types/dead-code.js';
-
-// Constants
 export {
-  QUALITY_ENV_VARS,
+  QUALITY_POLICY_SCHEMA,
+  QUALITY_CONFIG_SECTION,
+  QUALITY_HISTORY_COLLECTION,
+  QUALITY_EXCEPTION_REQUESTS_COLLECTION,
+  QUALITY_RATCHETS_COLLECTION,
+  QUALITY_SETTINGS_COLLECTION,
+  QUALITY_HISTORY_MAX_ENTRIES,
+  QUALITY_ACTIVITY_REF_KIND,
+  QUALITY_ACTIVITY_CHOICES,
   QUALITY_CACHE_PREFIX,
   CACHE_KEYS,
   CACHE_TTLS,
-  DEFAULT_TIMEOUTS,
-  HEALTH_GRADES,
-  DIMENSION_WEIGHTS,
-  SNAPSHOT_DIR,
-  SNAPSHOT_FILE,
-  MAX_SNAPSHOTS_DEFAULT,
+  QUALITY_ERROR_CODES,
+  QUALITY_RBAC_PERMISSIONS,
+  QUALITY_SCAN_LIMITS,
 } from './constants.js';
 
-// Routes
 export {
   QUALITY_BASE_PATH,
   QUALITY_ROUTES,
@@ -87,5 +29,94 @@ export {
 } from './routes.js';
 export type { QualityRoute } from './routes.js';
 
-// REST API types and schemas
-export * from './types/rest-api.js';
+export {
+  DEFAULT_QUALITY_POLICY,
+  DEFAULT_QUALITY_RUNTIME_SETTINGS,
+  DEFAULT_QUALITY_PLUGIN_SETTINGS,
+  encodeStandardRefId,
+  matchesStandardRefId,
+} from './policy.js';
+export type {
+  QualityWindow,
+  FileRole,
+  StandardDomain,
+  LineBudgetThreshold,
+  ModularityBudgets,
+  CodebaseClassification,
+  ZonePolicyRule,
+  DiffGuardRule,
+  ScopedRatchetRecord,
+  ExternalRatchetAdapterKind,
+  ExternalRatchetBridge,
+  AgentGuardrailsPolicy,
+  QualityPolicy,
+  QualityRuntimeSettings,
+} from './policy.js';
+
+export type {
+  ProviderId,
+  ProviderStatus,
+  ProviderHealthSummary,
+  ScanContextMeta,
+  HotspotHistoryPoint,
+  HotspotFileEntry,
+  DebtCeilingSummary,
+  QualityTrendPoint,
+  ZoneAnatomyEntry,
+  LanguageAnatomyEntry,
+  OverviewVerdict,
+  OverviewMetrics,
+  OverviewResponse,
+  ZoneOutboundEdge,
+  ArchitectureZoneNode,
+  ArchitectureViolationItem,
+  ArchitectureCycleEntry,
+  ArchitectureResponse,
+  HotspotFilterKind,
+  HotspotsResponse,
+  StandardViolationItem,
+  QualityStandardEntry,
+  StandardsResponse,
+  AuditDetectorId,
+  AuditSeverity,
+  AuditFinding,
+  AuditDetectorSummary,
+  AuditSummary,
+  AuditResponse,
+  TrackBHistoryEntry,
+  HistoryResponse,
+  ProviderRefreshRequest,
+  ProviderRefreshResponse,
+  SettingsResponse,
+  SettingsPreviewRequest,
+  SettingsPreviewTransition,
+  SettingsPreviewResponse,
+  UpdateSettingsRequest,
+  UpdateSettingsResponse,
+  RatchetMutationRequest,
+  RatchetMutationResponse,
+  QualityActivityDecisionChoice,
+  QualityExceptionRequestRecord,
+  CreateRatchetExceptionRequest,
+  CreateRatchetExceptionResponse,
+  SyncRatchetExceptionsRequest,
+  SyncedRatchetExceptionOutcome,
+  SyncRatchetExceptionsResponse,
+  QualityStandardReferenceResponse,
+  BriefTargetInfo,
+  BriefShowResponse,
+  QualityDiffDiagnostic,
+  QualityDiffResponse,
+  QualityDebtItem,
+  QualityDebtListResponse,
+} from './v2.types.js';
+
+export { pluginContractsManifest } from './contract.js';
+export type {
+  PluginArtifactIds,
+  PluginCommandIds,
+  PluginWorkflowIds,
+  PluginRouteIds,
+} from './contract.js';
+export { contractsVersion, contractsSchemaId } from './version.js';
+export type { PluginContracts } from './types.js';

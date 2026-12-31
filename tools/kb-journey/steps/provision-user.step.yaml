@@ -1,0 +1,69 @@
+schema: kb.journey-step/v1
+name: provision-user
+description: Invite and activate a secured user persona via POST /auth/invites and POST /auth/activate.
+inputs:
+  baseUrl:
+    type: string
+    required: true
+    description: Target secured Gateway HTTP origin URL (without trailing slash).
+  cookieHeader:
+    type: string
+    required: true
+    description: Authenticated admin Cookie header from steps/auth-login.
+  csrfToken:
+    type: string
+    required: true
+    description: Paired CSRF token from steps/auth-login.
+  email:
+    type: string
+    required: true
+    description: Email address of the persona to invite and activate.
+  orgRoleIds:
+    type: list
+    required: true
+    description: Organization role IDs assigned to the invited persona.
+  password:
+    type: string
+    required: true
+    description: Initial password used to activate the invite.
+outputs:
+  inviteStatus:
+    value: "${{ steps.invite.out.status }}"
+    description: HTTP status code returned by POST /auth/invites.
+  activateStatus:
+    value: "${{ steps.activate.out.status }}"
+    description: HTTP status code returned by POST /auth/activate.
+steps:
+  - id: invite
+    name: Create password invite for persona
+    http:
+      method: POST
+      url: "${{ inputs.baseUrl }}/auth/invites"
+      useAuth: false
+      headers:
+        Cookie: "${{ inputs.cookieHeader }}"
+        Origin: "${{ inputs.baseUrl }}"
+        Sec-Fetch-Site: same-origin
+        X-CSRF-Token: "${{ inputs.csrfToken }}"
+        Content-Type: application/json
+      json:
+        email: "${{ inputs.email }}"
+        authMode: password
+        orgRoleIds: "${{ inputs.orgRoleIds }}"
+    expect:
+      status: 201
+      noSecret: true
+  - id: activate
+    name: Activate invite and set initial persona password
+    http:
+      method: POST
+      url: "${{ inputs.baseUrl }}/auth/activate"
+      useAuth: false
+      headers:
+        Content-Type: application/json
+      json:
+        token: "${{ steps.invite.out.activationToken }}"
+        password: "${{ inputs.password }}"
+    expect:
+      status: 200
+      noSecret: true

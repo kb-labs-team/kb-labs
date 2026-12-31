@@ -630,7 +630,12 @@
     "handoff.returnToSource": "Вернуться к исходной странице",
     "logs.severityWarn": "Предупреждения: {count}",
     "logs.severityError": "Ошибки: {count}",
-    "logs.severityFatal": "Критические: {count}"
+    "logs.severityFatal": "Критические: {count}",
+
+    "todo.status.completed": "Завершено",
+    "todo.status.inProgress": "В работе",
+    "todo.status.blocked": "Заблокировано",
+    "todo.status.pending": "Ожидание"
   },
   "errors": {}
 }

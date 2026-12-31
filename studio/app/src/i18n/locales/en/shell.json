@@ -18,7 +18,7 @@
     "unknownError": "Unknown error",
     "noMessage": "No message",
     "clearNotification": "Clear notification {id}",
-    "viewAllLogs": "View all logs →",
+    "viewAllLogs": "View all logs",
     "unreadLogsLabel": "{count, plural, =0 {Notifications, no unread notifications} one {Notifications, # unread notification} other {Notifications, # unread notifications}}",
     "pendingApprovals": "Pending approvals",
     "profile": "Profile",
@@ -114,7 +114,7 @@
     },
     "systemHealth": {
       "buttonLabel": "System",
-      "loading": "Loading...",
+      "loading": "Loading…",
       "noData": "No health data available",
       "title": "System Status: {status}",
       "reason": "Reason: {reason}",
@@ -126,8 +126,8 @@
       "updated": "Updated {time}",
       "redisEnabled": "Redis: enabled",
       "redisDisabled": "Redis: disabled",
-      "redisHealthy": "healthy ✓",
-      "redisUnhealthy": "unhealthy ✗",
+      "redisHealthy": "healthy",
+      "redisUnhealthy": "unhealthy",
       "status": {
         "healthy": "Healthy",
         "degraded": "Degraded",
@@ -202,9 +202,6 @@
         },
         "nav-state-broker": {
           "title": "State Broker"
-        },
-        "nav-system-events": {
-          "title": "System Events"
         },
         "nav-logs": {
           "title": "Logs"
@@ -342,6 +339,23 @@
     "observabilityTabs": {
       "metrics": "Metrics",
       "logs": "Logs"
+    },
+    "updateBanner": {
+      "available": "Version {version} is available",
+      "nativeAvailable": "KB Labs Studio {version} is available",
+      "majorUpdate": "Major update",
+      "attentionRequired": "Action required",
+      "whatsNew": "What’s new / Update",
+      "viewAndUpdateApp": "What’s new / Update app",
+      "dismiss": "Dismiss update banner",
+      "pendingRestart": "Restart required to finish updating to {version}",
+      "rolledBack": "Update to {version} rolled back to previous version",
+      "failed": "Update to {version} failed",
+      "openUpdates": "Review & act",
+      "nativeModalTitle": "KB Labs Studio {version}",
+      "installNativeApp": "Update app",
+      "downloadRelease": "Download release",
+      "nativeCurrentToLatest": "Installed: {current} → Available: {latest}"
     }
   }
 }

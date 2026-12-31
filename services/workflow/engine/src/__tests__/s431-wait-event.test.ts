@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createInMemoryDocumentDatabase, type InMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory'
-import { StepSpecSchema, WaitEventStepInputSchema } from '@kb-labs/workflow-contracts'
+import { StepSpecSchema, WaitEventStepInputSchema, WorkflowSpecSchema } from '@kb-labs/workflow-contracts'
 import {
   WaitEventStore,
   matchesWaitFilter,
@@ -602,5 +605,150 @@ describe('WaitEventStore & builtin:wait-event (ADR-0071)', () => {
     expect(liveResumed.map((item) => item.waitId).sort()).toEqual(
       [waitShort.record.id, waitNoLookback.record.id].sort(),
     )
+  })
+
+  // case: S-440.9
+  it('ignores Docs Bot and wrong repo/branch runs and settles ci-failure-auto-fix wait_ci_green on matching CI (PR) success or failure', async () => {
+    const workflowPath = resolve(import.meta.dirname, '../../../../../.kb/workflows/ci-failure-auto-fix.yaml')
+    const spec = WorkflowSpecSchema.parse(parseYaml(readFileSync(workflowPath, 'utf8')))
+    const waitStep = spec.jobs['auto-fix-ci']?.steps.find((s) => s.id === 'wait_ci_green')
+    expect(waitStep?.uses).toBe('builtin:wait-event')
+    const waitInput = WaitEventStepInputSchema.parse(waitStep!.with)
+    const publishBranch = 'kb/ci-fix-pr-42-12345678'
+    const interpolateMatch = (raw: Record<string, unknown> | undefined) => {
+      const out: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(raw ?? {})) {
+        out[k] = typeof v === 'string'
+          ? v
+              .replace('${{ inputs.owner }}', 'kb-labs-team')
+              .replace('${{ inputs.repo }}', 'kb-labs')
+              .replace('${{ inputs.branch }}', 'kb/fix-branch')
+              .replace('${{ steps.safe_push.outputs.publishBranch }}', publishBranch)
+          : v
+      }
+      return out
+    }
+    const scopedMatch = interpolateMatch(waitInput.match)
+    expect(scopedMatch['repository.owner.login']).toBe('kb-labs-team')
+    expect(scopedMatch['repository.name']).toBe('kb-labs')
+    expect(scopedMatch['workflow_run.head_branch']).toBe(publishBranch)
+
+    const repairSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    const regSuccess = await store.registerWait({
+      tenantId: TENANT_A,
+      projectId: PROJECT_1,
+      runId: 'run_ci_green',
+      stepId: 'wait_ci_green',
+      eventType: waitInput.event,
+      correlationKey: repairSha,
+      matchFilter: scopedMatch,
+      timeoutMs: waitInput.timeoutMs,
+      lookbackMs: waitInput.lookbackMs,
+      onTimeout: waitInput.onTimeout,
+      nowMs: BASE_NOW_MS,
+    })
+
+    // Docs Bot success on the same SHA MUST NOT wake wait_ci_green
+    const docsRes = await store.deliverEvent(
+      {
+        eventId: 'evt_docs_green',
+        tenantId: TENANT_A,
+        projectId: PROJECT_1,
+        eventType: 'workflow_run.completed',
+        correlationKey: repairSha,
+        payload: {
+          repository: { owner: { login: 'kb-labs-team' }, name: 'kb-labs' },
+          workflow_run: { name: 'Docs Bot', event: 'pull_request', head_branch: publishBranch, conclusion: 'success' },
+        },
+      },
+      BASE_NOW_MS + 1_000,
+    )
+    expect(docsRes).toEqual([])
+    // CI (PR) success on a DIFFERENT repo or branch MUST NOT wake wait_ci_green
+    const otherRepoRes = await store.deliverEvent(
+      {
+        eventId: 'evt_other_repo',
+        tenantId: TENANT_A,
+        projectId: PROJECT_1,
+        eventType: 'workflow_run.completed',
+        correlationKey: repairSha,
+        payload: {
+          repository: { owner: { login: 'other-org' }, name: 'kb-labs' },
+          workflow_run: { name: 'CI (PR)', event: 'pull_request', head_branch: publishBranch, conclusion: 'success' },
+        },
+      },
+      BASE_NOW_MS + 1_200,
+    )
+    expect(otherRepoRes).toEqual([])
+    const otherBranchRes = await store.deliverEvent(
+      {
+        eventId: 'evt_other_branch',
+        tenantId: TENANT_A,
+        projectId: PROJECT_1,
+        eventType: 'workflow_run.completed',
+        correlationKey: repairSha,
+        payload: {
+          repository: { owner: { login: 'kb-labs-team' }, name: 'kb-labs' },
+          workflow_run: { name: 'CI (PR)', event: 'pull_request', head_branch: 'kb/other-branch', conclusion: 'success' },
+        },
+      },
+      BASE_NOW_MS + 1_400,
+    )
+    expect(otherBranchRes).toEqual([])
+    expect((await store.getWait(regSuccess.record.id))?.status).toBe('waiting')
+
+    // CI (PR) success wakes and settles wait_ci_green
+    const ciSuccess = await store.deliverEvent(
+      {
+        eventId: 'evt_ci_green',
+        tenantId: TENANT_A,
+        projectId: PROJECT_1,
+        eventType: 'workflow_run.completed',
+        correlationKey: repairSha,
+        payload: {
+          repository: { owner: { login: 'kb-labs-team' }, name: 'kb-labs' },
+          workflow_run: { name: 'CI (PR)', event: 'pull_request', head_branch: publishBranch, conclusion: 'success' },
+        },
+      },
+      BASE_NOW_MS + 2_000,
+    )
+    expect(ciSuccess).toHaveLength(1)
+    const settledSuccess = await store.confirmSettled(regSuccess.record.id, ciSuccess[0]!.revision, BASE_NOW_MS + 2_100)
+    expect(settledSuccess?.status).toBe('matched')
+    expect((settledSuccess?.matchedPayload?.workflow_run as Record<string, unknown>).conclusion).toBe('success')
+
+    // Separate wait settles immediately on CI (PR) failure for fast escalation
+    const failSha = 'cccccccccccccccccccccccccccccccccccccccc'
+    const regFail = await store.registerWait({
+      tenantId: TENANT_A,
+      projectId: PROJECT_1,
+      runId: 'run_ci_red',
+      stepId: 'wait_ci_green',
+      eventType: waitInput.event,
+      correlationKey: failSha,
+      matchFilter: scopedMatch,
+      timeoutMs: waitInput.timeoutMs,
+      lookbackMs: waitInput.lookbackMs,
+      onTimeout: waitInput.onTimeout,
+      nowMs: BASE_NOW_MS,
+    })
+    const ciFail = await store.deliverEvent(
+      {
+        eventId: 'evt_ci_red',
+        tenantId: TENANT_A,
+        projectId: PROJECT_1,
+        eventType: 'workflow_run.completed',
+        correlationKey: failSha,
+        payload: {
+          repository: { owner: { login: 'kb-labs-team' }, name: 'kb-labs' },
+          workflow_run: { name: 'CI (PR)', event: 'pull_request', head_branch: publishBranch, conclusion: 'failure' },
+        },
+      },
+      BASE_NOW_MS + 3_000,
+    )
+    expect(ciFail).toHaveLength(1)
+    const settledFail = await store.confirmSettled(regFail.record.id, ciFail[0]!.revision, BASE_NOW_MS + 3_100)
+    expect(settledFail?.status).toBe('matched')
+    expect((settledFail?.matchedPayload?.workflow_run as Record<string, unknown>).conclusion).toBe('failure')
   })
 })

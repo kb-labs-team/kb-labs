@@ -197,7 +197,8 @@ func (e *Executor) runScenario(
 				return fmt.Errorf("scenario %s step %q (%s): %w", sc.ID, st.Name, st.Uses, err)
 			}
 		} else {
-			stepOut, err = e.runPrimitiveStep(stepCtx, specPath, st, scInterp, effAuth, authState, envMap, &dynamicSecrets)
+			expectedCases := resolveScenarioPlaywrightCases(sc, ti, loadedSteps)
+			stepOut, err = e.runPrimitiveStep(stepCtx, specPath, st, scInterp, effAuth, authState, envMap, &dynamicSecrets, expectedCases)
 			if err != nil {
 				return fmt.Errorf("scenario %s step %q (%s): %w", sc.ID, st.Name, st.Action(), err)
 			}
@@ -273,7 +274,8 @@ func (e *Executor) runCompositeStep(
 		effAuth := effectiveAuth(parentAuth, inner.AuthOverride())
 		applyAuthSpecToState(authState, effAuth)
 
-		out, err := e.runPrimitiveStep(stepCtx, comp.FilePath, inner, innerInterp, effAuth, authState, envMap, dynamicSecrets)
+		expectedCases := resolveCompositePlaywrightCases(callStep, comp, i)
+		out, err := e.runPrimitiveStep(stepCtx, comp.FilePath, inner, innerInterp, effAuth, authState, envMap, dynamicSecrets, expectedCases)
 		if err != nil {
 			return nil, fmt.Errorf("composite %s step %q (%s): %w", comp.Name, inner.Name, inner.Action(), err)
 		}
@@ -325,6 +327,7 @@ func (e *Executor) runPrimitiveStep(
 	authState map[string]string,
 	envMap map[string]string,
 	dynamicSecrets *[]string,
+	expectedCases []string,
 ) (map[string]any, error) {
 	primitive := st.Action()
 	rawInput := st.ActionInput()
@@ -375,6 +378,23 @@ func (e *Executor) runPrimitiveStep(
 			copied["allowNonZero"] = true
 			execInput = copied
 		}
+	} else if primitive == "playwright" {
+		copied := make(map[string]any, len(resolvedInput)+2)
+		for k, v := range resolvedInput {
+			copied[k] = v
+		}
+		// Never allow user YAML to disable fail-closed Playwright verification.
+		copied["allowFlaky"] = false
+		mergedExpected, mergeErr := mergePlaywrightExpectedCases(expectedCases, resolvedInput["expectedCases"])
+		if mergeErr != nil {
+			return nil, mergeErr
+		}
+		if len(mergedExpected) > 0 {
+			copied["expectedCases"] = mergedExpected
+		} else {
+			delete(copied, "expectedCases")
+		}
+		execInput = copied
 	}
 
 	if primitive == "pty" {
@@ -715,15 +735,16 @@ func applyAuthSpecToState(state map[string]string, cfg *AuthSpec) {
 }
 
 var extractedHTTPSecretKeys = map[string]bool{
-	"clientSecret":  true,
-	"accessToken":   true,
-	"refreshToken":  true,
-	"machineToken":  true,
-	"activationUrl": true,
-	"token":         true,
-	"secret":        true,
-	"cookieHeader":  true,
-	"csrfToken":     true,
+	"clientSecret":    true,
+	"accessToken":     true,
+	"refreshToken":    true,
+	"machineToken":    true,
+	"activationUrl":   true,
+	"activationToken": true,
+	"token":           true,
+	"secret":          true,
+	"cookieHeader":    true,
+	"csrfToken":       true,
 }
 
 func lookupStepOutputPath(stepMap map[string]any, keyPath string) (any, bool) {
@@ -835,6 +856,157 @@ func scenarioCapability(sc ScenarioSpec) string {
 		}
 	}
 	return "spec"
+}
+
+func resolveScenarioPlaywrightCases(sc ScenarioSpec, stepIdx int, loadedSteps map[string]*CompositeStepSpec) []string {
+	if stepIdx < 0 || stepIdx >= len(sc.Steps) {
+		return nil
+	}
+	st := &sc.Steps[stepIdx]
+	if st.Action() != "playwright" {
+		return nil
+	}
+	if len(st.Cases) > 0 {
+		return dedupeTrimmedStrings(st.Cases)
+	}
+	if len(sc.Cases) == 0 {
+		return nil
+	}
+	unclaimedPlaywrightSteps := 0
+	claimedByOthers := make(map[string]bool)
+	for i := range sc.Steps {
+		other := &sc.Steps[i]
+		if i != stepIdx {
+			for _, cid := range other.Cases {
+				if trimmed := strings.TrimSpace(cid); trimmed != "" {
+					claimedByOthers[trimmed] = true
+				}
+			}
+		}
+		if len(other.Cases) == 0 {
+			if other.Action() == "playwright" {
+				unclaimedPlaywrightSteps++
+			} else if other.Action() == "uses" && compositeHasPlaywright(loadedSteps[other.Uses]) {
+				unclaimedPlaywrightSteps++
+			}
+		}
+	}
+	if unclaimedPlaywrightSteps != 1 {
+		return nil
+	}
+	var remaining []string
+	for _, cid := range sc.Cases {
+		trimmed := strings.TrimSpace(cid)
+		if trimmed != "" && !claimedByOthers[trimmed] {
+			remaining = append(remaining, trimmed)
+		}
+	}
+	return dedupeTrimmedStrings(remaining)
+}
+
+func resolveCompositePlaywrightCases(callStep *StepSpec, comp *CompositeStepSpec, innerIdx int) []string {
+	if comp == nil || innerIdx < 0 || innerIdx >= len(comp.Steps) {
+		return nil
+	}
+	inner := &comp.Steps[innerIdx]
+	if inner.Action() != "playwright" {
+		return nil
+	}
+	if len(inner.Cases) > 0 {
+		return dedupeTrimmedStrings(inner.Cases)
+	}
+	if callStep == nil || len(callStep.Cases) == 0 {
+		return nil
+	}
+	unclaimedPlaywright := 0
+	claimedByOthers := make(map[string]bool)
+	for i := range comp.Steps {
+		other := &comp.Steps[i]
+		if i != innerIdx {
+			for _, cid := range other.Cases {
+				if trimmed := strings.TrimSpace(cid); trimmed != "" {
+					claimedByOthers[trimmed] = true
+				}
+			}
+		}
+		if len(other.Cases) == 0 && other.Action() == "playwright" {
+			unclaimedPlaywright++
+		}
+	}
+	if unclaimedPlaywright != 1 {
+		return nil
+	}
+	var remaining []string
+	for _, cid := range callStep.Cases {
+		trimmed := strings.TrimSpace(cid)
+		if trimmed != "" && !claimedByOthers[trimmed] {
+			remaining = append(remaining, trimmed)
+		}
+	}
+	return dedupeTrimmedStrings(remaining)
+}
+
+func compositeHasPlaywright(comp *CompositeStepSpec) bool {
+	if comp == nil {
+		return false
+	}
+	for i := range comp.Steps {
+		if comp.Steps[i].Action() == "playwright" {
+			return true
+		}
+	}
+	return false
+}
+
+func mergePlaywrightExpectedCases(authoritative []string, rawUser any) ([]string, error) {
+	seen := make(map[string]bool, len(authoritative))
+	var out []string
+	add := func(s string) {
+		trimmed := strings.TrimSpace(s)
+		if trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			out = append(out, trimmed)
+		}
+	}
+	for _, cid := range authoritative {
+		add(cid)
+	}
+	if rawUser == nil {
+		return out, nil
+	}
+	switch v := rawUser.(type) {
+	case []string:
+		for _, s := range v {
+			add(s)
+		}
+	case []any:
+		for i, item := range v {
+			s, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("playwright.expectedCases[%d] must be a string, got %T", i, item)
+			}
+			add(s)
+		}
+	default:
+		return nil, fmt.Errorf("playwright.expectedCases must be a list of strings, got %T", rawUser)
+	}
+	return out, nil
+}
+
+func dedupeTrimmedStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		trimmed := strings.TrimSpace(s)
+		if trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func formatInvocationArgv(primitive string, input map[string]any, env map[string]string, extraSecrets ...string) []string {

@@ -45,7 +45,7 @@ export const VERBS = new Set([
   'list', 'show', 'add', 'remove', 'create', 'delete', 'install', 'uninstall',
   'enable', 'disable', 'get', 'set', 'update', 'run', 'validate', 'status', 'doctor', 'start', 'stop', 'commit',
   'search', 'diff', 'plan', 'apply', 'rollback', 'publish', 'send', 'ask',
-  'login', 'logout', 'inspect', 'logs', 'diagnose', 'history',
+  'login', 'logout', 'inspect', 'logs', 'diagnose', 'history', 'request', 'sync', 'register', 'recover',
 ]);
 
 // read/mutate/analyze per 06 section 3; 'execute' is a valid fourth type (author decision).
@@ -180,8 +180,12 @@ export function collect(root, input = {}, env = process.env) {
   }
   /** unbuilt packages with no changes: skipped silently, still not judgeable for stale exceptions */
   const skipped = [];
-  /** packages whose manifest could not be read (their exceptions cannot be judged stale) */
+  const requiredBuiltRaw = env.KB_CHECK_REQUIRED_MANIFEST_PACKAGES ?? '';
+  const requiredBuiltSet = new Set(
+    requiredBuiltRaw.split(',').map((entry) => entry.trim().replaceAll('\\', '/').replace(/\/+$/, '')).filter(Boolean),
+  );
   const unscanned = [];
+  const missingRequired = [];
   for (const registeredPackage of pluginPackages) {
     const packageRoot = resolve(root, registeredPackage.dir);
     const relDir = relative(root, packageRoot).split('\\').join('/');
@@ -195,8 +199,14 @@ export function collect(root, input = {}, env = process.env) {
     const jsonRel = 'dist/manifest.json';
     const jsonPath = join(pkg.dir, jsonRel);
     if (!existsSync(jsonPath)) {
-      if (changed && !changed.some((f) => f.startsWith(`${pkg.relDir}/`))) skipped.push(pkg.relDir);
-      else unscanned.push(pkg.relDir);
+      const isRequired = requiredBuiltSet.has(pkg.relDir) || requiredBuiltSet.has(pkg.json?.name);
+      if (isRequired) {
+        missingRequired.push(pkg.relDir);
+      } else if (changed && !changed.some((f) => f.startsWith(`${pkg.relDir}/`))) {
+        skipped.push(pkg.relDir);
+      } else {
+        unscanned.push(pkg.relDir);
+      }
       continue;
     }
     let manifest;
@@ -232,6 +242,17 @@ export function collect(root, input = {}, env = process.env) {
       target: 'plugin-entry package set',
       file: 'devkit.yaml',
       message: 'the scanned plugin manifest package set does not match the live workspace registry',
+    });
+  }
+  if (missingRequired.length > 0) {
+    violations.push({
+      rule: 'manifest-not-built',
+      severity: 'error',
+      package: '(workspace)',
+      target: 'dist/manifest.json',
+      unscanned: missingRequired,
+      file: 'plugins',
+      message: `${missingRequired.length} required changed plugin manifest(s) not built, command names cannot be verified (build affected plugins first): ${missingRequired.join(', ')}`,
     });
   }
   if (unscanned.length > 0) {

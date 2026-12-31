@@ -63,19 +63,19 @@ test('only opt-in batch pushes share a branch concurrency group', () => {
 });
 
 // case: S-262.21
-test('PRs do not run Journey delta while nightly, manual, and release journeys remain', () => {
+test('PRs do not run Journey delta while nightly, manual, and release live journeys remain', () => {
   const nightly = load(readFileSync(resolve(root, '.github/workflows/nightly-user-journey.yml'), 'utf8'));
   const batch = load(readFileSync(resolve(root, '.github/workflows/journey-batch.yml'), 'utf8'));
-  const installer = load(readFileSync(resolve(root, '.github/workflows/installer-journey.yml'), 'utf8'));
   const release = load(readFileSync(resolve(root, '.github/workflows/release-build-candidate.yml'), 'utf8'));
   assert.equal(existsSync(resolve(root, '.github/workflows/journey-pr.yml')), false,
     'the expensive PR baseline delta workflow is retired');
+  assert.equal(existsSync(resolve(root, '.github/workflows/installer-journey.yml')), false,
+    'the redundant installer-journey wrapper is retired in favor of journey-batch/reusable-installer-journey');
   assert.ok(nightly.on.schedule?.length, 'nightly Journey workflow keeps its schedule');
   assert.equal(nightly.jobs.installer.uses, './.github/workflows/reusable-installer-journey.yml');
   assert.equal(batch.on.workflow_dispatch !== undefined, true,
     'the full Journey batch remains manually runnable');
-  assert.deepEqual(Object.keys(installer.on), ['workflow_dispatch']);
-  assert.equal(release.jobs['journey-gate'].uses, './.github/workflows/reusable-installer-journey.yml');
+  assert.equal(release.jobs['live-journey-gate'].uses, './.github/workflows/kb-journey-live-gate.yml');
 });
 
 // case: S-262.8

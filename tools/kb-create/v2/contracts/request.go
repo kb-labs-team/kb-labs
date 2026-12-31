@@ -54,13 +54,22 @@ type ComponentRequest struct {
 	Version VersionSelector `json:"version,omitempty"`
 }
 
+// InternalMarketplaceRegistryPublicKeyEnv is the reserved internal environment
+// variable used exclusively by kb-create to forward a validated inline Registry
+// Ed25519 public key to the staged Marketplace bootstrap subprocess. It is
+// never user-selectable.
+const InternalMarketplaceRegistryPublicKeyEnv = "KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY"
+
 // MarketplaceSources contains install-time endpoints and environment-variable
-// names. Secret values are never accepted or persisted by this request. The
-// declared source contract is core/config/src/types/marketplace.ts; the Go
-// projection is guarded by render/render_test.go's schema validation test.
+// names (plus optional non-secret Ed25519 public key material preserved from
+// the user's state/kb.config.jsonc). Secret values are never accepted or
+// persisted by this request. The declared source contract is
+// core/config/src/types/marketplace.ts; the Go projection is guarded by
+// render/render_test.go's schema validation test.
 type MarketplaceSources struct {
 	RegistryURL         string `json:"registryUrl"`
 	SigningPublicKeyEnv string `json:"signingPublicKeyEnv"`
+	SigningPublicKey    string `json:"signingPublicKey,omitempty"`
 	RegistryTokenEnv    string `json:"registryTokenEnv,omitempty"`
 	NpmURL              string `json:"npmUrl,omitempty"`
 }
@@ -161,8 +170,29 @@ func (r InstallRequest) Normalize() (InstallRequest, error) {
 		return InstallRequest{}, invalidRequestField("schema",
 			fmt.Sprintf("unsupported request schema %q", r.Schema), "Set schema to `kb.create/v2` in the request JSON, then retry.", nil)
 	}
-	if source := r.MarketplaceSources; source != nil {
-		hasRegistry := source.RegistryURL != "" || source.SigningPublicKeyEnv != ""
+	if r.MarketplaceSources != nil {
+		sourceCopy := *r.MarketplaceSources
+		source := &sourceCopy
+		if source.SigningPublicKey != "" {
+			if source.SigningPublicKeyEnv != "" && source.SigningPublicKeyEnv != InternalMarketplaceRegistryPublicKeyEnv {
+				return InstallRequest{}, invalidRequestField("marketplaceSources.signingPublicKeyEnv",
+					"inline signingPublicKey and signingPublicKeyEnv are mutually exclusive",
+					"Pass either inline signingPublicKey or --marketplace-registry-public-key-env, not both, then rerun `kb-create plan`.", nil)
+			}
+			canonicalPEM, err := CanonicalizeEd25519PublicKeyPEM(source.SigningPublicKey)
+			if err != nil {
+				return InstallRequest{}, invalidRequestField("marketplaceSources.signingPublicKey",
+					"Marketplace signingPublicKey must be a valid Ed25519 SPKI public key PEM",
+					"Supply a valid single-block Ed25519 SPKI public key PEM (no private keys, certificates, or non-Ed25519 keys), then rerun `kb-create plan`.", err)
+			}
+			source.SigningPublicKey = canonicalPEM
+			source.SigningPublicKeyEnv = InternalMarketplaceRegistryPublicKeyEnv
+		} else if source.SigningPublicKeyEnv == InternalMarketplaceRegistryPublicKeyEnv {
+			return InstallRequest{}, invalidRequestField("marketplaceSources.signingPublicKeyEnv",
+				"reserved internal environment variable cannot be selected by users",
+				"Use a user-defined environment variable name such as KB_REGISTRY_KEY, then rerun `kb-create plan`.", nil)
+		}
+		hasRegistry := source.RegistryURL != "" || source.SigningPublicKeyEnv != "" || source.SigningPublicKey != ""
 		if hasRegistry && (source.RegistryURL == "" || source.SigningPublicKeyEnv == "") {
 			return InstallRequest{}, invalidRequestField("marketplaceSources",
 				"Marketplace Registry URL and signing public-key environment variable are required together",
@@ -179,23 +209,34 @@ func (r InstallRequest) Normalize() (InstallRequest, error) {
 				"Set --marketplace-registry-url and --marketplace-registry-public-key-env with the token reference, then rerun `kb-create plan`.", nil)
 		}
 		for field, name := range map[string]string{"signingPublicKeyEnv": source.SigningPublicKeyEnv, "registryTokenEnv": source.RegistryTokenEnv} {
-			if name != "" && !validEnvironmentVariableName(name) {
+			if name == "" {
+				continue
+			}
+			if !validEnvironmentVariableName(name) {
 				return InstallRequest{}, invalidRequestField("marketplaceSources."+field,
 					"Marketplace credential reference must be an environment variable name",
 					"Set the Marketplace credential flag to an environment variable name such as KB_REGISTRY_KEY, then rerun `kb-create plan`.", nil)
+			}
+			if field == "signingPublicKeyEnv" && source.SigningPublicKey != "" && name == InternalMarketplaceRegistryPublicKeyEnv {
+				continue
+			}
+			if IsReservedMarketplaceEnvVar(name) {
+				return InstallRequest{}, invalidRequestField("marketplaceSources."+field,
+					"Marketplace credential reference cannot use a reserved internal or runtime control environment variable",
+					"Choose a dedicated environment variable name such as KB_REGISTRY_KEY or KB_REGISTRY_TOKEN, then rerun `kb-create plan`.", nil)
 			}
 		}
 		for field, endpoint := range map[string]string{"registryUrl": source.RegistryURL, "npmUrl": source.NpmURL} {
 			if endpoint == "" {
 				continue
 			}
-			parsed, err := url.Parse(endpoint)
-			if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+			if _, err := CanonicalizeMarketplaceSourceURL(endpoint); err != nil {
 				return InstallRequest{}, invalidRequestField("marketplaceSources."+field,
-					"Marketplace source URL must be an absolute HTTP(S) URL without embedded credentials",
-					"Set the Marketplace source URL to an absolute HTTP(S) URL, then rerun `kb-create plan`.", err)
+					"Marketplace source URL must be an absolute HTTP(S) URL without embedded credentials, query, fragment, or encoded path separators",
+					"Set the Marketplace source URL to a clean absolute HTTP(S) URL, then rerun `kb-create plan`.", err)
 			}
 		}
+		r.MarketplaceSources = source
 	}
 	for serviceID, endpoint := range r.ServiceTransportURLs {
 		if !validServiceID(serviceID) {

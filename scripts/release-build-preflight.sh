@@ -182,31 +182,43 @@ if [[ "$flow" == platform ]]; then
     marketplace_candidate_id="preflight-${commit_sha:0:9}"
     marketplace_run_id=0
   fi
+  platform_roots="$(node tools/kb-create/scripts/release-flow-roots.mjs platform)"
   marketplace_roots="$(node tools/kb-create/scripts/release-flow-roots.mjs marketplace)"
   test -n "$marketplace_roots"
   platform_build_dev_deps="$(node tools/kb-create/scripts/release-flow-roots.mjs platform --build-dev-deps)"
-  prebuild_packages="$marketplace_roots"
-  if [[ -n "$platform_build_dev_deps" ]]; then
-    prebuild_packages="${prebuild_packages},${platform_build_dev_deps}"
-  fi
-  run_step ./tools/kb-devkit/kb-devkit run build --packages "$prebuild_packages" --no-cache
+  build_packages="$(printf '%s\n' "$platform_roots" "$marketplace_roots" "$platform_build_dev_deps" \
+    | tr ',' '\n' | sed '/^[[:space:]]*$/d' | sort -u | paste -sd, -)"
+  test -n "$build_packages"
+  run_step env NODE_ENV=production ./tools/kb-devkit/kb-devkit run build --packages "$build_packages" --no-cache
+  export KBLABS_RELEASE_PREBUILT_PACKAGES="$build_packages"
 else
   flow_build_dev_deps="$(node tools/kb-create/scripts/release-flow-roots.mjs "$flow" --build-dev-deps)"
   if [[ -n "$flow_build_dev_deps" ]]; then
-    run_step ./tools/kb-devkit/kb-devkit run build --packages "$flow_build_dev_deps" --no-cache
+    run_step env NODE_ENV=production ./tools/kb-devkit/kb-devkit run build --packages "$flow_build_dev_deps" --no-cache
   fi
 fi
 
 run_step node ./cli/bin/dist/bin.js release build run --flow "$flow" --json
 run_step node ./cli/bin/dist/bin.js release artifact create --flow "$flow" --out-dir .kb/release/artifacts --json
 if [[ "$flow" == platform ]]; then
+  marketplace_source_args=()
+  if [[ "$channel" == canary ]]; then
+    canary_registry="$(node --input-type=module -e '
+      import { platformFlowPolicies } from "./plugins/release/src/core/platform-flow-policy.mjs";
+      process.stdout.write(platformFlowPolicies.platform.deliveryTargets.canary.registry ?? "");
+    ')"
+    if [[ -n "$canary_registry" ]]; then
+      marketplace_source_args=(--marketplace-source-url "$canary_registry" --marketplace-source-mode override-npm)
+    fi
+  fi
   run_step node tools/kb-create/scripts/stage-marketplace-candidate.mjs \
     --artifacts-dir "$marketplace_artifacts_dir" \
     --platform-artifacts-dir .kb/release/artifacts \
     --candidate-id "$marketplace_candidate_id" \
     --commit-sha "$commit_sha" \
     --run-id "$marketplace_run_id" \
-    --platform-version "$marketplace_platform_version"
+    --platform-version "$marketplace_platform_version" \
+    ${marketplace_source_args[@]+"${marketplace_source_args[@]}"}
   if [[ ! -f "$marketplace_artifacts_dir/marketplace-release-manifest.json" || ! -f "$marketplace_artifacts_dir/manifest.json" ]]; then
     printf 'Platform release requires a verified Marketplace candidate artifact at %s.\n' "$marketplace_artifacts_dir" >&2
     exit 1

@@ -18,8 +18,7 @@ jobs:
     if: >-
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.head_branch == 'master' &&
-      (github.event.workflow_run.event == 'workflow_run' ||
-       github.event.workflow_run.event == 'schedule' ||
+      (github.event.workflow_run.event == 'schedule' ||
        github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
@@ -108,9 +107,9 @@ jobs:
           path: /tmp/flaky-reports
           merge-multiple: false
       - name: Sync existing flaky history from ci-data
-        run: pnpm kb qa e2e flaky list --sync --agent || true
+        run: pnpm kb qa e2e flaky update --sync --agent || true
       - name: Ingest flaky-report shards into history
-        run: pnpm kb qa e2e flaky list --ingest /tmp/flaky-reports --agent
+        run: pnpm kb qa e2e flaky update --ingest /tmp/flaky-reports --agent
       - name: Commit flaky history to ci-data branch
         run: |
           git config user.name "kb-qa[bot]"

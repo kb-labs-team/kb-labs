@@ -1,175 +1,131 @@
 # @kb-labs/qa
 
-> Automated quality checks, baseline tracking, and regression detection.
+Product-case catalog verification, unmapped surface discovery, fail-closed release readiness, flaky E2E tracking, and browser-gated case review for KB Labs.
 
-![license](https://img.shields.io/badge/license-MIT-green)
-![platform](https://img.shields.io/badge/kb--labs-%3E%3D0.1.0-orange)
-![tags](https://img.shields.io/badge/tags-qa%20%7C%20baseline%20%7C%20regression%20%7C%20testing-lightgrey)
+Codebase engineering health (polyglot LOC anatomy, hotspots, architectural boundaries, and `kb-devkit` static checks) lives in `@kb-labs/quality`.
 
 ---
 
 ## Overview
 
-QA plugin runs build, lint, type check, and tests across your monorepo, saves
-results as a baseline, and detects regressions on subsequent runs. Use it as
-a pre-merge gate in workflows, or as a continuous quality monitor with trend
-tracking over time.
+`@kb-labs/qa` treats `docs/qa/scenarios/*.md` as the product truth (`ADR-0050`, `ADR-0074`):
+
+- **Product case catalog & release matrix** — evaluates every case across required Release 1 profiles (`local-linux`, `local-macos`, `secured-linux`), separating verified release obligations from release blockers, outside-release cases (`release-debt`, `backlog`, `internal`), and archived cases.
+- **Unmapped surface discovery** — scans plugins, CLI commands, `kb-create` subcommands, service HTTP routes, adapters, and untagged E2E specs to highlight public product surfaces lacking a scenario.
+- **Asymmetric case & test protection** — monotonic test additions (`baseProtected <= currentProtected`) pass `kb qa verify run` automatically without human review, while edits to active expectations or scope relaxations open an `operatorOnly: true` approval request in Studio `Activity Center` (`For you`) synchronized 1:1 with Studio `/p/qa?tab=review` (rejecting CLI/MCP, API tokens, and `secured` self-approvals).
+- **Honest runs & flaky history** — tracks `kb.qa-case-run/v3` evidence, CI dossiers, and flaky E2E specs without false-green empty states.
 
 ---
 
-## Features
+## Configuration (`kb.config.jsonc`)
 
-- Single command (`qa run`) to run all checks: build, lint, types, tests
-- Atomic single-check runner (`qa check run`) for workflow steps — exit 0 = pass, exit 1 = fail
-- Baseline system — save a known-good state and diff against it on every run
-- Regression detection — compare last two history entries and fail on new failures
-- Trend analysis — quality direction over a sliding window of runs
-- Per-package timelines and grouped error patterns
-- JSON output everywhere for agent and CI consumption
-- Case-first catalog validation and run-derived release coverage
+All settings live under `plugins.qa` in `kb.config.jsonc` (no separate QA config files). Personal display overrides (`defaultScope`, `attentionMode`) are user-overridable per `ADR-0065`.
 
----
-
-## Requirements
-
-**KB Labs platform** `>= 0.1.0`
-
-**Platform services**
-
-| Service | Required | Purpose |
-|---------|----------|---------|
-| `storage` | Required | History and baseline persistence |
-| `cache` | Optional | Result caching |
-| `analytics` | Optional | Usage tracking |
-
----
-
-## Installation
-
-```bash
-pnpm kb marketplace install @kb-labs/qa
+```jsonc
+{
+  "plugins": {
+    "qa": {
+      "casesPath": "docs/qa/scenarios",
+      "profiles": {
+        "local-linux": { "mode": "local", "os": "linux", "topology": "local", "required": true },
+        "local-macos": { "mode": "local", "os": "macos", "topology": "local", "required": true },
+        "secured-linux": { "mode": "secured", "os": "linux", "topology": "self-hosted", "required": true }
+      },
+      "executionModels": ["in-process", "subprocess", "worker-pool"],
+      "gates": {
+        "requireCaseForNewSurfaces": true,
+        "requireFailureProofForNewE2e": true,
+        "autoAllowTestAdditions": true
+      },
+      "ci": {
+        "provider": "github-actions",
+        "repository": "kb-labs-team/kb-labs",
+        "dataBranch": "ci-data",
+        "artifactRetentionDays": 90,
+        "workflows": ["e2e-platform.yml"]
+      },
+      "defaultScope": "release",
+      "attentionMode": "pending"
+    }
+  }
+}
 ```
 
 ---
 
-## Commands
+## CLI & MCP Commands
 
-### Running checks
+Every CLI command uses verb-last naming and flag-only inputs so MCP auto-projection (`kb-labs-qa__qa_*`) works identically:
 
-```bash
-kb qa run                              # all checks: build, lint, types, tests
-kb qa run --json
-kb qa run --tasks test --packages kb-create --json
-kb qa check run --id=types                 # single check atomically
-kb qa save                             # run + save to history
-```
-
-Pass a comma-separated package list to limit a QA run to those workspace
-packages and any task prerequisites declared for them. If `--packages` is
-omitted, DevKit selects packages using its normal workspace rules.
-
-### History and trends
+### Agent pre-edit brief & post-edit verification
 
 ```bash
-kb qa history list                          # run history with pass/fail per check
-kb qa trends show                           # quality direction over time
-kb qa regressions list                      # detect new failures vs last run (exits 1 if found)
+# Inspect governing product cases, profile obligations, and unmapped surfaces for target paths
+pnpm -s kb qa brief show --paths tools/kb-create --json
+pnpm -s kb qa brief show --case S-187 --json
+
+# Verify catalog integrity and asymmetric protection against a Git base revision
+pnpm -s kb qa verify run --base HEAD --json
 ```
 
-### Baseline management
+### Case review proposals
 
 ```bash
-kb qa baseline update                  # run full QA and save as new baseline
-kb qa baseline status                  # show current baseline snapshot
+# Open a proposal when changing an active product case expectation or release scope
+pnpm -s kb qa proposal create --case S-187 --reason "Split repeat install over existing version" --json
+
+# List pending or decided proposals (accept/defer decisions are restricted to Studio browser sessions)
+pnpm -s kb qa proposal list --status pending --json
 ```
 
-### Case catalog and coverage
+### Catalog, claim inventory & coverage
 
 ```bash
-kb qa cases list
-kb qa cases inventory show --json
-kb qa cases validate
-kb qa coverage show --json
-kb qa coverage show --level release --mode local --run .journey/reports/service-local.json
+pnpm -s kb qa cases list --json
+pnpm -s kb qa cases inventory show --json
+pnpm -s kb qa cases validate --json
+pnpm -s kb qa coverage show --level release --mode local --evidence --evidence-plan expected.json --run evidence.json --json
 ```
 
-The catalog defaults to `docs/qa/scenarios`; set `qa.casesPath` to use another
-directory. Cases declare stable step ids, tests claim the steps they verify,
-and run results determine `PASS`, `FAIL`, `NOT RUN`, or `NOT COVERED`. Use
-`--mode local` or `--mode secured`; `--level release` exits nonzero until every
-applicable `release: true` case is active and has passing journey/e2e results
-for every step. Planned cases block release even when their behavior steps
-pass; an empty applicable release matrix also fails closed.
-Pass multiple result files as
-comma-separated paths to `--run`.
+### CI dossiers & E2E flaky history
 
-**Full command reference**
+```bash
+pnpm -s kb qa ci evidence create --exclude-job "Flaky history" --output .kb/qa/ci/dossier.json --json
+pnpm -s kb qa ci evidence update --workflow e2e-platform.yml --output .kb/qa/ci/evidence --json
+pnpm -s kb qa ci overview show --input .kb/qa/ci/evidence --json
 
-| Command | Description |
-|---------|-------------|
-| `kb qa run` | Run all QA checks |
-| `kb qa check run` | Run a single check atomically |
-| `kb qa save` | Run + save to history |
-| `kb qa history list` | Show run history |
-| `kb qa trends show` | Quality trends |
-| `kb qa regressions list` | Detect regressions (CI gate) |
-| `kb qa baseline update` | Save current results as baseline |
-| `kb qa baseline status` | Show baseline snapshot |
-| `kb qa cases list` | List cases in the configured catalog |
-| `kb qa cases inventory show` | Inventory case-step claims and undeclared runtime evidence dimensions |
-| `kb qa cases validate` | Validate catalog metadata, step ids, and test claims |
-| `kb qa coverage show` | Generate per-step coverage from claims and run results |
+pnpm -s kb qa e2e flaky list --json
+pnpm -s kb qa e2e flaky update --sync --ingest /tmp/flaky-reports --json
+```
 
 ---
 
-## REST API
+## REST API (`/v1/plugins/qa`)
 
-Requires the `gateway` plugin.
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/v1/plugins/qa/summary` | Overall QA summary |
-| `GET` | `/v1/plugins/qa/latest` | Latest run results |
-| `GET` | `/v1/plugins/qa/history` | Run history |
-| `GET` | `/v1/plugins/qa/trends` | Quality trends |
-| `GET` | `/v1/plugins/qa/regressions` | Regression report |
-| `GET` | `/v1/plugins/qa/baseline` | Current baseline |
-| `POST` | `/v1/plugins/qa/run` | Trigger a QA run |
-| `GET` | `/v1/plugins/qa/details` | Per-package error details |
-| `POST` | `/v1/plugins/qa/run/check` | Run a single check type |
-| `POST` | `/v1/plugins/qa/baseline/update` | Update baseline |
-| `GET` | `/v1/plugins/qa/baseline/diff` | Diff vs baseline |
-| `GET` | `/v1/plugins/qa/packages/:name/timeline` | Per-package QA timeline |
-| `GET` | `/v1/plugins/qa/errors/groups` | Errors grouped by pattern |
+| Method | Path | Permission | Description |
+|--------|------|------------|-------------|
+| `GET` | `/v1/plugins/qa/overview` | Tier-1 `access` | Release readiness verdict, module coverage matrix, and pending review strip |
+| `GET` | `/v1/plugins/qa/cases` | Tier-1 `access` | Paginated product cases (`slice=all\|blockers\|outside-release`) or unmapped surfaces (`kind=unmapped`) |
+| `GET` | `/v1/plugins/qa/cases/:caseId` | Tier-1 `access` | Full step matrix across required profiles and copyable agent brief |
+| `GET` | `/v1/plugins/qa/runs` | Tier-1 `access` | Recent verification runs (`empty` / `insufficientHistory` / `compared`), failures/skips, and flaky specs |
+| `GET` | `/v1/plugins/qa/proposals` | Tier-1 `access` | Pending and decided case-change proposals (reconciles pending `Activity Center` operator answers) |
+| `GET` | `/v1/plugins/qa/proposals/:proposalId` | Tier-1 `access` | Single proposal detail and `qa-proposal` Activity reference target |
+| `POST` | `/v1/plugins/qa/proposals` | `propose` (`developer`) | Create or update an idempotent case-change proposal and open a linked `operatorOnly: true` `Activity Center` request |
+| `POST` | `/v1/plugins/qa/proposals/:proposalId/decide` | `decide` (`admin` + `browser-session`) | Accept (issuing `kb.qa-approval/v1`) or defer a proposal; rejects API tokens and CLI sessions |
+| `GET` | `/v1/plugins/qa/attention` | Tier-1 `access` | Derived attention count for headless Studio navigation badges |
+| `GET` | `/v1/plugins/qa/ci/overview` | Tier-1 `access` | Compact CI reliability findings from captured dossiers |
 
 ---
 
-## Studio
+## Studio V2 (`/p/qa`)
 
-Adds a **QA** page to KB Labs Studio (sidebar order 50).
+Single-page Studio workspace (`1360px` canvas with auto-collapsed `50px` rail and headless `./Attention` subscription, localized in English and Russian):
 
-| Page | Route | Description |
-|------|-------|-------------|
-| QA | `/p/qa` | Quality dashboard, history, regressions |
-
----
-
-## Permissions
-
-| Category | Scope | Reason |
-|----------|-------|--------|
-| Filesystem (rw) | `**` | Run checks across monorepo |
-| Environment | `KB_*` | Platform configuration |
-| Platform | `cache`, `analytics` | Caching and tracking |
-| Quotas | 10 min timeout, 2 GB RAM | Full monorepo check suite |
-
----
-
-## Changelog
-
-### 0.1.0
-
-- Initial release: run, check, save, history, trends, regressions, baseline commands + REST API + Studio
+- **Overview (`?tab=overview`)** — release verdict, 4-metric band (`Verified`, `Release blockers`, `Outside release`, `Unmapped surfaces`), pending review strip, and coverage by module.
+- **Cases (`?tab=cases`)** — filterable case catalog, unmapped surfaces slice, and step-level inspector drawer.
+- **Runs (`?tab=runs`)** — recent runs, failures & skipped specs, and flaky E2E flip-rate tracking.
+- **Review (`?tab=review` & Studio `Activity → For you`)** — keyboard-navigable master-detail decision inbox with option cards (`Accept` / `Defer`), synchronized bidirectionally with Studio `Activity Center` (`For you` inbox via `qa-proposal` and `qa-case` `activityReferences`, emitting zero passive verification or flaky noise in the Activity feed).
+- **Settings (`?view=settings`)** — narrow `840px` configuration surface connected to Host `/api/v1/plugins/settings` (`scope: "project"` for admins, `scope: "user"` for personal preferences).
 
 ---
 

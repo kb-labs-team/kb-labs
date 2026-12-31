@@ -1,7 +1,22 @@
 const NAME_RE = /^[a-z][a-z0-9-]*$/;
 const SCOPE_RE = /^@[a-z][a-z0-9-]*$/;
+const AUTHOR_HANDLE_RE = /^[a-z][a-z0-9-]{0,30}[a-z0-9]$/;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const IDENTIFIER_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+const RESERVED_AUTHOR_HANDLES = new Set([
+  'kb-labs',
+  'kblabs',
+  'kb',
+  'core',
+  'sdk',
+  'official',
+  'system',
+  'admin',
+  'root',
+  'registry',
+  'marketplace',
+]);
 
 const RESERVED_NAMES = new Set([
   'kb',
@@ -35,6 +50,17 @@ export function validateScope(scope: string): string | null {
   return null;
 }
 
+export function validateAuthorHandle(handle: string): string | null {
+  if (!handle) {return 'author handle is required';}
+  if (RESERVED_AUTHOR_HANDLES.has(handle)) {
+    return `author handle "${handle}" is reserved`;
+  }
+  if (!AUTHOR_HANDLE_RE.test(handle)) {
+    return 'author handle must be 2–32 chars, lowercase a-z 0-9 -, start with a letter, and end with a letter or digit';
+  }
+  return null;
+}
+
 export function validateSemver(v: string): string | null {
   return SEMVER_RE.test(v) ? null : 'expected semver (e.g. 1.2.3)';
 }
@@ -53,6 +79,8 @@ export function runValidator(
       return validatePackageName(value);
     case 'npmScope':
       return validateScope(value);
+    case 'authorHandle':
+      return validateAuthorHandle(value);
     case 'semver':
       return validateSemver(value);
     case 'identifier':

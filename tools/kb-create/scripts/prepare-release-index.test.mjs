@@ -44,6 +44,7 @@ import (
 func main() {
   input := flag.String("input", "", "")
   output := flag.String("output", "", "")
+  v3Output := flag.String("v3-output", "", "")
   manifestRoot := flag.String("manifest-root", "", "")
   flag.Parse()
   data, err := os.ReadFile(*input); must(err)
@@ -68,6 +69,14 @@ func main() {
   sealed, err := catalog.Seal(source); must(err)
   encoded, err := json.MarshalIndent(sealed, "", "  "); must(err)
   must(os.WriteFile(*output, append(encoded, '\\n'), 0o600))
+  if *v3Output != "" {
+    v3Source := source
+    v3Source.Schema = catalog.SchemaV3
+    v3Source.Digest = ""
+    sealedV3, err := catalog.SealV3(v3Source); must(err)
+    encodedV3, err := json.MarshalIndent(sealedV3, "", "  "); must(err)
+    must(os.WriteFile(*v3Output, append(encodedV3, '\\n'), 0o600))
+  }
 }
 func must(err error) { if err != nil { panic(err) } }
 func fail(gate string, err error, hint string) {
@@ -945,6 +954,71 @@ test('fails closed when the host package is not staged or has no kb-host executa
     assert.match(`${result.stdout}
 ${result.stderr}`, expected);
   }
+});
+
+test('seals canary release index when Marketplace manifest uses the canary source override', () => {
+  const root = temporaryRoot('kb-release-index-canary-source-');
+  const stage = join(root, 'stage');
+  const packageRoot = join(root, 'packages');
+  mkdirSync(stage, { recursive: true });
+  const artifacts = [
+    packageArtifact(root, packageRoot, stage, '@kb-labs/core-runtime', '2.0.0', ''),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/sdk', '2.0.0', '', { dependencies: { '@kb-labs/core-runtime': '>=2.0.0 <3.0.0' } }),
+    packageArtifact(root, packageRoot, stage, '@kb-labs/host-app', '2.0.0', '', { bin: { 'kb-host': './dist/bin.js' } }),
+  ];
+  writeFileSync(join(stage, 'manifest.json'), JSON.stringify(artifacts));
+  const canaryURL = 'https://npm.kblabs.ru';
+  writeMarketplaceReleaseFixture(root, {
+    ...platformReleaseConfig,
+    marketplaceSources: [{ kind: 'npm', url: canaryURL }],
+  }, '2.0.0');
+  const binaryManifest = join(root, 'binary-manifest.json');
+  writeFileSync(binaryManifest, JSON.stringify({ binaries: [{ id: 'kb-create', version: '2.0.0', os: 'linux', arch: 'amd64', url: 'https://example.test/kb-create', filename: 'kb-create-linux-amd64', sha256: 'binary-sha' }] }));
+  const output = join(root, 'release-index.json');
+  execFileSync(process.execPath, [
+    unitBuilderScript,
+    '--flow', 'platform',
+    '--channel', 'canary',
+    '--artifacts-dir', stage,
+    ...provenanceArgs(stage),
+    '--binary-manifest', binaryManifest,
+    '--registry', canaryURL,
+    '--marketplace-source-url', canaryURL,
+    '--marketplace-source-mode', 'override-npm',
+    '--output', output,
+  ], { stdio: 'pipe' });
+  const index = JSON.parse(readFileSync(output, 'utf8'));
+  const sourcesConfig = index.platforms[0].config.find(item => item.id === 'marketplace.sources');
+  assert.ok(sourcesConfig, 'sealed release index must include marketplace.sources config');
+  assert.deepEqual(JSON.parse(sourcesConfig.default), [
+    platformReleaseConfig.marketplaceSources[0],
+    { kind: 'npm', url: canaryURL },
+  ]);
+  assert.ok(index.adapters.length > 0 && index.adapters.every(adapter => adapter.tarball.startsWith(`${canaryURL}/`)));
+  assert.ok(index.marketplaceDefaults.length > 0 && index.marketplaceDefaults.every(pin => pin.source.kind === 'npm' && pin.source.url === canaryURL));
+});
+
+// case: S-468.12
+test('optional --v3-output emits release-index.v3.json without changing frozen v2 bytes', () => {
+  const { root, stage } = hostFixture({ bin: { 'kb-host': './dist/bin.js' } });
+  const v2OnlyOutput = join(root, 'v2-only-release-index.json');
+  const v2Output = join(root, 'release-index.json');
+  const v3Output = join(root, 'release-index.v3.json');
+  const commonArgs = [
+    unitBuilderScript, '--flow', 'platform', '--artifacts-dir', stage,
+    ...provenanceArgs(stage), '--binary-manifest', join(root, 'binary-manifest.json'),
+  ];
+  execFileSync(process.execPath, [...commonArgs, '--output', v2OnlyOutput], { stdio: 'pipe' });
+  const result = spawnSync(process.execPath, [...commonArgs, '--output', v2Output, '--v3-output', v3Output], { encoding: 'utf8' });
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.equal(readFileSync(v2Output, 'utf8'), readFileSync(v2OnlyOutput, 'utf8'), 'frozen v2 output must remain byte-for-byte identical');
+  const v2Parsed = JSON.parse(readFileSync(v2Output, 'utf8'));
+  const v3Parsed = JSON.parse(readFileSync(v3Output, 'utf8'));
+  assert.equal(v2Parsed.schema, 'kb.create.release-index/v2');
+  assert.equal(v3Parsed.schema, 'kb.create.release-index/v3');
+  assert.notEqual(v3Parsed.digest, v2Parsed.digest, 'v3 digest must bind the v3 schema');
+  assert.deepEqual(v3Parsed.platforms, v2Parsed.platforms);
+  assert.match(result.stdout, /Release index v3 prepared:/);
 });
 
 // A minimal platform stage; the host package is added only when hostExtra is given.

@@ -100,10 +100,27 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
     expect(serialized).toContain('keep-me');
   });
 
-  // case: S-401.1
-  it('RolesStore seeds all 7 built-in roles with exact normative permissions and supports custom role CRUD', async () => {
+  // case: S-401.1, S-026.10
+  it('RolesStore seeds all 8 built-in roles (including registry-author) with exact normative permissions and supports custom role CRUD', async () => {
     const all = await roles.listRoles(TENANT);
     const byId = new Map(all.map((r) => [r.roleId, r]));
+
+    expect(byId.get(BUILTIN_ROLE_IDS.REGISTRY_AUTHOR)).toMatchObject({
+      scope: 'organization',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH],
+      builtIn: true,
+      immutablePermissions: false,
+    });
+    expect(byId.get(BUILTIN_ROLE_IDS.ORG_ADMIN)?.permissions).toContain(PERMISSIONS.REGISTRY_PUBLISH);
+    for (const nonPublisher of [
+      BUILTIN_ROLE_IDS.ORG_MEMBER,
+      BUILTIN_ROLE_IDS.GUEST,
+      BUILTIN_ROLE_IDS.PROJECT_ADMIN,
+      BUILTIN_ROLE_IDS.DEVELOPER,
+      BUILTIN_ROLE_IDS.VIEWER,
+    ]) {
+      expect(byId.get(nonPublisher)?.permissions).not.toContain(PERMISSIONS.REGISTRY_PUBLISH);
+    }
 
     expect(byId.get(BUILTIN_ROLE_IDS.SYSTEM_OWNER)).toMatchObject({
       scope: 'organization',
@@ -147,6 +164,8 @@ describe('RBAC persistent stores & plugin capability catalog (ADR-0063)', () => 
       'activity:control',
       'activity:subscribe',
       'analytics:read',
+      'audit:read',
+      'logs:read',
     ]);
     expect(byId.get(BUILTIN_ROLE_IDS.DEVELOPER)?.permissions).toEqual([
       'projects:read',

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
-import { buildPrerequisitesForTestPackages, createAffectedTestPlan, parseAffectedTestSelection, verifyAffectedTestArtifacts, verifyShardResult } from './affected-test-shards.mjs';
+import { buildPrerequisitesForTestPackages, createAffectedTestPlan, parseAffectedTestSelection, partitionMissingBuiltPrerequisites, verifyAffectedTestArtifacts, verifyShardResult } from './affected-test-shards.mjs';
 
 const sha = '1'.repeat(40);
 const baseSha = '2'.repeat(40);
@@ -18,6 +21,29 @@ test('host app integration tests build their adapter and Marketplace plugin fixt
     '@kb-labs/adapters-sqlite',
     '@kb-labs/adapters-state-broker',
     '@kb-labs/commit',
+    '@kb-labs/qa',
+  ]);
+  assert.deepEqual(buildPrerequisitesForTestPackages(['github.com/kb-labs/kb-journey']), [
+    '@kb-labs/adapters-analytics-sqlite',
+    '@kb-labs/adapters-eventbus-cache',
+    '@kb-labs/adapters-fs',
+    '@kb-labs/adapters-log-document',
+    '@kb-labs/adapters-log-ringbuffer',
+    '@kb-labs/adapters-openai',
+    '@kb-labs/adapters-pino',
+    '@kb-labs/adapters-service-transport-http',
+    '@kb-labs/adapters-sqlite',
+    '@kb-labs/adapters-state-broker',
+    '@kb-labs/adapters-vibeproxy',
+    '@kb-labs/cli-bin',
+    '@kb-labs/gateway-app',
+    '@kb-labs/host-app',
+    '@kb-labs/marketplace-api',
+    '@kb-labs/marketplace-core',
+    '@kb-labs/marketplace-npm',
+    '@kb-labs/marketplace-registry-api',
+    '@kb-labs/marketplace-registry-app',
+    '@kb-labs/marketplace-registry-core',
   ]);
   assert.deepEqual(buildPrerequisitesForTestPackages(['@kb-labs/marketplace-api']), []);
   assert.deepEqual(buildPrerequisitesForTestPackages(['@kb-labs/cli-bin']), [
@@ -61,6 +87,7 @@ test('host app integration tests build their adapter and Marketplace plugin fixt
     '@kb-labs/adapters-sqlite',
     '@kb-labs/adapters-state-broker',
     '@kb-labs/commit',
+    '@kb-labs/qa',
   ]);
 });
 
@@ -197,4 +224,83 @@ test('shard aggregate requires every planned shard with matching source and exac
   assert.throws(() => verifyAffectedTestArtifacts({ plan, shardResults: [...results, results[0]] }), /Expected 4 shard result artifacts/);
   assert.throws(() => verifyAffectedTestArtifacts({ plan, shardResults: results.map((item, index) => index ? item : { ...item, sha: baseSha }) }), /SHA\/base/);
   assert.throws(() => verifyAffectedTestArtifacts({ plan, shardResults: results.map((item, index) => index ? item : { ...item, packages: [] }) }), /package list does not match/);
+});
+
+test('weighted LPT balancing spreads heavy packages across distinct shards deterministically', () => {
+  const heavy = [
+    '@kb-labs/release',
+    'github.com/kb-labs/clikit',
+    '@kb-labs/gateway-app',
+    '@kb-labs/cli-bin',
+    '@kb-labs/studio-ui-kit',
+    '@kb-labs/e2e-platform',
+    '@kb-labs/host-app',
+    '@kb-labs/marketplace-npm',
+  ];
+  const all = [...heavy, '@p/a', '@p/b', '@p/c', '@p/d', '@p/e', '@p/f', '@p/g', '@p/h'].sort();
+  const plan = createAffectedTestPlan({
+    sha,
+    baseSha,
+    changedPaths: ['devkit.yaml'],
+    selection: { packages: all, testPackages: all, testCliPackages: [], selectionReason: 'full' },
+  });
+  assert.equal(plan.shards.length, 4);
+  assert.deepEqual(plan.shards.flatMap((shard) => shard.packages).sort(), all);
+  // Every shard must carry exactly 2 of the 8 heavy packages (no shard gets all heavyweights).
+  for (const shard of plan.shards) {
+    const heavyCount = shard.packages.filter((name) => heavy.includes(name)).length;
+    assert.equal(heavyCount, 2, `shard ${shard.shard} got ${heavyCount} heavy packages: ${shard.packages.join(', ')}`);
+    assert.deepEqual(shard.packages, [...shard.packages].sort(), `shard ${shard.shard} packages must remain sorted`);
+  }
+  const second = createAffectedTestPlan({
+    sha,
+    baseSha,
+    changedPaths: ['devkit.yaml'],
+    selection: { packages: all, testPackages: all, testCliPackages: [], selectionReason: 'full' },
+  });
+  assert.deepEqual(second.shards, plan.shards);
+});
+
+test('prerequisite dist filtering skips built packages and retains missing or incomplete ones', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'kb-prereq-dist-'));
+  try {
+    const write = (rel, content) => {
+      const abs = path.join(root, rel);
+      mkdirSync(path.dirname(abs), { recursive: true });
+      writeFileSync(abs, typeof content === 'string' ? content : JSON.stringify(content, null, 2));
+    };
+    write('adapters/built/package.json', {
+      name: '@fixture/built',
+      main: './dist/index.js',
+      exports: { '.': { import: './dist/index.js' } },
+    });
+    write('adapters/built/dist/index.js', 'export const ok = true;\n');
+
+    write('adapters/missing-dist/package.json', {
+      name: '@fixture/missing-dist',
+      main: './dist/index.js',
+    });
+
+    write('adapters/partial-dist/package.json', {
+      name: '@fixture/partial-dist',
+      main: './dist/index.js',
+      bin: { cli: 'dist/bin.js' },
+      exports: { '.': { import: './dist/index.js' } },
+    });
+    write('adapters/partial-dist/dist/index.js', 'export const ok = true;\n');
+
+    write('adapters/empty-dist/package.json', {
+      name: '@fixture/empty-dist',
+    });
+    mkdirSync(path.join(root, 'adapters/empty-dist/dist'), { recursive: true });
+
+    const { present, missing } = partitionMissingBuiltPrerequisites(
+      ['@fixture/built', '@fixture/missing-dist', '@fixture/partial-dist', '@fixture/empty-dist', '@fixture/unknown'],
+      { root },
+    );
+    assert.deepEqual(present, ['@fixture/built']);
+    assert.deepEqual(missing, ['@fixture/missing-dist', '@fixture/partial-dist', '@fixture/empty-dist', '@fixture/unknown']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

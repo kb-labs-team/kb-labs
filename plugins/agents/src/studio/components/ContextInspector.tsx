@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { UIButton, UIIcon, UIInput, UIModal, UIPopover, UIProgress, UISkeleton, UISwitch, UITooltip, UITypographyText, useData, useMutateData, usePluginI18n, useUIMessage, useUITheme } from '@kb-labs/sdk/studio';
+import { UIButton, UIIcon, UIInput, UIModal, UIPopover, UIProgress, UISkeletonKeyValue, UISkeletonText, UISwitch, UITooltip, UITypographyText, useData, useMutateData, usePluginI18n, useUIMessage, useUITheme } from '@kb-labs/sdk/studio';
 import { ContextBreakdown, ContextTimeline, type ContextSnapshot, type ContextSource } from './ContextBreakdown';
 import styles from './ContextInspector.module.css';
 
@@ -195,7 +195,7 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
     <UIModal open={open} title={inspectorLabel} onCancel={() => { setOpen(false); setUsageOpen(false); }}
       footer={null} width={620}>
       <div className={styles.modalBody}>
-        {context.isLoading && <UISkeleton active lines={3} />}
+        {context.isLoading && <UISkeletonKeyValue rows={4} bordered={false} />}
         {contextUnavailable && <div className={styles.errorBlock}>
           <UITypographyText strong>{t('context.estimatedContextUnknown', undefined, 'Estimated context · unknown')}</UITypographyText>
           <UITypographyText type="secondary">{t('context.cachedInputUnknown', undefined, 'Cached input: unknown')}</UITypographyText>
@@ -253,7 +253,7 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
           </UITypographyText>
         )}
         <UIButton variant="text" aria-expanded={usageOpen} onClick={() => setUsageOpen(value => !value)}>{t('context.runUsage', undefined, 'Run usage')}</UIButton>
-        {usage.isLoading && usageOpen && <UISkeleton active lines={2} />}
+        {usage.isLoading && usageOpen && <UISkeletonText width={['75%', '55%']} height="13px" gap={6} />}
         {usage.isError && usageOpen && <UIButton onClick={() => void usage.refetch()}>{t('context.retryUsage', undefined, 'Retry usage')}</UIButton>}
         {usageOpen && usage.data?.categories && usage.data.totals && <div>
           {Object.entries(labels).map(([key, label]) => {

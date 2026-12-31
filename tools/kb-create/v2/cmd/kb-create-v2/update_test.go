@@ -1933,7 +1933,8 @@ func TestUpdateDirectMarketplaceURLScopesCredentialReferences(t *testing.T) {
 		}},
 	}})
 	for _, tc := range []struct{ name, endpoint, key, wantToken string }{
-		{"same origin", "https://MARKETPLACE.example.test:443/new-api", "", "MARKETPLACE_TOKEN"},
+		{"same origin and base path", "https://MARKETPLACE.example.test:443/api/", "", "MARKETPLACE_TOKEN"},
+		{"changed path", "https://MARKETPLACE.example.test:443/new-api", "OTHER_MARKETPLACE_KEY", ""},
 		{"new origin", "https://other.example.test/api", "OTHER_MARKETPLACE_KEY", ""},
 		{"changed port", "https://marketplace.example.test:444/api", "OTHER_MARKETPLACE_KEY", ""},
 	} {

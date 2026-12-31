@@ -1,14 +1,17 @@
 package primitives
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -20,6 +23,9 @@ import (
 const (
 	// DefaultHTTPBodyLimit bounds captured HTTP/MCP response bodies.
 	DefaultHTTPBodyLimit = 2 * 1024 * 1024
+
+	// DefaultMCPSSEMaxFrameBytes bounds a single SSE line/frame scanned by DoMCP.
+	DefaultMCPSSEMaxFrameBytes = 4 * 1024 * 1024
 )
 
 // ErrorEnvelope decodes common KB Labs / REST JSON error responses.
@@ -238,35 +244,9 @@ func DoHTTP(ctx context.Context, p HTTPParams, state *State) (*HTTPResult, error
 	}
 
 	useAuth := p.UseAuth == nil || *p.UseAuth
-	secrets := state.allSecrets()
-	if useAuth {
-		sess, sErr := state.resolveAuthSession(reqCtx, p.Role, p.Mode)
-		if sErr != nil {
-			return nil, sErr
-		}
-		if sess != nil {
-			explicitAuth := hasHeaderFold(p.Headers, "authorization")
-			explicitCookie := hasHeaderFold(p.Headers, "cookie")
-			skipApply := explicitAuth || explicitCookie
-			if !skipApply {
-				savedAuth := req.Header.Values("Authorization")
-				savedCookie := req.Header.Values("Cookie")
-				sess.ApplyHTTP(req)
-				if explicitAuth {
-					req.Header.Del("Authorization")
-					for _, v := range savedAuth {
-						req.Header.Add("Authorization", v)
-					}
-				}
-				if explicitCookie {
-					req.Header.Del("Cookie")
-					for _, v := range savedCookie {
-						req.Header.Add("Cookie", v)
-					}
-				}
-			}
-			secrets = append(secrets, sess.Secrets()...)
-		}
+	secrets, err := applyRequestAuth(reqCtx, req, p.Headers, useAuth, p.Role, p.Mode, state, state.allSecrets())
+	if err != nil {
+		return nil, err
 	}
 
 	client := state.httpClient()
@@ -396,6 +376,34 @@ func DoHTTP(ctx context.Context, p HTTPParams, state *State) (*HTTPResult, error
 	return res, nil
 }
 
+func applyRequestAuth(
+	ctx context.Context,
+	req *http.Request,
+	explicitHeaders map[string]string,
+	useAuth bool,
+	role auth.Role,
+	mode auth.Mode,
+	state *State,
+	secrets []string,
+) ([]string, error) {
+	if !useAuth {
+		return secrets, nil
+	}
+	sess, sErr := state.resolveAuthSession(ctx, role, mode)
+	if sErr != nil {
+		return secrets, sErr
+	}
+	if sess != nil {
+		explicitAuth := hasHeaderFold(explicitHeaders, "authorization")
+		explicitCookie := hasHeaderFold(explicitHeaders, "cookie")
+		if !explicitAuth && !explicitCookie {
+			sess.ApplyHTTP(req)
+		}
+		secrets = append(secrets, sess.Secrets()...)
+	}
+	return secrets, nil
+}
+
 func hasHeaderFold(headers map[string]string, name string) bool {
 	for k := range headers {
 		if strings.EqualFold(k, name) {
@@ -518,13 +526,28 @@ type MCPResult struct {
 }
 
 // DoMCP invokes a JSON-RPC 2.0 MCP endpoint over HTTP POST with auth injection.
+// For Streamable HTTP (text/event-stream) responses, it reads SSE events
+// incrementally, skips notifications and mismatched IDs, and closes the stream
+// immediately once the matching JSON-RPC response arrives.
 func DoMCP(ctx context.Context, p MCPParams, state *State) (*MCPResult, error) {
 	if strings.TrimSpace(p.Method) == "" {
 		return nil, errors.New("mcp primitive requires method")
 	}
+	rawURL := strings.TrimSpace(p.URL)
+	if rawURL == "" {
+		return nil, errors.New("mcp primitive requires url")
+	}
+	targetURL, err := resolveURL(rawURL, state)
+	if err != nil {
+		return nil, err
+	}
 	id := p.ID
 	if id == nil {
 		id = 1
+	}
+	wantIDRaw, err := json.Marshal(id)
+	if err != nil {
+		return nil, fmt.Errorf("marshal mcp request id: %w", err)
 	}
 	rpcReq := map[string]any{
 		"jsonrpc": "2.0",
@@ -534,47 +557,125 @@ func DoMCP(ctx context.Context, p MCPParams, state *State) (*MCPResult, error) {
 	if p.Params != nil {
 		rpcReq["params"] = p.Params
 	}
-	hdrs := make(map[string]string, len(p.Headers)+2)
-	hdrs["Accept"] = "application/json"
-	for k, v := range p.Headers {
-		hdrs[k] = v
+	encodedReq, err := json.Marshal(rpcReq)
+	if err != nil {
+		return nil, fmt.Errorf("marshal mcp json-rpc body: %w", err)
 	}
 
-	httpRes, err := DoHTTP(ctx, HTTPParams{
-		Method:         http.MethodPost,
-		URL:            p.URL,
-		Headers:        hdrs,
-		JSON:           rpcReq,
-		TimeoutMs:      p.TimeoutMs,
-		UseAuth:        p.UseAuth,
-		Role:           p.Role,
-		Mode:           p.Mode,
-		AllowErrorHTTP: p.AllowError,
-	}, state)
+	reqCtx := ctx
+	var cancel context.CancelFunc
+	if p.TimeoutMs > 0 {
+		reqCtx, cancel = context.WithTimeout(ctx, time.Duration(p.TimeoutMs)*time.Millisecond)
+		defer cancel()
+	}
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, targetURL, bytes.NewReader(encodedReq))
+	if err != nil {
+		return nil, fmt.Errorf("build mcp http request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	for k, v := range p.Headers {
+		req.Header.Set(k, v)
+	}
+
+	useAuth := p.UseAuth == nil || *p.UseAuth
+	secrets, err := applyRequestAuth(reqCtx, req, p.Headers, useAuth, p.Role, p.Mode, state, state.allSecrets())
+	if err != nil {
+		return nil, err
+	}
+
+	client := state.httpClient()
+	started := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("http POST %s failed: %s", diag.RedactText(targetURL, state.env(), secrets...), diag.RedactText(err.Error(), state.env(), secrets...))
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if !p.AllowError && resp.StatusCode >= 400 {
+		rawErrBody, _ := io.ReadAll(io.LimitReader(resp.Body, DefaultHTTPBodyLimit))
+		var env *ErrorEnvelope
+		if len(rawErrBody) > 0 && json.Valid(rawErrBody) {
+			extracted := extractSecretScalars(rawErrBody)
+			secrets = registerExtractedSecrets(state, secrets, extracted)
+			env = decodeErrorEnvelope(rawErrBody, state.env(), secrets...)
+		}
+		return nil, formatUnexpectedStatus(http.MethodPost, diag.RedactText(targetURL, state.env(), secrets...), resp.StatusCode, 0, env)
+	}
+
+	isSSE := strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")
+	var payload []byte
+	if isSSE {
+		payload, err = readMatchingMCPResponseSSE(resp.Body, wantIDRaw, id)
+	} else {
+		br := bufio.NewReaderSize(resp.Body, 64*1024)
+		first, prefix, peekErr := readFirstNonWhitespaceByte(br)
+		if peekErr != nil {
+			if errors.Is(peekErr, io.EOF) {
+				return nil, errors.New("decode mcp JSON-RPC response: empty body")
+			}
+			return nil, fmt.Errorf("read mcp response body: %w", peekErr)
+		}
+		combined := io.MultiReader(bytes.NewReader(prefix), br)
+		if first == '{' || first == '[' {
+			rawBody, readErr := io.ReadAll(io.LimitReader(combined, DefaultHTTPBodyLimit))
+			if readErr != nil {
+				return nil, fmt.Errorf("read mcp response body: %w", readErr)
+			}
+			payload = bytes.TrimSpace(rawBody)
+		} else {
+			payload, err = readMatchingMCPResponseSSE(combined, wantIDRaw, id)
+		}
+	}
+	dur := time.Since(started)
 	if err != nil {
 		return nil, err
 	}
 
 	var envelope struct {
-		JSONRPC string    `json:"jsonrpc"`
-		ID      any       `json:"id"`
-		Result  any       `json:"result"`
-		Error   *MCPError `json:"error"`
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Result  json.RawMessage `json:"result"`
+		Error   *MCPError       `json:"error"`
 	}
-	if err := json.Unmarshal([]byte(httpRes.Body), &envelope); err != nil {
+	if err := json.Unmarshal(payload, &envelope); err != nil {
 		return nil, fmt.Errorf("decode mcp JSON-RPC response: %w", err)
 	}
 	if envelope.JSONRPC != "" && envelope.JSONRPC != "2.0" {
 		return nil, fmt.Errorf("unexpected mcp jsonrpc version %q", envelope.JSONRPC)
 	}
-	secrets := state.allSecrets()
+	if !isSSE {
+		hasResult := len(bytes.TrimSpace(envelope.Result)) > 0
+		if !hasResult && envelope.Error == nil {
+			return nil, errors.New("decode mcp JSON-RPC response: missing result and error")
+		}
+		if !jsonIDsEqual(envelope.ID, wantIDRaw) {
+			return nil, fmt.Errorf("decode mcp JSON-RPC response: response id %s does not match request id %s", strings.TrimSpace(string(envelope.ID)), string(wantIDRaw))
+		}
+	}
+
+	extracted := extractSecretScalars(payload)
+	secrets = registerExtractedSecrets(state, secrets, extracted)
+
+	var decodedID any
+	if trimmedID := bytes.TrimSpace(envelope.ID); len(trimmedID) > 0 {
+		if val, idErr := decodeJSONValueExact(trimmedID); idErr == nil {
+			decodedID = val
+		}
+	}
+	var decodedResult any
+	if len(bytes.TrimSpace(envelope.Result)) > 0 {
+		_ = json.Unmarshal(envelope.Result, &decodedResult)
+	}
+
 	res := &MCPResult{
 		JSONRPC:          envelope.JSONRPC,
-		ID:               envelope.ID,
-		Result:           diag.RedactReportValue(envelope.Result, state.env(), secrets...),
-		StatusCode:       httpRes.StatusCode,
-		DurationMs:       httpRes.DurationMs,
-		ExtractedSecrets: httpRes.ExtractedSecrets,
+		ID:               decodedID,
+		Result:           diag.RedactReportValue(decodedResult, state.env(), secrets...),
+		StatusCode:       resp.StatusCode,
+		DurationMs:       dur.Milliseconds(),
+		ExtractedSecrets: extracted,
 	}
 	if envelope.Error != nil {
 		res.Error = &MCPError{
@@ -587,4 +688,137 @@ func DoMCP(ctx context.Context, p MCPParams, state *State) (*MCPResult, error) {
 		}
 	}
 	return res, nil
+}
+
+const maxMCPWhitespacePrefixBytes = 4096
+
+func readFirstNonWhitespaceByte(r *bufio.Reader) (byte, []byte, error) {
+	var prefix []byte
+	for {
+		b, err := r.ReadByte()
+		if err != nil {
+			return 0, prefix, err
+		}
+		prefix = append(prefix, b)
+		if b != ' ' && b != '\t' && b != '\r' && b != '\n' {
+			return b, prefix, nil
+		}
+		if len(prefix) > maxMCPWhitespacePrefixBytes {
+			return 0, prefix, fmt.Errorf("decode mcp JSON-RPC response: leading whitespace exceeded %d bytes", maxMCPWhitespacePrefixBytes)
+		}
+	}
+}
+
+func decodeJSONValueExact(raw []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+func jsonIDsEqual(aRaw, bRaw json.RawMessage) bool {
+	aTrim := bytes.TrimSpace(aRaw)
+	bTrim := bytes.TrimSpace(bRaw)
+	if len(aTrim) == 0 || len(bTrim) == 0 {
+		return false
+	}
+	if bytes.Equal(aTrim, []byte("null")) && !bytes.Equal(bTrim, []byte("null")) {
+		return false
+	}
+	a, err := decodeJSONValueExact(aTrim)
+	if err != nil {
+		return false
+	}
+	b, err := decodeJSONValueExact(bTrim)
+	if err != nil {
+		return false
+	}
+	if aNum, ok := a.(json.Number); ok {
+		if bNum, ok := b.(json.Number); ok {
+			ra, okA := new(big.Rat).SetString(aNum.String())
+			rb, okB := new(big.Rat).SetString(bNum.String())
+			if okA && okB {
+				return ra.Cmp(rb) == 0
+			}
+			return aNum.String() == bNum.String()
+		}
+		return false
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+func matchMCPResponseFrame(dataLines []string, wantIDRaw json.RawMessage) ([]byte, bool, error) {
+	if len(dataLines) == 0 {
+		return nil, false, nil
+	}
+	joined := strings.TrimSpace(strings.Join(dataLines, "\n"))
+	if joined == "" || joined == "[DONE]" {
+		return nil, false, nil
+	}
+	raw := []byte(joined)
+	var env struct {
+		ID     json.RawMessage `json:"id"`
+		Result json.RawMessage `json:"result"`
+		Error  json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, false, fmt.Errorf("decode mcp JSON-RPC response: %w", err)
+	}
+	trimmedResult := bytes.TrimSpace(env.Result)
+	trimmedError := bytes.TrimSpace(env.Error)
+	hasResult := len(trimmedResult) > 0
+	hasError := len(trimmedError) > 0 && !bytes.Equal(trimmedError, []byte("null"))
+	if !hasResult && !hasError {
+		// Notification / progress frame without result or error.
+		return nil, false, nil
+	}
+	if !jsonIDsEqual(env.ID, wantIDRaw) {
+		// Response for a different request ID.
+		return nil, false, nil
+	}
+	return raw, true, nil
+}
+
+func readMatchingMCPResponseSSE(r io.Reader, wantIDRaw json.RawMessage, wantID any) ([]byte, error) {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), DefaultMCPSSEMaxFrameBytes)
+
+	var dataLines []string
+	var frameBytes int
+	for scanner.Scan() {
+		line := strings.TrimSuffix(scanner.Text(), "\r")
+		if line == "" {
+			payload, matched, err := matchMCPResponseFrame(dataLines, wantIDRaw)
+			dataLines = nil
+			frameBytes = 0
+			if err != nil {
+				return nil, err
+			}
+			if matched {
+				return payload, nil
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "data:") {
+			value := strings.TrimPrefix(line, "data:")
+			value = strings.TrimPrefix(value, " ")
+			frameBytes += len(value) + 1
+			if frameBytes > DefaultMCPSSEMaxFrameBytes {
+				return nil, fmt.Errorf("read mcp SSE stream: aggregate event frame exceeded %d bytes", DefaultMCPSSEMaxFrameBytes)
+			}
+			dataLines = append(dataLines, value)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read mcp SSE stream: %w", err)
+	}
+	if payload, matched, err := matchMCPResponseFrame(dataLines, wantIDRaw); err != nil {
+		return nil, err
+	} else if matched {
+		return payload, nil
+	}
+	return nil, fmt.Errorf("decode mcp JSON-RPC response: SSE stream ended without matching response for id %v", wantID)
 }

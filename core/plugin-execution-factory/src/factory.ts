@@ -5,7 +5,7 @@
  * Simple by default, enterprise when needed.
  */
 
-import type { BackendOptions, ExecutionBackend, ExecutionRequest, ExecutionResult, NormalizedHealthStatus, RawExecutionBackend } from './types.js';
+import type { BackendOptions, ExecutionBackend, ExecutionRequest, ExecutionResult, ExecutionStartOutcome, NormalizedHealthStatus, RawExecutionBackend } from './types.js';
 import { InProcessBackend } from './backends/in-process.js';
 import { WorkerPoolBackend } from './backends/worker-pool/backend.js';
 import { BrokeredProcessExecutor, createDefaultProcessExecutor } from '@kb-labs/plugin-runtime';
@@ -134,7 +134,17 @@ class NormalizingExecutionBackend implements ExecutionBackend {
     private readonly backend: DispatchExecutionBackend,
     private readonly logger: ILogger,
     readonly executionMode: ExecutionBackend['executionMode'],
-  ) {}
+  ) {
+    if (typeof backend.inspectWorkers === 'function') {
+      this.inspectWorkers = () => backend.inspectWorkers!();
+    }
+    if (typeof backend.recycleWorker === 'function') {
+      this.recycleWorker = (workerId: string) => backend.recycleWorker!(workerId);
+    }
+  }
+
+  inspectWorkers?: () => import('@kb-labs/core-contracts').ExecutionWorkersInspection;
+  recycleWorker?: (workerId: string) => import('@kb-labs/core-contracts').ExecutionWorkerRecycleResult;
 
   async execute(request: ExecutionRequest, options?: Parameters<ExecutionBackend['execute']>[1]): Promise<NormalizedExecutionResult> {
     let result: ExecutionResult;
@@ -162,7 +172,7 @@ class NormalizingExecutionBackend implements ExecutionBackend {
     let returnedFailure = false;
     let returnedFailureError: unknown;
     if (result.ok) {
-      if (isUxResultCandidate(result.data) && result.data.ok === false) {
+      if (isUxResultCandidate(result.data) && result.data.ok === false && 'error' in result.data) {
         returnedFailure = true;
         returnedFailureError = result.data.error;
         const failure = normalizeExecutionFailure(result.data.error, request);
@@ -258,6 +268,12 @@ class NormalizingExecutionBackend implements ExecutionBackend {
     }
   }
 
+  start(): Promise<ExecutionStartOutcome> {
+    if (typeof this.backend.start === 'function') {
+      return this.backend.start();
+    }
+    return Promise.resolve({ status: 'ready' });
+  }
   async health(): Promise<NormalizedHealthStatus> {
     return { ...(await this.backend.health()), executionMode: this.executionMode };
   }
@@ -267,7 +283,10 @@ class NormalizingExecutionBackend implements ExecutionBackend {
 
 
 interface DispatchExecutionBackend {
+  start?(): Promise<ExecutionStartOutcome>;
   execute(request: ExecutionRequest, options?: Parameters<ExecutionBackend['execute']>[1]): Promise<import('./types.js').ExecutionResult | NormalizedExecutionResult>;
+  inspectWorkers?(): import('@kb-labs/core-contracts').ExecutionWorkersInspection;
+  recycleWorker?(workerId: string): import('@kb-labs/core-contracts').ExecutionWorkerRecycleResult;
   health(): ReturnType<RawExecutionBackend['health']>;
   stats(): ReturnType<RawExecutionBackend['stats']>;
   shutdown(): ReturnType<RawExecutionBackend['shutdown']>;

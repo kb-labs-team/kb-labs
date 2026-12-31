@@ -29,8 +29,20 @@ export async function buildPackages(
 ): Promise<BuildResult[]> {
   const results: BuildResult[] = [];
   const ordered = topoSortForBuild(packages);
+  const prebuiltRaw = process.env.KBLABS_RELEASE_PREBUILT_PACKAGES;
+  const prebuilt = prebuiltRaw
+    ? new Set(prebuiltRaw.split(',').map(name => name.trim()).filter(Boolean))
+    : undefined;
 
   for (const pkg of ordered) {
+    if (prebuilt?.has(pkg.name) && existsSync(join(pkg.path, 'dist'))) {
+      options?.logger?.info?.(`Skipping already-built ${pkg.name} (prebuilt by kb-devkit)`);
+      const skipped: BuildResult = { success: true, name: pkg.name, durationMs: 0 };
+      results.push(skipped);
+      options?.onProgress?.(pkg.name, skipped);
+      continue;
+    }
+
     options?.logger?.info?.(`Building ${pkg.name}...`);
     const result = await runSafeBuild(pkg.path, pkg.name, options.shell);
     results.push({ ...result, name: pkg.name });

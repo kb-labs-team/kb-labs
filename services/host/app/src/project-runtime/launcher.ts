@@ -17,6 +17,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
+import { performance } from "node:perf_hooks";
 import { LOOPBACK_HOST } from "@kb-labs/shared-daemon";
 import { PROJECT_RUNTIME_REGISTRATION_ENV } from "@kb-labs/core-project-registry";
 import type { PlatformComponent } from "@kb-labs/core-contracts";
@@ -31,6 +32,7 @@ import {
 import type {
   RuntimeExit,
   RuntimeLauncher,
+  RuntimeProbeOutcome,
   RuntimeProcess,
   RuntimeProject,
 } from "./manager.js";
@@ -282,49 +284,205 @@ class ChildRuntime implements RuntimeProcess {
   }
 }
 
-/** True when the runtime answers `GET /__runtime/health` with 200 and its secret is accepted. */
-export function probeRuntime(runtime: RuntimeProcess): Promise<boolean> {
+export interface ProbeRuntimeOptions {
+  timeoutMs?: number;
+  observerStallThresholdMs?: number;
+}
+
+const DEFAULT_PROBE_TIMEOUT_MS = 2000;
+const DEFAULT_OBSERVER_STALL_THRESHOLD_MS = 500;
+const LAG_SAMPLE_INTERVAL_MS = 50;
+
+/**
+ * Classified health probe (`S-480.4`): measures monotonic host event-loop lag
+ * strictly within the probe window so transient host stalls are classified as
+ * `observer_stalled` instead of falsely killing a healthy runtime.
+ */
+export function probeRuntimeDetailed(
+  runtime: RuntimeProcess,
+  options?: ProbeRuntimeOptions,
+): Promise<RuntimeProbeOutcome> {
   if (!hasValidRuntimeAddress(runtime.address)) {
-    return Promise.resolve(false);
+    return Promise.resolve({ status: "runtime_unresponsive", detail: "invalid_address" });
   }
+  const probeTimeoutMs = options?.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
+  const stallThresholdMs = options?.observerStallThresholdMs ?? DEFAULT_OBSERVER_STALL_THRESHOLD_MS;
+  if (!Number.isFinite(probeTimeoutMs) || probeTimeoutMs <= 0) {
+    return Promise.resolve({ status: "runtime_unresponsive", detail: "invalid_timeout" });
+  }
+  const startedAt = performance.now();
+  let maxObserverLagMs = 0;
+  let lastTickAt = startedAt;
+  const lagSampler = setInterval(() => {
+    const tickAt = performance.now();
+    const lag = Math.max(0, tickAt - lastTickAt - LAG_SAMPLE_INTERVAL_MS);
+    if (lag > maxObserverLagMs) {
+      maxObserverLagMs = lag;
+    }
+    lastTickAt = tickAt;
+  }, LAG_SAMPLE_INTERVAL_MS);
+  lagSampler.unref?.();
+
   return new Promise((resolve) => {
-    const req = httpRequest(
-      {
-        host: runtime.address.host,
-        port: runtime.address.port,
-        path: RUNTIME_HEALTH_PATH,
-        method: "GET",
-        headers: { [RUNTIME_TOKEN_HEADER]: runtime.token },
-        timeout: 2000,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        let bytes = 0;
-        res.on("data", (chunk: Buffer) => {
-          if (bytes >= HEALTH_STATUS_BYTES) {
-            return;
-          }
-          const remaining = HEALTH_STATUS_BYTES - bytes;
-          const bounded = chunk.subarray(0, remaining);
-          chunks.push(bounded);
-          bytes += bounded.length;
-        });
-        res.once("end", () => {
-          const body = Buffer.concat(chunks).toString("utf8");
-          if ("recordHealthStatus" in runtime && typeof runtime.recordHealthStatus === "function") {
-            runtime.recordHealthStatus(res.statusCode ?? 0, body);
-          }
-          resolve(res.statusCode === 200);
-        });
-      },
-    );
-    req.once("timeout", () => {
+    let settled = false;
+    let deadlineTimer: NodeJS.Timeout | undefined;
+    const finish = (
+      outcome: RuntimeProbeOutcome,
+      statusCode?: number,
+      body?: string,
+    ): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearInterval(lagSampler);
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = undefined;
+      }
+      const finalLag = Math.max(0, performance.now() - lastTickAt - LAG_SAMPLE_INTERVAL_MS);
+      const observerLagMs = Math.round(Math.max(maxObserverLagMs, finalLag));
+      const durationMs = Math.round(performance.now() - startedAt);
+      if (
+        statusCode !== undefined
+        && body !== undefined
+        && "recordHealthStatus" in runtime
+        && typeof runtime.recordHealthStatus === "function"
+      ) {
+        runtime.recordHealthStatus(statusCode, body);
+      }
+      resolve({ ...outcome, durationMs, observerLagMs });
+    };
+    const classifyFailure = (
+      statusCode: number | undefined,
+      detail: string,
+      isTimeoutOrError: boolean,
+    ): RuntimeProbeOutcome => {
+      const currentLag = Math.max(
+        maxObserverLagMs,
+        Math.max(0, performance.now() - lastTickAt - LAG_SAMPLE_INTERVAL_MS),
+      );
+      if (statusCode === 503) {
+        return { status: "dependency_degraded", statusCode, detail };
+      }
+      if (isTimeoutOrError && currentLag >= stallThresholdMs) {
+        return { status: "observer_stalled", statusCode, detail };
+      }
+      return { status: "runtime_unresponsive", statusCode, detail };
+    };
+    let req: ReturnType<typeof httpRequest>;
+    try {
+      req = httpRequest(
+        {
+          host: runtime.address.host,
+          port: runtime.address.port,
+          path: RUNTIME_HEALTH_PATH,
+          method: "GET",
+          headers: { [RUNTIME_TOKEN_HEADER]: runtime.token },
+          timeout: probeTimeoutMs,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          let bytes = 0;
+          res.on("data", (chunk: Buffer) => {
+            if (bytes >= HEALTH_STATUS_BYTES) {
+              return;
+            }
+            const remaining = HEALTH_STATUS_BYTES - bytes;
+            const bounded = chunk.subarray(0, remaining);
+            chunks.push(bounded);
+            bytes += bounded.length;
+          });
+          res.once("end", () => {
+            const body = Buffer.concat(chunks).toString("utf8");
+            const code = res.statusCode ?? 0;
+            if (code === 200) {
+              finish({ status: "healthy", statusCode: code }, code, body);
+              return;
+            }
+            finish(classifyFailure(code, body, false), code, body);
+          });
+          res.once("error", (error: NodeJS.ErrnoException) => {
+            const durationMs = Math.round(performance.now() - startedAt);
+            finish(
+              classifyFailure(0, error.message, true),
+              0,
+              JSON.stringify({
+                reason: "error",
+                code: error.code,
+                message: error.message,
+                durationMs,
+              }),
+            );
+          });
+          res.once("close", () => {
+            if (!res.complete) {
+              const durationMs = Math.round(performance.now() - startedAt);
+              finish(
+                classifyFailure(res.statusCode ?? 0, "interrupted", true),
+                0,
+                JSON.stringify({
+                  reason: "interrupted",
+                  statusCode: res.statusCode ?? 0,
+                  durationMs,
+                }),
+              );
+            }
+          });
+        },
+      );
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      const durationMs = Math.round(performance.now() - startedAt);
+      finish(
+        classifyFailure(0, err.message ?? String(error), true),
+        0,
+        JSON.stringify({
+          reason: "error",
+          code: err.code,
+          message: err.message ?? String(error),
+          durationMs,
+        }),
+      );
+      return;
+    }
+    const onTimeout = (): void => {
+      const durationMs = Math.round(performance.now() - startedAt);
+      finish(
+        classifyFailure(0, "timeout", true),
+        0,
+        JSON.stringify({
+          reason: "timeout",
+          durationMs,
+          timeoutMs: probeTimeoutMs,
+        }),
+      );
       req.destroy();
-      resolve(false);
+    };
+    deadlineTimer = setTimeout(onTimeout, probeTimeoutMs + 100);
+    deadlineTimer.unref?.();
+    req.once("timeout", onTimeout);
+    req.once("error", (error: NodeJS.ErrnoException) => {
+      const durationMs = Math.round(performance.now() - startedAt);
+      finish(
+        classifyFailure(0, error.message, true),
+        0,
+        JSON.stringify({
+          reason: "error",
+          code: error.code,
+          message: error.message,
+          durationMs,
+        }),
+      );
     });
-    req.once("error", () => resolve(false));
     req.end();
   });
+}
+
+/** True when the runtime answers `GET /__runtime/health` with 200 and its secret is accepted. */
+export async function probeRuntime(runtime: RuntimeProcess): Promise<boolean> {
+  const outcome = await probeRuntimeDetailed(runtime);
+  return outcome.status === "healthy";
 }
 
 export function createChildProcessLauncher(
@@ -444,5 +602,6 @@ export function createChildProcessLauncher(
       return runtime;
     },
     probe: probeRuntime,
+    probeDetailed: probeRuntimeDetailed,
   };
 }

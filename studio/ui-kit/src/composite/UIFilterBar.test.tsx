@@ -45,8 +45,26 @@ describe('UIFilterBar', () => {
       />,
     );
     expect(screen.queryByRole('button', { name: 'Level filter' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Filters (2)' }));
+    const filtersButton = screen.getByRole('button', { name: 'Filters (2)' });
+    expect(filtersButton).toHaveTextContent('Filters');
+    const pill = filtersButton.querySelector('[aria-hidden="true"]');
+    expect(pill).toHaveTextContent('2');
+    expect(pill?.className).toContain('countPill');
+    fireEvent.click(filtersButton);
     expect(screen.getByRole('button', { name: 'Level filter' })).toBeInTheDocument();
+  });
+
+  it('omits the active count pill on mobile when activeFilterCount is 0', () => {
+    stubMatchMedia(true);
+    render(
+      <UIFilterBar
+        search={<input aria-label="Search" />}
+        secondary={<button type="button">Level filter</button>}
+        activeFilterCount={0}
+      />,
+    );
+    const filtersButton = screen.getByRole('button', { name: 'Filters' });
+    expect(filtersButton.querySelector('[aria-hidden="true"]')).toBeNull();
   });
 
   it('renders desktop reset button when showDesktopReset and activeFilterCount > 0', () => {

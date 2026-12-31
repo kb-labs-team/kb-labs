@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { REGISTRY } from '@kb-labs/e2e-shared/urls.js'
 import { getAccessToken, createRegistryIdentity } from '../../../fixtures/identity.js'
-import { createTestTarball } from '../../../fixtures/create-test-tarball.js'
+import { createTestTarball, testManifestIdentity } from '../../../fixtures/create-test-tarball.js'
 
 // ── Share & access-token e2e ──────────────────────────────────────────────────
 // Requires: kb-dev start (gateway + marketplace-registry both running)
@@ -30,7 +30,7 @@ async function publish(
 ) {
   const tarball = createTestTarball({ name: pkgName, version: TEST_VERSION, description: 'Share e2e test' })
   const meta = JSON.stringify({
-    meta: { name: pkgName, version: TEST_VERSION, description: 'Share e2e test', keywords: ['e2e'] },
+    meta: { name: pkgName, identity: testManifestIdentity(pkgName), version: TEST_VERSION, description: 'Share e2e test', keywords: ['e2e'] },
     visibility,
   })
   return request.post(`${REGISTRY}/api/v1/packages/publish`, {

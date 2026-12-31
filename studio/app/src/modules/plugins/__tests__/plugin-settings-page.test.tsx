@@ -303,7 +303,7 @@ describe('PluginSettingsPage (ADR-0065)', () => {
       { registryLoading: true },
     );
 
-    expect(container.querySelector('.ant-skeleton')).not.toBeNull();
+    expect(container.querySelector('[data-ui="skeleton"]')).not.toBeNull();
     expect(screen.queryByText(/do not have permission/i)).toBeNull();
     expect(getPluginSettings).not.toHaveBeenCalled();
   });

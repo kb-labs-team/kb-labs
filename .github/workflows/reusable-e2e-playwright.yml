@@ -323,7 +323,16 @@ jobs:
 
       - name: Start studio-https proxy
         if: inputs.studio-https == true
-        run: docker compose up -d studio-https
+        run: |
+          sudo ss -tlnp 'sport = :443' || true
+          for svc in nginx apache2 haproxy caddy; do
+            sudo systemctl stop "$svc" 2>/dev/null || true
+          done
+          STALE_443="$(docker ps -aq --filter publish=443 || true)"
+          if [ -n "$STALE_443" ]; then
+            docker rm -f $STALE_443 || true
+          fi
+          docker compose up -d studio-https
 
       - name: Wait for studio-https to be healthy
         if: inputs.studio-https == true

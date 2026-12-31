@@ -48,7 +48,7 @@ type StatusResponse struct {
 	LastRestartOperation *RestartOperation `json:"lastRestartOperation,omitempty"`
 }
 
-// RestartOperation describes a durable two-phase async host restart (ADR-0066).
+// RestartOperation describes a durable two-phase async host restart (ADR-0066 / ADR-0073).
 type RestartOperation struct {
 	OperationID          string     `json:"operationId"`
 	Status               string     `json:"status"`
@@ -57,6 +57,9 @@ type RestartOperation struct {
 	NewBootID            string     `json:"newBootId,omitempty"`
 	TargetConfigRevision string     `json:"targetConfigRevision,omitempty"`
 	ActiveConfigRevision string     `json:"activeConfigRevision,omitempty"`
+	TargetVersion        string     `json:"targetVersion,omitempty"`
+	RunningVersion       string     `json:"runningVersion,omitempty"`
+	UpdateOperationID    string     `json:"updateOperationId,omitempty"`
 	RolledBack           bool       `json:"rolledBack,omitempty"`
 	FailureReason        string     `json:"failureReason,omitempty"`
 	NextCommand          string     `json:"nextCommand,omitempty"`
@@ -71,6 +74,8 @@ type PrepareRestartRequest struct {
 	Interrupt            bool   `json:"interrupt,omitempty"`
 	PriorBootID          string `json:"priorBootId,omitempty"`
 	TargetConfigRevision string `json:"targetConfigRevision,omitempty"`
+	TargetVersion        string `json:"targetVersion,omitempty"`
+	UpdateOperationID    string `json:"updateOperationId,omitempty"`
 	RequestedBy          string `json:"requestedBy,omitempty"`
 }
 
@@ -137,6 +142,59 @@ type UpdateRequestResponse struct {
 	OK       bool          `json:"ok"`
 	Protocol int           `json:"protocol"`
 	Request  UpdateRequest `json:"request"`
+}
+
+// CoordinatedPlugin identifies a compatible Marketplace plugin version to pre-stage with a major upgrade.
+type CoordinatedPlugin struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+}
+
+// UpdateOperation describes a durable async platform update operation (ADR-0073).
+type UpdateOperation struct {
+	OperationID        string              `json:"operationId"`
+	Phase              string              `json:"phase"`
+	TargetVersion      string              `json:"targetVersion"`
+	Channel            string              `json:"channel"`
+	CatalogDigest      string              `json:"catalogDigest"`
+	InstalledVersion   string              `json:"installedVersion,omitempty"`
+	RunningVersion     string              `json:"runningVersion,omitempty"`
+	IdempotencyKey     string              `json:"idempotencyKey,omitempty"`
+	CoordinatedPlugins []CoordinatedPlugin `json:"coordinatedPlugins,omitempty"`
+	PausedPlugins      []string            `json:"pausedPlugins,omitempty"`
+	FailureCode        string              `json:"failureCode,omitempty"`
+	FailureReason      string              `json:"failureReason,omitempty"`
+	NextCommand        string              `json:"nextCommand,omitempty"`
+	RequestedBy        string              `json:"requestedBy,omitempty"`
+	StartedAt          time.Time           `json:"startedAt"`
+	UpdatedAt          time.Time           `json:"updatedAt"`
+	FinishedAt         *time.Time          `json:"finishedAt,omitempty"`
+}
+
+// ApplyUpdateRequest is the body of POST /v1/update/apply.
+type ApplyUpdateRequest struct {
+	TargetVersion            string              `json:"targetVersion"`
+	Channel                  string              `json:"channel"`
+	CatalogDigest            string              `json:"catalogDigest"`
+	IdempotencyKey           string              `json:"idempotencyKey,omitempty"`
+	CoordinatedPlugins       []CoordinatedPlugin `json:"coordinatedPlugins,omitempty"`
+	PauseIncompatiblePlugins []string            `json:"pauseIncompatiblePlugins,omitempty"`
+	RequestedBy              string              `json:"requestedBy,omitempty"`
+}
+
+// ApplyUpdateResponse is the 202 body of POST /v1/update/apply.
+type ApplyUpdateResponse struct {
+	OK           bool            `json:"ok"`
+	Protocol     int             `json:"protocol"`
+	Deduplicated bool            `json:"deduplicated"`
+	Operation    UpdateOperation `json:"operation"`
+}
+
+// UpdateOperationResponse is the 200 body of GET /v1/update/operations/{id}.
+type UpdateOperationResponse struct {
+	OK        bool            `json:"ok"`
+	Protocol  int             `json:"protocol"`
+	Operation UpdateOperation `json:"operation"`
 }
 
 // ErrorResponse wraps the unified error envelope.

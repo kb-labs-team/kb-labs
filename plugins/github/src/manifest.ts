@@ -8,6 +8,7 @@ const pluginPermissions = combinePermissions()
     },
     env: {
       read: [
+        'GITHUB_API_URL',
         'GITHUB_WORKFLOW_TOKEN',
         'GITHUB_RELEASE_BOT_TOKEN',
         'GITHUB_APP_ID',

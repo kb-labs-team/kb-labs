@@ -776,4 +776,209 @@ describe("ProjectRuntimeManager (real child processes, fake runtime script)", ()
     expect(isAlive(pid)).toBe(false);
     expect(await pending).toBeInstanceOf(ProjectRuntimeError);
   });
+
+  // case: S-468.7
+  it("fences new work intake while draining and reopens after endDrain", async () => {
+    const a = await project();
+    const subject = manager();
+    subject.beginDrain();
+    expect(subject.isDraining()).toBe(true);
+
+    const err = await expectRuntimeError(
+      subject.acquire(a),
+      "KB_PROJECT_RUNTIME_PROCESS_START_FAILED",
+    );
+    expect(err.envelope.cause).toContain("draining");
+    expect(await subject.acquireIfReady(a)).toEqual({ status: "inactive", runtimeState: "stopped" });
+    await subject.syncScheduledProjects([a]);
+    await expectRuntimeError(
+      subject.startProject(a),
+      "KB_PROJECT_RUNTIME_PROCESS_START_FAILED",
+    );
+    await expectRuntimeError(
+      subject.restartProject(a),
+      "KB_PROJECT_RUNTIME_PROCESS_START_FAILED",
+    );
+    expect(subject.status().runtimes).toEqual([]);
+
+    subject.endDrain();
+    expect(subject.isDraining()).toBe(false);
+    const lease = await subject.acquire(a);
+    lease.release();
+    expect(subject.status().active).toBe(1);
+  });
+
+  // case: S-468.7
+  it("retains failed cleanup record when giveUp stop throws and omits clean failures", async () => {
+    const subject = manager(
+      { startTimeoutMs: 50, startPollMs: 5 },
+      {
+        async launch(proj) {
+          if (proj.id === "dirty") {
+            return {
+              pid: 12345,
+              address: { host: "127.0.0.1", port: 0 },
+              token: "tok",
+              exited: new Promise(() => {}),
+              async stop() {
+                throw new Error("stop failed");
+              },
+              outputTail: () => "",
+            };
+          }
+          return {
+            pid: 12346,
+            address: { host: "127.0.0.1", port: 0 },
+            token: "tok",
+            exited: new Promise(() => {}),
+            async stop() {},
+            outputTail: () => "",
+          };
+        },
+        async probe() {
+          return false;
+        },
+      },
+    );
+
+    await expectRuntimeError(
+      subject.acquire({ id: "dirty", root: "/tmp/dirty" }),
+      "KB_PROJECT_RUNTIME_PROCESS_START_FAILED",
+    );
+    await expectRuntimeError(
+      subject.acquire({ id: "clean", root: "/tmp/clean" }),
+      "KB_PROJECT_RUNTIME_PROCESS_START_FAILED",
+    );
+
+    expect(await subject.listActiveWork()).toEqual([
+      { kind: "project-runtime-cleanup", id: "dirty", owningService: "host" },
+    ]);
+
+    // P1-5: Replacement must be refused while previous cleanup is unresolved.
+    await expectRuntimeError(
+      subject.acquire({ id: "dirty", root: "/tmp/dirty" }),
+      "KB_PROJECT_RUNTIME_PROCESS_START_FAILED",
+    );
+    expect(await subject.listActiveWork()).toEqual([
+      { kind: "project-runtime-cleanup", id: "dirty", owningService: "host" },
+    ]);
+
+    // stopAll retries unresolved cleanup records as well.
+    let retryStops = 0;
+    const internals = subject as unknown as {
+      failures: Map<string, { process: { stop(): Promise<void> } | null; cleanupCompleted: boolean }>;
+    };
+    const dirtyRecord = internals.failures.get("dirty");
+    if (!dirtyRecord?.process) {
+      throw new Error("expected dirty failure record to keep process handle");
+    }
+    dirtyRecord.process.stop = async () => {
+      retryStops += 1;
+    };
+    await subject.stopAll();
+    expect(retryStops).toBe(1);
+    expect(internals.failures.has("dirty")).toBe(false);
+  });
+
+  // case: S-468.7
+  it("never marks a runtime ready when drain closes intake before launch", async () => {
+    let launches = 0;
+    const subject = manager(
+      { startTimeoutMs: 500, startPollMs: 5 },
+      {
+        async launch() {
+          launches += 1;
+          return {
+            pid: 99999,
+            address: { host: "127.0.0.1", port: 0 },
+            token: "tok",
+            exited: new Promise(() => {}),
+            async stop() {},
+            outputTail: () => "",
+          };
+        },
+        async probe() {
+          return true;
+        },
+      },
+    );
+    subject.beginDrain();
+    const internals = subject as unknown as {
+      startOnce(entry: {
+        project: { id: string; root: string };
+        state: string;
+        lastUsed: number;
+        inflight: number;
+        restarts: number;
+        ready: { promise: Promise<void>; resolve(): void; reject(e: unknown): void };
+        task: Promise<void>;
+        healthFailures: number;
+      }): Promise<void>;
+      markReady(entry: unknown): void;
+    };
+    const fakeEntry = {
+      project: { id: "drained-launch", root: "/tmp/drained" },
+      state: "starting",
+      lastUsed: Date.now(),
+      inflight: 0,
+      restarts: 0,
+      ready: { promise: Promise.resolve(), resolve() {}, reject() {} },
+      task: Promise.resolve(),
+      healthFailures: 0,
+    };
+    await expectRuntimeError(
+      internals.startOnce(fakeEntry),
+      "KB_PROJECT_RUNTIME_PROCESS_START_FAILED",
+    );
+    expect(launches).toBe(0);
+    expect(() => internals.markReady(fakeEntry)).toThrow(/without a live process/);
+  });
+
+  // case: S-468.7
+  it("retains process and failure record when startup timeout cleanup throws", async () => {
+    let stopCalls = 0;
+    let shouldFailStop = true;
+    const subject = manager(
+      { startTimeoutMs: 30, startPollMs: 5 },
+      {
+        async launch() {
+          return {
+            pid: 55555,
+            address: { host: "127.0.0.1", port: 0 },
+            token: "tok",
+            exited: new Promise(() => {}),
+            async stop() {
+              stopCalls += 1;
+              if (shouldFailStop) {
+                throw new Error("timeout cleanup failed");
+              }
+            },
+            outputTail: () => "",
+          };
+        },
+        async probe() {
+          return false;
+        },
+      },
+    );
+    const err = await expectRuntimeError(
+      subject.acquire({ id: "timeout-dirty", root: "/tmp/timeout-dirty" }),
+      "KB_PROJECT_RUNTIME_PROCESS_START_FAILED",
+    );
+    expect(err.envelope.cause).toContain("timeout cleanup failed");
+    expect(stopCalls).toBeGreaterThanOrEqual(1);
+    expect(await subject.listActiveWork()).toEqual([
+      { kind: "project-runtime-cleanup", id: "timeout-dirty", owningService: "host" },
+    ]);
+    await expectRuntimeError(
+      subject.acquire({ id: "timeout-dirty", root: "/tmp/timeout-dirty" }),
+      "KB_PROJECT_RUNTIME_PROCESS_START_FAILED",
+    );
+
+    const beforeRetry = stopCalls;
+    shouldFailStop = false;
+    await subject.stopAll();
+    expect(stopCalls).toBe(beforeRetry + 1);
+    expect(await subject.listActiveWork()).toEqual([]);
+  });
 });

@@ -77,12 +77,26 @@ export function formatLogLine(record: LogRecord): string {
   const nodeTag = rawNodeId
     ? ` [node=${rawNodeId.length > 14 ? `${rawNodeId.slice(0, 10)}…${rawNodeId.slice(-4)}` : rawNodeId}]`
     : "";
+  const event = typeof record.fields.event === "string" ? ` ${record.fields.event}` : "";
+  const outcome = typeof record.fields.outcome === "string" ? ` (${record.fields.outcome})` : "";
+  const actor =
+    typeof record.fields.actorLabel === "string"
+      ? ` actor=${record.fields.actorLabel}`
+      : typeof record.fields.actorId === "string"
+        ? ` actor=${record.fields.actorId}`
+        : "";
+  const target =
+    typeof record.fields.targetLabel === "string"
+      ? ` target=${record.fields.targetLabel}`
+      : typeof record.fields.targetId === "string"
+        ? ` target=${record.fields.targetId}`
+        : "";
   const msg =
     typeof record.message === "string"
       ? record.message
       : JSON.stringify(record.message);
 
-  return `${color}[${time}] ${levelPad}${RESET}${source}${nodeTag} ${msg}`;
+  return `${color}[${time}] ${levelPad}${RESET}${source}${nodeTag}${event}${outcome}${actor}${target} ${msg}`;
 }
 
 /**
@@ -112,6 +126,16 @@ export function formatLogJson(record: LogRecord): object {
     level,
     msg,
     source: record.source,
+    ...restFields,
+    ...(typeof restFields.actorId === "string" ? { actorId: restFields.actorId } : {}),
+    ...(typeof restFields.actorType === "string" ? { actorType: restFields.actorType } : {}),
+    ...(typeof restFields.actorLabel === "string" ? { actorLabel: restFields.actorLabel } : {}),
+    ...(typeof restFields.origin === "string" ? { origin: restFields.origin } : {}),
+    ...(typeof restFields.event === "string" ? { event: restFields.event } : {}),
+    ...(typeof restFields.outcome === "string" ? { outcome: restFields.outcome } : {}),
+    ...(typeof restFields.targetId === "string" ? { targetId: restFields.targetId } : {}),
+    ...(typeof restFields.targetLabel === "string" ? { targetLabel: restFields.targetLabel } : {}),
+    ...(typeof restFields.errorCode === "string" ? { errorCode: restFields.errorCode } : {}),
   };
 }
 

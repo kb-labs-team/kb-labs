@@ -125,6 +125,16 @@ export interface ProjectRouting {
    * envelope; any other error is answered as an internal error.
    */
   acquire(projectId: string): Promise<ProjectUpstream>;
+  /**
+   * Passively resolves the upstream only when the project's runtime is already
+   * ready. Never spawns or restarts a cold runtime.
+   */
+  acquireIfReady?(
+    projectId: string,
+  ): Promise<
+    | { status: "ready"; upstream: ProjectUpstream }
+    | { status: "inactive"; runtimeState: string }
+  >;
   status(): ProjectRoutingStatus;
 }
 
@@ -380,6 +390,7 @@ function forward(
   path: string,
   timeoutMs: number,
   signal: AbortSignal,
+  bufferedBody?: Buffer,
 ): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -421,7 +432,11 @@ function forward(
         upstreamRequest.destroy();
       }
     });
-    request.raw.pipe(upstreamRequest);
+    if (bufferedBody !== undefined) {
+      upstreamRequest.end(bufferedBody);
+    } else {
+      request.raw.pipe(upstreamRequest);
+    }
   });
 }
 
@@ -436,6 +451,8 @@ export interface ProjectRoutingRbacOptions {
   readonly getManifests?: () => readonly { pluginId: string; manifest: ManifestV3 }[];
   /** Controls whether external MCP requests in `local` mode require a valid PAT. Default: `'required'`. */
   readonly localMcpAuth?: "optional" | "required";
+  /** Optional host project routing used for passive non-starting lookups (e.g. execution/workers). */
+  readonly projectRouting?: ProjectRouting;
 }
 
 function isUnifiedPdp(pdp?: IPolicyDecisionPoint): pdp is UnifiedPolicyDecisionPoint {
@@ -1112,65 +1129,89 @@ export async function registerProjectRoutes(
         const rawUrlForAuth = request.raw.url ?? request.url;
         const pathnameForAuth = rawUrlForAuth.split("?", 1)[0] ?? rawUrlForAuth;
         const suffixForAuth = pathnameForAuth.split("/").slice(6).join("/");
-        let manifestResolutionForAuth = resolveManifests();
-        let fallbackPluginId = extractProjectPluginIdFromSuffix(
-          suffixForAuth,
-          manifestResolutionForAuth.ok ? manifestResolutionForAuth.manifests : undefined,
-          "sse",
-        );
-        const isPatForCatalog =
-          request.principal?.kind === "pat" || request.authContext?.source === "api-token";
-        const enforceCatalogForSse = enforcePluginCatalogForRequest(request.authContext, isPatForCatalog);
-        let sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
-          manifestResolutionForAuth,
-          fallbackPluginId,
-          suffixForAuth,
-          "sse",
-          enforceCatalogForSse,
-          request.method,
-        );
-        if (!sseSurfacePerms.ok && sseSurfacePerms.reason === "surface_not_found") {
-          if (await refreshCatalogIfSupported()) {
-            manifestResolutionForAuth = resolveManifests();
-            fallbackPluginId = extractProjectPluginIdFromSuffix(
-              suffixForAuth,
-              manifestResolutionForAuth.ok ? manifestResolutionForAuth.manifests : undefined,
-              "sse",
-            );
-            sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
-              manifestResolutionForAuth,
-              fallbackPluginId,
-              suffixForAuth,
-              "sse",
-              enforceCatalogForSse,
-              request.method,
-            );
+        const execWorkersOp =
+          serviceId === "rest" && request.method === "GET" && suffixForAuth === "execution/workers"
+            ? "get"
+            : serviceId === "rest" && request.method === "POST" && suffixForAuth === "execution/workers/warm"
+              ? "warm"
+              : serviceId === "rest" &&
+                  request.method === "POST" &&
+                  /^execution\/workers\/[^/]+\/recycle$/.test(suffixForAuth)
+                ? "recycle"
+                : null;
+        let sseSurfacePerms: ReturnType<typeof resolvePluginSurfaceRequiredPermissions>;
+        let fallbackPluginId: string | undefined;
+        if (execWorkersOp !== null) {
+          fallbackPluginId = undefined;
+          sseSurfacePerms = {
+            ok: true,
+            requiredPermissions: [
+              execWorkersOp === "get"
+                ? PERMISSIONS.PLATFORM_SETTINGS_READ
+                : PERMISSIONS.PLATFORM_SETTINGS_WRITE,
+            ],
+          };
+        } else {
+          let manifestResolutionForAuth = resolveManifests();
+          fallbackPluginId = extractProjectPluginIdFromSuffix(
+            suffixForAuth,
+            manifestResolutionForAuth.ok ? manifestResolutionForAuth.manifests : undefined,
+            "sse",
+          );
+          const isPatForCatalog =
+            request.principal?.kind === "pat" || request.authContext?.source === "api-token";
+          const enforceCatalogForSse = enforcePluginCatalogForRequest(request.authContext, isPatForCatalog);
+          sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
+            manifestResolutionForAuth,
+            fallbackPluginId,
+            suffixForAuth,
+            "sse",
+            enforceCatalogForSse,
+            request.method,
+          );
+          if (!sseSurfacePerms.ok && sseSurfacePerms.reason === "surface_not_found") {
+            if (await refreshCatalogIfSupported()) {
+              manifestResolutionForAuth = resolveManifests();
+              fallbackPluginId = extractProjectPluginIdFromSuffix(
+                suffixForAuth,
+                manifestResolutionForAuth.ok ? manifestResolutionForAuth.manifests : undefined,
+                "sse",
+              );
+              sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
+                manifestResolutionForAuth,
+                fallbackPluginId,
+                suffixForAuth,
+                "sse",
+                enforceCatalogForSse,
+                request.method,
+              );
+            }
           }
-        }
-        if (
-          !sseSurfacePerms.ok &&
-          sseSurfacePerms.reason === "surface_not_found" &&
-          serviceId === "rest" &&
-          enforceCatalogForSse
-        ) {
-          const projectManifests = await fetchProjectRestManifests(projectId);
-          if (projectManifests.length > 0) {
-            const baseManifests = manifestResolutionForAuth.ok ? manifestResolutionForAuth.manifests : [];
-            const mergedManifests = mergeManifests(baseManifests, projectManifests);
-            manifestResolutionForAuth = { ok: true, manifests: mergedManifests };
-            fallbackPluginId = extractProjectPluginIdFromSuffix(
-              suffixForAuth,
-              mergedManifests,
-              "sse",
-            );
-            sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
-              manifestResolutionForAuth,
-              fallbackPluginId,
-              suffixForAuth,
-              "sse",
-              enforceCatalogForSse,
-              request.method,
-            );
+          if (
+            !sseSurfacePerms.ok &&
+            sseSurfacePerms.reason === "surface_not_found" &&
+            serviceId === "rest" &&
+            enforceCatalogForSse
+          ) {
+            const projectManifests = await fetchProjectRestManifests(projectId);
+            if (projectManifests.length > 0) {
+              const baseManifests = manifestResolutionForAuth.ok ? manifestResolutionForAuth.manifests : [];
+              const mergedManifests = mergeManifests(baseManifests, projectManifests);
+              manifestResolutionForAuth = { ok: true, manifests: mergedManifests };
+              fallbackPluginId = extractProjectPluginIdFromSuffix(
+                suffixForAuth,
+                mergedManifests,
+                "sse",
+              );
+              sseSurfacePerms = resolvePluginSurfaceRequiredPermissions(
+                manifestResolutionForAuth,
+                fallbackPluginId,
+                suffixForAuth,
+                "sse",
+                enforceCatalogForSse,
+                request.method,
+              );
+            }
           }
         }
         if (!sseSurfacePerms.ok) {
@@ -1246,13 +1287,156 @@ export async function registerProjectRoutes(
           sendRuntimeFailure(reason);
 
         let upstream: ProjectServiceConnectionInfo | undefined;
-        try {
-          upstream = await projectTransport.resolveProjectService(projectId, serviceId);
-        } catch (error) {
-          if (isHealthRequest && !projectRoutingEnvelope(error)) {
-            return sendHealthFailure("The project service runtime could not be acquired.");
+        let bufferedBody: Buffer | undefined;
+        const passiveRouting = rbacOptions?.projectRouting;
+        let expectedRuntimeGeneration: string | undefined;
+
+        if (execWorkersOp === "warm" || execWorkersOp === "recycle") {
+          const rawHeader = request.headers["x-kb-runtime-generation"];
+          let headerGen: string | undefined;
+          if (rawHeader !== undefined) {
+            if (typeof rawHeader !== "string" || rawHeader.trim().length === 0) {
+              const invalid = createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+                message: "x-kb-runtime-generation header must be a non-empty string.",
+                correlationId: String(request.id),
+              });
+              return reply.code(400).send(createUxFailureResult(invalid));
+            }
+            headerGen = rawHeader.trim();
           }
-          return sendError(reply, request, error, projectId, serviceId);
+
+          const chunks: Buffer[] = [];
+          let totalBytes = 0;
+          const MAX_CONTROL_BODY_BYTES = 16 * 1024;
+          for await (const chunk of request.raw) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            totalBytes += buf.length;
+            if (totalBytes > MAX_CONTROL_BODY_BYTES) {
+              const invalid = createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+                message: "Request body exceeds maximum size for execution worker control endpoint.",
+                correlationId: String(request.id),
+              });
+              return reply.code(400).send(createUxFailureResult(invalid));
+            }
+            chunks.push(buf);
+          }
+          bufferedBody = Buffer.concat(chunks);
+          let bodyGen: string | undefined;
+          if (bufferedBody.length > 0) {
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(bufferedBody.toString("utf8"));
+            } catch {
+              const invalid = createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+                message: "Request body must be valid JSON.",
+                correlationId: String(request.id),
+              });
+              return reply.code(400).send(createUxFailureResult(invalid));
+            }
+            if (parsed !== null) {
+              if (typeof parsed !== "object" || Array.isArray(parsed)) {
+                const invalid = createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+                  message: "Request body must be a JSON object.",
+                  correlationId: String(request.id),
+                });
+                return reply.code(400).send(createUxFailureResult(invalid));
+              }
+              if ("runtimeGeneration" in parsed) {
+                const val = (parsed as { runtimeGeneration?: unknown }).runtimeGeneration;
+                if (val !== undefined && val !== null) {
+                  if (typeof val !== "string" || val.trim().length === 0) {
+                    const invalid = createErrorEnvelope("KB_RUNTIME_INPUT_INVALID", {
+                      message: "runtimeGeneration must be a non-empty string.",
+                      correlationId: String(request.id),
+                    });
+                    return reply.code(400).send(createUxFailureResult(invalid));
+                  }
+                  bodyGen = val.trim();
+                }
+              }
+            }
+          }
+
+          if (headerGen !== undefined && bodyGen !== undefined && headerGen !== bodyGen) {
+            const conflict = createErrorEnvelope("WORKER_STATE_CONFLICT", {
+              message: "x-kb-runtime-generation header conflicts with body runtimeGeneration.",
+              correlationId: String(request.id),
+              details: { projectId, expectedRuntimeGeneration: headerGen, runtimeGeneration: bodyGen },
+            });
+            return reply.code(409).send(createUxFailureResult(conflict));
+          }
+          expectedRuntimeGeneration = headerGen ?? bodyGen;
+        }
+
+        if (
+          execWorkersOp !== null &&
+          passiveRouting?.acquireIfReady &&
+          (execWorkersOp === "get" ||
+            execWorkersOp === "recycle" ||
+            (execWorkersOp === "warm" && expectedRuntimeGeneration !== undefined))
+        ) {
+          let passive: Awaited<ReturnType<NonNullable<ProjectRouting["acquireIfReady"]>>>;
+          try {
+            passive = await passiveRouting.acquireIfReady(projectId);
+          } catch (error) {
+            return sendError(reply, request, error, projectId, serviceId);
+          }
+          if (passive.status !== "ready") {
+            if (execWorkersOp === "get") {
+              return reply.code(200).send({
+                ok: true,
+                data: {
+                  schema: "kb.execution.workers/1",
+                  ts: new Date().toISOString(),
+                  projectId,
+                  runtimeState: passive.runtimeState,
+                  runtimeGeneration: null,
+                  mode: "unavailable",
+                  healthy: false,
+                  summary: {
+                    total: 0,
+                    idle: 0,
+                    busy: 0,
+                    draining: 0,
+                    starting: 0,
+                    stopped: 0,
+                    queued: 0,
+                    treeUnverified: 0,
+                    workersRecycled: 0,
+                    workerCrashes: 0,
+                    acquireTimeouts: 0,
+                    queueFullRejections: 0,
+                  },
+                  limits: null,
+                  stats: null,
+                  lastStartFailure: null,
+                  workers: [],
+                },
+              });
+            }
+            const conflict = createErrorEnvelope("WORKER_STATE_CONFLICT", {
+              message: `Project runtime is currently ${passive.runtimeState}; refresh workers before retrying.`,
+              correlationId: String(request.id),
+              details: { projectId, runtimeState: passive.runtimeState },
+            });
+            return reply.code(409).send(createUxFailureResult(conflict));
+          }
+          upstream = {
+            baseUrl: `http://${passive.upstream.host}:${passive.upstream.port}`,
+            pathPrefix: `/${serviceId}`,
+            headers: passive.upstream.headers,
+            release: passive.upstream.release,
+            ...(passive.upstream.socketPath ? { socketPath: passive.upstream.socketPath } : {}),
+          };
+        } else {
+          try {
+            upstream = await projectTransport.resolveProjectService(projectId, serviceId);
+          } catch (error) {
+            if (isHealthRequest && !projectRoutingEnvelope(error)) {
+              return sendHealthFailure("The project service runtime could not be acquired.");
+            }
+            return sendError(reply, request, error, projectId, serviceId);
+          }
         }
         if (!upstream) {
           if (isHealthRequest) {return sendHealthFailure("The project service runtime address is unavailable.");}
@@ -1292,6 +1476,7 @@ export async function registerProjectRoutes(
           path,
           timeoutMs,
           abortController.signal,
+          bufferedBody,
         );
         } catch (error) {
           release();

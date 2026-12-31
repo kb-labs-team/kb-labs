@@ -7,6 +7,42 @@ name: Release — deliver immutable canary
 # Marketplace binding, retention, and atomic pointer swap stay identical.
 
 on:
+  workflow_call:
+    inputs:
+      candidate_run_id:
+        description: GitHub Actions run ID that produced the candidate bundle
+        required: true
+        type: string
+      candidate_id:
+        description: Candidate identifier to verify against provenance
+        required: true
+        type: string
+      expected_digest:
+        description: Trusted bundle digest shown in the hosted build run summary
+        required: false
+        type: string
+        default: ''
+      commit_sha:
+        description: Expected full source commit SHA in the candidate bundle
+        required: true
+        type: string
+      flow:
+        description: Release flow in the bundle
+        required: true
+        type: string
+      version:
+        description: Exact canary prerelease version in the bundle
+        required: true
+        type: string
+      channel:
+        description: Candidate release channel (must be canary)
+        required: true
+        type: string
+      same_run_caller:
+        description: True when called inside release-build-candidate.yml immediately after candidate-acceptance
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       candidate_run_id:
@@ -82,6 +118,7 @@ jobs:
           fetch-depth: 1
 
       - name: Verify producing candidate build run (fail closed)
+        if: inputs.same_run_caller != true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
@@ -133,9 +170,12 @@ jobs:
           if (!policyJob || policyJob.status !== 'completed' || policyJob.conclusion !== 'success') {
             throw new Error('job "Resolve declared release gate policy" did not succeed');
           }
+          // Accept either the candidate-acceptance barrier (new graph, which verifies
+          // master source-verification verdict or full remote-verify) or legacy unit job.
+          const hasAcceptance = jobs.some((job) => job.name === 'Candidate acceptance' && job.status === 'completed' && job.conclusion === 'success');
           const hasUnitSuccess = jobs.some((job) => job.name.startsWith('Workspace unit verification') && job.status === 'completed' && job.conclusion === 'success');
-          if (!hasUnitSuccess) {
-            throw new Error('missing passing Workspace unit verification job');
+          if (!hasAcceptance && !hasUnitSuccess) {
+            throw new Error('missing passing Candidate acceptance or Workspace unit verification job');
           }
           const hasE2ESuccess = jobs.some((job) => job.name.startsWith('Platform end-to-end verification') && job.status === 'completed' && job.conclusion === 'success');
           if (!hasE2ESuccess) {
@@ -195,19 +235,26 @@ jobs:
           path: .kb/release/marketplace-artifacts
 
       - name: Verify bundle digest and run provenance (fail closed)
+        id: signing-gate
         env:
           EXPECTED_DIGEST: ${{ inputs.expected_digest }}
+          SAME_RUN_CALLER: ${{ inputs.same_run_caller }}
           CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
           CANDIDATE_ID: ${{ inputs.candidate_id }}
           COMMIT_SHA: ${{ inputs.commit_sha }}
           VERSION: ${{ inputs.version }}
+          KB_CREATE_RELEASE_INDEX_PUBLIC_KEY: ${{ vars.KB_CREATE_RELEASE_INDEX_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           node - <<'NODE'
           const fs = require('node:fs');
           const prov = JSON.parse(fs.readFileSync('.kb/release/bundle/provenance.json', 'utf8'));
-          if (prov.bundleDigest !== process.env.EXPECTED_DIGEST) {
-            throw new Error(`bundleDigest mismatch: expected ${process.env.EXPECTED_DIGEST}, got ${prov.bundleDigest}`);
+          if (process.env.EXPECTED_DIGEST) {
+            if (prov.bundleDigest !== process.env.EXPECTED_DIGEST) {
+              throw new Error(`bundleDigest mismatch: expected ${process.env.EXPECTED_DIGEST}, got ${prov.bundleDigest}`);
+            }
+          } else if (process.env.SAME_RUN_CALLER !== 'true') {
+            throw new Error('expected_digest is required for standalone workflow_dispatch canary delivery');
           }
           if (String(prov.workflowRunId) !== String(process.env.CANDIDATE_RUN_ID)) {
             throw new Error(`workflowRunId mismatch: expected ${process.env.CANDIDATE_RUN_ID}, got ${prov.workflowRunId}`);
@@ -228,6 +275,10 @@ jobs:
             throw new Error(`flow mismatch: expected platform, got ${prov.flow}`);
           }
           NODE
+          node tools/release/sign-and-seal-candidate-index.mjs verify-consumer-gate \
+            --index .kb/release/bundle/release-index.json \
+            --sig .kb/release/bundle/release-index.json.sig \
+            --channel canary
 
       - name: Deliver canary
         env:

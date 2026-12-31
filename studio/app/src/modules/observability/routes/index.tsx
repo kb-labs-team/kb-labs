@@ -3,10 +3,9 @@
  * Observability module routing configuration
  */
 
-import type { RouteObject } from 'react-router-dom';
+import { Navigate, type RouteObject } from 'react-router-dom';
 import { StateBrokerPage } from '../pages/state-broker-page';
 import { PrometheusMetricsPage } from '../pages/prometheus-metrics-page';
-import { SystemEventsPage } from '../pages/system-events-page';
 import { LogsPage } from '../pages/logs-page';
 import { LogDetailPage } from '../pages/log-detail-page';
 import { ErrorBoundary } from '../../../components/error-boundary';
@@ -21,7 +20,6 @@ const KEYS = {
   MODULE: 'observability',
   STATE_BROKER: 'observability-state-broker',
   PROMETHEUS: 'observability-prometheus',
-  EVENTS: 'observability-events',
   LOGS: 'observability-logs',
 } as const;
 
@@ -40,9 +38,8 @@ export const observabilityRoutes: RouteObject[] = [
     errorElement: <ErrorBoundary />,
   },
   {
-    path: PATHS.EVENTS,
-    element: <RequirePermission permission="platform-settings:read"><SystemEventsPage /></RequirePermission>,
-    errorElement: <ErrorBoundary />,
+    path: '/observability/system-events',
+    element: <Navigate to="/admin/platform/overview" replace />,
   },
   {
     path: PATHS.LOGS,

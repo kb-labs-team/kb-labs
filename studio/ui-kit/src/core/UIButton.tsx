@@ -43,20 +43,44 @@ export interface UIButtonProps extends Omit<AntButtonProps, 'type' | 'variant' |
  * ```
  */
 export const UIButton = React.forwardRef<HTMLButtonElement, UIButtonProps>(
-  function UIButton({ variant = 'default', className, loading, size, ...rest }, ref) {
-    const combinedClassName = [styles.uiButton, className].filter(Boolean).join(' ');
-    const buttonLoading = loading === true
-      ? { icon: <UISpinIndicator size="small" tone="inherit" /> }
-      : loading;
+  function UIButton({ variant = 'default', className, loading, size, children, icon, disabled, ...rest }, ref) {
+    const hasTextContent = children !== undefined && children !== null && children !== false;
+    const useOverlayLoading = loading === true && !icon && hasTextContent;
+    const { 'aria-busy': ariaBusy, ...buttonRest } = rest;
+    const combinedClassName = [
+      styles.uiButton,
+      useOverlayLoading && styles.loadingOverlay,
+      className,
+    ].filter(Boolean).join(' ');
+    const buttonLoading = useOverlayLoading
+      ? false
+      : loading === true
+        ? { icon: <UISpinIndicator size="small" tone="inherit" /> }
+        : loading;
     return (
       <AntButton
         ref={ref}
         type={variant}
         size={toAntSize(size)}
         className={combinedClassName}
-        {...rest}
+        icon={icon}
+        disabled={useOverlayLoading ? true : disabled}
+        {...buttonRest}
+        aria-busy={useOverlayLoading ? true : ariaBusy}
+        {...(useOverlayLoading ? { 'data-loading': 'true' } : {})}
         loading={buttonLoading}
-      />
+      >
+        {useOverlayLoading ? (
+          <>
+            <span className={styles.loadingLabel}>{children}</span>
+            <span className={styles.loadingSpinner} aria-hidden="true">
+              <UISpinIndicator size="small" tone="inherit" />
+            </span>
+          </>
+        ) : (
+          children
+        )}
+      </AntButton>
     );
   },
 );

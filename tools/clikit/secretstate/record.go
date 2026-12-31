@@ -8,10 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strings"
 
 	"github.com/kb-labs/clikit/diag"
 	"github.com/kb-labs/clikit/operationlock"
@@ -239,6 +243,162 @@ func ProjectHost(record Record) HostProjection {
 // HostEnvironmentAtRoot loads the active version's shared launcher secrets.
 func HostEnvironmentAtRoot(root string) (HostProjection, error) {
 	return HostEnvironment(filepath.Join(root, ".kb", "v2", "secret-state.json"))
+}
+
+// IsPrivateRecordFile reports whether rel names the launcher private state
+// record file (case-insensitive basename match).
+func IsPrivateRecordFile(rel string) bool {
+	return strings.ToLower(filepath.Base(filepath.FromSlash(rel))) == "secret-state.json"
+}
+
+// IsTemporaryPrivateRecordFile reports whether rel names a temporary file
+// created while atomically replacing the launcher private state record
+// (case-insensitive basename prefix match).
+func IsTemporaryPrivateRecordFile(rel string) bool {
+	base := strings.ToLower(filepath.Base(filepath.FromSlash(rel)))
+	return strings.HasPrefix(base, ".secret-state-") || strings.HasPrefix(base, ".secret-state.json.tmp-")
+}
+
+// CheckSnapshotPrivateBytes validates the exact raw bytes of a private state
+// record before they are written into a snapshot archive or copy.
+func CheckSnapshotPrivateBytes(data []byte, rel string) error {
+	record, err := Decode(data)
+	if err != nil {
+		return fmt.Errorf("snapshot refuses unreadable private state record %q: %w", rel, err)
+	}
+	if record.bootstrap.completed != "" || record.bootstrap.passwordOrigin != "" || record.bootstrap.passwordDisclosed {
+		return fmt.Errorf("snapshot refuses to include secret-bearing private state record %q", rel)
+	}
+	for name := range record.requirements {
+		if name != "installation.id" {
+			return fmt.Errorf("snapshot refuses to include secret-bearing private state record %q", rel)
+		}
+	}
+	return nil
+}
+
+// CheckSnapshotPrivateFile validates whether a file may be included in a
+// snapshot. Temporary private state files are always refused. Private state
+// records are allowed only when missing or containing solely the opaque
+// "installation.id" identity key.
+func CheckSnapshotPrivateFile(absPath, rel string) error {
+	if IsTemporaryPrivateRecordFile(rel) {
+		return fmt.Errorf("snapshot refuses temporary private state file %q", rel)
+	}
+	if IsPrivateRecordFile(rel) {
+		hasSecrets, err := HasNonIdentitySecrets(absPath)
+		if err != nil {
+			return fmt.Errorf("snapshot refuses unreadable private state record %q: %w", rel, err)
+		}
+		if hasSecrets {
+			return fmt.Errorf("snapshot refuses to include secret-bearing private state record %q", rel)
+		}
+	}
+	return nil
+}
+
+// HasNonIdentitySecrets reports whether the private state record at path
+// contains anything beyond the opaque "installation.id" identity key (such as
+// launcher credentials, bootstrap password/state, or malformed data). Missing
+// files return (false, nil).
+func HasNonIdentitySecrets(path string) (bool, error) {
+	record, exists, err := Load(path)
+	if err != nil {
+		return true, err
+	}
+	if !exists {
+		return false, nil
+	}
+	if record.bootstrap.completed != "" || record.bootstrap.passwordOrigin != "" || record.bootstrap.passwordDisclosed {
+		return true, nil
+	}
+	for name := range record.requirements {
+		if name != "installation.id" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// SnapshotSanitizeResult summarizes private state sanitization performed
+// before creating a reusable platform snapshot.
+type SnapshotSanitizeResult struct {
+	Sanitized               bool
+	PreservedInstallationID bool
+	RemovedTempFiles        []string
+}
+
+// SanitizeForSnapshot removes temporary private state files and strips
+// generated secrets and bootstrap metadata from private state records under
+// root, preserving only the opaque "installation.id" identity key.
+func SanitizeForSnapshot(root string) (SnapshotSanitizeResult, error) {
+	if strings.TrimSpace(root) == "" {
+		return SnapshotSanitizeResult{}, errors.New("snapshot root path is required")
+	}
+	var res SnapshotSanitizeResult
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == root {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(rel)
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if IsTemporaryPrivateRecordFile(relSlash) {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove temporary private state file %q: %w", relSlash, err)
+			}
+			res.RemovedTempFiles = append(res.RemovedTempFiles, relSlash)
+			return nil
+		}
+		if !IsPrivateRecordFile(relSlash) {
+			return nil
+		}
+		record, exists, err := Load(path)
+		if err != nil {
+			return fmt.Errorf("load private state record %q: %w", relSlash, err)
+		}
+		if !exists {
+			return nil
+		}
+		gen := record.generation
+		if gen == 0 {
+			gen = 1
+		}
+		sanitized := Record{
+			schema:       SchemaVersion,
+			generation:   gen,
+			requirements: map[string]string{},
+		}
+		if installID, ok := record.requirements["installation.id"]; ok && strings.TrimSpace(installID) != "" {
+			sanitized.requirements["installation.id"] = strings.TrimSpace(installID)
+			res.PreservedInstallationID = true
+		}
+		data, err := Encode(sanitized)
+		if err != nil {
+			return fmt.Errorf("encode sanitized private state record %q: %w", relSlash, err)
+		}
+		if err := writePrivateRecord(path, data); err != nil {
+			return fmt.Errorf("write sanitized private state record %q: %w", relSlash, err)
+		}
+		res.Sanitized = true
+		return nil
+	})
+	if err != nil {
+		return SnapshotSanitizeResult{}, err
+	}
+	sort.Strings(res.RemovedTempFiles)
+	return res, nil
 }
 
 // EnsureGeneratedRequirement stores a random requirement only when it is not

@@ -342,6 +342,7 @@ function safePackageManagerOutput(output: string): string {
 
 export class NpmPackageSource implements MarketplaceSource {
   readonly kind = 'npm' as const;
+  readonly supportsMixedOfflineBatch = true;
   readonly sourceUrl: string;
   readonly dependencyRegistryUrl: string;
   private readonly registryUrl: string;
@@ -405,14 +406,14 @@ export class NpmPackageSource implements MarketplaceSource {
     if (!/^[a-f0-9]{64}$/.test(expectedSha256)) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Marketplace candidate has an invalid SHA-256 pin.');
     }
-    await verifyCatalogTarball(pkg, expectedSha256, this.artifactCacheRoot, options?.offline, undefined, this.requireStrongIntegrity);
+    await verifyCatalogTarball(pkg, expectedSha256, this.artifactCacheRoot, options?.offline, undefined, this.requireStrongIntegrity, this.registryUrl);
   }
 
   async rehydrateArtifactSha256(pkg: ResolvedPackage, installedPackageRoot: string, options?: { offline?: boolean; expectedSha256?: string }): Promise<string> {
     if (!pkg.integrity) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Marketplace source did not provide an integrity pin for verified archive rehydration.');
     }
-    return verifyCatalogTarball(pkg, options?.expectedSha256, this.artifactCacheRoot, options?.offline, installedPackageRoot, this.requireStrongIntegrity);
+    return verifyCatalogTarball(pkg, options?.expectedSha256, this.artifactCacheRoot, options?.offline, installedPackageRoot, this.requireStrongIntegrity, this.registryUrl);
   }
 
   async verifyBootstrapStage(root: string, sealedArtifacts: Array<{ package: string; version: string; sha256: string }>, runtimeDependencies: MarketplaceBootstrapRuntimeDependency[] = [], platformRuntimeArtifacts: MarketplaceBootstrapRequest['platformRuntimeArtifacts'] = [], platformRuntimeCacheRoot = path.join(root, '.kb', 'v2', 'cache')): Promise<void> {
@@ -422,12 +423,48 @@ export class NpmPackageSource implements MarketplaceSource {
     await verifyInstalledRuntimeDependencyEdges(root, runtimeDependencies, platformRuntimeCacheRoot);
   }
 
+  async preMaterializeArtifact(
+    pkg: ResolvedPackage,
+    expectedSha256: string,
+    options: { platformRuntimeCacheRoot: string; offline?: boolean },
+  ): Promise<string> {
+    const cached = await readCachedArtifact(this.artifactCacheRoot, expectedSha256);
+    if (cached) {
+      verifyArchiveBytesPin(cached, pkg, expectedSha256);
+      const targetDir = path.join(options.platformRuntimeCacheRoot, 'marketplace', 'packages');
+      const targetPath = path.join(targetDir, `${expectedSha256}.tgz`);
+      await fs.mkdir(targetDir, { recursive: true });
+      const tmpPath = path.join(targetDir, `.${expectedSha256}.${crypto.randomUUID()}.tmp`);
+      try {
+        await fs.writeFile(tmpPath, cached, { mode: 0o600 });
+        await fs.rename(tmpPath, targetPath);
+      } catch (err) {
+        await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+        throw err;
+      }
+      return targetPath;
+    }
+    const baseRegistry = this.registryUrl.replace(/\/+$/, '');
+    const downloadUrl = pkg.downloadUrl ?? `${baseRegistry}/${encodeURIComponent(pkg.id).replace('%40', '@')}/-/${encodeURIComponent(pkg.id.split('/').pop()!)}-${encodeURIComponent(pkg.version)}.tgz`;
+    const targetPath = await preMaterializeRuntimeTarball({
+      url: downloadUrl,
+      baseUrl: this.registryUrl,
+      expectedSha256,
+      expectedIntegrity: pkg.integrity,
+      platformRuntimeCacheRoot: options.platformRuntimeCacheRoot,
+      offline: options.offline,
+    });
+    const bytes = await fs.readFile(targetPath);
+    await writeCachedArtifact(this.artifactCacheRoot, expectedSha256, bytes);
+    return targetPath;
+  }
+
   async prepareRuntimeDependency(dependency: MarketplaceBootstrapRuntimeDependency, root: string, options: { offline: boolean; pnpm: BootstrapPnpmRuntime; platformRuntimeCacheRoot: string; materializeProvider?: boolean }): Promise<void> {
     if (dependency.owner !== 'marketplace' || dependency.source?.kind !== 'npm' ||
       sanitizeSourceUrl(dependency.source.url) !== this.sourceUrl) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${dependency.package}@${dependency.version}`, 'This package source cannot materialize the pinned runtime dependency.');
     }
-    const resolved = await this.resolveRuntimeDependencyArchive(dependency, options.offline);
+    const resolved = await this.resolveRuntimeDependencyArchive(dependency, options.offline, options.platformRuntimeCacheRoot);
     await fs.mkdir(options.pnpm.cacheDir, { recursive: true });
     const tempRoot = await fs.mkdtemp(path.join(options.pnpm.cacheDir, 'marketplace-runtime-'));
     try {
@@ -463,7 +500,7 @@ export class NpmPackageSource implements MarketplaceSource {
     const packageURL = `${this.registryUrl}/${encodeURIComponent(id).replace('%40', '@')}`;
     let response: Response;
     try {
-      response = await globalThis.fetch(packageURL);
+      response = await fetchWithScopedCredentials(packageURL, { baseUrl: this.registryUrl });
     } catch (error) {
       throw new PackageMetadataError('TRANSPORT_FAILED', id, requestedVersion ?? 'latest',
         `Could not read package metadata for ${id}: ${error instanceof Error ? error.message : String(error)}`);
@@ -541,14 +578,24 @@ export class NpmPackageSource implements MarketplaceSource {
     const storeDir = opts?.bootstrap?.pnpm.storeDir ?? managedPlatformStoreDir;
     await assertSealedPlatformOverrides(root, pkg.id, pkg.version, expectedArtifacts, opts?.bootstrap?.platformRuntimeCacheRoot);
     const bootstrap = opts?.bootstrap;
-    const cached = bootstrap ? await readCachedArtifact(this.artifactCacheRoot, bootstrap.sha256) : undefined;
+    const runtimeCacheArchivePath = bootstrap
+      ? path.join(bootstrap.platformRuntimeCacheRoot, 'marketplace', 'packages', `${bootstrap.sha256}.tgz`)
+      : undefined;
+    const runtimeCachedBytes = runtimeCacheArchivePath ? await fs.readFile(runtimeCacheArchivePath).catch(() => undefined) : undefined;
+    const cached = runtimeCachedBytes ?? (bootstrap ? await readCachedArtifact(this.artifactCacheRoot, bootstrap.sha256) : undefined);
     const useCachedArchive = Boolean(cached && bootstrap && (bootstrap.pnpm.offline || bootstrap.preferCachedArchive));
     const artifactSha256 = bootstrap
-      ? (await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive }), bootstrap.sha256)
-      : pkg.integrity ? await verifyCatalogTarball(pkg, undefined, this.artifactCacheRoot, false, undefined, this.requireStrongIntegrity) : undefined;
+      ? (runtimeCachedBytes && pkg.integrity
+          ? verifyArchiveBytesPin(runtimeCachedBytes, pkg, bootstrap.sha256)
+          : await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive }),
+        bootstrap.sha256)
+      : pkg.integrity ? await verifyCatalogTarball(pkg, undefined, this.artifactCacheRoot, false, undefined, this.requireStrongIntegrity, this.registryUrl) : undefined;
     this.enforceQuarantine(pkg, opts);
-    const spec = useCachedArchive && bootstrap && this.artifactCacheRoot
-      ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256)).href
+    const specPath = runtimeCachedBytes && runtimeCacheArchivePath
+      ? runtimeCacheArchivePath
+      : bootstrap && this.artifactCacheRoot ? cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256) : undefined;
+    const spec = useCachedArchive && specPath
+      ? pathToFileURL(specPath).href
       : pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
     // Keep local artifact-cache paths out of public errors. The pnpm invocation still
     // receives `spec`; diagnostics identify the resolved package independently.
@@ -574,8 +621,9 @@ export class NpmPackageSource implements MarketplaceSource {
       pnpmStarted = true;
       try {
         if (opts?.bootstrap) {
+          await ensureOfflineBootstrapWorkspacePolicy(root);
           await execa(opts.bootstrap.pnpm.node, [opts.bootstrap.pnpm.script, ...args], {
-            cwd: root, timeout: 5 * 60 * 1000, env: bootstrapPnpmEnv(opts.bootstrap.pnpm),
+            cwd: root, timeout: 5 * 60 * 1000, extendEnv: false, env: bootstrapPnpmEnv(opts.bootstrap.pnpm),
           });
         } else {
           await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000, ...(storeDir ? { env: pnpmStoreEnvironment(storeDir) } : {}) });
@@ -680,7 +728,21 @@ export class NpmPackageSource implements MarketplaceSource {
     }
   }
 
-  private async resolveRuntimeDependencyArchive(dependency: MarketplaceBootstrapRuntimeDependency, offline: boolean): Promise<string> {
+  private async resolveRuntimeDependencyArchive(
+    dependency: MarketplaceBootstrapRuntimeDependency,
+    offline: boolean,
+    platformRuntimeCacheRoot?: string,
+  ): Promise<string> {
+    const runtimeCacheTarget = platformRuntimeCacheRoot
+      ? path.join(platformRuntimeCacheRoot, 'marketplace', 'packages', `${dependency.sha256}.tgz`)
+      : undefined;
+    if (runtimeCacheTarget) {
+      const existingRuntime = await fs.readFile(runtimeCacheTarget).catch(() => undefined);
+      if (existingRuntime) {
+        verifyRuntimeBytes(existingRuntime, dependency);
+        return runtimeCacheTarget;
+      }
+    }
     const cachedPath = cachedArtifactPath(this.artifactCacheRoot ?? '', dependency.sha256);
     const cached = await readCachedArtifact(this.artifactCacheRoot, dependency.sha256);
     if (cached) {
@@ -692,7 +754,7 @@ export class NpmPackageSource implements MarketplaceSource {
     }
     const packageURL = `${this.registryUrl}/${encodeURIComponent(dependency.package).replace('%40', '@')}`;
     let response: Response;
-    try { response = await globalThis.fetch(packageURL); }
+    try { response = await fetchWithScopedCredentials(packageURL, { baseUrl: this.registryUrl }); }
     catch (error) {
       throw new PackageInstallError('INSTALL_FAILED', `${dependency.package}@${dependency.version}`, `Could not read runtime dependency metadata: ${error instanceof Error ? error.message : String(error)}.`);
     }
@@ -708,7 +770,21 @@ export class NpmPackageSource implements MarketplaceSource {
     if (tarballURL.origin !== new URL(this.registryUrl).origin) {
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${dependency.package}@${dependency.version}`, 'Runtime dependency archive URL is outside the configured package registry.');
     }
-    const archiveResponse = await globalThis.fetch(tarballURL);
+    if (platformRuntimeCacheRoot) {
+      const targetPath = await preMaterializeRuntimeTarball({
+        url: tarballURL.toString(),
+        baseUrl: this.registryUrl,
+        expectedSha256: dependency.sha256,
+        expectedIntegrity: dependency.integrity,
+        platformRuntimeCacheRoot,
+        offline,
+      });
+      const bytes = await fs.readFile(targetPath);
+      verifyRuntimeBytes(bytes, dependency);
+      await writeCachedArtifact(this.artifactCacheRoot, dependency.sha256, bytes);
+      return targetPath;
+    }
+    const archiveResponse = await fetchWithScopedCredentials(tarballURL, { baseUrl: this.registryUrl });
     if (!archiveResponse.ok) {
       throw new PackageInstallError('INSTALL_FAILED', `${dependency.package}@${dependency.version}`, `Could not download runtime dependency archive: HTTP ${archiveResponse.status}.`);
     }
@@ -765,12 +841,21 @@ export class NpmPackageSource implements MarketplaceSource {
       );
       validateBootstrapPeerPins(bootstrap.runtimeDependencies ?? [], expectedArtifacts ?? []);
       await assertSealedPlatformOverrides(root, pkg.id, pkg.version, expectedArtifacts, bootstrap.platformRuntimeCacheRoot);
-      const cached = await readCachedArtifact(this.artifactCacheRoot, bootstrap.sha256);
+      const runtimeCacheArchivePath = path.join(bootstrap.platformRuntimeCacheRoot, 'marketplace', 'packages', `${bootstrap.sha256}.tgz`);
+      const runtimeCachedBytes = await fs.readFile(runtimeCacheArchivePath).catch(() => undefined);
+      const cached = runtimeCachedBytes ?? await readCachedArtifact(this.artifactCacheRoot, bootstrap.sha256);
       const useCachedArchive = Boolean(cached && (bootstrap.pnpm.offline || bootstrap.preferCachedArchive));
-      await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive });
+      if (runtimeCachedBytes && pkg.integrity) {
+        verifyArchiveBytesPin(runtimeCachedBytes, pkg, bootstrap.sha256);
+      } else {
+        await this.verifyArtifact(pkg, bootstrap.sha256, { offline: bootstrap.pnpm.offline || useCachedArchive });
+      }
       this.enforceQuarantine(pkg, opts);
-      const spec = useCachedArchive && this.artifactCacheRoot
-        ? pathToFileURL(cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256)).href
+      const specPath = runtimeCachedBytes
+        ? runtimeCacheArchivePath
+        : this.artifactCacheRoot ? cachedArtifactPath(this.artifactCacheRoot, bootstrap.sha256) : undefined;
+      const spec = useCachedArchive && specPath
+        ? pathToFileURL(specPath).href
         : pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
       const errorSpec = pkg.version === 'latest' ? pkg.id : `${pkg.id}@${pkg.version}`;
       return { pkg, bootstrap, useCachedArchive, spec, errorSpec, artifactSha256: bootstrap.sha256 };
@@ -790,6 +875,7 @@ export class NpmPackageSource implements MarketplaceSource {
     let postAddStage: PackageManagerFailureStage | undefined;
     let failingErrorSpec = batchErrorSpec;
     try {
+      await ensureOfflineBootstrapWorkspacePolicy(root);
       for (const item of prepared) {
         if (item.pkg.integrity) {
           await mergeMinimumReleaseAgeExclude(root, item.pkg.id, item.pkg.version);
@@ -800,6 +886,7 @@ export class NpmPackageSource implements MarketplaceSource {
         await execa(sharedPnpm!.node, [sharedPnpm!.script, ...args], {
           cwd: root,
           timeout: 5 * 60 * 1000,
+          extendEnv: false,
           env: bootstrapPnpmEnv(sharedPnpm!),
         });
       } catch (err) {
@@ -1228,10 +1315,31 @@ function installKey(root: string, packageId: string): string {
 
 type BootstrapPnpmRuntime = { node: string; script: string; corepackHome: string; offline: boolean; cacheDir: string; storeDir: string };
 
-function bootstrapPnpmEnv(pnpm: BootstrapPnpmRuntime): NodeJS.ProcessEnv {
+const ALLOWED_PNPM_ENV_KEYS = new Set([
+  'PATH', 'HOME', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL',
+  'SystemRoot', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA',
+]);
+
+/**
+ * Construct a strict-allowlist environment for the isolated pnpm resolver
+ * subprocess. Never spreads process.env, so ambient or custom Registry token
+ * variables cannot leak into pnpm.
+ */
+export function bootstrapPnpmEnv(
+  pnpm: BootstrapPnpmRuntime,
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
   const packageManagerRoot = path.dirname(pnpm.corepackHome);
+  const devNull = process.platform === 'win32' ? 'NUL' : '/dev/null';
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of ALLOWED_PNPM_ENV_KEYS) {
+    const value = sourceEnv[key];
+    if (value !== undefined) {
+      env[key] = value;
+    }
+  }
   return {
-    ...pnpmStoreEnvironment(pnpm.storeDir),
+    ...env,
     COREPACK_HOME: pnpm.corepackHome,
     XDG_CACHE_HOME: path.join(packageManagerRoot, 'xdg-cache'),
     XDG_DATA_HOME: path.join(packageManagerRoot, 'xdg-data'),
@@ -1239,11 +1347,115 @@ function bootstrapPnpmEnv(pnpm: BootstrapPnpmRuntime): NodeJS.ProcessEnv {
     npm_config_cache: path.join(packageManagerRoot, 'npm-cache'),
     npm_config_devdir: path.join(packageManagerRoot, 'node-gyp'),
     npm_config_store_dir: pnpm.storeDir,
+    NPM_CONFIG_STORE_DIR: pnpm.storeDir,
     npm_config_offline: String(pnpm.offline),
+    npm_config_ignore_scripts: 'true',
+    npm_config_userconfig: devNull,
+    npm_config_globalconfig: devNull,
     npm_config_auto_install_peers: 'false',
     PNPM_STORE_DIR: pnpm.storeDir,
     PNPM_HOME: pnpm.cacheDir,
   };
+}
+
+/**
+ * Ensure the staged pnpm-workspace.yaml enforces blockExoticSubdeps=true and
+ * autoInstallPeers=false before running an isolated bootstrap pnpm pass.
+ */
+export async function ensureOfflineBootstrapWorkspacePolicy(root: string): Promise<void> {
+  const workspacePath = path.join(root, 'pnpm-workspace.yaml');
+  let source: string;
+  try {
+    source = await fs.readFile(workspacePath, 'utf8');
+  } catch (error) {
+    if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') { throw error; }
+    source = '{}\n';
+  }
+  const document = parseDocument(source);
+  if (document.errors.length > 0 || !isMap(document.contents)) {
+    throw new Error(`Invalid ${workspacePath} while applying offline bootstrap policy.`);
+  }
+  let changed = false;
+  if (document.get('blockExoticSubdeps') !== true) {
+    document.set('blockExoticSubdeps', true);
+    changed = true;
+  }
+  if (document.get('autoInstallPeers') !== false) {
+    document.set('autoInstallPeers', false);
+    changed = true;
+  }
+  if (changed) {
+    await fs.writeFile(workspacePath, document.toString(), { mode: 0o600 });
+  }
+}
+
+function verifyArchiveBytesPin(bytes: Buffer, pkg: ResolvedPackage, expectedSha256: string): void {
+  const actualSha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  if (actualSha256 !== expectedSha256) {
+    throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Pre-materialized archive SHA-256 does not match pin.');
+  }
+  if (pkg.integrity) {
+    const tokens = pkg.integrity.split(/\s+/).filter(Boolean);
+    const matched = tokens.some(token => {
+      const sep = token.indexOf('-');
+      if (sep <= 0) { return false; }
+      const algo = token.slice(0, sep);
+      if (algo !== 'sha256' && algo !== 'sha384' && algo !== 'sha512') { return false; }
+      return crypto.createHash(algo).update(bytes).digest('base64') === token.slice(sep + 1);
+    });
+    if (!matched) {
+      throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`, 'Pre-materialized archive SRI integrity does not match pin.');
+    }
+  }
+}
+
+/**
+ * Pre-materialize a tarball via fetchWithScopedCredentials into
+ * `<platformRuntimeCacheRoot>/marketplace/packages/<sha256>.tgz`, verifying
+ * both SHA-256 and SRI integrity before atomically committing the cache file.
+ */
+export async function preMaterializeRuntimeTarball(opts: {
+  url: string;
+  baseUrl: string;
+  headers?: Record<string, string>;
+  expectedSha256: string;
+  expectedIntegrity?: string;
+  platformRuntimeCacheRoot: string;
+  offline?: boolean;
+}): Promise<string> {
+  if (!/^[a-f0-9]{64}$/.test(opts.expectedSha256)) {
+    throw new Error('preMaterializeRuntimeTarball requires a valid lowercase 64-hex SHA-256.');
+  }
+  const targetDir = path.join(opts.platformRuntimeCacheRoot, 'marketplace', 'packages');
+  const targetPath = path.join(targetDir, `${opts.expectedSha256}.tgz`);
+  const existing = await fs.readFile(targetPath).catch(() => undefined);
+  if (existing) {
+    verifyArchiveBytesPin(existing, { id: opts.expectedSha256, version: '0.0.0', integrity: opts.expectedIntegrity ?? '', source: 'marketplace' }, opts.expectedSha256);
+    return targetPath;
+  }
+  if (opts.offline) {
+    throw new Error(`Offline bootstrap archive ${opts.expectedSha256}.tgz is missing from the local cache.`);
+  }
+  const response = await fetchWithScopedCredentials(opts.url, {
+    baseUrl: opts.baseUrl,
+    headers: opts.headers,
+    allowRedirects: true,
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to pre-materialize tarball: HTTP ${response.status}`);
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  verifyArchiveBytesPin(bytes, { id: opts.expectedSha256, version: '0.0.0', integrity: opts.expectedIntegrity ?? '', source: 'marketplace' }, opts.expectedSha256);
+  await fs.mkdir(targetDir, { recursive: true });
+  const tmpPath = path.join(targetDir, `.${opts.expectedSha256}.${crypto.randomUUID()}.tmp`);
+  try {
+    await fs.writeFile(tmpPath, bytes, { mode: 0o600 });
+    await fs.rename(tmpPath, targetPath);
+  } catch (err) {
+    await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
+  return targetPath;
 }
 
 /** Check that kb-create owns and has written every sealed archive override. */
@@ -2206,22 +2418,29 @@ async function reconcilePackageManagerState(
   const resolvedStoreDir = pnpm?.storeDir ?? storeDir;
   if (resolvedStoreDir) { args.push(`--store-dir=${resolvedStoreDir}`); }
   if (pnpm) {
-    await execa(pnpm.node, [pnpm.script, ...args], { cwd: root, timeout: 5 * 60 * 1000, env: bootstrapPnpmEnv(pnpm) });
+    await execa(pnpm.node, [pnpm.script, ...args], { cwd: root, timeout: 5 * 60 * 1000, extendEnv: false, env: bootstrapPnpmEnv(pnpm) });
   } else {
-    await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000, ...(resolvedStoreDir ? { env: pnpmStoreEnvironment(resolvedStoreDir) } : {}) });
+    await execa('pnpm', args, { cwd: root, timeout: 5 * 60 * 1000, ...(resolvedStoreDir ? { extendEnv: false, env: pnpmStoreEnvironment(resolvedStoreDir) } : {}) });
   }
 }
 
-function pnpmStoreEnvironment(storeDir: string): NodeJS.ProcessEnv {
-  const environment = { ...process.env };
-  delete environment.npm_config_store_dir;
-  delete environment.NPM_CONFIG_STORE_DIR;
-  delete environment.PNPM_STORE_DIR;
+function pnpmStoreEnvironment(storeDir: string, sourceEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const devNull = process.platform === 'win32' ? 'NUL' : '/dev/null';
+  const environment: NodeJS.ProcessEnv = {};
+  for (const key of ALLOWED_PNPM_ENV_KEYS) {
+    const value = sourceEnv[key];
+    if (value !== undefined) {
+      environment[key] = value;
+    }
+  }
   return {
     ...environment,
     npm_config_store_dir: storeDir,
     NPM_CONFIG_STORE_DIR: storeDir,
     PNPM_STORE_DIR: storeDir,
+    npm_config_userconfig: devNull,
+    npm_config_globalconfig: devNull,
+    npm_config_ignore_scripts: 'true',
   };
 }
 
@@ -2345,6 +2564,7 @@ async function verifyCatalogTarball(
   offline = false,
   installedPackageRoot?: string,
   requireStrongIntegrity = true,
+  baseUrl?: string,
 ): Promise<string> {
   let content = expectedSha256 ? await readCachedArtifact(artifactCacheRoot, expectedSha256) : undefined;
   if (!content) {
@@ -2353,7 +2573,7 @@ async function verifyCatalogTarball(
       throw new PackageInstallError('INTEGRITY_MISMATCH', `${pkg.id}@${pkg.version}`,
         `Marketplace catalog provided an integrity pin without a tarball URL for ${pkg.id}@${pkg.version}.`);
     }
-    const response = await globalThis.fetch(pkg.downloadUrl);
+    const response = await fetchWithScopedCredentials(pkg.downloadUrl, { baseUrl: baseUrl ?? pkg.downloadUrl });
     if (!response.ok) {
       throw new PackageInstallError('INSTALL_FAILED', `${pkg.id}@${pkg.version}`,
         `Could not verify the catalog tarball for ${pkg.id}@${pkg.version}: HTTP ${response.status}.`);
@@ -2529,6 +2749,196 @@ async function assertPackageTreesMatch(archiveRoot: string, installedRoot: strin
   }
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECT_HOPS = 5;
+const CREDENTIAL_HEADER_NAMES = new Set([
+  'authorization',
+  'proxy-authorization',
+  'x-share-token',
+  'x-kb-share-token',
+  'cookie',
+]);
+
+const ENCODED_PATH_DELIMITER_RE = /%(?:2f|5c|2e)/i;
+const ENCODED_BACKSLASH_OR_DOT_RE = /%(?:5c|2e)/i;
+const SCOPED_PACKAGE_SEGMENT_RE = /^%40[A-Za-z0-9._-]+%2f[A-Za-z0-9._-]+$/i;
+
+function hasDotOrEmptyTraversal(pathname: string): boolean {
+  const segments = pathname.split('/');
+  return segments.some(segment => segment === '.' || segment === '..');
+}
+
+function hasUnsafeRawUrlPath(raw: string, isBase: boolean): boolean {
+  const schemeEnd = raw.indexOf('://');
+  if (schemeEnd < 0) { return false; }
+  const afterScheme = raw.slice(schemeEnd + 3);
+  const queryIdx = afterScheme.search(/[?#]/);
+  const authorityAndPath = queryIdx >= 0 ? afterScheme.slice(0, queryIdx) : afterScheme;
+  if (authorityAndPath.includes('\0') || authorityAndPath.includes('\\')) {
+    return true;
+  }
+  const pathStart = authorityAndPath.indexOf('/');
+  if (pathStart < 0) { return false; }
+  const rawPath = authorityAndPath.slice(pathStart);
+  if (isBase && ENCODED_PATH_DELIMITER_RE.test(rawPath)) {
+    return true;
+  }
+  if (!isBase && ENCODED_BACKSLASH_OR_DOT_RE.test(rawPath)) {
+    return true;
+  }
+  return hasDotOrEmptyTraversal(rawPath);
+}
+
+function normalizeUrlPath(pathname: string): string | null {
+  if (pathname.includes('\0') || pathname.includes('\\') || hasDotOrEmptyTraversal(pathname)) {
+    return null;
+  }
+  const resolved = path.posix.normalize(pathname);
+  const withLeadingSlash = resolved.startsWith('/') ? resolved : `/${resolved}`;
+  const trimmed = withLeadingSlash.replace(/\/+$/, '');
+  return trimmed === '' ? '/' : trimmed;
+}
+
+/**
+ * Returns true iff `targetUrl` shares the exact normalized scheme, hostname,
+ * default-normalized port, AND path-segment boundary of `baseUrl`
+ * (`targetPath === basePath || targetPath.startsWith(basePath + '/')`).
+ * Rejects prefix traps such as `/registry/private-other` for `/registry/private`,
+ * raw/decoded dot-segment escapes, and percent-encoded path delimiters/dots
+ * (`%2f`, `%5c`, `%2e`, case-insensitive) — allowing `%2f` only inside a
+ * canonical scoped-package segment (`%40scope%2Fname`) strictly after `basePath/`.
+ */
+export function isWithinBasePath(targetUrl: string | URL, baseUrl: string | URL): boolean {
+  const rawBaseStr = baseUrl instanceof URL ? baseUrl.toString() : baseUrl;
+  const rawTargetStr = targetUrl instanceof URL ? targetUrl.toString() : targetUrl;
+  if (hasUnsafeRawUrlPath(rawBaseStr, true) || hasUnsafeRawUrlPath(rawTargetStr, false)) {
+    return false;
+  }
+  let target: URL;
+  let base: URL;
+  try {
+    base = baseUrl instanceof URL ? new URL(baseUrl.toString()) : new URL(baseUrl);
+    target = targetUrl instanceof URL ? new URL(targetUrl.toString()) : new URL(targetUrl, base);
+  } catch {
+    return false;
+  }
+  if (base.protocol !== 'http:' && base.protocol !== 'https:') {
+    return false;
+  }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+    return false;
+  }
+  if (target.origin !== base.origin) {
+    return false;
+  }
+  if (ENCODED_PATH_DELIMITER_RE.test(base.pathname) || ENCODED_BACKSLASH_OR_DOT_RE.test(target.pathname)) {
+    return false;
+  }
+  const rawBasePath = normalizeUrlPath(base.pathname);
+  const rawTargetPath = normalizeUrlPath(target.pathname);
+  if (rawBasePath === null || rawTargetPath === null) {
+    return false;
+  }
+  const matchesBoundary = (targetPath: string, basePath: string): boolean =>
+    basePath === '/' || targetPath === basePath || targetPath.startsWith(`${basePath}/`);
+  if (!matchesBoundary(rawTargetPath, rawBasePath)) {
+    return false;
+  }
+  const relativeSuffix = rawBasePath === '/'
+    ? rawTargetPath.slice(1)
+    : rawTargetPath === rawBasePath ? '' : rawTargetPath.slice(rawBasePath.length + 1);
+  if (relativeSuffix) {
+    for (const segment of relativeSuffix.split('/')) {
+      if (/%2f/i.test(segment) && !SCOPED_PACKAGE_SEGMENT_RE.test(segment)) {
+        return false;
+      }
+    }
+  }
+  let decodedBasePath: string | null;
+  let decodedTargetPath: string | null;
+  try {
+    decodedBasePath = normalizeUrlPath(decodeURIComponent(base.pathname));
+    decodedTargetPath = normalizeUrlPath(decodeURIComponent(target.pathname));
+  } catch {
+    return false;
+  }
+  if (decodedBasePath === null || decodedTargetPath === null) {
+    return false;
+  }
+  return matchesBoundary(decodedTargetPath, decodedBasePath);
+}
+
+export interface ScopedFetchOptions {
+  baseUrl: string;
+  headers?: Record<string, string>;
+  maxRedirects?: number;
+  allowRedirects?: boolean;
+}
+
+function stripCredentialHeaders(headers: Record<string, string>): Record<string, string> {
+  const sanitized: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (!CREDENTIAL_HEADER_NAMES.has(key.toLowerCase())) {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+}
+
+/**
+ * Performs HTTP(S) requests with `redirect: 'manual'`, bounded hop count, and
+ * path-segment credential scoping. Credential headers are omitted on the primary
+ * request and permanently stripped on redirects whenever the target leaves
+ * `isWithinBasePath(target, baseUrl)`.
+ */
+export async function fetchWithScopedCredentials(
+  initialUrl: string | URL,
+  options: ScopedFetchOptions,
+): Promise<Response> {
+  const baseUrl = new URL(options.baseUrl);
+  let currentUrl = new URL(initialUrl.toString(), baseUrl);
+  if (currentUrl.protocol !== 'http:' && currentUrl.protocol !== 'https:') {
+    throw new Error(`Unsupported HTTP request scheme: ${currentUrl.protocol}`);
+  }
+  let currentHeaders: Record<string, string> = isWithinBasePath(currentUrl, baseUrl)
+    ? { ...(options.headers ?? {}) }
+    : stripCredentialHeaders(options.headers ?? {});
+  const maxRedirects = options.maxRedirects ?? MAX_REDIRECT_HOPS;
+  const allowRedirects = options.allowRedirects ?? true;
+
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const response = await globalThis.fetch(currentUrl.toString(), {
+      headers: currentHeaders,
+      redirect: 'manual',
+    });
+    if (!REDIRECT_STATUSES.has(response.status) || !allowRedirects) {
+      return response;
+    }
+    const location = response.headers.get('location');
+    if (!location) {
+      return response;
+    }
+    await response.body?.cancel().catch(() => undefined);
+    if (hop >= maxRedirects) {
+      throw new Error(`Too many HTTP redirects (exceeded ${maxRedirects} hops)`);
+    }
+    let nextUrl: URL;
+    try {
+      nextUrl = new URL(location, currentUrl);
+    } catch {
+      throw new Error('HTTP redirect returned an invalid Location URL');
+    }
+    if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
+      throw new Error(`HTTP redirect to unsupported scheme is rejected: ${nextUrl.protocol}`);
+    }
+    if (!isWithinBasePath(nextUrl, baseUrl)) {
+      currentHeaders = stripCredentialHeaders(currentHeaders);
+    }
+    currentUrl = nextUrl;
+  }
+  throw new Error(`Too many HTTP redirects (exceeded ${maxRedirects} hops)`);
+}
+
 function sanitizeSourceUrl(value: string): string {
   const url = new URL(value);
   url.username = '';
@@ -2537,4 +2947,330 @@ function sanitizeSourceUrl(value: string): string {
   url.hash = '';
   url.pathname = url.pathname.replace(/\/+$/, '');
   return url.toString().replace(/\/$/, '');
+}
+
+const SAFE_NPM_PACKAGE_NAME_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
+const SAFE_SEMVER_VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const DISALLOWED_DEP_PROTOCOL_RE = /^(?:file|link|portal|workspace|patch|git|git\+[a-z0-9]+|https?|github|bitbucket|gitlab):/i;
+const SAFE_DEP_RANGE_RE = /^(?:[v=^~<>]*\d+(?:\.(?:\d+|x|X|\*))?(?:\.(?:\d+|x|X|\*))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|\*|[xX])(?:\s+(?:[v=^~<>]*\d+(?:\.(?:\d+|x|X|\*))?(?:\.(?:\d+|x|X|\*))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|\|\|))*$/;
+
+function parseCoreSemver(version: string): [number, number, number, string | undefined] | null {
+  const match = SAFE_SEMVER_VERSION_RE.exec(version.trim());
+  if (!match) { return null; }
+  return [Number(match[1]), Number(match[2]), Number(match[3]), match[4]];
+}
+
+function comparePrerelease(a: string, b: string): number {
+  const left = a.split('.');
+  const right = b.split('.');
+  const length = Math.min(left.length, right.length);
+  for (let i = 0; i < length; i++) {
+    const x = left[i]!;
+    const y = right[i]!;
+    if (x === y) { continue; }
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    if (xNum && yNum) {
+      const bx = BigInt(x);
+      const by = BigInt(y);
+      return bx < by ? -1 : bx > by ? 1 : 0;
+    }
+    if (xNum) { return -1; }
+    if (yNum) { return 1; }
+    return x < y ? -1 : 1;
+  }
+  return left.length - right.length;
+}
+
+function compareCoreSemver(a: [number, number, number, string | undefined], b: [number, number, number, string | undefined]): number {
+  if (a[0] !== b[0]) { return a[0] - b[0]; }
+  if (a[1] !== b[1]) { return a[1] - b[1]; }
+  if (a[2] !== b[2]) { return a[2] - b[2]; }
+  if (a[3] === b[3]) { return 0; }
+  if (!a[3]) { return 1; }
+  if (!b[3]) { return -1; }
+  return comparePrerelease(a[3], b[3]);
+}
+
+/**
+ * Conservative check whether an already-installed root dependency version satisfies
+ * a declared range. Returns false on complex/unknown ranges so pnpm resolves them.
+ */
+function satisfiesInstalledRange(installedVersion: string, rawRange: string): boolean {
+  const range = rawRange.trim();
+  const installed = parseCoreSemver(installedVersion);
+  if (!installed) { return false; }
+  const hasPrerelease = installed[3] !== undefined;
+  if (range === 'workspace:*' || range === 'workspace:^' || range === 'workspace:~') {
+    return true;
+  }
+  if (range === '*') {
+    return !hasPrerelease;
+  }
+  const sameTuple = (target: [number, number, number, string | undefined]) =>
+    installed[0] === target[0] && installed[1] === target[1] && installed[2] === target[2];
+  const prereleaseAllowed = (target: [number, number, number, string | undefined]) =>
+    !hasPrerelease || (target[3] !== undefined && sameTuple(target));
+  if (range.startsWith('^')) {
+    const target = parseCoreSemver(range.slice(1));
+    if (!target || !prereleaseAllowed(target) || compareCoreSemver(installed, target) < 0) { return false; }
+    if (target[0] > 0) { return installed[0] === target[0]; }
+    if (target[1] > 0) { return installed[0] === 0 && installed[1] === target[1]; }
+    return installed[0] === 0 && installed[1] === 0 && installed[2] === target[2];
+  }
+  if (range.startsWith('~')) {
+    const target = parseCoreSemver(range.slice(1));
+    if (!target || !prereleaseAllowed(target) || compareCoreSemver(installed, target) < 0) { return false; }
+    return installed[0] === target[0] && installed[1] === target[1];
+  }
+  if (range.startsWith('>=')) {
+    const target = parseCoreSemver(range.slice(2));
+    if (!target || !prereleaseAllowed(target)) { return false; }
+    return compareCoreSemver(installed, target) >= 0;
+  }
+  const exact = parseCoreSemver(range);
+  if (exact) {
+    return compareCoreSemver(installed, exact) === 0;
+  }
+  return false;
+}
+
+async function resolveSatisfiedRootPackage(
+  realInstallRoot: string,
+  excludedRoots: readonly string[],
+  depName: string,
+  rawRange: string,
+): Promise<boolean> {
+  // Never satisfy a dependency from the package's own node_modules (previous or
+  // staged copy); only accept packages hosted by the install root itself.
+  const manifestPath = path.join(realInstallRoot, 'node_modules', ...depName.split('/'), 'package.json');
+  try {
+    const realManifestPath = await fs.realpath(manifestPath);
+    const realDepRoot = path.dirname(realManifestPath);
+    if (!isWithinDirectory(realInstallRoot, realDepRoot)) { return false; }
+    if (excludedRoots.some((excluded) => realDepRoot === excluded || isWithinDirectory(excluded, realDepRoot))) {
+      return false;
+    }
+    const raw = await fs.readFile(realManifestPath, 'utf8');
+    const parsed = JSON.parse(raw) as { name?: unknown; version?: unknown };
+    return parsed.name === depName && typeof parsed.version === 'string' && satisfiesInstalledRange(parsed.version, rawRange);
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeDependencyEnv(sourceEnv: NodeJS.ProcessEnv, stageNpmrc: string, storeDir?: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(sourceEnv)) {
+    const upper = key.toUpperCase();
+    if (
+      upper === 'NODE_OPTIONS'
+      || upper === 'NPM_CONFIG_REGISTRY'
+      || upper === 'NPM_CONFIG_STORE_DIR'
+      || upper === 'NPM_CONFIG_USERCONFIG'
+      || upper === 'NPM_CONFIG_GLOBALCONFIG'
+      || upper === 'PNPM_STORE_DIR'
+      || upper.startsWith('KB_REGISTRY_')
+      || upper.endsWith('_TOKEN')
+      || upper.includes('AUTH_TOKEN')
+      || upper.includes('SECRET')
+    ) {
+      continue;
+    }
+    env[key] = value;
+  }
+  env.npm_config_ignore_scripts = 'true';
+  env.npm_config_userconfig = stageNpmrc;
+  env.npm_config_globalconfig = stageNpmrc;
+  if (storeDir) {
+    env.npm_config_store_dir = storeDir;
+    env.PNPM_STORE_DIR = storeDir;
+  }
+  return env;
+}
+
+export interface MaterializeRuntimeDependenciesOptions {
+  packageRoot: string;
+  installRoot: string;
+  /** Optional live package root being replaced during an upgrade (excluded from root satisfaction). */
+  replacedPackageRoot?: string;
+  expectedPackageId: string;
+  expectedVersion: string;
+  dependencyRegistryUrl?: string;
+  storeDir?: string;
+  offline?: boolean;
+  bootstrapPnpm?: MarketplaceBootstrapRequest['pnpm'];
+}
+
+/**
+ * Materialize missing production dependencies of an extracted Registry package
+ * into `<packageRoot>/node_modules` without mutating `<installRoot>/package.json`.
+ * All pnpm invocations in Marketplace stay inside `npm-source.ts`.
+ */
+export async function materializePackageRuntimeDependencies(
+  options: MaterializeRuntimeDependenciesOptions,
+): Promise<{ installed: string[] }> {
+  const realInstallRoot = await fs.realpath(options.installRoot);
+  const realPackageRoot = await fs.realpath(options.packageRoot);
+  const excludedRoots = [realPackageRoot];
+  if (options.replacedPackageRoot) {
+    const realReplaced = await fs.realpath(options.replacedPackageRoot).catch(() => path.resolve(options.replacedPackageRoot!));
+    excludedRoots.push(realReplaced);
+  }
+  const packageJsonPath = path.join(realPackageRoot, 'package.json');
+  let rawManifest: string;
+  try {
+    rawManifest = await fs.readFile(packageJsonPath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { installed: [] };
+    }
+    throw error;
+  }
+  const manifest = JSON.parse(rawManifest) as {
+    name?: unknown;
+    version?: unknown;
+    dependencies?: Record<string, unknown>;
+  };
+  if (manifest.dependencies === undefined || manifest.dependencies === null) {
+    return { installed: [] };
+  }
+  if (typeof manifest.dependencies !== 'object' || Array.isArray(manifest.dependencies)) {
+    throw new Error(`Invalid dependencies map in ${options.expectedPackageId}@${options.expectedVersion}.`);
+  }
+
+  const rootSatisfiedNames: string[] = [];
+  const missingDependencies: Record<string, string> = {};
+  for (const [depName, rawRange] of Object.entries(manifest.dependencies)) {
+    if (!SAFE_NPM_PACKAGE_NAME_RE.test(depName)) {
+      throw new Error(`Invalid dependency package name "${depName}" in ${options.expectedPackageId}@${options.expectedVersion}.`);
+    }
+    if (typeof rawRange !== 'string' || rawRange.trim().length === 0) {
+      throw new Error(`Invalid dependency range for "${depName}" in ${options.expectedPackageId}@${options.expectedVersion}.`);
+    }
+    const range = rawRange.trim();
+    if (await resolveSatisfiedRootPackage(realInstallRoot, excludedRoots, depName, range)) {
+      rootSatisfiedNames.push(depName);
+      continue;
+    }
+    if (range.startsWith('-') || DISALLOWED_DEP_PROTOCOL_RE.test(range) || range.includes(':') || !SAFE_DEP_RANGE_RE.test(range)) {
+      throw new Error(`Disallowed dependency protocol or invalid range "${depName}@${range}" in ${options.expectedPackageId}@${options.expectedVersion}.`);
+    }
+    missingDependencies[depName] = range;
+  }
+
+  const missingNames = Object.keys(missingDependencies);
+  if (missingNames.length === 0 || !options.dependencyRegistryUrl) {
+    return { installed: [] };
+  }
+
+  const isOffline = Boolean(options.bootstrapPnpm?.offline ?? options.offline);
+  if (isOffline) {
+    // Offline bootstrap must never spawn a network pnpm install in os.tmpdir().
+    // Every missing production dependency must already be satisfied from the
+    // install root or pre-materialized by the single offline bootstrap pass.
+    throw new Error(
+      `Offline bootstrap cannot resolve missing runtime dependencies for ${options.expectedPackageId}@${options.expectedVersion} (${missingNames.join(', ')}) without pre-materialized cache tarballs.`,
+    );
+  }
+
+  const stageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-registry-deps-'));
+  try {
+    const stageNpmrc = path.join(stageDir, '.npmrc');
+    await fs.writeFile(
+      path.join(stageDir, 'package.json'),
+      JSON.stringify({ name: 'kb-registry-deps-stage', private: true, dependencies: missingDependencies }),
+      'utf8',
+    );
+    await fs.writeFile(
+      stageNpmrc,
+      [
+        'node-linker=hoisted',
+        'ignore-scripts=true',
+        'lockfile=false',
+        'strict-peer-dependencies=false',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const args = ['install', '--prod', '--ignore-scripts', '--ignore-workspace'];
+    const parsed = new URL(options.dependencyRegistryUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`Unsupported dependency registry protocol "${parsed.protocol}".`);
+    }
+    args.push(`--registry=${options.dependencyRegistryUrl}`);
+    const resolvedStoreDir = options.bootstrapPnpm?.storeDir ?? options.storeDir;
+    if (resolvedStoreDir) {
+      args.push(`--store-dir=${resolvedStoreDir}`);
+    }
+    if (options.bootstrapPnpm?.offline ?? options.offline) {
+      args.push('--offline');
+    }
+
+    if (options.bootstrapPnpm) {
+      await execa(options.bootstrapPnpm.node, [options.bootstrapPnpm.script, ...args], {
+        cwd: stageDir,
+        timeout: 5 * 60 * 1000,
+        extendEnv: false,
+        env: sanitizeDependencyEnv(bootstrapPnpmEnv(options.bootstrapPnpm), stageNpmrc, resolvedStoreDir),
+      });
+    } else {
+      await execa('pnpm', args, {
+        cwd: stageDir,
+        timeout: 5 * 60 * 1000,
+        extendEnv: false,
+        env: sanitizeDependencyEnv(process.env, stageNpmrc, resolvedStoreDir),
+      });
+    }
+
+    const stageModules = path.join(stageDir, 'node_modules');
+    const targetModules = path.join(realPackageRoot, 'node_modules');
+    await fs.rm(targetModules, { recursive: true, force: true });
+    try {
+      await fs.rename(stageModules, targetModules);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EXDEV') {
+        await fs.cp(stageModules, targetModules, { recursive: true, dereference: false });
+      } else {
+        throw error;
+      }
+    }
+
+    // Post-install verification (fail closed): check identity and COMPLETE dependency closure.
+    const postManifest = JSON.parse(await fs.readFile(packageJsonPath, 'utf8')) as { name?: unknown; version?: unknown };
+    if (postManifest.name !== options.expectedPackageId || postManifest.version !== options.expectedVersion) {
+      throw new Error(`Package identity changed during dependency installation for ${options.expectedPackageId}@${options.expectedVersion}.`);
+    }
+    const postRequire = createRequire(packageJsonPath);
+    const realTargetModules = await fs.realpath(targetModules);
+    for (const depName of missingNames) {
+      let resolvedPath: string;
+      try {
+        resolvedPath = postRequire.resolve(`${depName}/package.json`);
+      } catch {
+        resolvedPath = postRequire.resolve(depName);
+      }
+      const realResolved = await fs.realpath(resolvedPath);
+      if (!isWithinDirectory(realTargetModules, realResolved)) {
+        throw new Error(`Resolved dependency "${depName}" escaped package node_modules for ${options.expectedPackageId}@${options.expectedVersion}.`);
+      }
+    }
+    for (const depName of rootSatisfiedNames) {
+      // Ensure pnpm did not hoist a shadowing copy into targetModules.
+      const shadowPath = path.join(realTargetModules, ...depName.split('/'));
+      const shadowed = await fs.lstat(shadowPath).then(() => true, () => false);
+      if (shadowed) {
+        throw new Error(`Dependency "${depName}" was shadowed inside package node_modules for ${options.expectedPackageId}@${options.expectedVersion}.`);
+      }
+      const rootManifest = path.join(realInstallRoot, 'node_modules', ...depName.split('/'), 'package.json');
+      const realRootManifest = await fs.realpath(rootManifest);
+      if (!isWithinDirectory(realInstallRoot, path.dirname(realRootManifest))) {
+        throw new Error(`Root dependency "${depName}" missing after installation for ${options.expectedPackageId}@${options.expectedVersion}.`);
+      }
+    }
+    return { installed: missingNames };
+  } finally {
+    await fs.rm(stageDir, { recursive: true, force: true });
+  }
 }

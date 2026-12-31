@@ -17,7 +17,7 @@ import {
   UIRangePicker,
   UISegmented,
   UISelect,
-  UISkeleton,
+  UISkeletonDetail,
   UISpace,
   UIStatusMark,
   type UIStatusMarkTone,
@@ -128,6 +128,7 @@ export function LogsPage() {
   const runIdFilter = searchParams.get('runId');
   const executionIdFilter = searchParams.get('executionId');
   const reasonCodeFilter = searchParams.get('reasonCode');
+  const originFilter = searchParams.get('origin') === 'platform' ? 'platform' : undefined;
   const defaultRange = runIdFilter ? 'all' : '15m';
   const timeRange = searchParams.get('range') ?? defaultRange;
   const urlSearch = searchParams.get('search') ?? '';
@@ -377,10 +378,12 @@ export function LogsPage() {
     runIdFilter,
     executionIdFilter,
     reasonCodeFilter,
+    originFilter,
     timeRange,
     urlFrom,
     urlTo,
     urlSearch,
+    originFilter,
     selectedProjectId,
   ]);
 
@@ -409,6 +412,7 @@ export function LogsPage() {
         if (runIdFilter) query.runId = runIdFilter;
         if (executionIdFilter) query.executionId = executionIdFilter;
         if (reasonCodeFilter) query.reasonCode = reasonCodeFilter;
+        if (originFilter) query.origin = originFilter;
         if (urlSearch.trim()) query.search = urlSearch.trim();
 
         const selectedTimeRange = resolveLogTimeRange(timeRange, customTimeRange);
@@ -471,6 +475,7 @@ export function LogsPage() {
     runIdFilter,
     executionIdFilter,
     reasonCodeFilter,
+    originFilter,
     timeRange,
     customTimeRange,
     urlSearch,
@@ -854,6 +859,16 @@ export function LogsPage() {
         actions={
           <div className={styles.headerActions}>
             <UISegmented
+              value={originFilter === 'platform' ? 'actions' : 'all'}
+              onChange={(value) => {
+                updateParams({ origin: value === 'actions' ? 'platform' : null });
+              }}
+              options={[
+                { label: t('observability.logs.scopeAll', undefined, 'All logs'), value: 'all' },
+                { label: t('observability.logs.scopeActions', undefined, 'Actions'), value: 'actions' },
+              ]}
+            />
+            <UISegmented
               value={viewMode}
               onChange={(value) => {
                 setScrolledAway(false);
@@ -972,6 +987,7 @@ export function LogsPage() {
                 {viewMode === 'history' ? (
                   <UISelect
                     className={styles.timeRangeSelect}
+                    style={{ width: 184 }}
                     value={timeRange}
                     onChange={(v) => updateParams({ range: (v as string) || null, from: null, to: null })}
                     options={timeRangeOptions}
@@ -1002,6 +1018,7 @@ export function LogsPage() {
                 )}
                 <UISelect
                   className={styles.compactSelect}
+                  style={{ width: 148 }}
                   placeholder={t('observability.logs.servicePlaceholder', undefined, 'Service')}
                   allowClear
                   value={serviceFilter ?? undefined}
@@ -1010,6 +1027,7 @@ export function LogsPage() {
                 />
                 <UISelect
                   className={styles.pluginSelect}
+                  style={{ width: 180 }}
                   placeholder={t('observability.logs.pluginPlaceholder', undefined, 'Plugin')}
                   allowClear
                   showSearch
@@ -1148,7 +1166,10 @@ export function LogsPage() {
         <div className={styles.logPanel}>
           {viewMode === 'history' && historyLoading ? (
             <div className={styles.skeletonWrap}>
-              <UISkeleton active lines={5} />
+              <UISkeletonDetail
+                variant="code"
+                label={t('observability.logs.loading', undefined, 'Loading logs…')}
+              />
             </div>
           ) : filteredLogs.length === 0 ? (
             <div className={styles.emptyWrap}>

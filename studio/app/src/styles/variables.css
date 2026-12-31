@@ -5,6 +5,9 @@
   /* Backgrounds — crisp neutral paper matching dark graphite scale */
   --bg-primary: #FAFAFA;
   --bg-secondary: #FFFFFF;
+  --bg-elevated: #FFFFFF;
+  --bg-elevated-hover: #ECEEF0;
+  --bg-elevated-selected: #F2F3F5;
   --bg-tertiary: #F2F3F5;
   --bg-hover: #ECEEF0;
   --bg-sidebar: #FFFFFF;
@@ -103,6 +106,11 @@
   --status-error-border: rgba(220, 38, 38, 0.26);
   --status-info-bg: #F4F4F5;
   --status-info-border: rgba(9, 9, 11, 0.12);
+
+  /* Tooltip */
+  --tooltip-bg: #18181B;
+  --tooltip-text: #F4F4F5;
+  --tooltip-border: rgba(255, 255, 255, 0.06);
 }
 
 .dark {
@@ -110,14 +118,17 @@
   /* Backgrounds — matches kblabs.ru dark neutral scale */
   --bg-primary: #09090B;
   --bg-secondary: #0F1014;
+  --bg-elevated: #16181F;
+  --bg-elevated-hover: rgba(255, 255, 255, 0.05);
+  --bg-elevated-selected: rgba(255, 255, 255, 0.09);
   --bg-tertiary: #1A1B22;
   --bg-hover: #1E2028;        /* Lighter hover state for tables/cards */
   --bg-sidebar: #0F1014;
 
   /* Text */
   --text-primary: #E6EAF4;
-  --text-secondary: #8090A6;
-  --text-tertiary: #8090A6;
+  --text-secondary: #8A94A6;
+  --text-tertiary: #647084;
   --text-inverse: #0F1115;
 
   /* Borders */
@@ -171,6 +182,11 @@
   --status-error-border: rgba(239, 68, 68, 0.28);
   --status-info-bg: rgba(255, 255, 255, 0.05);
   --status-info-border: rgba(255, 255, 255, 0.12);
+
+  /* Tooltip */
+  --tooltip-bg: #14151A;
+  --tooltip-text: #D4D8E2;
+  --tooltip-border: rgba(255, 255, 255, 0.08);
 }
 
 @media (prefers-reduced-motion: reduce) {

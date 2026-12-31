@@ -155,6 +155,43 @@ export interface IndexSpec {
 
 export interface EnsureCollectionOpts {
   indexes?: IndexSpec[];
+  /**
+   * Explicitly enumerated legacy ordinary indexes that may be safely dropped
+   * after `indexes` are ensured. Unique, sparse, TTL, and overlapping entries
+   * are never pruned.
+   */
+  obsoleteIndexes?: IndexSpec[];
+}
+
+export function normalizeIndexPath(path: string | string[]): string {
+  return Array.isArray(path) ? path.join(',') : path;
+}
+
+/**
+ * Validate `obsoleteIndexes` against `indexes`. Rejects protected index kinds
+ * (`unique`, `sparse`, `ttl`) and any entry overlapping a desired index.
+ */
+export function validateObsoleteIndexes(
+  indexes: readonly IndexSpec[] = [],
+  obsoleteIndexes: readonly IndexSpec[] = [],
+): void {
+  if (obsoleteIndexes.length === 0) {
+    return;
+  }
+  const desired = new Set(indexes.map((idx) => normalizeIndexPath(idx.path)));
+  for (const obs of obsoleteIndexes) {
+    const key = normalizeIndexPath(obs.path);
+    if (obs.unique || obs.sparse || obs.ttl !== undefined) {
+      throw new Error(
+        `Refusing to prune protected index "${key}": obsoleteIndexes may only contain ordinary non-unique, non-sparse, non-TTL indexes`,
+      );
+    }
+    if (desired.has(key)) {
+      throw new Error(
+        `Conflicting index declaration for "${key}": index cannot appear in both indexes and obsoleteIndexes`,
+      );
+    }
+  }
 }
 
 /**

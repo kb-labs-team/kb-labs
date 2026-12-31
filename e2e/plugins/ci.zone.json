@@ -1,1 +1,1 @@
-{"zone":"plugins","watch":["plugins/commit/**","e2e/plugins/**"],"suites":["e2e-plugins"]}
+{"zone":"plugins","watch":["plugins/commit/**","plugins/quality/**","plugins/review/**","plugins/scaffold/**","core/plugin-execution-factory/**","e2e/plugins/**"],"suites":["e2e-plugins"]}

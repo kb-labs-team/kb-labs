@@ -432,7 +432,7 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
       <dt>{t('activity.inspector.recordId', undefined, 'Record ID')}</dt>
       <dd>
         <span className={styles.recordIdCell}>
-          <span className={styles.recordIdMono} title={record.id}>{shortRecordId(record.id)}</span>
+          <UITooltip title={record.id}><span className={styles.recordIdMono}>{shortRecordId(record.id)}</span></UITooltip>
           <UICopyButton
             value={record.id}
             label={t('activity.inspector.copyId', undefined, 'Copy')}

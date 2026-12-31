@@ -351,6 +351,24 @@ export interface PromoteChannelResponse {
   updatedAt: string;
 }
 
+/** Server-derived publisher principal enforcing per-author handle ownership in Registry. */
+export interface RegistryPublisherPrincipal {
+  publisherId: string;
+  handle: string;
+  permissions: readonly string[];
+}
+
+/** Declarative archive-verifiable descriptor checked without executing publisher JS. */
+export interface RegistryArchiveDescriptor {
+  schemaVersion: 1;
+  packageName: string;
+  version: string;
+  identity: string;
+  primaryKind: EntityKind;
+  permissions?: string[];
+  commands?: string[];
+}
+
 export interface RegistryVersionEntry {
   version: string;
   publishedAt: string;
@@ -364,10 +382,28 @@ export interface RegistryVersionEntry {
   meta?: PackageMeta;
   /** Primary entity kind captured with this release; absent only in legacy records. */
   primaryKind?: EntityKind;
+  /** Compressed tarball size in bytes, captured on publish. */
+  sizeBytes?: number;
+  /** Optional explicit release notes supplied at publish time. */
+  releaseNotes?: string;
   /** Platform signature (present only for authorized official releases) */
   signature?: EntitySignature;
+  /** Response-boundary derived signature status; never persisted in stored metadata. */
+  signatureStatus?: 'verified' | 'unsigned' | 'invalid';
   yanked?: boolean;
   yankReason?: string;
+  deprecated?: boolean;
+  deprecateMessage?: string;
+}
+
+/** Response-boundary version history view keeping `stableVersion` distinct from highest SemVer. */
+export interface RegistryVersionHistoryView {
+  installedVersion?: string;
+  stableVersion?: string;
+  channels: Partial<Record<RegistryChannel, RegistryChannelPointer>>;
+  versions: RegistryVersionEntry[];
+  deprecated: boolean;
+  deprecateMessage?: string;
 }
 
 export interface RegistryEntry {
@@ -391,6 +427,8 @@ export interface RegistryEntry {
   versions: RegistryVersionEntry[];
   /** Explicit channel pointers mapping each channel to an immutable published version. */
   channels?: Partial<Record<RegistryChannel, RegistryChannelPointer>>;
+  /** Response-boundary stable channel version (strictly distinct from max SemVer). */
+  stableVersion?: string;
   /** Whether the package is archived (deprecated) */
   deprecated: boolean;
   deprecateMessage?: string;
@@ -418,6 +456,10 @@ export interface PublishRequest {
   primaryKind: EntityKind;
   /** Target release channel (defaults to 'stable'). */
   channel?: RegistryChannel;
+  /** Optional explicit release notes supplied via `--notes`. */
+  releaseNotes?: string;
+  /** Optional declarative archive descriptor cross-checked against `kb.registry.json` and `package.json`. */
+  descriptor?: RegistryArchiveDescriptor;
 }
 
 export interface PublishResponse {
@@ -452,6 +494,12 @@ export interface RegistryPackageSummary {
   fullName: string;
   identity?: string;
   version: string;
+  /** Stable channel pointer version, strictly distinct from highest SemVer. */
+  stableVersion?: string;
+  /** Accessible non-yanked channel pointers. */
+  channels?: Partial<Record<RegistryChannel, RegistryChannelPointer>>;
+  deprecated?: boolean;
+  deprecateMessage?: string;
   description?: string;
   author?: PackageAuthor | string;
   keywords?: string[];
@@ -494,10 +542,12 @@ export type RegistryErrorCode =
   | 'PACKAGE_DEPRECATED'
   | 'ACCESS_DENIED'
   | 'OFFICIAL_NAMESPACE_FORBIDDEN'
+  | 'PUBLISHER_PERMISSION_REQUIRED'
   | 'CHANNEL_REVISION_CONFLICT'
   | 'INTEGRITY_MISMATCH'
   | 'INVALID_CHANNEL'
   | 'INVALID_METADATA'
+  | 'ARCHIVE_INVALID'
   | 'HANDLE_NOT_FOUND'
   | 'SIGNATURE_INVALID'
   | 'TARBALL_TOO_LARGE'

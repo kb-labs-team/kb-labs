@@ -8,6 +8,8 @@
 
 import * as React from 'react';
 import { Tooltip as AntTooltip } from 'antd';
+import clsx from 'clsx';
+import styles from './UIOverlay.module.css';
 
 export type UITooltipPlacement =
   | 'top'
@@ -30,18 +32,22 @@ export interface UITooltipProps {
   children: React.ReactNode;
   /** Tooltip placement */
   placement?: UITooltipPlacement;
-  /** Show arrow */
+  /** Show arrow. Default: false */
   arrow?: boolean;
   /** Trigger mode */
   trigger?: 'hover' | 'focus' | 'click' | Array<'hover' | 'focus' | 'click'>;
   /** Show/hide controlled */
   open?: boolean;
-  /** Delay before showing tooltip on hover (seconds). Default: 0.3 */
+  /** Only show tooltip when the wrapped trigger element overflows its box (scrollWidth > clientWidth or scrollHeight > clientHeight) */
+  onlyWhenTruncated?: boolean;
+  /** Delay before showing tooltip on hover (seconds). Default: 0.45 */
   mouseEnterDelay?: number;
   /** Delay before hiding tooltip after leave (seconds). Default: 0.08 */
   mouseLeaveDelay?: number;
   /** Additional CSS class */
   className?: string;
+  /** Additional CSS class applied to the tooltip popup overlay */
+  overlayClassName?: string;
 }
 
 /**
@@ -62,32 +68,78 @@ export interface UITooltipProps {
  * </UITooltip>
  * ```
  */
+function assignRef<T>(ref: React.Ref<T> | undefined, value: T | null) {
+  if (!ref) {
+    return;
+  }
+  if (typeof ref === 'function') {
+    ref(value);
+  } else {
+    (ref as React.MutableRefObject<T | null>).current = value;
+  }
+}
+
 export const UITooltip = React.forwardRef<HTMLElement, UITooltipProps &
   Omit<React.HTMLAttributes<HTMLElement>, 'title' | 'children' | 'className'>>(function UITooltip({
   title,
   children,
   placement = 'top',
-  arrow = true,
+  arrow = false,
   trigger = 'hover',
   open,
-  mouseEnterDelay = 0.3,
+  onlyWhenTruncated = false,
+  mouseEnterDelay = 0.45,
   mouseLeaveDelay = 0.08,
   className,
+  overlayClassName,
   ...triggerProps
 }, ref) {
-  const triggerChild = React.isValidElement<React.HTMLAttributes<HTMLElement> & React.RefAttributes<HTMLElement>>(children)
-    ? React.cloneElement(children, { ...triggerProps, ...(ref ? { ref } : {}) })
+  const [truncatedOpen, setTruncatedOpen] = React.useState(false);
+  const targetRef = React.useRef<HTMLElement | null>(null);
+  const gateByTruncation = onlyWhenTruncated && open === undefined;
+
+  const isElementChild = React.isValidElement<React.HTMLAttributes<HTMLElement> & React.RefAttributes<HTMLElement>>(children);
+  const childRef = isElementChild
+    ? (children.props as { ref?: React.Ref<HTMLElement> }).ref
+    : undefined;
+
+  const mergedRef = React.useCallback((node: HTMLElement | null) => {
+    targetRef.current = node;
+    assignRef(childRef, node);
+    assignRef(ref, node);
+  }, [childRef, ref]);
+
+  const triggerChild = isElementChild
+    ? React.cloneElement(children, {
+      ...triggerProps,
+      ...(gateByTruncation ? { ref: mergedRef } : (ref ? { ref } : {})),
+    })
     : children;
+
+  const handleOpenChange = React.useCallback((nextOpen: boolean) => {
+    if (!nextOpen) {
+      setTruncatedOpen(false);
+      return;
+    }
+    const el = targetRef.current;
+    const overflowing = Boolean(
+      el && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1),
+    );
+    setTruncatedOpen(overflowing);
+  }, []);
+
   return (
     <AntTooltip
       title={title}
       placement={placement}
       arrow={arrow}
       trigger={trigger}
-      open={open}
+      open={gateByTruncation ? truncatedOpen : open}
+      onOpenChange={gateByTruncation ? handleOpenChange : undefined}
       mouseEnterDelay={mouseEnterDelay}
       mouseLeaveDelay={mouseLeaveDelay}
       className={className}
+      classNames={{ root: clsx(styles.tooltip, overlayClassName) }}
     >
       {triggerChild}
     </AntTooltip>

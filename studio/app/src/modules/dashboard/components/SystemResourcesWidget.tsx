@@ -3,8 +3,9 @@ import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UICard,
   UIEmptyState,
+  UIIcon,
   UIMetricBand,
-  UISkeleton,
+  UISkeletonMetricBand,
   UIStatusMark,
   type UIMetricBandItem,
   type UIStatusMarkTone,
@@ -152,11 +153,16 @@ export function SystemResourcesWidget() {
       )}
     >
       {healthQuery.isLoading ? (
-        <UISkeleton active lines={4} />
+        <UISkeletonMetricBand
+          count={3}
+          bordered={false}
+          label={t('dashboard.resources.loading', undefined, 'Loading system resources…')}
+        />
       ) : !snapshot || !resources ? (
         <UIEmptyState
           className={styles.empty}
-          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          compact
+          icon={<UIIcon name="cpu" size="base" />}
           description={t('dashboard.resources.empty', undefined, 'Gateway process resource metrics are unavailable')}
         />
       ) : (

@@ -72,11 +72,12 @@ describe('Administration navigation', () => {
     const diagnosticsGroup = item.children?.find(child => child.key === 'admin-diagnostics');
     expect(diagnosticsGroup?.type).toBe('group');
     expect(diagnosticsGroup?.children?.map(child => child.path)).toEqual([
-      OBSERVABILITY_PATHS.EVENTS,
       OBSERVABILITY_PATHS.STATE_BROKER,
       PLATFORM_ADMIN_PATHS.CONFIGURATION,
       PLATFORM_ADMIN_PATHS.API_ROUTES,
+      PLATFORM_ADMIN_PATHS.UPDATES,
     ]);
+    expect(diagnosticsGroup?.children?.some(child => child.key === 'admin-system-events')).toBe(false);
   });
 
   it('shows People, Roles & permissions, and Platform apps inside Team & Access for secured human admins and omits API tokens', () => {

@@ -4,7 +4,7 @@ import { useLocale } from '@kb-labs/studio-hooks';
 import {
   formatBytes,
   UIIcon,
-  UISkeleton,
+  UISkeletonText,
   UIStatusBadge,
   UIStatusMark,
   type UIStatusMarkTone,
@@ -70,7 +70,7 @@ export function ProjectOverviewStrip() {
           </span>
           <div className={styles.projectText}>
             {projectsQuery.isLoading ? (
-              <UISkeleton active lines={1} />
+              <UISkeletonText width={['96px', '180px', '240px']} height="14px" gap={6} />
             ) : activeProject ? (
               <>
                 <div className={styles.projectMetaRow}>
@@ -80,7 +80,7 @@ export function ProjectOverviewStrip() {
                   <UIStatusBadge status={activeProject.runtime.state} />
                 </div>
                 <span className={styles.projectName}>{activeProject.name}</span>
-                <UITooltip title={activeProject.path}>
+                <UITooltip title={activeProject.path} onlyWhenTruncated>
                   <span className={styles.projectPath}>
                     {activeProject.path}
                   </span>
@@ -101,8 +101,8 @@ export function ProjectOverviewStrip() {
           </div>
         </div>
         <Link to="/projects" className={styles.actionLink}>
+          <UIIcon name="folder-kanban" size="xs" />
           <span>{t('dashboard.overview.manageProjects', undefined, 'Projects')}</span>
-          <UIIcon name="arrow-right" size="xs" />
         </Link>
       </section>
 
@@ -154,8 +154,8 @@ export function ProjectOverviewStrip() {
         </div>
 
         <Link to="/observability/prometheus-metrics" className={styles.healthLink}>
+          <UIIcon name="eye" size="xs" />
           <span>{t('dashboard.healthStrip.openObservability', undefined, 'Open Observability')}</span>
-          <UIIcon name="arrow-right" size="xs" />
         </Link>
       </section>
     </div>

@@ -249,6 +249,45 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
     return principal;
   };
 
+  const resolveCallerActorMeta = async (principal: AuthenticatedPrincipal): Promise<{
+    actorId: string;
+    actorType: string;
+    actorLabel: string;
+  }> => {
+    if (principal.kind === 'human') {
+      const u = await users.getById(principal.userId).catch(() => null);
+      return {
+        actorId: principal.userId,
+        actorType: 'user',
+        actorLabel: u?.displayName || u?.email || principal.userId,
+      };
+    }
+    if (principal.kind === 'local') {
+      return {
+        actorId: 'local-admin',
+        actorType: 'local',
+        actorLabel: 'Local operator',
+      };
+    }
+    return {
+      actorId: 'machineId' in principal ? principal.machineId : principal.kind,
+      actorType: principal.kind === 'automation' ? 'automation' : 'machine',
+      actorLabel: 'machineId' in principal ? principal.machineId : principal.kind,
+    };
+  };
+
+  const computePermissionDiff = (
+    before: readonly string[],
+    after: readonly string[],
+  ): { added: string[]; removed: string[] } => {
+    const beforeSet = new Set(before);
+    const afterSet = new Set(after);
+    return {
+      added: [...new Set(after)].filter((p) => !beforeSet.has(p)),
+      removed: [...new Set(before)].filter((p) => !afterSet.has(p)),
+    };
+  };
+
   // ── GET /api/v1/admin/rbac/catalog (`S-402.1`, `S-403.1`) ──────────────────
   if (rbacPluginCatalog) {
     app.get('/api/v1/admin/rbac/catalog', {
@@ -536,6 +575,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
           newPermissions: permissions,
         };
 
+        const createActor = securityAudit ? await resolveCallerActorMeta(principal) : null;
         const created = await assertIamImpactAllowed({
           callerPrincipal: principal,
           requiredAdminPermission: PERMISSIONS.IAM_ROLES_MANAGE,
@@ -551,8 +591,8 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
           directRoles: [directRole],
           expectedPolicyRevision: body.expectedPolicyRevision,
           mutate: docs
-            ? async (tx) =>
-                roles.createRole(
+            ? async (tx) => {
+                const role = await roles.createRole(
                   {
                     tenantId: principal.tenantId,
                     slug,
@@ -564,7 +604,28 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
                     permissions,
                   },
                   { tx },
-                )
+                );
+                if (securityAudit && createActor) {
+                  await securityAudit.append(
+                    {
+                      tenantId: principal.tenantId,
+                      action: 'rbac.role.created',
+                      ...createActor,
+                      targetType: 'role',
+                      targetId: role.roleId,
+                      targetLabel: role.title,
+                      outcome: 'allow',
+                      requestId: String(request.id),
+                      details: {
+                        scope: role.scope,
+                        diff: { added: [...new Set(role.permissions)], removed: [] },
+                      },
+                    },
+                    { tx },
+                  );
+                }
+                return role;
+              }
             : undefined,
         });
 
@@ -578,6 +639,23 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
             scope,
             permissions,
           }));
+
+        if (!docs && securityAudit && createActor) {
+          await securityAudit.append({
+            tenantId: principal.tenantId,
+            action: 'rbac.role.created',
+            ...createActor,
+            targetType: 'role',
+            targetId: finalRole.roleId,
+            targetLabel: finalRole.title,
+            outcome: 'allow',
+            requestId: String(request.id),
+            details: {
+              scope: finalRole.scope,
+              diff: { added: [...new Set(finalRole.permissions)], removed: [] },
+            },
+          });
+        }
 
         pdp.clearCaches();
         return reply.code(201).send({ role: finalRole });
@@ -684,6 +762,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
           ...(body.permissions !== undefined ? { permissions: nextPermissions } : {}),
         };
 
+        const updateActor = securityAudit ? await resolveCallerActorMeta(principal) : null;
         const updated = await assertIamImpactAllowed({
           callerPrincipal: principal,
           requiredAdminPermission: PERMISSIONS.IAM_ROLES_MANAGE,
@@ -712,13 +791,50 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
                   tx,
                 );
                 assertRoleImpactUnchangedInTx(impact, txImpact, existing.roleId);
-                return roles.updateRole(principal.tenantId, existing.roleId, patch, { tx });
+                const nextRole = await roles.updateRole(principal.tenantId, existing.roleId, patch, { tx });
+                if (securityAudit && updateActor) {
+                  await securityAudit.append(
+                    {
+                      tenantId: principal.tenantId,
+                      action: 'rbac.role.updated',
+                      ...updateActor,
+                      targetType: 'role',
+                      targetId: nextRole.roleId,
+                      targetLabel: nextRole.title,
+                      outcome: 'allow',
+                      requestId: String(request.id),
+                      details: {
+                        scope: nextRole.scope,
+                        diff: computePermissionDiff(existing.permissions, nextRole.permissions),
+                      },
+                    },
+                    { tx },
+                  );
+                }
+                return nextRole;
               }
             : undefined,
         });
 
         const finalRole =
           updated ?? (await roles.updateRole(principal.tenantId, existing.roleId, patch));
+
+        if (!docs && securityAudit && updateActor) {
+          await securityAudit.append({
+            tenantId: principal.tenantId,
+            action: 'rbac.role.updated',
+            ...updateActor,
+            targetType: 'role',
+            targetId: finalRole.roleId,
+            targetLabel: finalRole.title,
+            outcome: 'allow',
+            requestId: String(request.id),
+            details: {
+              scope: finalRole.scope,
+              diff: computePermissionDiff(existing.permissions, finalRole.permissions),
+            },
+          });
+        }
 
         pdp.clearCaches();
         return reply.send({ role: finalRole });
@@ -803,6 +919,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
           });
         };
 
+        const deleteActor = securityAudit ? await resolveCallerActorMeta(principal) : null;
         await assertIamImpactAllowed({
           callerPrincipal: principal,
           requiredAdminPermission: PERMISSIONS.IAM_ROLES_MANAGE,
@@ -830,13 +947,48 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
                   tx,
                 );
                 assertRoleImpactUnchangedInTx(impact, txImpact, existing.roleId);
-                return runDetachAndDelete(tx);
+                await runDetachAndDelete(tx);
+                if (securityAudit && deleteActor) {
+                  await securityAudit.append(
+                    {
+                      tenantId: principal.tenantId,
+                      action: 'rbac.role.deleted',
+                      ...deleteActor,
+                      targetType: 'role',
+                      targetId: existing.roleId,
+                      targetLabel: existing.title,
+                      outcome: 'allow',
+                      requestId: String(request.id),
+                      details: {
+                        scope: existing.scope,
+                        diff: { added: [], removed: [...existing.permissions] },
+                      },
+                    },
+                    { tx },
+                  );
+                }
               }
             : undefined,
         });
 
         if (!docs) {
           await runDetachAndDelete(undefined);
+          if (securityAudit && deleteActor) {
+            await securityAudit.append({
+              tenantId: principal.tenantId,
+              action: 'rbac.role.deleted',
+              ...deleteActor,
+              targetType: 'role',
+              targetId: existing.roleId,
+              targetLabel: existing.title,
+              outcome: 'allow',
+              requestId: String(request.id),
+              details: {
+                scope: existing.scope,
+                diff: { added: [], removed: [...existing.permissions] },
+              },
+            });
+          }
         }
 
         pdp.clearCaches();
@@ -975,6 +1127,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
           updatedBy: actorId,
         };
 
+        const mappingCreateActor = securityAudit ? await resolveCallerActorMeta(principal) : null;
         const created = await assertIamImpactAllowed({
           callerPrincipal: principal,
           requiredAdminPermission: PERMISSIONS.IAM_IDP_MAPPINGS_MANAGE,
@@ -997,11 +1150,53 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
             },
           ],
           mutate: docs
-            ? async (tx) => idpGroupMappings.createMapping(createInput, { tx })
+            ? async (tx) => {
+                const mapping = await idpGroupMappings.createMapping(createInput, { tx });
+                if (securityAudit && mappingCreateActor) {
+                  await securityAudit.append(
+                    {
+                      tenantId: principal.tenantId,
+                      action: 'rbac.idp_mapping.created',
+                      ...mappingCreateActor,
+                      ...(projectId ? { projectId } : {}),
+                      targetType: 'idp-mapping',
+                      targetId: mapping.mappingId,
+                      targetLabel: mapping.externalGroupId,
+                      outcome: 'allow',
+                      requestId: String(request.id),
+                      details: {
+                        roleId: mapping.roleId,
+                        scopeType: mapping.scopeType,
+                        providerNamespaceId: mapping.providerNamespaceId,
+                      },
+                    },
+                    { tx },
+                  );
+                }
+                return mapping;
+              }
             : undefined,
         });
 
         const finalMapping = created ?? (await idpGroupMappings.createMapping(createInput));
+        if (!docs && securityAudit && mappingCreateActor) {
+          await securityAudit.append({
+            tenantId: principal.tenantId,
+            action: 'rbac.idp_mapping.created',
+            ...mappingCreateActor,
+            ...(projectId ? { projectId } : {}),
+            targetType: 'idp-mapping',
+            targetId: finalMapping.mappingId,
+            targetLabel: finalMapping.externalGroupId,
+            outcome: 'allow',
+            requestId: String(request.id),
+            details: {
+              roleId: finalMapping.roleId,
+              scopeType: finalMapping.scopeType,
+              providerNamespaceId: finalMapping.providerNamespaceId,
+            },
+          });
+        }
         pdp.clearCaches();
         return reply.code(201).send({ mapping: finalMapping });
       } catch (err) {
@@ -1077,6 +1272,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
             ? existing.projectId
             : undefined;
 
+        const mappingUpdateActor = securityAudit ? await resolveCallerActorMeta(principal) : null;
         const updated = await assertIamImpactAllowed({
           callerPrincipal: principal,
           requiredAdminPermission: PERMISSIONS.IAM_IDP_MAPPINGS_MANAGE,
@@ -1100,19 +1296,60 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
             },
           ],
           mutate: docs
-            ? async (tx) =>
-                idpGroupMappings.updateMapping(
+            ? async (tx) => {
+                const mapping = await idpGroupMappings.updateMapping(
                   principal.tenantId,
                   existing.mappingId,
                   patch,
                   { tx },
-                )
+                );
+                if (securityAudit && mappingUpdateActor) {
+                  await securityAudit.append(
+                    {
+                      tenantId: principal.tenantId,
+                      action: 'rbac.idp_mapping.updated',
+                      ...mappingUpdateActor,
+                      ...(projectScope ? { projectId: projectScope } : {}),
+                      targetType: 'idp-mapping',
+                      targetId: mapping.mappingId,
+                      targetLabel: mapping.externalGroupId,
+                      outcome: 'allow',
+                      requestId: String(request.id),
+                      details: {
+                        previousRoleId: existing.roleId,
+                        roleId: mapping.roleId,
+                        enabled: mapping.enabled,
+                      },
+                    },
+                    { tx },
+                  );
+                }
+                return mapping;
+              }
             : undefined,
         });
 
         const finalMapping =
           updated ??
           (await idpGroupMappings.updateMapping(principal.tenantId, existing.mappingId, patch));
+        if (!docs && securityAudit && mappingUpdateActor) {
+          await securityAudit.append({
+            tenantId: principal.tenantId,
+            action: 'rbac.idp_mapping.updated',
+            ...mappingUpdateActor,
+            ...(projectScope ? { projectId: projectScope } : {}),
+            targetType: 'idp-mapping',
+            targetId: finalMapping.mappingId,
+            targetLabel: finalMapping.externalGroupId,
+            outcome: 'allow',
+            requestId: String(request.id),
+            details: {
+              previousRoleId: existing.roleId,
+              roleId: finalMapping.roleId,
+              enabled: finalMapping.enabled,
+            },
+          });
+        }
         pdp.clearCaches();
         return reply.send({ mapping: finalMapping });
       } catch (err) {
@@ -1176,6 +1413,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
           });
         };
 
+        const mappingDeleteActor = securityAudit ? await resolveCallerActorMeta(principal) : null;
         await assertIamImpactAllowed({
           callerPrincipal: principal,
           requiredAdminPermission: PERMISSIONS.IAM_IDP_MAPPINGS_MANAGE,
@@ -1201,11 +1439,52 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
                 ],
               }
             : {}),
-          mutate: docs ? async (tx) => detachAndDelete(tx) : undefined,
+          mutate: docs
+            ? async (tx) => {
+                await detachAndDelete(tx);
+                if (securityAudit && mappingDeleteActor) {
+                  await securityAudit.append(
+                    {
+                      tenantId: principal.tenantId,
+                      action: 'rbac.idp_mapping.deleted',
+                      ...mappingDeleteActor,
+                      ...(projectScope ? { projectId: projectScope } : {}),
+                      targetType: 'idp-mapping',
+                      targetId: existing.mappingId,
+                      targetLabel: existing.externalGroupId,
+                      outcome: 'allow',
+                      requestId: String(request.id),
+                      details: {
+                        roleId: existing.roleId,
+                        scopeType: existing.scopeType,
+                      },
+                    },
+                    { tx },
+                  );
+                }
+              }
+            : undefined,
         });
 
         if (!docs) {
           await detachAndDelete(undefined);
+          if (securityAudit && mappingDeleteActor) {
+            await securityAudit.append({
+              tenantId: principal.tenantId,
+              action: 'rbac.idp_mapping.deleted',
+              ...mappingDeleteActor,
+              ...(projectScope ? { projectId: projectScope } : {}),
+              targetType: 'idp-mapping',
+              targetId: existing.mappingId,
+              targetLabel: existing.externalGroupId,
+              outcome: 'allow',
+              requestId: String(request.id),
+              details: {
+                roleId: existing.roleId,
+                scopeType: existing.scopeType,
+              },
+            });
+          }
         }
 
         pdp.clearCaches();
@@ -1331,6 +1610,7 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
         const affectedScopes = [{}, ...allProjects.map((projectId) => ({ projectId }))];
         const grantedBy = principal.kind === 'human' ? principal.userId : 'admin';
 
+        const bindingActor = securityAudit ? await resolveCallerActorMeta(principal) : null;
         await assertIamImpactAllowed({
           callerPrincipal: principal,
           requiredAdminPermission: PERMISSIONS.IAM_USERS_MANAGE,
@@ -1437,6 +1717,25 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
                     deferPublish: true,
                   });
                 }
+                if (securityAudit && bindingActor) {
+                  await securityAudit.append(
+                    {
+                      tenantId: principal.tenantId,
+                      action: 'rbac.binding.updated',
+                      ...bindingActor,
+                      targetType: 'user',
+                      targetId: target.userId,
+                      targetLabel: target.displayName || target.email || target.userId,
+                      outcome: 'allow',
+                      requestId: String(request.id),
+                      details: {
+                        scope: 'organization',
+                        diff: computePermissionDiff([...currentRoleIds], normalizedRoleIds),
+                      },
+                    },
+                    { tx },
+                  );
+                }
               }
             : undefined,
         });
@@ -1462,6 +1761,22 @@ export function registerRbacAdminRoutes(app: FastifyInstance, deps: RbacAdminRou
             policyRevisions
           ) {
             await policyRevisions.bumpRevision(principal.tenantId);
+          }
+          if (securityAudit && bindingActor) {
+            await securityAudit.append({
+              tenantId: principal.tenantId,
+              action: 'rbac.binding.updated',
+              ...bindingActor,
+              targetType: 'user',
+              targetId: target.userId,
+              targetLabel: target.displayName || target.email || target.userId,
+              outcome: 'allow',
+              requestId: String(request.id),
+              details: {
+                scope: 'organization',
+                diff: computePermissionDiff([...currentRoleIds], normalizedRoleIds),
+              },
+            });
           }
         }
 

@@ -20,7 +20,7 @@ import {
   UIPage,
   UIPageHeader,
   UISelect,
-  UISkeleton,
+  UISkeletonTable,
   UIStatusMark,
   UITable,
   UITimestamp,
@@ -250,7 +250,7 @@ function InvitesList({ hideHeader = false }: { hideHeader?: boolean }) {
         </div>
       )}
 
-      {loading && <UISkeleton active lines={4} />}
+      {loading && <UISkeletonTable columns={['2fr', '120px', '120px', '100px']} rows={4} />}
 
       {!loading && invites.length > 0 && (
         <UITable<InviteRecord>

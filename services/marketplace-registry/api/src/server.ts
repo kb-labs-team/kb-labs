@@ -19,6 +19,10 @@ export interface RegistryServerOptions {
   logger: ILogger;
   registry: RegistryService;
   internalSecret?: string;
+  /** Maximum multipart upload file size in bytes (default: 50 MB). */
+  maxUploadBytes?: number;
+  /** Per-author mutation requests allowed per minute (0 disables; default: 20). */
+  maxMutationsPerAuthorPerMinute?: number;
 }
 
 /**
@@ -41,7 +45,13 @@ function wrapObservability(collector: HttpObservabilityCollector): Observability
 }
 
 export async function createRegistryServer(opts: RegistryServerOptions): Promise<FastifyInstance> {
-  const { logger, registry, internalSecret } = opts;
+  const {
+    logger,
+    registry,
+    internalSecret,
+    maxUploadBytes = 50 * 1024 * 1024,
+    maxMutationsPerAuthorPerMinute = 20,
+  } = opts;
 
   const collector = new HttpObservabilityCollector({
     serviceId: 'marketplace-registry',
@@ -77,16 +87,53 @@ export async function createRegistryServer(opts: RegistryServerOptions): Promise
         const code: string = (err as FastifyError & { code?: string }).code ?? 'UNKNOWN';
 
         const hint = (err as FastifyError & { hint?: string }).hint;
+        const retryAfterRaw = (err as FastifyError & { retryAfter?: number }).retryAfter;
+        if (code === 'FST_REQ_FILE_TOO_LARGE' || code === 'TARBALL_TOO_LARGE') {
+          return reply.code(422).send({ error: 'UnprocessableEntity', code: 'TARBALL_TOO_LARGE', message: err.message, ...(hint ? { hint } : {}) });
+        }
+        if (
+          code === 'FST_PARTS_LIMIT'
+          || code === 'FST_FILES_LIMIT'
+          || code === 'FST_FIELDS_LIMIT'
+          || code === 'FST_FIELD_LIMIT'
+        ) {
+          return reply.code(422).send({ error: 'UnprocessableEntity', code: 'INVALID_METADATA', message: err.message });
+        }
         if (code === 'PACKAGE_NOT_FOUND' || code === 'VERSION_NOT_FOUND') {
           return reply.code(404).send({ error: 'NotFound', code, message: err.message });
         }
         if (code === 'VERSION_ALREADY_EXISTS' || code === 'CHANNEL_REVISION_CONFLICT') {
           return reply.code(409).send({ error: 'Conflict', code, message: err.message, ...(hint ? { hint } : {}) });
         }
-        if (code === 'TARBALL_TOO_LARGE' || code === 'INVALID_MANIFEST' || code === 'INVALID_METADATA' || code === 'INVALID_CHANNEL') {
+        if (
+          code === 'INVALID_MANIFEST'
+          || code === 'INVALID_METADATA'
+          || code === 'INVALID_CHANNEL'
+          || code === 'ARCHIVE_INVALID'
+          || code === 'QUOTA_EXCEEDED'
+        ) {
           return reply.code(422).send({ error: 'UnprocessableEntity', code, message: err.message, ...(hint ? { hint } : {}) });
         }
-        if (code === 'FORBIDDEN' || code === 'VERSION_YANKED' || code === 'OFFICIAL_NAMESPACE_FORBIDDEN') {
+        if (code === 'RATE_LIMITED') {
+          const retryAfter = typeof retryAfterRaw === 'number' && Number.isFinite(retryAfterRaw)
+            ? Math.max(1, Math.ceil(retryAfterRaw))
+            : 60;
+          reply.header('Retry-After', String(retryAfter));
+          return reply.code(429).send({
+            error: 'TooManyRequests',
+            code,
+            message: err.message,
+            retryAfter,
+            ...(hint ? { hint } : {}),
+          });
+        }
+        if (code === 'REGISTRY_CAPACITY_EXCEEDED') {
+          return reply.code(507).send({ error: 'InsufficientStorage', code, message: err.message, ...(hint ? { hint } : {}) });
+        }
+        if (code === 'REGISTRY_PUBLISH_SUSPENDED') {
+          return reply.code(503).send({ error: 'ServiceUnavailable', code, message: err.message, ...(hint ? { hint } : {}) });
+        }
+        if (code === 'FORBIDDEN' || code === 'VERSION_YANKED' || code === 'OFFICIAL_NAMESPACE_FORBIDDEN' || code === 'PUBLISHER_PERMISSION_REQUIRED') {
           return reply.code(403).send({ error: 'Forbidden', code, message: err.message, ...(hint ? { hint } : {}) });
         }
         if (err.statusCode === 401) {
@@ -101,13 +148,24 @@ export async function createRegistryServer(opts: RegistryServerOptions): Promise
       });
     },
     registerRoutes: async (app) => {
-      await app.register(multipart, { limits: { fileSize: 55 * 1024 * 1024 } });
+      await app.register(multipart, {
+        limits: {
+          fileSize: maxUploadBytes,
+          files: 1,
+          fields: 4,
+          fieldSize: 512 * 1024,
+          parts: 5,
+        },
+      });
 
       app.decorate('registry', registry);
       app.decorate('observability', collector);
 
       await collector.observeOperation('marketplace-registry.bootstrap', () =>
-        registerPackageRoutes(app, registry),
+        registerPackageRoutes(app, registry, {
+          maxUploadBytes,
+          maxMutationsPerAuthorPerMinute,
+        }),
       );
     },
   });

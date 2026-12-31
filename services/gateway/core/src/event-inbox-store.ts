@@ -237,12 +237,15 @@ function buildBodyHashKey(source: string, bodyHash: string): string {
 }
 
 export function extractEventCorrelationKey(event: PlatformEvent): string | undefined {
-  // Prefer explicit semantic correlationKey in payload over transport-level correlationId
-  // (e.g. webhook ingress defaults correlationId to Fastify's `req.id`).
+  // Precedence: explicit payload data.correlationKey > normalized provider semantic
+  // event.correlationKey > transport-level correlationId > subject.
   const data = event.data as Record<string, unknown> | undefined;
   const dataCorrelationKey = data?.correlationKey;
   if (typeof dataCorrelationKey === 'string' && dataCorrelationKey.trim().length > 0) {
     return dataCorrelationKey.trim();
+  }
+  if (typeof event.correlationKey === 'string' && event.correlationKey.trim().length > 0) {
+    return event.correlationKey.trim();
   }
   if (typeof event.correlationId === 'string' && event.correlationId.trim().length > 0) {
     return event.correlationId.trim();

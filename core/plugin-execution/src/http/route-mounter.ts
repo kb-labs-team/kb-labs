@@ -188,12 +188,33 @@ export async function mountRoutes(
           correlationId: requestId,
         });
         if (!surfaceAccess.allowed) {
+          server.log.warn(
+            {
+              origin: 'platform',
+              event: 'plugin.rest.invoked',
+              outcome: 'denied',
+              actorId: callerResolution.caller.userId ?? callerResolution.caller.principalId,
+              actorType: callerResolution.caller.principalType === 'platform-app' || callerResolution.caller.principalType === 'machine' ? 'machine' : 'user',
+              executorType: 'plugin',
+              executorId: manifest.id,
+              tenantId: callerResolution.identity?.tenantId,
+              projectId: callerResolution.identity?.projectId,
+              pluginId: manifest.id,
+              targetType: 'plugin-route',
+              targetId: `${route.method} ${route.path}`,
+              errorCode: surfaceAccess.envelope.code,
+              requestId,
+              traceId,
+            },
+            'plugin.rest.invoked',
+          );
           return reply
             .code(surfaceAccess.statusCode)
             .send(createUxFailureResult(surfaceAccess.envelope));
         }
 
         const { identity, caller, isSecuredMode, mode, effectivePermissions } = callerResolution;
+        const isMutatingMethod = route.method !== 'GET';
         const tenantId = identity?.tenantId;
         const headers = stripInternalAuthHeaders(normalizeHeaders(req.headers));
         const handlerPermissions = getHandlerPermissions(manifest, 'rest', `${route.method} ${route.path}`);
@@ -264,6 +285,28 @@ export async function mountRoutes(
           );
 
           if (result.ok) {
+            if (isMutatingMethod) {
+              server.log.info(
+                {
+                  origin: 'platform',
+                  event: 'plugin.rest.invoked',
+                  outcome: 'success',
+                  actorId: caller.userId ?? caller.principalId,
+                  actorType: caller.principalType === 'platform-app' || caller.principalType === 'machine' ? 'machine' : 'user',
+                  executorType: 'plugin',
+                  executorId: manifest.id,
+                  tenantId,
+                  projectId: identity?.projectId,
+                  pluginId: manifest.id,
+                  targetType: 'plugin-route',
+                  targetId: `${route.method} ${route.path}`,
+                  requestId,
+                  traceId,
+                  executionId,
+                },
+                'plugin.rest.invoked',
+              );
+            }
             // Add execution metadata to response headers
             reply.header("X-Request-Id", requestId);
             reply.header("X-Trace-Id", traceId);
@@ -279,6 +322,28 @@ export async function mountRoutes(
             }
             return reply.send(isUxResult(result.data) ? result.data : createUxSuccessResult(result.data));
           } else {
+            if (isMutatingMethod) {
+              server.log.warn(
+                {
+                  origin: 'platform',
+                  event: 'plugin.rest.invoked',
+                  outcome: 'failure',
+                  actorId: caller.userId ?? caller.principalId,
+                  actorType: caller.principalType === 'platform-app' || caller.principalType === 'machine' ? 'machine' : 'user',
+                  executorType: 'plugin',
+                  executorId: manifest.id,
+                  tenantId,
+                  projectId: identity?.projectId,
+                  pluginId: manifest.id,
+                  targetType: 'plugin-route',
+                  targetId: `${route.method} ${route.path}`,
+                  requestId,
+                  traceId,
+                  executionId,
+                },
+                'plugin.rest.invoked',
+              );
+            }
             // Error response
             reply.header("X-Request-Id", requestId);
             reply.header("X-Trace-Id", traceId);

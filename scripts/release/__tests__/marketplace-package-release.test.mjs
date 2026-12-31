@@ -31,13 +31,14 @@ import {
 
 const FULL_SHA = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0';
 
-test('loadOfficialAllowlist loads configured adapters, seven official plugins, and excluded plugins', () => {
+test('loadOfficialAllowlist loads configured adapters, eight official plugins, and excluded plugins', () => {
   const allowlist = loadOfficialAllowlist();
   assert.ok(allowlist.adapters.has('@kb-labs/adapters-fs'));
   assert.ok(allowlist.plugins.has('@kb-labs/commit'));
   assert.ok(allowlist.plugins.has('@kb-labs/workflow-studio'));
-  assert.equal(allowlist.plugins.size, 7);
-  assert.ok(allowlist.excludedPlugins.has('@kb-labs/quality'));
+  assert.ok(allowlist.plugins.has('@kb-labs/quality'));
+  assert.equal(allowlist.plugins.size, 8);
+  assert.ok(!allowlist.excludedPlugins.has('@kb-labs/quality'));
   assert.ok(allowlist.excludedPlugins.has('@kb-labs/steward'));
   assert.ok(allowlist.excludedPlugins.has('@kb-labs/viewer'));
   assert.ok(allowlist.defaultAdapters.has('@kb-labs/adapters-fs'));
@@ -46,16 +47,16 @@ test('loadOfficialAllowlist loads configured adapters, seven official plugins, a
 test('validateReleaseSelection accepts allowlisted official packages and rejects excluded/unauthorized/fixtures', () => {
   const allowlist = loadOfficialAllowlist();
   const ok = validateReleaseSelection({
-    packages: ['@kb-labs/commit', '@kb-labs/adapters-fs'],
+    packages: ['@kb-labs/commit', '@kb-labs/quality', '@kb-labs/adapters-fs'],
     channel: 'canary',
     operation: 'build-publish',
     sourceSha: FULL_SHA,
     allowlist,
   });
-  assert.deepEqual(ok.packages, ['@kb-labs/commit', '@kb-labs/adapters-fs']);
+  assert.deepEqual(ok.packages, ['@kb-labs/commit', '@kb-labs/quality', '@kb-labs/adapters-fs']);
 
   assert.throws(() => validateReleaseSelection({
-    packages: ['@kb-labs/quality'],
+    packages: ['@kb-labs/steward'],
     channel: 'canary',
     operation: 'build-publish',
     sourceSha: FULL_SHA,

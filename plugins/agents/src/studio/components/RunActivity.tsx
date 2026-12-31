@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  UIButton, UIIcon, UITooltip, UIModal, UISpin, UITypographyText, UITypographyParagraph,
+  UIButton, UIIcon, UITooltip, UIModal, UISkeletonDetail, UISkeletonList, UITypographyText, UITypographyParagraph,
   UITypographyLink, UIList, UIListItem, UIStack, UIFlex, UIDiffViewer, useData, usePluginI18n,
 } from '@kb-labs/sdk/studio';
 
@@ -85,7 +85,7 @@ export function RunActivity({ sessionId }: { sessionId: string }) {
     <UIModal open={open} title={title} width="large" footer={null} onCancel={close}>
       {open && !selected && (
         <div>
-          {isLoading && <UISpin size="small" />}
+          {isLoading && <UISkeletonList rows={4} trailing="badge" bordered={false} compact />}
           {isError && <UIButton onClick={() => void refetch()}>{t('runActivity.retry', undefined, 'Retry run activity')}</UIButton>}
           {!isLoading && !isError && !data?.runs.length && <UITypographyText type="secondary">{t('runActivity.empty', undefined, 'No runs')}</UITypographyText>}
           {!!data?.runs.length && <UIList size="small" dataSource={data.runs} renderItem={renderNode} />}
@@ -97,7 +97,7 @@ export function RunActivity({ sessionId }: { sessionId: string }) {
             <UIButton size="small" variant="text" onClick={() => { setSelected(null); setDiffOpen(false); }}>{t('runActivity.backToRuns', undefined, 'Back to runs')}</UIButton>
             <UIButton size="small" variant="text" onClick={close}>{t('runActivity.returnToConversation', undefined, 'Return to conversation')}</UIButton>
           </UIFlex>
-          {detail.isLoading && <UISpin size="small" />}
+          {detail.isLoading && <UISkeletonDetail variant="drawer" />}
           {detail.isError && <UIButton onClick={() => void detail.refetch()}>{t('runActivity.retryDetails', undefined, 'Retry run details')}</UIButton>}
           {detail.data && <div>
             <UITypographyText strong>{detail.data.run.task}</UITypographyText>
@@ -105,7 +105,7 @@ export function RunActivity({ sessionId }: { sessionId: string }) {
             {detail.data.run.summary && <UITypographyParagraph>{detail.data.run.summary}</UITypographyParagraph>}
             {detail.data.run.runId && <UITypographyLink href={`/p/analytics/llm?runId=${encodeURIComponent(detail.data.run.runId)}`}>{t('runActivity.viewSpend', undefined, 'View run spend in Analytics')}</UITypographyLink>}
             {detail.data.run.runId && <UIButton size="small" variant="text" onClick={() => setDiffOpen(value => !value)}>{t('runActivity.workspaceDiff', undefined, 'Workspace diff')}</UIButton>}
-            {diffOpen && diff.isLoading && <UISpin size="small" />}
+            {diffOpen && diff.isLoading && <UISkeletonDetail variant="code" />}
             {diffOpen && diff.isError && <UIButton onClick={() => void diff.refetch()}>{t('runActivity.retryDiff', undefined, 'Retry workspace diff')}</UIButton>}
             {diffOpen && diff.data && <div>
               <UITypographyParagraph>{t('runActivity.diffHeader', { workspaceId: diff.data.workspaceId, baseCommit: diff.data.baseCommit }, `Workspace ${diff.data.workspaceId} · Base ${diff.data.baseCommit}`)}</UITypographyParagraph>

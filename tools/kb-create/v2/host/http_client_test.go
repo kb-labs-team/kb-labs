@@ -178,3 +178,34 @@ func TestProcessRunnerLoopbackProbesBypassProxy(t *testing.T) {
 		}
 	})
 }
+
+// case: S-468.7
+func TestControlHTTPClientTimeoutIsAtLeastFiveSeconds(t *testing.T) {
+	if DefaultControlHTTPTimeout < 5*time.Second {
+		t.Fatalf("DefaultControlHTTPTimeout = %v, want >= 5s", DefaultControlHTTPTimeout)
+	}
+	client := newControlHTTPClient(500 * time.Millisecond)
+	if client.Timeout < 5*time.Second {
+		t.Fatalf("newControlHTTPClient timeout = %v, want >= 5s", client.Timeout)
+	}
+	runner := &ProcessRunner{}
+	if got := runner.controlClient().Timeout; got < 5*time.Second {
+		t.Fatalf("ProcessRunner controlClient timeout = %v, want >= 5s", got)
+	}
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+	resp, err := client.Post(redirector.URL, "application/json", nil)
+	if err != nil {
+		t.Fatalf("redirect probe failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("control client followed redirect: status=%d, want 307", resp.StatusCode)
+	}
+}

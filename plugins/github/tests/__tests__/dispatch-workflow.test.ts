@@ -48,8 +48,8 @@ describe('dispatch-workflow handler', () => {
   afterEach(() => {
     for (const key of ENV_KEYS) {
       const value = savedEnv[key];
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+      if (value === undefined) {delete process.env[key];}
+      else {process.env[key] = value;}
     }
   });
 

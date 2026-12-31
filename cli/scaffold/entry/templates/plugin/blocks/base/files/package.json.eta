@@ -2,6 +2,9 @@
   "name": "<%= it.pluginId %>",
   "version": "0.1.0",
   "type": "module",
+<% if (it.vars.author) { %>
+  "author": "<%= it.vars.author %>",
+<% } %>
   "description": "<%= it.vars.description %>",
   "license": "<%= it.vars.license %>",
   "main": "./dist/index.js",

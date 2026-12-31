@@ -47,6 +47,7 @@ vi.mock('@kb-labs/sdk/studio', () => ({
     React.createElement('div', null, options.map((o) => o.label).join('|')),
   UISelect: () => React.createElement('select'),
   UISkeleton: () => React.createElement('div', { 'data-ui': 'skeleton' }),
+  UISkeletonList: () => React.createElement('div', { 'data-ui': 'skeleton' }),
   UIStatusMark: ({ label }: { label?: string }) => React.createElement('span', null, label),
   UISwitch: ({ label }: { label?: string }) => React.createElement('span', null, label),
   UITag: ({ children }: { children?: React.ReactNode }) => React.createElement('span', null, children),

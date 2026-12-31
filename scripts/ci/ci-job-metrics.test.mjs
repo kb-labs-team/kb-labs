@@ -10,9 +10,11 @@ import {
   aggregateWorkflowMetrics,
   collectTelemetry,
   computePercentiles,
+  createGitHubClient,
   detectRegressions,
   detectRunnerOs,
   estimateBillableMinutes,
+  evaluateSlo,
   formatMetricsMarkdown,
 } from './ci-job-metrics.mjs';
 
@@ -411,7 +413,9 @@ test('collectTelemetry paginates runs and jobs via injected GitHub client', asyn
   });
   assert.equal(report.metrics.totals.runs, 2);
   assert.equal(report.metrics.totals.jobs, 2);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
+  assert.equal(calls[3], 'repos/o/r/actions/cache/usage');
+  assert.equal(report.cacheUsage, null);
 });
 
 test('CLI report subcommand emits JSON and writes markdown summary file', () => {
@@ -471,4 +475,214 @@ test('CLI report subcommand emits JSON and writes markdown summary file', () => 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('aggregateWorkflowMetrics splits ci-pr.yml by pull_request and merge_group without double-counting totals', () => {
+  const runs = [
+    { ...makeRun({ id: 1, workflowFile: 'ci-pr.yml', head_sha: 'pr1', conclusion: 'success' }), event: 'pull_request' },
+    { ...makeRun({ id: 2, workflowFile: 'ci-pr.yml', head_sha: 'mq1', conclusion: 'failure' }), event: 'merge_group' },
+    { ...makeRun({ id: 3, workflowFile: 'ci.yml', name: 'CI', head_sha: 'm1', conclusion: 'success' }), event: 'push' },
+  ];
+  const jobsByRun = new Map([
+    [1, [makeJob({ id: 11, name: 'Build', startMin: 1, endMin: 3, conclusion: 'success' })]],
+    [2, [makeJob({ id: 12, name: 'Build', startMin: 2, endMin: 10, conclusion: 'failure' })]],
+    [3, [makeJob({ id: 13, name: 'Build', startMin: 1, endMin: 12, conclusion: 'success' })]],
+  ]);
+
+  const metrics = aggregateWorkflowMetrics(runs, jobsByRun);
+  assert.equal(metrics.totals.runs, 3);
+  assert.equal(metrics.totals.jobs, 3);
+
+  const overall = metrics.workflows.find((w) => w.workflow === 'ci-pr.yml');
+  const prSplit = metrics.workflows.find((w) => w.workflow === 'ci-pr.yml:pull_request');
+  const mqSplit = metrics.workflows.find((w) => w.workflow === 'ci-pr.yml:merge_group');
+
+  assert.equal(overall.runs, 2);
+  assert.equal(prSplit.runs, 1);
+  assert.equal(prSplit.durationMin.p50, 2);
+  assert.equal(mqSplit.runs, 1);
+  assert.equal(mqSplit.durationMin.p50, 8);
+  assert.equal(mqSplit.failureRate, 1);
+  // ci.yml must not get split entries
+  assert.equal(metrics.workflows.find((w) => w.workflow === 'ci.yml:push'), undefined);
+});
+
+test('collectTelemetry collects cacheUsage and gracefully returns null on 403', async () => {
+  const okGh = {
+    async json(path) {
+      if (path.includes('/workflows/')) return { workflow_runs: [makeRun({ id: 1 })] };
+      if (path.includes('/runs/1/jobs')) return { total_count: 1, jobs: [makeJob({ id: 10 })] };
+      if (path.endsWith('/actions/cache/usage')) {
+        return { active_caches_size_in_bytes: 5 * 1024 ** 3 + 512 * 1024 ** 2, active_caches_count: 42 };
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    },
+  };
+  const okReport = await collectTelemetry({ gh: okGh, repo: 'o/r', workflows: ['ci-pr.yml'], limit: 5 });
+  assert.deepEqual(okReport.cacheUsage, {
+    bytes: 5 * 1024 ** 3 + 512 * 1024 ** 2,
+    gb: 5.5,
+    count: 42,
+  });
+
+  const deniedGh = {
+    async json(path) {
+      if (path.includes('/workflows/')) return { workflow_runs: [] };
+      if (path.endsWith('/actions/cache/usage')) {
+        throw new Error('GitHub API GET repos/o/r/actions/cache/usage failed: HTTP 403 Resource not accessible');
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    },
+  };
+  const deniedReport = await collectTelemetry({ gh: deniedGh, repo: 'o/r', workflows: ['ci-pr.yml'], limit: 5 });
+  assert.equal(deniedReport.cacheUsage, null);
+});
+
+test('evaluateSlo produces kb.ci-slo-snapshot/v1 with GREEN/WARN/BREACH/NO_DATA and CLI writes --slo-out', () => {
+  const runs = [
+    { ...makeRun({ id: 1, workflowFile: 'ci-pr.yml', head_sha: 'pr1', conclusion: 'success' }), event: 'pull_request' },
+    { ...makeRun({ id: 2, workflowFile: 'ci-pr.yml', head_sha: 'mq1', conclusion: 'success' }), event: 'merge_group' },
+    { ...makeRun({ id: 3, workflowFile: 'ci.yml', name: 'CI', head_sha: 'm1', conclusion: 'success' }), event: 'push' },
+  ];
+  const jobsByRun = new Map([
+    [1, [makeJob({ id: 11, name: 'Build', startMin: 1, endMin: 3, conclusion: 'success' })]], // 2m (<=3 target -> GREEN)
+    [2, [makeJob({ id: 12, name: 'Build', startMin: 1, endMin: 10, conclusion: 'success' })]], // 9m (warn=7, breach=10 -> WARN)
+    [3, [makeJob({ id: 13, name: 'Build', startMin: 1, endMin: 20, conclusion: 'success' })]], // 19m (>=16 breach -> BREACH)
+  ]);
+  const report = {
+    schemaVersion: 1,
+    generatedAt: '2026-12-20T12:00:00Z',
+    repo: 'o/r',
+    limit: 5,
+    cacheUsage: { bytes: 8 * 1024 ** 3, gb: 8.5, count: 120 },
+    metrics: aggregateWorkflowMetrics(runs, jobsByRun),
+  };
+  const sloContract = JSON.parse(readFileSync(join(fileURLToPath(new URL('.', import.meta.url)), 'ci-slo.json'), 'utf8'));
+  const snapshot = evaluateSlo(report, sloContract);
+
+  assert.equal(snapshot.schemaVersion, 'kb.ci-slo-snapshot/v1');
+  const byId = new Map(snapshot.metrics.map((m) => [m.id, m]));
+  assert.equal(byId.get('pr_small_p50_min').status, 'GREEN');
+  assert.equal(byId.get('mq_p50_min').status, 'WARN');
+  assert.equal(byId.get('master_p50_min').status, 'BREACH');
+  assert.equal(byId.get('cache_usage_gb').status, 'BREACH');
+  assert.equal(byId.get('mq_first_pass_rate_pct').status, 'GREEN');
+  assert.equal(byId.get('pr_tooling_p95_min').status, 'NO_DATA');
+  assert.equal(byId.get('expired_quarantine_entries').status, 'NO_DATA');
+
+  const md = formatMetricsMarkdown(report, [], snapshot);
+  assert.match(md, /### SLO Status/);
+  assert.match(md, /Actions cache usage \| 8\.5 GB \(120 caches\)/);
+  assert.match(md, /🟢 GREEN/);
+  assert.match(md, /🟡 WARN/);
+  assert.match(md, /🔴 BREACH/);
+  assert.match(md, /⚪ NO_DATA/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'ci-job-metrics-slo-'));
+  try {
+    const inputPath = join(dir, 'report.json');
+    const sloOutPath = join(dir, 'slo-snapshot.json');
+    const sloPath = join(fileURLToPath(new URL('.', import.meta.url)), 'ci-slo.json');
+    writeFileSync(inputPath, JSON.stringify(report));
+    const stdout = execFileSync(
+      process.execPath,
+      [SCRIPT_PATH, 'report', '--input', inputPath, '--slo', sloPath, '--slo-out', sloOutPath, '--format', 'json'],
+      { encoding: 'utf8' },
+    );
+    const parsed = JSON.parse(stdout);
+    const written = JSON.parse(readFileSync(sloOutPath, 'utf8'));
+    assert.equal(written.schemaVersion, 'kb.ci-slo-snapshot/v1');
+    assert.deepEqual(parsed.slo, written);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createGitHubClient retries transient 5xx/429 responses and fails fast on 404', async () => {
+  // 1. 502 -> 502 -> 200 succeeds after 3 attempts with exponential backoff
+  const sleeps502 = [];
+  let calls502 = 0;
+  const client502 = createGitHubClient(
+    { GITHUB_TOKEN: 'tok' },
+    {
+      maxAttempts: 4,
+      baseDelayMs: 100,
+      sleepImpl: async (ms) => sleeps502.push(ms),
+      fetchImpl: async () => {
+        calls502 += 1;
+        if (calls502 < 3) {
+          return { ok: false, status: 502, headers: new Headers(), text: async () => 'Bad Gateway' };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    },
+  );
+  assert.deepEqual(await client502.json('repos/o/r/actions/runs'), { ok: true });
+  assert.equal(calls502, 3);
+  assert.deepEqual(sleeps502, [100, 200]);
+
+  // 2. 429 with Retry-After: 2 sleeps 2000ms and succeeds
+  const sleeps429 = [];
+  let calls429 = 0;
+  const client429 = createGitHubClient(
+    { GITHUB_TOKEN: 'tok' },
+    {
+      maxAttempts: 3,
+      baseDelayMs: 100,
+      sleepImpl: async (ms) => sleeps429.push(ms),
+      fetchImpl: async () => {
+        calls429 += 1;
+        if (calls429 === 1) {
+          return {
+            ok: false,
+            status: 429,
+            headers: new Headers({ 'retry-after': '2' }),
+            text: async () => 'rate limited',
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: 'retry-after' }) };
+      },
+    },
+  );
+  assert.deepEqual(await client429.json('repos/o/r/actions/runs'), { ok: 'retry-after' });
+  assert.equal(calls429, 2);
+  assert.deepEqual(sleeps429, [2000]);
+
+  // 3. 404 fails immediately on attempt 1 without sleeping
+  const sleeps404 = [];
+  let calls404 = 0;
+  const client404 = createGitHubClient(
+    { GITHUB_TOKEN: 'tok' },
+    {
+      maxAttempts: 4,
+      baseDelayMs: 100,
+      sleepImpl: async (ms) => sleeps404.push(ms),
+      fetchImpl: async () => {
+        calls404 += 1;
+        return { ok: false, status: 404, headers: new Headers(), text: async () => 'Not Found' };
+      },
+    },
+  );
+  await assert.rejects(() => client404.json('repos/o/r/missing'), /HTTP 404/);
+  assert.equal(calls404, 1);
+  assert.deepEqual(sleeps404, []);
+
+  // 4. Persistent 502 exhausts maxAttempts and throws with HTTP 502
+  const sleepsExhaust = [];
+  let callsExhaust = 0;
+  const clientExhaust = createGitHubClient(
+    { GITHUB_TOKEN: 'tok' },
+    {
+      maxAttempts: 3,
+      baseDelayMs: 50,
+      sleepImpl: async (ms) => sleepsExhaust.push(ms),
+      fetchImpl: async () => {
+        callsExhaust += 1;
+        return { ok: false, status: 502, headers: new Headers(), text: async () => 'Server Error' };
+      },
+    },
+  );
+  await assert.rejects(() => clientExhaust.json('repos/o/r/broken'), /HTTP 502/);
+  assert.equal(callsExhaust, 3);
+  assert.deepEqual(sleepsExhaust, [50, 100]);
 });

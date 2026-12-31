@@ -11,21 +11,23 @@
  * intentionally absent (not exercised by the governance suite).
  */
 
-import type {
-  BaseDocument,
-  BulkOp,
-  BulkResult,
-  DocumentFilter,
-  DocumentUpdate,
-  EnsureCollectionOpts,
-  FilterOperators,
-  FindOptions,
-  IDocumentDatabase,
-  IDocumentTransaction,
-  IndexSpec,
-  ProjectOpts,
-  Projection,
-  SignalOpts,
+import {
+  normalizeIndexPath,
+  validateObsoleteIndexes,
+  type BaseDocument,
+  type BulkOp,
+  type BulkResult,
+  type DocumentFilter,
+  type DocumentUpdate,
+  type EnsureCollectionOpts,
+  type FilterOperators,
+  type FindOptions,
+  type IDocumentDatabase,
+  type IDocumentTransaction,
+  type IndexSpec,
+  type ProjectOpts,
+  type Projection,
+  type SignalOpts,
 } from '../../adapters/database.js';
 
 interface Collection {
@@ -72,6 +74,23 @@ function matchScalar<V>(value: V, ops: FilterOperators<V> | V): boolean {
   return true;
 }
 
+function resolveFieldPath(source: Record<string, unknown>, path: string): unknown {
+  if (Object.prototype.hasOwnProperty.call(source, path)) {
+    return source[path];
+  }
+  if (!path.includes('.')) {
+    return undefined;
+  }
+  let current: unknown = source;
+  for (const segment of path.split('.')) {
+    if (current === null || current === undefined || typeof current !== 'object') {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
+}
+
 function matchFilter<T extends BaseDocument>(
   doc: T,
   filter: DocumentFilter<T>,
@@ -85,7 +104,7 @@ function matchFilter<T extends BaseDocument>(
   }
   for (const key of Object.keys(filter)) {
     if (key === '$and' || key === '$or') { continue; }
-    const fieldValue = source[key];
+    const fieldValue = resolveFieldPath(source, key);
     const expectation = (filter as Record<string, unknown>)[key];
     if (!matchScalar(fieldValue, expectation as never)) { return false; }
   }
@@ -145,8 +164,8 @@ function sortDocs<T extends BaseDocument>(docs: T[], sort?: Record<string, 1 | -
   const entries = Object.entries(sort);
   return [...docs].sort((a, b) => {
     for (const [field, dir] of entries) {
-      const av = (a as Record<string, unknown>)[field];
-      const bv = (b as Record<string, unknown>)[field];
+      const av = resolveFieldPath(a as unknown as Record<string, unknown>, field);
+      const bv = resolveFieldPath(b as unknown as Record<string, unknown>, field);
       if (av === bv) { continue; }
       const cmp = (av as never) < (bv as never) ? -1 : 1;
       return dir === 1 ? cmp : -cmp;
@@ -163,10 +182,18 @@ function checkUniqueIndexes<T extends BaseDocument>(
   for (const idx of collection.indexes) {
     if (!idx.unique) { continue; }
     const paths = Array.isArray(idx.path) ? idx.path : [idx.path];
-    const newKey = paths.map((p) => JSON.stringify((doc as unknown as Record<string, unknown>)[p])).join('|');
+    const newValues = paths.map((p) => resolveFieldPath(doc as unknown as Record<string, unknown>, p));
+    if (idx.sparse && newValues.some((v) => v === undefined || v === null)) {
+      continue;
+    }
+    const newKey = newValues.map((v) => JSON.stringify(v)).join('|');
     for (const existing of collection.docs.values()) {
       if (ignoreId !== undefined && existing.id === ignoreId) { continue; }
-      const existingKey = paths.map((p) => JSON.stringify((existing as unknown as Record<string, unknown>)[p])).join('|');
+      const existingValues = paths.map((p) => resolveFieldPath(existing as unknown as Record<string, unknown>, p));
+      if (idx.sparse && existingValues.some((v) => v === undefined || v === null)) {
+        continue;
+      }
+      const existingKey = existingValues.map((v) => JSON.stringify(v)).join('|');
       if (existingKey === newKey) {
         throw new Error(`unique index violation on [${paths.join(', ')}]`);
       }
@@ -209,14 +236,12 @@ export class InMemoryDocumentDatabase implements IDocumentDatabase {
 
   async ensureCollection(name: string, options?: EnsureCollectionOpts): Promise<void> {
     this.throwIfClosed();
+    validateObsoleteIndexes(options?.indexes, options?.obsoleteIndexes);
     const c = this.getCollection(name);
     if (options?.indexes) {
       for (const idx of options.indexes) {
-        const paths = Array.isArray(idx.path) ? idx.path.join(',') : idx.path;
-        const existing = c.indexes.find((candidate) => {
-          const existingPaths = Array.isArray(candidate.path) ? candidate.path.join(',') : candidate.path;
-          return existingPaths === paths;
-        });
+        const paths = normalizeIndexPath(idx.path);
+        const existing = c.indexes.find((candidate) => normalizeIndexPath(candidate.path) === paths);
         if (!existing) {
           c.indexes.push(idx);
         } else if (Boolean(existing.unique) !== Boolean(idx.unique)) {
@@ -225,6 +250,15 @@ export class InMemoryDocumentDatabase implements IDocumentDatabase {
           );
         }
       }
+    }
+    if (options?.obsoleteIndexes) {
+      const obsoletePaths = new Set(options.obsoleteIndexes.map((idx) => normalizeIndexPath(idx.path)));
+      c.indexes = c.indexes.filter((candidate) => {
+        if (candidate.unique || candidate.sparse || candidate.ttl !== undefined) {
+          return true;
+        }
+        return !obsoletePaths.has(normalizeIndexPath(candidate.path));
+      });
     }
   }
 

@@ -110,7 +110,7 @@ func (e *Executor) Run(pkg workspace.Package, def TaskDef, noCache bool, depDirs
 	// a cache hit never holds a reservation.
 	var slot int
 	if e.gate != nil {
-		slot = e.gate.acquire()
+		slot = e.gate.acquireCategory(pkg.Category)
 	}
 	stdout, stderr, exitCode, runErr := e.runCommand(def.Command, pkg.Dir, pkg.Name, def.Name, taskHeartbeatInterval)
 	if e.gate != nil {

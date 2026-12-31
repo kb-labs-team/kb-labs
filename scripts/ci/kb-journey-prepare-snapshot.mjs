@@ -643,6 +643,47 @@ function normalizeSourceUrl(value) {
   return url.toString().replace(/\/$/, '');
 }
 
+const VALID_PLATFORM_CHANNELS = new Set(['stable', 'canary', 'experimental']);
+const PLATFORM_CHANNEL_PREFERENCE = ['stable', 'canary', 'experimental'];
+
+/**
+ * Resolves the `--platform-channel` value to pass to `kb-create install` for a
+ * sealed release-index.json (optionally guided by sibling provenance.json).
+ */
+export function resolveCandidatePlatformChannel(indexData, provenanceData = null) {
+  if (!indexData || typeof indexData !== 'object' || Array.isArray(indexData)) {
+    throw new Error('release-index.json must be a JSON object.');
+  }
+
+  const available = new Set();
+  const channels = indexData.channels;
+  if (channels && typeof channels === 'object' && !Array.isArray(channels)) {
+    for (const [key, value] of Object.entries(channels)) {
+      if (VALID_PLATFORM_CHANNELS.has(key) && typeof value === 'string' && value.trim().length > 0) {
+        available.add(key);
+      }
+    }
+  }
+
+  const provChannel = provenanceData
+    && typeof provenanceData === 'object'
+    && !Array.isArray(provenanceData)
+    && typeof provenanceData.channel === 'string'
+    ? provenanceData.channel.trim()
+    : '';
+  if (VALID_PLATFORM_CHANNELS.has(provChannel) && (available.size === 0 || available.has(provChannel))) {
+    return provChannel;
+  }
+
+  for (const candidate of PLATFORM_CHANNEL_PREFERENCE) {
+    if (available.has(candidate)) {
+      return candidate;
+    }
+  }
+
+  return 'stable';
+}
+
 /**
  * Extracts the pinned Marketplace npm source configuration from a sealed
  * release-index.json object so `kb-create install` matches the pin bit-for-bit.
@@ -652,7 +693,7 @@ function normalizeSourceUrl(value) {
  * ephemeral loopback `/etc/hosts` mapping; public domains and HTTPS origins
  * are never aliased.
  */
-export function resolveCandidateInstallConfig(indexData) {
+export function resolveCandidateInstallConfig(indexData, provenanceData = null) {
   if (!indexData || typeof indexData !== 'object' || Array.isArray(indexData)) {
     throw new Error('release-index.json must be a JSON object.');
   }
@@ -687,6 +728,7 @@ export function resolveCandidateInstallConfig(indexData) {
     registryBindPort: 0,
     registryHostsAlias: '',
     registryPublicOrigin: '',
+    platformChannel: resolveCandidatePlatformChannel(indexData, provenanceData),
     nonNpmSourceKinds: [...nonNpmSourceKinds].sort(),
   };
 
@@ -742,7 +784,11 @@ function runCandidateInstallConfigCli(flags) {
     throw new Error('Missing required flag --index <path>');
   }
   const indexData = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
-  const config = resolveCandidateInstallConfig(indexData);
+  const provenancePath = typeof flags.provenance === 'string' ? flags.provenance.trim() : '';
+  const provenanceData = provenancePath && fs.existsSync(provenancePath)
+    ? JSON.parse(fs.readFileSync(provenancePath, 'utf8'))
+    : null;
+  const config = resolveCandidateInstallConfig(indexData, provenanceData);
   const format = typeof flags.format === 'string' ? flags.format.toLowerCase() : 'json';
 
   if (format === 'github-output') {
@@ -751,6 +797,7 @@ function runCandidateInstallConfigCli(flags) {
     process.stdout.write(`registry_bind_port=${config.registryBindPort}\n`);
     process.stdout.write(`registry_hosts_alias=${config.registryHostsAlias}\n`);
     process.stdout.write(`registry_public_origin=${config.registryPublicOrigin}\n`);
+    process.stdout.write(`platform_channel=${config.platformChannel}\n`);
     return;
   }
 

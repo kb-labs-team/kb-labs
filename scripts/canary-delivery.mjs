@@ -1,10 +1,17 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const sha = data => createHash('sha256').update(data).digest('hex');
 const validTag = tag => /^v[0-9]+\.[0-9]+\.[0-9]+-canary\.[A-Za-z0-9.-]+-binaries$/.test(tag);
+const OPTIONAL_V3_ASSETS = [
+  'release-index.json.sig',
+  'release-index.v3.json',
+  'release-index.v3.json.sig',
+  'launcher-bootstrap.json',
+  'launcher-bootstrap.json.sig',
+];
 export function retainCanaries(history, current) {
   const all = [...new Set([current, ...history])];
   return { keep: all.slice(0, 3), remove: all.slice(3) };
@@ -41,7 +48,17 @@ export function stageCanary(bundle, output, tag, candidateId, history) {
   const index = readFileSync(join(bundle, 'release-index.json'));
   writeFileSync(join(target, 'release-index.json'), index);
   const terminatedSums = sums.endsWith('\n') ? sums : `${sums}\n`;
-  writeFileSync(join(target, 'checksums.txt'), `${terminatedSums}${sha(index)}  release-index.json\n`);
+  let extraSums = `${sha(index)}  release-index.json\n`;
+  // Copy optional signed v3 assets only when present (never forge or emit unsigned .sig / channel.v3.json).
+  for (const assetName of OPTIONAL_V3_ASSETS) {
+    const assetPath = join(bundle, assetName);
+    if (existsSync(assetPath)) {
+      const assetBytes = readFileSync(assetPath);
+      writeFileSync(join(target, assetName), assetBytes);
+      extraSums += `${sha(assetBytes)}  ${assetName}\n`;
+    }
+  }
+  writeFileSync(join(target, 'checksums.txt'), `${terminatedSums}${extraSums}`);
   const {keep, remove} = retainCanaries(history, tag);
   mkdirSync(join(output, 'binaries-canary'), { recursive: true });
   writeFileSync(join(output, 'binaries-canary', 'channel.json'), `${JSON.stringify({schema:2,channel:'canary',tag,candidateId,indexDigest:sha(index),history:keep}, null, 2)}\n`);

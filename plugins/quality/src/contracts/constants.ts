@@ -1,64 +1,63 @@
 /**
- * Constants for Quality Plugin
+ * Constants, cache keys, error codes, and RBAC permission IDs for @kb-labs/quality v2
  */
 
-export const QUALITY_ENV_VARS = [
-  'KB_QUALITY_CACHE_TTL',
-  'KB_QUALITY_MAX_PACKAGES',
-] as const;
+export const QUALITY_POLICY_SCHEMA = 'kb.quality-policy/1' as const;
+export const QUALITY_CONFIG_SECTION = 'plugins.quality' as const;
+export const QUALITY_HISTORY_COLLECTION = 'history' as const;
+export const QUALITY_EXCEPTION_REQUESTS_COLLECTION = 'exception_requests' as const;
+export const QUALITY_RATCHETS_COLLECTION = 'ratchets' as const;
+export const QUALITY_SETTINGS_COLLECTION = 'settings_state' as const;
+export const QUALITY_HISTORY_MAX_ENTRIES = 500;
+export const QUALITY_ACTIVITY_REF_KIND = 'quality-standard' as const;
+export const QUALITY_ACTIVITY_CHOICES = ['approve-freeze', 'reject-decompose'] as const;
 
-export const QUALITY_CACHE_PREFIX = 'quality:';
+export const QUALITY_CACHE_PREFIX = 'quality:' as const;
 
 export const CACHE_KEYS = {
-  STATS: 'quality:stats',
-  HEALTH: 'quality:health',
-  IMPORTS: 'quality:imports',
-  EXPORTS: 'quality:exports',
-  TYPES: 'quality:types',
-  DUPLICATES: 'quality:duplicates',
-  BUILDS: 'quality:builds',
-  TYPE_ANALYSIS: 'quality:type-analysis',
-  TESTS: 'quality:tests',
-  DEAD_CODE: 'quality:dead-code',
-  KNIP: 'quality:knip',
-  LAYERS: 'quality:layers',
-  COUPLING: 'quality:coupling',
+  FILE_INDEX: 'quality:file-index:v2',
+  GIT_LOG_90D: 'quality:snap:git-log-90d',
+  OVERVIEW: 'quality:snap:overview',
+  ARCHITECTURE: 'quality:snap:architecture',
+  HOTSPOTS: 'quality:snap:hotspots',
+  STANDARDS: 'quality:snap:standards',
+  DEVKIT_DEPS: 'quality:snap:devkit-deps',
+  DEVKIT_CHECK: 'quality:snap:devkit-check',
+  DEVKIT_AUDIT: 'quality:snap:devkit-audit',
+  KNIP: 'quality:snap:knip',
+  PROVIDER_EPOCH: 'quality:provider-epoch',
+  LOCK_PREFIX: 'quality:lock:',
 } as const;
 
-/** Cache TTLs in milliseconds */
 export const CACHE_TTLS = {
-  FAST: 5 * 60 * 1000,   // 5 min — stats, health, coupling, layers
-  SLOW: 10 * 60 * 1000,  // 10 min — knip, builds, tests
+  FAST_MS: 5 * 60_000,
+  DEVKIT_MS: 30 * 60_000,
+  KNIP_MS: 30 * 60_000,
+  FILE_INDEX_MS: 6 * 60 * 60_000,
+  LOCK_MS: 30_000,
 } as const;
 
-export const DEFAULT_TIMEOUTS = {
-  STATS: 60_000,
-  HEALTH: 120_000,
-  LAYERS: 60_000,
-  COUPLING: 30_000,
-  KNIP: 180_000,
-  CHECK_TYPES: 90_000,
-  FIX_DEPS: 300_000,
-  CI: 600_000,
+export const QUALITY_ERROR_CODES = {
+  GATE_FAILED: 'QUALITY_GATE_FAILED',
+  INVALID_INPUT: 'KB_RUNTIME_INPUT_INVALID',
+  NOT_FOUND: 'KB_RUNTIME_RESOURCE_NOT_FOUND',
+  PROVIDER_UNAVAILABLE: 'QUALITY_PROVIDER_UNAVAILABLE',
+  ACTIVITY_UNAVAILABLE: 'QUALITY_ACTIVITY_UNAVAILABLE',
 } as const;
 
-export const HEALTH_GRADES = {
-  A: { min: 90, max: 100, label: 'Excellent' },
-  B: { min: 80, max: 89, label: 'Good' },
-  C: { min: 70, max: 79, label: 'Fair' },
-  D: { min: 60, max: 69, label: 'Poor' },
-  F: { min: 0, max: 59, label: 'Failing' },
+export const QUALITY_RBAC_PERMISSIONS = {
+  /** Allows downward debt-ceiling tightening and triggering provider scan refreshes (`developer` + `admin`). */
+  RATCHET_TIGHTEN: 'ratchet-tighten',
+  /** Allows editing `kb.config.jsonc` (`plugins.quality`) budgets/zones/guards and freezing/raising debt ceilings (`admin` only). */
+  MANAGE: 'manage',
 } as const;
 
-/** Dimension weights for composite health score */
-export const DIMENSION_WEIGHTS = {
-  architecture: 0.30,
-  typescript: 0.25,
-  deadCode: 0.20,
-  depHygiene: 0.15,
-  testCoverage: 0.10,
+export const QUALITY_SCAN_LIMITS = {
+  MAX_FILES: 50_000,
+  MAX_FILE_BYTES: 2 * 1024 * 1024,
+  FILE_READ_CONCURRENCY: 64,
+  GIT_LOG_MAX_COMMITS: 1_500,
+  GIT_SHELL_MAX_OUTPUT_BYTES: 32 * 1024 * 1024,
+  KNIP_TIMEOUT_MS: 60_000,
+  DEVKIT_TIMEOUT_MS: 30_000,
 } as const;
-
-export const SNAPSHOT_DIR = '.kb/quality/snapshots';
-export const SNAPSHOT_FILE = 'quality.json';
-export const MAX_SNAPSHOTS_DEFAULT = 30;

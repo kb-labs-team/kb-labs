@@ -4,7 +4,7 @@ import { useLocale } from '@kb-labs/studio-hooks';
 import { UIIcon, UIPage, UIPageHeader } from '@kb-labs/studio-ui-kit';
 import type { Permission } from '@kb-labs/core-contracts';
 import { useAuth } from '../../auth/auth-provider';
-import { ForbiddenPage, RequireAuth, RequirePermission } from '../../auth/guards';
+import { ForbiddenPage, isAuthSettling, RequireAuth, RequirePermission } from '../../auth/guards';
 import { getStudioAccess } from '../../auth/studio-access';
 import { PLATFORM_ADMIN_PATHS } from './platform-paths';
 import styles from './administration-page.module.css';
@@ -22,16 +22,18 @@ export function AdministrationPage() {
   const auth = useAuth();
   const access = getStudioAccess(auth);
 
-  if (auth.status === 'loading') return null;
+  if (isAuthSettling(auth)) return null;
   if (!access.canAdminister) return <ForbiddenPage />;
 
   const destination = access.canViewPlatform
     ? PLATFORM_ADMIN_PATHS.OVERVIEW
-    : access.canViewUsers
-      ? '/admin/users'
-      : access.canViewRoles
-        ? '/admin/roles'
-        : '/admin/invites';
+    : access.canViewAudit
+      ? '/admin/audit'
+      : access.canViewUsers
+        ? '/admin/users'
+        : access.canViewRoles
+          ? '/admin/roles'
+          : '/admin/invites';
   return <Navigate to={destination} replace />;
 }
 
@@ -75,6 +77,17 @@ export function UserAdministrationGuard({
   return <RequirePermission permission={permission}>{children}</RequirePermission>;
 }
 
+export function AuditLogGuard({ children }: { children: ReactNode }) {
+  const auth = useAuth();
+  const access = getStudioAccess(auth);
+  if (auth.status === 'loading') return null;
+  if (access.isLocal) return <>{children}</>;
+  if (access.isMachine) {
+    return <HumanAccountRequired local={false} />;
+  }
+  return <RequirePermission permission="audit:read">{children}</RequirePermission>;
+}
+
 export function HumanOnlyGuard({ children }: { children: ReactNode }) {
   const auth = useAuth();
   const access = getStudioAccess(auth);
@@ -107,7 +120,7 @@ export function AccountGuard({ children }: { children: ReactNode }) {
 export function RoleManagementGuard({ children }: { children: ReactNode }) {
   const auth = useAuth();
   const access = getStudioAccess(auth);
-  if (auth.status === 'loading') return null;
+  if (isAuthSettling(auth)) return null;
   if (access.canManageRoles) {
     return <>{children}</>;
   }
@@ -128,7 +141,7 @@ export function RoleManagementGuard({ children }: { children: ReactNode }) {
 export function TokenManagementGuard({ children }: { children: ReactNode }) {
   const auth = useAuth();
   const access = getStudioAccess(auth);
-  if (auth.status === 'loading') return null;
+  if (isAuthSettling(auth)) return null;
   if (access.canManageApiTokens) {
     return <>{children}</>;
   }

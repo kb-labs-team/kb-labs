@@ -1,28 +1,31 @@
 import { createElement, type ReactNode } from 'react';
 import { AVAILABLE_ICONS } from '@/components/ui';
 import { Link, useNavigate } from 'react-router-dom';
-import { UIButton, UIDropdown, UIIcon, UISwitch, UITooltip, useUIMessage } from '@kb-labs/studio-ui-kit';
+import { UIButton, UIDropdown, UIIcon, UISwitch, useUIMessage } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { getKindDescriptor, getMonogramTone, type PackageKind } from '../model/marketplace-catalog';
 import styles from './marketplace.module.css';
-
-const SOURCE_KEYS: Record<string, { key: string; fallback: string }> = {
-  gateway: { key: 'plugins.source.localInstallation', fallback: 'Available on this installation' },
-  registry: { key: 'plugins.source.registry', fallback: 'Registry' },
-  local: { key: 'plugins.source.local', fallback: 'Local' },
-  workspace: { key: 'plugins.source.workspace', fallback: 'Workspace' },
-  marketplace: { key: 'plugins.source.marketplace', fallback: 'Marketplace' },
-  npm: { key: 'plugins.source.npm', fallback: 'npm' },
-  direct: { key: 'plugins.source.direct', fallback: 'direct' },
-};
 
 function isSafeStaticIconUrl(value: string | undefined): value is string {
   if (!value) { return false; }
   return value.startsWith('/') || value.startsWith('data:image/') || value.startsWith('blob:');
 }
 
+const LEGACY_ICON_ALIASES: Record<string, string> = {
+  RobotOutlined: 'bot',
+  CheckCircleOutlined: 'check-circle',
+  GitlabOutlined: 'git-commit-horizontal',
+  ApiOutlined: 'cable',
+};
+
 export function resolvePackageIcon(...candidates: (string | undefined)[]): string | undefined {
-  return candidates.find(candidate => candidate !== undefined && Boolean(AVAILABLE_ICONS[candidate]));
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const alias = Object.hasOwn(LEGACY_ICON_ALIASES, candidate) ? LEGACY_ICON_ALIASES[candidate] : undefined;
+    if (alias && AVAILABLE_ICONS[alias]) return alias;
+    if (AVAILABLE_ICONS[candidate]) return candidate;
+  }
+  return undefined;
 }
 
 export function PackageMark({
@@ -82,13 +85,14 @@ export function PackageRow({
   identity,
   version,
   integrity: _integrity,
-  source,
-  scope,
+  source: _source,
+  scope: _scope,
   icon,
   iconUrl,
   description,
   badges,
   precedenceBadge,
+  status,
   detailPath,
   enabled,
   pending,
@@ -111,6 +115,7 @@ export function PackageRow({
   description?: string;
   badges?: ReactNode;
   precedenceBadge?: ReactNode;
+  status?: ReactNode;
   source: string;
   detailPath: string;
   enabled?: boolean;
@@ -126,18 +131,7 @@ export function PackageRow({
   const { t } = useLocale();
   const navigate = useNavigate();
   const [messageApi, contextHolder] = useUIMessage();
-  const rawScope = scope ?? getKindDescriptor(kind).scope;
-  const scopeLabel = rawScope === 'Platform'
-    ? t('plugins.scope.platform', undefined, 'Platform')
-    : t('plugins.scope.project', undefined, 'Project');
-  const sourceKey = source.trim().toLowerCase();
-  const knownSource = Object.hasOwn(SOURCE_KEYS, sourceKey) ? SOURCE_KEYS[sourceKey] : undefined;
-  const sourceLabel = knownSource
-    ? t(knownSource.key, undefined, knownSource.fallback)
-    : source
-      ? source.charAt(0).toUpperCase() + source.slice(1)
-      : '';
-  const hasQuickActions = Boolean(manageSlotsPath || settingsPath || openPath);
+  const hasTrailing = Boolean(manageSlotsPath || openPath || status || readOnlyLabel);
   const copyCliText = async (text: string): Promise<boolean> => {
     try {
       if (navigator.clipboard?.writeText) {
@@ -163,6 +157,13 @@ export function PackageRow({
     }
   };
   const menuItems = [
+    ...(settingsPath
+      ? [{
+          key: 'settings',
+          label: t('plugins.settings.openButton', undefined, 'Settings'),
+          onClick: () => navigate(settingsPath),
+        }]
+      : []),
     ...(cliCommand
       ? [{
           key: 'copy-cli',
@@ -195,39 +196,34 @@ export function PackageRow({
       <PackageMark kind={kind} name={name} identity={identity} {...(icon ? { icon } : {})} {...(iconUrl ? { iconUrl } : {})} />
       <div className={styles.rowIdentity}>
         <div className={styles.rowTitle}>
-          <UITooltip title={identity}>
-            <Link className={styles.name} to={detailPath}>{name}</Link>
-          </UITooltip>
+          <Link className={styles.name} to={detailPath}>{name}</Link>
           <span className={styles.version}>{version ? `v${version}` : t('plugins.common.versionUnavailable', undefined, 'Version unavailable')}</span>
           {precedenceBadge}
           {badges}
         </div>
         {description && <p className={styles.description}>{description}</p>}
       </div>
-      {hasQuickActions && (
-        <div className={styles.rowQuickActions}>
+      {hasTrailing && (
+        <div className={styles.rowTrailing}>
           {manageSlotsPath && (
-            <UIButton variant="default" size="sm" onClick={() => navigate(manageSlotsPath)}>
-              {t('plugins.adapters.manageSlots', undefined, 'Manage slots')} <UIIcon name="arrow-right" size="xs" />
-            </UIButton>
-          )}
-          {settingsPath && (
-            <UIButton variant="default" size="sm" onClick={() => navigate(settingsPath)}>
-              {t('plugins.settings.openButton', undefined, 'Settings')}
+            <UIButton
+              variant="default"
+              size="sm"
+              icon={<UIIcon name="sliders-horizontal" size="xs" />}
+              onClick={() => navigate(manageSlotsPath)}
+            >
+              {t('plugins.adapters.manageSlots', undefined, 'Manage slots')}
             </UIButton>
           )}
           {openPath && (
             <UIButton variant="default" size="sm" onClick={() => navigate(openPath)}>
-              {t('plugins.common.open', undefined, 'Open')} <UIIcon name="arrow-right" size="xs" />
+              {t('plugins.common.open', undefined, 'Open')}
             </UIButton>
           )}
+          {status}
+          {!status && readOnlyLabel && <span className={styles.rowReadOnly}>{readOnlyLabel}</span>}
         </div>
       )}
-      <div className={styles.rowMeta}>
-        <span>{scopeLabel}</span>
-        {sourceLabel && sourceKey !== rawScope.toLowerCase() && <span className={styles.rowSource}>{sourceLabel}</span>}
-        {readOnlyLabel && <span className={styles.rowReadOnly}>{readOnlyLabel}</span>}
-      </div>
       <div className={styles.rowControls}>
         {onToggle ? (
           <UISwitch aria-label={t('plugins.installed.enableAria', { name }, 'Enable {name}')} checked={enabled} loading={pending} onChange={onToggle} />

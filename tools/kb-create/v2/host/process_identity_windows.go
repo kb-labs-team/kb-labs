@@ -21,6 +21,10 @@ func ProcessIdentityForPID(pid int) (string, error) {
 		return "", err
 	}
 	defer windows.CloseHandle(handle)
+	return processIdentityFromHandle(handle, pid)
+}
+
+func processIdentityFromHandle(handle windows.Handle, pid int) (string, error) {
 	var basic windows.PROCESS_BASIC_INFORMATION
 	if err := windows.NtQueryInformationProcess(handle, windows.ProcessBasicInformation, unsafe.Pointer(&basic), uint32(unsafe.Sizeof(basic)), nil); err != nil {
 		return "", err
@@ -48,6 +52,52 @@ func ProcessIdentityForPID(pid int) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// signalPIDWithIdentity holds a single OpenProcess handle across identity
+// verification and TerminateProcess so PID reuse cannot redirect termination.
+func signalPIDWithIdentity(pid int, expected string, platformRoot string) error {
+	if pid <= 0 || expected == "" {
+		return HostIdentityUnverified(pid, platformRoot, "missing PID or process identity token")
+	}
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ|windows.PROCESS_TERMINATE, false, uint32(pid))
+	if err != nil {
+		return HostIdentityUnverified(pid, platformRoot, fmt.Sprintf("open process failed: %v", err))
+	}
+	defer windows.CloseHandle(handle)
+	actual, err := processIdentityFromHandle(handle, pid)
+	if err != nil {
+		return HostIdentityUnverified(pid, platformRoot, err.Error())
+	}
+	if actual != expected {
+		return HostIdentityUnverified(pid, platformRoot, "process identity token mismatch")
+	}
+	if err := windows.TerminateProcess(handle, 1); err != nil {
+		return HostIdentityUnverified(pid, platformRoot, fmt.Sprintf("terminate process failed: %v", err))
+	}
+	return nil
+}
+
+func signalProcessGroupWithIdentity(pid int, expected string, platformRoot string, groupFn func() error) error {
+	if pid <= 0 || expected == "" {
+		return HostIdentityUnverified(pid, platformRoot, "missing PID or process identity token")
+	}
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ|windows.PROCESS_TERMINATE, false, uint32(pid))
+	if err != nil {
+		return HostIdentityUnverified(pid, platformRoot, fmt.Sprintf("open process failed: %v", err))
+	}
+	defer windows.CloseHandle(handle)
+	actual, err := processIdentityFromHandle(handle, pid)
+	if err != nil {
+		return HostIdentityUnverified(pid, platformRoot, err.Error())
+	}
+	if actual != expected {
+		return HostIdentityUnverified(pid, platformRoot, "process identity token mismatch")
+	}
+	if err := groupFn(); err != nil {
+		return HostIdentityUnverified(pid, platformRoot, fmt.Sprintf("terminate process tree failed: %v", err))
+	}
+	return nil
 }
 
 func readProcessMemory(handle windows.Handle, address uintptr, destination unsafe.Pointer, size uintptr) error {

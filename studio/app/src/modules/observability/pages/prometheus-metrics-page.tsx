@@ -10,7 +10,8 @@ import {
   UIPage,
   UIPageHeader,
   UISegmented,
-  UISkeleton,
+  UISkeletonDashboard,
+  UISkeletonKeyValue,
   UIStatusMark,
   type UIStatusMarkTone,
   UITabs,
@@ -403,7 +404,12 @@ export function PrometheusMetricsPage() {
     return (
       <UIPage>
         <UIPageHeader title={t('observability.metrics.title', undefined, 'Metrics')} />
-        <UISkeleton active lines={10} />
+        <UISkeletonDashboard
+          metrics={4}
+          chart
+          tableRows={5}
+          label={t('observability.metrics.loading', undefined, 'Loading metrics…')}
+        />
       </UIPage>
     );
   }
@@ -780,7 +786,11 @@ export function PrometheusMetricsPage() {
                 {t('observability.metrics.stateBrokerUnavailable', undefined, 'State Broker unavailable.')}
               </div>
             ) : !cacheStats ? (
-              <UISkeleton active lines={2} />
+              <UISkeletonKeyValue
+                rows={2}
+                bordered={false}
+                label={t('observability.metrics.loading', undefined, 'Loading metrics…')}
+              />
             ) : (
               <>
                 <dl className={styles.cacheMiniGrid}>
@@ -910,8 +920,9 @@ export function PrometheusMetricsPage() {
                   align: 'right',
                   render: (_: unknown, record: (typeof data.perPlugin)[number]) => (
                     <UIButton
-                      size="small"
+                      size="sm"
                       variant="text"
+                      icon={<UIIcon name="scroll-text" size="xs" />}
                       onClick={() =>
                         openLogs({
                           plugin: record.pluginId,
@@ -919,7 +930,7 @@ export function PrometheusMetricsPage() {
                         })
                       }
                     >
-                      {t('observability.metrics.logsArrow', undefined, 'Logs →')}
+                      {t('observability.metrics.logsArrow', undefined, 'Logs')}
                     </UIButton>
                   ),
                 },
@@ -937,8 +948,13 @@ export function PrometheusMetricsPage() {
           <div className={styles.surfaceMeta}>
             <span>{t('observability.metrics.mergedRestGateway', undefined, 'Merged REST & Gateway')}</span>
             {totalErrors > 0 && (
-              <UIButton size="small" variant="text" onClick={() => openLogs({ level: 'error,fatal' })}>
-                {t('observability.metrics.viewErrorLogs', undefined, 'View error logs →')}
+              <UIButton
+                size="sm"
+                variant="text"
+                icon={<UIIcon name="scroll-text" size="xs" />}
+                onClick={() => openLogs({ level: 'error,fatal' })}
+              >
+                {t('observability.metrics.viewErrorLogs', undefined, 'View error logs')}
               </UIButton>
             )}
           </div>
@@ -999,11 +1015,12 @@ export function PrometheusMetricsPage() {
                   align: 'right',
                   render: (_: unknown, row: (typeof operations)[number]) => (
                     <UIButton
-                      size="small"
+                      size="sm"
                       variant="text"
+                      icon={<UIIcon name="scroll-text" size="xs" />}
                       onClick={() => openLogs({ search: cleanOperationForSearch(row.operation) })}
                     >
-                      {t('observability.metrics.logsArrow', undefined, 'Logs →')}
+                      {t('observability.metrics.logsArrow', undefined, 'Logs')}
                     </UIButton>
                   ),
                 },

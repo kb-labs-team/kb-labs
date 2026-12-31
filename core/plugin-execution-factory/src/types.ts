@@ -44,6 +44,8 @@ import type {
   HealthStatus as CoreHealthStatus,
   ResolvedExecutionMode,
   ExecutionStats as CoreExecutionStats,
+  ExecutionWorkersInspection,
+  ExecutionWorkerRecycleResult,
 } from '@kb-labs/core-contracts';
 import type { NormalizedExecutionResult } from './normalized-result.js';
 import type { ProcessIdentity } from '@kb-labs/plugin-contracts';
@@ -215,6 +217,8 @@ interface CoreExecutionBackendLifecycle {
 export interface RawExecutionBackend extends CoreExecutionBackendLifecycle {
   execute(request: ExecutionRequest, options?: ExecuteOptions): Promise<ExecutionResult>;
   start?(): Promise<ExecutionStartOutcome>;
+  inspectWorkers?(): ExecutionWorkersInspection;
+  recycleWorker?(workerId: string): ExecutionWorkerRecycleResult;
 }
 
 export type ExecutionStartOutcome =
@@ -245,6 +249,16 @@ export interface ExecutionBackend extends Omit<CoreExecutionBackendLifecycle, 'h
    * Optional initialization hook for backends that need startup work.
    */
   start?(): Promise<ExecutionStartOutcome>;
+
+  /**
+   * Optional passive worker-pool inspection snapshot (never starts workers).
+   */
+  inspectWorkers?(): ExecutionWorkersInspection;
+
+  /**
+   * Optional atomic manual recycle for an idle worker by ID.
+   */
+  recycleWorker?(workerId: string): ExecutionWorkerRecycleResult;
 }
 
 /**

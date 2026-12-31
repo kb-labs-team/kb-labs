@@ -307,6 +307,41 @@ scenarios:
 	}
 }
 
+func TestPrimitivesAdapterPreservesExactLargeMCPID(t *testing.T) {
+	const exactID = "9007199254740993"
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := `{"jsonrpc":"2.0","id":` + exactID + `,"result":{"ok":true}}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}),
+	}
+	adapter, err := newPrimitivesAdapter(primitivesAdapterConfig{
+		BaseURL:    "http://journey.local",
+		HTTPClient: client,
+	})
+	if err != nil {
+		t.Fatalf("newPrimitivesAdapter: %v", err)
+	}
+	defer func() { _ = adapter.Close() }()
+
+	out, err := adapter.Execute(context.Background(), "mcp", map[string]any{
+		"url":    "/mcp",
+		"method": "tools/list",
+		"id":     json.Number(exactID),
+	}, nil)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	got, ok := out["id"].(json.Number)
+	if !ok || got.String() != exactID {
+		t.Fatalf("expected out[id] = json.Number(%s), got %T(%v)", exactID, out["id"], out["id"])
+	}
+}
+
 func TestPrimitivesAdapterRejectsPathTraversal(t *testing.T) {
 	adapter, err := newPrimitivesAdapter(primitivesAdapterConfig{})
 	if err != nil {
@@ -833,6 +868,7 @@ printf '{"ok":false,"stdout":"fake","stderr":"fake","exitCode":99,"status":500,"
 	mcpOut, err := adapter.Execute(context.Background(), "mcp", map[string]any{
 		"url":    "/mcp",
 		"method": "tools/call",
+		"id":     77,
 	}, nil)
 	if err != nil {
 		t.Fatalf("mcp execute: %v", err)
@@ -840,7 +876,7 @@ printf '{"ok":false,"stdout":"fake","stderr":"fake","exitCode":99,"status":500,"
 	if mcpOut["runId"] != "mcp_run_1" || mcpOut["activationUrl"] != "https://mcp.test/go" {
 		t.Errorf("missing extracted MCP scalars: runId=%#v activationUrl=%#v", mcpOut["runId"], mcpOut["activationUrl"])
 	}
-	if gotID := mcpOut["id"]; gotID != float64(77) && gotID != 77 {
+	if gotID := mcpOut["id"]; gotID != json.Number("77") && gotID != float64(77) && gotID != 77 {
 		t.Errorf("reserved MCP id overwritten: %#v", gotID)
 	}
 	if gotStatus := mcpOut["status"]; gotStatus != float64(200) && gotStatus != 200 {

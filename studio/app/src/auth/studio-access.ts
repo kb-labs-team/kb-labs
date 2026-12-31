@@ -9,11 +9,14 @@ export interface StudioAccess {
   canViewMcp: boolean;
   canViewUsers: boolean;
   canViewInvites: boolean;
+  canViewAudit?: boolean;
+  canViewLogs?: boolean;
   canViewRoles?: boolean;
   canManageRoles?: boolean;
   canManageApiTokens?: boolean;
   canManagePersonalConnections?: boolean;
   isLocalOperator?: boolean;
+  isLocal?: boolean;
   isMachine: boolean;
 }
 
@@ -38,6 +41,8 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
   const canViewMcp = canViewPlatform || (authenticated && has('plugins:write'));
   const canViewUsers = authenticated && !isMachine && has('users:read');
   const canViewInvites = authenticated && !isMachine && has('invites:read');
+  const canViewAudit = authenticated && !isMachine && has(PERMISSIONS.AUDIT_READ);
+  const canViewLogs = authenticated && has(PERMISSIONS.LOGS_READ);
   const canManageRoles =
     authenticated &&
     (caps?.manageRoles !== undefined
@@ -57,6 +62,7 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
       canViewMcp ||
       canViewUsers ||
       canViewInvites ||
+      canViewAudit ||
       canManageRoles,
     canViewMarketplace,
     canManageMarketplaceTrust,
@@ -64,10 +70,13 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
     canViewMcp,
     canViewUsers,
     canViewInvites,
+    canViewAudit,
+    canViewLogs,
     ...(canManageRoles ? { canViewRoles: true, canManageRoles: true } : {}),
     ...(canManageApiTokens ? { canManageApiTokens: true } : {}),
     ...(canManagePersonalConnections ? { canManagePersonalConnections: true } : {}),
     ...(isLocalOperator ? { isLocalOperator: true } : {}),
+    isLocal: Boolean(isLocalOperator),
     isMachine,
   };
 }

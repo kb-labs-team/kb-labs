@@ -1,6 +1,6 @@
 {
   "name": "@kb-labs/qa",
-  "description": "CLI commands for KB Labs QA Plugin — qa:run, qa:save, qa:history, qa:trends, qa:regressions, baseline:update, baseline:status.",
+  "description": "Product case truth, unmapped surface discovery, fail-closed release verification, and Studio case review for KB Labs.",
   "version": "2.121.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -17,10 +17,6 @@
     "./core": {
       "types": "./dist/core/index.d.ts",
       "import": "./dist/core/index.js"
-    },
-    "./core/report": {
-      "types": "./dist/core/report/index.d.ts",
-      "import": "./dist/core/report/index.js"
     },
     "./contracts": {
       "types": "./dist/contracts/index.d.ts",
@@ -40,7 +36,7 @@
     "dev:studio": "rspack build --config rspack.studio.config.mjs --watch",
     "lint": "eslint src --ext .ts",
     "lint:fix": "eslint . --fix",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run",
     "test:cli": "vitest run --config vitest.cli.config.ts",
     "test:watch": "vitest",
     "type-check": "tsc --noEmit",

@@ -75,6 +75,7 @@ test('candidate canary versions keep an all-numeric leading-zero SHA prefix SemV
 
 test('candidate job expands the shared build once and leaves only hosted-only steps afterward', () => {
   const workflow = loadYaml(readFileSync(candidateWorkflowPath, 'utf8'));
+  const prepareSteps = workflow.jobs['prepare-candidate'].steps;
   const steps = workflow.jobs.build.steps;
   const unitGate = workflow.jobs['unit-test-gate'];
   assert.equal(unitGate.uses, './.github/workflows/remote-verify.yml');
@@ -87,27 +88,26 @@ test('candidate job expands the shared build once and leaves only hosted-only st
   assert.equal(remoteVerify.on.workflow_call.inputs.target_sha.required, true);
   assert.equal(remoteVerify.jobs.verdict.steps.find(step => step.name === 'Aggregate commit-bound verdict').env.VERIFICATION_SHA, '${{ inputs.target_sha || github.sha }}');
   assert.ok(remoteVerify.jobs.prepare.steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref.includes('inputs.target_sha'), 'reusable verifier must check out the requested SHA');
-  assert.ok(workflow.jobs.build.needs.includes('unit-test-gate'), 'candidate build must wait for workspace unit verification');
-  assert.ok(!workflow.jobs['marketplace-candidate-stage'], 'Marketplace packages must be staged inside the candidate job after its version rewrite');
-  assert.ok(!workflow.jobs.build.needs.includes('marketplace-candidate-stage'));
-  assert.match(workflow.jobs.build.if, /needs\.unit-test-gate\.result == 'success'/, 'a red or skipped unit verdict must block candidate creation');
-  const buildActionIndexes = steps.flatMap((step, index) => step.uses === './.github/actions/release-build-preflight' ? [index] : []);
-  assert.equal(buildActionIndexes.length, 1, 'candidate job must invoke the shared release-build action exactly once');
+  assert.ok(workflow.jobs['candidate-acceptance'].needs.includes('unit-test-gate'), 'candidate acceptance barrier must wait for workspace unit verification');
+  assert.ok(workflow.jobs['candidate-acceptance'].needs.includes('platform-e2e-gate'), 'candidate acceptance barrier must wait for platform E2E');
+  assert.ok(workflow.jobs['candidate-acceptance'].needs.includes('prepare-candidate'), 'candidate acceptance barrier must wait for unsigned candidate prepare');
+  assert.ok(workflow.jobs.build.needs.includes('candidate-acceptance'), 'signing build must wait for candidate-acceptance barrier');
+  assert.ok(!workflow.jobs['marketplace-candidate-stage'], 'Marketplace packages must be staged inside prepare-candidate after its version rewrite');
+  assert.match(workflow.jobs.build.if, /needs\.candidate-acceptance\.result == 'success'/, 'candidate-acceptance must succeed before signing');
+  const buildActionIndexes = prepareSteps.flatMap((step, index) => step.uses === './.github/actions/release-build-preflight' ? [index] : []);
+  assert.equal(buildActionIndexes.length, 1, 'prepare-candidate job must invoke the shared release-build action exactly once');
 
   const action = loadYaml(readFileSync(candidateActionPath, 'utf8'));
   const preflightEntrypoints = action.runs.steps.filter(step => step.run === 'bash scripts/release-build-preflight.sh "$FLOW" "$CHANNEL" "$COMMIT_SHA" "$MODE" "$EXPECTED_VERSION"');
   assert.equal(preflightEntrypoints.length, 1, 'shared action must execute the release preflight exactly once');
-  const candidateBuild = steps[buildActionIndexes[0]];
+  const candidateBuild = prepareSteps[buildActionIndexes[0]];
   assert.equal(candidateBuild.with['candidate-id'], '${{ inputs.candidate_id }}');
   assert.equal(candidateBuild.with['run-id'], '${{ github.run_id }}');
   assert.equal(candidateBuild.with['gate-policy'], '${{ needs.resolve-gate-policy.outputs.policy }}');
-  assert.equal(candidateBuild.with['gate-result'], "${{ needs.journey-gate.result == 'success' && 'passed' || 'skipped' }}");
-  assert.equal(candidateBuild.with['gate-run-id'], "${{ needs.journey-gate.result == 'success' && github.run_id || '' }}");
-  const marketplaceArtifactUpload = steps.findIndex(step => step.name === 'Upload same-run Marketplace candidate artifact');
-  assert.ok(marketplaceArtifactUpload > buildActionIndexes[0], 'Marketplace bytes must be staged by preflight before artifact upload');
-  assert.ok(marketplaceArtifactUpload < steps.findIndex(step => step.name === 'Upload immutable candidate bundle'));
-  const platformUpload = steps.find(step => step.name === 'Upload immutable candidate bundle');
+  assert.equal(candidateBuild.with['gate-result'], 'skipped');
+  assert.equal(candidateBuild.with['gate-run-id'], '');
   const marketplaceUpload = steps.find(step => step.name === 'Upload same-run Marketplace candidate artifact');
+  const platformUpload = steps.find(step => step.name === 'Upload immutable candidate bundle');
   assert.equal(platformUpload.with.name, 'release-candidate-${{ inputs.candidate_id }}');
   assert.equal(platformUpload.with.path, '.kb/release/bundle');
   assert.equal(marketplaceUpload.with.name, 'marketplace-candidate-${{ inputs.candidate_id }}');
@@ -133,7 +133,7 @@ test('candidate job expands the shared build once and leaves only hosted-only st
     'candidate artifact verification in build and live-journey-gate must succeed before canary delivery can run');
   assert.match(deliverJob.if, /needs\.build\.result == 'success'/);
   assert.match(deliverJob.if, /needs\.live-journey-gate\.result == 'success'/);
-  assert.ok(deliverJob.steps.some(step => step.name === 'Deliver canary'));
+  assert.equal(deliverJob.uses, './.github/workflows/release-deliver-canary.yml');
   assert.equal(platformDownload.with.name, platformUpload.with.name);
   assert.equal(marketplaceDownload.with.name, marketplaceUpload.with.name);
   assert.notEqual(platformDownload['continue-on-error'], true, 'a missing same-run artifact must fail the candidate job');
@@ -159,7 +159,9 @@ test('candidate job expands the shared build once and leaves only hosted-only st
     },
   );
 
-  const postActionSteps = steps.slice(buildActionIndexes[0] + 1);
+  const downloadUnsignedIdx = steps.findIndex(step => step.name === 'Download unsigned candidate staging artifact');
+  assert.ok(downloadUnsignedIdx >= 0, 'signing build job must download unsigned candidate staging artifact');
+  const postActionSteps = steps.slice(downloadUnsignedIdx + 1).filter(step => step.name !== 'Download prebuilt workspace dist for OCI sidecar (when available)');
   for (const step of postActionSteps) {
     const classification = step.env?.RELEASE_PREFLIGHT_COVERAGE;
     assert.ok(classification, `${step.name} must declare RELEASE_PREFLIGHT_COVERAGE`);
@@ -191,8 +193,13 @@ test('release-candidate-post-build passes canary delivery registry to prepare-re
   const postBuild = readFileSync(new URL('./release-candidate-post-build.sh', import.meta.url), 'utf8');
   assert.match(postBuild, /if \[\[ "\$FLOW" == platform && "\$CHANNEL" == canary \]\]; then/);
   assert.match(postBuild, /platformFlowPolicies\.platform\.deliveryTargets\.canary\.registry/);
-  assert.match(postBuild, /--registry "\$canary_registry" --marketplace-source-url "\$canary_registry"/);
+  assert.match(postBuild, /--registry "\$canary_registry" --marketplace-source-url "\$canary_registry" --marketplace-source-mode override-npm/);
   assert.match(postBuild, /"\$\{registry_args\[@\]\}"/);
+});
+
+test('release-deliver-candidate passes canary marketplace source override for loopback delivery', () => {
+  const deliverWorkflow = readFileSync(new URL('../.github/workflows/release-deliver-candidate.yml', import.meta.url), 'utf8');
+  assert.match(deliverWorkflow, /if \[\[ "\$CHANNEL" == canary \]\]; then[\s\S]*--allow-loopback-registry[\s\S]*--marketplace-source-url "\$canary_registry" --marketplace-source-mode override-npm/);
 });
 
 test('release preflight runs registry transition regressions after building release tooling', () => {
@@ -349,6 +356,7 @@ if [[ -n "$RELEASE_PREFLIGHT_ORDER_FILE" ]]; then printf 'node %s\\n' "$*" >> "$
 if [[ "$args" == *"release plan"* ]]; then printf '{"ok":true}\\n'; fi
 if [[ "$args" == *"resolve-workspace-cli-roots.mjs"* ]]; then printf '@kb-labs/cli-bin,@kb-labs/release\\n'; fi
 if [[ "$args" == *"release-flow-roots.mjs marketplace"* ]]; then printf '@kb-labs/test-adapter\\n'; fi
+if [[ "$args" == *"platform-flow-policy.mjs"* ]]; then printf 'https://npm.kblabs.ru'; fi
 if [[ "$args" == *"stage-marketplace-candidate.mjs"* ]]; then mkdir -p .kb/release/marketplace-artifacts; printf '[]\\n' > .kb/release/marketplace-artifacts/manifest.json; printf '{}\\n' > .kb/release/marketplace-artifacts/marketplace-release-manifest.json; fi
 if [[ "$args" == *"release artifact create"* ]]; then mkdir -p .kb/release/artifacts; printf '[]\\n' > .kb/release/artifacts/manifest.json; fi
 if [[ "$args" == *"resolve-candidate-gate.mjs"* ]]; then printf 'required=false\\npolicy=none\\ntarget=local\\n' > "$GITHUB_OUTPUT"; fi
@@ -433,9 +441,10 @@ printf 'goreleaser %s\\n' "$*" >> "$RELEASE_PREFLIGHT_ORDER_FILE"
     const platformStage = nodeCommands.indexOf('release artifact create --flow platform');
     const marketplaceStage = nodeCommands.indexOf('tools/kb-create/scripts/stage-marketplace-candidate.mjs');
     assert.ok(platformStage >= 0 && marketplaceStage > platformStage, nodeCommands);
-    assert.match(nodeCommands, /stage-marketplace-candidate\.mjs[^\n]*--platform-artifacts-dir \.kb\/release\/artifacts/);
+    assert.match(nodeCommands, /stage-marketplace-candidate\.mjs[^\n]*--platform-artifacts-dir \.kb\/release\/artifacts[^\n]*--marketplace-source-url https:\/\/npm\.kblabs\.ru --marketplace-source-mode override-npm/);
     const indexPosition = nodeCommands.indexOf('tools/kb-create/scripts/prepare-release-index.mjs');
     assert.ok(indexPosition > marketplaceStage, nodeCommands);
+    assert.match(nodeCommands, /prepare-release-index\.mjs[^\n]*--registry https:\/\/npm\.kblabs\.ru --marketplace-source-url https:\/\/npm\.kblabs\.ru --marketplace-source-mode override-npm/);
     const bundlePosition = nodeCommands.indexOf('plugins/release/scripts/create-candidate-bundle.mjs');
     assert.ok(indexPosition >= 0, nodeCommands);
     assert.ok(bundlePosition > indexPosition, nodeCommands);

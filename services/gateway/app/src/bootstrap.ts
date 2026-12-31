@@ -27,11 +27,18 @@ import type {
 } from "@kb-labs/gateway-contracts";
 import type { PluginContextDescriptor, ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
 import type { IContextLogger } from "@kb-labs/core-platform";
-import type { IDocumentDatabase, IDocumentTransaction, IKVStore } from "@kb-labs/core-platform/adapters";
+import type {
+  IDocumentDatabase,
+  IDocumentTransaction,
+  IKVStore,
+  LogRetentionPolicy,
+} from "@kb-labs/core-platform/adapters";
 import { ExecutionLeaseQueue, ExecutionMeteringJournal, HostStore } from "@kb-labs/gateway-core";
 import {
   AccountResolver,
   ApiTokensStore,
+  AuthorHandlesStore,
+  AuthorRecoveryCodesStore,
   AuthProviderInstancesStore,
   AuthService,
   AuthTransactionStore,
@@ -58,6 +65,7 @@ import {
   createPasswordPolicy,
   createPolicyPDP,
   createRateLimiter,
+  createRegistryAuthorService,
   createTenantResolver,
   createUserAuthService,
   ensureBootstrapAdmin,
@@ -75,6 +83,7 @@ import { resolveGatewayPressureConfig } from "@kb-labs/gateway-contracts";
 import { createServer, type DistributedExecutionServerOptions, type GatewayPlatformAdminOptions, type UserAuthServerDeps } from "./server.js";
 import { HostRegistry } from "./hosts/registry.js";
 import { globalDispatcher } from "./hosts/dispatcher.js";
+import { resolveRegistryAuthorRateLimitFromEnv } from "./auth/registry-author-routes.js";
 import { stripPreviewTokenFromUrl } from "./preview/routes.js";
 import { registerPressureLimits } from "./pressure/index.js";
 import type { WebhookManifestEntry } from "./webhook/router.js";
@@ -281,14 +290,29 @@ export async function startGateway(
     const platformApps = new PlatformAppsStore(docs);
     const invites = new InvitesStore(docs);
     const passwordResets = new PasswordResetStore(docs);
-    const authAudit = new PlatformAuditStore(docs);
+    const auditRetention = (
+      runtime.effectiveConfig as {
+        platform?: {
+          adapterOptions?: {
+            logPersistence?: { retention?: LogRetentionPolicy };
+          };
+        };
+      }
+    )?.platform?.adapterOptions?.logPersistence?.retention;
+    const authAudit = new PlatformAuditStore(
+      docs,
+      auditRetention ? { retention: auditRetention } : undefined,
+    );
 
     // ADR-0063 stores
     const policyRevisions = new PolicyRevisionsStore(docs, {
       kv,
       eventBus: platform.eventBus,
     });
-    const securityAudit = new SecurityAuditStore(docs);
+    const securityAudit = new SecurityAuditStore(
+      docs,
+      auditRetention ? { retention: auditRetention } : undefined,
+    );
     const roles = new RolesStore(docs, { policyRevisions });
     const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
     const roleBindings = new RoleBindingsStore(docs, {
@@ -309,6 +333,8 @@ export async function startGateway(
     const authTransactions = new AuthTransactionStore(kv);
     const replayGuard = new KvAssertionReplayGuard(kv);
     const recoveryTokens = new RecoveryTokensStore(docs);
+    const authorHandles = new AuthorHandlesStore(docs);
+    const authorRecoveryCodes = new AuthorRecoveryCodesStore(docs);
 
     // Sweep expired local recovery code files at startup (`S-400.15`, secured mode only).
     if (access.authEnabled) {
@@ -406,6 +432,23 @@ export async function startGateway(
       securityAudit,
       ...(options.projectExists ? { projectExists: options.projectExists } : {}),
     });
+
+    const registryAuthorService = createRegistryAuthorService({
+      docs,
+      users,
+      credentials,
+      roles,
+      roleBindings,
+      sessions,
+      apiTokens,
+      authorHandles,
+      authorRecoveryCodes,
+      passwordPolicy,
+      bcryptCost,
+      policyRevisions,
+      securityAudit,
+    });
+    const publicSignupEnabled = process.env.GATEWAY_ALLOW_PUBLIC_SIGNUP === "true";
 
     let bootstrapStatus: BootstrapStatus = "not-configured";
     const adminEmail =
@@ -604,6 +647,7 @@ export async function startGateway(
     const loginPerEmailPerMinute = process.env.AUTH_LOGIN_RATE_LIMIT_PER_EMAIL
       ? parseInt(process.env.AUTH_LOGIN_RATE_LIMIT_PER_EMAIL, 10)
       : (config.auth?.rateLimit?.loginPerEmailPerMinute ?? 5);
+    const registryAuthorRateLimit = resolveRegistryAuthorRateLimitFromEnv(process.env);
 
     const oauthState = new OAuthStateStore(kv);
 
@@ -652,6 +696,7 @@ export async function startGateway(
       inviteTtlMs,
       rateLimiter,
       authRateLimit: { loginPerIpPerMinute, loginPerEmailPerMinute },
+      ...(Object.keys(registryAuthorRateLimit).length > 0 ? { registryAuthorRateLimit } : {}),
       oauthState,
       authReadiness,
       docs,
@@ -671,6 +716,10 @@ export async function startGateway(
       userIdentities,
       authTransactions,
       recoveryTokens,
+      authorRecoveryCodes,
+      registryAuthorService,
+      publicSignupEnabled,
+      isPublicSignupSuspended: () => process.env.GATEWAY_SUSPEND_PUBLIC_SIGNUP === "true",
       accountResolver,
       trustedProxyCidrs: config.auth?.trustedProxyCidrs,
       provisioning: config.auth?.provisioning,

@@ -4,6 +4,7 @@ import type { ModelSettings, PendingMessage, QueueMutationResult } from '../cont
 import type { ThreadAccessProfileId } from '../core/tools/access-profile.js';
 import type { AgentBackendId, VendorSessionBinding } from '../backends/types.js';
 import type { AgentSessionOrigin } from '../contracts/index.js';
+import { invalidateUnreadCountCache } from './unread-count-cache.js';
 
 interface ControlsState {
   pendingMessages: PendingMessage[];
@@ -66,6 +67,7 @@ async function mutate<T>(root: string, sessionId: string, change: (state: Contro
       const temporary = file + '.tmp';
       await fs.writeFile(temporary, JSON.stringify(state), 'utf8');
       await fs.rename(temporary, file);
+      invalidateUnreadCountCache(root);
     }
     return result;
   });

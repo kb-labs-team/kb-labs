@@ -1,9 +1,8 @@
 schema: kb.journey-spec/v1
 name: studio-release-train-and-parity
-description: Live unmocked Playwright-bridged Studio journeys covering the 6-step Unified Release Train UI (S-396.1, S-396.2) and release stability parity checks across Marketplace platform plugins, Observability log keyboard toggle, and Agents project isolation (S-182.16, S-270.7, S-337.5, S-337.6).
+description: Live unmocked Playwright-bridged Studio journeys covering the 3-step Plan → Verify → Approve & Ship Unified Release Train UI (S-396.7) and release stability parity checks across Marketplace platform plugins, Observability log keyboard toggle, and Agents project isolation (S-182.16, S-270.7, S-337.5, S-337.6).
 cases:
-  - S-396.1
-  - S-396.2
+  - S-396.7
   - S-182.16
   - S-270.7
   - S-337.5
@@ -15,10 +14,9 @@ vars:
   reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
 scenarios:
   - id: studio-live-release-train-ui
-    name: Verify live Studio Release Train page loads with 6-step wizard labels, step navigation, and dry-run safety indicators
+    name: Verify live Studio Release Train page loads with 3-step Plan → Verify → Approve & Ship stepper, step guards, and canary safety indicators
     cases:
-      - S-396.1
-      - S-396.2
+      - S-396.7
     auth:
       role: local-admin
       mode: local
@@ -29,10 +27,9 @@ scenarios:
         with:
           baseUrl: "${{ vars.baseUrl }}"
       - id: live-release-train-ui-spec
-        name: Run live Playwright Release Train 6-step UI spec
+        name: Run live Playwright Release Train 3-step Plan → Verify → Approve & Ship UI spec
         cases:
-          - S-396.1
-          - S-396.2
+          - S-396.7
         playwright:
           command: "${{ vars.playwrightBin }}"
           cwd: "${{ vars.studioE2ECwd }}"
@@ -41,7 +38,7 @@ scenarios:
           args:
             - scenarios/default/cases/live-release-train-ui.spec.ts
             - --grep
-            - '@S-396\.(1|2)\b'
+            - '@S-396\.7\b'
 
   - id: studio-release-stability-parity
     name: Verify live Marketplace platform-scoped plugins, Observability log keyboard expand/collapse, and Agents default orchestrator and project isolation

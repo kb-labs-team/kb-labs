@@ -220,7 +220,7 @@ func TestRestartRefusesActiveWorkBeforeStoppingHost(t *testing.T) {
 	pid := initial.PID
 	_, err = supervisor.restart(context.Background(), false)
 	var failure *diag.Diag
-	if !errors.As(err, &failure) || failure.Code != "KB_RESTART_WORK_IN_FLIGHT" {
+	if !errors.As(err, &failure) || failure.Code != "KB_HOST_ACTIVE_WORK" {
 		t.Fatalf("restart error = %v, want catalogued active-work refusal", err)
 	}
 	envelope, err := diag.ToEnvelope(failure)
@@ -256,8 +256,8 @@ func TestRestartQueryFailureReturnsHostUnreachableWithoutStopping(t *testing.T) 
 	previous.ControlAddress = "http://127.0.0.1:1"
 	_, err = supervisor.restart(context.Background(), false)
 	var failure *diag.Diag
-	if !errors.As(err, &failure) || failure.Code != "KB_HOST_UNREACHABLE" {
-		t.Fatalf("restart error = %v, want catalogued host-unreachable", err)
+	if !errors.As(err, &failure) || failure.Code != "KB_HOST_CONTROL_UNAVAILABLE" {
+		t.Fatalf("restart error = %v, want catalogued host-control-unavailable", err)
 	}
 	status, err := previous.Status(context.Background())
 	if err != nil || status.State != host.StateRunning || status.PID != pid {
@@ -285,12 +285,36 @@ func TestActiveWorkQueryRejectsWrongAndMissingCredentials(t *testing.T) {
 		runner.ControlCredential = credential
 		_, err := runner.QueryActiveWork(context.Background())
 		var failure *diag.Diag
-		if !errors.As(err, &failure) || failure.Code != "KB_HOST_UNREACHABLE" {
-			t.Fatalf("credential %q query error = %v, want host-unreachable", credential, err)
+		if !errors.As(err, &failure) || failure.Code != "KB_HOST_CONTROL_UNAVAILABLE" {
+			t.Fatalf("credential %q query error = %v, want host-control-unavailable", credential, err)
 		}
 	}
 	runner.ControlCredential = original
 	if _, err := supervisor.Runner.Status(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// case: S-468.7
+func TestRestartDrainsAndUndrainsOnActiveWork(t *testing.T) {
+	supervisor, previous := activeWorkSupervisor(t, `[{"kind":"project-runtime-reload","id":"proj-1","owningService":"host"}]`)
+	initial, err := previous.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := initial.PID
+	_, err = supervisor.restart(context.Background(), false)
+	var failure *diag.Diag
+	if !errors.As(err, &failure) || failure.Code != "KB_HOST_ACTIVE_WORK" {
+		t.Fatalf("restart error = %v, want KB_HOST_ACTIVE_WORK", err)
+	}
+	// Undrain must have released the lease so a second drain with a new token succeeds.
+	if err := previous.Drain(context.Background(), "second-owner"); err != nil {
+		t.Fatalf("expected drain lease to be released on active-work refusal: %v", err)
+	}
+	_ = previous.Undrain(context.Background(), "second-owner")
+	status, err := previous.Status(context.Background())
+	if err != nil || status.State != host.StateRunning || status.PID != pid {
+		t.Fatalf("host after refusal = %+v, %v; want PID %d still running", status, err, pid)
 	}
 }

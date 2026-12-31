@@ -3,9 +3,8 @@ import { Link, useInRouterContext } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import {
   UIButton, UIDrawer, UIDropdown, UIEmptyState, UIIcon, UIInput, UIModal,
-  UIPage, UIPageHeader, UISkeleton, UIStatusBadge, UITable, UITimestamp,
+  UIPage, UIPageHeader, UISkeletonTable, UIStatusBadge, UITable, UITimestamp,
   formatErrorMessage, useAsyncAction, type UITableColumn,
-  UITooltip,
 } from '@kb-labs/studio-ui-kit';
 import { useManageProject, useProjects, useRemoveProject } from '@kb-labs/studio-data-client';
 import type { ProjectEntry } from '@kb-labs/core-contracts';
@@ -152,9 +151,7 @@ export function ProjectsPage() {
         <UIIcon name={folderIconName} size="lg" />
         <div>
           <div className={styles.name}>{project.name}</div>
-          <UITooltip title={project.path}>
-            <div className={styles.path}>{project.path}</div>
-          </UITooltip>
+          <div className={styles.path}>{project.path}</div>
           {!project.pathExists && <span className={styles.error}>{t('projects.status.folderMissing', undefined, 'Folder missing')}</span>}
         </div>
       </div>;
@@ -193,7 +190,7 @@ export function ProjectsPage() {
       {error && <div role="alert" className={styles.error}>{describe(error, t('projects.page.requestFailed', undefined, 'Project request failed. Please try again.'))}
         <UIButton variant="text" onClick={() => void refetch()}>{t('projects.page.retry', undefined, 'Retry')}</UIButton>
       </div>}
-      {isLoading ? <UISkeleton active lines={5} /> : projects?.length ? (
+      {isLoading ? <UISkeletonTable columns={['2fr', '2fr', '110px', '110px']} rows={5} /> : projects?.length ? (
         <UITable<ProjectEntry>
           ariaLabel={t('projects.page.tableAria', undefined, 'Registered projects')}
           columns={columns}

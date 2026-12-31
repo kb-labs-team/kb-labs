@@ -1134,29 +1134,30 @@ it('drains all worker loops before reporting a concurrent admission failure', as
   })
   let rejectEntered!: () => void
   let rejectRelease!: () => void
-  let removeEntered!: () => void
-  let removeRelease!: () => void
+  let execEntered!: () => void
+  let execRelease!: () => void
   const rejecting = new Promise<void>((resolve) => { rejectEntered = resolve })
   const rejectGate = new Promise<void>((resolve) => { rejectRelease = resolve })
-  const removing = new Promise<void>((resolve) => { removeEntered = resolve })
-  const removeGate = new Promise<void>((resolve) => { removeRelease = resolve })
+  const executing = new Promise<void>((resolve) => { execEntered = resolve })
+  const execGate = new Promise<void>((resolve) => { execRelease = resolve })
+  backend.execute.mockImplementation(async () => {
+    execEntered()
+    await execGate
+    return { ok: true, data: { status: 'success', outputs: {} }, executionTimeMs: 0 }
+  })
   const dequeue = engine.nextJob.bind(engine)
   let calls = 0
   const nextJob = vi.spyOn(engine, 'nextJob').mockImplementation(async (signal) => {
-    if (++calls === 1) {
+    calls += 1
+    if (calls === 1) {
+      return dequeue(signal)
+    }
+    if (calls === 2) {
       rejectEntered()
       await rejectGate
       throw new Error('fixture admission failure')
     }
-    return dequeue(signal)
-  })
-  const remove = cache.zrem.bind(cache)
-  const zrem = vi.spyOn(cache, 'zrem').mockImplementation(async (key, member) => {
-    if (key.endsWith('kb:jobqueue:normal')) {
-      removeEntered()
-      await removeGate
-    }
-    return remove(key, member)
+    return null
   })
   const worker = await createWorkflowWorker({
     engine, secretProvider, cliApi: {} as unknown as IEntityRegistry, logger,
@@ -1165,7 +1166,7 @@ it('drains all worker loops before reporting a concurrent admission failure', as
   })
   const running = worker.start()
   try {
-    await Promise.all([rejecting, removing])
+    await Promise.all([executing, rejecting])
     let settled = false
     const stopping = worker.stop().then(
       () => undefined,
@@ -1174,17 +1175,16 @@ it('drains all worker loops before reporting a concurrent admission failure', as
     rejectRelease()
     await new Promise<void>((resolve) => setImmediate(resolve))
     expect(settled).toBe(false)
-    removeRelease()
+    execRelease()
     expect(await stopping).toEqual(expect.objectContaining({ message: 'fixture admission failure' }))
     expect((await engine.getRun(run.id))?.status).toBe('success')
     expect(backend.execute).toHaveBeenCalledTimes(1)
   } finally {
     rejectRelease()
-    removeRelease()
+    execRelease()
     await worker.stop().catch(() => {})
     await running
     nextJob.mockRestore()
-    zrem.mockRestore()
     await rm(root, { recursive: true, force: true })
   }
 }, 20000)

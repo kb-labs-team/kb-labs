@@ -254,6 +254,157 @@ func TestInstallRequestNormalizeAcceptsNpmOnlyMarketplaceMirror(t *testing.T) {
 	}
 }
 
+// case: S-468.4
+func TestInstallRequestNormalizeHandlesInlineRegistryPublicKey(t *testing.T) {
+	const pubKey = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAc6RfAt8enkIaGnnfnYmzI8NnhEVnFU4lIXnzrT5IpFM=\n-----END PUBLIC KEY-----\n"
+	request, err := (InstallRequest{
+		PlatformRoot: t.TempDir(),
+		MarketplaceSources: &MarketplaceSources{
+			RegistryURL:      "https://api.kblabs.ru/api/v1/registry",
+			SigningPublicKey: pubKey,
+		},
+	}).Normalize()
+	if err != nil {
+		t.Fatalf("Normalize() error = %v", err)
+	}
+	if request.MarketplaceSources.SigningPublicKeyEnv != InternalMarketplaceRegistryPublicKeyEnv {
+		t.Fatalf("SigningPublicKeyEnv = %q, want %q", request.MarketplaceSources.SigningPublicKeyEnv, InternalMarketplaceRegistryPublicKeyEnv)
+	}
+	if request.MarketplaceSources.SigningPublicKey != pubKey {
+		t.Fatalf("SigningPublicKey did not preserve canonical LF+newline PEM: %q", request.MarketplaceSources.SigningPublicKey)
+	}
+	// Inline SigningPublicKey and user-selected SigningPublicKeyEnv are mutually exclusive.
+	if _, err := (InstallRequest{
+		PlatformRoot: t.TempDir(),
+		MarketplaceSources: &MarketplaceSources{
+			RegistryURL:         "https://api.kblabs.ru/api/v1/registry",
+			SigningPublicKey:    pubKey,
+			SigningPublicKeyEnv: "USER_KEY_ENV",
+		},
+	}).Normalize(); err == nil {
+		t.Fatal("expected Normalize() to reject inline signingPublicKey + user signingPublicKeyEnv")
+	}
+	// Reserved internal env var cannot be selected by users directly or as token env.
+	for _, src := range []MarketplaceSources{
+		{RegistryURL: "https://api.kblabs.ru/api/v1/registry", SigningPublicKeyEnv: InternalMarketplaceRegistryPublicKeyEnv},
+		{RegistryURL: "https://api.kblabs.ru/api/v1/registry", SigningPublicKeyEnv: "USER_KEY", RegistryTokenEnv: InternalMarketplaceRegistryPublicKeyEnv},
+		{RegistryURL: "https://api.kblabs.ru/api/v1/registry", SigningPublicKeyEnv: "KB_HOME"},
+		{RegistryURL: "https://api.kblabs.ru/api/v1/registry", SigningPublicKeyEnv: "USER_KEY", RegistryTokenEnv: "PATH"},
+	} {
+		if _, err := (InstallRequest{PlatformRoot: t.TempDir(), MarketplaceSources: &src}).Normalize(); err == nil {
+			t.Fatalf("expected Normalize() to reject reserved env var in %#v", src)
+		}
+	}
+	// Invalid inline keys (private key, arbitrary string, cert, non-PEM) must fail before planning.
+	for _, bad := range []string{
+		"-----BEGIN " + "PRIVATE KEY-----\nabc\n-----END " + "PRIVATE KEY-----\n",
+		"not-a-pem",
+		"-----BEGIN CERTIFICATE-----\nMCowBQYDK2VwAyEAc6RfAt8enkIaGnnfnYmzI8NnhEVnFU4lIXnzrT5IpFM=\n-----END CERTIFICATE-----\n",
+		"-----BEGIN PUBLIC KEY-----\n\nMCowBQYDK2VwAyEAc6RfAt8enkIaGnnfnYmzI8NnhEVnFU4lIXnzrT5IpFM=\n-----END PUBLIC KEY-----\n",
+		"-----BEGIN PUBLIC KEY-----\rMCowBQYDK2VwAyEAc6RfAt8enkIaGnnfnYmzI8NnhEVnFU4lIXnzrT5IpFM=\n-----END PUBLIC KEY-----\n",
+		pubKey + pubKey,
+	} {
+		if _, err := (InstallRequest{
+			PlatformRoot: t.TempDir(),
+			MarketplaceSources: &MarketplaceSources{
+				RegistryURL:      "https://api.kblabs.ru/api/v1/registry",
+				SigningPublicKey: bad,
+			},
+		}).Normalize(); err == nil {
+			t.Fatalf("expected Normalize() to reject invalid signingPublicKey %q", bad)
+		}
+	}
+}
+
+func TestEd25519PEMCanonicalizationAndHistoricalFingerprints(t *testing.T) {
+	const goldenLF = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAc6RfAt8enkIaGnnfnYmzI8NnhEVnFU4lIXnzrT5IpFM=\n-----END PUBLIC KEY-----\n"
+	const goldenFP = "sha256-218d6e5fdae4ff8ee9fb949cf7df7dcdf420f1c72d41e753953ac39d2296c33e"
+	goldenCRLF := strings.ReplaceAll(goldenLF, "\n", "\r\n")
+	goldenNoNL := strings.TrimSuffix(goldenLF, "\n")
+
+	for name, input := range map[string]string{
+		"canonical LF": goldenLF,
+		"CRLF":         goldenCRLF,
+		"no trailing":  goldenNoNL,
+		"CRLF no NL":   strings.TrimSuffix(goldenCRLF, "\r\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			canonical, err := CanonicalizeEd25519PublicKeyPEM(input)
+			if err != nil {
+				t.Fatalf("CanonicalizeEd25519PublicKeyPEM(%s): %v", name, err)
+			}
+			if canonical != goldenLF || len(canonical) != 113 {
+				t.Fatalf("canonical = %q (len=%d), want 113-byte golden LF", canonical, len(canonical))
+			}
+			if fp := Ed25519KeyFingerprint(canonical); fp != goldenFP {
+				t.Fatalf("fingerprint = %q, want %q", fp, goldenFP)
+			}
+		})
+	}
+	historical := Ed25519HistoricalFingerprints(goldenLF)
+	for i, fp := range historical {
+		gotFP, matched, err := Ed25519FingerprintMatches(goldenCRLF, fp)
+		if err != nil || !matched || gotFP != goldenFP {
+			t.Fatalf("historical[%d] (%q) match failed: fp=%q matched=%t err=%v", i, fp, gotFP, matched, err)
+		}
+	}
+	if _, matched, err := Ed25519FingerprintMatches(goldenLF, "sha256-"+strings.Repeat("0", 64)); err != nil || matched {
+		t.Fatalf("wrong fingerprint matched: matched=%t err=%v", matched, err)
+	}
+	for _, bad := range []string{
+		"",
+		"hello\x00world",
+		"non-ascii-\xc3\xa9",
+		"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAc6RfAt8enkIaGnnfnYmzI8NnhEVnFU4lIXnzrT5IpFM=\n\n-----END PUBLIC KEY-----\n",
+		"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAc6RfAt8enkIaGnnfnYmzI8NnhEVnFU4lIXnzrT5IpFN=\n-----END PUBLIC KEY-----\n",
+	} {
+		if _, err := CanonicalizeEd25519PublicKeyPEM(bad); err == nil {
+			t.Fatalf("expected CanonicalizeEd25519PublicKeyPEM to reject %q", bad)
+		}
+	}
+}
+
+func TestCanonicalizeMarketplaceSourceURLAndRedaction(t *testing.T) {
+	for _, bad := range []string{
+		"https://api.kblabs.ru/registry%2fprivate",
+		"https://api.kblabs.ru/registry%2Fprivate",
+		"https://api.kblabs.ru/registry%5cprivate",
+		"https://api.kblabs.ru/registry/%2e%2e/other",
+		"https://user:pass@api.kblabs.ru/api",
+		"https://api.kblabs.ru/api?token=secret",
+		"https://api.kblabs.ru/api#frag",
+		"https://api.kblabs.ru/a\\b",
+	} {
+		if _, err := CanonicalizeMarketplaceSourceURL(bad); err == nil {
+			t.Fatalf("expected CanonicalizeMarketplaceSourceURL to reject %q", bad)
+		}
+	}
+	a, err := CanonicalizeMarketplaceSourceURL("https://api.kblabs.ru/a%20b/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a != "https://api.kblabs.ru:443/a%20b" {
+		t.Fatalf("expected EscapedPath to stay percent-encoded, got %q", a)
+	}
+	privA, err := CanonicalizeMarketplaceSourceURL("https://api.kblabs.ru/registry/private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	privB, err := CanonicalizeMarketplaceSourceURL("https://api.kblabs.ru/registry/private-other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if privA == privB {
+		t.Fatalf("distinct base paths merged: %q == %q", privA, privB)
+	}
+	redacted := RedactSourceURLForDiagnostic("https://user:pass@api.kblabs.ru/api/kbrt_SUPERSECRET/token=abc123?auth=xyz#frag")
+	for _, forbidden := range []string{"user", "pass", "SUPERSECRET", "abc123", "xyz", "frag"} {
+		if strings.Contains(redacted, forbidden) {
+			t.Fatalf("redacted URL %q leaked %q", redacted, forbidden)
+		}
+	}
+}
+
 // case: S-187.7
 func TestValidateProjectSelectionRejectsMissingProjectBeforePlatformMutation(t *testing.T) {
 	platformRoot := filepath.Join(t.TempDir(), "platform")

@@ -167,7 +167,7 @@ export function canMountPluginPanel(
   permissions: ReadonlySet<string>,
   options?: PluginAccessOptions,
 ): boolean {
-  if (!plugin.panel) {
+  if (!plugin.panel?.entry) {
     return false;
   }
 

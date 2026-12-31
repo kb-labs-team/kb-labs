@@ -11,6 +11,14 @@ import {
   type TriggerTemplate,
 } from '@kb-labs/marketplace-registry-contracts';
 import { MarketplaceOutboxStore, RegistryService } from '../index.js';
+import { makeValidTarballForPublish } from './test-tarball-helper.js';
+
+function tarForPkg(name: string, version: string, identity: string, seed: string): Buffer {
+  return makeValidTarballForPublish(
+    { primaryKind: 'plugin', meta: { name, version, identity } },
+    [{ name: 'package/dist/seed.js', content: `export const seed = ${JSON.stringify(seed)};\n` }],
+  );
+}
 
 const noopLogger: ILogger = new NoOpLogger();
 
@@ -48,7 +56,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
   it('persists candidate publish outbox events across restart and drains idempotently', async () => {
     const storage = new InMemoryStorage();
     const svcBeforeRestart = makeService(storage);
-    const v1Bytes = Buffer.from('candidate-tarball-1.0.0');
+    const v1Bytes = tarForPkg('review-bot', '1.0.0', '@acme/review-bot', 'candidate-tarball-1.0.0');
     const v1Integrity = sha256Integrity(v1Bytes);
 
     await svcBeforeRestart.publish(
@@ -212,8 +220,8 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
   it('rejects stale CAS promotion and integrity mismatch without downgrading stable', async () => {
     const storage = new InMemoryStorage();
     const svc = makeService(storage);
-    const v1Bytes = Buffer.from('tarball-v1');
-    const v2Bytes = Buffer.from('tarball-v2');
+    const v1Bytes = tarForPkg('cas-pkg', '1.0.0', '@acme/cas-pkg', 'tarball-v1');
+    const v2Bytes = tarForPkg('cas-pkg', '2.0.0', '@acme/cas-pkg', 'tarball-v2');
     const v1Integrity = sha256Integrity(v1Bytes);
     const v2Integrity = sha256Integrity(v2Bytes);
 
@@ -324,7 +332,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     const validTpl = makeTriggerTemplate();
 
     await svc.publish(
-      Buffer.from('tpl-pkg-v1'),
+      tarForPkg('workflow-pack', '1.0.0', '@acme/workflow-pack', 'tpl-pkg-v1'),
       {
         meta: {
           name: 'workflow-pack',
@@ -366,7 +374,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       expect(validation.ok, label).toBe(false);
 
       const err = await svc.publish(
-        Buffer.from(`bad-${label}`),
+        tarForPkg('bad-workflow-pack', '1.0.0', '@acme/bad-workflow-pack', `bad-${label}`),
         {
           meta: {
             name: 'bad-workflow-pack',
@@ -628,7 +636,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     const storage = new CrashOnActivateStorage();
     const svc = makeService(storage);
     const rawOutbox = new MarketplaceOutboxStore({ storage, logger: noopLogger });
-    const v1Bytes = Buffer.from('crash-safe-tarball-1.0.0');
+    const v1Bytes = tarForPkg('durable-pkg', '1.0.0', '@acme/durable-pkg', 'crash-safe-tarball-1.0.0');
     const v1Integrity = sha256Integrity(v1Bytes);
 
     // 1. Simulate crash after saveEntry() succeeds during publish() before activateStaged().
@@ -741,7 +749,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
 
     await expect(
       svc.publish(
-        Buffer.from('never-committed'),
+        tarForPkg('orphan-pkg', '1.0.0', '@acme/orphan-pkg', 'never-committed'),
         {
           meta: {
             name: 'orphan-pkg',
@@ -814,8 +822,8 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     const storage = new FaultInjectableStorage();
     const svc = makeService(storage);
     const rawOutbox = new MarketplaceOutboxStore({ storage, logger: noopLogger });
-    const vXBytes = Buffer.from('version-x-1.0.0');
-    const vYBytes = Buffer.from('version-y-2.0.0');
+    const vXBytes = tarForPkg('phantom-pkg', '1.0.0', '@acme/phantom-pkg', 'version-x-1.0.0');
+    const vYBytes = tarForPkg('phantom-pkg', '2.0.0', '@acme/phantom-pkg', 'version-y-2.0.0');
     const vXIntegrity = sha256Integrity(vXBytes);
     const vYIntegrity = sha256Integrity(vYBytes);
 
@@ -959,8 +967,8 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       siteUrl: 'https://kblabs.ru',
     });
 
-    const v1Bytes = Buffer.from('replica-cas-v1');
-    const v2Bytes = Buffer.from('replica-cas-v2');
+    const v1Bytes = tarForPkg('shared-cas-pkg', '1.0.0', '@acme/shared-cas-pkg', 'replica-cas-v1');
+    const v2Bytes = tarForPkg('shared-cas-pkg', '2.0.0', '@acme/shared-cas-pkg', 'replica-cas-v2');
     const v1Integrity = sha256Integrity(v1Bytes);
     const v2Integrity = sha256Integrity(v2Bytes);
 
@@ -1160,8 +1168,8 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       siteUrl: 'https://kblabs.ru',
     });
 
-    const v1Bytes = Buffer.from('stalled-cas-v1');
-    const v2Bytes = Buffer.from('stalled-cas-v2');
+    const v1Bytes = tarForPkg('stalled-cas', '1.0.0', '@acme/stalled-cas', 'stalled-cas-v1');
+    const v2Bytes = tarForPkg('stalled-cas', '2.0.0', '@acme/stalled-cas', 'stalled-cas-v2');
     const v1Integrity = sha256Integrity(v1Bytes);
     const v2Integrity = sha256Integrity(v2Bytes);
 
@@ -1307,8 +1315,8 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       siteUrl: 'https://kblabs.ru',
     });
 
-    const v1Bytes = Buffer.from('split-cache-v1');
-    const v2Bytes = Buffer.from('split-cache-v2');
+    const v1Bytes = tarForPkg('split-cache', '1.0.0', '@acme/split-cache', 'split-cache-v1');
+    const v2Bytes = tarForPkg('split-cache', '2.0.0', '@acme/split-cache', 'split-cache-v2');
     const v1Integrity = sha256Integrity(v1Bytes);
     const v2Integrity = sha256Integrity(v2Bytes);
 
@@ -1407,8 +1415,10 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       siteUrl: 'https://kblabs.ru',
     });
 
+    const nearExpiryBytes = tarForPkg('near-expiry', '1.0.0', '@acme/near-expiry', 'near-expiry-v1');
+    const nearExpiryIntegrity = sha256Integrity(nearExpiryBytes);
     await nearExpirySvc.publish(
-      v1Bytes,
+      nearExpiryBytes,
       {
         meta: { name: 'near-expiry', version: '1.0.0', identity: '@acme/near-expiry' },
         visibility: 'public',
@@ -1426,7 +1436,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
         'acme',
         'near-expiry',
         'stable',
-        { version: '1.0.0', expectedRevision: 0, expectedIntegrity: v1Integrity },
+        { version: '1.0.0', expectedRevision: 0, expectedIntegrity: nearExpiryIntegrity },
         'ns-reviewer',
       ),
     ).rejects.toMatchObject({
@@ -1553,9 +1563,9 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       siteUrl: 'https://kblabs.ru',
     });
 
-    const v1Bytes = Buffer.from('late-meta-v1');
-    const v2Bytes = Buffer.from('late-meta-v2');
-    const v3Bytes = Buffer.from('late-meta-v3');
+    const v1Bytes = tarForPkg('late-meta-pkg', '1.0.0', '@acme/late-meta-pkg', 'late-meta-v1');
+    const v2Bytes = tarForPkg('late-meta-pkg', '2.0.0', '@acme/late-meta-pkg', 'late-meta-v2');
+    const v3Bytes = tarForPkg('late-meta-pkg', '3.0.0', '@acme/late-meta-pkg', 'late-meta-v3');
     const v1Integrity = sha256Integrity(v1Bytes);
     const v2Integrity = sha256Integrity(v2Bytes);
     const v3Integrity = sha256Integrity(v3Bytes);
@@ -1724,8 +1734,8 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       siteUrl: 'https://kblabs.ru',
     });
 
-    const v1Bytes = Buffer.from('split-late-v1');
-    const v2Bytes = Buffer.from('split-late-v2');
+    const v1Bytes = tarForPkg('split-late-pkg', '1.0.0', '@acme/split-late-pkg', 'split-late-v1');
+    const v2Bytes = tarForPkg('split-late-pkg', '2.0.0', '@acme/split-late-pkg', 'split-late-v2');
     const v1Integrity = sha256Integrity(v1Bytes);
     const v2Integrity = sha256Integrity(v2Bytes);
 
@@ -1863,8 +1873,8 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       siteUrl: 'https://kblabs.ru',
     });
 
-    const v1Bytes = Buffer.from('atomic-split-v1');
-    const v2Bytes = Buffer.from('atomic-split-v2');
+    const v1Bytes = tarForPkg('atomic-split-pkg', '1.0.0', '@acme/atomic-split-pkg', 'atomic-split-v1');
+    const v2Bytes = tarForPkg('atomic-split-pkg', '2.0.0', '@acme/atomic-split-pkg', 'atomic-split-v2');
     const v1Integrity = sha256Integrity(v1Bytes);
     const v2Integrity = sha256Integrity(v2Bytes);
 
@@ -2015,8 +2025,8 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       siteUrl: 'https://kblabs.ru',
     });
 
-    const v1Bytes = Buffer.from('winner-before-meta-v1');
-    const v2Bytes = Buffer.from('winner-before-meta-v2');
+    const v1Bytes = tarForPkg('winner-before-meta-pkg', '1.0.0', '@acme/winner-before-meta-pkg', 'winner-before-meta-v1');
+    const v2Bytes = tarForPkg('winner-before-meta-pkg', '2.0.0', '@acme/winner-before-meta-pkg', 'winner-before-meta-v2');
     const v1Integrity = sha256Integrity(v1Bytes);
     const v2Integrity = sha256Integrity(v2Bytes);
 
@@ -2121,7 +2131,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     };
     const backingSvc = makeService(backingStorage);
     const svc = makeService(storageWithoutCas);
-    const v1Bytes = Buffer.from('no-cas-v1');
+    const v1Bytes = tarForPkg('no-cas-pkg', '1.0.0', '@acme/no-cas-pkg', 'no-cas-v1');
     const v1Integrity = sha256Integrity(v1Bytes);
 
     await backingSvc.publish(
@@ -2218,7 +2228,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       siteUrl: 'https://kblabs.ru',
     });
 
-    const v1Bytes = Buffer.from('same-ver-race-v1');
+    const v1Bytes = tarForPkg('same-ver-race', '1.0.0', '@acme/same-ver-race', 'same-ver-race-v1');
     const v1Integrity = sha256Integrity(v1Bytes);
 
     await replicaA.publish(
@@ -2364,7 +2374,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
       siteUrl: 'https://kblabs.ru',
     });
 
-    const v1Bytes = Buffer.from('same-ver-crash-v1');
+    const v1Bytes = tarForPkg('same-ver-crash', '1.0.0', '@acme/same-ver-crash', 'same-ver-crash-v1');
     const v1Integrity = sha256Integrity(v1Bytes);
 
     await replicaA.publish(
@@ -2496,7 +2506,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
     const rawOutbox = new MarketplaceOutboxStore({ storage: backingStorage, logger: noopLogger });
 
-    const v1Bytes = Buffer.from('orphan-retry-v1');
+    const v1Bytes = tarForPkg('orphan-retry-pkg', '1.0.0', '@acme/orphan-retry-pkg', 'orphan-retry-v1');
     const v1Integrity = sha256Integrity(v1Bytes);
 
     await replicaA.publish(
@@ -2634,7 +2644,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
     const rawOutbox = new MarketplaceOutboxStore({ storage: backingStorage, logger: noopLogger });
 
-    const v1Bytes = Buffer.from('delayed-stage-v1');
+    const v1Bytes = tarForPkg('delayed-stage-pkg', '1.0.0', '@acme/delayed-stage-pkg', 'delayed-stage-v1');
     const v1Integrity = sha256Integrity(v1Bytes);
 
     await replicaA.publish(
@@ -2786,7 +2796,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     });
     const rawOutbox = new MarketplaceOutboxStore({ storage: backingStorage, logger: noopLogger });
 
-    const v1Bytes = Buffer.from('marker-recovery-v1');
+    const v1Bytes = tarForPkg('marker-recovery-pkg', '1.0.0', '@acme/marker-recovery-pkg', 'marker-recovery-v1');
     const v1Integrity = sha256Integrity(v1Bytes);
 
     // 1. Publish candidate and drain its publish event.
@@ -2952,7 +2962,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
 
     // Publish a valid package creating a valid pending outbox event.
     await svc.publish(
-      Buffer.from('valid-pkg-bytes'),
+      tarForPkg('healthy-pkg', '1.0.0', '@acme/healthy-pkg', 'valid-pkg-bytes'),
       {
         meta: { name: 'healthy-pkg', version: '1.0.0', identity: '@acme/healthy-pkg' },
         visibility: 'public',
@@ -3108,7 +3118,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
 
     const storage = new FaultStorage();
     const rawOutbox = new MarketplaceOutboxStore({ storage, logger: noopLogger });
-    const bytes = Buffer.from('p1-1-candidate-tarball');
+    const bytes = tarForPkg('staged-claim-recovery', '1.0.0', '@acme/staged-claim-recovery', 'p1-1-candidate-tarball');
     const integrity = sha256Integrity(bytes);
     const publishReq = {
       meta: {
@@ -3203,7 +3213,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
 
     // 1. Healthy pending publication.
     await svc.publish(
-      Buffer.from('healthy-pkg-bytes'),
+      tarForPkg('healthy-one', '1.0.0', '@acme/healthy-one', 'healthy-pkg-bytes'),
       {
         meta: { name: 'healthy-one', version: '1.0.0', identity: '@acme/healthy-one' },
         visibility: 'public',
@@ -3218,7 +3228,7 @@ describe('ADR-0071: Marketplace Outbox, CAS promotion & TriggerTemplate', () => 
     storage.failNextPendingWrite = true;
     await expect(
       svc.publish(
-        Buffer.from('interrupted-pkg-bytes'),
+        tarForPkg('corrupt-marker-pkg', '1.0.0', '@acme/corrupt-marker-pkg', 'interrupted-pkg-bytes'),
         {
           meta: { name: 'corrupt-marker-pkg', version: '1.0.0', identity: '@acme/corrupt-marker-pkg' },
           visibility: 'public',

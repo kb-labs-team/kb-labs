@@ -163,6 +163,56 @@ func TestRepositoryDevkitYamlCarriesTaskMemory(t *testing.T) {
 	if cfg.Run.TaskMemoryMB != 2419 {
 		t.Fatalf("Run.TaskMemoryMB = %d, want 2419", cfg.Run.TaskMemoryMB)
 	}
+	wantCategories := map[string]int{
+		"ts-lib":       512,
+		"adapter":      512,
+		"core-runtime": 512,
+		"ts-app":       768,
+		"plugin-entry": 2048,
+		"spa":          2048,
+		"site-app":     2048,
+	}
+	for category, want := range wantCategories {
+		if got := cfg.Run.TaskMemoryForCategory(category); got != want {
+			t.Fatalf("TaskMemoryForCategory(%q) = %d, want %d", category, got, want)
+		}
+	}
+	if got := cfg.Run.TaskMemoryForCategory("unknown-category"); got != 2419 {
+		t.Fatalf("TaskMemoryForCategory(unknown) = %d, want fallback 2419", got)
+	}
+}
+
+func TestChildCategoryMemoryMergesWithExtendedConfig(t *testing.T) {
+	root := t.TempDir()
+	base := filepath.Join(root, "base.yaml")
+	baseYAML := "schemaVersion: 2\nrun:\n  task_memory_mb: 1000\n  category_memory_mb:\n    ts-lib: 256\n    spa: 2048\n"
+	if err := os.WriteFile(base, []byte(baseYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(root, "devkit.yaml")
+	childYAML := "schemaVersion: 2\nextends: [./base.yaml]\nrun:\n  category_memory_mb:\n    ts-lib: 512\n    ts-app: 768\n"
+	if err := os.WriteFile(child, []byte(childYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(child)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Run.TaskMemoryMB != 1000 {
+		t.Fatalf("inherited TaskMemoryMB = %d, want 1000", cfg.Run.TaskMemoryMB)
+	}
+	if got := cfg.Run.TaskMemoryForCategory("ts-lib"); got != 512 {
+		t.Fatalf("overridden ts-lib = %d, want 512", got)
+	}
+	if got := cfg.Run.TaskMemoryForCategory("spa"); got != 2048 {
+		t.Fatalf("inherited spa = %d, want 2048", got)
+	}
+	if got := cfg.Run.TaskMemoryForCategory("ts-app"); got != 768 {
+		t.Fatalf("added ts-app = %d, want 768", got)
+	}
+	if got := cfg.Run.TaskMemoryForCategory("missing"); got != 1000 {
+		t.Fatalf("missing category fallback = %d, want 1000", got)
+	}
 }
 
 func TestChildTaskMemoryOverridesExtendedConfig(t *testing.T) {

@@ -23,7 +23,7 @@ test('the platform release config binds every persistent built-in used by a fres
   assert.deepEqual(config.marketplaceSources, DEFAULT_MARKETPLACE_SOURCES);
   assert.deepEqual(config.marketplacePlugins, [
     '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/commit',
-    '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/workflow-studio',
+    '@kb-labs/release', '@kb-labs/ops', '@kb-labs/analytics', '@kb-labs/workflow-studio', '@kb-labs/quality',
   ]);
   assert.ok(!config.marketplacePlugins.some(name => /e2e|fixture/.test(name)),
     'test-only plugin packages are not Marketplace release roots');
@@ -96,11 +96,61 @@ test('platform artifact scope keeps shared closure and fails closed on Marketpla
   }), /package @kb-labs\/shared-http is outside the platform dependency closure/i);
 });
 
-test('Marketplace source override is validated and becomes the sealed registry source', () => {
+test('Marketplace source override is validated and respects explicit source modes', () => {
+  assert.deepEqual(configuredMarketplaceSources(DEFAULT_MARKETPLACE_SOURCES, undefined), DEFAULT_MARKETPLACE_SOURCES);
+  assert.deepEqual(configuredMarketplaceSources(DEFAULT_MARKETPLACE_SOURCES, undefined, 'preserve'), DEFAULT_MARKETPLACE_SOURCES);
   assert.deepEqual(configuredMarketplaceSources([{ kind: 'npm', url: 'https://registry.npmjs.org' }], 'http://verdaccio:4873/'), [
     { kind: 'npm', url: 'http://verdaccio:4873' },
   ]);
-  for (const invalid of ['relative/path', 'file:///tmp/registry', 'https://user:pass@example.test', 'https://example.test/?token=x']) {
+  assert.deepEqual(configuredMarketplaceSources(DEFAULT_MARKETPLACE_SOURCES, 'https://npm.kblabs.ru/', 'override-npm'), [
+    DEFAULT_MARKETPLACE_SOURCES[0],
+    { kind: 'npm', url: 'https://npm.kblabs.ru' },
+  ]);
+  assert.deepEqual(configuredMarketplaceSources(DEFAULT_MARKETPLACE_SOURCES, 'http://verdaccio:4873/', 'npm-only'), [
+    { kind: 'npm', url: 'http://verdaccio:4873' },
+  ]);
+  assert.throws(
+    () => configuredMarketplaceSources(DEFAULT_MARKETPLACE_SOURCES, 'https://npm.kblabs.ru', 'preserve'),
+    /cannot be combined/,
+  );
+  assert.throws(
+    () => configuredMarketplaceSources(DEFAULT_MARKETPLACE_SOURCES, undefined, 'override-npm'),
+    /requires a marketplace source override URL/,
+  );
+  assert.throws(
+    () => configuredMarketplaceSources(DEFAULT_MARKETPLACE_SOURCES, 'https://npm.kblabs.ru', 'unknown'),
+    /unsupported marketplace source mode/,
+  );
+  assert.throws(
+    () => configuredMarketplaceSources([DEFAULT_MARKETPLACE_SOURCES[0]], 'https://npm.kblabs.ru', 'override-npm'),
+    /requires an existing npm entry/,
+  );
+  assert.throws(
+    () => configuredMarketplaceSources([
+      { kind: 'npm', url: 'https://registry.npmjs.org' },
+      { kind: 'npm', url: 'https://npm.example.test' },
+    ], 'https://npm.kblabs.ru', 'override-npm'),
+    /ambiguous.*2 npm entries/,
+  );
+  assert.throws(
+    () => configuredMarketplaceSources([
+      { kind: 'npm', url: 'https://registry.npmjs.org' },
+      { kind: 'npm', url: 'https://registry.npmjs.org/' },
+    ], 'https://npm.kblabs.ru', 'override-npm'),
+    /duplicate source identity/,
+  );
+  assert.throws(
+    () => configuredMarketplaceSources([
+      { kind: 'npm', url: 'https://api.kblabs.ru/kbrt_SUPERSECRET/token=abc' },
+      { kind: 'npm', url: 'https://api.kblabs.ru/kbrt_SUPERSECRET/token=abc/' },
+    ], 'https://npm.kblabs.ru', 'override-npm'),
+    error => {
+      assert.match(error.message, /duplicate source identity/);
+      assert.doesNotMatch(error.message, /SUPERSECRET|token=abc/);
+      return true;
+    },
+  );
+  for (const invalid of ['relative/path', 'file:///tmp/registry', 'https://user:pass@example.test', 'https://example.test/?token=x', 'https://example.test/a%2fb', 'https://example.test/a%5cb', 'https://example.test/%2e%2e/x']) {
     assert.throws(() => configuredMarketplaceSources([], invalid), /marketplace source override/);
   }
 });

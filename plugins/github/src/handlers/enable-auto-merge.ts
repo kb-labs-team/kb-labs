@@ -1,5 +1,6 @@
 import { defineHandler, rethrowForRest } from '@kb-labs/sdk'
 import type { EnableAutoMergeInput, EnableAutoMergeOutput, MergeMethod } from '../contracts/index.js'
+import { githubApiUrl } from '../lib/api-url.js'
 import { buildGithubHeaders } from '../lib/token.js'
 
 const ENABLE_AUTO_MERGE_MUTATION = `
@@ -41,7 +42,7 @@ export default defineHandler<unknown, EnableAutoMergeInput, EnableAutoMergeOutpu
       })
 
       const prRes = await ctx.runtime.fetch(
-        `https://api.github.com/repos/${owner}/${repo}/pulls/${prNumber}`,
+        githubApiUrl(`/repos/${owner}/${repo}/pulls/${prNumber}`),
         { headers: hdrs },
       )
       if (!prRes.ok) { throw new Error(`GitHub ${prRes.status}: ${await prRes.text()}`) }
@@ -52,7 +53,7 @@ export default defineHandler<unknown, EnableAutoMergeInput, EnableAutoMergeOutpu
         throw new Error(`GitHub PR #${prNumber} response missing node_id`)
       }
 
-      const gqlRes = await ctx.runtime.fetch('https://api.github.com/graphql', {
+      const gqlRes = await ctx.runtime.fetch(githubApiUrl('/graphql'), {
         method: 'POST',
         headers: hdrs,
         body: JSON.stringify({

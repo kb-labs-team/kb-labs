@@ -44,6 +44,7 @@ export const PlatformEventSchema = z.object({
   tenantId: z.string().min(1),
   projectId: z.string().min(1).optional(),
   correlationId: z.string().min(1).optional(),
+  correlationKey: z.string().min(1).optional(),
   causationId: z.string().min(1).optional(),
   causationDepth: z.number().int().nonnegative().optional(),
   schemaVersion: z.number().int().positive().optional(),

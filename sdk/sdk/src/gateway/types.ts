@@ -198,6 +198,8 @@ export interface ApiTokenEntry {
   name?: string;
   /** Optional author handle associated with this origin */
   handle?: string;
+  /** Optional verified scopes returned by the server when the token was issued */
+  scopes?: string[];
   /** Unix timestamp (ms) when saved */
   createdAt: number;
   /** Optional Unix timestamp (ms) when the token expires */

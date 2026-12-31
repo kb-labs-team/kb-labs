@@ -1,32 +1,17 @@
 import { defineFlags } from '@kb-labs/sdk';
 
-export const qaRunFlags = defineFlags({
-  tasks: {
+export const qaBriefShowFlags = defineFlags({
+  paths: {
     type: 'string',
-    description: 'Comma-separated tasks to run (default: build,lint,type-check,test)',
+    description: 'Comma-separated repository paths to inspect governing product cases and unmapped surfaces for',
   },
-  packages: {
+  case: {
     type: 'string',
-    description: 'Comma-separated workspace packages to select for the requested tasks',
+    description: 'Specific case ID to inspect (e.g. S-187)',
   },
-  save: {
-    type: 'boolean',
-    description: 'Save snapshot to history',
-    default: true,
-  },
-  json: {
-    type: 'boolean',
-    description: 'Output JSON',
-    default: false,
-  },
-});
-export type QaRunFlags = typeof qaRunFlags.infer;
-
-export const qaCheckFlags = defineFlags({
-  save: {
-    type: 'boolean',
-    description: 'Save snapshot to history',
-    default: true,
+  module: {
+    type: 'string',
+    description: 'Module name or slug to filter product cases by',
   },
   json: {
     type: 'boolean',
@@ -34,13 +19,37 @@ export const qaCheckFlags = defineFlags({
     default: false,
   },
 });
-export type QaCheckFlags = typeof qaCheckFlags.infer;
+export type QaBriefShowFlags = typeof qaBriefShowFlags.infer;
 
-export const qaStatsFlags = defineFlags({
-  save: {
+export const qaVerifyRunFlags = defineFlags({
+  base: {
+    type: 'string',
+    description: 'Git base revision to verify asymmetric case/test protection against (e.g. HEAD or origin/master)',
+  },
+  head: {
+    type: 'string',
+    description: 'Optional Git head revision to materialize instead of the working tree',
+  },
+  profile: {
+    type: 'string',
+    description: 'Optional release profile ID filter (requires passing evidence for that profile)',
+  },
+  run: {
+    type: 'string',
+    description: 'Optional comma-separated kb.qa-case-run/v3 JSON evidence files',
+  },
+  candidate: {
+    type: 'string',
+    description: 'Optional expected candidate digest/ID that all run evidence must match',
+  },
+  'require-evidence': {
     type: 'boolean',
-    description: 'Save snapshot to history',
-    default: true,
+    description: 'Require complete candidate-bound passing run evidence across all required release profiles',
+    default: false,
+  },
+  'evidence-plan': {
+    type: 'string',
+    description: 'Optional independent expected evidence plan JSON file (kb.qa-evidence-plan/v1)',
   },
   json: {
     type: 'boolean',
@@ -48,27 +57,21 @@ export const qaStatsFlags = defineFlags({
     default: false,
   },
 });
-export type QaStatsFlags = typeof qaStatsFlags.infer;
+export type QaVerifyRunFlags = typeof qaVerifyRunFlags.infer;
 
-export const qaGateFlags = defineFlags({
-  save: {
-    type: 'boolean',
-    description: 'Save snapshot to history',
-    default: false,
+export const qaProposalListFlags = defineFlags({
+  status: {
+    type: 'string',
+    description: 'Filter by proposal status: pending, accepted, deferred, superseded',
   },
-  json: {
-    type: 'boolean',
-    description: 'Output JSON',
-    default: false,
+  case: {
+    type: 'string',
+    description: 'Filter proposals by case ID (e.g. S-187)',
   },
-});
-export type QaGateFlags = typeof qaGateFlags.infer;
-
-export const qaHistoryFlags = defineFlags({
   limit: {
     type: 'number',
-    description: 'Max entries to show',
-    default: 20,
+    description: 'Maximum number of proposals to return',
+    default: 50,
   },
   json: {
     type: 'boolean',
@@ -76,13 +79,45 @@ export const qaHistoryFlags = defineFlags({
     default: false,
   },
 });
-export type QaHistoryFlags = typeof qaHistoryFlags.infer;
+export type QaProposalListFlags = typeof qaProposalListFlags.infer;
 
-export const qaTrendsFlags = defineFlags({
-  window: {
-    type: 'number',
-    description: 'Number of history entries to analyze',
-    default: 10,
+export const qaProposalCreateFlags = defineFlags({
+  case: {
+    type: 'string',
+    description: 'Target case ID (e.g. S-187)',
+  },
+  step: {
+    type: 'string',
+    description: 'Optional step ID within the case (e.g. S-187.4)',
+  },
+  surface: {
+    type: 'string',
+    description: 'Target unmapped surface ID when proposing a new case (e.g. cli:kb foo list)',
+  },
+  title: {
+    type: 'string',
+    description: 'Optional concise proposal title',
+  },
+  reason: {
+    type: 'string',
+    description: 'Human-readable rationale explaining why the case contract or release scope should change',
+  },
+  trigger: {
+    type: 'string',
+    description: 'Proposal category: expectation_change, scope_relaxation, new_case, unmapped_surface',
+  },
+  base: {
+    type: 'string',
+    description: 'Optional base commit SHA',
+  },
+  head: {
+    type: 'string',
+    description: 'Optional head commit SHA',
+  },
+  'dry-run': {
+    type: 'boolean',
+    description: 'Preview the proposal payload without persisting it to the review queue',
+    default: false,
   },
   json: {
     type: 'boolean',
@@ -90,9 +125,9 @@ export const qaTrendsFlags = defineFlags({
     default: false,
   },
 });
-export type QaTrendsFlags = typeof qaTrendsFlags.infer;
+export type QaProposalCreateFlags = typeof qaProposalCreateFlags.infer;
 
-export const qaE2eFlakyFlags = defineFlags({
+export const qaE2eFlakyListFlags = defineFlags({
   agent: {
     type: 'boolean',
     description: 'Emit compact machine-readable agent JSON (alias for --json)',
@@ -105,24 +140,43 @@ export const qaE2eFlakyFlags = defineFlags({
   },
   case: {
     type: 'string',
-    description: 'Drill down into one case: "<suite>/<spec>#<testId>" (from the overview\'s "top" list)',
+    description: 'Drill down into one case: "<suite>/<spec>#<testId>"',
   },
   window: {
     type: 'number',
     description: 'Number of e2e-flaky history entries (runs) to analyze',
-    default: 10,
+    default: 20,
   },
+});
+export type QaE2eFlakyListFlags = typeof qaE2eFlakyListFlags.infer;
+
+export const qaE2eFlakyUpdateFlags = defineFlags({
   sync: {
     type: 'boolean',
-    description: 'Fetch the latest flaky history from the "ci-data" branch before analyzing',
+    description: 'Fetch the latest flaky history from the configured CI data branch',
     default: false,
   },
   ingest: {
     type: 'string',
-    description: 'CI-only: directory of per-shard flaky-report.json files to merge and save as a new snapshot',
+    description: 'Directory of per-shard flaky-report.json files to merge and record as a new snapshot',
+  },
+  'dry-run': {
+    type: 'boolean',
+    description: 'Validate inputs without fetching from Git or writing snapshot files',
+    default: false,
+  },
+  agent: {
+    type: 'boolean',
+    description: 'Emit compact machine-readable agent JSON (alias for --json)',
+    default: false,
+  },
+  json: {
+    type: 'boolean',
+    description: 'Output JSON',
+    default: false,
   },
 });
-export type QaE2eFlakyFlags = typeof qaE2eFlakyFlags.infer;
+export type QaE2eFlakyUpdateFlags = typeof qaE2eFlakyUpdateFlags.infer;
 
 export const qaCiEvidenceCaptureFlags = defineFlags({
   'run-id': {
@@ -140,7 +194,12 @@ export const qaCiEvidenceCaptureFlags = defineFlags({
   },
   'exclude-job': {
     type: 'string',
-    description: 'Comma-separated job names to exclude from evidence (for example, the collector job itself)',
+    description: 'Comma-separated job names to exclude from evidence',
+  },
+  'dry-run': {
+    type: 'boolean',
+    description: 'Preview capture configuration without writing dossier files',
+    default: false,
   },
   json: {
     type: 'boolean',
@@ -170,6 +229,15 @@ export const qaCiEvidenceSyncFlags = defineFlags({
     description: 'Local evidence cache directory',
     default: '.kb/qa/ci/evidence',
   },
+  'slo-snapshot': {
+    type: 'string',
+    description: 'Optional path to a kb.ci-slo-snapshot/v1 JSON file to ingest into documentDatabase',
+  },
+  'dry-run': {
+    type: 'boolean',
+    description: 'Preview sync target without writing files',
+    default: false,
+  },
   json: {
     type: 'boolean',
     description: 'Output sync details as JSON',
@@ -184,10 +252,6 @@ export const qaCiOverviewFlags = defineFlags({
     description: 'Dossier JSON file or directory containing dossier.json files',
     default: '.kb/qa/ci',
   },
-  output: {
-    type: 'string',
-    description: 'Optional file to receive the compact agent-ready JSON overview',
-  },
   json: {
     type: 'boolean',
     description: 'Output the agent-ready reliability overview as JSON',
@@ -195,47 +259,6 @@ export const qaCiOverviewFlags = defineFlags({
   },
 });
 export type QaCiOverviewFlags = typeof qaCiOverviewFlags.infer;
-
-export const qaRegressionsFlags = defineFlags({
-  json: {
-    type: 'boolean',
-    description: 'Output JSON',
-    default: false,
-  },
-});
-export type QaRegressionsFlags = typeof qaRegressionsFlags.infer;
-
-export const baselineUpdateFlags = defineFlags({
-  'dry-run': {
-    type: 'boolean',
-    description: 'Show the baseline update intent without running checks or writing files',
-    default: false,
-  },
-  json: {
-    type: 'boolean',
-    description: 'Output JSON',
-    default: false,
-  },
-});
-export type BaselineUpdateFlags = typeof baselineUpdateFlags.infer;
-
-export const baselineStatusFlags = defineFlags({
-  json: {
-    type: 'boolean',
-    description: 'Output JSON',
-    default: false,
-  },
-});
-export type BaselineStatusFlags = typeof baselineStatusFlags.infer;
-
-export const baselineDiffFlags = defineFlags({
-  json: {
-    type: 'boolean',
-    description: 'Output JSON',
-    default: false,
-  },
-});
-export type BaselineDiffFlags = typeof baselineDiffFlags.infer;
 
 export const qaCasesListFlags = defineFlags({
   json: { type: 'boolean', description: 'Output JSON', default: false },

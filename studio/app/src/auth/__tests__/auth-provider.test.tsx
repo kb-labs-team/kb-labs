@@ -670,4 +670,48 @@ describe('ADR-0063 race-free project permission switching, wildcard useCan, & pr
     });
     expect(screen.getByTestId('notice').textContent).toBe('true');
   });
+
+  it('hydrates project-scoped permissions once on mount when initialProjectId is provided', async () => {
+    const permUrls: string[] = [];
+    const customFetch = vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve(success(ME_RESPONSE)),
+        });
+      }
+      if (url.includes('/api/auth/permissions')) {
+        permUrls.push(url);
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve(success({ permissions: ['*'], policyRevision: 3 })),
+        });
+      }
+      return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
+    }) as unknown as typeof fetch;
+
+    function Probe() {
+      const auth = useAuth();
+      return (
+        <div>
+          <span data-testid="status">{auth.status}</span>
+          <span data-testid="active-project">{auth.activePermissionsProjectId ?? 'none'}</span>
+          <span data-testid="has-wildcard">{String(auth.permissions.has('*'))}</span>
+        </div>
+      );
+    }
+
+    render(
+      <AuthProvider initialProjectId="prj_saved" _fetch={customFetch}>
+        <Probe />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('status').textContent).toBe('authenticated'));
+    expect(screen.getByTestId('active-project').textContent).toBe('prj_saved');
+    expect(screen.getByTestId('has-wildcard').textContent).toBe('true');
+    expect(permUrls).toEqual(['/api/auth/permissions?projectId=prj_saved']);
+  });
 });

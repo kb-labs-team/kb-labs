@@ -6,7 +6,9 @@ import { useState } from 'react';
 import {
   UICard,
   UIEmptyState,
-  UISkeleton,
+  UISkeletonDetail,
+  UISkeletonKeyValue,
+  UISkeletonTable,
   UITimeline,
   UITypographyText,
   UITitle,
@@ -130,7 +132,7 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
             </UIDescriptionsItem>
           )}
         </UIDescriptions>
-      ) : <UISkeleton active lines={4} />,
+      ) : <UISkeletonKeyValue rows={4} bordered={false} />,
     },
     {
       key: 'plan',
@@ -156,17 +158,18 @@ function HistoryDetailPanel({ releaseId, releaseScope }: HistoryDetailPanelProps
             scroll={{ x: 'max-content' }}
           />
         </div>
-      ) : <UISkeleton active lines={4} />,
+      ) : <UISkeletonKeyValue rows={4} bordered={false} />,
     },
     {
       key: 'changelog',
       label: t('history.tab.changelog', undefined, 'Changelog'),
-      children: changelogData === undefined ? <UISkeleton active lines={4} /> : changelogData.markdown ? (
+      children: changelogData === undefined ? <UISkeletonDetail variant="document" /> : changelogData.markdown ? (
         <UIMarkdownViewer content={changelogData.markdown} />
       ) : (
         <UIEmptyState
           description={t('history.changelog.empty', undefined, 'No changelog for this release')}
-          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          compact
+          icon={<UIIcon name="history" size="base" />}
         />
       ),
     },
@@ -199,7 +202,7 @@ export function HistoryTab({ selectedScope }: HistoryTabProps) {
   };
 
   if (historyLoading) {
-    return <UICard><UISkeleton active lines={5} /></UICard>;
+    return <UICard><UISkeletonTable columns={['140px', '2fr', '110px', '110px']} rows={5} bordered={false} /></UICard>;
   }
 
   if (historyError) {
@@ -207,7 +210,8 @@ export function HistoryTab({ selectedScope }: HistoryTabProps) {
       <UICard>
         <UIEmptyState
           description={t('history.loadError', { error: historyError instanceof Error ? historyError.message : t('common.unknownError', undefined, 'Unknown error') }, 'Failed to load history: {error}')}
-          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          compact
+          icon={<UIIcon name="history" size="base" />}
         />
       </UICard>
     );
@@ -226,7 +230,8 @@ export function HistoryTab({ selectedScope }: HistoryTabProps) {
           description={selectedScope
             ? t('history.emptyScope', { scope: selectedScope }, 'No release history for scope "{scope}" yet')
             : t('history.empty', undefined, 'No release history yet')}
-          image={UIEmptyState.PRESENTED_IMAGE_SIMPLE}
+          compact
+          icon={<UIIcon name="history" size="base" />}
         />
       </UICard>
     );

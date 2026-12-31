@@ -48,15 +48,37 @@ export function parseAffectedSelection(output, profileName) {
     throw new Error(`KB_REMOTE_EMPTY_SELECTION: candidate resolved ${changedPathCount} changed path(s) to zero workspace packages. Check the base-ref input and registry, then rerun the prepare selector: ${selectionCommand}.`);
   }
   const internalSet = new Set(internalToolPackages);
+  const isProductSite = (name) => profileName === 'candidate' && /^@kb-labs\/(?:web-site|web-og|docs-site)(?:-|$)/.test(name);
+  const keepCandidate = (name) => !internalSet.has(name) && !isProductSite(name);
   return {
-    packages: profileName === 'candidate' ? packages.filter((name) => !internalSet.has(name)) : packages,
-    buildPackages: profileName === 'candidate' ? buildPackages.filter((name) => !internalSet.has(name)) : buildPackages,
-    unitTestPackages: profileName === 'candidate' ? unitTestPackages.filter((name) => !internalSet.has(name)) : unitTestPackages,
+    packages: profileName === 'candidate' ? packages.filter(keepCandidate) : packages,
+    buildPackages: profileName === 'candidate' ? buildPackages.filter(keepCandidate) : buildPackages,
+    unitTestPackages: profileName === 'candidate' ? unitTestPackages.filter(keepCandidate) : unitTestPackages,
     internalToolPackages: profileName === 'candidate' ? internalToolPackages : [],
     skippedManualTasks,
     changedPathCount,
     selectionReason,
   };
+}
+
+const HEAVY_TEST_WEIGHTS = new Map([
+  ['kb-journey', 12],
+  ['kb-create', 10],
+  ['@kb-labs/host-app', 8],
+  ['@kb-labs/cli-bin', 7],
+  ['@kb-labs/agents', 7],
+  ['@kb-labs/studio-app', 7],
+  ['@kb-labs/release', 6],
+  ['@kb-labs/workflow-daemon', 6],
+  ['@kb-labs/rest-api-app', 5],
+  ['@kb-labs/core-state-daemon', 5],
+]);
+
+function packageWeight(name) {
+  if (HEAVY_TEST_WEIGHTS.has(name)) return HEAVY_TEST_WEIGHTS.get(name);
+  if (/^kb-/.test(name)) return 4;
+  if (/^@kb-labs\/(?:studio|workflow|marketplace)-/.test(name)) return 2;
+  return 1;
 }
 
 export function createTestMatrix(packagesOrSelection, independentStages, buildDependentStages, packageTestStage, shardLimit) {
@@ -78,7 +100,17 @@ export function createTestMatrix(packagesOrSelection, independentStages, buildDe
     shard: index + 1,
     packages: [],
   }));
-  unitTestPackages.forEach((packageName, index) => packageShards[index % shardCount].packages.push(packageName));
+  const shardLoads = new Array(shardCount).fill(0);
+  const weighted = [...unitTestPackages].sort((a, b) => packageWeight(b) - packageWeight(a) || a.localeCompare(b));
+  for (const packageName of weighted) {
+    let minIndex = 0;
+    for (let i = 1; i < shardCount; i += 1) {
+      if (shardLoads[i] < shardLoads[minIndex]) minIndex = i;
+    }
+    packageShards[minIndex].packages.push(packageName);
+    shardLoads[minIndex] += packageWeight(packageName);
+  }
+  for (const shard of packageShards) shard.packages.sort();
   const independent = { include: independentStages.map((stage) => ({ stage })) };
   const dependent = { include: [...buildDependentStages.map((stage) => ({ stage })), ...packageShards] };
   const internalShardCount = Math.min(selection.internalToolPackages.length, shardLimit);

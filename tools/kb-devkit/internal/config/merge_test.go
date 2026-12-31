@@ -58,3 +58,59 @@ func TestResolvePresetDetectsCyclesAndUnknownPresets(t *testing.T) {
 		t.Fatalf("ResolvePreset unknown error = %v, want unknown preset error", err)
 	}
 }
+
+// case: S-475.1
+func TestParseYAMLAndResolvePresetMergesNeutralBoundariesAndFastFlag(t *testing.T) {
+	yamlData := []byte(`schemaVersion: 2
+presets:
+  base-zone:
+    language: typescript
+    dependencies:
+      allowed_deps: ["@acme/sdk"]
+      forbidden_deps: ["antd"]
+      allowed_imports: ["@acme/sdk/public"]
+      forbidden_imports: ["node:*"]
+      isolate_peers: true
+  child-zone:
+    extends: base-zone
+    dependencies:
+      allowed_deps: ["@acme/sdk", "@acme/core"]
+custom_checks:
+  - name: static-lint
+    run: node scripts/lint.mjs
+    fast: true
+    scope: workspace
+  - name: built-lint
+    run: node scripts/built-lint.mjs
+    fast: true
+    requires_build: ["@acme/core"]
+    scope: workspace
+`)
+	cfg, err := parseYAMLBytes(yamlData)
+	if err != nil {
+		t.Fatalf("parseYAMLBytes: %v", err)
+	}
+	resolved, err := ResolvePreset("child-zone", cfg)
+	if err != nil {
+		t.Fatalf("ResolvePreset: %v", err)
+	}
+	if len(resolved.Deps.AllowedDeps) != 2 || resolved.Deps.AllowedDeps[1] != "@acme/core" {
+		t.Fatalf("AllowedDeps = %#v, want child override [@acme/sdk @acme/core]", resolved.Deps.AllowedDeps)
+	}
+	if len(resolved.Deps.ForbiddenDeps) != 1 || resolved.Deps.ForbiddenDeps[0] != "antd" {
+		t.Fatalf("ForbiddenDeps = %#v, want inherited [antd]", resolved.Deps.ForbiddenDeps)
+	}
+	if len(resolved.Deps.AllowedImports) != 1 || resolved.Deps.AllowedImports[0] != "@acme/sdk/public" {
+		t.Fatalf("AllowedImports = %#v, want inherited [@acme/sdk/public]", resolved.Deps.AllowedImports)
+	}
+	if len(resolved.Deps.ForbiddenImports) != 1 || resolved.Deps.ForbiddenImports[0] != "node:*" {
+		t.Fatalf("ForbiddenImports = %#v, want inherited [node:*]", resolved.Deps.ForbiddenImports)
+	}
+	if !resolved.Deps.IsolatePeers {
+		t.Fatalf("IsolatePeers = false, want inherited true")
+	}
+	if len(cfg.Custom) != 2 || !cfg.Custom[0].IsFast() || cfg.Custom[1].IsFast() {
+		t.Fatalf("Custom checks IsFast = (%v, %v), want (true, false when requires_build is set)",
+			cfg.Custom[0].IsFast(), cfg.Custom[1].IsFast())
+	}
+}

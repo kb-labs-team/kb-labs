@@ -311,7 +311,10 @@ export function registerPlatformRoutes(
       }
 
       const { adapter: adapterName, method: methodName } = request.params;
-      const isMutatingAdmin = ADMIN_ONLY_ADAPTERS.has(adapterName) && Boolean(MUTATING_ADMIN_METHODS[adapterName]?.has(methodName));
+      const isMutatingAdmin =
+        ADMIN_ONLY_ADAPTERS.has(adapterName) &&
+        Object.hasOwn(MUTATING_ADMIN_METHODS, adapterName) &&
+        Boolean(MUTATING_ADMIN_METHODS[adapterName]?.has(methodName));
 
       if (securedMode && auth.source !== 'platform-app' && ADMIN_ONLY_ADAPTERS.has(adapterName)) {
         if (auth.type === 'machine') {
@@ -333,7 +336,9 @@ export function registerPlatformRoutes(
       }
 
       // 1. Check adapter is in allowlist
-      const allowedMethods = ALLOWED_METHODS[adapterName];
+      const allowedMethods = Object.hasOwn(ALLOWED_METHODS, adapterName)
+        ? ALLOWED_METHODS[adapterName]
+        : undefined;
       if (!allowedMethods) {
         return sendPlatformFailure(reply, 404, createErrorEnvelope('KB_RUNTIME_RESOURCE_NOT_FOUND', {
           message: `Unknown adapter: "${adapterName}".`,

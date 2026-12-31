@@ -577,6 +577,11 @@
           "description": "Query logs by level, platform context, correlation, and time range",
           "flags": [
             {
+              "name": "actor-id",
+              "type": "string",
+              "description": "Filter by actor ID"
+            },
+            {
               "name": "application-id",
               "type": "string",
               "description": "Filter by application ID"
@@ -592,6 +597,11 @@
               "description": "Filter by error correlation ID"
             },
             {
+              "name": "event",
+              "type": "string",
+              "description": "Filter by event name or prefix (e.g. rbac.*, auth.login)"
+            },
+            {
               "name": "execution-id",
               "type": "string",
               "description": "Filter by execution ID"
@@ -600,6 +610,11 @@
               "name": "from",
               "type": "string",
               "description": "Start time (relative: 1h, 30m, 2d or ISO date)"
+            },
+            {
+              "name": "gateway-url",
+              "type": "string",
+              "description": "Query remote Gateway /api/v1/admin/logs in secured mode"
             },
             {
               "name": "json",
@@ -632,6 +647,16 @@
               "description": "Filter by operation"
             },
             {
+              "name": "origin",
+              "type": "string",
+              "description": "Filter by log origin (platform or plugin)"
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "description": "Filter by outcome (success, denied, failure, cancelled)"
+            },
+            {
               "name": "plugin-id",
               "type": "string",
               "description": "Filter by plugin ID"
@@ -660,6 +685,11 @@
               "name": "source",
               "type": "string",
               "description": "Filter by source (rest, workflow, cli, etc.)"
+            },
+            {
+              "name": "target-id",
+              "type": "string",
+              "description": "Filter by target resource ID"
             },
             {
               "name": "to",
@@ -914,6 +944,10 @@
           "description": "Install package(s) from marketplace",
           "flags": [
             {
+              "name": "allow-downgrade",
+              "type": "boolean"
+            },
+            {
               "name": "approve-permissions",
               "type": "boolean"
             },
@@ -926,11 +960,19 @@
               "type": "boolean"
             },
             {
+              "name": "expected-pin-revision",
+              "type": "string"
+            },
+            {
               "name": "json",
               "type": "boolean"
             },
             {
               "name": "replace",
+              "type": "boolean"
+            },
+            {
+              "name": "replace-link",
               "type": "boolean"
             },
             {

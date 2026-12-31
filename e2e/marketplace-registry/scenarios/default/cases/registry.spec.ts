@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { REGISTRY } from '@kb-labs/e2e-shared/urls.js'
 import { getAccessToken } from '../../../fixtures/identity.js'
-import { createTestTarball } from '../../../fixtures/create-test-tarball.js'
+import { createTestTarball, testManifestIdentity } from '../../../fixtures/create-test-tarball.js'
 
 // ── Registry lifecycle e2e ────────────────────────────────────────────────────
 // Requires: kb-dev start (gateway + marketplace-registry both running)
@@ -20,7 +20,7 @@ function uniqueHandle(prefix = 'e2e'): string {
 
 function buildMeta(name: string, visibility: 'public' | 'private' = 'public'): string {
   return JSON.stringify({
-    meta: { name, version: TEST_VERSION, description: 'E2E test package', keywords: ['e2e'] },
+    meta: { name, identity: testManifestIdentity(name), version: TEST_VERSION, description: 'E2E test package', keywords: ['e2e'] },
     visibility,
   })
 }
@@ -307,7 +307,7 @@ test('RG-Q02: GET /packages?q= matches by keyword', async ({ request }) => {
 
   const tarball = createTestTarball({ name: pkgName, version: TEST_VERSION, keywords: [keyword] })
   const meta = JSON.stringify({
-    meta: { name: pkgName, version: TEST_VERSION, keywords: [keyword] },
+    meta: { name: pkgName, identity: testManifestIdentity(pkgName), version: TEST_VERSION, keywords: [keyword] },
     visibility: 'public',
   })
   const pub = await request.post(`${REGISTRY}/api/v1/packages/publish`, {
@@ -333,7 +333,7 @@ test('RG-Q03: GET /packages?q= does not return private packages', async ({ reque
 
   const tarball = createTestTarball({ name: pkgName, version: TEST_VERSION, description: `unique-priv-${suffix}` })
   const meta = JSON.stringify({
-    meta: { name: pkgName, version: TEST_VERSION, description: `unique-priv-${suffix}` },
+    meta: { name: pkgName, identity: testManifestIdentity(pkgName), version: TEST_VERSION, description: `unique-priv-${suffix}` },
     visibility: 'private',
   })
   const pub = await request.post(`${REGISTRY}/api/v1/packages/publish`, {

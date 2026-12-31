@@ -230,4 +230,157 @@ describe('marketplace:install', () => {
     expect(result).toHaveProperty('ok', false);
     expect(mockedPost).not.toHaveBeenCalled();
   });
+
+  // case: S-478.4
+  it('CI-11: routes --replace-link, --allow-downgrade, and --expected-pin-revision to /packages/registry/install', async () => {
+    mockedPost.mockResolvedValue({
+      installed: [{
+        id: '@alice/demo',
+        version: '1.1.0',
+        primaryKind: 'plugin',
+        source: 'registry',
+        signatureStatus: 'unsigned',
+      }],
+      warnings: [],
+      scope: 'project',
+    });
+
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui });
+    const result = await installCommand.execute(
+      ctx,
+      mockCLIInput({
+        argv: ['@alice/demo@1.1.0'],
+        flags: {
+          'replace-link': true,
+          'allow-downgrade': true,
+          'expected-pin-revision': 'abc123pin',
+        },
+      }),
+    );
+
+    expect(result).not.toHaveProperty('ok');
+    expect(mockedPost).toHaveBeenCalledWith('/packages/registry/install', {
+      spec: '@alice/demo@1.1.0',
+      replaceLink: true,
+      allowDowngrade: true,
+      expectedPinRevision: 'abc123pin',
+      scope: 'project',
+      projectRoot: '/workspace',
+    });
+  });
+
+  // case: S-478.4
+  it('CI-12: rejects invalid flag combinations for registry cutover flags without calling HTTP', async () => {
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui });
+
+    const nonExact = await installCommand.execute(
+      ctx,
+      mockCLIInput({ argv: ['@alice/demo'], flags: { 'replace-link': true } }),
+    );
+    expect(nonExact).toHaveProperty('ok', false);
+
+    const multi = await installCommand.execute(
+      ctx,
+      mockCLIInput({ argv: ['@alice/a@1.0.0', '@alice/b@1.0.0'], flags: { 'allow-downgrade': true } }),
+    );
+    expect(multi).toHaveProperty('ok', false);
+
+    const withReplace = await installCommand.execute(
+      ctx,
+      mockCLIInput({ argv: ['@alice/demo@1.0.0'], flags: { 'replace-link': true, replace: true } }),
+    );
+    expect(withReplace).toHaveProperty('ok', false);
+
+    const withToken = await installCommand.execute(
+      ctx,
+      mockCLIInput({ argv: ['@alice/demo@1.0.0'], flags: { 'replace-link': true, token: 'kbrt_sample_value' } }),
+    );
+    expect(withToken).toHaveProperty('ok', false);
+
+    expect(mockedPost).not.toHaveBeenCalled();
+  });
+
+  // case: S-478.4
+  it('CI-13: renders ADR-0049 diagnostics for KB_CONFLICT and redacts tokens in json and human modes', async () => {
+    const rawToken = ['kbl', 'pat', 'samplevalue12345'].join('_');
+    const envelope = {
+      code: 'KB_CONFLICT',
+      message: `Package changed while using token ${rawToken}.`,
+      hint: 'Re-read pinRevision and retry with --replace-link.',
+    };
+    mockedPost.mockRejectedValue(Object.assign(new Error(envelope.message), { envelope }));
+
+    const { ui } = createCapturedUI();
+    const ctx = createMockContext({ ui });
+    const jsonResult = await installCommand.execute(
+      ctx,
+      mockCLIInput({
+        argv: ['@alice/demo@1.1.0'],
+        flags: { 'replace-link': true, json: true },
+      }),
+    );
+
+    expect(jsonResult).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_CONFLICT',
+        hint: 'Re-read pinRevision and retry with --replace-link.',
+      },
+    });
+    expect(JSON.stringify(jsonResult)).not.toContain(rawToken);
+    expect(JSON.stringify(jsonResult)).toContain('[redacted-token]');
+
+    const humanResult = await installCommand.execute(
+      ctx,
+      mockCLIInput({
+        argv: ['@alice/demo@1.1.0'],
+        flags: { 'replace-link': true, json: false },
+      }),
+    );
+    expect(humanResult).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_CONFLICT',
+        hint: 'Re-read pinRevision and retry with --replace-link.',
+      },
+    });
+    expect(JSON.stringify(humanResult)).not.toContain(rawToken);
+    expect(JSON.stringify(humanResult)).toContain('[redacted-token]');
+  });
+
+  // case: S-478.5
+  it('CI-14: validates cutover flags before /packages/plan and shows trust guidance for unsigned registry installs', async () => {
+    const { ui, captured } = createCapturedUI();
+    const ctx = createMockContext({ ui });
+
+    const invalidBeforePlan = await installCommand.execute(
+      ctx,
+      mockCLIInput({
+        argv: ['@alice/demo'],
+        flags: { 'replace-link': true, 'approve-permissions': true },
+      }),
+    );
+    expect(invalidBeforePlan).toHaveProperty('ok', false);
+    expect(mockedPost).not.toHaveBeenCalled();
+
+    mockedPost.mockResolvedValue({
+      installed: [{
+        id: '@alice/demo',
+        version: '1.1.0',
+        primaryKind: 'plugin',
+        source: 'registry',
+        signatureStatus: 'unsigned',
+      }],
+      warnings: [],
+      scope: 'project',
+    });
+    const okResult = await installCommand.execute(
+      ctx,
+      mockCLIInput({ argv: ['@alice/demo@1.1.0'], flags: { 'replace-link': true } }),
+    );
+    expect(okResult).not.toHaveProperty('ok');
+    expect(JSON.stringify(captured.success)).toContain('Trust required');
+  });
 });

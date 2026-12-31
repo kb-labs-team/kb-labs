@@ -9,6 +9,7 @@ import { platform, getAdapterStatus } from "@kb-labs/core-runtime";
 import {
   createHttpLogger,
   logRequestCompleted,
+  resolveRequestKind,
   createServiceReadyResponse,
   registerOpenAPI,
 } from "@kb-labs/shared-http";
@@ -66,6 +67,8 @@ import {
   type RateLimiter,
   type RbacPluginCatalogStore,
   type RecoveryTokensStore,
+  type AuthorRecoveryCodesStore,
+  type RegistryAuthorService,
   type RoleBindingsStore,
   type RolesStore,
   type SecurityAuditStore,
@@ -91,12 +94,14 @@ import {
   type UserAuthServiceForRoutes,
   type UserAuthRouteDeps,
 } from "./auth/user-routes.js";
+import type { RegistryAuthorRateLimitConfig } from "./auth/registry-author-routes.js";
 import { registerExecuteRoutes } from "./execute/routes.js";
 import { registerLLMGatewayRoutes } from "./llm/routes.js";
 import { createLlmBudgetGuard } from "./llm/budget-guard.js";
 import { registerTelemetryRoutes } from "./telemetry/routes.js";
 import { registerPlatformRoutes } from "./platform/routes.js";
 import { registerGatewayAdminRoutes, type PlatformAdminMeta } from "./platform/admin-routes.js";
+import { registerAuditLogsRoutes } from "./platform/audit-logs-routes.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { registerAggregatedDocsRoutes } from "./docs/routes.js";
 import { HostRegistry } from "./hosts/registry.js";
@@ -230,6 +235,11 @@ export interface UserAuthServerDeps {
   userIdentities?: UserIdentitiesStore;
   authTransactions?: AuthTransactionStore;
   recoveryTokens?: RecoveryTokensStore;
+  authorRecoveryCodes?: AuthorRecoveryCodesStore;
+  registryAuthorService?: RegistryAuthorService;
+  publicSignupEnabled?: boolean;
+  isPublicSignupSuspended?: () => boolean;
+  registryAuthorRateLimit?: RegistryAuthorRateLimitConfig;
   accountResolver?: AccountResolver;
   trustedProxyCidrs?: readonly string[];
   provisioning?: AccountProvisioningConfig;
@@ -278,6 +288,7 @@ export function resolveTrustProxy(raw: string | undefined): boolean | string | s
 export interface GatewayPlatformAdminOptions {
   bootId?: string;
   activeConfigRevision?: string;
+  platformVersion?: string;
   getAdminMeta?: () => Promise<PlatformAdminMeta>;
 }
 
@@ -427,6 +438,7 @@ export async function createServer(
     internalSecret: effectiveInternalSecret,
     webhookManifests,
     hostTokenResolver: hostRegistry,
+    publicSignupEnabled: userAuth?.publicSignupEnabled,
     localSimulatePermissions: config.policy?.localSimulatePermissions,
     ...(userAuth?.projectMemberships ? {
       getLocalSimulatePermissions: async () => {
@@ -579,7 +591,9 @@ export async function createServer(
       url: request.url,
       operation: "http.request",
     });
-    request.kbLogger.debug("HTTP request started");
+    request.kbLogger.debug("HTTP request started", {
+      "http.request_kind": resolveRequestKind(request, reply),
+    });
   });
 
   app.addHook("onSend", async (_request, reply, payload) => {
@@ -699,6 +713,7 @@ export async function createServer(
       projectWsServer,
       {
         localMcpAuth: config.access?.localMcpAuth ?? "required",
+        ...(projectRouting ? { projectRouting } : {}),
         ...(userAuth
           ? {
               pdp: userAuth.pdp,
@@ -819,6 +834,11 @@ export async function createServer(
           authProviderInstances: userAuth.authProviderInstances,
           userIdentities: userAuth.userIdentities,
           recoveryTokens: userAuth.recoveryTokens,
+          authorRecoveryCodes: userAuth.authorRecoveryCodes,
+          registryAuthorService: userAuth.registryAuthorService,
+          publicSignupEnabled: userAuth.publicSignupEnabled,
+          isPublicSignupSuspended: userAuth.isPublicSignupSuspended,
+          registryAuthorRateLimit: userAuth.registryAuthorRateLimit,
           securityAudit: userAuth.securityAudit,
           catalog: userAuth.catalog,
           projectExists: userAuth.projectExists,
@@ -948,6 +968,7 @@ export async function createServer(
       const snapshot = {
         status: llmOk ? (allOk ? "healthy" : "degraded") : "unhealthy",
         version: "1.0",
+        ...(platformAdmin?.platformVersion ? { platformVersion: platformAdmin.platformVersion } : {}),
         bootId,
         activeConfigRevision,
         uptime: Math.floor((Date.now() - startupTime) / 1000),
@@ -972,7 +993,7 @@ export async function createServer(
 
     scope.get<{ Querystring: { fresh?: string } }>(
       "/health",
-      { config: { authScope: 'public', kbRequestKind: "probe" }, schema: { tags: ["System"], summary: "Gateway health check", querystring: { type: 'object', properties: { fresh: { type: 'string' } }, additionalProperties: false }, response: { 200: { type: 'object', properties: { studio: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false }, status: { type: 'string', enum: ['healthy', 'degraded', 'unhealthy'] }, version: { type: 'string' }, bootId: { type: 'string' }, activeConfigRevision: { type: 'string' }, uptime: { type: 'number' }, timestamp: { type: 'string', format: 'date-time' }, adapters: { type: 'object', additionalProperties: { type: 'object', properties: { available: { type: 'boolean' }, latencyMs: { type: 'number' } }, required: ['available'] } }, upstreams: { type: 'object', additionalProperties: { type: 'object', properties: { status: { type: 'string' }, latencyMs: { type: 'number' } }, required: ['status'] } }, projectRuntimes: { type: 'object', properties: { limit: { type: 'number' }, active: { type: 'number' }, runtimes: { type: 'array', items: { type: 'object', properties: { projectId: { type: 'string' }, state: { type: 'string' }, lastUsedAt: { type: 'string', format: 'date-time' }, inflight: { type: 'number' }, restarts: { type: 'number' }, keptRunningSchedules: { type: 'number' } }, required: ['projectId', 'state', 'lastUsedAt', 'inflight', 'restarts'], additionalProperties: false } } }, required: ['limit', 'active', 'runtimes'], additionalProperties: false } }, required: ['status', 'version', 'bootId', 'activeConfigRevision', 'uptime', 'timestamp', 'adapters', 'upstreams'] } } } },
+      { config: { authScope: 'public', kbRequestKind: "probe" }, schema: { tags: ["System"], summary: "Gateway health check", querystring: { type: 'object', properties: { fresh: { type: 'string' } }, additionalProperties: false }, response: { 200: { type: 'object', properties: { studio: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'], additionalProperties: false }, status: { type: 'string', enum: ['healthy', 'degraded', 'unhealthy'] }, version: { type: 'string' }, platformVersion: { type: 'string' }, bootId: { type: 'string' }, activeConfigRevision: { type: 'string' }, uptime: { type: 'number' }, timestamp: { type: 'string', format: 'date-time' }, adapters: { type: 'object', additionalProperties: { type: 'object', properties: { available: { type: 'boolean' }, latencyMs: { type: 'number' } }, required: ['available'] } }, upstreams: { type: 'object', additionalProperties: { type: 'object', properties: { status: { type: 'string' }, latencyMs: { type: 'number' } }, required: ['status'] } }, projectRuntimes: { type: 'object', properties: { limit: { type: 'number' }, active: { type: 'number' }, runtimes: { type: 'array', items: { type: 'object', properties: { projectId: { type: 'string' }, state: { type: 'string' }, lastUsedAt: { type: 'string', format: 'date-time' }, inflight: { type: 'number' }, restarts: { type: 'number' }, keptRunningSchedules: { type: 'number' } }, required: ['projectId', 'state', 'lastUsedAt', 'inflight', 'restarts'], additionalProperties: false } } }, required: ['limit', 'active', 'runtimes'], additionalProperties: false } }, required: ['status', 'version', 'bootId', 'activeConfigRevision', 'uptime', 'timestamp', 'adapters', 'upstreams'] } } } },
       async (request, reply) => {
         if (readinessControlAddress) {reply.header("x-kb-host-active-work-address", readinessControlAddress);}
         const bypassCache = request.query?.fresh === '1' || request.query?.fresh === 'true';
@@ -2908,6 +2929,7 @@ export async function createServer(
       {
         authEnabled: access.authEnabled,
         pdp: userAuth?.pdp,
+        securityAudit: userAuth?.securityAudit,
         catalog: userAuth?.catalog,
         getManifests:
           !userAuth?.catalog && webhookManifests?.length ? () => webhookManifests : undefined,
@@ -2969,6 +2991,14 @@ export async function createServer(
       ...(platformAdmin?.getAdminMeta ? { getAdminMeta: platformAdmin.getAdminMeta } : {}),
       getDocument: () => (app as unknown as { swagger(): { paths?: Record<string, unknown> } }).swagger(),
     });
+    registerAuditLogsRoutes(
+      scope as unknown as Parameters<typeof registerAuditLogsRoutes>[0],
+      {
+        docs: userAuth?.docs,
+        pdp: userAuth?.pdp,
+        authEnabled: access.authEnabled,
+      },
+    );
 
     // Aggregated docs — /openapi-merged.json + /docs-all
     registerAggregatedDocsRoutes(

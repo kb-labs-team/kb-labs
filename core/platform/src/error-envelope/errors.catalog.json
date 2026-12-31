@@ -6,10 +6,14 @@
     "KB_AUTH_NO_BROWSER",
     "KB_CREATE_BIN",
     "KB_CREATE_DOWNLOAD_BASE_URL",
+    "KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY",
     "KB_CREATE_INTERNAL_STARTUP_DEADLINE_UNIX_NANO",
     "KB_CREATE_PROCESS_IDENTITY",
     "KB_CREATE_PRODUCT_UI",
+    "KB_CREATE_REGISTRY",
     "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY",
+    "KB_CREATE_SELF_UPDATE_REEXEC",
+    "KB_DEPLOYMENT_MODE",
     "KB_DEPLOY_BASE_REF",
     "KB_DEVKIT_FAIL_LINES",
     "KB_DEVKIT_REMOTE_CACHE_ACCESS_KEY",
@@ -39,11 +43,13 @@
     "KB_JOURNEY_ADMIN_PASSWORD",
     "KB_JOURNEY_ADMIN_TOKEN",
     "KB_JOURNEY_API_TOKEN",
+    "KB_JOURNEY_BASE_URL",
     "KB_JOURNEY_CLI_PATH",
     "KB_JOURNEY_FAILED_RUN_ID",
     "KB_JOURNEY_HELLO_RUN_ID",
     "KB_JOURNEY_MEMBER_EMAIL",
     "KB_JOURNEY_MEMBER_PASSWORD",
+    "KB_JOURNEY_ORG_ADMIN_PASSWORD",
     "KB_JOURNEY_PLATFORM_ROOT",
     "KB_JOURNEY_PROJECT_B_DIR",
     "KB_JOURNEY_PROJECT_B_ID",
@@ -60,6 +66,7 @@
     "KB_PLATFORM_ROOT",
     "KB_PROJECT_ID",
     "KB_PROJECT_ROOT",
+    "KB_RELEASES_URL",
     "KB_SCENARIO_ANSWERS",
     "KB_SCENARIO_SECRET",
     "KB_SOCKET_HASH",
@@ -70,7 +77,9 @@
     "KB_TELEMETRY",
     "KB_TEST_DEADLINE_SCALE",
     "KB_TEST_REGISTRY_URL",
-    "KB_URL_PASSWORD"
+    "KB_UPDATES_INDEX_URL",
+    "KB_URL_PASSWORD",
+    "KB_ZERO_FLAG_PLATFORM_ROOT"
   ],
   "codes": [
     {
@@ -904,6 +913,17 @@
       "httpStatus": 400
     },
     {
+      "code": "KB_DEVKIT_AUDIT_FAILED",
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Workspace governance audit found active issues.",
+      "hint": "Review the audit findings, fix them or update the baseline only for pre-existing debt, then rerun `kb-devkit audit`.",
+      "httpStatus": 500
+    },
+    {
       "code": "KB_DEVKIT_STANDARDS_VIOLATIONS",
       "area": "runtime",
       "stage": "run",
@@ -935,6 +955,48 @@
       "message": "Adapter {slot} is unavailable: {reason}.",
       "hint": "Start or configure the adapter under adapters.{slot} in kb.config.json.",
       "httpStatus": 500
+    },
+    {
+      "code": "KB_HOST_ACTIVE_WORK",
+      "area": "host",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "The host has active or indeterminate work and cannot be restarted safely.",
+      "hint": "Wait for active work to finish, or rerun with `{interruptCommand}`.",
+      "structuredDetailFields": [
+        "items"
+      ],
+      "requiredStructuredDetailFields": [
+        "items"
+      ],
+      "structuredDetailSchemas": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "id",
+              "owningService"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "owningService": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "httpStatus": 409
     },
     {
       "code": "KB_HOST_ALREADY_RUNNING",
@@ -1003,6 +1065,21 @@
       "structuredDetailFields": ["paths"]
     },
     {
+      "code": "KB_HOST_CONTROL_TIMEOUT",
+      "area": "host",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "The host control request timed out before confirming shutdown; no OS signal was sent.",
+      "hint": "Check host health and active work, or rerun with --interrupt to force a restart.",
+      "structuredDetailFields": [
+        "operation",
+        "timeoutMs"
+      ],
+      "httpStatus": 504
+    },
+    {
       "code": "KB_HOST_CONTROL_UNAUTHORIZED",
       "area": "host",
       "stage": "run",
@@ -1048,6 +1125,22 @@
       "message": "The Gateway identifies as installation {actualInstallationId}, not the active platform root {expectedPlatformRoot} ({expectedInstallationId}).",
       "hint": "Run \"kb-create start --platform-root {expectedPlatformRoot}\" and retry the command.",
       "httpStatus": 500
+    },
+    {
+      "code": "KB_HOST_IDENTITY_UNVERIFIED",
+      "area": "host",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The target host process identity could not be verified; no OS signal was sent.",
+      "hint": "Inspect the recorded PID and platform root ownership before stopping or restarting manually.",
+      "structuredDetailFields": [
+        "pid",
+        "platformRoot",
+        "reason"
+      ],
+      "httpStatus": 409
     },
     {
       "code": "KB_HOST_PROCESS_IDENTITY_STALE",
@@ -1250,6 +1343,38 @@
       "message": "The launcher or CLI version {client} does not match the host version {host}.",
       "hint": "Run \"kb-create update\".",
       "httpStatus": 500
+    },
+    {
+      "code": "KB_INSTALL_DISK_CAPACITY_UNKNOWN",
+      "area": "install",
+      "stage": "preflight",
+      "severity": "warning",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Could not determine free disk space on volume {volume}; continuing under transactional rollback protection.",
+      "hint": "Ensure enough disk space is available on {volume}; the operation will roll back if ENOSPC occurs.",
+      "structuredDetailFields": [
+        "volume",
+        "paths"
+      ],
+      "httpStatus": 200
+    },
+    {
+      "code": "KB_INSTALL_DISK_INSUFFICIENT",
+      "area": "install",
+      "stage": "preflight",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Insufficient disk space on volume {volume}: {requiredMiB} MiB required, {availableMiB} MiB available.",
+      "hint": "Free disk space on {volume} or choose another directory with --platform-root.",
+      "structuredDetailFields": [
+        "volume",
+        "requiredMiB",
+        "availableMiB",
+        "paths"
+      ],
+      "httpStatus": 507
     },
     {
       "code": "KB_INSTALL_GATEWAY_INDEX_UNAVAILABLE",
@@ -3055,10 +3180,52 @@
       "hint": "Correct the reported fields and retry.",
       "structuredDetailFields": [
         "candidates",
+        "configuredSources",
+        "expectedSource",
         "field",
         "inboxCode",
+        "packageId",
+        "reason",
+        "version",
         "waitingSteps"
-      ]
+      ],
+      "structuredDetailSchemas": {
+        "configuredSources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "url"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "expectedSource": {
+          "type": "object",
+          "required": [
+            "kind",
+            "url"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
     },
     {
       "code": "KB_RUNTIME_UNKNOWN_COMMAND",
@@ -3688,6 +3855,39 @@
       "httpStatus": 500
     },
     {
+      "code": "KB_UPDATE_SELF_UPDATE_UNSUPPORTED",
+      "area": "update",
+      "stage": "update",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "Self-update is not supported in this deployment mode.",
+      "hint": "Use the operator update command shown in Administration → Updates.",
+      "httpStatus": 409
+    },
+    {
+      "code": "KB_UPDATE_STALE_PLAN",
+      "area": "update",
+      "stage": "update",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "The release catalog changed since this update was previewed.",
+      "hint": "Refresh Administration → Updates to review the latest catalog and compatibility report before applying.",
+      "httpStatus": 409
+    },
+    {
+      "code": "KB_UPDATE_CONFLICT",
+      "area": "update",
+      "stage": "update",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "Another platform lifecycle operation is already in progress.",
+      "hint": "Wait for the active update or restart to finish before starting another.",
+      "httpStatus": 409
+    },
+    {
       "code": "KB_UPDATE_VERIFY_FAILED",
       "area": "update",
       "stage": "update",
@@ -3811,6 +4011,25 @@
         "failureAttempt",
         "failureMessage",
         "retryInMs"
+      ]
+    },
+    {
+      "code": "WORKER_STATE_CONFLICT",
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "httpStatus": 409,
+      "message": "The worker state changed or conflicts with this action.",
+      "hint": "Refresh the local workers view and retry once the worker is idle.",
+      "structuredDetailFields": [
+        "workerId",
+        "state",
+        "projectId",
+        "runtimeState",
+        "expectedRuntimeGeneration",
+        "runtimeGeneration"
       ]
     },
     {

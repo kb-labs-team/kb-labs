@@ -1045,6 +1045,16 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
     });
     await server.ready();
 
+    let releaseExecution!: () => void;
+    const executionGate = new Promise<void>((resolve) => {
+      releaseExecution = resolve;
+    });
+    const origExecute = executionBackend.execute;
+    vi.spyOn(executionBackend, "execute").mockImplementationOnce(async (req: ExecutionRequest) => {
+      await executionGate;
+      return origExecute(req);
+    });
+
     try {
       const headers = forwardedIdentityHeaders(undefined, INTERNAL_SECRET);
 
@@ -1153,8 +1163,10 @@ describe("ADR-0071 ExecutionAuthority continuity, builtin:shell containment, and
       });
       expect(conflictRes.statusCode).toBe(409);
 
+      releaseExecution();
       await waitForTerminalRun(engine, admittedBody.runId);
     } finally {
+      releaseExecution();
       await server.close();
     }
   });

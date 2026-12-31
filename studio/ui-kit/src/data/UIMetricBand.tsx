@@ -39,7 +39,7 @@ export function UIMetricBand({ items, className }: UIMetricBandProps) {
   const bandStyle = { '--ui-metric-band-cols': String(cols) } as React.CSSProperties;
   return (
     <div className={[styles.container, className].filter(Boolean).join(' ')}>
-      <dl className={styles.band} style={bandStyle}>
+      <dl className={styles.band} data-cols={cols} style={bandStyle}>
         {items.map((item) => {
           const tone = item.tone ?? 'default';
           const valueClass = [styles.valueRow, TONE_CLASS[tone]].filter(Boolean).join(' ');

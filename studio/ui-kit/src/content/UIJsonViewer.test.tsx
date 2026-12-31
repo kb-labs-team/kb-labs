@@ -14,7 +14,9 @@ describe('UIJsonViewer', () => {
   // case: S-121.16
   it('preserves the default preformatted view', () => {
     const { container } = render(<UIJsonViewer data={{ value: 'sample' }} />);
-    expect(container.querySelector('pre')?.style.whiteSpace).toBe('pre');
+    const pre = container.querySelector('pre');
+    expect(pre?.style.whiteSpace).toBe('pre');
+    expect(pre?.style.fontFamily).toContain('var(--font-mono');
   });
 
   // case: S-381.6

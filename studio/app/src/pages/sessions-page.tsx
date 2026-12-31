@@ -14,7 +14,7 @@ import {
   UIEmptyState,
   UIPage,
   UIPageHeader,
-  UISkeleton,
+  UISkeletonList,
   UIStatusMark,
   UITimestamp,
   UITooltip,
@@ -103,7 +103,7 @@ export function SessionsPage() {
         <Link to="/account/tokens">{t('auth.sessions.manageApiTokens', undefined, 'Manage API tokens')}</Link>
       </p>
 
-      {loading && <UISkeleton active avatar lines={4} />}
+      {loading && <UISkeletonList rows={4} avatar="circle" trailing="action" />}
       {error && (
         <div className={styles.formError}>
           <UIAlert variant="error" showIcon message={error} />

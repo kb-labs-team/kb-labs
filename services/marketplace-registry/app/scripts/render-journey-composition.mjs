@@ -16,6 +16,7 @@ function argument(name) {
 const outputRoot = argument('--output');
 const registryUrl = argument('--registry-url');
 const platformSuite = process.argv.includes('--platform-suite');
+const allowPublicSignup = process.argv.includes('--allow-public-signup');
 if (!outputRoot || !registryUrl) {
   process.stderr.write('usage: render-journey-composition.mjs --output <directory> --registry-url <url>\n');
   process.exit(2);
@@ -47,7 +48,7 @@ const clientService = platformSuite ? `  platform:
       - ${JSON.stringify(gatewaySecretPath)}
     environment:
       KB_E2E_REGISTRY_UPSTREAM: ${JSON.stringify(registryUrl)}
-      KB_E2E_REGISTRY_PUBLIC_KEY_B64: ${JSON.stringify(Buffer.from(publicPem).toString('base64'))}
+      KB_E2E_REGISTRY_PUBLIC_KEY_B64: ${JSON.stringify(Buffer.from(publicPem).toString('base64'))}${allowPublicSignup ? '\n      GATEWAY_ALLOW_PUBLIC_SIGNUP: "true"' : ''}
     depends_on:
       marketplace-registry:
         condition: service_started
