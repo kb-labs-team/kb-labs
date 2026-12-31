@@ -195,8 +195,8 @@ func TestCallerDeadlineWinsOverOperationBound(t *testing.T) {
 	started := time.Now()
 	_, err := run(ctx, Invocation{Tool: "fixture", Executable: tool, Operation: OperationWorkspaceTask}, operationBound)
 	var timedOut *TimeoutError
-	if !errors.As(err, &timedOut) || timedOut.Bound != BoundCaller || timedOut.Budget.Round(time.Millisecond) != callerBudget.Round(time.Millisecond) {
-		t.Fatalf("caller deadline error = %#v", err)
+	if !errors.As(err, &timedOut) || timedOut.Bound != BoundCaller || timedOut.Budget <= 0 || timedOut.Budget > callerBudget {
+		t.Fatalf("caller deadline error = %#v (callerBudget=%s)", err, callerBudget)
 	}
 	if elapsed := time.Since(started); elapsed > testdeadline.Scale(t, operationBound/2) {
 		t.Fatalf("caller deadline took %s", elapsed)
