@@ -183,7 +183,6 @@ type Preset struct {
 	ESLint      ESLintRules      `yaml:"eslint"`
 	Structure   StructureRules   `yaml:"structure"`
 	Deps        DepsRules        `yaml:"dependencies"`
-	Go          GoRules          `yaml:"go"`
 }
 
 // PackageJSONRules defines requirements for package.json.
@@ -223,10 +222,8 @@ type StructureRules struct {
 
 // DepsRules defines dependency analysis rules.
 type DepsRules struct {
-	CheckLinks              bool `yaml:"check_links"`
-	CheckUnused             bool `yaml:"check_unused"`
-	CheckCircular           bool `yaml:"check_circular"`
-	CheckVersionConsistency bool `yaml:"check_version_consistency"`
+	CheckLinks    bool `yaml:"check_links"`
+	CheckCircular bool `yaml:"check_circular"`
 
 	// AllowedKbDeps is an allowlist of @kb-labs/* dependencies the package
 	// is permitted to import (both via package.json and source code).
@@ -249,11 +246,6 @@ type DepsRules struct {
 	AllowedImports   []string `yaml:"allowed_imports"`
 	ForbiddenImports []string `yaml:"forbidden_imports"`
 	IsolatePeers     bool     `yaml:"isolate_peers"`
-}
-
-// GoRules defines rules for Go packages.
-type GoRules struct {
-	MinVersion string `yaml:"min_version"`
 }
 
 // ─── Scaffolding ─────────────────────────────────────────────────────────────

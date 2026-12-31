@@ -72,6 +72,8 @@ export const PERMISSIONS = Object.freeze({
   LOGS_READ: 'logs:read',
   /** Perform administrative mutations on Marketplace Registry (ADR-0063). */
   REGISTRY_ADMIN: 'registry:admin',
+  /** Publish and manage own packages in Marketplace Registry (ADR-0063). */
+  REGISTRY_PUBLISH: 'registry:publish',
 } as const);
 
 /**

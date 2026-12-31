@@ -107,7 +107,7 @@ jobs:
         run: node scripts/ci/ci-clean-machine-lanes-check.mjs --hygiene-only
       - name: Run CI workflow and affected-selection regression tests
         if: steps.draft-route.outputs.docs_only != 'true'
-        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/nightly-schedule-gate.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs scripts/ci/ci-job-metrics.test.mjs scripts/ci/ci-clean-machine-lanes-check.test.mjs scripts/ci/sweep-verify-refs.test.mjs
+        run: node --test scripts/ci/filter-ci-only-affected-paths.test.mjs scripts/ci/ci-pr-lanes.test.mjs scripts/ci/master-smoke-workflow.test.mjs scripts/ci/platform-e2e-workflow.test.mjs scripts/ci/nightly-full-workspace.test.mjs scripts/ci/nightly-schedule-gate.test.mjs scripts/ci/affected-pr-gate.test.mjs scripts/ci/launcher-contract-selector.test.mjs scripts/ci/affected-test-shards.test.mjs scripts/ci/affected-check-zones.test.mjs scripts/ci/warm-build-artifact.test.mjs scripts/ci/warm-build-lookup.test.cjs scripts/ci/devkit-cas-build-only.test.mjs scripts/ci/affected-selection-cli.integration.test.mjs scripts/ci/import-warm-build.test.mjs scripts/ci/run-affected-advisory.test.mjs scripts/ci/remote-verify-workflow.test.mjs scripts/ci/ci-job-metrics.test.mjs scripts/ci/ci-clean-machine-lanes-check.test.mjs scripts/ci/prune-gh-caches.test.mjs scripts/ci/sweep-verify-refs.test.mjs
 
   # Run release preflight only when changed inputs can affect packaging.
   affected-release-preflight:
@@ -802,6 +802,7 @@ jobs:
         if: matrix.empty != true && matrix.zone == 'go-tools'
         with:
           go-version: '1.26.12'
+          cache: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         if: matrix.empty != true
         with:
@@ -884,10 +885,6 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        if: matrix.empty != true && matrix.zone == 'go-tools'
-        with:
-          go-version: '1.26.12'
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         if: matrix.empty != true
         with:

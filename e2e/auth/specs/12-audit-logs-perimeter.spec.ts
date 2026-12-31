@@ -1,6 +1,6 @@
 /**
  * Domain E2E perimeter matrix for unified actor-attributed logs and audit trail.
- * Claims: @S-478.3, @S-478.5, @S-478.8
+ * Claims: @S-479.3, @S-479.5, @S-479.8
  *
  * Executed against a live secured Gateway + project-runtime + MCP stack. ZERO mocking.
  */
@@ -66,7 +66,7 @@ async function resolveAdminCredentials(request: Parameters<typeof loginUserCooki
   return cachedAdminCredentials
 }
 
-test('secondary org-admin owner mutation rolls back and records durable denial @S-478.3', async ({ request }) => {
+test('secondary org-admin owner mutation rolls back and records durable denial @S-479.3', async ({ request }) => {
   test.skip((!ORG_ADMIN_PASSWORD && !OWNER_PASSWORD) || !OWNER_USER_ID, 'Requires live secured Gateway fixtures')
   const creds = await resolveAdminCredentials(request)
   const admin = await loginUserCookie(request, GATEWAY_URL, creds.orgAdmin)
@@ -86,7 +86,7 @@ test('secondary org-admin owner mutation rolls back and records durable denial @
   expect(payload.logs.some((r) => r.origin === 'platform' && r.outcome === 'denied' && r.errorCode === 'KB_AUTH_OWNER_PROTECTED')).toBe(true)
 })
 
-test('PAT MCP tool call records credentialId synchronously without leaking PAT or arguments @S-478.5', async ({ request }) => {
+test('PAT MCP tool call records credentialId synchronously without leaking PAT or arguments @S-479.5', async ({ request }) => {
   test.skip(!VASYA_PAT || !ORG_ADMIN_PASSWORD, 'Requires live PAT and org-admin fixtures')
   const secretArg = `mcp-perimeter-secret-${Date.now()}`
 
@@ -120,7 +120,7 @@ test('PAT MCP tool call records credentialId synchronously without leaking PAT o
   expect(payload.logs.some((r) => r.event === 'mcp.tool.call' && Boolean(r.credentialId))).toBe(true)
 })
 
-test('enforces audit:read vs logs:read vs users:read, project scope, and cross-tenant isolation across all 7 REST log routes @S-478.8', async ({ request }) => {
+test('enforces audit:read vs logs:read vs users:read, project scope, and cross-tenant isolation across all 7 REST log routes @S-479.8', async ({ request }) => {
   test.skip(!ORG_ADMIN_PASSWORD && !OWNER_PASSWORD, 'Requires live secured Gateway fixtures')
   const creds = await resolveAdminCredentials(request)
 

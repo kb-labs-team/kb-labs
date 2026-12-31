@@ -94,7 +94,7 @@ function unwrapData<T>(payload: unknown): T {
   return payload as T;
 }
 
-describe("Gateway unified actor-attributed logs and audit API (S-478)", () => {
+describe("Gateway unified actor-attributed logs and audit API (S-479)", () => {
   let tempRoot: string;
   let docs: ReturnType<typeof createInMemoryDocumentDatabase>;
   let app: Awaited<ReturnType<typeof createServer>>;
@@ -278,7 +278,7 @@ describe("Gateway unified actor-attributed logs and audit API (S-478)", () => {
     return { cookie: cookieHeader(cookies), csrf: csrfEntry?.[1] ?? "" };
   }
 
-  // case: S-478.1
+  // case: S-479.1
   it("records failed login as anonymous denied without password and successful login as user success in logs", async () => {
     const wrongPass = "wrong-password-sentinel-999";
     const failRes = await app.inject({
@@ -303,7 +303,7 @@ describe("Gateway unified actor-attributed logs and audit API (S-478)", () => {
     expect(payload.logs.some((r) => r.origin === "platform" && r.actorType === "user" && r.outcome === "success" && Boolean(r.actorLabel))).toBe(true);
   });
 
-  // case: S-478.2
+  // case: S-479.2
   it("records confirmed RBAC create, update with compact diff, binding, and delete preserving targetLabel in logs", async () => {
     const admin = await loginAs(orgAdminEmail, orgAdminPassword);
     const csrfHeaders = {
@@ -369,7 +369,7 @@ describe("Gateway unified actor-attributed logs and audit API (S-478)", () => {
     ).toBe(true);
   });
 
-  // case: S-478.3
+  // case: S-479.3
   it("persists durable KB_AUTH_OWNER_PROTECTED denial in logs when secondary org-admin attempts disabling Owner", async () => {
     const admin = await loginAs(orgAdminEmail, orgAdminPassword);
     const disableRes = await app.inject({
@@ -396,8 +396,8 @@ describe("Gateway unified actor-attributed logs and audit API (S-478)", () => {
     expect(payload.logs.some((r) => r.errorCode === "KB_AUTH_OWNER_PROTECTED" && r.origin === "platform")).toBe(true);
   });
 
-  // case: S-478.7
-  // case: S-478.8
+  // case: S-479.7
+  // case: S-479.8
   it("enforces audit:read vs users:read and exposes server-side /api/v1/admin/logs/export with truncation metadata", async () => {
     const reader = await loginAs(usersReadOnlyEmail, usersReadOnlyPassword);
     const deniedLogs = await app.inject({
@@ -427,7 +427,7 @@ describe("Gateway unified actor-attributed logs and audit API (S-478)", () => {
     expect(typeof exported.limit).toBe("number");
   });
 
-  // case: S-478.7
+  // case: S-479.7
   it("scopes audit:read-only callers to origin=platform even when origin param is omitted", async () => {
     await docs.insertOne("logs", {
       logId: "plugin-tech-log-1",
@@ -512,7 +512,7 @@ describe("Gateway unified actor-attributed logs and audit API (S-478)", () => {
     expect(emptyOrigin.json()).toMatchObject({ error: { code: "KB_RUNTIME_INPUT_INVALID" } });
   });
 
-  // case: S-478.8
+  // case: S-479.8
   it("denies logs:read-only access to platform target in /related and omits platform records from correlated results", async () => {
     const admin = await loginAs(orgAdminEmail, orgAdminPassword);
     await docs.insertOne("logs", {

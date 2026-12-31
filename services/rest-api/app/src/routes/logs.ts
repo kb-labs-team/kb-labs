@@ -1374,7 +1374,7 @@ export async function registerLogRoutes(
         };
 
         // Paginate and filter by RBAC BEFORE applying the summary candidate limit.
-        // Never forward `origin: 'platform'` security audit events to the LLM (`S-478.8`).
+        // Never forward `origin: 'platform'` security audit events to the LLM (`S-479.8`).
         const authorizedLogs = await scanAuthorizedLogs(query, scope, {
           maxAuthorized: 1000,
           pageSize: 1000,

@@ -25,6 +25,7 @@ import {
   type QualityWindow,
 } from '../../contracts/index.js';
 import { ArchitectureView } from '../components/ArchitectureView';
+import { AuditView } from '../components/AuditView';
 import { HotspotsView } from '../components/HotspotsView';
 import { OverviewView } from '../components/OverviewView';
 import { SettingsView } from '../components/SettingsView';
@@ -150,6 +151,7 @@ export default function QualityOverview({ initialSearch }: QualityOverviewProps 
         filter: null,
         file: null,
         standard: null,
+        rule: null,
         q: null,
         ...extra,
       });
@@ -249,6 +251,7 @@ export default function QualityOverview({ initialSearch }: QualityOverviewProps 
           filter: null,
           file: null,
           standard: null,
+          rule: null,
           q: null,
         });
       }}
@@ -317,6 +320,18 @@ export default function QualityOverview({ initialSearch }: QualityOverviewProps 
               refreshToken={refreshToken}
               onUpdateParams={updateParams}
               onAfterMutate={() => void overviewQuery.refetch()}
+            />
+          ),
+        },
+        {
+          key: 'audit',
+          label: t('tabs.audit', undefined, 'Audit'),
+          children: (
+            <AuditView
+              urlFilter={params.filter}
+              urlRule={params.rule}
+              refreshToken={refreshToken}
+              onUpdateParams={updateParams}
             />
           ),
         },

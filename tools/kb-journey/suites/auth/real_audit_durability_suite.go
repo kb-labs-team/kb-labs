@@ -20,7 +20,7 @@ import (
 
 // AuditDurabilityConfig configures the real binary-backed Go Journey suite
 // proving crash/SIGKILL durability, declarative expiresAt retention cleanup,
-// and anti-spoofing provenance enforcement for S-478.9.
+// and anti-spoofing provenance enforcement for S-479.9.
 type AuditDurabilityConfig struct {
 	RepoRoot     string
 	KBCreateBin  string
@@ -95,12 +95,12 @@ func normalizeAuditDurabilityConfig(cfg AuditDurabilityConfig) AuditDurabilityCo
 	return out
 }
 
-// NewAuditDurabilitySuite returns the binary-backed Go Journey suite claiming S-478.9.
+// NewAuditDurabilitySuite returns the binary-backed Go Journey suite claiming S-479.9.
 func NewAuditDurabilitySuite(cfg AuditDurabilityConfig) *cases.Suite {
 	resolved := normalizeAuditDurabilityConfig(cfg)
 	suite := cases.NewSuite("audit-durability-retention-and-anti-spoof")
 
-	suite.Step("audit-durability-retention-and-anti-spoof", []string{"S-478.9"}, func(ctx *cases.Context) error {
+	suite.Step("audit-durability-retention-and-anti-spoof", []string{"S-479.9"}, func(ctx *cases.Context) error {
 		return runAuditDurabilityRetentionAndAntiSpoof(ctx, resolved)
 	})
 
@@ -109,13 +109,13 @@ func NewAuditDurabilitySuite(cfg AuditDurabilityConfig) *cases.Suite {
 
 func runAuditDurabilityRetentionAndAntiSpoof(ctx *cases.Context, cfg AuditDurabilityConfig) error {
 	if cfg.PlatformRoot == "" {
-		return fmt.Errorf("S-478.9 requires a real installed KB Labs platformRoot (KB_PLATFORM_ROOT)")
+		return fmt.Errorf("S-479.9 requires a real installed KB Labs platformRoot (KB_PLATFORM_ROOT)")
 	}
 	if cfg.KBCreateBin == "" {
-		return fmt.Errorf("S-478.9 requires a real kb-create binary (KB_CREATE_BIN)")
+		return fmt.Errorf("S-479.9 requires a real kb-create binary (KB_CREATE_BIN)")
 	}
 	if cfg.OrgAdminPass == "" {
-		return fmt.Errorf("S-478.9 requires KB_JOURNEY_ORG_ADMIN_PASSWORD")
+		return fmt.Errorf("S-479.9 requires KB_JOURNEY_ORG_ADMIN_PASSWORD")
 	}
 
 	// 1. Ensure declarative retention.rules are configured in kb.config.jsonc:

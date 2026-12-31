@@ -20,6 +20,7 @@ import {
   formatZoneAndDir,
   getProviderLabel,
   parseQualitySearch,
+  resolveAuditFilter,
   resolveHotspotFilter,
   resolveStandardsFilter,
   splitFilePath,
@@ -74,6 +75,7 @@ function renderProviderLabels(locale: SupportedStudioLocale): string {
 
 describe('quality-helpers', () => {
   // case: S-475.5
+  // case: S-475.8
   it('preserves unknown query params and removes null/empty/default values in buildQualitySearch', () => {
     const next = buildQualitySearch('?from=activity&tab=hotspots&zone=core&q=old', {
       zone: null,
@@ -88,15 +90,27 @@ describe('quality-helpers', () => {
 
     expect(buildQualitySearch('?tab=standards', { tab: 'overview', window: '30d' })).toBe('');
     expect(parseQualitySearch('?tab=invalid&window=999d')).toMatchObject({ tab: 'overview', window: '30d' });
+    expect(parseQualitySearch('?tab=audit&filter=warning&rule=AUDIT_STALE_CI_ZONE_PATH')).toMatchObject({
+      tab: 'audit',
+      filter: 'warning',
+      rule: 'AUDIT_STALE_CI_ZONE_PATH',
+    });
   });
 
   // case: S-475.5
+  // case: S-475.8
   it('resolves standards and hotspot filters across Git and non-Git workspaces', () => {
     expect(resolveStandardsFilter('breached')).toBe('breached');
     expect(resolveStandardsFilter('under-ceiling')).toBe('under-ceiling');
     expect(resolveStandardsFilter('enforced')).toBe('enforced');
     expect(resolveStandardsFilter('unknown')).toBe('all');
     expect(resolveStandardsFilter(null)).toBe('all');
+
+    expect(resolveAuditFilter('active')).toBe('active');
+    expect(resolveAuditFilter('baselined')).toBe('baselined');
+    expect(resolveAuditFilter('all')).toBe('all');
+    expect(resolveAuditFilter('invalid')).toBe('active');
+    expect(resolveAuditFilter(null)).toBe('active');
 
     expect(resolveHotspotFilter('fastest-growing', true)).toBe('fastest-growing');
     expect(resolveHotspotFilter('invalid', true)).toBe('all');

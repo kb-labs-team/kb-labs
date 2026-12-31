@@ -15,8 +15,8 @@ func TestAuditDurabilitySuiteRegistration(t *testing.T) {
 	if len(steps) != 1 {
 		t.Fatalf("expected 1 flow step in audit-durability-retention-and-anti-spoof, got %d", len(steps))
 	}
-	if len(steps[0].ClaimIDs) != 1 || steps[0].ClaimIDs[0] != "S-478.9" {
-		t.Fatalf("expected flow step to claim [S-478.9], got %v", steps[0].ClaimIDs)
+	if len(steps[0].ClaimIDs) != 1 || steps[0].ClaimIDs[0] != "S-479.9" {
+		t.Fatalf("expected flow step to claim [S-479.9], got %v", steps[0].ClaimIDs)
 	}
 }
 

@@ -21,8 +21,14 @@ export {
   type TranslateFn,
 } from './quality-i18n';
 
-export type QualityTabKey = 'overview' | 'architecture' | 'hotspots' | 'standards';
+export type QualityTabKey =
+  | 'overview'
+  | 'architecture'
+  | 'hotspots'
+  | 'standards'
+  | 'audit';
 export type StandardsFilterKind = 'all' | 'breached' | 'under-ceiling' | 'enforced';
+export type AuditScopeFilter = 'active' | 'baselined' | 'all';
 
 export interface QualityUrlParams {
   view: 'settings' | null;
@@ -32,11 +38,18 @@ export interface QualityUrlParams {
   filter: string | null;
   file: string | null;
   standard: string | null;
+  rule: string | null;
   q: string | null;
 }
 
 const VALID_WINDOWS = new Set<QualityWindow>(['7d', '30d', '90d']);
-const VALID_TABS = new Set<QualityTabKey>(['overview', 'architecture', 'hotspots', 'standards']);
+const VALID_TABS = new Set<QualityTabKey>([
+  'overview',
+  'architecture',
+  'hotspots',
+  'standards',
+  'audit',
+]);
 const VALID_HOTSPOT_FILTERS = new Set<HotspotFilterKind>([
   'all',
   'overheating',
@@ -48,6 +61,11 @@ const VALID_STANDARDS_FILTERS = new Set<StandardsFilterKind>([
   'breached',
   'under-ceiling',
   'enforced',
+]);
+const VALID_AUDIT_FILTERS = new Set<AuditScopeFilter>([
+  'active',
+  'baselined',
+  'all',
 ]);
 
 function readNonEmptyParam(sp: URLSearchParams, key: string): string | null {
@@ -68,6 +86,7 @@ export function parseQualitySearch(rawSearch: string): QualityUrlParams {
     filter: readNonEmptyParam(sp, 'filter'),
     file: readNonEmptyParam(sp, 'file'),
     standard: readNonEmptyParam(sp, 'standard'),
+    rule: readNonEmptyParam(sp, 'rule'),
     q: readNonEmptyParam(sp, 'q'),
   };
 }
@@ -167,6 +186,13 @@ export function resolveStandardsFilter(rawFilter: string | null): StandardsFilte
     return rawFilter as StandardsFilterKind;
   }
   return 'all';
+}
+
+export function resolveAuditFilter(rawFilter: string | null): AuditScopeFilter {
+  if (rawFilter && VALID_AUDIT_FILTERS.has(rawFilter as AuditScopeFilter)) {
+    return rawFilter as AuditScopeFilter;
+  }
+  return 'active';
 }
 
 export function formatSignedDelta(

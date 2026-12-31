@@ -115,6 +115,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
+          cache: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
@@ -203,6 +204,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
+          cache: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
@@ -242,7 +244,7 @@ jobs:
           writeFileSync(changedFile, JSON.stringify(['devkit.yaml']));
           const raw = execFileSync('./tools/kb-devkit/kb-devkit', ['affected', '--changed-files-file', changedFile, '--json'], { encoding: 'utf8' });
           const parsed = JSON.parse(raw);
-          const list = parsed.data?.unitTestPackages ?? [];
+          const list = parsed.data?.testPackages ?? [];
           const names = [...new Set(list.filter((p) => typeof p === 'string' && p))].sort();
           const idx = Number(process.env.SHARD_INDEX) - 1;
           const total = Number(process.env.SHARD_TOTAL);
@@ -276,6 +278,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
+          cache: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
@@ -503,6 +506,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         with:
           go-version: '1.26.12'
+          cache: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           name: go-tools
@@ -538,3 +542,26 @@ jobs:
     with:
       checkout-ref: ${{ inputs.checkout-ref || github.sha }}
       dist-artifact: workspace-dist-${{ inputs.checkout-ref || github.sha }}
+
+  prune-caches:
+    name: Maintenance / Prune stale Actions caches
+    needs: [build]
+    if: always() && github.ref == 'refs/heads/master' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - name: Prune stale GitHub Actions caches
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci/prune-gh-caches.mjs --repo "${{ github.repository }}"

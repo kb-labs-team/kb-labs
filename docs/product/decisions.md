@@ -2272,7 +2272,7 @@ Affected cases: S-440, S-441, S-442, S-443, S-444, S-445, S-446, S-447, S-448.
 - **Permissions and scoped reading:** Introduce `audit:read` (org + project scope; granted to `org-admin` and `project-admin` built-ins) and `logs:read` (org + project scope; granted to `org-admin` and `project-admin`). All log read endpoints (Gateway `GET /api/v1/admin/logs`, `GET /api/v1/admin/logs/export`, and all 7 REST `/logs*` routes) route through a single `ScopedLogReader` backed directly by persistence (cursor pagination, no 2000-row `HybridLogReader` cap, mandatory `tenantId`/`projectId` scoping, and AI summarization excludes `origin: 'platform'` security events).
 - **Studio and CLI UX:** Studio adds `/admin/audit` (EN/RU, Collection & Inspector archetype, 0 primary CTAs, URL-synced filters with `actorId` user picker and windowed search, server-side streaming `Export JSON` with explicit cap/truncation notice, honest 6 states including local mode banner, desktop/tablet/mobile parity without horizontal scroll on `390px`, and inspector link to correlated technical logs gated on `logs:read`) plus `Actions | All logs` mode in project `/observability/logs`. CLI extends `kb logs query` with `--actor-id`, `--event`, `--outcome`, `--target-id`, `--json` (routing through Gateway in secured mode).
 
-Cases: S-478 (related: S-253, S-270, S-378, S-400, S-401, S-402, S-403). References: ADR-0049, ADR-0061, ADR-0062, ADR-0063, D49.
+Cases: S-479 (related: S-253, S-270, S-378, S-400, S-401, S-402, S-403). References: ADR-0049, ADR-0061, ADR-0062, ADR-0063, D49.
 
 ## 2026-12-29
 

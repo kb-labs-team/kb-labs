@@ -2136,12 +2136,33 @@ importers:
 
   e2e/auth:
     devDependencies:
+      '@kb-labs/core-contracts':
+        specifier: workspace:*
+        version: link:../../core/contracts
       '@kb-labs/core-platform':
         specifier: workspace:*
         version: link:../../core/platform
+      '@kb-labs/core-project-registry':
+        specifier: workspace:*
+        version: link:../../core/project-registry
       '@kb-labs/e2e-shared':
         specifier: workspace:*
         version: link:../shared
+      '@kb-labs/gateway-app':
+        specifier: workspace:*
+        version: link:../../services/gateway/app
+      '@kb-labs/gateway-auth':
+        specifier: workspace:*
+        version: link:../../services/gateway/auth
+      '@kb-labs/host-app':
+        specifier: workspace:*
+        version: link:../../services/host/app
+      '@kb-labs/plugin-execution':
+        specifier: workspace:*
+        version: link:../../core/plugin-execution
+      '@kb-labs/shared-http':
+        specifier: workspace:*
+        version: link:../../shared/http
       '@playwright/test':
         specifier: ^1.52.0
         version: 1.59.1

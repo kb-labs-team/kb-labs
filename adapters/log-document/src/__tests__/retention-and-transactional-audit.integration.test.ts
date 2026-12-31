@@ -48,7 +48,7 @@ describe('DocumentLogPersistence retention.rules, transactional append, and curs
     await rm(tempDir, { recursive: true, force: true });
   });
 
-  // case: S-478.9
+  // case: S-479.9
   it('computes expiresAt via first-match-wins retention.rules so short info TTL never deletes auth/rbac info events', async () => {
     const now = Date.now();
     const persistence = new DocumentLogPersistence({
@@ -112,7 +112,7 @@ describe('DocumentLogPersistence retention.rules, transactional append, and curs
     }
   });
 
-  // case: S-478.9
+  // case: S-479.9
   it('supports awaitable transactional append({ tx }) preserving commit, rollback, and post-rollback denial writes', async () => {
     const persistence = new DocumentLogPersistence({
       documentDatabase: docs,
@@ -165,7 +165,7 @@ describe('DocumentLogPersistence retention.rules, transactional append, and curs
     }
   });
 
-  // case: S-478.7
+  // case: S-479.7
   it('paginates deterministically past 2,500 persisted records using cursor (timestamp DESC, logId DESC)', async () => {
     const persistence = new DocumentLogPersistence({
       documentDatabase: docs,
@@ -210,7 +210,7 @@ describe('DocumentLogPersistence retention.rules, transactional append, and curs
     }
   });
 
-  // case: S-478.9
+  // case: S-479.9
   it('runs cleanup safely across two concurrent SQLite handles on the same database file', async () => {
     const docs2 = createSqliteDocumentDatabase({ filename: dbPath, ttlSweepIntervalMs: 0 });
     const p1 = new DocumentLogPersistence({
@@ -238,7 +238,7 @@ describe('DocumentLogPersistence retention.rules, transactional append, and curs
     }
   });
 
-  // case: S-478.9
+  // case: S-479.9
   it('marks newly written unlimited records with retentionUnlimited and migrates legacy docs using their true rule', async () => {
     const now = Date.now();
     const persistence = new DocumentLogPersistence({

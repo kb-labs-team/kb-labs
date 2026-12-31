@@ -266,6 +266,65 @@ export interface StandardsResponse {
   standards: QualityStandardEntry[];
 }
 
+export type AuditDetectorId =
+  | 'dead-checks'
+  | 'uncovered-surface'
+  | 'zone-drift'
+  | 'ci-semantics';
+
+export type AuditSeverity = 'error' | 'warning' | 'info';
+
+export interface AuditFinding {
+  id: string;
+  detector: AuditDetectorId;
+  severity: AuditSeverity;
+  target: string;
+  file?: string;
+  line?: number;
+  message: string;
+  fix?: string;
+  fingerprint: string;
+  baselined: boolean;
+}
+
+export interface AuditDetectorSummary {
+  id: AuditDetectorId;
+  status: 'clean' | 'warning' | 'error';
+  errors: number;
+  warnings: number;
+  info: number;
+  baselined: number;
+  findings: AuditFinding[];
+}
+
+export interface AuditSummary {
+  total: number;
+  errors: number;
+  warnings: number;
+  info: number;
+  baselined: number;
+  staleBaseline: number;
+  detectorsTotal: number;
+  detectorsClean: number;
+  byDetector: Record<AuditDetectorId, number>;
+}
+
+export interface AuditResponse {
+  status: 'ready' | 'unavailable' | 'error';
+  available: boolean;
+  reason?: string;
+  checkedAt: string;
+  scannedSha?: string;
+  cached: boolean;
+  ok: boolean;
+  strict: boolean;
+  baselinePath?: string;
+  detectors: AuditDetectorSummary[];
+  findings: AuditFinding[];
+  staleBaselineEntries: string[];
+  summary: AuditSummary;
+}
+
 export interface TrackBHistoryEntry {
   id?: string;
   branch: string;

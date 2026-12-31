@@ -1,5 +1,5 @@
 /**
- * Live unmocked Studio Audit & Actor Logs E2E spec for S-478.10.
+ * Live unmocked Studio Audit & Actor Logs E2E spec for S-479.10.
  *
  * ZERO route mocking (`page.route` / `context.route` forbidden).
  * Uses `waitUntil: 'domcontentloaded'` because Studio keeps SSE streams open.
@@ -58,7 +58,7 @@ async function csrfHeader(page: Page): Promise<Record<string, string>> {
   return csrf ? { 'X-CSRF-Token': csrf, Origin: GATEWAY_URL, 'Sec-Fetch-Site': 'same-origin' } : {}
 }
 
-test('Studio /admin/audit renders calm hierarchy, filters, RBAC diff drawer, EN/RU switch, project Actions|All logs, and responsive mobile list @S-478.10', async ({ page, context }) => {
+test('Studio /admin/audit renders calm hierarchy, filters, RBAC diff drawer, EN/RU switch, project Actions|All logs, and responsive mobile list @S-479.10', async ({ page, context }) => {
   test.setTimeout(90_000)
   test.skip(!ORG_ADMIN_PASSWORD, 'Requires live secured Gateway credentials (KB_AUDIT_ORG_ADMIN_PASSWORD)')
 

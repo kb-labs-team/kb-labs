@@ -19,7 +19,8 @@ import {
 import { createInvalidInputError } from '../utils/index.js';
 import { getQualityBrief } from './brief-service.js';
 import { publishGovernanceMilestone } from './activity-governance.js';
-import { evaluateDevkitProvider } from './devkit-provider.js';
+import { computeAuditCacheStamp } from './devkit-audit.js';
+import { computeDevkitCacheStamp, evaluateDevkitProvider } from './devkit-provider.js';
 import { buildHotspotEntries } from './git-telemetry.js';
 import { evaluateKnipProvider } from './knip-provider.js';
 import {
@@ -61,8 +62,13 @@ export async function refreshQualityProviders(
   const headSha = headRes?.ok && headRes.stdout.trim() ? headRes.stdout.trim() : undefined;
 
   if (target === 'devkit' || target === 'all') {
+    const devkitStamp = await computeDevkitCacheStamp(env, headSha);
+    const auditStamp = await computeAuditCacheStamp(env, headSha);
     await env.cache?.delete(CACHE_KEYS.DEVKIT_CHECK).catch(() => undefined);
     await env.cache?.delete(CACHE_KEYS.DEVKIT_DEPS).catch(() => undefined);
+    await env.cache?.delete(CACHE_KEYS.DEVKIT_AUDIT).catch(() => undefined);
+    await env.cache?.delete(`${CACHE_KEYS.DEVKIT_AUDIT}:${devkitStamp}`).catch(() => undefined);
+    await env.cache?.delete(`${CACHE_KEYS.DEVKIT_AUDIT}:${auditStamp}`).catch(() => undefined);
     await evaluateDevkitProvider(env, policy, headSha, true);
   }
   if (target === 'knip' || target === 'all') {

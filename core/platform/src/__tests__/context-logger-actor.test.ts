@@ -32,8 +32,8 @@ function createCapturingLogger(): { logger: ILogger; records: LogRecord[] } {
   return { logger: make(), records };
 }
 
-describe('ContextLogger actor attribution and anti-spoofing (S-478)', () => {
-  // case: S-478.1
+describe('ContextLogger actor attribution and anti-spoofing (S-479)', () => {
+  // case: S-479.1
   it('declares actor, project, and tenant fields in LOG_CONTEXT_FIELDS', () => {
     expect(LOG_CONTEXT_FIELDS).toContain('tenantId');
     expect(LOG_CONTEXT_FIELDS).toContain('projectId');
@@ -42,7 +42,7 @@ describe('ContextLogger actor attribution and anti-spoofing (S-478)', () => {
     expect(LOG_CONTEXT_FIELDS).toContain('actorLabel');
   });
 
-  // case: S-478.1
+  // case: S-479.1
   it('inherits tenantId, projectId, actorId, actorType, and actorLabel parent-first', () => {
     const { logger, records } = createCapturingLogger();
     const root = createContextLogger(logger, {
@@ -78,7 +78,7 @@ describe('ContextLogger actor attribution and anti-spoofing (S-478)', () => {
     });
   });
 
-  // case: S-478.4
+  // case: S-479.4
   it('does not inherit per-event fields (event, outcome, targetType, targetId, targetLabel, errorCode) into child loggers', () => {
     const { logger, records } = createCapturingLogger();
     const parent = createContextLogger(logger, {
@@ -111,7 +111,7 @@ describe('ContextLogger actor attribution and anti-spoofing (S-478)', () => {
     expect(records[0]!.fields.outcome).toBe('failure');
   });
 
-  // case: S-478.9
+  // case: S-479.9
   it('forces origin=plugin on plugin loggers and blocks spoofing platform identity or origin via meta', () => {
     const { logger, records } = createCapturingLogger();
     const pluginLogger = createContextLogger(logger, {
@@ -153,7 +153,7 @@ describe('ContextLogger actor attribution and anti-spoofing (S-478)', () => {
     });
   });
 
-  // case: S-478.5
+  // case: S-479.5
   it('redacts registered sensitive values before emitting log records', () => {
     const { logger, records } = createCapturingLogger();
     const ctxLogger = createContextLogger(logger, {

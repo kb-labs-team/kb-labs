@@ -80,7 +80,7 @@ function makeSeededLogReader(records: LogRecord[]): ILogReader {
   };
 }
 
-describe('REST /logs* ScopedLogReader and permission enforcement (S-478)', () => {
+describe('REST /logs* ScopedLogReader and permission enforcement (S-479)', () => {
   let app: FastifyInstance;
   let records: LogRecord[];
   let llmCompleteSpy: ReturnType<typeof vi.fn>;
@@ -138,7 +138,7 @@ describe('REST /logs* ScopedLogReader and permission enforcement (S-478)', () =>
     vi.restoreAllMocks();
   });
 
-  // case: S-478.8
+  // case: S-479.8
   it('denies users holding only users:read without logs:read on REST /logs*', async () => {
     const usersOnlyHeaders = forwardedIdentityHeaders(
       {
@@ -160,7 +160,7 @@ describe('REST /logs* ScopedLogReader and permission enforcement (S-478)', () =>
     expect(res.json()).toMatchObject({ error: { code: 'KB_AUTH_FORBIDDEN' } });
   });
 
-  // case: S-478.8
+  // case: S-479.8
   it('enforces tenantId scoping across query, getById, related, and stats', async () => {
     const tenantAHeaders = forwardedIdentityHeaders(
       {
@@ -195,7 +195,7 @@ describe('REST /logs* ScopedLogReader and permission enforcement (S-478)', () =>
     expect(relatedRes.body).not.toContain('log-tenant-b-secret');
   });
 
-  // case: S-478.8
+  // case: S-479.8
   it('never sends origin=platform security events to LLM in POST /api/v1/logs/summarize', async () => {
     const tenantAHeaders = forwardedIdentityHeaders(
       {

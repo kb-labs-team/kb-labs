@@ -2,6 +2,7 @@ export { default as overviewHandler } from './handlers/overview-handler.js';
 export { default as architectureHandler } from './handlers/architecture-handler.js';
 export { default as hotspotsHandler } from './handlers/hotspots-handler.js';
 export { default as standardsHandler } from './handlers/standards-handler.js';
+export { default as auditHandler } from './handlers/audit-handler.js';
 export { default as historyHandler } from './handlers/history-handler.js';
 export { default as settingsGetHandler } from './handlers/settings-get-handler.js';
 export { default as providersRefreshHandler } from './handlers/providers-refresh-handler.js';

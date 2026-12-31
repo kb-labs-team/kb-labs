@@ -2,7 +2,7 @@
  * @module @kb-labs/gateway-auth/security-audit-store
  *
  * Append-only security audit writer backed directly by the unified `logs`
- * collection (`origin: 'platform'`, ADR-0063 + S-478).
+ * collection (`origin: 'platform'`, ADR-0063 + S-479).
  * Supports transactional `append(input, { tx })` so IAM mutations and audit
  * events commit/roll back atomically, and redacts secret fields (`INV-08`).
  */
