@@ -324,6 +324,27 @@ test('S-375.1 waits for uploaded same-run artifacts in GitHub API before downloa
   assert.match(workflow.slice(verifyIdx), /--channel "\$CHANNEL"/);
 });
 
+test('S-375.1 ships plugins/release dist and sets up Node 24 and Go 1.26.12 before candidate verification', () => {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const workflow = readFileSync(resolve(repoRoot, '.github/workflows/release-build-candidate.yml'), 'utf8');
+  const uploadIdx = workflow.indexOf('name: Upload built release verifier dist');
+  const downloadIdx = workflow.indexOf('name: Download built release verifier dist for S-375.1 verification');
+  const nodeIdx = workflow.indexOf('name: Setup Node 24 for S-375.1 verification');
+  const goIdx = workflow.indexOf('name: Setup Go for S-375.1 launcher seal check');
+  const verifyIdx = workflow.indexOf('name: Verify same-run candidate artifact API digests and contents');
+
+  assert.ok(uploadIdx >= 0 && downloadIdx > uploadIdx && nodeIdx > downloadIdx && goIdx > nodeIdx && verifyIdx > goIdx);
+  assert.match(workflow.slice(uploadIdx, workflow.indexOf('candidate-acceptance:', uploadIdx)), /name:\s*release-verifier-dist-\$\{\{\s*inputs\.candidate_id\s*\}\}/);
+  assert.match(workflow.slice(uploadIdx, workflow.indexOf('candidate-acceptance:', uploadIdx)), /path:\s*plugins\/release\/dist/);
+  assert.match(workflow.slice(downloadIdx, nodeIdx), /RELEASE_PREFLIGHT_COVERAGE:\s*hosted-only/);
+  assert.match(workflow.slice(downloadIdx, nodeIdx), /name:\s*release-verifier-dist-\$\{\{\s*inputs\.candidate_id\s*\}\}/);
+  assert.match(workflow.slice(downloadIdx, nodeIdx), /path:\s*plugins\/release\/dist/);
+  assert.match(workflow.slice(nodeIdx, goIdx), /RELEASE_PREFLIGHT_COVERAGE:\s*hosted-only/);
+  assert.match(workflow.slice(nodeIdx, goIdx), /node-version:\s*24/);
+  assert.match(workflow.slice(goIdx, verifyIdx), /RELEASE_PREFLIGHT_COVERAGE:\s*hosted-only/);
+  assert.match(workflow.slice(goIdx, verifyIdx), /go-version:\s*'1\.26\.12'/);
+});
+
 test('S-375.1 validateMarketplaceArtifact accepts canary source on canary and fails closed across channels', () => {
   const EXPECTED_PLUGINS = [
     '@kb-labs/mind', '@kb-labs/agents', '@kb-labs/commit',
