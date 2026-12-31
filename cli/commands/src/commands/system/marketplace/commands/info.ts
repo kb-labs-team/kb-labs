@@ -28,6 +28,64 @@ interface InstalledEntry {
   studioRoute?: string;
 }
 
+interface RegistryCatalogFallback {
+  handle: string;
+  name: string;
+  primaryKind?: string;
+  stableVersion?: string;
+  trust?: string;
+  meta?: {
+    identity?: string;
+    version?: string;
+    permissions?: string[];
+  };
+  versions?: Array<{
+    version?: string;
+    integrity?: string;
+    primaryKind?: string;
+    signatureStatus?: string;
+    meta?: { permissions?: string[] };
+  }>;
+}
+
+function parseCatalogHandleAndName(packageId: string): { handle: string; name: string } | null {
+  const trimmed = packageId.trim();
+  const slashIndex = trimmed.indexOf('/');
+  if (slashIndex <= 0 || slashIndex === trimmed.length - 1 || trimmed.indexOf('/', slashIndex + 1) !== -1) {
+    return null;
+  }
+  const handle = trimmed.slice(0, slashIndex).replace(/^@/, '');
+  const name = trimmed.slice(slashIndex + 1);
+  return handle && name ? { handle, name } : null;
+}
+
+async function fetchCatalogFallback(packageId: string): Promise<InstalledEntry | null> {
+  const parsed = parseCatalogHandleAndName(packageId);
+  if (!parsed) { return null; }
+  try {
+    const entry = await get<RegistryCatalogFallback>(
+      `/registry/catalog/packages/${encodeURIComponent(parsed.handle)}/${encodeURIComponent(parsed.name)}`,
+    );
+    if (!entry || typeof entry !== 'object') { return null; }
+    const latest = entry.versions?.[0];
+    const version = entry.stableVersion ?? entry.meta?.version ?? latest?.version ?? '';
+    const permissions = entry.meta?.permissions ?? latest?.meta?.permissions;
+    return {
+      id: entry.meta?.identity || `${entry.handle}/${entry.name}`,
+      version,
+      primaryKind: entry.primaryKind ?? latest?.primaryKind ?? 'plugin',
+      source: 'registry',
+      enabled: false,
+      ...(entry.trust ? { trust: entry.trust } : {}),
+      ...(latest?.integrity ? { integrity: latest.integrity } : {}),
+      ...(latest?.signatureStatus ? { signatureStatus: latest.signatureStatus } : {}),
+      ...(Array.isArray(permissions) && permissions.length > 0 ? { permissions } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default defineCommand<unknown, InfoInput, { package: InstalledEntry | null; trustCommand?: string }>({
   id: 'marketplace:info',
   description: 'Inspect package metadata, trust status, and Studio routes',
@@ -52,7 +110,11 @@ export default defineCommand<unknown, InfoInput, { package: InstalledEntry | nul
         const query: Record<string, string> = { scope: scopeCtx.scope };
         if (scopeCtx.projectRoot) { query.projectRoot = scopeCtx.projectRoot; }
         const list = await get<{ entries?: InstalledEntry[]; packages?: InstalledEntry[] }>('/packages', query);
-        const match = (list.entries ?? list.packages ?? []).find((entry) => entry.id === packageId) ?? null;
+        let match = (list.entries ?? list.packages ?? []).find((entry) => entry.id === packageId) ?? null;
+
+        if (!match) {
+          match = await fetchCatalogFallback(packageId);
+        }
 
         if (!match) {
           if (!flags.json) {

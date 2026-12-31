@@ -64,4 +64,29 @@ describe('scaffold template resolution', () => {
     expect(page).toContain('useAsyncAction');
     expect(page).not.toContain("from 'antd");
   });
+
+  it('generates a valid test import and build config for standalone plugins', async () => {
+    const templatesRoot = join(fileURLToPath(new URL('../../templates', import.meta.url)));
+    const entity = await loadEntity(templatesRoot, 'plugin');
+    const result = await build({
+      entity,
+      selectedBlockIds: ['base', 'cli'],
+      context: {
+        name: 'demo',
+        scope: '@alice',
+        vars: { description: 'Demo plugin', license: 'MIT', mode: 'standalone' },
+        blocks: ['base', 'cli'],
+        mode: 'standalone',
+        versions: { sdk: '2.0.0', devkit: '2.0.0' },
+      },
+    });
+
+    const helloTest = result.files.find((f) => f.path === 'src/core/tests/hello.test.ts')!.contents;
+    expect(helloTest).toContain("from '../hello.js'");
+    expect(helloTest).not.toContain("from '../src/hello.js'");
+
+    const tsupConfig = result.files.find((f) => f.path === 'tsup.config.ts')!.contents;
+    expect(tsupConfig).toContain("'!src/**/*.test.ts'");
+    expect(tsupConfig).toContain('dts: { resolve: true }');
+  });
 });

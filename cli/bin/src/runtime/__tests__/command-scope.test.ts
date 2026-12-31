@@ -76,6 +76,20 @@ describe('bootstrap command scope resolution', () => {
       {},
       false,
     )).toBe('platform');
+    expect(resolveProjectScope(
+      { type: 'ambiguous', input: ['ops'], candidates: ['docs', 'logs'] },
+      { help: true },
+      ['ops'],
+      {},
+      true,
+    )).toBe('required');
+    expect(resolveProjectScope(
+      { type: 'ambiguous', input: ['ops'], candidates: ['docs', 'logs'] },
+      { help: true },
+      ['ops'],
+      {},
+      false,
+    )).toBe('platform');
   });
 
   it('lets only registered platform/project scope selectors override project context', () => {

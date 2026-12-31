@@ -39,7 +39,7 @@ import {
   readContainedJsonStrict,
   readManifestCache,
 } from '@kb-labs/marketplace-core';
-import type { InstallResultEntry, RegistryCatalogPackage, RegistryCatalogSummary, ScopeContext } from '@kb-labs/marketplace-contracts';
+import type { InstallResultEntry, QueryScopeContext, RegistryCatalogPackage, RegistryCatalogSummary, ScopeContext } from '@kb-labs/marketplace-contracts';
 import { RegistryCatalogClientError } from '@kb-labs/marketplace-npm';
 import {
   isOwnerReauthenticatedHeaders,
@@ -762,6 +762,111 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     }
   });
 
+function extractFirstStudioRoute(manifest: unknown): string | undefined {
+  if (!manifest || typeof manifest !== 'object') { return undefined; }
+  const studio = (manifest as Record<string, unknown>).studio;
+  if (!studio || typeof studio !== 'object') { return undefined; }
+  const pages = (studio as Record<string, unknown>).pages;
+  if (!Array.isArray(pages)) { return undefined; }
+  const firstPage = pages[0];
+  if (!firstPage || typeof firstPage !== 'object') { return undefined; }
+  const route = (firstPage as Record<string, unknown>).route;
+  return typeof route === 'string' && route.trim().length > 0 ? route.trim() : undefined;
+}
+
+async function enrichInstalledEntryDetails<
+  T extends {
+    id?: string;
+    scope?: string;
+    integrity?: string;
+    link?: string;
+    resolvedPath?: string;
+    permissions?: string[];
+    studioRoute?: string;
+  },
+>(
+  marketplace: FastifyInstance['marketplace'],
+  ctx: QueryScopeContext,
+  entry: T,
+): Promise<T & { permissions?: string[]; studioRoute?: string }> {
+  const existingPermissions = Array.isArray(entry.permissions) ? entry.permissions : undefined;
+  const existingStudioRoute = typeof entry.studioRoute === 'string' && entry.studioRoute.trim().length > 0
+    ? entry.studioRoute.trim()
+    : undefined;
+  if (existingPermissions && existingStudioRoute) {
+    return entry;
+  }
+
+  const svc = marketplace as unknown as {
+    getPlatformRoot?: () => string;
+    resolveEntryPath?: (scopeRoot: string, item: T) => Promise<string | undefined>;
+    roots?: { platformRoot?: string };
+  };
+  const entryScope: 'platform' | 'project' = entry.scope === 'project'
+    ? 'project'
+    : (entry.scope === 'platform' ? 'platform' : (ctx.scope === 'project' ? 'project' : 'platform'));
+  let scopeRoot: string | undefined;
+  if (entryScope === 'project') {
+    scopeRoot = ctx.projectRoot ? path.resolve(ctx.projectRoot) : undefined;
+  } else {
+    const platformRoot = typeof svc.getPlatformRoot === 'function'
+      ? svc.getPlatformRoot()
+      : svc.roots?.platformRoot;
+    scopeRoot = platformRoot ? path.resolve(platformRoot) : undefined;
+  }
+
+  let permissions = existingPermissions;
+  let studioRoute = existingStudioRoute;
+
+  if (scopeRoot) {
+    let rawPackagePath = typeof entry.link === 'string' && entry.link.length > 0
+      ? entry.link
+      : (typeof entry.resolvedPath === 'string' && entry.resolvedPath.length > 0 ? entry.resolvedPath : undefined);
+    if (!rawPackagePath && typeof svc.resolveEntryPath === 'function') {
+      rawPackagePath = await svc.resolveEntryPath(scopeRoot, entry).catch(() => undefined);
+    }
+    if (rawPackagePath) {
+      const candidateRoot = path.isAbsolute(rawPackagePath)
+        ? rawPackagePath
+        : path.resolve(scopeRoot, rawPackagePath);
+      const discovered = await loadContainedPluginManifest(candidateRoot).catch(() => null);
+      if (discovered?.kind === 'manifest') {
+        if (!permissions) {
+          const labels = extractPermissionLabels(discovered.manifest.permissions);
+          if (labels.length > 0) { permissions = labels; }
+        }
+        if (!studioRoute) {
+          studioRoute = extractFirstStudioRoute(discovered.manifest);
+        }
+      }
+    }
+    if ((!permissions || !studioRoute) && typeof entry.id === 'string') {
+      const cache = await readManifestCache(scopeRoot, entryScope).catch(() => null);
+      const cacheEntry = cache?.entries?.[entry.id];
+      if (
+        cacheEntry?.manifest
+        && typeof entry.integrity === 'string'
+        && entry.integrity.length > 0
+        && cacheEntry.integrity === entry.integrity
+      ) {
+        if (!permissions) {
+          const labels = extractPermissionLabels(cacheEntry.manifest.permissions);
+          if (labels.length > 0) { permissions = labels; }
+        }
+        if (!studioRoute) {
+          studioRoute = extractFirstStudioRoute(cacheEntry.manifest);
+        }
+      }
+    }
+  }
+
+  return {
+    ...entry,
+    ...(permissions !== undefined ? { permissions } : {}),
+    ...(studioRoute !== undefined ? { studioRoute } : {}),
+  };
+}
+
   // GET /packages — list installed packages
   app.get('/packages', {
     schema: {
@@ -780,9 +885,12 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
     const query = request.query as Record<string, unknown>;
     const ctx = parseQueryScope(query);
     const kind = typeof query.kind === 'string' ? (query.kind as EntityKind) : undefined;
-    const entries = await app.observability.observeOperation(
+    const rawEntries = await app.observability.observeOperation(
       'marketplace.list',
       () => app.marketplace.list(ctx, kind ? { kind } : undefined),
+    );
+    const entries = await Promise.all(
+      rawEntries.map((entry) => enrichInstalledEntryDetails(app.marketplace, ctx, entry)),
     );
     return reply.send({ entries, total: entries.length });
   });

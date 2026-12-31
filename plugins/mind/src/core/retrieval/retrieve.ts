@@ -51,8 +51,12 @@ export async function retrieve(input: RetrieveInput, services: MindServices): Pr
   // Two orthogonal, optional query bridges (each one LLM call):
   //  - HyDE rewrites the VECTOR text (a hypothetical answer sits near the chunks);
   //  - expansion augments the BM25 (LEXICAL) text with related identifiers/synonyms.
-  const vectorText = input.hyde ? await hypotheticalDocument(input.text, services.llm) : input.text;
-  const lexicalText = input.expand ? await expandQuery(input.text, services.llm) : input.text;
+  const vectorText = input.hyde && services.llm
+    ? await hypotheticalDocument(input.text, services.llm)
+    : input.text;
+  const lexicalText = input.expand && services.llm
+    ? await expandQuery(input.text, services.llm)
+    : input.text;
 
   const bm25 = bm25Search(manifest.chunks, lexicalText, candidateLimit);
   const vector = await vectorSearch(

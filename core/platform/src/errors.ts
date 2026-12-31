@@ -89,7 +89,7 @@ export function getAdapterConfigurationCommand(slot: string): string {
     vectorStore: '@kb-labs/adapters-qdrant',
   };
   const adapterPackage = packages[slot] ?? `@kb-labs/adapters-${slot.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;
-  return `kb adapter bind ${slot} ${adapterPackage}`;
+  return `kb marketplace bind ${slot} ${adapterPackage}`;
 }
 
 /** A project config attempted to set adapter bindings or options. */
