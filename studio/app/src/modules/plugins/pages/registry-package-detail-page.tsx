@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import styles from '../components/marketplace-detail.module.css';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { UIAlert, UIButton, UICard, UIEmptyState, UIIcon, UIPage, UIPageHeader, UISkeletonDetail, UITabs } from '@kb-labs/studio-ui-kit';
 import { usePlatformAdapters, usePlatformPlugins, usePlatformUpdates, useProjectPlugins, type MarketplaceInstalledPackage } from '@kb-labs/studio-data-client';
 import { useDataSources } from '@/providers/data-sources-provider';
@@ -14,6 +14,7 @@ import { useAuth } from '@/auth/auth-provider';
 import { getStudioAccess } from '@/auth/studio-access';
 import { MarketplaceBackLink, MarketplacePackageOverview, permissionLabels } from '../components/marketplace-detail-helpers';
 import { MarketplaceInstallDialog, type MarketplaceInstallRequest } from '../components/marketplace-install-dialog';
+import { PackageVersionsTab } from '../components/package-versions-tab';
 import { PluginMarkdownContent } from '../components/plugin-detail/plugin-markdown-content';
 import { canManagePackage } from '../model/marketplace-access';
 import { evaluatePlatformCompatibility, getPackageKind } from '../model/marketplace-catalog';
@@ -22,6 +23,7 @@ export function RegistryPackageDetailPage() {
   const { locale, t } = useLocale();
   const { handle = '', name = '' } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { marketplaceRegistry, marketplaceInventory, projectPlugins, plugins: pluginsSource, platform } = useDataSources();
   const { projectId } = useProjectContext();
   const manifestI18n = useManifestI18nBundle(projectId, locale);
@@ -82,8 +84,8 @@ export function RegistryPackageDetailPage() {
     ? registry.plugins.find((entry) => entry.pluginId === item.meta.identity)?.pages.find((entry) => !entry.route.includes(':'))
     : undefined;
   const inventoryReady = kind === 'plugin'
-    ? (!!projectId && !plugins.isLoading && !plugins.isError) || (!platformPlugins.isLoading && !platformPlugins.isError)
-    : !adapters.isLoading && !adapters.isError;
+    ? (Boolean(projectId) ? plugins.isSuccess : true) && platformPlugins.isSuccess
+    : adapters.isSuccess;
   const kindLabel = kind === 'plugin'
     ? t('plugins.kind.plugin', undefined, 'Plugin')
     : kind === 'adapter'
@@ -150,9 +152,41 @@ export function RegistryPackageDetailPage() {
           { key: 'permissions', label: t('plugins.common.permissions', undefined, 'Permissions'), children: <UICard title={t('plugins.detail.declaredPermissions', undefined, 'Declared permissions')}>
             {item.meta.permissions?.length ? <ul>{item.meta.permissions.map((permission) => <li key={permission}>{permission}</li>)}</ul> : t('plugins.detail.noPermissionsDeclared', undefined, 'No permissions declared.')}
           </UICard> },
-          { key: 'versions', label: t('plugins.common.versions', undefined, 'Versions'), children: <UICard title={t('plugins.detail.publishedVersions', undefined, 'Published versions')}>
-            {item.versions.length ? <ul>{item.versions.map((version) => <li key={version.version}>{version.version} · {version.publishedAt}</li>)}</ul> : t('plugins.detail.noVersionHistory', undefined, 'No version history supplied.')}
-          </UICard> },
+          { key: 'versions', label: t('plugins.common.versions', undefined, 'Versions'), children: (
+            <PackageVersionsTab
+              packageId={item.meta.identity}
+              packageName={displayName}
+              kind={kind === 'adapter' ? 'adapter' : 'plugin'}
+              scope={installed?.scope ?? (kind === 'adapter' ? 'platform' : 'project')}
+              projectId={projectId}
+              installedVersion={installed?.version}
+              installedSource={installed?.source}
+              installedPinRevision={installed?.pinRevision}
+              isLocalLink={Boolean(installed && (installed.source === 'local' || installed.link))}
+              stableVersion={item.stableVersion}
+              channels={item.channels}
+              deprecated={item.deprecated}
+              deprecateMessage={item.deprecateMessage}
+              trust={item.trust}
+              trustedInstallAvailable={trust.isSuccess && trust.data?.trustedInstallAvailable === true}
+              inventoryReady={inventoryReady}
+              canMutate={Boolean(kind && canManagePackage(auth, kind))}
+              versions={item.versions}
+              historyStatus="ready"
+              permissionDiffUnavailable={Boolean((installed && !installedManifest) || !Array.isArray(item.meta.permissions))}
+              onRefresh={async () => {
+                await Promise.all([
+                  pkg.refetch(),
+                  ...(kind === 'plugin' ? [plugins.refetch(), platformPlugins.refetch()] : [adapters.refetch()]),
+                ]);
+              }}
+              onMutationSuccess={() => {
+                void queryClient.invalidateQueries({ queryKey: ['marketplace'] });
+                void queryClient.invalidateQueries({ queryKey: ['projectPlugins'] });
+                void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
+              }}
+            />
+          ) },
         ]} />}>
         {compatibilityIssue && (
           <UIAlert

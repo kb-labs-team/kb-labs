@@ -218,13 +218,19 @@ export interface RegistryCatalogSummary {
   fullName: string;
   identity?: string;
   version: string;
+  stableVersion?: string;
+  channels?: Record<string, { version: string; updatedAt: string; revision?: number }>;
+  deprecated?: boolean;
+  deprecateMessage?: string;
   primaryKind: EntityKind;
   description?: string;
+  keywords?: string[];
   featured?: boolean;
   badges?: string[];
   trust?: string;
   installs?: number;
   compatibility?: RegistryCatalogCompatibility;
+  publishedAt?: string;
 }
 
 export interface RegistryCatalogMeta {
@@ -246,8 +252,11 @@ export interface RegistryCatalogVersion {
   visibility?: string;
   yanked?: boolean;
   yankReason?: string;
+  deprecated?: boolean;
+  deprecateMessage?: string;
   sizeBytes?: number;
   releaseNotes?: string;
+  signatureStatus?: 'verified' | 'unsigned' | 'invalid';
   meta?: RegistryCatalogMeta;
 }
 

@@ -20,6 +20,7 @@ export interface MarketplaceRemovalRequest {
   name: string;
   kind?: PackageKind;
   scope?: 'project' | 'platform';
+  projectId?: string | null;
   activeSlots?: string[];
   stagedSlots?: string[];
   shadowsPlatform?: boolean;
@@ -39,7 +40,8 @@ export function MarketplaceRemovalDialog({ request, onClose }: {
   const scope: 'project' | 'platform' = request?.scope ?? 'project';
   const isPlatform = scope === 'platform' || kind === 'adapter';
   const canRemove = canManageInstalledPackage(auth, kind, isPlatform ? 'platform' : 'project');
-  const { projectId } = useProjectContext();
+  const { projectId: activeProjectId } = useProjectContext();
+  const projectId = request?.projectId ?? activeProjectId;
   const { data: projects } = useProjects(sources.projects);
   const queryClient = useQueryClient();
   const submitted = useRef(false);

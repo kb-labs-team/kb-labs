@@ -168,12 +168,27 @@ export function MarketplaceDiscover({ query, kind, source, returnTo, onResultCou
     };
   };
 
-  const mergedPlugins = new Map<string, MarketplaceInstalledPackage>();
+  const projectPluginMap = new Map<string, MarketplaceInstalledPackage>();
+  for (const item of installedPlugins.data ?? []) {
+    if (item.scope !== 'platform') {
+      projectPluginMap.set(item.id, item);
+    }
+  }
+  const platformPluginMap = new Map<string, MarketplaceInstalledPackage>();
   for (const item of installedPlatformPlugins.data ?? []) {
-    mergedPlugins.set(item.id, item);
+    platformPluginMap.set(item.id, item);
   }
   for (const item of installedPlugins.data ?? []) {
-    mergedPlugins.set(item.id, item);
+    if (item.scope === 'platform' && !platformPluginMap.has(item.id)) {
+      platformPluginMap.set(item.id, item);
+    }
+  }
+  const mergedPlugins = new Map<string, MarketplaceInstalledPackage>();
+  for (const [id, item] of platformPluginMap) {
+    mergedPlugins.set(id, item);
+  }
+  for (const [id, item] of projectPluginMap) {
+    mergedPlugins.set(id, item);
   }
 
   const activeRegistryError = registryNotConfigured
@@ -209,15 +224,34 @@ export function MarketplaceDiscover({ query, kind, source, returnTo, onResultCou
   };
 
   function itemState(item: CatalogItem) {
+    const projectEntry = item.kind === 'plugin' ? projectPluginMap.get(item.identity) : undefined;
+    const platformEntry = item.kind === 'plugin' ? platformPluginMap.get(item.identity) : undefined;
+    const installedBoth = Boolean(projectEntry && platformEntry);
     const entry = item.kind === 'plugin'
-      ? mergedPlugins.get(item.identity)
+      ? (projectEntry ?? platformEntry)
       : installedAdapters.data?.find(candidate => candidate.id === item.identity);
+    const targetStableVersion = item.source === 'registry' ? item.stableVersion : item.version;
+    const projectOutdated = Boolean(
+      projectEntry
+      && !(projectEntry.source === 'local' || projectEntry.link)
+      && targetStableVersion
+      && isUpdateAvailable(projectEntry.version, targetStableVersion),
+    );
+    const platformOutdated = Boolean(
+      platformEntry
+      && !(platformEntry.source === 'local' || platformEntry.link)
+      && targetStableVersion
+      && isUpdateAvailable(platformEntry.version, targetStableVersion),
+    );
+    const updateEntry = projectOutdated ? projectEntry : (platformOutdated ? platformEntry : undefined);
+    const isLocalLink = Boolean(entry && (entry.source === 'local' || entry.link));
     const registered = item.kind === 'plugin' ? studioRegistry.plugins.find(plugin => plugin.pluginId === item.identity) : undefined;
     const page = entry?.enabled ? registered?.pages.find(p => !p.route.includes(':')) : undefined;
     const icon = resolvePackageIcon(item.icon, registered?.menus[0]?.icon, registered?.pages[0]?.icon);
     const permitted = canManagePackage(auth, item.kind);
-    const canManageEntry = entry
-      ? canManageInstalledPackage(auth, item.kind, entry.scope === 'platform' || item.kind === 'adapter' ? 'platform' : 'project')
+    const scopeTarget = updateEntry ?? entry;
+    const canManageEntry = scopeTarget
+      ? canManageInstalledPackage(auth, item.kind, scopeTarget.scope === 'platform' || item.kind === 'adapter' ? 'platform' : 'project')
       : false;
     const inventoryLoading = item.kind === 'plugin'
       ? (Boolean(projectId) && installedPlugins.isLoading) || installedPlatformPlugins.isLoading
@@ -228,7 +262,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo, onResultCou
     const detailHref = item.source === 'registry'
       ? `${item.detailPath}?returnTo=${encodeURIComponent(returnTo)}`
       : packageDetailPath(item.identity, returnTo);
-    return { entry, page, icon, permitted, canManageEntry, inventoryLoading, available, detailHref };
+    return { entry, updateEntry, installedBoth, isLocalLink, targetStableVersion, page, icon, permitted, canManageEntry, inventoryLoading, available, detailHref };
   }
 
   async function handleUpdate(item: CatalogItem) {
@@ -315,9 +349,16 @@ export function MarketplaceDiscover({ query, kind, source, returnTo, onResultCou
           queryKey: ['marketplace', 'registry', summary.handle, summary.name],
           queryFn: () => sources.marketplaceRegistry.getPackage(summary.handle, summary.name),
         });
+        const targetVersion = item.stableVersion ?? pkg.stableVersion ?? pkg.channels?.stable?.version ?? pkg.meta.version;
+        const targetEntry = item.kind === 'plugin' ? (projectPluginMap.get(item.identity) ?? platformPluginMap.get(item.identity)) : undefined;
         setRequest({
-          kind: item.kind, identity: pkg.meta.identity, name: item.name, version: pkg.meta.version,
-          source: 'registry', trusted,
+          kind: item.kind,
+          identity: pkg.meta.identity,
+          name: item.name,
+          version: targetVersion,
+          source: 'registry',
+          trusted,
+          ...(targetEntry ? { isUpdate: true } : {}),
           ...(pkg.meta.permissions ? { permissions: pkg.meta.permissions } : {}),
           ...(previousPermissions !== undefined ? { previousPermissions } : {}),
           ...(() => {
@@ -538,23 +579,31 @@ export function MarketplaceDiscover({ query, kind, source, returnTo, onResultCou
             const kindLabel = item.kind === "plugin"
               ? t("plugins.kind.plugin", undefined, "Plugin")
               : t("plugins.kind.adapter", undefined, "Adapter");
+            // Compare against non-yanked stable channel pointer per inventory scope independently.
+            const targetStableVersion = state.targetStableVersion;
             const isOutdated = Boolean(
-              state.entry
+              state.available
+              && state.updateEntry
               && item.kind === "plugin"
-              && isUpdateAvailable(state.entry.version, item.version),
+              && targetStableVersion,
             );
-            const canUpdate = isOutdated && state.canManageEntry;
+            // Platform Registry updates cannot be sent through the project-scoped install dialog.
+            const canUpdate = isOutdated && state.canManageEntry && !(item.source === "registry" && state.updateEntry?.scope === "platform");
             const originLabel = item.source === "gateway"
               ? t("plugins.source.localInstallation", undefined, "Available on this installation")
               : item.publisher || t("plugins.source.registry", undefined, "Registry");
             const statusText = state.entry
-              ? state.entry.enabled === false
-                ? t("plugins.common.disabled", undefined, "Disabled")
-                : state.entry.scope === "platform" && !state.canManageEntry
-                  ? t("plugins.installed.platformManaged", undefined, "Platform-managed")
-                  : state.entry.scope === "platform"
-                    ? t("plugins.discover.installedPlatform", undefined, "Installed · Platform")
-                    : t("plugins.discover.installedProject", undefined, "Installed · Project")
+              ? state.isLocalLink
+                ? t("plugins.discover.installedLocalLink", undefined, "Local link")
+                : state.entry.enabled === false
+                  ? t("plugins.common.disabled", undefined, "Disabled")
+                  : state.installedBoth
+                    ? t("plugins.discover.installedBoth", undefined, "Installed · Project + Platform")
+                    : state.entry.scope === "platform" && !state.canManageEntry
+                      ? t("plugins.installed.platformManaged", undefined, "Platform-managed")
+                      : state.entry.scope === "platform"
+                        ? t("plugins.discover.installedPlatform", undefined, "Installed · Platform")
+                        : t("plugins.discover.installedProject", undefined, "Installed · Project")
               : originLabel;
 
             const compatibilityIssue = evaluatePlatformCompatibility(item.compatibility, currentPlatformVersion);
@@ -645,7 +694,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo, onResultCou
                           <span className={styles.statusWarningText}>{trustBadgeLabel}</span>
                         </span>
                       </UITooltip>
-                    ) : canUpdate ? (
+                    ) : isOutdated && state.canManageEntry ? (
                       <span className={styles.updateBadge}>
                         {t("plugins.discover.updateAvailable", undefined, "Update available")}
                       </span>
@@ -672,7 +721,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo, onResultCou
                                 <UIButton
                                   size="small"
                                   variant="primary"
-                                  aria-label={t("plugins.discover.updateAria", { name: item.name, version: item.version }, "Update {name} to v{version}")}
+                                  aria-label={t("plugins.discover.updateAria", { name: item.name, version: targetStableVersion ?? item.version }, "Update {name} to v{version}")}
                                   disabled
                                 >
                                   {t("plugins.common.update", undefined, "Update")}
@@ -683,7 +732,7 @@ export function MarketplaceDiscover({ query, kind, source, returnTo, onResultCou
                             <UIButton
                               size="small"
                               variant="primary"
-                              aria-label={t("plugins.discover.updateAria", { name: item.name, version: item.version }, "Update {name} to v{version}")}
+                              aria-label={t("plugins.discover.updateAria", { name: item.name, version: targetStableVersion ?? item.version }, "Update {name} to v{version}")}
                               disabled={(getKindDescriptor(item.kind).targetScope === "project" && state.entry.scope === "project" && !projectId) || (item.source === "registry" && !trusted)}
                               loading={updatingId === item.identity || reviewing === item.identity}
                               onClick={() => {

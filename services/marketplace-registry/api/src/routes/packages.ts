@@ -298,6 +298,28 @@ export function registerPackageRoutes(
     },
   );
 
+  // ── Public: get visibility-filtered, semver-sorted version history ───────
+  app.get<{ Params: { handle: string; name: string } }>(
+    '/api/v1/packages/:handle/:name/versions',
+    { config: { registryAccess: 'public' } },
+    async (req, reply) => {
+      const { handle, name } = req.params;
+      const entry = await registry.getEntry(handle, name);
+      if (!entry) { return reply.code(404).send({ error: 'Package not found' }); }
+
+      const token = extractShareToken(req);
+      const resolvedToken = token ? await registry.resolveShareToken(token) : null;
+      const callerNs = resolveRegistryPrincipalId(req.authContext);
+
+      if (!registry.canAccess(entry, callerNs, resolvedToken)) {
+        return reply.code(403).send({ error: 'Access denied' });
+      }
+      const history = registry.getVersionHistoryView(entry, callerNs, resolvedToken);
+      if (!history) { return reply.code(403).send({ error: 'Access denied' }); }
+      return reply.send(history);
+    },
+  );
+
   // ── Auth: promote package channel pointer ────────────────────────────────
   app.post<{ Params: { handle: string; name: string; channel: string } }>(
     '/api/v1/packages/:handle/:name/channels/:channel/promote',

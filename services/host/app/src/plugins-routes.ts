@@ -100,6 +100,10 @@ interface InstallBody {
 interface InstallRegistryBody {
   projectId?: unknown;
   spec?: unknown;
+  allowDowngrade?: unknown;
+  replaceLink?: unknown;
+  expectedCurrentVersion?: unknown;
+  expectedPinRevision?: unknown;
 }
 
 /** Resolves a registered project id to its absolute path. */
@@ -118,6 +122,19 @@ function marketplaceErrorEnvelope(error: MarketplaceClientError, plugin?: string
   }
   try {
     const body: unknown = JSON.parse(error.body);
+    if (error.status === 409 && typeof body === "object" && body !== null) {
+      const rec = body as { code?: unknown; message?: unknown; hint?: unknown; error?: { code?: unknown; message?: unknown; hint?: unknown } };
+      const rawCode = typeof rec.code === "string" ? rec.code : (typeof rec.error?.code === "string" ? rec.error.code : undefined);
+      if (rawCode === "KB_CONFLICT") {
+        const message = typeof rec.message === "string"
+          ? rec.message
+          : (typeof rec.error?.message === "string" ? rec.error.message : "The installed package changed since this view was loaded.");
+        const hint = typeof rec.hint === "string"
+          ? rec.hint
+          : (typeof rec.error?.hint === "string" ? rec.error.hint : "Refresh the package state and retry.");
+        return createErrorEnvelope("KB_MARKETPLACE_MUTATION_BUSY", { message, hint });
+      }
+    }
     if (isErrorEnvelope(body)) {
       return body;
     }
@@ -798,6 +815,14 @@ export function createPluginsRoutes(options: PluginsRoutesOptions): HostRoutes {
           scope: "project" as const,
           projectId,
           projectRoot,
+          ...(bodyObj.allowDowngrade === true ? { allowDowngrade: true } : {}),
+          ...(bodyObj.replaceLink === true ? { replaceLink: true } : {}),
+          ...(typeof bodyObj.expectedCurrentVersion === "string" && bodyObj.expectedCurrentVersion.length > 0
+            ? { expectedCurrentVersion: bodyObj.expectedCurrentVersion }
+            : {}),
+          ...(typeof bodyObj.expectedPinRevision === "string" && bodyObj.expectedPinRevision.length > 0
+            ? { expectedPinRevision: bodyObj.expectedPinRevision }
+            : {}),
           ...(bodyObj.currentPermissions !== undefined ? { currentPermissions: bodyObj.currentPermissions } : {}),
           ...(bodyObj.nextPermissions !== undefined ? { nextPermissions: bodyObj.nextPermissions } : {}),
           ...(bodyObj.permissionApproval && typeof bodyObj.permissionApproval === "object"

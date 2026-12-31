@@ -2,6 +2,7 @@ import type { HttpClient } from '../client/http-client';
 import type {
   MarketplacePackageSummary,
   MarketplaceRegistryDataSource,
+  MarketplaceRegistryInstallOptions,
   MarketplaceRegistryPackage,
   MarketplaceRegistryStatus,
 } from './marketplace-registry-source';
@@ -30,10 +31,17 @@ export class HttpMarketplaceRegistrySource implements MarketplaceRegistryDataSou
     return this.client.fetch<MarketplaceRegistryStatus>('/marketplace/registry/catalog/status');
   }
 
-  installPlugin(projectId: string, spec: string): Promise<unknown> {
+  installPlugin(projectId: string, spec: string, options?: MarketplaceRegistryInstallOptions): Promise<unknown> {
     return this.client.fetchUx('/plugins/install-from-registry', {
       method: 'POST',
-      data: { projectId, spec },
+      data: {
+        projectId,
+        spec,
+        ...(options?.allowDowngrade ? { allowDowngrade: true } : {}),
+        ...(options?.replaceLink ? { replaceLink: true } : {}),
+        ...(options?.expectedCurrentVersion !== undefined ? { expectedCurrentVersion: options.expectedCurrentVersion } : {}),
+        ...(options?.expectedPinRevision !== undefined ? { expectedPinRevision: options.expectedPinRevision } : {}),
+      },
     });
   }
 

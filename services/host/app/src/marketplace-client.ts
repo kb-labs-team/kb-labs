@@ -34,7 +34,16 @@ export interface MarketplacePackageEntry {
   id: string;
   version: string;
   source: string;
+  marketplaceSource?: string;
   integrity?: string;
+  pinRevision?: string;
+  link?: string;
+  resolvedPath?: string;
+  trust?: string;
+  signatureStatus?: string;
+  artifactSha256?: string;
+  trustApprovalRequired?: boolean;
+  trustReason?: string;
   primaryKind: string;
   provides: string[];
   enabled: boolean;
@@ -97,6 +106,10 @@ export interface InstallRegistryPackageParams {
   scope: "project";
   projectId?: string;
   projectRoot: string;
+  allowDowngrade?: boolean;
+  replaceLink?: boolean;
+  expectedCurrentVersion?: string;
+  expectedPinRevision?: string;
   currentPermissions?: unknown;
   nextPermissions?: unknown;
   permissionApproval?: PermissionApprovalPayload;
