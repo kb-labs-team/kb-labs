@@ -145,7 +145,7 @@ process.on('SIGTERM', () => server.close(() => process.exit(0)));
 	)
 	client := &http.Client{Timeout: 500 * time.Millisecond}
 	suite := cases.NewSuite("real-hub-defer-on-failure")
-	suite.Step("start real hub fixture and workspace", []string{"S-026.8"}, func(ctx *cases.Context) error {
+	suite.Step("start real hub fixture and workspace", nil, func(ctx *cases.Context) error {
 		inst, err := registryhub.Start(ctx.Ctx, registryhub.Config{
 			GatewayCmd:        []string{"node", serverJS},
 			RegistryCmd:       []string{"node", serverJS},
@@ -181,7 +181,7 @@ process.on('SIGTERM', () => server.close(() => process.exit(0)));
 		}
 		return nil
 	})
-	suite.Step("forced intermediate failure", []string{"S-026.10"}, func(_ *cases.Context) error {
+	suite.Step("forced intermediate failure", nil, func(_ *cases.Context) error {
 		return errors.New("forced intermediate failure")
 	})
 
