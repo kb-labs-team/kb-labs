@@ -32,7 +32,7 @@ import {
   type CallToolResult,
 } from '@modelcontextprotocol/sdk/types.js';
 import { can, type Policy, type Identity } from '@kb-labs/core-policy';
-import { ACTIVITY_OPERATIONS, ActivityError, activityErrorEnvelope, activityPermissionForOperation, PlatformAuditStore, isErrorCode, type ICache, type ILogger, type IServiceTransport } from '@kb-labs/core-platform';
+import { ACTIVITY_OPERATIONS, ActivityError, activityErrorEnvelope, activityPermissionForOperation, PlatformAuditStore, isErrorCode, type ICache, type ILogger, type IServiceTransport, type LogRetentionPolicy } from '@kb-labs/core-platform';
 import type { PlatformContainer } from '@kb-labs/core-runtime';
 import { normalizeServiceCommandInput } from '@kb-labs/plugin-contracts';
 import type { IEntityRegistry, RegisteredServiceCommandOperation, ServiceManifest } from '@kb-labs/plugin-contracts';
@@ -132,6 +132,7 @@ export interface McpDaemonServerOptions {
   serviceManifests?: readonly ServiceManifest[];
   serviceTransport?: IServiceTransport;
   serviceOperations?: readonly RegisteredServiceCommandOperation[];
+  auditRetention?: LogRetentionPolicy;
 }
 
 export class McpDaemonServer {
@@ -147,7 +148,10 @@ export class McpDaemonServer {
     this.opts = opts;
     this.resolvePlatform = opts.resolvePlatform ?? (() => opts.platform);
     this.collector = new McpObservabilityCollector();
-    this.audit = new PlatformAuditStore(opts.platform.documentDatabase);
+    this.audit = new PlatformAuditStore(
+      opts.platform.documentDatabase,
+      opts.auditRetention ? { retention: opts.auditRetention } : undefined,
+    );
   }
 
   /** Build a per-request permits predicate bound to the identity (PDP seam). */

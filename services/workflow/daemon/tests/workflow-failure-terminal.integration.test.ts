@@ -6,14 +6,13 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openCatalog } from '@kb-labs/core-registry';
 import { InMemoryCache, InMemoryEventBus, InMemoryStorage } from '@kb-labs/core-platform/inmemory';
-import { FaultInjectingCache } from '@kb-labs/shared-testing';
-import { mockLogger } from '@kb-labs/shared-testing';
+import { FaultInjectingStorage, mockLogger } from '@kb-labs/shared-testing';
 import { createErrorEnvelope } from '@kb-labs/core-platform/error-envelope';
 import type { ClassifiedFailure } from '@kb-labs/core-contracts';
 import { PlatformContainer } from '@kb-labs/core-runtime';
 import { createDefaultProcessExecutor } from '@kb-labs/plugin-runtime';
 import { isTerminal } from '@kb-labs/workflow-constants';
-import { EnvSecretProvider, WorkflowEngine, workflowDeadLetterCacheKey, workflowProjectCacheKey, workflowRunRecordPath } from '@kb-labs/workflow-engine';
+import { EnvSecretProvider, WorkflowEngine, workflowDeadLetterIdentity, workflowDeadLetterPath, workflowRunRecordPath } from '@kb-labs/workflow-engine';
 import { createExecutionBackend, createNormalizedExecutionBackend } from '@kb-labs/plugin-execution-factory/construct';
 import { createWorkflowWorker } from '../src/worker.js';
 import { WorkflowHostService } from '../src/host/workflow-host-service.js';
@@ -53,14 +52,14 @@ describe('live workflow failure terminalization', () => {
     const workspaceRoot = await mkdtemp(join(tmpdir(), 'workflow-live-failure-'));
     roots.push(workspaceRoot);
     const logger = mockLogger();
-    const deadLetter = { key: undefined as string | undefined };
+    const deadLetter = { path: undefined as string | undefined };
     const projectId = 'prj_0000000000000001';
-    const cache = new FaultInjectingCache(new InMemoryCache(), (operation) =>
-      operation.name === 'set' && operation.key === deadLetter.key
-        ? new Error('dead-letter cache unavailable')
+    const cache = new InMemoryCache();
+    const storage = new FaultInjectingStorage(new InMemoryStorage(), (operation) =>
+      operation.name === 'write' && operation.path === deadLetter.path
+        ? new Error('dead-letter storage unavailable')
         : undefined,
     );
-    const storage = new InMemoryStorage();
     const events = new InMemoryEventBus();
     const engine = new WorkflowEngine({
       projectId, cache, storage, events, logger,
@@ -74,7 +73,7 @@ describe('live workflow failure terminalization', () => {
       trigger: { type: 'manual' }, metadata: { workflowId: 'terminal-failure' },
     });
     const failedJobId = run.jobs[0]!.id;
-    deadLetter.key = workflowProjectCacheKey(projectId, workflowDeadLetterCacheKey(run.id, failedJobId));
+    deadLetter.path = workflowDeadLetterPath(projectId, workflowDeadLetterIdentity(run.id, failedJobId));
     const registry = await openCatalog({ platformRoot: workspaceRoot, projectRoot: workspaceRoot }, { resolvePlatformVersion: async () => 'test' });
     let executionCount = 0;
     const backend = createNormalizedExecutionBackend({

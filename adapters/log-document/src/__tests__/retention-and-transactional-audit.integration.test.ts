@@ -316,4 +316,39 @@ describe('DocumentLogPersistence retention.rules, transactional append, and curs
       await persistence.close();
     }
   });
+
+  // case: S-481.4
+  it('filters wildcard event patterns (e.g. rbac.*) without injecting a contradictory equality clause', async () => {
+    const persistence = new DocumentLogPersistence({
+      documentDatabase: docs,
+      retentionOwner: false,
+      batchSize: 10,
+      flushInterval: 60_000,
+    });
+    try {
+      const now = Date.now();
+      await persistence.append!(makeRecord({
+        id: 'evt-rbac-1',
+        timestamp: now,
+        level: 'info',
+        message: 'rbac.role.updated',
+        source: 'gateway',
+        fields: { origin: 'platform', event: 'rbac.role.updated', tenantId: 't1' },
+      }));
+      await persistence.append!(makeRecord({
+        id: 'evt-auth-1',
+        timestamp: now + 1,
+        level: 'info',
+        message: 'auth.login',
+        source: 'gateway',
+        fields: { origin: 'platform', event: 'auth.login', tenantId: 't1' },
+      }));
+
+      const result = await persistence.query({ event: 'rbac.*' } as never);
+      expect(result.logs.map((r) => r.id)).toEqual(['evt-rbac-1']);
+      expect(result.total).toBe(1);
+    } finally {
+      await persistence.close();
+    }
+  });
 });

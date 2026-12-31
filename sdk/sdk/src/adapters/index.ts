@@ -146,8 +146,12 @@ export type {
 } from '@kb-labs/core-platform/adapters';
 export {
   generateLogId,
+  LOG_COLLECTION_INDEXES,
+  LOG_COLLECTION_OBSOLETE_INDEXES,
   LOG_CONTEXT_FIELDS,
   DEFAULT_LOG_RETENTION_POLICY,
+  normalizeIndexPath,
+  validateObsoleteIndexes,
   resolveLogRetention,
   computeLogExpiresAt,
 } from '@kb-labs/core-platform/adapters';

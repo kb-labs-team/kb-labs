@@ -51,9 +51,16 @@ import { EventBusBridge, type WorkflowEvent } from './event-bus'
 import { WorkflowLoader } from './workflow-loader'
 import type { SecretProvider } from './secrets'
 import type { CreateRunInput, EngineLogger, RunContext, SubmitAutomationInput, SubmitAutomationResult } from './types'
-import { RunSnapshotStorage, type RunSnapshot } from './run-snapshot'
+import {
+  RunSnapshotStorage,
+  WORKFLOW_SNAPSHOT_TTL_MS,
+  sweepExpiredStoragePrefix,
+  withStoragePathLock,
+  type RunSnapshot,
+} from './run-snapshot'
 import { ProjectScopedCache } from './project-scoped-cache'
-import { workflowDeadLetterCacheKey } from './dead-letter-key'
+import { workflowDeadLetterIdentity } from './dead-letter-key'
+import { workflowDeadLetterPath, workflowProjectDeadLetterPrefix } from './project-run-storage.js'
 
 export interface WorkflowAncillaryFailure {
   operation: string
@@ -149,6 +156,8 @@ export class WorkflowEngine {
   private readonly uncertainRecoveryLeases = new Map<string, string>()
   private disposing = false
   private activityDeliveryRunning = false
+  private artifactSweepTimer: ReturnType<typeof setInterval> | null = null
+  private artifactSweepInFlight: Promise<void> | null = null
 
   constructor(options: WorkflowEngineOptions) {
     const projectCache = new ProjectScopedCache(options.cache, options.projectId)
@@ -188,14 +197,63 @@ export class WorkflowEngine {
     this.events = new EventBusBridge(options.events, this.logger)
     this.loader = new WorkflowLoader(this.logger, this.secretProvider)
     this.maxWorkflowDepth = options.maxWorkflowDepth ?? 2
-    this.snapshotStorage = new RunSnapshotStorage(projectCache, this.logger)
+    this.snapshotStorage = new RunSnapshotStorage(options.storage, options.projectId, this.logger, projectCache)
+    this.scheduleArtifactSweep()
+  }
+
+  private scheduleArtifactSweep(): void {
+    // Non-overlapping startup + daily sweep for expired snapshots & DLQ artifacts.
+    const runSweep = () => {
+      if (this.disposing) { return }
+      void this.sweepExpiredArtifacts().catch((error: unknown) => {
+        this.logger.warn('Workflow artifact expiry sweep failed', {
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
+    }
+    const startupTimer = setTimeout(runSweep, 30_000)
+    startupTimer.unref?.()
+    this.artifactSweepTimer = setInterval(runSweep, 6 * 60 * 60 * 1000)
+    this.artifactSweepTimer.unref?.()
+  }
+
+  async sweepExpiredArtifacts(now: number = Date.now()): Promise<{ snapshots: number; dlq: number }> {
+    if (this.artifactSweepInFlight) {
+      await this.artifactSweepInFlight
+      return { snapshots: 0, dlq: 0 }
+    }
+    let result = { snapshots: 0, dlq: 0 }
+    const sweep = (async () => {
+      const snapshots = await this.snapshotStorage.sweepExpired(now)
+      const dlq = await sweepExpiredStoragePrefix(
+        this.options.storage,
+        workflowProjectDeadLetterPrefix(this.options.projectId),
+        now,
+        this.logger,
+      )
+      result = { snapshots, dlq }
+    })().finally(() => {
+      if (this.artifactSweepInFlight === sweep) {
+        this.artifactSweepInFlight = null
+      }
+    })
+    this.artifactSweepInFlight = sweep
+    await sweep
+    return result
   }
 
   async dispose(): Promise<void> {
     this.disposing = true
+    if (this.artifactSweepTimer) {
+      clearInterval(this.artifactSweepTimer)
+      this.artifactSweepTimer = null
+    }
     // A retry is a producer from timer registration through its final enqueue.
     // Preserve its backoff and await it before releasing engine resources.
-    await Promise.allSettled(this.retryTasks)
+    await Promise.allSettled([
+      ...this.retryTasks,
+      ...(this.artifactSweepInFlight ? [this.artifactSweepInFlight] : []),
+    ])
     this.pendingActivityApprovals.clear()
   }
 
@@ -3482,12 +3540,11 @@ export class WorkflowEngine {
   private async deadLetterJob(runId: string, jobId: string, error: Error): Promise<void> {
     this.logger.warn('Job dead-lettered after max retries', { runId, jobId })
 
-    const dlqKey = workflowDeadLetterCacheKey(runId, jobId)
+    const dlqPath = workflowDeadLetterPath(this.options.projectId, workflowDeadLetterIdentity(runId, jobId))
     const run = await this.stateStore.getRun(runId)
     const job = run?.jobs.find((j) => j.id === jobId)
-
-    await this.options.cache.set(
-      dlqKey,
+    const now = Date.now()
+    const payload = Buffer.from(
       JSON.stringify({
         runId,
         jobId,
@@ -3496,10 +3553,15 @@ export class WorkflowEngine {
           message: error.message,
           stack: error.stack,
         },
-        timestamp: new Date().toISOString(),
+        timestamp: new Date(now).toISOString(),
+        expiresAt: now + WORKFLOW_SNAPSHOT_TTL_MS,
         attempts: job?.attempt || 0,
       }),
-      7 * 24 * 60 * 60 * 1000 // TTL 7 days
+      'utf8',
+    )
+
+    await withStoragePathLock(this.options.storage, dlqPath, () =>
+      this.options.storage.write(dlqPath, payload),
     )
   }
 

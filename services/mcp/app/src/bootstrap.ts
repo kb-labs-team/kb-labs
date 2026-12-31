@@ -8,8 +8,20 @@ import { isMcpSecuredTopology } from "./mcp/auth-mode.js";
 import { createBufferedUI } from "./mcp/ui.js";
 import { McpDaemonServer } from "./server.js";
 import type { ServiceContext } from "@kb-labs/shared-daemon";
-import type { IServiceTransport } from "@kb-labs/core-platform";
+import type { IServiceTransport, LogRetentionPolicy } from "@kb-labs/core-platform";
 import type { RegisteredServiceCommandOperation, ServiceManifest } from "@kb-labs/plugin-contracts";
+
+function resolveAuditRetention(effectiveConfig: unknown): LogRetentionPolicy | undefined {
+  return (
+    effectiveConfig as {
+      platform?: {
+        adapterOptions?: {
+          logPersistence?: { retention?: LogRetentionPolicy };
+        };
+      };
+    }
+  )?.platform?.adapterOptions?.logPersistence?.retention;
+}
 
 /** Capture command UI output for the active MCP tool call. */
 export function projectMcpUiProvider() {
@@ -52,6 +64,7 @@ export async function setupProjectMcp(
     serviceManifests,
     serviceOperations: options?.operations,
     serviceTransport: ctx.platform.getAdapter<IServiceTransport>("serviceTransport"),
+    auditRetention: resolveAuditRetention(ctx.runtime.effectiveConfig),
   });
   const boundUrl = await server.start();
   if (boundUrl.startsWith("http://") || boundUrl.startsWith("https://")) {
@@ -121,6 +134,7 @@ export async function bootstrap(): Promise<void> {
         policy,
         authMode,
         enforcePluginRbac,
+        auditRetention: resolveAuditRetention(runtime.effectiveConfig),
       });
 
       const boundUrl = await server.start();

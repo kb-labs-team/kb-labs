@@ -373,4 +373,73 @@ describe("MongoDBAdapter lifecycle, TTL, poolSize, and insertMany", () => {
     });
     expect(andClauses[3]).toEqual({ score: { $eq: 10 } });
   });
+
+  // case: S-481.3
+  it("prunes only exact matching ordinary obsoleteIndexes and tolerates IndexNotFound", async () => {
+    const createIndexes = vi.fn(async () => []);
+    const dropIndex = vi.fn(async (name: string) => {
+      if (name === "idx_missing_race") {
+        throw Object.assign(new Error("index not found"), { code: 27, codeName: "IndexNotFound" });
+      }
+    });
+    const listIndexes = vi.fn(() => ({
+      toArray: async () => [
+        { name: "_id_", key: { _id: 1 } },
+        { name: "idx_fields_logKind", key: { "fields.logKind": 1 } },
+        { name: "idx_missing_race", key: { missing_race: 1 } },
+        { name: "idx_fields_tenantId", key: { "fields.tenantId": 1 }, unique: true },
+        { name: "idx_source", key: { source: 1 }, sparse: true },
+        { name: "idx_expiresAt", key: { expiresAt: 1 }, expireAfterSeconds: 60 },
+        { name: "idx_fields_partial", key: { "fields.partial": 1 }, partialFilterExpression: { level: "error" } },
+        { name: "idx_fields_collation", key: { "fields.collation": 1 }, collation: { locale: "en" } },
+        { name: "idx_fields_hidden", key: { "fields.hidden": 1 }, hidden: true },
+        { name: "idx_fields_wildcard", key: { "fields.wildcard": 1 }, wildcardProjection: { a: 1 } },
+      ],
+    }));
+
+    const fakeDb = {
+      listCollections: vi.fn(() => ({ toArray: async () => [{ name: "logs" }] })),
+      createCollection: vi.fn(async () => {}),
+      collection: vi.fn((name: string) => {
+        if (name === "_kb_collections") {
+          return {
+            find: vi.fn(() => ({ toArray: async () => [] })),
+            updateOne: vi.fn(async () => ({})),
+          };
+        }
+        return { createIndexes, listIndexes, dropIndex };
+      }),
+    };
+
+    vi.spyOn(MongoClient.prototype, "connect").mockResolvedValue(undefined as never);
+    vi.spyOn(MongoClient.prototype, "db").mockReturnValue(fakeDb as never);
+
+    const adapter = new MongoDBAdapter({ uri: "mongodb://127.0.0.1:27017", database: "test" });
+
+    await adapter.ensureCollection("logs", {
+      indexes: [{ path: "commitSeq" }],
+      obsoleteIndexes: [
+        { path: "fields.logKind" },
+        { path: "missing_race" },
+        { path: "fields.tenantId" },
+        { path: "source" },
+        { path: "expiresAt" },
+        { path: "fields.partial" },
+        { path: "fields.collation" },
+        { path: "fields.hidden" },
+        { path: "fields.wildcard" },
+      ],
+    });
+
+    expect(dropIndex).toHaveBeenCalledTimes(2);
+    expect(dropIndex).toHaveBeenCalledWith("idx_fields_logKind");
+    expect(dropIndex).toHaveBeenCalledWith("idx_missing_race");
+
+    await expect(
+      adapter.ensureCollection("logs", {
+        indexes: [{ path: "commitSeq" }],
+        obsoleteIndexes: [{ path: "commitSeq" }],
+      }),
+    ).rejects.toThrow(/both indexes and obsoleteIndexes/);
+  });
 });

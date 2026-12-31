@@ -290,13 +290,6 @@ export async function startGateway(
     const platformApps = new PlatformAppsStore(docs);
     const invites = new InvitesStore(docs);
     const passwordResets = new PasswordResetStore(docs);
-    const authAudit = new PlatformAuditStore(docs);
-
-    // ADR-0063 stores
-    const policyRevisions = new PolicyRevisionsStore(docs, {
-      kv,
-      eventBus: platform.eventBus,
-    });
     const auditRetention = (
       runtime.effectiveConfig as {
         platform?: {
@@ -306,6 +299,16 @@ export async function startGateway(
         };
       }
     )?.platform?.adapterOptions?.logPersistence?.retention;
+    const authAudit = new PlatformAuditStore(
+      docs,
+      auditRetention ? { retention: auditRetention } : undefined,
+    );
+
+    // ADR-0063 stores
+    const policyRevisions = new PolicyRevisionsStore(docs, {
+      kv,
+      eventBus: platform.eventBus,
+    });
     const securityAudit = new SecurityAuditStore(
       docs,
       auditRetention ? { retention: auditRetention } : undefined,

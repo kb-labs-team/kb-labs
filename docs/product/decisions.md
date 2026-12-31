@@ -2,6 +2,15 @@
 
 ## 2026-12-31
 
+### Wave 2 EventBus coalescing, workflow artifact storage, and `doc_logs` index hygiene (`S-481`)
+
+- **Coalesce and bound `CacheEventBusAdapter` without adding a daemon SSE protocol:** One coordinator per topic fetches once from the minimum active subscriber cursor, parses once, fans out independently with per-subscriber delivery serialization, backs off when idle (`pollIntervalMs` → `maxIdlePollIntervalMs`, separate from outage backoff), wakes immediately on in-process `publish()` (when healthy) without awaiting handlers, and caps cardinality (`maxEventsPerTopic`, default 1,000, + 24h TTL) including on zero-subscriber publishes.
+- **Move bulky workflow snapshots and DLQ artifacts out of `ICache` into `IStorage`:** `RunSnapshotStorage` and `deadLetterJob` write exclusively to `IStorage` under `workflowProjectStoragePrefix(projectId)` with 7-day `expiresAt` envelopes, keeping read-fallback to legacy `ICache` strictly for genuine absence (never on corruption, expiry, or storage error), deleting both copies on cleanup, and sweeping expired envelopes non-overlappingly with per-path FIFO serialization.
+- **Explicit, safe index pruning on `IDocumentDatabase`:** `EnsureCollectionOpts` gains optional `obsoleteIndexes?: IndexSpec[]` (additive by default; rejects overlap and `unique`/`sparse`/`ttl`; verifies exact generated name, table/keys, and ordinary-index definition before dropping in SQLite, MongoDB, and InMemory). All three `logs` schema owners (`DocumentLogPersistence`, `PlatformAuditStore`, `SecurityAuditStore`) share `LOG_COLLECTION_INDEXES` (26 indexes) and `LOG_COLLECTION_OBSOLETE_INDEXES` (16 redundant single-field indexes) from `@kb-labs/core-platform`, and `LOG_CONTEXT_FIELDS` is deduplicated.
+- **Keep `S-479` single-collection audit intact:** Fix wildcard `event` query filtering (`rbac.*`) in `buildFilter()` and align `PlatformAuditStore.record()` with shared `resolveLogRetention` / `computeLogExpiresAt`.
+
+Cases: S-481, S-027, S-270, S-280, S-378, S-479, S-480.
+
 ### Wave 1 platform idle efficiency, declarative telemetry persistence, and supervisor resilience (`S-480`)
 
 - **Telemetry filtering belongs in declarative persistence policy, not adapter hacks:** `shared/http` tags both `"HTTP request started"` and `"HTTP request completed"` with `http.request_kind` (`probe | polling | business`). `core/platform` adds `requestKind` to `LogRetentionRuleMatch` and defaults routine `probe`/`polling` `debug`/`trace` logs to `maxAgeMs: 0` (placed after `DEFAULT_HIGH_RETENTION_EVENT_PATTERNS` so `S-479` audit events always win). `adapters/log-document` remains driver-agnostic and enforces `maxAgeMs === 0` before buffering (`policyDroppedRecords`), leaving explicit `append(record, { tx })` and slow/non-2xx/5xx escalations (`ADR-0036`) untouched.

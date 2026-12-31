@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { EVENT_NAMES } from '@kb-labs/workflow-constants';
 import type { IEventBus, IStorage } from '@kb-labs/core-platform';
 import { InMemoryCache, InMemoryEventBus, InMemoryStorage } from '@kb-labs/core-platform/inmemory';
-import { FaultInjectingCache, FaultInjectingEventBus, FaultInjectingStorage, mockLogger } from '@kb-labs/shared-testing';
+import { FaultInjectingEventBus, FaultInjectingStorage, mockLogger } from '@kb-labs/shared-testing';
 import { EnvSecretProvider } from '../secrets.js';
 import { WorkflowEngine } from '../engine.js';
-import { workflowDeadLetterCacheKey } from '../dead-letter-key.js';
-import { workflowProjectCacheKey } from '../project-scoped-cache.js';
-import type { CacheOperation, EventBusOperation } from '@kb-labs/shared-testing';
+import { workflowDeadLetterIdentity } from '../dead-letter-key.js';
+import { workflowDeadLetterPath } from '../project-run-storage.js';
+import type { EventBusOperation } from '@kb-labs/shared-testing';
 import type { WorkflowRun } from '@kb-labs/workflow-contracts';
 
 interface SideEffectObservation {
@@ -32,22 +32,23 @@ async function terminalFailure(
   observation: SideEffectObservation = {},
   storage: IStorage = new InMemoryStorage(),
 ) {
-  const deadLetterKey: { value?: string } = {};
+  const deadLetterFile: { value?: string } = {};
   const projectId = 'prj_0000000000000001';
-  const cache = deadLetterError
-    ? new FaultInjectingCache(new InMemoryCache(), async (operation: CacheOperation) => {
-        if (operation.name === 'set' && operation.key === deadLetterKey.value) {
+  const cache = new InMemoryCache();
+  const effectiveStorage = deadLetterError
+    ? new FaultInjectingStorage(storage, async (operation) => {
+        if (operation.name === 'write' && operation.path === deadLetterFile.value) {
           observation.status = (await observation.readRun?.())?.status;
           return deadLetterError;
         }
         return undefined;
       })
-    : new InMemoryCache();
+    : storage;
   const logger = mockLogger();
   const engine = new WorkflowEngine({
     projectId,
     cache,
-    storage,
+    storage: effectiveStorage,
     events,
     logger,
     secretProvider: new EnvSecretProvider(),
@@ -66,7 +67,7 @@ async function terminalFailure(
   });
   const failedJob = run.jobs.find((job) => job.jobName === 'failed')!;
   await engine.markJobStarted(run.id, failedJob.id);
-  deadLetterKey.value = workflowProjectCacheKey(projectId, workflowDeadLetterCacheKey(run.id, failedJob.id));
+  deadLetterFile.value = workflowDeadLetterPath(projectId, workflowDeadLetterIdentity(run.id, failedJob.id));
   observation.readRun = () => engine.getRun(run.id);
   const result = await engine.markJobFailed(run.id, failedJob.id, new Error('step failed'), undefined, false);
   return { engine, logger, run, failedJob, observation, result };
@@ -123,7 +124,7 @@ describe('workflow terminal state precedes ancillary effects', () => {
     const observation: SideEffectObservation = {};
     const backing = new InMemoryStorage();
     const storage = new FaultInjectingStorage(backing, async (operation) => {
-      if (operation.name !== 'write') { return undefined }
+      if (operation.name !== 'write' || !operation.path.includes('/runs/')) { return undefined }
       const persisted = JSON.parse(operation.data.toString('utf8')) as WorkflowRun;
       const dependent = persisted.jobs.find((job) => job.jobName === 'dependent');
       if (persisted.status === 'failed' && dependent?.status === 'cancelled') {

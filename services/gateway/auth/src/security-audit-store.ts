@@ -9,6 +9,8 @@
 
 import { randomUUID } from 'node:crypto';
 import {
+  LOG_COLLECTION_INDEXES,
+  LOG_COLLECTION_OBSOLETE_INDEXES,
   computeLogExpiresAt,
   resolveLogRetention,
   type BaseDocument,
@@ -133,20 +135,8 @@ export class SecurityAuditStore {
   async ensureSchema(): Promise<void> {
     if (!this.initialised) {
       const pending = this.docs.ensureCollection(COLLECTION, {
-        indexes: [
-          { path: 'logId', unique: true },
-          { path: 'timestamp' },
-          { path: ['timestamp', 'logId'] },
-          { path: 'expiresAt' },
-          { path: 'level' },
-          { path: ['level', 'timestamp'] },
-          { path: 'source' },
-          { path: ['fields.tenantId', 'timestamp', 'logId'] },
-          { path: ['fields.tenantId', 'fields.projectId', 'timestamp', 'logId'] },
-          { path: ['fields.tenantId', 'fields.actorId', 'timestamp'] },
-          { path: ['fields.tenantId', 'fields.event', 'timestamp'] },
-          { path: ['fields.origin', 'timestamp'] },
-        ],
+        indexes: [...LOG_COLLECTION_INDEXES],
+        obsoleteIndexes: [...LOG_COLLECTION_OBSOLETE_INDEXES],
       });
       this.initialised = pending;
       void pending.catch(() => {
