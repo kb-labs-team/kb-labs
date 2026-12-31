@@ -111,7 +111,7 @@ function makeWorkspaceContext(overrides: Partial<{
   };
 }
 
-describe('AgentProjectSettings Runners & Instructions overhaul (S-475.12, S-374.1)', () => {
+describe('AgentProjectSettings Runners & Instructions overhaul (S-492.12, S-374.1)', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
     dataMap.clear();
@@ -234,7 +234,7 @@ describe('AgentProjectSettings Runners & Instructions overhaul (S-475.12, S-374.
   });
 });
 
-describe('RightInspector surface attention indicators (S-478.9)', () => {
+describe('RightInspector surface attention indicators (S-495.9)', () => {
   afterEach(() => {
     cleanup();
   });

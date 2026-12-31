@@ -72,14 +72,14 @@ describe('verification state', () => {
 });
 
 describe('Go verification role', () => {
-  // case: S-474.15
+  // case: S-491.15
   it('counts observed passing tests as evidence', () => {
     expect(goVerificationRole.hasEvidence({ success: true, output: 'PASS' })).toBe(false);
     expect(goVerificationRole.hasEvidence({ success: true, metadata: { passedTests: 0 } })).toBe(false);
     expect(goVerificationRole.hasEvidence({ success: true, metadata: { passedTests: 1 } })).toBe(true);
   });
 
-  // case: S-474.15
+  // case: S-491.15
   it('uses the full-package check result as evidence only when a test runs and passes', async ({ skip }) => {
     if (process.platform !== 'darwin') { skip(); }
     const root = await mkdtemp(join(tmpdir(), 'kb-go-verification-state-'));

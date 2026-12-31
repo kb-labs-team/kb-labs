@@ -86,7 +86,7 @@ describe('per-run tool catalog', () => {
   });
 });
 
-// case: S-474.4
+// case: S-491.4
 it('discovers permitted tool names inside a descriptive query', () => {
   const catalog = new ToolCatalog([tool('fs_replace'), tool('fs_write'), tool('memory_get')]);
   const result = catalog.search('filesystem edit replace file contents fs_replace fs_write fs_delete');

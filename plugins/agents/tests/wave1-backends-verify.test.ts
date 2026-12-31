@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 describe('passive backend discovery', () => {
-  // case: S-475.6
+  // case: S-492.6
   it('returns only native in secured mode without probing PATH', () => {
     const mock = makeMockBin('codex', 'echo "codex 1.2.3"');
     const result = listAvailableBackends({
@@ -37,7 +37,7 @@ describe('passive backend discovery', () => {
     expect(result[0]?.id).toBe('native');
   });
 
-  // case: S-475.1
+  // case: S-492.1
   it('marks unimplemented stubs unavailable and implemented mock codex available in local mode', () => {
     const mock = makeMockBin('codex', 'exit 1');
     const result = listAvailableBackends({
@@ -54,7 +54,7 @@ describe('passive backend discovery', () => {
 });
 
 describe('explicit CLI backend verification', () => {
-  // case: S-475.3
+  // case: S-492.3
   it('reports needs_login with login command when mock requires authentication', async () => {
     const mock = makeMockBin('codex', 'echo "Not logged in. Please run codex login." >&2; exit 1');
     const res = await verifyCliBackend({
@@ -91,7 +91,7 @@ describe('explicit CLI backend verification', () => {
     expect(res.message).toContain('[REDACTED]');
   });
 
-  // case: S-475.9
+  // case: S-492.9
   it('enforces bounded timeout and deduplicates concurrent in-flight verifications', async () => {
     const mock = makeMockBin('codex', 'sleep 2; echo "Logged in"');
     const [first, second] = await Promise.all([

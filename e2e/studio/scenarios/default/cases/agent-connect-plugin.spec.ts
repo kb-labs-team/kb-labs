@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { openInstalledStudio } from '../../installed-studio';
 
-test('review and connect a generated project plugin from chat @S-468.12', async ({ page }) => {
+test('review and connect a generated project plugin from chat @S-488.12', async ({ page }) => {
   test.setTimeout(90000);
   const sessionId = process.env.KB_TEST_LOCAL_PLUGIN_SESSION;
-  test.skip(!sessionId || process.env.KB_ACCESS_MODE === 'secured', 'Needs a disposable local completed S-468.5 chat');
+  test.skip(!sessionId || process.env.KB_ACCESS_MODE === 'secured', 'Needs a disposable local completed S-488.5 chat');
   await openInstalledStudio(page, '/p/agent?session=' + encodeURIComponent(sessionId!));
   const card = page.getByRole('region', { name: 'Plugin activation' });
   await expect(card).toContainText('@kb-labs/review-queue', { timeout: 20000 });
@@ -27,7 +27,7 @@ test('review and connect a generated project plugin from chat @S-468.12', async 
   expect(posts).toEqual(['/api/v1/plugins/link', '/api/v1/marketplace/trust/grant']);
 });
 
-test('one reviewed write covers both plugin page and test @S-468.14', async ({ page }) => {
+test('one reviewed write covers both plugin page and test @S-488.14', async ({ page }) => {
   const sessionId = process.env.KB_TEST_CLEAN_PLUGIN_SESSION;
   test.skip(!sessionId || process.env.KB_TEST_CLEAN_PLUGIN_SLUG !== 'activation-funnel'
     || process.env.KB_TEST_REVIEWED_SOURCE !== '1', 'Requires a recorded clean Studio funnel run with Ask');
@@ -57,11 +57,11 @@ test('one reviewed write covers both plugin page and test @S-468.14', async ({ p
   }), { timeout: 15000 }).toBe(true);
 });
 
-test('open a verified plugin from a clean installed chat @S-468.13', async ({ page }) => {
+test('open a verified plugin from a clean installed chat @S-488.13', async ({ page }) => {
   test.setTimeout(90000);
   const sessionId = process.env.KB_TEST_CLEAN_PLUGIN_SESSION;
   const slug = process.env.KB_TEST_CLEAN_PLUGIN_SLUG;
-  test.skip(!sessionId || !slug || process.env.KB_ACCESS_MODE === 'secured', 'Needs an unconnected clean S-468.5 or S-468.6 run');
+  test.skip(!sessionId || !slug || process.env.KB_ACCESS_MODE === 'secured', 'Needs an unconnected clean S-488.5 or S-488.6 run');
   expect(['review-queue', 'activation-funnel']).toContain(slug);
   const writes: string[] = [];
   page.on('request', request => {
@@ -104,7 +104,7 @@ test('open a verified plugin from a clean installed chat @S-468.13', async ({ pa
   }
 });
 
-test('select Codex with Ask in the installed runner picker @S-468.1', async ({ page }) => {
+test('select Codex with Ask in the installed runner picker @S-488.1', async ({ page }) => {
   test.skip(process.env.KB_TEST_CODEX_ASK !== '1', 'Requires an available local Codex runner');
   await openInstalledStudio(page, '/p/agent');
   await page.getByRole('button', { name: 'Model settings' }).click();

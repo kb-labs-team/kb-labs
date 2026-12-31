@@ -7,7 +7,7 @@ import { RunToolLoading } from '../../src/core/core/run-tool-loading.js';
 import { ToolManager } from '../../src/core/tools/tool-manager.js';
 
 describe('implementation runs', () => {
-  // case: S-474.7
+  // case: S-491.7
   it('advertises edit tools in execute mode while respecting selection and policy', async () => {
     const make = (execute: boolean, readOnly = false) => {
       const manager = new ToolManager({ authorize: async () => ({ allowed: false, reason: 'denied' }) });
@@ -27,7 +27,7 @@ describe('implementation runs', () => {
     expect(make(true, true).names).toEqual(['fs_read', 'tool_search']);
   });
 
-  // case: S-474.8
+  // case: S-491.8
   it.each(['incomplete', 'complete', undefined])('preserves the declared report outcome %s', async status => {
     const ctx = makeLoopCtx({llmResponses: [makeLLMResponse({ toolCalls: [
       {id: 'result', name: 'report', input: {answer: 'details', ...(status ? {status} : {})}},
@@ -38,8 +38,8 @@ describe('implementation runs', () => {
   });
 });
 
-// case: S-474.9
-// case: S-474.37
+// case: S-491.9
+// case: S-491.37
 it('distinguishes implementation, verification and incomplete work in the core prompt', async () => {
   const { SystemPromptBuilder } = await import('../../src/core/prompt/system-prompt-builder.js');
   const prompt = await new SystemPromptBuilder().build({
@@ -53,7 +53,7 @@ it('distinguishes implementation, verification and incomplete work in the core p
   expect(prompt).toContain('status="incomplete"');
 });
 
-// case: S-474.11
+// case: S-491.11
 it.each([
   {used: 100, blocker: '', turns: 3},
   {used: 600, blocker: '', turns: 2},
@@ -77,7 +77,7 @@ it.each([
   expect(ctx.callLLM).toHaveBeenCalledTimes(turns);
 });
 
-// case: S-474.12
+// case: S-491.12
 it.each(['legacy', 'text', 'verified'])('keeps an unresolved status across %s follow-up', async mode => {
   const report = (status?: string) => makeLLMResponse({ toolCalls: [
     {id: 'final', name: 'report', input: {answer: 'answer', status}},
@@ -98,7 +98,7 @@ it.each(['legacy', 'text', 'verified'])('keeps an unresolved status across %s fo
   });
 });
 
-// case: S-474.13
+// case: S-491.13
 it('keeps actionable work distinct from a terminal blocker', async () => {
   const { SystemPromptBuilder } = await import('../../src/core/prompt/system-prompt-builder.js');
   const prompt = await new SystemPromptBuilder().build({
@@ -127,7 +127,7 @@ it('does not require a tool just because it is available', async () => {
   expect(ctx.executeTools).not.toHaveBeenCalled();
 });
 
-// case: S-474.15
+// case: S-491.15
 it.each(['missing', 'failed', 'stale', 'repaired', 'text'])('requires current verification for %s', async mode => {
   const turn = (name: string) => makeLLMResponse({ toolCalls: [
     {id: name, name, input: name === 'report' ? {status: 'complete', answer: 'done'} : {}},
@@ -146,8 +146,8 @@ it.each(['missing', 'failed', 'stale', 'repaired', 'text'])('requires current ve
   if (mode === 'repaired') { expect(ctx.callLLM).toHaveBeenCalledTimes(5); }
 });
 
-// case: S-474.23
-// case: S-474.44
+// case: S-491.23
+// case: S-491.44
 it.each([
   {used: 600, blocker: '', turns: 3},
   {used: 800, blocker: '', turns: 2},
@@ -220,7 +220,7 @@ it.each(['expanded', 'capped', 'failed'])('uses material coverage for %s reads a
   expect(result).toMatchObject({result: {reasonCode: mode === 'expanded' ? 'no_tool_calls' : 'repeated_without_progress'}});
 });
 
-// case: S-474.51
+// case: S-491.51
 it.each([
   {listed: true, blocker: '', used: 100, turns: 3},
   {listed: false, blocker: '', used: 100, turns: 2},
@@ -247,7 +247,7 @@ it.each([
   expect(ctx.callLLM).toHaveBeenCalledTimes(turns);
 });
 
-// case: S-474.52
+// case: S-491.52
 it('distinguishes actionable failures from stop conditions in both completion instructions', async () => {
   const {SystemPromptBuilder} = await import('../../src/core/prompt/system-prompt-builder.js');
   const {createReportTool} = await import('../../src/tools/tools/interaction/reporting.js');
@@ -263,7 +263,7 @@ it('distinguishes actionable failures from stop conditions in both completion in
   }
 });
 
-// case: S-474.53
+// case: S-491.53
 it('keeps the explicit report requirement visible after successful verification and compaction', async () => {
   const {FactSheetMiddleware} = await import('../../src/core/middleware/builtin/factsheet-middleware.js');
   const {makeLLMCtx} = await import('../../src/sdk/testing.js');

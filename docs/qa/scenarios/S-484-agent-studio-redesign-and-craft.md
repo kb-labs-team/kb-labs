@@ -38,5 +38,5 @@ As a developer I can navigate a calm, responsive Agents workspace with a structu
 
 ## References
 
-- [ADR-0073](../../adr/0073-agent-ecosystem-surfaces-and-harness-onboarding.md)
+- [ADR-0075](../../adr/0075-agent-ecosystem-surfaces-and-harness-onboarding.md)
 - [S-364](./S-364-studio-agent-chats.md), [S-374](./S-374-agent-project-settings.md)

@@ -40,7 +40,7 @@ function change(partial: Partial<FileChange> & Pick<FileChange, 'id' | 'filePath
 }
 
 describe('computeSessionNetDiff', () => {
-  // case: S-477.1
+  // case: S-494.1
   it('excludes files edited multiple times and reverted back to baseline', () => {
     const changes: FileChange[] = [
       change({ id: 'c1', filePath: 'a.ts', operation: 'update', timestamp: 1, before: { content: 'orig\n', hash: '1' }, after: { content: 'v1\n', hash: '2' } }),
@@ -59,7 +59,7 @@ describe('computeSessionNetDiff', () => {
     expect(res.diffStats.added).toBeGreaterThan(0);
   });
 
-  // case: S-477.2
+  // case: S-494.2
   it('flags deleted+recreated, binary, and external edit conflicts accurately', () => {
     const changes: FileChange[] = [
       change({ id: 'd1', filePath: 're.ts', operation: 'delete', timestamp: 1, before: { content: 'old\n', hash: '1' }, after: { content: '', hash: '0' } }),
@@ -80,7 +80,7 @@ describe('computeSessionNetDiff', () => {
 });
 
 describe('SessionControls provenance immutability', () => {
-  // case: S-476.1
+  // case: S-493.1
   it('persists server-derived origin and ownerUserId and refuses silent overwrite', async () => {
     const root = makeTmp();
     await SessionControls.saveProvenance(root, 'sess-1', {

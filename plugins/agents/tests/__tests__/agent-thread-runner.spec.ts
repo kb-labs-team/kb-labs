@@ -84,7 +84,7 @@ describe('thread tools in an agent run', () => {
   });
 
   // case: S-473.28
-  // case: S-468.12
+  // case: S-488.12
   it('does not simulate a human answer when a terminal is unavailable', async () => {
     vi.stubEnv('CI', 'true');
     try {
@@ -94,7 +94,7 @@ describe('thread tools in an agent run', () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
-  // case: S-468.12
+  // case: S-488.12
   // case: S-472.8
   // case: S-472.9
   it.each(['dev', 'read-only'] as const)('exposes edits on the first request only for a developer (%s)', async accessProfile => {

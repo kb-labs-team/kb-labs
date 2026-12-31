@@ -1,5 +1,5 @@
 /**
- * Safe relative destination & MCP UI/surface payload validators (`S-478.1`, `S-478.3`, `S-478.5`, `S-478.7`).
+ * Safe relative destination & MCP UI/surface payload validators (`S-495.1`, `S-495.3`, `S-495.5`, `S-495.7`).
  * Zero cross-plugin coupling: allows only Studio-owned relative prefixes.
  */
 

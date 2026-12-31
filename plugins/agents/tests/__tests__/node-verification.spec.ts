@@ -24,7 +24,7 @@ describe.runIf(process.platform === 'darwin')('offline Node script', () => {
   });
   afterEach(async () => { await rm(root, {force: true, recursive: true}); });
 
-  // case: S-474.69
+  // case: S-491.69
   it('uses the pinned check with fresh sources and records only successful execution', async () => {
     const profile = await open();
     const tool = profile.pack.tools[0]!;
@@ -43,7 +43,7 @@ describe.runIf(process.platform === 'darwin')('offline Node script', () => {
     expect((await tool.execute({})).success).toBe(false);
   });
 
-  // case: S-474.69
+  // case: S-491.69
   it('rejects invalid roots, links, duplicate paths and cancellation', async () => {
     await symlink('lib.cjs', join(root, 'alias.cjs'));
     for (const spec of ['../lib.cjs', 'checks.cjs,alias.cjs', 'checks.cjs,checks.cjs', 'checks.cjs,.kb/user.js', '--eval']) {

@@ -14,7 +14,7 @@ describe('tool input recovery', () => {
     return tools;
   }
 
-  // case: S-474.1
+  // case: S-491.1
   it('identifies a numeric path as invalid', async () => {
     const result = await registry().execute('fs_read', { path: 42 });
     expect(result.success).toBe(false);
@@ -22,14 +22,14 @@ describe('tool input recovery', () => {
     expect(result).toHaveProperty('error', expect.stringMatching(/path.*string/i));
   });
 
-  // case: S-474.2
+  // case: S-491.2
   it('asks for a missing path without a token-limit suggestion', async () => {
     const result = await registry().execute('fs_read', {});
     expect(result.output).toMatch(/path/i);
     expect(result.output).not.toContain('max_tokens');
   });
 
-  // case: S-474.3
+  // case: S-491.3
   it('suggests a broader query when no tools match', async () => {
     const manager = new ToolManager();
     new RunToolLoading(manager);
@@ -41,7 +41,7 @@ describe('tool input recovery', () => {
   });
 });
 
-// case: S-474.6
+// case: S-491.6
 it('respects narrow reads on repeated requests without disabling the size cap', async () => {
   const context = { workingDir: process.cwd() };
   const registry = new ToolRegistry(context);
@@ -58,7 +58,7 @@ it('respects narrow reads on repeated requests without disabling the size cap', 
   expect(read(2000).limit).toBe(1000);
 });
 
-// case: S-474.18
+// case: S-491.18
 it('reads a short CSV in one call unless the caller limits rows', async () => {
   const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
@@ -81,7 +81,7 @@ it('reads a short CSV in one call unless the caller limits rows', async () => {
   } finally { await rm(workingDir, { recursive: true, force: true }); }
 });
 
-// case: S-474.20
+// case: S-491.20
 it.each([true, false])('keeps literal replacements and checks the written file (all=%s)', async all => {
   const { mkdtemp, writeFile, readFile, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
@@ -103,7 +103,7 @@ it.each([true, false])('keeps literal replacements and checks the written file (
   } finally { await rm(workingDir, { recursive: true, force: true }); }
 });
 
-// case: S-474.24
+// case: S-491.24
 it('reports bounded line locations for ambiguous matches and unique complete-line anchors', async () => {
   const { mkdtemp, writeFile, readFile, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
@@ -134,7 +134,7 @@ it('reports bounded line locations for ambiguous matches and unique complete-lin
   } finally { await rm(workingDir, { recursive: true, force: true }); }
 });
 
-// case: S-474.25
+// case: S-491.25
 it('guides targeted reads without contradicting the context policy', () => {
   const schema = JSON.stringify(createFsReadTool({workingDir: '.'}).definition);
   expect(schema).toContain('offset and limit');
@@ -142,8 +142,8 @@ it('guides targeted reads without contradicting the context policy', () => {
   expect(schema).not.toMatch(/prefer reading the whole file|partial reads waste/i);
 });
 
-// case: S-474.58
-// case: S-474.35
+// case: S-491.58
+// case: S-491.35
 it('locates whitespace-only differences without authorizing a fuzzy edit', async () => {
   const { mkdtemp, writeFile, readFile, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
@@ -172,7 +172,7 @@ it('locates whitespace-only differences without authorizing a fuzzy edit', async
   } finally { await rm(workingDir, {recursive: true, force: true}); }
 });
 
-// case: S-474.41
+// case: S-491.41
 it('does not inject an offset or broad page into normalized anchor reads', async () => {
   const context = {workingDir: process.cwd()};
   const tools = new ToolRegistry(context);
@@ -215,7 +215,7 @@ it('does not retain an output replaced externally, even after a fresh read', asy
   }
 });
 
-// case: S-474.68
+// case: S-491.68
 it.each(['.kb', 'dist', 'regular'])('scopes file discovery to the project below %s', async parent => {
   const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');

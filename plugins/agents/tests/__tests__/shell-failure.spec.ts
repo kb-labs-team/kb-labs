@@ -161,7 +161,7 @@ it('delivers the nested failure in the model-facing tool output', async () => {
   expect(result?.output).not.toMatch(/hidden-value|Command not found: npm run verify/);
 });
 
-// case: S-474.71
+// case: S-491.71
 it.each([
   [' ❯ render node_modules/lib/render.js:4:1\n ❯ src/view.test.tsx:7:5', ' · src/view.test.tsx:7:5'],
   ['<div>example</div>\n ❯ node_modules/lib/index.js:2:1\n ❯ render src/view.test.tsx:10:46', ' · src/view.test.tsx:10:46'],

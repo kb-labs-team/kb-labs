@@ -11,7 +11,7 @@ import { validSessionId } from './session-organization-handler.js';
 const execFileAsync = promisify(execFile);
 
 /**
- * POST /sessions/:sessionId/worktree/apply (`S-477.7`).
+ * POST /sessions/:sessionId/worktree/apply (`S-494.7`).
  * Applies the worktree's net diff cleanly onto the target checkout via `git apply --check`,
  * returning `409` with conflicting paths on any conflict (zero half-applied edits).
  */
@@ -77,7 +77,7 @@ export const applyWorktreeHandler = defineHandler({
 });
 
 /**
- * DELETE /sessions/:sessionId/worktree (`S-477.7`).
+ * DELETE /sessions/:sessionId/worktree (`S-494.7`).
  * Discards the isolated Git worktree while preserving read-only session history.
  */
 export const discardWorktreeHandler = defineHandler({

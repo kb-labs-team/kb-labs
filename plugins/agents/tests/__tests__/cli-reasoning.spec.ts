@@ -80,7 +80,7 @@ describe('agent run reasoning effort', () => {
     }
     expect(ids.size).toBe(2);
   });
-  // case: S-474.69
+  // case: S-491.69
   it('selects one fixed offline Node check only in execute mode', async () => {
     const flags = { task: 'Fix', 'verify-node': 'check.cjs,lib.cjs', json: true };
     const ctx = { host: 'cli', cwd: process.cwd() } as never;
@@ -91,7 +91,7 @@ describe('agent run reasoning effort', () => {
     }
     expect(harness.starts).toBe(1);
   });
-  // case: S-474.15
+  // case: S-491.15
   it('forwards a fixed verification selection only for execute runs', async () => {
     const flags = { task: 'Fix', 'verify-go': 'tools/app:./internal/api#changed', json: true };
     const ctx = { host: 'cli', cwd: process.cwd() } as never;
@@ -136,7 +136,7 @@ it('passes the CLI deadline measured from the original start', async () => {
   expect(harness.runnerConfig?.deadlineMs).toBeLessThanOrEqual(Date.now() + 240000);
 });
 
-// case: S-474.28
+// case: S-491.28
 it.each([false, true])('preserves the timeout when the runner returns success=%s after cancellation', async success => {
   harness.delayMs = 30;
   harness.lateSuccess = success;

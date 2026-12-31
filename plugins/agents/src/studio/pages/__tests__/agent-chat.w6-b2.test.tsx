@@ -578,7 +578,7 @@ for (const [finalStatus, explanation] of [
   });
 }
 
-// case: S-468.1
+// case: S-488.1
 it('retries the runner list after a failure and allows Codex with Ask', async () => {
   backendFailed = true;
   const page = () => <MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>;
@@ -617,7 +617,7 @@ it('unifies Read-only inside Tool access, hides command permissions and Open Act
   expect(mutate.mock.calls.at(-1)?.[2]).toMatchObject({ accessProfileId: 'read-only' });
 });
 
-// case: S-475.11
+// case: S-492.11
 it('renders flat model options with context windows for Codex CLI without a nested combobox', async () => {
   data.set('/v1/plugins/agents/backends', {
     securedMode: false,
@@ -652,7 +652,7 @@ it('renders flat model options with context windows for Codex CLI without a nest
   expect(button('Model settings')).toHaveTextContent('GPT-6.2-Sol · medium');
 });
 
-// case: S-478.2, S-478.8
+// case: S-495.2, S-495.8
 it('renders inline plugin surfaces via UISurfaceSlot and inserts draft text without auto-sending', async () => {
   const { StudioSurfaceHostProvider } = await import('@kb-labs/sdk/studio');
   const surface = {
@@ -712,7 +712,7 @@ it('renders inline plugin surfaces via UISurfaceSlot and inserts draft text with
   expect(mutate).not.toHaveBeenCalled();
 });
 
-// case: S-478.2
+// case: S-495.2
 it('docks multiple plugin surfaces as tabs inside RightInspector and switches cleanly', async () => {
   const { StudioSurfaceHostProvider } = await import('@kb-labs/sdk/studio');
   const surfaceA = {

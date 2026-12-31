@@ -1,6 +1,6 @@
 # Studio agent authoring check, 29 December 2026
 
-This local experiment exercises [S-468.5 and S-468.6](../scenarios/S-468-agent-platform-outcomes.md). Use the rendered consumer to decide whether a plugin works. A successful turn or passing build alone cannot establish that.
+This local experiment exercises [S-488.5 and S-488.6](../scenarios/S-488-agent-platform-outcomes.md). Use the rendered consumer to decide whether a plugin works. A successful turn or passing build alone cannot establish that.
 
 ## How to repeat the comparison
 

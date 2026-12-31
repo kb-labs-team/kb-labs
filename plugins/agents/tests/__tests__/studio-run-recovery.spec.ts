@@ -61,7 +61,7 @@ describe('session run recovery', () => {
     expect(state).toMatchObject({ runId: null, status: 'failed' });
   });
 
-  // case: S-468.11
+  // case: S-488.11
   it.each([
     [true, false, 'completed'], [false, false, 'failed'], [false, true, 'stopped'],
   ] as const)('settles only the interrupted owner (success=%s, stopped=%s)', (success, stopped, status) => {
@@ -80,7 +80,7 @@ describe('session run recovery', () => {
     expect(reduceRunRecovery(newer, finish)).toBe(newer);
   });
 
-  // case: S-468.11
+  // case: S-488.11
   it('retains a known owner across legacy snapshots without guessing on cold connect', () => {
     const sessionId = 'a';
     const initial = initialRunRecovery(sessionId);

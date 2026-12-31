@@ -35,7 +35,7 @@ export function mcpToolSuccess(data: string, ui: UIOutput[] = []): CallToolResul
   };
 }
 
-/** Build a successful MCP tool result carrying an opt-in `_meta.kbSurface` descriptor (ADR-0073). */
+/** Build a successful MCP tool result carrying an opt-in `_meta.kbSurface` descriptor (ADR-0075). */
 export function mcpToolSuccessWithSurface(
   data: string,
   kbSurface: Record<string, unknown>,

@@ -100,7 +100,7 @@ describe('reconnected session stream', () => {
     }
   });
 
-  // case: S-468.11
+  // case: S-488.11
   it('resolves a local owner during a bus timeout only for the matching scope, session and marker', async () => {
     const eventBus = new InMemoryEventBus();
     const ctx = { cwd: '/project-a', tenantId: 'one', platform: { eventBus } } as unknown as PluginContextV3;
@@ -117,7 +117,7 @@ describe('reconnected session stream', () => {
     expect(eventBus.handlerCount).toBe(0);
   });
 
-  // case: S-468.11
+  // case: S-488.11
   it('identifies an unconfirmed run without making it stoppable', async () => {
     const controls = vi.spyOn(SessionControls, 'read').mockResolvedValue({
       pendingMessages: [], queueRevision: 0, activeRunId: 'missing-run',

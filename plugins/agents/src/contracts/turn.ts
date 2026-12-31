@@ -196,9 +196,9 @@ export interface ToolUseStep {
     uiHint?: 'code' | 'diff' | 'table' | 'json' | 'markdown' | 'plain' | 'todo';
     /** Any extra structured data */
     structured?: Record<string, unknown>;
-    /** Bounded structured UIOutput blocks forwarded from MCP tools (ADR-0073 §4). */
+    /** Bounded structured UIOutput blocks forwarded from MCP tools (ADR-0075 §4). */
     ui?: unknown[];
-    /** Validated opt-in Studio surfaces forwarded from MCP tools (ADR-0073 §4, S-478). */
+    /** Validated opt-in Studio surfaces forwarded from MCP tools (ADR-0075 §4, S-495). */
     surfaces?: import('@kb-labs/sdk/studio').StudioSurfaceDescriptor[];
   };
 }

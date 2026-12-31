@@ -18,7 +18,7 @@ export interface WorkflowDraftCardProps {
 }
 
 /**
- * Lightweight step-spine WorkflowDraftCard (`S-479.1–4`, `ADR-0072:152–158, 218–229`).
+ * Lightweight step-spine WorkflowDraftCard (`S-496.1–4`, `ADR-0072:152–158, 218–229`).
  * No duplicate reactflow canvas. Material edits invalidate `approvedDigest`.
  * Never hardcodes sibling plugin routes; renders navigation only from a validated tool-provided `destination`.
  */
@@ -110,7 +110,7 @@ export interface WorkflowRunCardProps {
 }
 
 /**
- * Distinct ADR-0072 replay semantics (`S-479.4`, `S-479.8`).
+ * Distinct ADR-0072 replay semantics (`S-496.4`, `S-496.8`).
  * Never hardcodes sibling plugin routes; renders navigation only from a validated tool-provided `destination`.
  */
 export function WorkflowRunCard({
@@ -177,7 +177,7 @@ export interface LogSummaryCardProps {
 }
 
 /**
- * Scoped log evidence card (`S-481.1–2`, `S-481.5`).
+ * Scoped log evidence card (`S-498.1–2`, `S-498.5`).
  * Renders strictly data-free on `denied: true`.
  */
 export function LogSummaryCard({
@@ -251,7 +251,7 @@ export interface AdapterSetupCardProps {
 }
 
 /**
- * Staged vs active adapter configuration boundary (`S-480.4`, `ADR-0066:41–46`).
+ * Staged vs active adapter configuration boundary (`S-497.4`, `ADR-0066:41–46`).
  */
 export function AdapterSetupCard({ adapterName, stage, consumerVerified, onBind, onDecline }: AdapterSetupCardProps) {
   const { t } = usePluginI18n('@kb-labs/agents');

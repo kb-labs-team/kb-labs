@@ -13,7 +13,7 @@ import { canOpenPluginSurface } from '../utils/plugin-access';
 
 /**
  * Data-free fallback rendered when a plugin surface is missing, forbidden,
- * version-incompatible, or crashes at runtime (`ADR-0073 §4`, `S-478.4`–`S-478.6`).
+ * version-incompatible, or crashes at runtime (`ADR-0075 §4`, `S-495.4`–`S-495.6`).
  * Intentionally omits `descriptor.props` and `descriptor.fallback.summary`.
  */
 function SurfaceFallbackCard({ label }: { label: string }) {

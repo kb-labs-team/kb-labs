@@ -15,7 +15,7 @@ interface OnboardingCardProps {
 }
 
 /**
- * Quiet single-row local CLI harness onboarding bar (`S-475.1–3`, `S-475.9`).
+ * Quiet single-row local CLI harness onboarding bar (`S-492.1–3`, `S-492.9`).
  * Sits beneath the starter grid and never competes with the composer.
  */
 export function OnboardingCard({

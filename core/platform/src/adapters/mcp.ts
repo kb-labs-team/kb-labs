@@ -57,12 +57,12 @@ export interface McpToolCallResult {
   readonly toolName: string;
   readonly content: readonly unknown[];
   /**
-   * Opaque bounded structured payload forwarded from MCP tool responses (ADR-0073).
+   * Opaque bounded structured payload forwarded from MCP tool responses (ADR-0075).
    * Intentionally untyped here to avoid introducing a dependency on `@kb-labs/plugin-contracts`.
    */
   readonly structuredContent?: unknown;
   /**
-   * Opaque bounded `_meta` carrier forwarded from MCP tool responses (ADR-0073).
+   * Opaque bounded `_meta` carrier forwarded from MCP tool responses (ADR-0075).
    * Higher layers validate any `kbSurface` descriptor fail-closed.
    */
   readonly meta?: Readonly<Record<string, unknown>>;

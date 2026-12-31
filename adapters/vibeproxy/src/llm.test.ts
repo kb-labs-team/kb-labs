@@ -174,7 +174,7 @@ describe('VibeProxy provider errors', () => {
     expect(elapsedMs).toBeLessThan(100);
   });
 
-  // case: S-474.5
+  // case: S-491.5
   it('combines options.systemPrompt with multiple system messages and merges consecutive tool results', async () => {
     const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({
       id: 'msg_2', type: 'message', role: 'assistant', model: 'fixture-model',

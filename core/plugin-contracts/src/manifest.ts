@@ -54,7 +54,7 @@ export interface StudioConfig {
   /** Plugin-level navigation hint inside Studio Apps */
   navigation?: StudioNavigationConfig;
   panel?: StudioPanelEntry;
-  /** Optional agent-agnostic rich UI surfaces declared by this plugin (ADR-0073). */
+  /** Optional agent-agnostic rich UI surfaces declared by this plugin (ADR-0075). */
   surfaces?: Array<{
     id: string;
     entry: string;

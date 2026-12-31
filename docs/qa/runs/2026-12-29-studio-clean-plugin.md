@@ -4,7 +4,7 @@ The published 2.123.0 installation did not complete the flow. Native failed befo
 
 ## Reproduce the comparison
 
-Follow [S-468.13](../scenarios/S-468-agent-platform-outcomes.md). Install the custom plugins preset in a disposable local installation. Supply a working model connection for Native and use a signed-in Codex CLI. Native reported gpt-6.1-sol through VibeProxy. The model behind Codex was unconfirmed.
+Follow [S-488.13](../scenarios/S-488-agent-platform-outcomes.md). Install the custom plugins preset in a disposable local installation. Supply a working model connection for Native and use a signed-in Codex CLI. Native reported gpt-6.1-sol through VibeProxy. The model behind Codex was unconfirmed.
 
 1. Connect separate project folders containing only [reviews.json](../fixtures/agent-outcomes/reviews.json) or [funnel.json](../fixtures/agent-outcomes/funnel.json). Keep generated platform state. Do not copy the CLI, project instructions, dependencies or a scaffold into those folders.
 2. Select Dev and Ask. Send the same user request to each runner. For the review case, pnpm was on PATH via the Codex environment. For the funnel case, exclude that directory and the global kb shim. Node 24, npm and the signed-in Codex CLI remain available.

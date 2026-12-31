@@ -33,5 +33,5 @@ As a Russian- or English-speaking developer using keyboards, screen readers, bro
 ## References
 
 - [ADR-0062](../../adr/0062-studio-and-plugin-internationalization.md)
-- [ADR-0073](../../adr/0073-agent-ecosystem-surfaces-and-harness-onboarding.md)
+- [ADR-0075](../../adr/0075-agent-ecosystem-surfaces-and-harness-onboarding.md)
 - [S-484](./S-484-agent-studio-redesign-and-craft.md)

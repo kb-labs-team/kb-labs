@@ -33,7 +33,7 @@ afterEach(async () => {
 });
 
 describe('isolated Go verification', () => {
-  // case: S-474.16
+  // case: S-491.16
   it('refuses arbitrary arguments and symbolic links outside the workspace', async () => {
     const root = await fixture();
     const outside = await fixture();
@@ -43,7 +43,7 @@ describe('isolated Go verification', () => {
     }
   });
 
-  // case: S-474.16
+  // case: S-491.16
   it('runs current Go code and reports failure with OS isolation', async ({ skip }) => {
     if (process.platform !== 'darwin') { skip(); }
     const root = await fixture();
@@ -88,10 +88,10 @@ func TestCurrentWorkspaceCode(t *testing.T) { t.Error("current workspace sentine
     });
   });
 
-  // case: S-474.32
-  // case: S-474.17
-  // case: S-474.54
-  // case: S-474.34
+  // case: S-491.32
+  // case: S-491.17
+  // case: S-491.54
+  // case: S-491.34
   it('runs only new and edited top-level tests selected against the baseline', async ({ skip }) => {
     if (process.platform !== 'darwin') { skip(); }
     const root = await fixture();
@@ -128,14 +128,14 @@ func TestNew(t *testing.T) { t.Log("new test") }
     });
   }, 240_000);
 
-  // case: S-474.60
-  // case: S-474.57
-  // case: S-474.21
-  // case: S-474.33
-  // case: S-474.36
-  // case: S-474.67
-  // case: S-474.66
-  // case: S-474.43
+  // case: S-491.60
+  // case: S-491.57
+  // case: S-491.21
+  // case: S-491.33
+  // case: S-491.36
+  // case: S-491.67
+  // case: S-491.66
+  // case: S-491.43
   it('reuses a compiler-only cache and removes it when the run closes', async ({ skip }) => {
     if (process.platform !== 'darwin') { skip(); }
     const root = await fixture();
@@ -257,10 +257,10 @@ func TestCache(t *testing.T) {
   }, 150_000);
 });
 
-// case: S-474.64
-// case: S-474.55
-// case: S-474.45
-// case: S-474.48
+// case: S-491.64
+// case: S-491.55
+// case: S-491.45
+// case: S-491.48
 it('compares focused tests with original package sources without rewinding the checkout', async ({skip}) => {
   if (process.platform !== 'darwin') {skip();}
   const root = await fixture();

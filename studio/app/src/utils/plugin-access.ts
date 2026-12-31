@@ -183,7 +183,7 @@ export function canMountPluginPanel(
 }
 
 /**
- * Checks whether the current user can mount an opt-in plugin surface (`ADR-0073`, `S-478.2`, `S-478.4`).
+ * Checks whether the current user can mount an opt-in plugin surface (`ADR-0075`, `S-495.2`, `S-495.4`).
  * Fails closed when the surface is missing, lacks Tier-1 plugin access, or misses any required permission.
  */
 export function canOpenPluginSurface(

@@ -104,7 +104,7 @@ describe('lazy tool requests', () => {
   });
 });
 
-// case: S-474.59
+// case: S-491.59
 it('distinguishes existing schemas from activation without granting execution', async () => {
   const {manager, loading, writes} = setup(undefined, true);
   const search = async (query: string) => JSON.parse(String((await manager.execute('tool_search', {query})).output));

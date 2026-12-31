@@ -21,7 +21,7 @@ it('treats leading dashes as pattern text in every mode', async () => {
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-// case: S-474.63
+// case: S-491.63
 it('distinguishes a failed regex from zero literal fallback hits and keeps exact hits available', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'grep-fallback-'));
   try {
@@ -64,7 +64,7 @@ it('distinguishes a failed regex from zero literal fallback hits and keeps exact
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-// case: S-474.26
+// case: S-491.26
 it('groups long grep pages and advances by displayed rows across the old window', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'grep-pages-'));
   try {

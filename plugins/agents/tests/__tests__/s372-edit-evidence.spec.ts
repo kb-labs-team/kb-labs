@@ -23,7 +23,7 @@ vi.mock('@kb-labs/sdk', async importOriginal => ({
   useLLM: () => ({ complete }),
 }));
 
-// case: S-474.37
+// case: S-491.37
   // case: S-372.6
 it('retains successful edits after recap drops the tool exchanges', async () => {
   const workingDir = mkdtempSync(join(tmpdir(), 'kb-edit-evidence-'));
@@ -91,7 +91,7 @@ it('retains successful edits after recap drops the tool exchanges', async () => 
   }
 });
 
-// case: S-474.37
+// case: S-491.37
   // case: S-372.6
 it('bounds the edit record and redacts sensitive paths', async () => {
   const workingDir = mkdtempSync(join(tmpdir(), 'kb-edit-evidence-'));
@@ -129,7 +129,7 @@ it('bounds the edit record and redacts sensitive paths', async () => {
   }
 });
 
-// case: S-474.40
+// case: S-491.40
 it('protects existing files from accidental fragments and stale full rewrites', async () => {
   const workingDir = mkdtempSync(join(tmpdir(), 'write-guard-'));
   const path = 'feature_test.go';
@@ -158,7 +158,7 @@ it('protects existing files from accidental fragments and stale full rewrites', 
   } finally {rmSync(workingDir, {recursive: true, force: true});}
 });
 
-// case: S-474.46
+// case: S-491.46
 it('requires a separate clear intent even after a current read and explicit overwrite', async () => {
   const workingDir = mkdtempSync(join(tmpdir(), 'clear-guard-'));
   const path = 'feature.go';
@@ -190,7 +190,7 @@ it('requires a separate clear intent even after a current read and explicit over
   } finally {rmSync(workingDir, {recursive: true, force: true});}
 });
 
-// case: S-474.65
+// case: S-491.65
 it('protects existing files from fragment writes after a partial read', async () => {
   const workingDir = mkdtempSync(join(tmpdir(), 'fragment-guard-'));
   const path = 'feature.go';

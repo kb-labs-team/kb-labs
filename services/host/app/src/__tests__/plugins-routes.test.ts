@@ -97,7 +97,7 @@ describe("createPluginsRoutes", () => {
   }
 
   // S-182.13
-  // case: S-468.12
+  // case: S-488.12
   it("local review reads inert manifest data without linking or following outside paths", async () => {
     const marketplace = stubMarketplace({linkPackage: vi.fn()});
     const instance = await setup(marketplace);

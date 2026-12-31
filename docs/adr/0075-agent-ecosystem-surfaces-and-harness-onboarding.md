@@ -1,11 +1,11 @@
-# ADR-0073: Agent Ecosystem Surfaces, Local CLI Harness Onboarding, and Clean Session Model
+# ADR-0075: Agent Ecosystem Surfaces, Local CLI Harness Onboarding, and Clean Session Model
 
 - **Status:** Proposed
 - **Date:** 2026-12-31
 - **Owners:** Platform Architecture, Agents, Studio UX, Security
 - **Related:** [ADR-0049](0049-unified-error-envelope-and-catalog.md), [ADR-0050](0050-product-cases-are-the-specification.md), [ADR-0057](0057-studio-navigation-panels.md), [ADR-0061](0061-platform-trust-boundaries-and-capability-scoping.md), [ADR-0062](0062-studio-and-plugin-internationalization.md), [ADR-0063](0063-pluggable-auth-adapters-and-project-rbac.md), [ADR-0064](0064-distributed-execution-plane-and-project-nodes.md), [ADR-0065](0065-execution-scoped-plugin-settings-and-user-preferences.md), [ADR-0066](0066-staged-adapter-config-and-async-host-restart.md), [ADR-0067](0067-platform-owned-mcp-registry-and-external-connect.md), [ADR-0068](0068-governed-outbound-mcp-capabilities-and-proposals.md), [ADR-0071](0071-asynchronous-event-triggers-and-durable-workflow-delivery.md), [ADR-0072](0072-visual-workflow-studio.md)
 - **Blueprint:** [2026-12-31-agents-platform-rethink.md](../plans/2026-12-31-agents-platform-rethink.md)
-- **Cases:** [S-364](../qa/scenarios/S-364-studio-agent-chats.md), [S-365](../qa/scenarios/S-365-agent-controls-recovery.md), [S-368](../qa/scenarios/S-368-agent-model-routing.md), [S-374](../qa/scenarios/S-374-agent-project-settings.md), [S-413](../qa/scenarios/S-413-external-mcp-connect-and-cli-backends.md), [S-468](../qa/scenarios/S-468-agent-platform-outcomes.md), [S-475](../qa/scenarios/S-475-agent-harness-onboarding-and-cli-backends.md), [S-476](../qa/scenarios/S-476-agent-session-ownership-origin-and-deletion.md), [S-477](../qa/scenarios/S-477-agent-session-net-diff-and-worktree-handoff.md), [S-478](../qa/scenarios/S-478-studio-tool-ui-output-and-surface-slots.md), [S-479](../qa/scenarios/S-479-agent-workflow-draft-lifecycle-and-studio-handoff.md), [S-480](../qa/scenarios/S-480-agent-completed-turn-outcomes-and-plugin-activation.md), [S-481](../qa/scenarios/S-481-agent-logs-investigation-and-shell-route-handoff.md), [S-482](../qa/scenarios/S-482-agent-automation-origin-sessions-and-human-handoff.md), [S-483](../qa/scenarios/S-483-agent-rbac-principals-and-security-boundaries.md), [S-484](../qa/scenarios/S-484-agent-studio-redesign-and-craft.md), [S-485](../qa/scenarios/S-485-agent-cli-end-to-end-and-studio-continuity.md), [S-486](../qa/scenarios/S-486-agent-multitab-resilience-and-degraded-states.md), [S-487](../qa/scenarios/S-487-agent-i18n-accessibility-and-dense-data-parity.md)
+- **Cases:** [S-364](../qa/scenarios/S-364-studio-agent-chats.md), [S-365](../qa/scenarios/S-365-agent-controls-recovery.md), [S-368](../qa/scenarios/S-368-agent-model-routing.md), [S-374](../qa/scenarios/S-374-agent-project-settings.md), [S-413](../qa/scenarios/S-413-external-mcp-connect-and-cli-backends.md), [S-488](../qa/scenarios/S-488-agent-platform-outcomes.md), [S-492](../qa/scenarios/S-492-agent-harness-onboarding-and-cli-backends.md), [S-493](../qa/scenarios/S-493-agent-session-ownership-origin-and-deletion.md), [S-494](../qa/scenarios/S-494-agent-session-net-diff-and-worktree-handoff.md), [S-495](../qa/scenarios/S-495-studio-tool-ui-output-and-surface-slots.md), [S-496](../qa/scenarios/S-496-agent-workflow-draft-lifecycle-and-studio-handoff.md), [S-497](../qa/scenarios/S-497-agent-completed-turn-outcomes-and-plugin-activation.md), [S-498](../qa/scenarios/S-498-agent-logs-investigation-and-shell-route-handoff.md), [S-482](../qa/scenarios/S-482-agent-automation-origin-sessions-and-human-handoff.md), [S-483](../qa/scenarios/S-483-agent-rbac-principals-and-security-boundaries.md), [S-484](../qa/scenarios/S-484-agent-studio-redesign-and-craft.md), [S-485](../qa/scenarios/S-485-agent-cli-end-to-end-and-studio-continuity.md), [S-486](../qa/scenarios/S-486-agent-multitab-resilience-and-degraded-states.md), [S-487](../qa/scenarios/S-487-agent-i18n-accessibility-and-dense-data-parity.md)
 
 ## Context
 
@@ -13,7 +13,7 @@ The current `@kb-labs/agents` Studio experience feels like a generic chat client
 
 Critically, `@kb-labs/agents` is a **plugin** and must stay isolated from Studio internals and other domain plugins. Cross-plugin intent registries, DSL conditions (`when` clauses), and hard-coded domain UI imports would couple unrelated plugins together and create unmaintainable dependency cycles.
 
-By explicit owner decision (2026-12-31), this rethink is a **clean no-legacy cutover**: pre-rethink sessions do not require migration or special `'unknown'` compatibility states, legacy `mcp_<server>_<hex8>_(search|call)` display fallbacks are removed, and dead UI paths (`SessionSelector.tsx` and blocking modals) are retired upon cutover. Security invariants (`S-413.3–6`, `S-468.12–14`) remain strictly enforced.
+By explicit owner decision (2026-12-31), this rethink is a **clean no-legacy cutover**: pre-rethink sessions do not require migration or special `'unknown'` compatibility states, legacy `mcp_<server>_<hex8>_(search|call)` display fallbacks are removed, and dead UI paths (`SessionSelector.tsx` and blocking modals) are retired upon cutover. Security invariants (`S-413.3–6`, `S-488.12–14`) remain strictly enforced.
 
 ## Decision
 
@@ -79,7 +79,7 @@ We explicitly reject cross-plugin `intents`, `accepts` registries, `agentChat` f
 
 ### 5. Authoritative Post-Turn Evidence, Workflow Lifecycle, and Split RBAC
 
-- **Completed-turn evidence (`CompletedTurnEvidence`):** terminal-reconciled (`S-468.11`) evidence owned by Host/@kb-labs/agents with stable `outcomeId = hash(projectId, sessionId, turnId, evaluatorId, artifactPath, artifactDigest)`. Existing `LocalPluginOffer.tsx` + `built-plugin.ts` remain in place until replacement achieves behavioral parity on `S-468.12–14`.
+- **Completed-turn evidence (`CompletedTurnEvidence`):** terminal-reconciled (`S-488.11`) evidence owned by Host/@kb-labs/agents with stable `outcomeId = hash(projectId, sessionId, turnId, evaluatorId, artifactPath, artifactDigest)`. Existing `LocalPluginOffer.tsx` + `built-plugin.ts` remain in place until replacement achieves behavioral parity on `S-488.12–14`.
 - **Workflow draft lifecycle (`ADR-0072:152–158, 218–229`):**
   `Proposed (baseDocumentHash + finalDigest) → Reviewed draft → Explicit final-digest approval (invalidated on material edits) → Saved revision → Authorized manual run`.
   Trigger enablement and `AutomationGrant` changes remain separate. Run actions distinguish `Replay original`, `Run again`, and `Rerun from here`.
@@ -105,8 +105,8 @@ We explicitly reject cross-plugin `intents`, `accepts` registries, `agentChat` f
 
 ## Delivery Waves
 
-1. **Wave 0 — Contracts:** `ADR-0073`, updated `S-365`, new `S-475`..`S-487` (leaving active `release: true` `S-364`/`S-374` unbroken until test claims land).
+1. **Wave 0 — Contracts:** `ADR-0075`, updated `S-365`, new `S-492`..`S-487` (leaving active `release: true` `S-364`/`S-374` unbroken until test claims land).
 2. **Wave 1 — Daily Coding Loop:** `Codex CLI` onboarding (`verify` + `ADR-0065`), clean composer, draft recovery, RU i18n, P0/P1 UI fixes.
 3. **Wave 2 — Review & Recovery:** `Right Inspector`, `GET /sessions/:id/net-diff`, reconnect reconciliation, actionable `Attention.ts`, `AgentGateCard`, session deletion (`sessions-delete`).
-4. **Wave 3 — First Ecosystem Outcomes:** existing `LocalPluginOffer` (`S-468.12–14`), `UIOutput`/links for `WorkflowDraftCard` (`S-468.10`), `LogSummaryCard` (`/observability/logs`, `S-468.9`) + Shell URL handoff, `AdapterSetupCard` (`S-468.8`, `ADR-0066`).
+4. **Wave 3 — First Ecosystem Outcomes:** existing `LocalPluginOffer` (`S-488.12–14`), `UIOutput`/links for `WorkflowDraftCard` (`S-488.10`), `LogSummaryCard` (`/observability/logs`, `S-488.9`) + Shell URL handoff, `AdapterSetupCard` (`S-488.8`, `ADR-0066`).
 5. **Wave 4 — Generalization:** `StudioSurfaceDescriptor` + `<UISurfaceSlot>` (`host` + `plugin`, SDK/DevKit/Test DX), automation-origin hub, `ClaudeCodeCliRunner`.

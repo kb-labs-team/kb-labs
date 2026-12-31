@@ -5,7 +5,7 @@ import { expect, it } from 'vitest';
 import { ToolRegistry } from '../../src/tools/registry.js';
 import { createFsReplaceTool } from '../../src/tools/tools/filesystem/filesystem.js';
 
-// case: S-474.70
+// case: S-491.70
 it('validates all replacements against the original file before writing once', async () => {
   const workingDir = await mkdtemp(join(tmpdir(), 'replace-batch-'));
   const file = join(workingDir, 'source.txt');
@@ -38,7 +38,7 @@ it('validates all replacements against the original file before writing once', a
   } finally { await rm(workingDir, { recursive: true, force: true }); }
 });
 
-// case: S-474.70
+// case: S-491.70
 it('rejects stale reads, overlapping occurrences and oversized batches', async () => {
   const workingDir = await mkdtemp(join(tmpdir(), 'replace-stale-'));
   const file = join(workingDir, 'source.txt');
@@ -63,7 +63,7 @@ it('rejects stale reads, overlapping occurrences and oversized batches', async (
   } finally { await rm(workingDir, { recursive: true, force: true }); }
 });
 
-// case: S-474.70
+// case: S-491.70
 it('requests one approval for all edits to the same file in ask mode', async () => {
   const { authorizeTool } = await import('../../src/core/tools/tool-authority.js');
   const workingDir = await mkdtemp(join(tmpdir(), 'replace-ask-'));

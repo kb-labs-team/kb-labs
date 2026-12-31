@@ -92,8 +92,8 @@ function unwrapSettingsPayload(raw: unknown): PluginUserSettingsDto | null {
 
 /**
  * Manages passive backend discovery (`S-413.4`), explicit local-only
- * verification (`S-475.3`), double-click idempotency (`S-475.9`), and
- * revision-aware ADR-0065 user preference persistence (`S-475.2`, `S-475.10`).
+ * verification (`S-492.3`), double-click idempotency (`S-492.9`), and
+ * revision-aware ADR-0065 user preference persistence (`S-492.2`, `S-492.10`).
  */
 export function useAgentHarness(projectId: string | null) {
   const backendsQuery = useData<{

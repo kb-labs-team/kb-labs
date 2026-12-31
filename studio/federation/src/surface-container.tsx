@@ -34,7 +34,7 @@ export interface SurfaceContainerProps {
 }
 
 /**
- * Shared Module Federation host wrapper for opt-in rich plugin surfaces (`ADR-0073 §4`, `S-478.2`).
+ * Shared Module Federation host wrapper for opt-in rich plugin surfaces (`ADR-0075 §4`, `S-495.2`).
  * Wraps the remote component in `ProjectScopeProvider` → `PluginScopeProvider` →
  * `StudioSurfaceProvider` → `SurfaceErrorBoundary` so throws stay isolated from the host view.
  */

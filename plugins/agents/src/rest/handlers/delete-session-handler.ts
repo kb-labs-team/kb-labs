@@ -27,7 +27,7 @@ function callerHasSessionDeleteCap(ctx: PluginContextV3): boolean {
 }
 
 /**
- * Shared authoritative permanent session deletion used by both REST and CLI (`S-476.3–6`, `S-483.7`).
+ * Shared authoritative permanent session deletion used by both REST and CLI (`S-493.3–6`, `S-483.7`).
  *
  * - Automation-origin (`workflow` | `trigger`) sessions require `plugins:write` (`project-admin`+).
  * - Manual/CLI sessions require ownership AND `sessions-delete` (or `plugins:write`/`*`).
@@ -115,7 +115,7 @@ export async function deleteAgentSession(
 }
 
 /**
- * DELETE /sessions/:sessionId (`S-476.3–5`, `S-483.7`).
+ * DELETE /sessions/:sessionId (`S-493.3–5`, `S-483.7`).
  */
 export const deleteSessionHandler = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput): Promise<{ deleted: boolean; sessionId: string }> {

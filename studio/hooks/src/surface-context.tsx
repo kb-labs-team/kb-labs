@@ -1,10 +1,10 @@
 import * as React from 'react';
 import type { StudioSurfaceDescriptor, StudioSurfacePlacement } from '@kb-labs/plugin-contracts';
 
-/** Ephemeral, non-authoritative attention hint reported by a mounted surface (`ADR-0073 §4`, `S-478.9`). */
+/** Ephemeral, non-authoritative attention hint reported by a mounted surface (`ADR-0075 §4`, `S-495.9`). */
 export type StudioSurfaceAttention = 'idle' | 'needs_input' | 'needs_approval';
 
-/** Draft-only host bridge plus ephemeral attention hint exposed to mounted plugin surfaces (`ADR-0073 §4`, `S-478.8`, `S-478.9`). */
+/** Draft-only host bridge plus ephemeral attention hint exposed to mounted plugin surfaces (`ADR-0075 §4`, `S-495.8`, `S-495.9`). */
 export interface StudioSurfaceHostBridge {
   /** Propose or append draft text into the host composer. Never auto-sends or executes tools. */
   insertDraft?: (text: string) => void;
@@ -47,7 +47,7 @@ export function StudioSurfaceProvider({
 
 /**
  * Read the validated descriptor and draft-only bridge for the currently mounted
- * Studio plugin surface (`ADR-0073 §4`, `S-478.2`).
+ * Studio plugin surface (`ADR-0075 §4`, `S-495.2`).
  */
 export function useStudioSurface(): StudioSurfaceContextValue {
   const ctx = React.useContext(StudioSurfaceContext);

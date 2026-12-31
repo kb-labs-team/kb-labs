@@ -111,7 +111,7 @@ it('extends the full prior request across tool calls and discards stale snapshot
   expect(JSON.stringify(request())).not.toContain('Iteration: 4/');
 });
 
-// case: S-474.19
+// case: S-491.19
 it('reports current check status and invalidates a pass after an edit', () => {
   const run = makeRunCtx({iteration: 2, eventBus: createEventBus()});
   const facts = new FactSheetMiddleware({summarizationInterval: 0});
@@ -318,7 +318,7 @@ it('retains changed and newly visible lines across shifted file reads', async ()
   expect(next.at(-1)?.content).toContain('21→line21');
 });
 
-// case: S-474.30
+// case: S-491.30
 it('tracks the next focused verification step using successful edit evidence only', () => {
   const run = makeRunCtx({iteration: 6, eventBus: createEventBus()});
   run.tools = [{name: 'verify_go', description: 'verify', inputSchema: {type: 'object', properties: {}}}];
@@ -384,7 +384,7 @@ it('grounds recaps in the active goal and changes the cache key when the goal ch
   expect(complete).toHaveBeenCalledTimes(2);
 });
 
-// case: S-474.31
+// case: S-491.31
 it('distinguishes a passing regression before production changes from a verified fix', () => {
   const run = makeRunCtx({iteration: 2, eventBus: createEventBus()});
   run.tools = [{name: 'verify_go', description: 'verify', inputSchema: {type: 'object', properties: {}}}];
@@ -469,7 +469,7 @@ it('requests an actionable handoff with read locations and no raw replacement ar
   expect(prompt).not.toContain('private-body');
 });
 
-// case: S-474.32
+// case: S-491.32
 it('keeps structured check counts through compaction and drops them on a new edit', () => {
   const run = makeRunCtx({iteration: 5, eventBus: createEventBus()});
   run.tools = [{name: 'verify_go', description: 'verify', inputSchema: {type: 'object', properties: {}}}];
@@ -531,9 +531,9 @@ it('measures duplicate read pressure on visible text and restores reads after th
   expect((await request()).at(-2)?.content).toBe(messages.at(-2)?.content);
 });
 
-// case: S-474.33
-// case: S-474.67
-// case: S-474.43
+// case: S-491.33
+// case: S-491.67
+// case: S-491.43
 it('retains build locations across a recap only until the next edit or check', () => {
   const run = makeRunCtx({iteration: 5, eventBus: createEventBus()});
   run.tools = [{name: 'verify_go', description: 'verify', inputSchema: {type: 'object', properties: {}}}];
@@ -567,7 +567,7 @@ it('retains build locations across a recap only until the next edit or check', (
   expect(status()).not.toContain('TestMismatch');
 });
 
-// case: S-474.34
+// case: S-491.34
 it('keeps already passing test names separate from current results through a mixed run', () => {
   const run = makeRunCtx({iteration: 5, eventBus: createEventBus()});
   run.tools = [{name: 'verify_go', description: 'verify', inputSchema: {type: 'object', properties: {}}}];
@@ -798,7 +798,7 @@ it('does not inject generated tool history into privileged project rules', async
   expect(request[2]?.content).toContain('Historical context only');
 });
 
-// case: S-474.42
+// case: S-491.42
 it('requests a concrete counterexample review when previously passing tests remain', () => {
   const run = makeRunCtx({iteration: 5, eventBus: createEventBus()});
   run.tools = [{name: 'verify_go', description: 'verify', inputSchema: {type: 'object', properties: {}}}];
@@ -920,7 +920,7 @@ it('appends edits by occurrence and restores the bounded list after a prefix cha
   expect(restored).toContain('run relevant checks');
 });
 
-// case: S-474.48
+// case: S-491.48
 it('retains only trusted original passes for the current focused check', () => {
   const run = makeRunCtx({iteration: 5, eventBus: createEventBus()});
   run.tools = [{name: 'verify_go', description: 'verify', inputSchema: {type: 'object', properties: {}}}];
@@ -975,7 +975,7 @@ it('keeps large live memory separate from bounded historical status and refreshe
   expect(JSON.stringify(request())).not.toContain('Observation-0:');
 });
 
-// case: S-474.54
+// case: S-491.54
 it('retains the focused package scope from structured results until invalidated', () => {
   const run = makeRunCtx({iteration: 5, eventBus: createEventBus()});
   run.tools = [{name: 'verify_go', description: 'verify', inputSchema: {type: 'object', properties: {}}}];
@@ -1073,7 +1073,7 @@ it('keeps the enforced remaining budget after the one-time warning and a recap',
   expect(advance(95000)).toBe('stop');
 });
 
-// case: S-474.60
+// case: S-491.60
 it('retains the selection breakdown from verification metadata only', () => {
   const run = makeRunCtx({iteration: 5, eventBus: createEventBus()});
   run.tools = [{name: 'verify_go', description: 'verify', inputSchema: {type: 'object', properties: {}}}];
@@ -1130,7 +1130,7 @@ it.each([4000, 100])('batches an overloaded ordinary recap boundary for %i chara
   expect(complete).toHaveBeenCalledTimes(1);
 });
 
-// case: S-474.64
+// case: S-491.64
 it('retains the limits of baseline evidence after losing the raw check', () => {
   const run = makeRunCtx({iteration: 5, eventBus: createEventBus()});
   run.tools = [{name: 'verify_go', description: 'verify', inputSchema: {type: 'object', properties: {}}}];

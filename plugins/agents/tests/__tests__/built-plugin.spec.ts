@@ -2,8 +2,8 @@ import { expect, it } from 'vitest';
 import type { Turn, ToolUseStep } from '../../src/contracts/turn.js';
 import { builtPlugin } from '../../src/studio/built-plugin.js';
 
-// case: S-468.12
-// case: S-468.13
+// case: S-488.12
+// case: S-488.13
 it('requires a current successful project build with recorded changes', () => {
   const cwd = '.kb/plugins/queue';
   const filePath = cwd + '/src/page.tsx';

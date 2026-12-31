@@ -141,7 +141,7 @@ export function computeSessionNetDiff(
 }
 
 /**
- * GET /sessions/:sessionId/net-diff (`S-477.1–3`).
+ * GET /sessions/:sessionId/net-diff (`S-494.1–3`).
  * Keeps existing GET /sessions/:sessionId/changes strictly intact as per-turn history.
  */
 export const sessionNetDiffHandler = defineHandler({

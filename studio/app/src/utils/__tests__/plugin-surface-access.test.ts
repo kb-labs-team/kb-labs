@@ -26,7 +26,7 @@ const pluginFixture: StudioPluginEntryV2 = {
 };
 
 describe('canOpenPluginSurface', () => {
-  // case: S-478.2
+  // case: S-495.2
   it('fails closed for missing surfaces', () => {
     expect(canOpenPluginSurface(pluginFixture, 'does-not-exist', new Set(['*']))).toBe(false);
   });

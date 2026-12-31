@@ -170,7 +170,7 @@ export async function callTool(
     ? serializeMachineResult(normalizedResult)
     : presentationText;
   if (exitCode === 0) {
-    // Server-side fail-closed producer binding for opt-in `_meta.kbSurface` (`ADR-0073 §4`, `S-478.3`).
+    // Server-side fail-closed producer binding for opt-in `_meta.kbSurface` (`ADR-0075 §4`, `S-495.3`).
     let kbSurface: Record<string, unknown> | undefined;
     const rawMeta = normalizedResult?.meta;
     if (rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)) {

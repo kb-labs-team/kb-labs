@@ -156,7 +156,7 @@ it('uses run accounting and actual tool counts for iteration and stop events', a
   }));
 });
 
-// case: S-474.22
+// case: S-491.22
 it('guides a pending verification after edits without forcing writes', () => {
   const run = makeRunCtx({ eventBus: createEventBus(), iteration: 4 });
   enableGoGuidance(run);
@@ -237,7 +237,7 @@ it('detects alternating covered and new reads without forcing a tool or carrying
   expect(request()?.messages?.at(-1)?.content ?? '').not.toContain('of 6');
 });
 
-// case: S-474.38
+// case: S-491.38
 it('uses repeated green verification to stop redundant inspections only after production edits', () => {
   const run = makeRunCtx({iteration: 5, maxIterations: 60, eventBus: createEventBus()});
   enableGoGuidance(run);
@@ -265,7 +265,7 @@ it('uses repeated green verification to stop redundant inspections only after pr
   expect(pass()).toBeUndefined();
 });
 
-// case: S-474.47
+// case: S-491.47
 it.each(['active', 'no-write', 'edited', 'plan'])('recognizes the first focused test opportunity in %s mode', mode => {
   const run = makeRunCtx({eventBus: createEventBus(), iteration: 6});
   enableGoGuidance(run);
@@ -388,7 +388,7 @@ it('reconciles an open checklist with observed checks without marking steps comp
   expect(status()).not.toContain('Compare the checked scope');
 });
 
-// case: S-474.62
+// case: S-491.62
 it.each(['repair', 'denied', 'plan', 'excluded', 'write-failed'])('offers a check directly after a repair (%s)', mode => {
   const run = makeRunCtx({iteration: 5, maxIterations: 20, eventBus: createEventBus()});
   enableGoGuidance(run);

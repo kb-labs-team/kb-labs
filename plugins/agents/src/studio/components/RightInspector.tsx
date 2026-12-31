@@ -54,7 +54,7 @@ interface ContextSettingsDto {
 }
 
 /**
- * Non-blocking Right Inspector (`S-484.2`, `S-484.7`, `S-484.8`, `S-477.1–3`, `S-477.7`).
+ * Non-blocking Right Inspector (`S-484.2`, `S-484.7`, `S-484.8`, `S-494.1–3`, `S-494.7`).
  * - `>= 1280px`: docked split pane beside transcript.
  * - `768–1279px`: opaque L3 overlay drawer.
  * - `< 768px`: bottom sheet with grab handle.

@@ -63,7 +63,7 @@ describe('fs_write — changeSnapshot in metadata', () => {
     expect(snap['isOverwrite']).toBe(false);
   });
 
-  // case: S-474.40
+  // case: S-491.40
   it('includes changeSnapshot with beforeContent for overwrite', async () => {
     mockExists.mockReturnValue(true); // existing file
     mockReadFile.mockReturnValue('old content');

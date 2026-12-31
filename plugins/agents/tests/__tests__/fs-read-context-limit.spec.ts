@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 describe('fs_read context limit', () => {
-  // case: S-474.10
+  // case: S-491.10
   it('reports only complete visible lines and resumes at the next line', async () => {
     const tool = setup(Array.from({ length: 500 }, (_, i) => `line-${i + 1}-` + 'x'.repeat(100)).join('\n'));
     const result = await tool.executor({ path: 'sample.txt', limit: 500 });
@@ -33,7 +33,7 @@ describe('fs_read context limit', () => {
     expect(next.output).toContain(`line-${end + 1}-`);
   });
 
-  // case: S-474.10
+  // case: S-491.10
   it('marks an oversized line and permits moving to the following line', async () => {
     const tool = setup('x'.repeat(20000) + '\nnext');
     const result = await tool.executor({ path: 'sample.txt', limit: 1 });
@@ -47,7 +47,7 @@ describe('fs_read context limit', () => {
   });
 });
 
-// case: S-474.27
+// case: S-491.27
 it('distinguishes a satisfied range from a capped page and an oversized file', async () => {
   const tool = setup(('x'.repeat(100) + '\n').repeat(500));
   const exact = await tool.executor({path: 'sample.txt', offset: 211, limit: 3});
@@ -63,7 +63,7 @@ it('distinguishes a satisfied range from a capped page and an oversized file', a
   expect(big.error).not.toContain('Use fs_read');
 });
 
-// case: S-474.39
+// case: S-491.39
 it('uses a literal anchor for a narrow read when earlier edits moved the declaration', async () => {
   const tool = setup(['prefix', 'prefix', 'prefix', 'func (t *T) Apply() {', ...Array(80).fill('body')].join('\n'));
   const read = (input: Record<string, unknown>) => tool.executor({path: 'sample.txt', ...input});
@@ -85,7 +85,7 @@ it('uses a literal anchor for a narrow read when earlier edits moved the declara
   expect(long.output).toContain('truncated preview');
 });
 
-// case: S-474.56
+// case: S-491.56
 it('offers bounded declaration coordinates on a literal miss without returning source bodies', async () => {
   const tool = setup([
     'func runStepWithOptions() {}', 'func (r *Runner) runStep() { /* private body */ }',
@@ -101,7 +101,7 @@ it('offers bounded declaration coordinates on a literal miss without returning s
   expect(retry.output).toContain('private body');
 });
 
-// case: S-474.61
+// case: S-491.61
 it.each([
   ['one\ntwo\n', 2, 'LF'], ['one\r\ntwo\r\n', 2, 'CRLF'], ['one\ntwo', 2, 'no final newline'],
   ['one\ntwo\n\n', 3, 'LF'], ['', 0, 'empty'],

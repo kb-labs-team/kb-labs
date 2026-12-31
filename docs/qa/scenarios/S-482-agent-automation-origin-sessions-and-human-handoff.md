@@ -35,4 +35,4 @@ As a developer or operator I can find agent sessions created by workflows, trigg
 - [ADR-0063](../../adr/0063-pluggable-auth-adapters-and-project-rbac.md)
 - [ADR-0065](../../adr/0065-execution-scoped-plugin-settings-and-user-preferences.md)
 - [ADR-0071](../../adr/0071-asynchronous-event-triggers-and-durable-workflow-delivery.md)
-- [ADR-0073](../../adr/0073-agent-ecosystem-surfaces-and-harness-onboarding.md)
+- [ADR-0075](../../adr/0075-agent-ecosystem-surfaces-and-harness-onboarding.md)

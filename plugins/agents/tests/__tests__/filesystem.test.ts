@@ -90,7 +90,7 @@ describe('fs_read', () => {
     expect(result.errorDetails?.code).toBe('NOT_A_FILE');
   });
 
-  // case: S-474.27
+  // case: S-491.27
   it('returns FILE_TOO_LARGE for oversized files', async () => {
     mockExists.mockReturnValue(true);
     mockStat.mockReturnValue(statStub({ isDirectory: false, size: 600_000 }));
@@ -167,7 +167,7 @@ describe('fs_write', () => {
     expect(result.error).toContain('CONTENT_TOO_LARGE');
   });
 
-  // case: S-474.40
+  // case: S-491.40
   it('creates a new file without a prior read', async () => {
     mockExists.mockReturnValue(false);
     mockStat.mockReturnValue(statStub({ isDirectory: false }));

@@ -49,7 +49,7 @@ import type {
 } from './manifest.js';
 import type { LocalizedText, StudioPluginI18nV2 } from './i18n.js';
 
-/** Opt-in rich UI surface provider kind (ADR-0073, agent-agnostic). */
+/** Opt-in rich UI surface provider kind (ADR-0075, agent-agnostic). */
 export type StudioSurfaceProvider = 'host' | 'plugin';
 export type StudioSurfacePlacement = 'inline' | 'inspector' | 'both';
 
@@ -87,7 +87,7 @@ export interface StudioPluginEntryV2 {
   remoteEntryUrl: string;
   pages: StudioPageEntry[];
   menus: StudioMenuEntry[];
-  /** Optional agent-agnostic rich UI surfaces declared by this plugin (ADR-0073). */
+  /** Optional agent-agnostic rich UI surfaces declared by this plugin (ADR-0075). */
   surfaces?: StudioSurfaceEntry[];
   navigation?: { section: StudioNavigationSection };
   panel?: StudioPanelEntry;

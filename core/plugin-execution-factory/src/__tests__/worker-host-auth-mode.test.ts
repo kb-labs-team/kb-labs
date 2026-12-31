@@ -36,7 +36,7 @@ describe('worker host authentication mode', () => {
     vi.clearAllMocks();
   });
 
-  // case: S-469.1
+  // case: S-489.1
   it('preserves local host mode with a transport credential stripped', async () => {
     const env = await workerEnvironment({ KB_DEPLOYMENT_MODE: 'local', KB_MCP_AUTH_MODE: 'local' });
     expect(env.KB_MCP_AUTH_MODE).toBe('local');
@@ -44,7 +44,7 @@ describe('worker host authentication mode', () => {
     expect(env.GATEWAY_INTERNAL_SECRET).toBeUndefined();
   });
 
-  // case: S-469.2
+  // case: S-489.2
   it.each([
     {},
     { KB_DEPLOYMENT_MODE: 'secured', KB_MCP_AUTH_MODE: 'secured' },
@@ -57,7 +57,7 @@ describe('worker host authentication mode', () => {
     expect(env.GATEWAY_INTERNAL_SECRET).toBeUndefined();
   });
 
-  // case: S-469.3
+  // case: S-489.3
   it.each([{ KB_TOPOLOGY: 'secured' }, { KB_SECURED_MODE: 'true' }])(
     'retains explicit secured topology %j', async (settings) => {
       const env = await workerEnvironment({

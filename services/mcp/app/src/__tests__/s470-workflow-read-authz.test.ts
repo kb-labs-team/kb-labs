@@ -13,7 +13,7 @@ const reader: AuthContext = {
   namespaceId: 'tenant', tier: 'free', permissions: ['projects:read', 'workflows:read'],
 };
 
-describe('S-470 scoped workflow inspection', () => {
+describe('S-490 scoped workflow inspection', () => {
   afterEach(() => vi.unstubAllEnvs());
   const authorize = (policy: Policy, name: string, method: 'GET' | 'POST', auth = reader) =>
     canExecuteServiceTool({
@@ -22,7 +22,7 @@ describe('S-470 scoped workflow inspection', () => {
       toolName: name, method,
     });
 
-  // case: S-470.1
+  // case: S-490.1
   it('allows only known workflow inspection tools for a scoped reader', async () => {
     const { policy } = await resolvePolicy({});
     for (const name of ['workflow__workflow_defs_list', 'workflow__workflow_defs_view',
@@ -32,7 +32,7 @@ describe('S-470 scoped workflow inspection', () => {
     }
   });
 
-  // case: S-470.3
+  // case: S-490.3
   it('rejects unknown tools, writes and missing permissions', async () => {
     const { policy } = await resolvePolicy({});
     expect(authorize(policy, 'workflow__workflow_run', 'POST')).toBe(false);
@@ -43,7 +43,7 @@ describe('S-470 scoped workflow inspection', () => {
     expect(authorize(policy, 'workflow__workflow_defs_list', 'GET', { ...reader, permissions: [] })).toBe(false);
   });
 
-  // case: S-470.2
+  // case: S-490.2
   it('forwards authorized inspection requests with the original identity', async () => {
     const secret = 's470-test-identity-signature';
     vi.stubEnv('GATEWAY_INTERNAL_SECRET', secret);
@@ -67,7 +67,7 @@ describe('S-470 scoped workflow inspection', () => {
     expect(transport.call).toHaveBeenCalledTimes(7);
   });
 
-  // case: S-470.1
+  // case: S-490.1
   it('filters the canonical workflow command catalog using the same predicate as calls', async () => {
     const { policy } = await resolvePolicy({});
     const tools = buildServiceTools([{
@@ -87,7 +87,7 @@ describe('S-470 scoped workflow inspection', () => {
     }
   });
 
-  // case: S-470.4
+  // case: S-490.4
   it('honors explicit denies for scoped and wildcard callers', async () => {
     const policy: Policy = { schemaVersion: '1.0', rules: [
       { action: '*', allow: ['*'] },

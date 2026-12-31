@@ -70,7 +70,7 @@ function makeCtx(cwd: string, db: InMemoryDocumentDatabase, opts: {
 }
 
 describe('isSafeStudioRelativePath', () => {
-  // case: S-478.7
+  // case: S-495.7
   it('allows domain-owned Studio relative routes', () => {
     expect(isSafeStudioRelativePath('/p/workflows/studio/wf-1')).toBe(true);
     expect(isSafeStudioRelativePath('/observability/logs?source=worker')).toBe(true);
@@ -99,7 +99,7 @@ describe('validateToolSurfaceDescriptor', () => {
     fallback: { title: 'Summary', summary: 'Done', destination: '/p/my-plugin' },
   };
 
-  // case: S-478.3
+  // case: S-495.3
   it('accepts matching trusted producer identity', () => {
     const res = validateToolSurfaceDescriptor(valid, { provider: 'plugin', ownerId: 'my-plugin', allowedSurfaceIds: ['summary'] });
     expect(res?.ownerId).toBe('my-plugin');
@@ -117,7 +117,7 @@ describe('validateToolSurfaceDescriptor', () => {
     )).toBeNull();
   });
 
-  // case: S-478.5
+  // case: S-495.5
   it('rejects oversized or overly deep payloads', () => {
     let deep: unknown = 'leaf';
     for (let i = 0; i < 10; i++) { deep = { nested: deep }; }
@@ -127,7 +127,7 @@ describe('validateToolSurfaceDescriptor', () => {
 });
 
 describe('CompletedTurnEvidence monotonicity', () => {
-  // case: S-480.6
+  // case: S-497.6
   it('produces stable outcomeId and blocks stale turn overwrites', () => {
     const base = {
       projectId: 'p1',
@@ -150,7 +150,7 @@ describe('CompletedTurnEvidence monotonicity', () => {
 });
 
 describe('ClaudeCodeCliRunner', () => {
-  // case: S-475.1
+  // case: S-492.1
   it('declares local-only implemented capabilities and parses stream-json events', () => {
     expect(CLAUDE_BACKEND_CAPABILITIES.implemented).toBe(true);
     expect(CLAUDE_BACKEND_CAPABILITIES.localOnly).toBe(true);

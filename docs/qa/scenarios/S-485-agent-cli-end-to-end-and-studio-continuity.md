@@ -37,5 +37,5 @@ As a developer using the terminal or automation pipelines I can run, inspect, ma
 ## References
 
 - [ADR-0049](../../adr/0049-unified-error-envelope-and-catalog.md)
-- [ADR-0073](../../adr/0073-agent-ecosystem-surfaces-and-harness-onboarding.md)
-- [S-475](./S-475-agent-harness-onboarding-and-cli-backends.md), [S-476](./S-476-agent-session-ownership-origin-and-deletion.md), [S-477](./S-477-agent-session-net-diff-and-worktree-handoff.md)
+- [ADR-0075](../../adr/0075-agent-ecosystem-surfaces-and-harness-onboarding.md)
+- [S-492](./S-492-agent-harness-onboarding-and-cli-backends.md), [S-493](./S-493-agent-session-ownership-origin-and-deletion.md), [S-494](./S-494-agent-session-net-diff-and-worktree-handoff.md)

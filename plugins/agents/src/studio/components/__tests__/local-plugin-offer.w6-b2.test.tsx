@@ -30,7 +30,7 @@ async function connect() {
   fireEvent.click(await screen.findByRole('button', { name: 'Connect plugin' }));
 }
 
-// case: S-468.12
+// case: S-488.12
 it('requires a new click if permissions change between review and connect', async () => {
   request.mockResolvedValueOnce(item).mockResolvedValueOnce({ ...item, permissions: { env: { read: ['KB_*'] } } });
   await connect();
@@ -39,7 +39,7 @@ it('requires a new click if permissions change between review and connect', asyn
   expect(request).toHaveBeenCalledTimes(2);
 });
 
-// case: S-468.12
+// case: S-488.12
 it('never claims success for a failed grant and can resume without linking twice', async () => {
   request.mockResolvedValueOnce(item).mockResolvedValueOnce(item).mockResolvedValueOnce({ id: item.id })
     .mockRejectedValueOnce(new Error('Grant failed')).mockResolvedValueOnce({ ...item, linked: true })
@@ -55,7 +55,7 @@ it('never claims success for a failed grant and can resume without linking twice
   });
 });
 
-// case: S-468.13
+// case: S-488.13
 it('does not offer an older build or one from a later run', async () => {
   for (const builtAt of [undefined, 99, 201]) {
     request.mockResolvedValueOnce({ ...item, builtAt });
@@ -68,7 +68,7 @@ it('does not offer an older build or one from a later run', async () => {
   expect(await screen.findByRole('button', { name: 'Connect plugin' })).toBeTruthy();
 });
 
-// case: S-468.13
+// case: S-488.13
 it('does not link a replacement remote built after the reviewed turn', async () => {
   request.mockResolvedValueOnce(item).mockResolvedValueOnce({ ...item, finishedAt: 201 });
   await connect();
@@ -76,7 +76,7 @@ it('does not link a replacement remote built after the reviewed turn', async () 
   expect(request).toHaveBeenCalledTimes(2);
 });
 
-// case: S-468.13
+// case: S-488.13
 it('does not offer an absolute build from another project', async () => {
   request.mockResolvedValueOnce({ ...item, path: '/other/.kb/plugins/queue' });
   await act(async () => { render(<LocalPluginOffer projectId="one" slug="queue" turn={turn} />); });

@@ -42,7 +42,7 @@ describe('checkout instructions', () => {
   });
 });
 
-// case: S-474.29
+// case: S-491.29
 it('explains automatic instruction delivery without losing the root rules', async () => {
   const {SystemPromptBuilder} = await import('../../src/core/prompt/system-prompt-builder.js');
   const root = fixture();

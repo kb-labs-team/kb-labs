@@ -1,5 +1,5 @@
 /**
- * Claude Code CLI local backend runner (Wave 4 / ADR-0073).
+ * Claude Code CLI local backend runner (Wave 4 / ADR-0075).
  *
  * Uses `claude -p --output-format stream-json --verbose` with:
  *  - prompt delivered strictly via stdin

@@ -21,7 +21,7 @@ const request: ExecutionRequest = {
   },
 };
 
-// case: S-469.4
+// case: S-489.4
 it('acknowledges the run but keeps its worker and governed IPC session until nested work settles', async () => {
   let complete!: () => void;
   const gate = new Promise<void>(resolve => { complete = resolve; });
@@ -62,7 +62,7 @@ it('acknowledges the run but keeps its worker and governed IPC session until nes
   }
 }, 15_000);
 
-// case: S-469.4
+// case: S-489.4
 it.each(['timeout', 'abort'])('revokes an acknowledged run on %s and cancels pending host work', async reason => {
   let signal: AbortSignal | undefined;
   const platform = {

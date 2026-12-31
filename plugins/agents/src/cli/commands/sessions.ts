@@ -1,5 +1,5 @@
 /**
- * CLI session lifecycle commands (`S-476.6`, `S-485.7`).
+ * CLI session lifecycle commands (`S-493.6`, `S-485.7`).
  * Keeps `kb agent history list` strictly for file-change history.
  */
 

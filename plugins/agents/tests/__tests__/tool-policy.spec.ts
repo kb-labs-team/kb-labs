@@ -296,7 +296,7 @@ describe('tool authority', () => {
   });
 });
 
-// case: S-474.14
+// case: S-491.14
 it('explains unavailable shell confirmation without leaking input or changing the decision', async () => {
   const { ConfirmationError } = await import('../../src/core/tools/tool-authority.js');
   const shell = { name: 'shell_exec', readOnly: false, capability: 'shell', input: {command: 'private-input'} };
@@ -310,7 +310,7 @@ it('explains unavailable shell confirmation without leaking input or changing th
   expect((await authorizeTool(shell, 'ask', {confirm: async () => false})).reason).toBe('Confirmation declined');
 });
 
-// case: S-474.15
+// case: S-491.15
 it('limits offline test permission to the scoped verifier and respects ask and hard denials', async () => {
   const request = { name: 'verify_go', capability: 'verification', input: {}, readOnly: false, scopedVerification: true };
   expect((await authorizeTool(request, 'auto')).allowed).toBe(true);

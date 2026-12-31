@@ -1,5 +1,5 @@
 /**
- * CLI commands for inspecting and verifying execution backends (`S-475.5`, `S-475.6`, `S-485.6`).
+ * CLI commands for inspecting and verifying execution backends (`S-492.5`, `S-492.6`, `S-485.6`).
  */
 
 import { defineCommand, useConfig, type CommandResult, type PluginCommandContextV3 } from '@kb-labs/sdk';

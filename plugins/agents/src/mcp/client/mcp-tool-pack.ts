@@ -464,7 +464,7 @@ export class MCPToolPack implements ToolPack {
       output = this.redactOutput(this.redactResolvedSecrets(output));
 
       // Preserve bounded structured UI blocks and opt-in `_meta.kbSurface` separately
-      // from model-facing text (`ADR-0073 §4`, `S-478.1`, `S-478.3`, `S-478.7`).
+      // from model-facing text (`ADR-0075 §4`, `S-495.1`, `S-495.3`, `S-495.7`).
       const { isSafeStudioRelativePath, isWithinJsonBounds, validateToolSurfaceDescriptor } = await import('./surface-guard.js');
       const rawStructured = (result as { structuredContent?: unknown }).structuredContent;
       const rawUi = rawStructured && typeof rawStructured === 'object' && Array.isArray((rawStructured as Record<string, unknown>).ui)
@@ -480,7 +480,7 @@ export class MCPToolPack implements ToolPack {
       const rawMeta = (result as { meta?: Record<string, unknown>; _meta?: Record<string, unknown> }).meta
         ?? (result as { _meta?: Record<string, unknown> })._meta;
       const rawSurface = rawMeta && typeof rawMeta === 'object' ? rawMeta.kbSurface : undefined;
-      // Built-in `kb-labs` MCP server already verified `ownerId === tool.pluginId` server-side (`S-478.3`).
+      // Built-in `kb-labs` MCP server already verified `ownerId === tool.pluginId` server-side (`S-495.3`).
       // External MCP servers remain strictly bound to `this.config.name`.
       const trustedOwnerId = this.callbacks.builtinClient
         && rawSurface && typeof rawSurface === 'object' && !Array.isArray(rawSurface)

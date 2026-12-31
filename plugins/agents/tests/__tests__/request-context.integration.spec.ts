@@ -150,7 +150,7 @@ describe('agent model request context', () => {
     expect(messages.some(message => message.toolCallId === 'drop')).toBe(true);
   });
 
-  // case: S-474.5
+  // case: S-491.5
   // case: S-367.10
   // case: S-367.1
   it('delivers full nested rules before releasing the file operation and keeps the current version in context', async () => {

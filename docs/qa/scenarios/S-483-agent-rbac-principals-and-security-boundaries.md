@@ -40,4 +40,4 @@ As a security owner I can rely on strict enforcement of built-in and custom RBAC
 - [ADR-0065](../../adr/0065-execution-scoped-plugin-settings-and-user-preferences.md)
 - [ADR-0067](../../adr/0067-platform-owned-mcp-registry-and-external-connect.md)
 - [ADR-0071](../../adr/0071-asynchronous-event-triggers-and-durable-workflow-delivery.md)
-- [ADR-0073](../../adr/0073-agent-ecosystem-surfaces-and-harness-onboarding.md)
+- [ADR-0075](../../adr/0075-agent-ecosystem-surfaces-and-harness-onboarding.md)

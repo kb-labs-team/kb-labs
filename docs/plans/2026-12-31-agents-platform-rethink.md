@@ -1,10 +1,10 @@
 # Переосмысление KB Labs Agents (`/p/agent`): Продуктовый дизайн, JTBD, UI/UX и архитектура
 
-> **Статус:** v2.3 (No-Legacy) — все 5 правок Pass 2 получили `PASS` в Pass 3 `codex exec -m gpt-6.3-astra`; внесены 3 финальные P1-доводки, 2 консистентных уточнения и явная директива владельца **No-Legacy** (без поддержки старых сессий, легаси MCP-хэш фолбэков и `SessionSelector.tsx`). Wave 0 (`ADR-0073` + кейсы `S-475`..`S-487`) — готова к валидации/ревью.
+> **Статус:** v2.3 (No-Legacy) — все 5 правок Pass 2 получили `PASS` в Pass 3 `codex exec -m gpt-6.3-astra`; внесены 3 финальные P1-доводки, 2 консистентных уточнения и явная директива владельца **No-Legacy** (без поддержки старых сессий, легаси MCP-хэш фолбэков и `SessionSelector.tsx`). Wave 0 (`ADR-0075` + кейсы `S-492`..`S-487`) — готова к валидации/ревью.
 > **Дата:** 2026-12-31
 > **Ветка / worktree:** `codex/agent-studio-run` (`.worktrees/agent-studio-run`)
-> **Резервируемые идентификаторы:** `ADR-0073`, продуктовые кейсы `S-475`..`S-487` (максимальный существующий ADR — [`ADR-0072`](../adr/0072-visual-workflow-studio.md), максимальный кейс — [`S-474`](../qa/scenarios/S-474-agent-tool-input-recovery.md)).
-> **Связанные ADR, кейсы и решения:** [ADR-0049](../adr/0049-unified-error-envelope-and-catalog.md), [ADR-0050](../adr/0050-product-cases-are-the-specification.md), [ADR-0057](../adr/0057-studio-navigation-panels.md), [ADR-0061](../adr/0061-platform-trust-boundaries-and-capability-scoping.md), [ADR-0062](../adr/0062-studio-and-plugin-internationalization.md), [ADR-0063](../adr/0063-pluggable-auth-adapters-and-project-rbac.md), [ADR-0064](../adr/0064-distributed-execution-plane-and-project-nodes.md), [ADR-0065](../adr/0065-execution-scoped-plugin-settings-and-user-preferences.md), [ADR-0066](../adr/0066-staged-adapter-config-and-async-host-restart.md), [ADR-0067](../adr/0067-platform-owned-mcp-registry-and-external-connect.md), [ADR-0068](../adr/0068-governed-outbound-mcp-capabilities-and-proposals.md), [ADR-0071](../adr/0071-asynchronous-event-triggers-and-durable-workflow-delivery.md), [ADR-0072](../adr/0072-visual-workflow-studio.md), [S-413](../qa/scenarios/S-413-external-mcp-connect-and-cli-backends.md), [S-468](../qa/scenarios/S-468-agent-platform-outcomes.md), [decisions.md](../product/decisions.md).
+> **Резервируемые идентификаторы:** `ADR-0075`, продуктовые кейсы `S-492`..`S-487` (максимальный существующий ADR — [`ADR-0072`](../adr/0072-visual-workflow-studio.md), максимальный кейс — [`S-491`](../qa/scenarios/S-491-agent-tool-input-recovery.md)).
+> **Связанные ADR, кейсы и решения:** [ADR-0049](../adr/0049-unified-error-envelope-and-catalog.md), [ADR-0050](../adr/0050-product-cases-are-the-specification.md), [ADR-0057](../adr/0057-studio-navigation-panels.md), [ADR-0061](../adr/0061-platform-trust-boundaries-and-capability-scoping.md), [ADR-0062](../adr/0062-studio-and-plugin-internationalization.md), [ADR-0063](../adr/0063-pluggable-auth-adapters-and-project-rbac.md), [ADR-0064](../adr/0064-distributed-execution-plane-and-project-nodes.md), [ADR-0065](../adr/0065-execution-scoped-plugin-settings-and-user-preferences.md), [ADR-0066](../adr/0066-staged-adapter-config-and-async-host-restart.md), [ADR-0067](../adr/0067-platform-owned-mcp-registry-and-external-connect.md), [ADR-0068](../adr/0068-governed-outbound-mcp-capabilities-and-proposals.md), [ADR-0071](../adr/0071-asynchronous-event-triggers-and-durable-workflow-delivery.md), [ADR-0072](../adr/0072-visual-workflow-studio.md), [S-413](../qa/scenarios/S-413-external-mcp-connect-and-cli-backends.md), [S-488](../qa/scenarios/S-488-agent-platform-outcomes.md), [decisions.md](../product/decisions.md).
 
 ---
 
@@ -13,7 +13,7 @@
 - [Часть I. Продуктовый дизайн, JTBD, режимы, принципалы и RBAC](#часть-i-продуктовый-дизайн-jtbd-режимы-принципалы-и-rbac)
 - [Часть II. UI/UX-дизайн, информационная архитектура и сквозные флоу](#часть-ii-uiux-дизайн-информационная-архитектура-и-сквозные-флоу)
 - [Часть III. Архитектура системы (контракты, транспорт, поверхности и безопасность)](#часть-iii-архитектура-системы-контракты-транспорт-поверхности-и-безопасность)
-- [Часть IV. Продуктовые кейсы, ADR-0073, волны внедрения и 4-gate приёмка](#часть-iv-продуктовые-кейсы-adr-0073-волны-внедрения-и-4-gate-приёмка)
+- [Часть IV. Продуктовые кейсы, ADR-0075, волны внедрения и 4-gate приёмка](#часть-iv-продуктовые-кейсы-adr-0073-волны-внедрения-и-4-gate-приёмка)
 - [Review Log](#review-log)
 
 ---
@@ -27,7 +27,7 @@
 - **Привычная база (мышечная память Claude Code / Codex App / Cursor):** один основной диалог и композер, чистая навигация по сессиям, видимый контекст проекта и `worktree`, просмотр изменений рядом с перепиской, явный выбор раннера и источника инференса, draft-only переходы.
 - **Ключевое отличие KB Labs (ядро JTBD-3 + JTBD-4 + JTBD-6):**
   > *«Я описываю инженерный исход, проверяю то, что собрал агент, подтверждаю использование в своём проекте и проверяю результат через реального потребителя KB Labs».*
-  Три главных сквозных пути (из [S-468](../qa/scenarios/S-468-agent-platform-outcomes.md)):
+  Три главных сквозных пути (из [S-488](../qa/scenarios/S-488-agent-platform-outcomes.md)):
   1. **Собрать плагин** → проверить права → подключить → открыть живую страницу и увидеть верные данные проекта.
   2. **Разобрать упавший workflow / логи** → увидеть точные доказательства проекта/окна времени → вернуться к конкретному запуску или логам.
   3. **Создать автоматизацию** → проверить черновик и схему → сохранить ревизию → явно запустить одобренную ревизию и увидеть исход.
@@ -37,12 +37,12 @@
 ### 2. Явные Non-Goals
 
 1. **Не заменяем IDE** (нет встроенного LSP/многофайлового редактора).
-2. **Не хардкодим домены платформы в `@kb-labs/agents`** (мигрируем существующий `LocalPluginOffer` только после того, как замена пройдёт те же поведенческие кейсы `S-468.12–14`).
+2. **Не хардкодим домены платформы в `@kb-labs/agents`** (мигрируем существующий `LocalPluginOffer` только после того, как замена пройдёт те же поведенческие кейсы `S-488.12–14`).
 3. **Не подключаем CLI-харнессы тайно и не читаем/не храним чужие OAuth-токены** (`S-413.4`).
 4. **Не обходим Trust Gate, RBAC, Activity Center и CAS/digest-проверки** ([ADR-0061](../adr/0061-platform-trust-boundaries-and-capability-scoping.md), [ADR-0068](../adr/0068-governed-outbound-mcp-capabilities-and-proposals.md), [ADR-0071](../adr/0071-asynchronous-event-triggers-and-durable-workflow-delivery.md), [ADR-0072](../adr/0072-visual-workflow-studio.md)).
 5. **Не представляем React-провайдеры или `SurfaceHostBridge` как самостоятельный security sandbox** (`ADR-0061:30` разделяет кооперативную governance-модель и изоляцию выполнения).
 6. **Не обещаем `team/cloud` (`kb-node`, `ADR-0064`) в Release 1** — помечается как `planned`.
-7. **No-Legacy cutover (директива владельца, 2026-12-31):** мы **не** поддерживаем миграцию или обратную совместимость со старыми pre-rethink сессиями (`origin: 'unknown'` исключён — каждая сессия создаётся с обязательными серверными `origin` и `ownerUserId`). Убираем легаси `mcp_<server>_<hex8>_(search|call)` display-фолбэк, мёртвый `SessionSelector.tsx` и старые блокирующие модалки (`PlanReview`, `RunActivity`, `ContextInspector`) при переключении на `Right Inspector`. Поведенческие security-инварианты `S-468.12–14` при этом **не ослабляются**.
+7. **No-Legacy cutover (директива владельца, 2026-12-31):** мы **не** поддерживаем миграцию или обратную совместимость со старыми pre-rethink сессиями (`origin: 'unknown'` исключён — каждая сессия создаётся с обязательными серверными `origin` и `ownerUserId`). Убираем легаси `mcp_<server>_<hex8>_(search|call)` display-фолбэк, мёртвый `SessionSelector.tsx` и старые блокирующие модалки (`PlanReview`, `RunActivity`, `ContextInspector`) при переключении на `Right Inspector`. Поведенческие security-инварианты `S-488.12–14` при этом **не ослабляются**.
 
 ### 3. Персоны и 7 ключевых JTBD
 
@@ -66,8 +66,8 @@
 | **Worktree и ФС** | **supported** — локальный checkout и worktree | **supported** — checkout на Host (пути хоста скрыты) | **planned** |
 | **Экосистемные поверхности** | **supported** — `host` registry + `plugin` MF (Trust Gate) | **supported** — только доверенные и доступные по живым `auth.permissions` | **planned** |
 | **Сессии из Workflow / Триггеров / CLI** | **supported** — `origin` определяется сервером | **supported** — в границах `tenantId`/`projectId` и роли | **planned** |
-| **Активация локального плагина** | **supported** — `local` mode (`S-468.12–14`) | **not applicable** — через защищённый Marketplace/admin flow | **planned** |
-| **Деградация** | **degraded/fallback** — честный fallback, блокеры без тихого fallback (`S-468.2`) | **degraded/fallback** — то же + честный `401/403` | **planned** (`0 nodes online`, `S-422`) |
+| **Активация локального плагина** | **supported** — `local` mode (`S-488.12–14`) | **not applicable** — через защищённый Marketplace/admin flow | **planned** |
+| **Деградация** | **degraded/fallback** — честный fallback, блокеры без тихого fallback (`S-488.2`) | **degraded/fallback** — то же + честный `401/403` | **planned** (`0 nodes online`, `S-422`) |
 
 ### 5. Модель принципалов (выровнена с `ADR-0063` и `ADR-0071`)
 
@@ -145,9 +145,9 @@ flowchart LR
   - **`Использовать Native (API)`** → сохраняет `defaultBackend='native'` (долгосрочная preference).
   - **`Позже`** → **только скрывает карточку на текущую браузерную сессию** (`sessionStorage`), не мутируя настройки.
   - **`Больше не предлагать`** (вторичное действие) → сохраняет долговечный `backends.onboardingDismissed = true` по `ADR-0065`.
-- **Pre-send прозрачность (`S-468.1`):** до отправки всегда видны исполнитель/раннер, проект, эффективные права и источник аутентификации (или `неизвестно`).
+- **Pre-send прозрачность (`S-488.1`):** до отправки всегда видны исполнитель/раннер, проект, эффективные права и источник аутентификации (или `неизвестно`).
 - **Studio `Codex` `Ask` (`S-413.5`):** работает через изолированный App Server bridge (`codex-interactive.ts`), **не требуя** переключения в `Full access`.
-- **Блокеры без тихого fallback (`S-468.2`):** раздельно показываются отсутствующий бинарник, недоступный логин хоста, недоверенная папка, неподдерживаемые подтверждения записи, исчерпанная квота и `secured` mode — черновик сохраняется, тихого fallback в `Full access` или платный Native API нет.
+- **Блокеры без тихого fallback (`S-488.2`):** раздельно показываются отсутствующий бинарник, недоступный логин хоста, недоверенная папка, неподдерживаемые подтверждения записи, исчерпанная квота и `secured` mode — черновик сохраняется, тихого fallback в `Full access` или платный Native API нет.
 
 #### Flow B — Sessions Hub
 
@@ -169,7 +169,7 @@ flowchart LR
 
 #### Flow D — Экосистемные поверхности и жизненный цикл Workflow
 
-**Жизненный цикл черновика Workflow (строго по `ADR-0072:152–158, 218–229` и `S-468.10`):**
+**Жизненный цикл черновика Workflow (строго по `ADR-0072:152–158, 218–229` и `S-488.10`):**
 
 ```text
 Proposed (AI/MCP предложение с baseDocumentHash + immutable finalDigest)
@@ -183,9 +183,9 @@ Proposed (AI/MCP предложение с baseDocumentHash + immutable finalDig
 - **Инвалидация approval (`ADR-0072:218–229`):** любое изменение структуры шагов, выражений, входов или прав после просмотра сбрасывает `approvedDigest` и требует повторного явного одобрения финального digest человеком.
 - **`WorkflowDraftCard`** (`inline`): компактный step-spine + валидация + права + **`Открыть в конструкторе`** (передаёт привязанный к ревизии draft ref в [`/p/workflows`](../../services/workflow/studio/src/manifest.ts)) + **`Открыть YAML / diff`** в `Right Inspector`. Без дублирования мини-`reactflow` графа (Ruling #3).
 - **`WorkflowRunCard`** (`inline`): статус, длительность, упавший шаг → **`Открыть запуск`** и явные действия по контракту `ADR-0072`: **`Replay original`** | **`Run again`** | **`Rerun from here`** (не абстрактное «Повторить»!).
-- **`PluginActivationCard`**: сохраняет все гарантии `S-468.12–14` (проект, версия, live-папка, права включая wildcard, явное согласие → link + trust grant → `Открыть плагин` только после появления в реестре).
+- **`PluginActivationCard`**: сохраняет все гарантии `S-488.12–14` (проект, версия, live-папка, права включая wildcard, явное согласие → link + trust grant → `Открыть плагин` только после появления в реестре).
 - **`LogSummaryCard`**: UTC-интервал, счётчики warn/error/fatal, топ-источники → **`Открыть в Logs`** на реальный маршрут **`/observability/logs`** ([`paths.ts:5`](../../studio/app/src/modules/observability/paths.ts)) с предзаполненным фильтром.
-- **`AdapterSetupCard`**: явно разделяет **staged** и **active** конфигурацию (`ADR-0066:41–46`) + проверку через реального потребителя (`S-468.8`).
+- **`AdapterSetupCard`**: явно разделяет **staged** и **active** конфигурацию (`ADR-0066:41–46`) + проверку через реального потребителя (`S-488.8`).
 
 #### Flow E — Единая карточка подтверждения (`AgentGateCard`) и клавиатура
 
@@ -290,7 +290,7 @@ export interface StudioSurfaceDescriptor {
 
 | Семейство поверхностей | Разрешённый продюсер | Владелец ресурса | Авторизация действия | Персистентность | Отзыв / недоступность |
 | --- | --- | --- | --- | --- | --- |
-| `PluginActivationCard` | Host post-turn evaluator (`built-plugin.ts`) | Marketplace / Host | `local-admin` + `marketplace:trust` | Snapshot review + live re-check перед `link`/grant | При изменении сборки — старый review инвалидируется (`S-468.12`); в `secured` — data-free fallback |
+| `PluginActivationCard` | Host post-turn evaluator (`built-plugin.ts`) | Marketplace / Host | `local-admin` + `marketplace:trust` | Snapshot review + live re-check перед `link`/grant | При изменении сборки — старый review инвалидируется (`S-488.12`); в `secured` — data-free fallback |
 | `WorkflowDraftCard` | Built-in MCP tool или Host evaluator | `services/workflow` | `workflows:write` для save; отдельное право для manual run | Revision-bound draft ref (`baseDocumentHash` + `finalDigest`) | При конфликте ревизии — `409`; при правке — сброс approval |
 | `WorkflowRunCard` | Built-in MCP tool (`kb-labs`) | `services/workflow` | `workflows:read`; replay/run — `workflows:write` | Ссылка на immutable `runId` | При удалённом/запрещённом ране — data-free fallback |
 | `LogSummaryCard` | Built-in MCP tool (`kb-labs`) | `observability` / Host | `project-log-summary:read` / права Logs | Ограниченный срез (без сырых сообщений) | При отзыве права — data-free `403` fallback (без счётчиков/источников!) |
@@ -309,12 +309,12 @@ export interface StudioSurfaceDescriptor {
    - **Привязка продюсера к регистрации инструмента (НЕ к одному `serverId`!):** общий built-in MCP-сервер обслуживает несколько продюсеров, поэтому `ownerId` выводится сервером из **доверенной регистрации и dispatch-метаданных конкретного инструмента**, а не из общего `serverId` или аргументов.
    - [`plugins/agents/src/mcp/client/mcp-tool-pack.ts:426–455`](../../plugins/agents/src/mcp/client/mcp-tool-pack.ts): проверяет привязку `(registeredToolProducer) → (provider, ownerId, surfaceId)`, валидирует `meta.kbSurface` через `validateSurfaceDescriptor` из `@kb-labs/plugin-contracts` и сохраняет в историю шага (`surfaces?: StudioSurfaceDescriptor[]`).
 
-#### 2.4. Модель доказательств завершённого хода (для post-turn исходов, `S-468.11–14`)
+#### 2.4. Модель доказательств завершённого хода (для post-turn исходов, `S-488.11–14`)
 
 Вместо абстрактного «передать изменённые файлы в `POST /v1/studio/turn-outcomes`» фиксируется строгий контракт:
-- **Существующий поток `LocalPluginOffer.tsx` + `built-plugin.ts` сохраняется без удаления до тех пор, пока замена не пройдёт те же поведенческие кейсы `S-468.12–14`.**
+- **Существующий поток `LocalPluginOffer.tsx` + `built-plugin.ts` сохраняется без удаления до тех пор, пока замена не пройдёт те же поведенческие кейсы `S-488.12–14`.**
 - Модель доказательств (`CompletedTurnEvidence`):
-  - **Владелец записи:** `@kb-labs/agents` / Host (после терминального согласования хода с защитой от гонок `S-468.11` — более старый `runId` не может перезаписать терминальный исход нового).
+  - **Владелец записи:** `@kb-labs/agents` / Host (после терминального согласования хода с защитой от гонок `S-488.11` — более старый `runId` не может перезаписать терминальный исход нового).
   - **Состав:** `projectId`, `sessionId`, `runId`, `turnId`, `workspaceMode`, `startedAt`, `completedAt`, упорядоченный список шагов записи/сборки с подтверждёнными `exitCode`, каноническими относительными путями и digests артефактов.
   - **Стабильный ID исхода:** `outcomeId = hash(projectId, sessionId, turnId, evaluatorId, artifactPath, artifactDigest)`.
   - **Повторное открытие истории:** проверяет актуальный статус на Host (живой `linked`/`ready`, изменения после сборки, отсутствие symlink escape); устаревший review требует свежего решения.
@@ -375,19 +375,19 @@ export interface StudioSurfaceDescriptor {
 
 ---
 
-## Часть IV. Продуктовые кейсы, ADR-0073, волны внедрения и 4-gate приёмка
+## Часть IV. Продуктовые кейсы, ADR-0075, волны внедрения и 4-gate приёмка
 
 ### 1. Обновляемые и новые продуктовые кейсы
 
-- **Обновить:** `S-364` (вкл. `S-364.37` независимость Plan/Access и сохранение черновика), `S-365`, `S-368` (вкл. `S-368.3–4`), `S-374` (`S-374.1`, `S-374.9`), `S-413` (`S-413.2`, `S-413.4–6`), `S-468` (**полный охват**: `S-468.1`, `S-468.2`, `S-468.3`, `S-468.8` [adapter consumer], `S-468.9` [Logs investigation], `S-468.10`, `S-468.11`, `S-468.12`, `S-468.13`, `S-468.14`).
-- **Создать (`S-475`..`S-487`):**
-  - `S-475` — `Codex CLI` discovery → `verify` → `ADR-0065` persistence, все блокеры `S-468.2`, сосуществование с API-ключом, таймаут/идемпотентность, изоляция по проектам и честные возможности раннера.
-  - `S-476` — `Sessions Hub` ownership/origin, CRUD (`Rename`, `Search`, `Archive`/`Restore`, `Pin`, unread) и удаление (`sessions-delete`, `409` на активном запуске, `kb agent sessions list|show|archive|restore|delete` отдельно от `kb agent history list`).
-  - `S-477` — `net-diff` сессии (5 правок + откат = 0 изменений, удаление/пересоздание, внешние правки, бинарники), полный жизненный цикл `worktree` (`sourceRef`, изоляция MCP, apply/conflict/discard) и CLI `diff`/`rollback --session-id`.
-  - `S-478` — `<UISurfaceSlot>` (`host` + `plugin` провайдеры, `shared/http`, `core/platform`/`core/runtime` `_meta.kbSurface`, `propsVersion`, отзыв прав на лету, link injection hardening, draft-only `SurfaceHostBridge`).
-  - `S-479` — Workflow draft lifecycle (`Proposed → Reviewed draft → Explicit final-digest approval [с инвалидацией при правках] → Saved revision → Authorized manual run`, диагностика невалидного YAML/`needs`/циклов, `409` merge conflict, `Replay original / Run again / Rerun from here`).
-  - `S-480` — Миграция `PluginActivationCard` с сохранением паритета `S-468.12–14`, `CompletedTurnEvidence`, гонки ходов (`S-468.11`) и `AdapterSetupCard` (`ADR-0066`).
-  - `S-481` — `LogSummaryCard` (`/observability/logs`, `UIOutput` + безопасная ссылка, empty/truncated/denied) и опциональный Shell handoff текущего URL в новый черновик (с отменой, активным фоновым запуском и без кросс-плагиновых хуков).
+- **Обновить:** `S-364` (вкл. `S-364.37` независимость Plan/Access и сохранение черновика), `S-365`, `S-368` (вкл. `S-368.3–4`), `S-374` (`S-374.1`, `S-374.9`), `S-413` (`S-413.2`, `S-413.4–6`), `S-488` (**полный охват**: `S-488.1`, `S-488.2`, `S-488.3`, `S-488.8` [adapter consumer], `S-488.9` [Logs investigation], `S-488.10`, `S-488.11`, `S-488.12`, `S-488.13`, `S-488.14`).
+- **Создать (`S-492`..`S-487`):**
+  - `S-492` — `Codex CLI` discovery → `verify` → `ADR-0065` persistence, все блокеры `S-488.2`, сосуществование с API-ключом, таймаут/идемпотентность, изоляция по проектам и честные возможности раннера.
+  - `S-493` — `Sessions Hub` ownership/origin, CRUD (`Rename`, `Search`, `Archive`/`Restore`, `Pin`, unread) и удаление (`sessions-delete`, `409` на активном запуске, `kb agent sessions list|show|archive|restore|delete` отдельно от `kb agent history list`).
+  - `S-494` — `net-diff` сессии (5 правок + откат = 0 изменений, удаление/пересоздание, внешние правки, бинарники), полный жизненный цикл `worktree` (`sourceRef`, изоляция MCP, apply/conflict/discard) и CLI `diff`/`rollback --session-id`.
+  - `S-495` — `<UISurfaceSlot>` (`host` + `plugin` провайдеры, `shared/http`, `core/platform`/`core/runtime` `_meta.kbSurface`, `propsVersion`, отзыв прав на лету, link injection hardening, draft-only `SurfaceHostBridge`).
+  - `S-496` — Workflow draft lifecycle (`Proposed → Reviewed draft → Explicit final-digest approval [с инвалидацией при правках] → Saved revision → Authorized manual run`, диагностика невалидного YAML/`needs`/циклов, `409` merge conflict, `Replay original / Run again / Rerun from here`).
+  - `S-497` — Миграция `PluginActivationCard` с сохранением паритета `S-488.12–14`, `CompletedTurnEvidence`, гонки ходов (`S-488.11`) и `AdapterSetupCard` (`ADR-0066`).
+  - `S-498` — `LogSummaryCard` (`/observability/logs`, `UIOutput` + безопасная ссылка, empty/truncated/denied) и опциональный Shell handoff текущего URL в новый черновик (с отменой, активным фоновым запуском и без кросс-плагиновых хуков).
   - `S-482` — `Sessions Hub` `origin`, human handoff (`parentSessionId` без подмены `AutomationPrincipal`/`AutomationGrant`) и сквозной цикл `CLI ↔ Studio ↔ CLI`.
   - `S-483` — Негативные RBAC и security-кейсы (`viewer`, кастомные роли `run`/`sessions-delete`, `org-member`/`guest`, `kbl_pat_*`, `kbl_app_*`, `AutomationPrincipal`, `plugin:P:access`, cross-project, защита от утечки секретов/путей и CSRF).
   - `S-484` — Редизайн Studio (`/p/agent`), `Right Inspector` (вкл. empty states, сброс при смене чата и глубокий `Context`/`/compact`), длинный стриминг (`TodoWrite`, scroll-up), вложения/drag-drop/paste, `/` и `$` пикеры и настройки проекта.
@@ -400,7 +400,7 @@ export interface StudioSurfaceDescriptor {
 | # | Решение | Статус после Astra | Принятая редакция |
 | --- | --- | --- | --- |
 | **1** | `Codex CLI` в первой волне, `Claude Code CLI` позже | **APPROVE** | Скрываем нереализованные стабы; `Claude` получает отдельный паритет-гейт в Wave 4 |
-| **2** | `Архивировать` vs `Удалить сессию` | **REVISE → учтено** | Сначала вводим ownership, `origin`, retention и кейс `S-476`; исторические сессии `'unknown'` защищены от удаления разработчиком |
+| **2** | `Архивировать` vs `Удалить сессию` | **REVISE → учтено** | Сначала вводим ownership, `origin`, retention и кейс `S-493`; исторические сессии `'unknown'` защищены от удаления разработчиком |
 | **3** | Лёгкий `WorkflowDraftCard` + один холст `ADR-0072` | **APPROVE WITH CHANGES → учтено** | Сохраняем step-spine без второго графа; жёстко разделяем `Proposed → Reviewed draft → Explicit final-digest approval (с инвалидацией) → Saved revision → Authorized manual run` |
 | **4** | Actionable глобальный `Attention.ts` | **APPROVE WITH CHANGES → учтено** | Сохраняем контракт `StudioAttention`, убираем пассивные `running` из `Требует внимания`, задаём acknowledgment/clear |
 | **5** | Размещение `Connect external agent` (`S-413.2`) | **APPROVE** | Пустое состояние `/p/agent` + `Настройки агента`, не в панели композера |
@@ -409,17 +409,17 @@ export interface StudioSurfaceDescriptor {
 
 | Волна | Содержание | Критерий выхода |
 | --- | --- | --- |
-| **Wave 0 — Контракты** | `ADR-0073`, кейсы `S-475`..`S-487`, обновление `S-365` (с сохранением `S-364`/`S-374` без регрессии до появления test claims), матрица принципалов, `origin`/ownership, settings & evidence модели | Все P0-решения зафиксированы, `qa cases validate --json` зелёный |
-| **Wave 1 — Ежедневный цикл кодинга** | `Codex CLI` onboarding (`verify` + `ADR-0065`), чистый композер (независимые `Plan` + `Access`, `workspace-context`), сохранение черновика, RU i18n, все P0/P1 фиксы вёрстки | Свежая установка → успешный `Ask`-ход в `Codex` и follow-up (`S-468.1`, `S-468.2`, `S-413.5`) |
-| **Wave 2 — Ревью и восстановление** | `Right Inspector`, `GET /sessions/:id/net-diff` (исторический `/changes` сохранён), reconnect reconciliation (`S-468.11`), actionable `Attention.ts`, единая `AgentGateCard`, удаление после ownership (`S-476`) | Инспекция и восстановление работы без потери состояния диалога |
-| **Wave 3 — Первые экосистемные исходы** | Рендерим **существующим** `LocalPluginOffer` (`S-468.12–14`, до паритета в Wave 4) + `UIOutput`/относительными ссылками (с минимальной host-local карточкой без преждевременного обобщения SDK): `WorkflowDraftCard` handoff (`ADR-0072`, `S-468.10`), `LogSummaryCard` (`/observability/logs`, `S-468.9`) + опциональный Shell URL handoff, и `AdapterSetupCard` consumer check (`S-468.8`, `ADR-0066`) | Реальные consumer-пути: плагин (`S-468.12–14`), workflow (`S-468.10`), расследование логов (`S-468.9`) и адаптер (`S-468.8`) зелёные без моков |
+| **Wave 0 — Контракты** | `ADR-0075`, кейсы `S-492`..`S-487`, обновление `S-365` (с сохранением `S-364`/`S-374` без регрессии до появления test claims), матрица принципалов, `origin`/ownership, settings & evidence модели | Все P0-решения зафиксированы, `qa cases validate --json` зелёный |
+| **Wave 1 — Ежедневный цикл кодинга** | `Codex CLI` onboarding (`verify` + `ADR-0065`), чистый композер (независимые `Plan` + `Access`, `workspace-context`), сохранение черновика, RU i18n, все P0/P1 фиксы вёрстки | Свежая установка → успешный `Ask`-ход в `Codex` и follow-up (`S-488.1`, `S-488.2`, `S-413.5`) |
+| **Wave 2 — Ревью и восстановление** | `Right Inspector`, `GET /sessions/:id/net-diff` (исторический `/changes` сохранён), reconnect reconciliation (`S-488.11`), actionable `Attention.ts`, единая `AgentGateCard`, удаление после ownership (`S-493`) | Инспекция и восстановление работы без потери состояния диалога |
+| **Wave 3 — Первые экосистемные исходы** | Рендерим **существующим** `LocalPluginOffer` (`S-488.12–14`, до паритета в Wave 4) + `UIOutput`/относительными ссылками (с минимальной host-local карточкой без преждевременного обобщения SDK): `WorkflowDraftCard` handoff (`ADR-0072`, `S-488.10`), `LogSummaryCard` (`/observability/logs`, `S-488.9`) + опциональный Shell URL handoff, и `AdapterSetupCard` consumer check (`S-488.8`, `ADR-0066`) | Реальные consumer-пути: плагин (`S-488.12–14`), workflow (`S-488.10`), расследование логов (`S-488.9`) и адаптер (`S-488.8`) зелёные без моков |
 | **Wave 4 — Обобщение** | Обобщённый `UIOutput` + opt-in `<UISurfaceSlot>` (`host` + `plugin`, `shared/http`, `core/platform`, `core/runtime`, `mcp-tool-pack`, `defineStudioSurface`/`useStudioSurface`, `canOpenPluginSurface`, DevKit/Test DX), хаб автоматизаций (`origin` + handoff), `ClaudeCodeCliRunner` | Несколько независимых продюсеров работают через общий контракт без правок `@kb-labs/agents` |
 
 ### 4. Обязательная 4-Gate приёмка каждой волны
 
 1. Product Design Review (JTBD, режимы, 4 принципала, операционный RBAC).
 2. Visual UI/UX Review на реальных скриншотах (`1440×900`, `834px`, `390×844`, Light/Dark, RU/EN, 6 состояний).
-3. Zero-Mock Full-Path E2E / `kb-journey` (включая `S-468.1/2/3/8/9/10/11/12–14` и `S-413.4–6`).
+3. Zero-Mock Full-Path E2E / `kb-journey` (включая `S-488.1/2/3/8/9/10/11/12–14` и `S-413.4–6`).
 4. Независимое ревью `codex exec --sandbox read-only -m gpt-6.3-astra` до явного `APPROVE`.
 
 ---
@@ -434,17 +434,17 @@ export interface StudioSurfaceDescriptor {
   - **P0.1:** разделён жизненный цикл workflow (`Proposed → Reviewed draft → Saved revision → Authorized manual run`) и 3 команды replay (`ADR-0072`).
   - **P0.2:** 4-принципальная матрица (`Human operator`, `PAT`, `Platform App`, `AutomationPrincipal`) + handoff как связанный диалог без подмены `AutomationGrant` (`ADR-0071`).
   - **P0.3:** нормативная таблица владения поверхностями; MF/bridge не выдаются за security sandbox (`ADR-0061:30`); убрано завышенное обещание про полное устранение prompt-injection.
-  - **P0.4:** явная модель `CompletedTurnEvidence`, стабильный `outcomeId`, reopen/reconnect reconciliation (`S-468.11–14`); старый `LocalPluginOffer` сохраняется до паритета.
+  - **P0.4:** явная модель `CompletedTurnEvidence`, стабильный `outcomeId`, reopen/reconnect reconciliation (`S-488.11–14`); старый `LocalPluginOffer` сохраняется до паритета.
   - **P1.1:** добавлены `core/platform/src/adapters/mcp.ts:55` и `core/runtime/src/adapters/mcp-client-adapter.ts:916–933` в сквозной транспорт `_meta.kbSurface`.
   - **P1.2:** добавлена проекция `shared/http/src/plugin-registry-routes.ts:404–457`, обязательный `propsVersion`, и `agentChat: { pageId, query? }` по образцу `settings`.
   - **P1.3:** разделены `provider: 'host' | 'plugin'`; исправлен маршрут Logs на реальный `/observability/logs` (`paths.ts:5`).
   - **P1.4:** локальный `verify` выровнен с `decisions.md:127–131`; разделены `discovery/readiness/execution/preference`; карточка переименована в «Обнаружен Codex CLI».
   - **P1.5:** revision-aware `/api/v1/plugins/settings`, приоритет раннера, `Позже` (session-only) vs `Больше не показывать` (`ADR-0065`).
   - **P1.6:** операционная таблица RBAC по `permissions.ts`, `roles-store.ts`, `manifest.ts` (`shell-exec`/`fs-write`/`mcp-manage`) и Activity Center.
-  - **P1.7:** владение/происхождение/retention вынесены до `DELETE /sessions/:id`, создан `S-476` (убрана ошибочная привязка к `S-413.3`), исторические сессии `'unknown'`.
+  - **P1.7:** владение/происхождение/retention вынесены до `DELETE /sessions/:id`, создан `S-493` (убрана ошибочная привязка к `S-413.3`), исторические сессии `'unknown'`.
   - **P1.8:** сохранён существующий `GET /sessions/:id/changes` (история) + добавлен `GET /sessions/:id/net-diff`.
   - **P1.9:** полный жизненный цикл `useOpenInAgent` draft-handoff (отмена, сохранение черновика, `evidence attachment`, return nav).
-  - **P2.1–P2.4:** независимые `Plan` и `Access`; существующий контракт `StudioAttention` без пассивных `running`; `Esc` только закрытие, `⇧Tab` только в композере; полный охват `S-468.1/3/8/9/11/14`, `S-413.6` и `ADR-0066`.
+  - **P2.1–P2.4:** независимые `Plan` и `Access`; существующий контракт `StudioAttention` без пассивных `running`; `Esc` только закрытие, `⇧Tab` только в композере; полный охват `S-488.1/3/8/9/11/14`, `S-413.6` и `ADR-0066`.
   - **Sequence:** 3 крупные фазы разбиты на **5 компактных вертикальных волн** (`Wave 0..4`).
 
 ### Проход 2 — Codex CLI (`gpt-6.3-astra`), read-only
@@ -455,13 +455,13 @@ export interface StudioSurfaceDescriptor {
   2. **P0 — Полномочия продюсера поверхностей:** явный allowlist `producer → (provider, ownerId, surfaceId)`, доменная валидация `props` по `propsVersion` и **data-free** `SurfaceFallbackCard` при отзыве/отказе доступа.
   3. **P1 — Финальный digest в Workflow lifecycle:** добавлен шаг `Explicit final-digest approval` с автоматической инвалидацией при существенных правках и отдельным одобрением расширения прав (`ADR-0072:218–229`).
   4. **P1 — Разделённый RBAC:** разделены строки `MCP server proposals/mutations` (точное соответствие `ADR-0067:38`: `plugins:write ∨ platform-settings:write` для `project`), `trigger proposals` (`ADR-0071`) и `ToolApprovals`.
-  5. **P2 — Корректный маппинг `S-468.9` vs `S-468.8`:** Logs investigation привязан к `S-468.9`, а `AdapterSetupCard` consumer check — к `S-468.8` (оба включены в Wave 3 и 4-gate приёмку).
+  5. **P2 — Корректный маппинг `S-488.9` vs `S-488.8`:** Logs investigation привязан к `S-488.9`, а `AdapterSetupCard` consumer check — к `S-488.8` (оба включены в Wave 3 и 4-gate приёмку).
 
 ### Проход 3 — Codex CLI (`gpt-6.3-astra`), read-only (на v2.2)
 
-- **Статус Pass 2 проверок:** **5 / 5 `PASS`** (цикл зависимостей, allowlist/validation/data-free fallback, `ADR-0072` final-digest approval, разделённый RBAC, маппинг `S-468.9`/`S-468.8`).
+- **Статус Pass 2 проверок:** **5 / 5 `PASS`** (цикл зависимостей, allowlist/validation/data-free fallback, `ADR-0072` final-digest approval, разделённый RBAC, маппинг `S-488.9`/`S-488.8`).
 - **Упрощение v2.2:** снятие `useOpenInAgent`/`agentChat`/`intents`, обезличенный `StudioSurfaceDescriptor`, Shell URL handoff и локальные хуки — **`PASS`**; отмечены 3 точечные P1-доводки и 2 консистентных уточнения (**все внесены в v2.3**):
   1. **P1 — Транспорт `UIOutput` по умолчанию:** явно описано сохранение `ui?: UIOutput[]` и валидированных относительных ссылок из `structuredContent` через `core/platform` → `core/runtime` → `mcp-tool-pack.ts:449–471` (сейчас извлекающему только текст).
   2. **P1 — Идентичность продюсера от регистрации инструмента:** `ownerId` выводится из доверенной регистрации/dispatch-метаданных конкретного инструмента, а не из общего `serverId` built-in MCP-сервера.
   3. **P1 — Валидный Tier-2 slug:** `sessions:delete` исправлен на `sessions-delete` (`PLUGIN_CAPABILITY_SLUG_PATTERN`, `core/contracts/src/permissions.ts:89`) и согласован с матрицей удаления Part I §6.
-  4. **Консистентность:** добавлен `explicit final-digest approval` в `S-479` и Design Ruling #3; в Wave 3 явно зафиксирован рендер через существующий `LocalPluginOffer` + `UIOutput`/ссылки до обобщения SDK в Wave 4.
+  4. **Консистентность:** добавлен `explicit final-digest approval` в `S-496` и Design Ruling #3; в Wave 3 явно зафиксирован рендер через существующий `LocalPluginOffer` + `UIOutput`/ссылки до обобщения SDK в Wave 4.

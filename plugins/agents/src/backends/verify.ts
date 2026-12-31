@@ -1,5 +1,5 @@
 /**
- * Explicit local-only CLI backend verification (`S-475.3`, `S-475.6`, `S-475.9`).
+ * Explicit local-only CLI backend verification (`S-492.3`, `S-492.6`, `S-492.9`).
  *
  * Security invariants:
  * - Never executes in `securedMode` (`403 KB_AUTH_FORBIDDEN`).

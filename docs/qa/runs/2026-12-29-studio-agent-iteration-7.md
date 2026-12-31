@@ -4,7 +4,7 @@ Both runners passed both rendered-page checks in the last round. The sample cove
 
 ## Reproduce the test
 
-Use the [previous setup and fixtures](2026-12-29-studio-agent-authoring.md) and [S-468.12](../scenarios/S-468-agent-platform-outcomes.md). The baseline is round 4. The workspace changes are relative to `32026d1676`. The updated host uses worker-pool throughout. The original review pair ran in-process. The original funnel pair used worker-pool.
+Use the [previous setup and fixtures](2026-12-29-studio-agent-authoring.md) and [S-488.12](../scenarios/S-488-agent-platform-outcomes.md). The baseline is round 4. The workspace changes are relative to `32026d1676`. The updated host uses worker-pool throughout. The original review pair ran in-process. The original funnel pair used worker-pool.
 
 1. Prepare separate registered local projects with identical offline dependencies, Dev and Ask. Use the same CLI and file tools. Run each chat sequentially. Native reported `gpt-6.1-sol` through VibeProxy. Codex used the local App Server subscription. Its underlying model was not independently verified.
 2. In each project use [reviews.json](../fixtures/agent-outcomes/reviews.json) for the team lead, then [funnel.json](../fixtures/agent-outcomes/funnel.json) for the product manager in a new chat. Keep the first plugin installed while testing the second. Use embedded data, no network installation and no publishing.

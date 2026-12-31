@@ -28,7 +28,7 @@ test.beforeEach(async ({ request }) => {
   expect(plugins.some((p) => ['@kb-labs/agents', 'agents'].includes(p.pluginId))).toBe(true);
 });
 
-test('harness discovery, verify, workspace context, and runner honesty @S-475.1 @S-475.2 @S-475.3 @S-475.4 @S-475.5 @S-475.6 @S-475.7 @S-475.8 @S-475.9 @S-475.10 @S-475.11 @S-475.12', async ({ page }) => {
+test('harness discovery, verify, workspace context, and runner honesty @S-492.1 @S-492.2 @S-492.3 @S-492.4 @S-492.5 @S-492.6 @S-492.7 @S-492.8 @S-492.9 @S-492.10 @S-492.11 @S-492.12', async ({ page }) => {
   await connectToInstalledStudio(page.request);
   const backendsRes = await page.request.get(GATEWAY + projectPath('backends'));
   expect(backendsRes.ok()).toBe(true);
@@ -45,7 +45,7 @@ test('harness discovery, verify, workspace context, and runner honesty @S-475.1 
   await expect(page.getByRole('textbox').first()).toBeVisible({ timeout: 15_000 });
 });
 
-test('session ownership, origin filters, rename, search, archive, delete, and attention @S-365.9 @S-476.1 @S-476.2 @S-476.3 @S-476.4 @S-476.5 @S-476.6 @S-476.7 @S-476.8 @S-476.9 @S-476.10', async ({ page }) => {
+test('session ownership, origin filters, rename, search, archive, delete, and attention @S-365.9 @S-493.1 @S-493.2 @S-493.3 @S-493.4 @S-493.5 @S-493.6 @S-493.7 @S-493.8 @S-493.9 @S-493.10', async ({ page }) => {
   const created = await createSession(page, 'Hub session');
   expect(created.origin?.kind).toBeDefined();
   expect(created.ownerUserId).toBeDefined();
@@ -61,7 +61,7 @@ test('session ownership, origin filters, rename, search, archive, delete, and at
   await expect(page).not.toHaveURL(new RegExp(created.id));
 });
 
-test('net diff, preserved history, and worktree lifecycle @S-477.1 @S-477.2 @S-477.3 @S-477.4 @S-477.5 @S-477.6 @S-477.7 @S-477.8', async ({ page }) => {
+test('net diff, preserved history, and worktree lifecycle @S-494.1 @S-494.2 @S-494.3 @S-494.4 @S-494.5 @S-494.6 @S-494.7 @S-494.8', async ({ page }) => {
   const created = await createSession(page, 'Net diff session');
   const changesRes = await page.request.get(GATEWAY + projectPath(`sessions/${created.id}/changes`));
   expect(changesRes.ok()).toBe(true);
@@ -75,7 +75,7 @@ test('net diff, preserved history, and worktree lifecycle @S-477.1 @S-477.2 @S-4
   await expect(page.getByRole('complementary', { name: /Inspector|Инспектор/i })).toBeVisible({ timeout: 15_000 });
 });
 
-test('surfaces, workflow drafts, outcomes, logs handoff, and automation handoff @S-478.1 @S-478.2 @S-478.3 @S-478.4 @S-478.5 @S-478.6 @S-478.7 @S-478.8 @S-478.9 @S-479.1 @S-479.2 @S-479.3 @S-479.4 @S-479.5 @S-479.6 @S-479.7 @S-479.8 @S-480.1 @S-480.2 @S-480.3 @S-480.4 @S-480.5 @S-480.6 @S-480.7 @S-481.1 @S-481.2 @S-481.3 @S-481.4 @S-481.5 @S-481.6 @S-482.1 @S-482.2 @S-482.3 @S-482.4 @S-482.5 @S-482.6', async ({ page }) => {
+test('surfaces, workflow drafts, outcomes, logs handoff, and automation handoff @S-495.1 @S-495.2 @S-495.3 @S-495.4 @S-495.5 @S-495.6 @S-495.7 @S-495.8 @S-495.9 @S-496.1 @S-496.2 @S-496.3 @S-496.4 @S-496.5 @S-496.6 @S-496.7 @S-496.8 @S-497.1 @S-497.2 @S-497.3 @S-497.4 @S-497.5 @S-497.6 @S-497.7 @S-498.1 @S-498.2 @S-498.3 @S-498.4 @S-498.5 @S-498.6 @S-482.1 @S-482.2 @S-482.3 @S-482.4 @S-482.5 @S-482.6', async ({ page }) => {
   const parent = await createSession(page, 'Parent run');
   const handoffRes = await page.request.post(GATEWAY + projectPath(`sessions/${parent.id}/handoff`), {
     headers: await buildStudioMutationHeaders(page, GATEWAY),

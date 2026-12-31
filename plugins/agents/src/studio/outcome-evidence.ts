@@ -15,7 +15,7 @@ export interface CompletedTurnEvidence {
 }
 
 /**
- * Computes a deterministic outcome ID per ADR-0073 §5 (`S-480.1`, `S-468.11`).
+ * Computes a deterministic outcome ID per ADR-0075 §5 (`S-497.1`, `S-488.11`).
  */
 export function computeOutcomeId(parts: {
   projectId: string;
@@ -37,7 +37,7 @@ export function computeOutcomeId(parts: {
 }
 
 /**
- * Monotonic reconciliation guard (`S-468.11`, `S-480.6`): an older turn/run
+ * Monotonic reconciliation guard (`S-488.11`, `S-497.6`): an older turn/run
  * event can never overwrite a newer terminal outcome for the same session.
  */
 export function shouldApplyOutcome(
