@@ -1,7 +1,11 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { RegistryService } from '@kb-labs/marketplace-registry-core';
 import type { PublishRequest, PromoteChannelRequest, RegistryChannel } from '@kb-labs/marketplace-registry-contracts';
-import { requireRegistryAuth } from '../auth-middleware.js';
+import {
+  requireRegistryAuth,
+  requireRegistryPublisher,
+  resolveRegistryPrincipalId,
+} from '../auth-middleware.js';
 import { parseMultipart } from '../multipart.js';
 
 const MAX_META_DESCRIPTION_LENGTH = 2000;
@@ -77,15 +81,15 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
       const identity = req.query.identity;
       const token = extractShareToken(req);
       const resolvedToken = token ? await registry.resolveShareToken(token) : null;
+      const callerPrincipal = resolveRegistryPrincipalId(req.authContext);
       const result = req.query.channel !== undefined
-        ? await registry.resolveIdentity(identity, req.authContext?.namespaceId ?? null, resolvedToken, req.query.version, req.query.channel)
-        : await registry.resolveIdentity(identity, req.authContext?.namespaceId ?? null, resolvedToken, req.query.version);
+        ? await registry.resolveIdentity(identity, callerPrincipal, resolvedToken, req.query.version, req.query.channel)
+        : await registry.resolveIdentity(identity, callerPrincipal, resolvedToken, req.query.version);
       if (result.status !== 'found') { return reply.send(result); }
       const [handle, ...nameParts] = result.package.signatureSubject?.split('/') ?? [];
       const entry = handle && nameParts.length ? await registry.getEntry(handle, nameParts.join('/')) : null;
       if (!entry) { return reply.code(404).send({ status: 'not-found-owned' }); }
-      const callerNs = req.authContext?.namespaceId ?? null;
-      if (!registry.canAccess(entry, callerNs, resolvedToken, result.package.version)) {
+      if (!registry.canAccess(entry, callerPrincipal, resolvedToken, result.package.version)) {
         return reply.code(403).send({ error: 'Access denied' });
       }
       return reply.send(result);
@@ -119,7 +123,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
 
       const token = extractShareToken(req);
       const resolvedToken = token ? await registry.resolveShareToken(token) : null;
-      const callerNs = req.authContext?.namespaceId ?? null;
+      const callerNs = resolveRegistryPrincipalId(req.authContext);
 
       if (!registry.canAccess(entry, callerNs, resolvedToken)) {
         return reply.code(403).send({ error: 'Access denied' });
@@ -141,7 +145,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
       if (!entry) { return reply.code(404).send({ error: 'Package not found' }); }
       const token = extractShareToken(req);
       const resolvedToken = token ? await registry.resolveShareToken(token) : null;
-      const callerNs = req.authContext?.namespaceId ?? null;
+      const callerNs = resolveRegistryPrincipalId(req.authContext);
       if (!registry.canAccess(entry, callerNs, resolvedToken)) {
         return reply.code(403).send({ error: 'Access denied' });
       }
@@ -151,14 +155,14 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
 
   // ── Auth: list my packages ────────────────────────────────────────────────
   app.get('/api/v1/my/packages', { config: { registryAccess: 'user' } }, async (req, reply) => {
-    const { namespaceId } = requireRegistryAuth(req).authContext;
-    const packages = await registry.listByAuthor(namespaceId);
+    const { publisherId } = requireRegistryAuth(req).registryPublisher;
+    const packages = await registry.listByAuthor(publisherId);
     return reply.send(packages);
   });
 
   // ── Auth: publish (multipart: tarball + meta JSON) ───────────────────────
-  app.post('/api/v1/packages/publish', { config: { registryAccess: 'user' } }, async (req, reply) => {
-    const { namespaceId } = requireRegistryAuth(req).authContext;
+  app.post('/api/v1/packages/publish', { config: { registryAccess: 'publisher' } }, async (req, reply) => {
+    const { publisherId } = requireRegistryPublisher(req).registryPublisher;
     const handle = req.headers['x-author-handle'] as string | undefined;
     if (!handle) {
       return reply.code(400).send({ error: 'Missing X-Author-Handle header' });
@@ -198,7 +202,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
     }
 
     const publishReq = parsedMeta as unknown as PublishRequest;
-    const result = await registry.publish(tarball, publishReq, handle, namespaceId);
+    const result = await registry.publish(tarball, publishReq, handle, publisherId);
     return reply.code(201).send(result);
   });
 
@@ -213,7 +217,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
 
       const token = extractShareToken(req);
       const resolvedToken = token ? await registry.resolveShareToken(token) : null;
-      const callerNs = req.authContext?.namespaceId ?? null;
+      const callerNs = resolveRegistryPrincipalId(req.authContext);
 
       if (!registry.canAccess(entry, callerNs, resolvedToken)) {
         return reply.code(403).send({ error: 'Access denied' });
@@ -227,10 +231,10 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
   // ── Auth: promote package channel pointer ────────────────────────────────
   app.post<{ Params: { handle: string; name: string; channel: string } }>(
     '/api/v1/packages/:handle/:name/channels/:channel/promote',
-    { config: { registryAccess: 'user' } },
+    { config: { registryAccess: 'publisher' } },
     async (req, reply) => {
       const { handle, name, channel } = req.params;
-      const { namespaceId } = requireRegistryAuth(req).authContext;
+      const { publisherId } = requireRegistryPublisher(req).registryPublisher;
       await assertOwner(req, registry, handle, name);
       if (!isRegistryChannel(channel)) {
         return reply.code(422).send({
@@ -263,7 +267,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
         ...(req.body.expectedIntegrity !== undefined ? { expectedIntegrity: req.body.expectedIntegrity } : {}),
       };
       try {
-        const result = await registry.promoteChannel(handle, name, channel, promoteReq, namespaceId);
+        const result = await registry.promoteChannel(handle, name, channel, promoteReq, publisherId, { callerPublisherId: publisherId });
         return reply.code(200).send(result);
       } catch (err: unknown) {
         const code = typeof err === 'object' && err !== null && 'code' in err
@@ -289,7 +293,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
   // ── Auth: publish metadata only ───────────────────────────────────────────
   app.patch<{ Params: { handle: string; name: string } }>(
     '/api/v1/packages/:handle/:name/meta',
-    { config: { registryAccess: 'user' } },
+    { config: { registryAccess: 'publisher' } },
     async (req, reply) => {
       const { handle, name } = req.params;
       await assertOwner(req, registry, handle, name);
@@ -309,7 +313,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
   // ── Auth: yank version ────────────────────────────────────────────────────
   app.post<{ Params: { handle: string; name: string; version: string } }>(
     '/api/v1/packages/:handle/:name/:version/yank',
-    { config: { registryAccess: 'user' } },
+    { config: { registryAccess: 'publisher' } },
     async (req, reply) => {
       const { handle, name, version } = req.params;
       await assertOwner(req, registry, handle, name);
@@ -322,7 +326,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
   // ── Auth: deprecate package ───────────────────────────────────────────────
   app.post<{ Params: { handle: string; name: string } }>(
     '/api/v1/packages/:handle/:name/deprecate',
-    { config: { registryAccess: 'user' } },
+    { config: { registryAccess: 'publisher' } },
     async (req, reply) => {
       const { handle, name } = req.params;
       await assertOwner(req, registry, handle, name);
@@ -335,7 +339,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
   // ── Auth: share — add to allowlist ────────────────────────────────────────
   app.post<{ Params: { handle: string; name: string } }>(
     '/api/v1/packages/:handle/:name/share/allowlist',
-    { config: { registryAccess: 'user' } },
+    { config: { registryAccess: 'publisher' } },
     async (req, reply) => {
       const { handle, name } = req.params;
       await assertOwner(req, registry, handle, name);
@@ -349,7 +353,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
   // ── Auth: share — create link token ──────────────────────────────────────
   app.post<{ Params: { handle: string; name: string } }>(
     '/api/v1/packages/:handle/:name/share/token',
-    { config: { registryAccess: 'user' } },
+    { config: { registryAccess: 'publisher' } },
     async (req, reply) => {
       const { handle, name } = req.params;
       await assertOwner(req, registry, handle, name);
@@ -377,7 +381,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
 
       const token = extractShareToken(req);
       const resolvedToken = token ? await registry.resolveShareToken(token) : null;
-      const callerNs = req.authContext?.namespaceId ?? null;
+      const callerNs = resolveRegistryPrincipalId(req.authContext);
 
       const requestedVersion = entry.versions.find(candidate => candidate.version === version);
       if (!requestedVersion || !registry.canAccess(entry, callerNs, resolvedToken, version)) {
@@ -416,12 +420,12 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
 }
 
 async function assertOwner(req: FastifyRequest, registry: RegistryService, handle: string, name: string): Promise<void> {
-  const { namespaceId } = requireRegistryAuth(req).authContext;
+  const { publisherId } = requireRegistryPublisher(req).registryPublisher;
   const entry = await registry.getEntry(handle, name);
   if (!entry) {
     throw Object.assign(new Error('Package not found'), { code: 'PACKAGE_NOT_FOUND', statusCode: 404 });
   }
-  if (entry.authorNamespaceId !== namespaceId) {
+  if (entry.authorNamespaceId !== publisherId) {
     throw Object.assign(new Error('Forbidden'), { code: 'FORBIDDEN', statusCode: 403 });
   }
 }

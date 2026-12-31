@@ -6,17 +6,18 @@ import type { ICache, ILogger, IStorage } from '@kb-labs/core-platform';
 import { RegistryService } from '@kb-labs/marketplace-registry-core';
 import { registerPackageRoutes } from '../routes/packages.js';
 import { createRegistryAuthMiddleware } from '../auth-middleware.js';
+import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { createRegistryServer } from '../server.js';
 
 const REGISTRY_INTERNAL_SECRET = 'registry-test-internal-secret';
-const gatewayHeaders = (authCtx?: { namespaceId: string; permissions?: string[] }): Record<string, string> => ({
+const gatewayHeaders = (authCtx?: { namespaceId: string; permissions?: string[]; type?: 'user' | 'machine' }): Record<string, string> => ({
   'x-internal-secret': REGISTRY_INTERNAL_SECRET,
   ...(authCtx ? {
-    'x-kb-auth-type': 'user',
+    'x-kb-auth-type': authCtx.type ?? 'machine',
     'x-kb-auth-user-id': 'test-user',
     'x-kb-auth-namespace-id': authCtx.namespaceId,
     'x-kb-auth-tier': 'free',
-    'x-kb-auth-permissions': JSON.stringify(authCtx.permissions ?? []),
+    'x-kb-auth-permissions': JSON.stringify(authCtx.permissions ?? [PERMISSIONS.REGISTRY_PUBLISH]),
   } : {}),
 });
 
