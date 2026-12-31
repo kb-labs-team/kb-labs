@@ -1719,6 +1719,14 @@
               "kind": "type"
             },
             {
+              "name": "LOG_COLLECTION_INDEXES",
+              "kind": "value"
+            },
+            {
+              "name": "LOG_COLLECTION_OBSOLETE_INDEXES",
+              "kind": "value"
+            },
+            {
               "name": "LOG_CONTEXT_FIELDS",
               "kind": "value"
             },
@@ -1784,6 +1792,10 @@
             },
             {
               "name": "MemoryCache",
+              "kind": "value"
+            },
+            {
+              "name": "normalizeIndexPath",
               "kind": "value"
             },
             {
@@ -1913,6 +1925,10 @@
             {
               "name": "UseLLMOptions",
               "kind": "type"
+            },
+            {
+              "name": "validateObsoleteIndexes",
+              "kind": "value"
             },
             {
               "name": "VectorFilter",

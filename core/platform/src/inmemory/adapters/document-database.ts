@@ -11,21 +11,23 @@
  * intentionally absent (not exercised by the governance suite).
  */
 
-import type {
-  BaseDocument,
-  BulkOp,
-  BulkResult,
-  DocumentFilter,
-  DocumentUpdate,
-  EnsureCollectionOpts,
-  FilterOperators,
-  FindOptions,
-  IDocumentDatabase,
-  IDocumentTransaction,
-  IndexSpec,
-  ProjectOpts,
-  Projection,
-  SignalOpts,
+import {
+  normalizeIndexPath,
+  validateObsoleteIndexes,
+  type BaseDocument,
+  type BulkOp,
+  type BulkResult,
+  type DocumentFilter,
+  type DocumentUpdate,
+  type EnsureCollectionOpts,
+  type FilterOperators,
+  type FindOptions,
+  type IDocumentDatabase,
+  type IDocumentTransaction,
+  type IndexSpec,
+  type ProjectOpts,
+  type Projection,
+  type SignalOpts,
 } from '../../adapters/database.js';
 
 interface Collection {
@@ -180,10 +182,18 @@ function checkUniqueIndexes<T extends BaseDocument>(
   for (const idx of collection.indexes) {
     if (!idx.unique) { continue; }
     const paths = Array.isArray(idx.path) ? idx.path : [idx.path];
-    const newKey = paths.map((p) => JSON.stringify(resolveFieldPath(doc as unknown as Record<string, unknown>, p))).join('|');
+    const newValues = paths.map((p) => resolveFieldPath(doc as unknown as Record<string, unknown>, p));
+    if (idx.sparse && newValues.some((v) => v === undefined || v === null)) {
+      continue;
+    }
+    const newKey = newValues.map((v) => JSON.stringify(v)).join('|');
     for (const existing of collection.docs.values()) {
       if (ignoreId !== undefined && existing.id === ignoreId) { continue; }
-      const existingKey = paths.map((p) => JSON.stringify(resolveFieldPath(existing as unknown as Record<string, unknown>, p))).join('|');
+      const existingValues = paths.map((p) => resolveFieldPath(existing as unknown as Record<string, unknown>, p));
+      if (idx.sparse && existingValues.some((v) => v === undefined || v === null)) {
+        continue;
+      }
+      const existingKey = existingValues.map((v) => JSON.stringify(v)).join('|');
       if (existingKey === newKey) {
         throw new Error(`unique index violation on [${paths.join(', ')}]`);
       }
@@ -226,14 +236,12 @@ export class InMemoryDocumentDatabase implements IDocumentDatabase {
 
   async ensureCollection(name: string, options?: EnsureCollectionOpts): Promise<void> {
     this.throwIfClosed();
+    validateObsoleteIndexes(options?.indexes, options?.obsoleteIndexes);
     const c = this.getCollection(name);
     if (options?.indexes) {
       for (const idx of options.indexes) {
-        const paths = Array.isArray(idx.path) ? idx.path.join(',') : idx.path;
-        const existing = c.indexes.find((candidate) => {
-          const existingPaths = Array.isArray(candidate.path) ? candidate.path.join(',') : candidate.path;
-          return existingPaths === paths;
-        });
+        const paths = normalizeIndexPath(idx.path);
+        const existing = c.indexes.find((candidate) => normalizeIndexPath(candidate.path) === paths);
         if (!existing) {
           c.indexes.push(idx);
         } else if (Boolean(existing.unique) !== Boolean(idx.unique)) {
@@ -242,6 +250,15 @@ export class InMemoryDocumentDatabase implements IDocumentDatabase {
           );
         }
       }
+    }
+    if (options?.obsoleteIndexes) {
+      const obsoletePaths = new Set(options.obsoleteIndexes.map((idx) => normalizeIndexPath(idx.path)));
+      c.indexes = c.indexes.filter((candidate) => {
+        if (candidate.unique || candidate.sparse || candidate.ttl !== undefined) {
+          return true;
+        }
+        return !obsoletePaths.has(normalizeIndexPath(candidate.path));
+      });
     }
   }
 

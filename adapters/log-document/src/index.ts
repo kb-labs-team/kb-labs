@@ -24,6 +24,8 @@
  */
 
 import {
+  LOG_COLLECTION_INDEXES,
+  LOG_COLLECTION_OBSOLETE_INDEXES,
   LOG_CONTEXT_FIELDS,
   computeLogExpiresAt,
   resolveLogRetention,
@@ -315,28 +317,8 @@ export class DocumentLogPersistence implements ILogPersistence {
 
   private async initializeCollections(): Promise<void> {
     await this.docs.ensureCollection(this.collection, {
-      indexes: [
-        { path: "logId", unique: true },
-        { path: "commitSeq" },
-        { path: "dedupKey", unique: true, sparse: true },
-        { path: "timestamp" },
-        { path: ["timestamp", "logId"] },
-        { path: "expiresAt" },
-        { path: "level" },
-        { path: "source" },
-        { path: "fields.reasonCode" },
-        { path: "fields.logKind" },
-        { path: ["fields.tenantId", "timestamp", "logId"] },
-        { path: ["fields.tenantId", "fields.projectId", "timestamp", "logId"] },
-        { path: ["fields.tenantId", "fields.actorId", "timestamp"] },
-        { path: ["fields.tenantId", "fields.event", "timestamp"] },
-        { path: ["fields.origin", "timestamp"] },
-        { path: ["fields.projectId", "commitSeq"] },
-        { path: ["fields.nodeId", "commitSeq"] },
-        { path: ["fields.projectId", "timestamp"] },
-        { path: ["level", "timestamp"] },
-        ...LOG_CONTEXT_FIELDS.map((field) => ({ path: `fields.${field}` })),
-      ],
+      indexes: [...LOG_COLLECTION_INDEXES],
+      obsoleteIndexes: [...LOG_COLLECTION_OBSOLETE_INDEXES],
     });
     await this.docs.ensureCollection(META_COLLECTION, {
       indexes: [{ path: "counterKey", unique: true }],
@@ -1225,6 +1207,9 @@ const buildFilter = (query: LogQuery): DocumentFilter<LogDoc> => {
     clauses.push({ timestamp: { $lte: query.to } });
   }
   for (const field of LOG_CONTEXT_FIELDS) {
+    if (field === "event") {
+      continue;
+    }
     const value = query[field];
     if (value !== undefined) {
       clauses.push({ [`fields.${field}`]: { $eq: value } });

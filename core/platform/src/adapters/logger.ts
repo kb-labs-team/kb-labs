@@ -48,8 +48,6 @@ export const LOG_CONTEXT_FIELDS = [
   "traceId",
   "runId",
   "executionId",
-  "tenantId",
-  "projectId",
   "actorId",
   "actorType",
   "actorLabel",

@@ -13,7 +13,7 @@
  */
 
 import type { LogLevel, LogOrigin, LogRecord, LogQuery } from "./logger.js";
-import type { IDocumentDatabase, IDocumentTransaction } from "./database.js";
+import type { IDocumentDatabase, IDocumentTransaction, IndexSpec } from "./database.js";
 
 /** Maximum time a normalized plugin failure waits for durable error-log persistence. */
 export const LOG_PERSISTENCE_ERROR_FLUSH_TIMEOUT_MS = 1_000;
@@ -567,3 +567,66 @@ export function computeLogExpiresAt(timestamp: number, maxAgeMs: number): number
   }
   return timestamp + maxAgeMs;
 }
+
+/**
+ * Canonical conservative index set for the unified `logs` collection (26 indexes).
+ * Shared by every `logs` schema owner (`DocumentLogPersistence`, `PlatformAuditStore`,
+ * `SecurityAuditStore`) so index definitions never drift or resurrect obsolete indexes.
+ */
+export const LOG_COLLECTION_INDEXES: readonly IndexSpec[] = [
+  // Identity & retention (4)
+  { path: "logId", unique: true },
+  { path: "dedupKey", unique: true, sparse: true },
+  { path: "commitSeq" },
+  { path: "expiresAt" },
+  // Timeline (4)
+  { path: ["timestamp", "logId"] },
+  { path: ["level", "timestamp"] },
+  { path: "source" },
+  { path: "fields.reasonCode" },
+  // Tenant & audit (5)
+  { path: ["fields.tenantId", "timestamp", "logId"] },
+  { path: ["fields.tenantId", "fields.projectId", "timestamp", "logId"] },
+  { path: ["fields.tenantId", "fields.actorId", "timestamp"] },
+  { path: ["fields.tenantId", "fields.event", "timestamp"] },
+  { path: ["fields.origin", "timestamp"] },
+  // Project & streaming (3)
+  { path: ["fields.projectId", "commitSeq"] },
+  { path: ["fields.nodeId", "commitSeq"] },
+  { path: ["fields.projectId", "timestamp"] },
+  // Correlation (6)
+  { path: "fields.pluginId" },
+  { path: "fields.executionId" },
+  { path: "fields.runId" },
+  { path: "fields.correlationId" },
+  { path: "fields.requestId" },
+  { path: "fields.traceId" },
+  // Unscoped audit (4)
+  { path: "fields.actorId" },
+  { path: "fields.targetId" },
+  { path: "fields.event" },
+  { path: "fields.outcome" },
+];
+
+/**
+ * Redundant ordinary single-field indexes previously created on `logs` (16 indexes).
+ * Passed explicitly via `obsoleteIndexes` so backends safely drop only exact matches.
+ */
+export const LOG_COLLECTION_OBSOLETE_INDEXES: readonly IndexSpec[] = [
+  { path: "timestamp" },
+  { path: "level" },
+  { path: "fields.logKind" },
+  { path: "fields.applicationId" },
+  { path: "fields.serviceId" },
+  { path: "fields.instanceId" },
+  { path: "fields.layer" },
+  { path: "fields.tenantId" },
+  { path: "fields.projectId" },
+  { path: "fields.nodeId" },
+  { path: "fields.component" },
+  { path: "fields.operation" },
+  { path: "fields.actorType" },
+  { path: "fields.actorLabel" },
+  { path: "fields.origin" },
+  { path: "fields.targetType" },
+];

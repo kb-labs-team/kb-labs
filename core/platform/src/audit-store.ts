@@ -1,10 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import type { BaseDocument, IDocumentDatabase } from './adapters/database.js';
+import {
+  DEFAULT_HIGH_RETENTION_MAX_AGE_MS,
+  LOG_COLLECTION_INDEXES,
+  LOG_COLLECTION_OBSOLETE_INDEXES,
+  computeLogExpiresAt,
+  resolveLogRetention,
+  type LogRetentionPolicy,
+} from './adapters/log-persistence.js';
 import type { LogLevel } from './adapters/logger.js';
 import type { PlatformErrorCode } from './error-envelope/types.js';
 
 export const PLATFORM_AUDIT_COLLECTION = 'logs';
-const DEFAULT_AUDIT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+
+export interface PlatformAuditStoreOptions {
+  readonly now?: () => number;
+  readonly retention?: LogRetentionPolicy;
+}
 
 export interface AuthAuditInput {
   action: string;
@@ -48,22 +60,26 @@ type UnifiedLogAuditDoc = BaseDocument & {
 
 export class PlatformAuditStore {
   private initialised: Promise<void> | null = null;
+  private readonly now: () => number;
+  private readonly retention?: LogRetentionPolicy;
 
-  constructor(private readonly docs: IDocumentDatabase, private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly docs: IDocumentDatabase,
+    nowOrOptions: (() => number) | PlatformAuditStoreOptions = Date.now,
+  ) {
+    if (typeof nowOrOptions === 'function') {
+      this.now = nowOrOptions;
+    } else {
+      this.now = nowOrOptions.now ?? Date.now;
+      this.retention = nowOrOptions.retention;
+    }
+  }
 
   async record(input: AuthAuditInput | McpToolCallAuditInput): Promise<void> {
     if (!this.initialised) {
       const pending = this.docs.ensureCollection(PLATFORM_AUDIT_COLLECTION, {
-        indexes: [
-          { path: 'logId', unique: true },
-          { path: 'timestamp' },
-          { path: ['timestamp', 'logId'] },
-          { path: 'expiresAt' },
-          { path: 'fields.tenantId' },
-          { path: 'fields.event' },
-          { path: 'fields.origin' },
-          { path: 'fields.correlationId' },
-        ],
+        indexes: [...LOG_COLLECTION_INDEXES],
+        obsoleteIndexes: [...LOG_COLLECTION_OBSOLETE_INDEXES],
       });
       this.initialised = pending;
       void pending.catch(() => {
@@ -79,6 +95,8 @@ export class PlatformAuditStore {
     const isMcp = 'kind' in input;
     const isSuccess = isMcp ? input.outcome === 'success' : true;
     const event = isMcp ? input.kind : input.action;
+    const level: LogLevel = isSuccess ? 'info' : 'warn';
+    const source = isMcp ? 'mcp' : 'gateway';
 
     const fields: Record<string, unknown> = {
       eventId,
@@ -104,13 +122,21 @@ export class PlatformAuditStore {
           }),
     };
 
+    const resolved = resolveLogRetention({ level, source, fields }, this.retention);
+    const expiresAt = this.retention
+      ? computeLogExpiresAt(occurredAt, resolved.maxAgeMs)
+      : computeLogExpiresAt(occurredAt, Math.max(resolved.maxAgeMs, DEFAULT_HIGH_RETENTION_MAX_AGE_MS));
+    if (expiresAt === undefined) {
+      fields.retentionUnlimited = true;
+    }
+
     await this.docs.insertOne<UnifiedLogAuditDoc>(PLATFORM_AUDIT_COLLECTION, {
       logId: eventId,
       timestamp: occurredAt,
-      expiresAt: occurredAt + DEFAULT_AUDIT_RETENTION_MS,
-      level: isSuccess ? 'info' : 'warn',
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+      level,
       message: event,
-      source: isMcp ? 'mcp' : 'gateway',
+      source,
       fields,
       eventId,
       occurredAt,
