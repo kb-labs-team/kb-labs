@@ -99,8 +99,10 @@ services:
       # kb-cloud.kblabs.ru via the OS, so the workflow adds a /etc/hosts entry
       # pointing at 127.0.0.1, and we publish the TLS origin on host :443 too so
       # the canonical https://kb-cloud.kblabs.ru (implicit :443) reaches nginx.
-      - "4443:4443"
-      - "443:4443"
+      # Bind strictly to 127.0.0.1 so host :443 never collides with runner
+      # loopback proxies listening on 127.0.0.2:443 (outbound-proxy).
+      - "127.0.0.1:4443:4443"
+      - "127.0.0.1:443:4443"
     volumes:
       - ../e2e/auth/oauth-nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ../e2e/oidc-idp/certs:/certs:ro
