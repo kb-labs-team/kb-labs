@@ -326,6 +326,76 @@ func TestSecretStateAccessRailRejectsEverySourceLanguage(t *testing.T) {
 	}
 }
 
+func TestSanitizeForSnapshotStripsSecretsAndPreservesIdentity(t *testing.T) {
+	root := t.TempDir()
+	// Missing file is a no-op.
+	missingRes, err := SanitizeForSnapshot(root)
+	if err != nil {
+		t.Fatalf("SanitizeForSnapshot missing: %v", err)
+	}
+	if missingRes.Sanitized || missingRes.PreservedInstallationID || len(missingRes.RemovedTempFiles) != 0 {
+		t.Fatalf("unexpected missing result: %+v", missingRes)
+	}
+
+	stateDir := filepath.Join(root, "state")
+	v2Dir := filepath.Join(root, "current", ".kb", "v2")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(v2Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	secretPath := filepath.Join(stateDir, "secret-state.json")
+	record := NewRecord()
+	record.SetRequirement("installation.id", "inst-12345")
+	record.SetBootstrapPassword("pw-secret", OriginGenerated)
+	record.SetRequirement("gateway.internalSecret", "int-secret")
+	record.SetRequirement("gateway.jwtSecret", "jwt-secret")
+	record.MarkBootstrapDisclosed()
+	encoded, err := Encode(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretPath, encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, ".secret-state-abc123"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(v2Dir, ".secret-state.json.tmp-999"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := CheckSnapshotPrivateFile(secretPath, "state/secret-state.json"); err == nil {
+		t.Fatalf("expected CheckSnapshotPrivateFile to reject secret-bearing record before sanitization")
+	}
+
+	res, err := SanitizeForSnapshot(root)
+	if err != nil {
+		t.Fatalf("SanitizeForSnapshot: %v", err)
+	}
+	if !res.Sanitized || !res.PreservedInstallationID || len(res.RemovedTempFiles) != 2 {
+		t.Fatalf("unexpected sanitize result: %+v", res)
+	}
+	if err := CheckSnapshotPrivateFile(secretPath, "state/secret-state.json"); err != nil {
+		t.Fatalf("expected CheckSnapshotPrivateFile to pass after sanitization, got: %v", err)
+	}
+	loaded, exists, err := Load(secretPath)
+	if err != nil || !exists {
+		t.Fatalf("Load after sanitize: exists=%v err=%v", exists, err)
+	}
+	if id, ok := loaded.Requirement("installation.id"); !ok || id != "inst-12345" {
+		t.Fatalf("installation.id not preserved: ok=%v id=%q", ok, id)
+	}
+	if len(loaded.requirements) != 1 {
+		t.Fatalf("expected only installation.id requirement, got %v", loaded.requirements)
+	}
+	if loaded.bootstrap.completed != "" || loaded.bootstrap.passwordOrigin != "" || loaded.bootstrap.passwordDisclosed {
+		t.Fatalf("expected cleared bootstrap metadata, got %+v", loaded.bootstrap)
+	}
+}
+
 func privateRecordReferences(root string) ([]string, error) {
 	ownerFiles := map[string]bool{}
 	_, sourceFile, _, ok := runtime.Caller(0)

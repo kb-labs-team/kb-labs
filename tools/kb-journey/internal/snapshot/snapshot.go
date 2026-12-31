@@ -82,6 +82,10 @@ type Options struct {
 
 	// ExpectedArchiveSHA256 optionally pins the archive digest on restore.
 	ExpectedArchiveSHA256 string
+
+	// SanitizeSecrets strips generated secrets and bootstrap metadata from
+	// private state records (preserving only installation.id) before snapshotting.
+	SanitizeSecrets bool
 }
 
 // IsForbiddenSecretFile reports whether a relative path (slash-separated)
@@ -194,6 +198,11 @@ func CreateArchive(ctx context.Context, root, archivePath, manifestPath string, 
 	}
 	if !info.IsDir() {
 		return Manifest{}, fmt.Errorf("snapshot root %q is not a directory", validRoot)
+	}
+	if opts.SanitizeSecrets {
+		if _, err := secretstate.SanitizeForSnapshot(validRoot); err != nil {
+			return Manifest{}, fmt.Errorf("sanitize snapshot secret state: %w", err)
+		}
 	}
 	if err := checkForbiddenSecretsInDir(validRoot); err != nil {
 		return Manifest{}, err
@@ -381,6 +390,11 @@ func CreateCoW(ctx context.Context, srcRoot, dstDir, manifestPath string, opts O
 	if strings.TrimSpace(dstDir) == "" {
 		return Manifest{}, errors.New("destination clone directory is required")
 	}
+	if opts.SanitizeSecrets {
+		if _, err := secretstate.SanitizeForSnapshot(validSrc); err != nil {
+			return Manifest{}, fmt.Errorf("sanitize snapshot secret state: %w", err)
+		}
+	}
 	if err := checkForbiddenSecretsInDir(validSrc); err != nil {
 		return Manifest{}, err
 	}
@@ -563,6 +577,11 @@ func CreateCopy(_ context.Context, srcRoot, dstDir, manifestPath string, opts Op
 	}
 	defer os.RemoveAll(stageDir)
 
+	if opts.SanitizeSecrets {
+		if _, err := secretstate.SanitizeForSnapshot(validSrc); err != nil {
+			return Manifest{}, fmt.Errorf("sanitize snapshot secret state: %w", err)
+		}
+	}
 	stripped, err := copyDirStrippingVolatile(validSrc, stageDir)
 	if err != nil {
 		return Manifest{}, err

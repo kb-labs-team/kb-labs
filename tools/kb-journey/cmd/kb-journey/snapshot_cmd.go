@@ -56,6 +56,7 @@ func newSnapshotCreateCommand() *cobra.Command {
 		format               string
 		fallbackToTarZst     bool
 		requireCanonicalRoot bool
+		sanitizeSecrets      bool
 	)
 	cmd := &cobra.Command{
 		Use:   "create",
@@ -84,6 +85,7 @@ func newSnapshotCreateCommand() *cobra.Command {
 				ID:                   id,
 				Format:               resolvedFormat,
 				FallbackToTarZst:     fallbackToTarZst,
+				SanitizeSecrets:      sanitizeSecrets,
 			}
 			ctx := cmd.Context()
 			if ctx == nil {
@@ -126,6 +128,7 @@ func newSnapshotCreateCommand() *cobra.Command {
 	cmd.Flags().StringVar(&format, "format", "", "Snapshot format (cow|copy|tar.zst; defaults to tar.zst for .tar.zst outputs, otherwise cow)")
 	cmd.Flags().BoolVar(&fallbackToTarZst, "fallback-tar-zst", false, "Fall back to tar.zst instead of directory copy when CoW is unsupported")
 	cmd.Flags().BoolVar(&requireCanonicalRoot, "require-canonical-root", false, "Enforce fixed container root "+snapshot.CanonicalContainerRoot)
+	cmd.Flags().BoolVar(&sanitizeSecrets, "sanitize-secrets", false, "Strip generated secrets and bootstrap metadata (preserving only installation.id) before snapshotting")
 	_ = cmd.MarkFlagRequired("out")
 	return cmd
 }
