@@ -52,6 +52,7 @@
     "@kb-labs/devkit": "workspace:*",
     "@kb-labs/shared-testing": "workspace:*",
     "@kb-labs/shared-testing-e2e": "workspace:*",
+    "@kb-labs/workflow-contracts": "workspace:*",
     "@kb-labs/workflow-runtime": "workspace:*",
     "eslint": "^9",
     "rimraf": "^6.0.1",

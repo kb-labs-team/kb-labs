@@ -1,11 +1,11 @@
 E10. Local Studio run handler, Activity, project gateway and MCP.
 
-Run serially from plugins/agents after building the workspace. The experiment
+Run serially from the repository root after building the workspace. The experiment
 is intentionally outside the default unit-test glob. Keep local evidence private.
 
-KB_MATRIX=control pnpm exec vitest run --config eval/studio/vitest.config.mts
-KB_MATRIX=driver pnpm exec vitest run --config eval/studio/vitest.config.mts
-KB_MATRIX=live KB_MATRIX_CODEX="$(command -v codex)" KB_MATRIX_OUTPUT=/absolute/fresh/results.jsonl pnpm exec vitest run --config eval/studio/vitest.config.mts
+KB_MATRIX=control pnpm exec vitest run --config e2e/scripts/agent-studio-matrix/vitest.config.mts
+KB_MATRIX=driver pnpm exec vitest run --config e2e/scripts/agent-studio-matrix/vitest.config.mts
+KB_MATRIX=live KB_MATRIX_CODEX="$(command -v codex)" KB_MATRIX_OUTPUT=/absolute/fresh/results.jsonl pnpm exec vitest run --config e2e/scripts/agent-studio-matrix/vitest.config.mts
 
 Control exercises discovery, a scoped read and a second call after revocation.
 Driver simulates model calls in Native, including a report after denial. It

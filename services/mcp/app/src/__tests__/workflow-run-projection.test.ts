@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { mockServiceTransport } from '@kb-labs/shared-testing';
-import { workflowServiceCommands } from '../../../../workflow/contracts/src/service-commands.js';
+import { workflowServiceCommands } from '@kb-labs/workflow-contracts/service-commands';
 import { buildServiceTools } from '../mcp/tool-builder.js';
 import { callServiceTool } from '../mcp/service-tool-router.js';
 

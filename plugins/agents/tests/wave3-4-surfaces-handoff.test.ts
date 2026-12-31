@@ -3,8 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { InMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
-import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { InMemoryDocumentDatabase, mockLogger } from '@kb-labs/sdk/testing';
 import type { PluginContextV3 } from '@kb-labs/sdk';
 import {
   isSafeStudioRelativePath,
@@ -61,7 +60,7 @@ function makeCtx(cwd: string, db: InMemoryDocumentDatabase, opts: {
       },
     },
     platform: {
-      logger: new NoOpLogger(),
+      logger: mockLogger(),
       documentDatabase: db,
     },
     api: {},

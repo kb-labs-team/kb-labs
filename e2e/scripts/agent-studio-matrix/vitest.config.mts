@@ -1,12 +1,12 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
-const workspace = (path: string) => fileURLToPath(new URL('../../../../' + path, import.meta.url));
+const workspace = (path: string) => fileURLToPath(new URL('../../../' + path, import.meta.url));
 
 // This cross-package experiment stays outside the production agent and the default test suite.
 export default defineConfig({
-  root: workspace('plugins/agents'),
-  test: { include: ['eval/studio/matrix.live.ts'], fileParallelism: false, maxWorkers: 1 },
+  root: workspace('e2e/scripts/agent-studio-matrix'),
+  test: { include: ['matrix.live.ts'], fileParallelism: false, maxWorkers: 1 },
   resolve: {
     alias: [
       { find: /^fastify$/, replacement: workspace('services/gateway/app/node_modules/fastify/fastify.js') },

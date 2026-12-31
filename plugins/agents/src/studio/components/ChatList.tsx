@@ -229,12 +229,7 @@ export function ChatList({ selected, settingsSelected, onSelect, onNew, onSettin
                   role="tab"
                   aria-selected={active}
                   onClick={() => setFilter(item.id)}
-                  className={styles.filterPill}
-                  style={{
-                    background: active ? 'var(--bg-secondary)' : 'transparent',
-                    color: active ? token.colorText : token.colorTextSecondary,
-                    boxShadow: active ? `0 1px 2px rgba(0, 0, 0, 0.16), inset 0 0 0 1px ${token.colorBorderSecondary}` : 'none',
-                  }}
+                  className={`${styles.filterPill} ${active ? styles.filterPillActive : ''}`}
                 >
                   {item.label}
                 </button>

@@ -882,7 +882,8 @@ export class SDKAgentRunner implements IAgentRunner {
               const prefix = append ? prior : '';
               const guidance = `Automatic compaction. Target ${target - prefix.length} characters. ${instructions}` +
                 (append ? ' Record only these later events, including relative updates in their original terms.' : '');
-              const summary = await summarizeContext(root, sessionId, items, guidance, this.config.runId,
+              const summarize = this.config.summarizeContext ?? summarizeContext;
+              const summary = await summarize(root, sessionId, items, guidance, this.config.runId,
                 append ? undefined : previous?.text, delta => { this.totalTokens += delta; });
               if (!summary.trim()) {return summary;}
               return prefix + retainPreFallbackAnswer(summary, items, eligible, previous);

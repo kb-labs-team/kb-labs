@@ -34,5 +34,5 @@
   white-space: normal;
 }
 .error {
-  color: var(--text-error, #ca3939);
+  color: var(--error-text);
 }

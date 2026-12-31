@@ -6,7 +6,7 @@ import { mockServiceTransport } from '@kb-labs/shared-testing';
 import { canExecuteServiceTool, createPermits } from '../mcp/authz.js';
 import { buildServiceTools } from '../mcp/tool-builder.js';
 import { callServiceTool } from '../mcp/service-tool-router.js';
-import { workflowServiceCommands } from '../../../../workflow/contracts/src/service-commands.js';
+import { workflowServiceCommands } from '@kb-labs/workflow-contracts/service-commands';
 
 const reader: AuthContext = {
   type: 'user', source: 'api-token', tokenId: 'pat-reader', userId: 'reader',

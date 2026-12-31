@@ -357,6 +357,8 @@ export interface AgentConfig {
   verification?: import('../core/tools/verification-profile.js').VerificationRequest;
   /** Absolute deadline of the caller-owned cancellation timer. */
   deadlineMs?: number;
+  /** Optional override for context compaction summarization (primarily for tests). */
+  summarizeContext?: typeof import('../core/planning/context-summary.js').summarizeContext;
 }
 
 export const REPORT_OUTCOMES = ['completed', 'blocked', 'failed', 'guidance'] as const;

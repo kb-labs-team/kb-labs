@@ -4,7 +4,7 @@ import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, useRe
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   useData, useMutateData, useWebSocket, usePluginI18n,
-  UIInput, UIInputTextArea, UIDropzone, UIButton, UIMenu, UIDropdown, UIPopover, UIModal, useUIMessage, useProjectScope,
+  UIInput, UIInputTextArea, UIDropzone, UIButton, UIDropdown, UIPopover, UIModal, useUIMessage, useProjectScope,
   UISegmented, UISwitch, UITypographyText, UIIcon, UITooltip, useUITheme,
   type StudioSurfaceAttention,
   type StudioSurfaceDescriptor,
@@ -1144,7 +1144,7 @@ function AgentsPage() {
                 }}
                 style={inspector.isOpen && activeSurfaceId ? { background: token.colorFillSecondary, color: token.colorText } : undefined}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <span className={styles.surfaceBadgeInner}>
                   <span>{sessionSurfaces.length}</span>
                   {aggregateSurfaceAttention !== 'idle' && (
                     <span
@@ -1152,13 +1152,7 @@ function AgentsPage() {
                       aria-label={aggregateSurfaceAttention === 'needs_approval'
                         ? t('inspector.attentionApproval', undefined, 'Approval needed')
                         : t('inspector.attentionInput', undefined, 'Input needed')}
-                      style={{
-                        width: 6,
-                        height: 6,
-                        borderRadius: 999,
-                        background: 'var(--warning-text, #d97706)',
-                        flexShrink: 0,
-                      }}
+                      className={styles.surfaceAttentionDot}
                     />
                   )}
                 </span>

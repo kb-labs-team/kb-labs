@@ -5,14 +5,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { Turn } from '../../src/contracts/index.js';
 import { SDKAgentRunner } from '../../src/core/core/runner.js';
 import { ContextHistory } from '../../src/core/planning/context-history.js';
-import { summarizeContext } from '../../src/core/planning/context-summary.js';
 import { SessionManager } from '../../src/core/planning/session-manager.js';
 import { AgentSDK } from '../../src/sdk/index.js';
 
-vi.mock('../../src/core/planning/context-summary.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../../src/core/planning/context-summary.js')>(),
-  summarizeContext: vi.fn(),
-}));
+const summarizeContext = vi.fn();
 
 const roots: string[] = [];
 const at = '2026-12-28T00:00:00Z';
@@ -38,7 +34,7 @@ async function setup() {
   const summary = { text: 'Applied summary', throughSequence: 1 };
   await ContextHistory.copySummary(root, id, summary);
   const onEvent = vi.fn();
-  const runner = new SDKAgentRunner({ workingDir: root, sessionId: id, runId: 'active', maxIterations: 5, temperature: 0, onEvent }, new AgentSDK());
+  const runner = new SDKAgentRunner({ workingDir: root, sessionId: id, runId: 'active', maxIterations: 5, temperature: 0, onEvent, summarizeContext }, new AgentSDK());
   return { root, id, manager, summary, runner, onEvent };
 }
 

@@ -265,12 +265,7 @@ export function RightInspector({
                 role="tab"
                 aria-selected={selected}
                 onClick={() => onSelectTab(tab.id)}
-                className={styles.tabButton}
-                style={{
-                  color: selected ? token.colorText : token.colorTextSecondary,
-                  background: selected ? 'var(--bg-secondary)' : 'transparent',
-                  boxShadow: selected ? `0 1px 2px rgba(0, 0, 0, 0.16), inset 0 0 0 1px ${token.colorBorderSecondary}` : 'none',
-                }}
+                className={`${styles.tabButton} ${selected ? styles.tabButtonActive : ''}`}
               >
                 {tab.label}
               </button>
@@ -451,7 +446,7 @@ export function RightInspector({
               <>
                 <UITypographyText strong>{planQuery.data.plan.task}</UITypographyText>
                 {planQuery.data.plan.markdown && (
-                  <WorkspaceMarkdown content={planQuery.data.plan.markdown} style={{ padding: 0 }} />
+                  <WorkspaceMarkdown content={planQuery.data.plan.markdown} className={styles.planMarkdown} />
                 )}
                 {planQuery.data.revision && (
                   <div className={styles.worktreeActions}>
@@ -495,7 +490,7 @@ export function RightInspector({
               </div>
             )}
             {!!runsQuery.data?.runs?.length && runsQuery.data.runs.map((run) => (
-              <article key={run.id} className={styles.fileCard} style={{ borderColor: token.colorBorderSecondary, padding: 10 }}>
+              <article key={run.id} className={`${styles.fileCard} ${styles.fileCardPadded}`} style={{ borderColor: token.colorBorderSecondary }}>
                 <div className={styles.summaryRow}>
                   <UITypographyText strong>{run.task}</UITypographyText>
                   <UITag>{run.status}</UITag>
@@ -578,9 +573,9 @@ export function RightInspector({
                     {t('context.proposeCompaction', undefined, 'Propose compaction')}
                   </UIButton>
                   {proposal && (
-                    <article className={styles.fileCard} style={{ borderColor: token.colorBorderSecondary, padding: 10 }}>
+                    <article className={`${styles.fileCard} ${styles.fileCardPadded}`} style={{ borderColor: token.colorBorderSecondary }}>
                       <UITypographyText>{proposal.summary}</UITypographyText>
-                      <div className={styles.worktreeActions} style={{ marginTop: 8 }}>
+                      <div className={`${styles.worktreeActions} ${styles.worktreeActionsSpaced}`}>
                         <UIButton size="small" disabled={decideCompaction.isLoading} onClick={() => void handleDecideCompact(false)}>
                           {t('context.declineCompaction', undefined, 'Decline compaction')}
                         </UIButton>

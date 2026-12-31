@@ -11,10 +11,10 @@ import {
   ApiTokensStore, BUILTIN_ROLE_IDS, MembershipsStore, PolicyRevisionsStore, ProjectMembershipsStore,
   ProviderRegistry, RoleBindingsStore, RolesStore, SessionsStore, UsersStore, createPolicyPDP, createTenantResolver,
 } from '@kb-labs/gateway-auth';
-import { registerUserAuthRoutes } from '../../../../services/gateway/app/src/auth/user-routes.js';
-import { createAuthMiddleware } from '../../../../services/gateway/app/src/auth/middleware.js';
-import { registerProjectRoutes } from '../../../../services/gateway/app/src/project-routing.js';
-import { buildBuiltinMcpEndpoint } from '../../src/mcp/builtin-endpoint.js';
+import { registerUserAuthRoutes } from '../../../services/gateway/app/src/auth/user-routes.js';
+import { createAuthMiddleware } from '../../../services/gateway/app/src/auth/middleware.js';
+import { registerProjectRoutes } from '../../../services/gateway/app/src/project-routing.js';
+import { buildBuiltinMcpEndpoint } from '../../../plugins/agents/src/mcp/builtin-endpoint.js';
 
 export async function projectGateway(baseUrl: string, projectId: string, permissions: string[]) {
   const docs = new InMemoryDocumentDatabase();

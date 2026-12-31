@@ -10,6 +10,7 @@ import { useAuth } from '../auth/auth-provider';
 import { useProjectContext } from './project-context-provider';
 import { useRegistryV2 } from './registry-v2-provider';
 import { canOpenPluginSurface } from '../utils/plugin-access';
+import styles from './surface-host-provider.module.css';
 
 /**
  * Data-free fallback rendered when a plugin surface is missing, forbidden,
@@ -21,16 +22,9 @@ function SurfaceFallbackCard({ label }: { label: string }) {
     <div
       role="status"
       data-kb-surface-fallback="true"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        padding: '10px 12px',
-        borderRadius: 10,
-        border: '1px solid var(--border-primary)',
-        background: 'var(--bg-secondary)',
-      }}
+      className={styles.fallbackCard}
     >
-      <UITypographyText type="secondary" style={{ fontSize: 12.5 }}>
+      <UITypographyText type="secondary" className={styles.fallbackText}>
         {label}
       </UITypographyText>
     </div>

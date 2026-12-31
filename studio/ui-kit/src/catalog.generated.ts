@@ -4549,7 +4549,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "arrow",
         "type": "boolean | undefined",
         "required": false,
-        "description": "Show arrow",
+        "description": "Show arrow. Default: false",
         "kind": "boolean",
         "options": []
       },
@@ -4574,10 +4574,18 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": []
       },
       {
+        "name": "onlyWhenTruncated",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Only show tooltip when the wrapped trigger element overflows its box (scrollWidth > clientWidth or scrollHeight > clientHeight)",
+        "kind": "boolean",
+        "options": []
+      },
+      {
         "name": "mouseEnterDelay",
         "type": "number | undefined",
         "required": false,
-        "description": "Delay before showing tooltip on hover (seconds). Default: 0.3",
+        "description": "Delay before showing tooltip on hover (seconds). Default: 0.45",
         "kind": "number",
         "options": []
       },

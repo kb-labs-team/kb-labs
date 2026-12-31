@@ -12,16 +12,16 @@ import { mockServiceTransport, mockLLM } from '@kb-labs/shared-testing';
 import * as sdk from '@kb-labs/sdk';
 import { ActivityHost, ActivityService, InMemoryDocumentDatabase, InMemoryEventBus,
   bindPluginActivity, issueActivityScope, createTestContext } from '@kb-labs/sdk/testing';
-import { VibeProxyLLM } from '../../../../adapters/vibeproxy/src/llm.js';
-import { workflowServiceCommands } from '../../../../services/workflow/contracts/src/service-commands.js';
-import { McpDaemonServer } from '../../../../services/mcp/app/src/server.js';
-import { previewPluginScaffold } from '../../../../cli/scaffold/entry/src/preview.js';
-import { ProjectMcpService } from '../../src/mcp/project-service.js';
-import { setSkillEnabled } from '../../src/workspace/project-settings.js';
+import { VibeProxyLLM } from '../../../adapters/vibeproxy/src/llm.js';
+import { workflowServiceCommands } from '../../../services/workflow/contracts/src/service-commands.js';
+import { McpDaemonServer } from '../../../services/mcp/app/src/server.js';
+import { previewPluginScaffold } from '../../../cli/scaffold/entry/src/preview.js';
+import { ProjectMcpService } from '../../../plugins/agents/src/mcp/project-service.js';
+import { setSkillEnabled } from '../../../plugins/agents/src/workspace/project-settings.js';
 import { projectGateway } from './gateway.js';
-import { RunManager } from '../../src/rest/run-manager.js';
-import run from '../../src/rest/handlers/run-handler.js';
-import { usageHandler } from '../../src/rest/handlers/session-context-handler.js';
+import { RunManager } from '../../../plugins/agents/src/rest/run-manager.js';
+import run from '../../../plugins/agents/src/rest/handlers/run-handler.js';
+import { usageHandler } from '../../../plugins/agents/src/rest/handlers/session-context-handler.js';
 
 const model = 'gpt-6-luna';
 const definition = { id: 'release-review', jobs: [

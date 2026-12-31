@@ -45,6 +45,13 @@ export type CatalogErrorCode =
   | "KB_AUTH_TOKEN_EXPIRED"
   | "KB_AUTH_TOKEN_REISSUE_REQUIRED"
   | "KB_AUTH_USER_INACTIVE"
+  | "KB_BACKEND_BINARY_MISSING"
+  | "KB_BACKEND_DISABLED"
+  | "KB_BACKEND_NEEDS_LOGIN"
+  | "KB_BACKEND_UNAVAILABLE"
+  | "KB_BACKEND_UNSUPPORTED_IN_CLI"
+  | "KB_BACKEND_VERIFY_FAILED"
+  | "KB_BACKEND_VERIFY_TIMEOUT"
   | "KB_CLI_PLATFORM_VERSION_UNAVAILABLE"
   | "KB_CLI_RESULT_UNAVAILABLE"
   | "KB_CONFIG_APPLY_FAILED"
@@ -283,6 +290,7 @@ export type CatalogErrorCode =
   | "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG"
   | "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE"
   | "KB_RUNTIME_TIMEOUT"
+  | "KB_RUNTIME_UNAVAILABLE"
   | "KB_RUNTIME_UNEXPECTED"
   | "KB_RUNTIME_UNKNOWN_COMMAND"
   | "KB_RUNTIME_WAIT_NOT_FINISHED"
@@ -311,6 +319,7 @@ export type CatalogErrorCode =
   | "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE"
   | "KB_SERVICE_HEALTH_TIMEOUT"
   | "KB_SERVICE_UNAVAILABLE"
+  | "KB_SESSION_NOT_FOUND"
   | "KB_STATE_BROKER_PERSISTENCE_CORRUPT"
   | "KB_TOOLCHAIN_EXTERNAL_TIMEOUT"
   | "KB_TOOLCHAIN_PNPM_UNAVAILABLE"
@@ -382,6 +391,13 @@ export interface CatalogTemplateParameters {
   "KB_AUTH_TOKEN_EXPIRED": { "gatewayUrl": string };
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": { "gatewayUrl": string };
   "KB_AUTH_USER_INACTIVE": { "gatewayUrl": string };
+  "KB_BACKEND_BINARY_MISSING": Record<never, never>;
+  "KB_BACKEND_DISABLED": Record<never, never>;
+  "KB_BACKEND_NEEDS_LOGIN": Record<never, never>;
+  "KB_BACKEND_UNAVAILABLE": Record<never, never>;
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": Record<never, never>;
+  "KB_BACKEND_VERIFY_FAILED": Record<never, never>;
+  "KB_BACKEND_VERIFY_TIMEOUT": Record<never, never>;
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": Record<never, never>;
   "KB_CLI_RESULT_UNAVAILABLE": { "binary": string; "cause": string };
   "KB_CONFIG_APPLY_FAILED": Record<never, never>;
@@ -620,6 +636,7 @@ export interface CatalogTemplateParameters {
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": { "maxBytes": string; "pathBytes": string; "root": string; "socketNameBytes": string };
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": Record<never, never>;
   "KB_RUNTIME_TIMEOUT": { "correlationId": string };
+  "KB_RUNTIME_UNAVAILABLE": Record<never, never>;
   "KB_RUNTIME_UNEXPECTED": { "correlationId": string };
   "KB_RUNTIME_UNKNOWN_COMMAND": { "binary": string };
   "KB_RUNTIME_WAIT_NOT_FINISHED": Record<never, never>;
@@ -648,6 +665,7 @@ export interface CatalogTemplateParameters {
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": { "connectionId": string };
   "KB_SERVICE_HEALTH_TIMEOUT": Record<never, never>;
   "KB_SERVICE_UNAVAILABLE": Record<never, never>;
+  "KB_SESSION_NOT_FOUND": Record<never, never>;
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": Record<never, never>;
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": { "argsSummary": string; "elapsed": string; "nextCommand": string; "tool": string };
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": { "nextCommand": string; "version": string };
@@ -719,6 +737,13 @@ export interface CatalogProducerInputFor {
   "KB_AUTH_TOKEN_EXPIRED": CatalogProducerCommon & ({ details: { "gatewayUrl": string; "deviceStatus"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "gatewayUrl"?: string; "deviceStatus"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "gatewayUrl": string; "deviceStatus"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "gatewayUrl"?: string; "deviceStatus"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": CatalogProducerCommon & ({ details: { "gatewayUrl": string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "gatewayUrl"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "gatewayUrl": string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "gatewayUrl"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_AUTH_USER_INACTIVE": CatalogProducerCommon & ({ details: { "gatewayUrl": string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "gatewayUrl"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "gatewayUrl": string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "gatewayUrl"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_BACKEND_BINARY_MISSING": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_BACKEND_DISABLED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_BACKEND_NEEDS_LOGIN": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_BACKEND_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_BACKEND_VERIFY_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_BACKEND_VERIFY_TIMEOUT": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_CLI_RESULT_UNAVAILABLE": CatalogProducerCommon & ({ details: { "binary": string; "cause": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "binary": string; "cause": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "binary"?: string; "cause"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details: { "binary"?: string; "cause"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_CONFIG_APPLY_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -957,6 +982,7 @@ export interface CatalogProducerInputFor {
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": CatalogProducerCommon & ({ details: { "maxBytes": string; "pathBytes": string; "root": string; "socketNameBytes": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "maxBytes"?: string; "pathBytes"?: string; "root"?: string; "socketNameBytes"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "maxBytes": string; "pathBytes": string; "root": string; "socketNameBytes": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "maxBytes"?: string; "pathBytes"?: string; "root"?: string; "socketNameBytes"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNTIME_TIMEOUT": CatalogProducerCommon & ({ details?: { "serviceId"?: string; "timeoutMs"?: string }; templateValues?: { "correlationId"?: string }; message?: never; hint?: never } | { details?: { "serviceId"?: string; "timeoutMs"?: string }; templateValues?: { "correlationId"?: string }; message?: never; hint: string } | { details?: { "serviceId"?: string; "timeoutMs"?: string }; templateValues?: { "correlationId"?: string }; message: string; hint?: never } | { details?: { "serviceId"?: string; "timeoutMs"?: string }; templateValues?: { "correlationId"?: string }; message: string; hint: string });
+  "KB_RUNTIME_UNAVAILABLE": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RUNTIME_UNEXPECTED": CatalogProducerCommon & ({ details?: { "dep"?: string; "remoteCorrelationId"?: string; "target"?: string }; templateValues?: { "correlationId"?: string }; message?: never; hint?: never } | { details?: { "dep"?: string; "remoteCorrelationId"?: string; "target"?: string }; templateValues?: { "correlationId"?: string }; message?: never; hint: string } | { details?: { "dep"?: string; "remoteCorrelationId"?: string; "target"?: string }; templateValues?: { "correlationId"?: string }; message: string; hint?: never } | { details?: { "dep"?: string; "remoteCorrelationId"?: string; "target"?: string }; templateValues?: { "correlationId"?: string }; message: string; hint: string });
   "KB_RUNTIME_UNKNOWN_COMMAND": CatalogProducerCommon & ({ details?: { "command"?: string; "pluginDiagnostics"?: string; "suggestions"?: string }; templateValues: { "binary": string }; message?: never; hint?: never } | { details?: { "command"?: string; "pluginDiagnostics"?: string; "suggestions"?: string }; templateValues?: { "binary"?: string }; message?: never; hint: string } | { details?: { "command"?: string; "pluginDiagnostics"?: string; "suggestions"?: string }; templateValues: { "binary": string }; message: string; hint?: never } | { details?: { "command"?: string; "pluginDiagnostics"?: string; "suggestions"?: string }; templateValues?: { "binary"?: string }; message: string; hint: string });
   "KB_RUNTIME_WAIT_NOT_FINISHED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -985,6 +1011,7 @@ export interface CatalogProducerInputFor {
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": CatalogProducerCommon & ({ details: { "connectionId": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "connectionId": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "connectionId"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "connectionId"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_SERVICE_HEALTH_TIMEOUT": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_SERVICE_UNAVAILABLE": CatalogProducerCommon & ({ details?: { "service"?: string; "status"?: string; "timeout"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "service"?: string; "status"?: string; "timeout"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "service"?: string; "status"?: string; "timeout"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "service"?: string; "status"?: string; "timeout"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_SESSION_NOT_FOUND": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": CatalogProducerCommon & ({ details: { "argsSummary": string; "elapsed": string; "nextCommand": string; "tool": string; "stderrTail": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "argsSummary": string; "elapsed": string; "nextCommand"?: string; "tool": string; "stderrTail": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "argsSummary"?: string; "elapsed"?: string; "nextCommand": string; "tool"?: string; "stderrTail": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details: { "argsSummary"?: string; "elapsed"?: string; "nextCommand"?: string; "tool"?: string; "stderrTail": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": CatalogProducerCommon & ({ details: { "nextCommand": string; "version": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "nextCommand"?: string; "version": string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "nextCommand": string; "version"?: string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "nextCommand"?: string; "version"?: string; "diagnosticPath"?: string; "logPath"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -1058,6 +1085,13 @@ export interface CatalogDetailsFor {
   "KB_AUTH_TOKEN_EXPIRED": { "gatewayUrl": string; "deviceStatus"?: string; "reason"?: string };
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": { "gatewayUrl": string; "reason"?: string };
   "KB_AUTH_USER_INACTIVE": { "gatewayUrl": string; "reason"?: string };
+  "KB_BACKEND_BINARY_MISSING": Record<string, never>;
+  "KB_BACKEND_DISABLED": Record<string, never>;
+  "KB_BACKEND_NEEDS_LOGIN": Record<string, never>;
+  "KB_BACKEND_UNAVAILABLE": Record<string, never>;
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": Record<string, never>;
+  "KB_BACKEND_VERIFY_FAILED": Record<string, never>;
+  "KB_BACKEND_VERIFY_TIMEOUT": Record<string, never>;
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": Record<string, never>;
   "KB_CLI_RESULT_UNAVAILABLE": { "binary": string; "cause": string };
   "KB_CONFIG_APPLY_FAILED": Record<string, never>;
@@ -1296,6 +1330,7 @@ export interface CatalogDetailsFor {
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": { "maxBytes": string; "pathBytes": string; "root": string; "socketNameBytes": string };
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": Record<string, never>;
   "KB_RUNTIME_TIMEOUT": { "serviceId"?: string; "timeoutMs"?: string };
+  "KB_RUNTIME_UNAVAILABLE": Record<string, never>;
   "KB_RUNTIME_UNEXPECTED": { "dep"?: string; "remoteCorrelationId"?: string; "target"?: string };
   "KB_RUNTIME_UNKNOWN_COMMAND": { "command"?: string; "pluginDiagnostics"?: string; "suggestions"?: string };
   "KB_RUNTIME_WAIT_NOT_FINISHED": Record<string, never>;
@@ -1324,6 +1359,7 @@ export interface CatalogDetailsFor {
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": { "connectionId": string };
   "KB_SERVICE_HEALTH_TIMEOUT": Record<string, never>;
   "KB_SERVICE_UNAVAILABLE": { "service"?: string; "status"?: string; "timeout"?: string };
+  "KB_SESSION_NOT_FOUND": Record<string, never>;
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": Record<string, never>;
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": { "argsSummary": string; "elapsed": string; "nextCommand": string; "tool": string; "stderrTail": string; "diagnosticPath"?: string; "logPath"?: string };
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": { "nextCommand": string; "version": string; "diagnosticPath"?: string; "logPath"?: string };
@@ -1476,6 +1512,13 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_AUTH_TOKEN_EXPIRED": ["gatewayUrl"],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": ["gatewayUrl"],
   "KB_AUTH_USER_INACTIVE": ["gatewayUrl"],
+  "KB_BACKEND_BINARY_MISSING": [],
+  "KB_BACKEND_DISABLED": [],
+  "KB_BACKEND_NEEDS_LOGIN": [],
+  "KB_BACKEND_UNAVAILABLE": [],
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": [],
+  "KB_BACKEND_VERIFY_FAILED": [],
+  "KB_BACKEND_VERIFY_TIMEOUT": [],
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": [],
   "KB_CLI_RESULT_UNAVAILABLE": ["binary","cause"],
   "KB_CONFIG_APPLY_FAILED": [],
@@ -1714,6 +1757,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": ["maxBytes","pathBytes","root","socketNameBytes"],
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": [],
   "KB_RUNTIME_TIMEOUT": [],
+  "KB_RUNTIME_UNAVAILABLE": [],
   "KB_RUNTIME_UNEXPECTED": [],
   "KB_RUNTIME_UNKNOWN_COMMAND": ["binary"],
   "KB_RUNTIME_WAIT_NOT_FINISHED": [],
@@ -1742,6 +1786,7 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": ["connectionId"],
   "KB_SERVICE_HEALTH_TIMEOUT": [],
   "KB_SERVICE_UNAVAILABLE": [],
+  "KB_SESSION_NOT_FOUND": [],
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": [],
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["argsSummary","elapsed","nextCommand","tool"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["nextCommand","version"],
@@ -1813,6 +1858,13 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_AUTH_TOKEN_EXPIRED": [],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": [],
   "KB_AUTH_USER_INACTIVE": [],
+  "KB_BACKEND_BINARY_MISSING": [],
+  "KB_BACKEND_DISABLED": [],
+  "KB_BACKEND_NEEDS_LOGIN": [],
+  "KB_BACKEND_UNAVAILABLE": [],
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": [],
+  "KB_BACKEND_VERIFY_FAILED": [],
+  "KB_BACKEND_VERIFY_TIMEOUT": [],
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": [],
   "KB_CLI_RESULT_UNAVAILABLE": ["binary","cause"],
   "KB_CONFIG_APPLY_FAILED": [],
@@ -2051,6 +2103,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": [],
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": [],
   "KB_RUNTIME_TIMEOUT": [],
+  "KB_RUNTIME_UNAVAILABLE": [],
   "KB_RUNTIME_UNEXPECTED": [],
   "KB_RUNTIME_UNKNOWN_COMMAND": [],
   "KB_RUNTIME_WAIT_NOT_FINISHED": [],
@@ -2079,6 +2132,7 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": ["connectionId"],
   "KB_SERVICE_HEALTH_TIMEOUT": [],
   "KB_SERVICE_UNAVAILABLE": [],
+  "KB_SESSION_NOT_FOUND": [],
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": [],
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["argsSummary","elapsed","tool"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["version"],
@@ -2150,6 +2204,13 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_AUTH_TOKEN_EXPIRED": ["gatewayUrl"],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": ["gatewayUrl"],
   "KB_AUTH_USER_INACTIVE": ["gatewayUrl"],
+  "KB_BACKEND_BINARY_MISSING": [],
+  "KB_BACKEND_DISABLED": [],
+  "KB_BACKEND_NEEDS_LOGIN": [],
+  "KB_BACKEND_UNAVAILABLE": [],
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": [],
+  "KB_BACKEND_VERIFY_FAILED": [],
+  "KB_BACKEND_VERIFY_TIMEOUT": [],
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": [],
   "KB_CLI_RESULT_UNAVAILABLE": [],
   "KB_CONFIG_APPLY_FAILED": [],
@@ -2388,6 +2449,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": ["maxBytes","pathBytes","root","socketNameBytes"],
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": [],
   "KB_RUNTIME_TIMEOUT": [],
+  "KB_RUNTIME_UNAVAILABLE": [],
   "KB_RUNTIME_UNEXPECTED": [],
   "KB_RUNTIME_UNKNOWN_COMMAND": ["binary"],
   "KB_RUNTIME_WAIT_NOT_FINISHED": [],
@@ -2416,6 +2478,7 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": [],
   "KB_SERVICE_HEALTH_TIMEOUT": [],
   "KB_SERVICE_UNAVAILABLE": [],
+  "KB_SESSION_NOT_FOUND": [],
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": [],
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["nextCommand"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["nextCommand"],
@@ -2487,6 +2550,13 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_AUTH_TOKEN_EXPIRED": ["gatewayUrl"],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": ["gatewayUrl"],
   "KB_AUTH_USER_INACTIVE": ["gatewayUrl"],
+  "KB_BACKEND_BINARY_MISSING": [],
+  "KB_BACKEND_DISABLED": [],
+  "KB_BACKEND_NEEDS_LOGIN": [],
+  "KB_BACKEND_UNAVAILABLE": [],
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": [],
+  "KB_BACKEND_VERIFY_FAILED": [],
+  "KB_BACKEND_VERIFY_TIMEOUT": [],
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": [],
   "KB_CLI_RESULT_UNAVAILABLE": ["binary","cause"],
   "KB_CONFIG_APPLY_FAILED": [],
@@ -2725,6 +2795,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": ["maxBytes","pathBytes","root","socketNameBytes"],
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": [],
   "KB_RUNTIME_TIMEOUT": ["correlationId"],
+  "KB_RUNTIME_UNAVAILABLE": [],
   "KB_RUNTIME_UNEXPECTED": ["correlationId"],
   "KB_RUNTIME_UNKNOWN_COMMAND": ["binary"],
   "KB_RUNTIME_WAIT_NOT_FINISHED": [],
@@ -2753,6 +2824,7 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": ["connectionId"],
   "KB_SERVICE_HEALTH_TIMEOUT": [],
   "KB_SERVICE_UNAVAILABLE": [],
+  "KB_SESSION_NOT_FOUND": [],
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": [],
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["argsSummary","elapsed","nextCommand","tool"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["nextCommand","version"],
@@ -2824,6 +2896,13 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_AUTH_TOKEN_EXPIRED": [],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": [],
   "KB_AUTH_USER_INACTIVE": [],
+  "KB_BACKEND_BINARY_MISSING": [],
+  "KB_BACKEND_DISABLED": [],
+  "KB_BACKEND_NEEDS_LOGIN": [],
+  "KB_BACKEND_UNAVAILABLE": [],
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": [],
+  "KB_BACKEND_VERIFY_FAILED": [],
+  "KB_BACKEND_VERIFY_TIMEOUT": [],
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": [],
   "KB_CLI_RESULT_UNAVAILABLE": ["binary","cause"],
   "KB_CONFIG_APPLY_FAILED": [],
@@ -3062,6 +3141,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": [],
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": [],
   "KB_RUNTIME_TIMEOUT": [],
+  "KB_RUNTIME_UNAVAILABLE": [],
   "KB_RUNTIME_UNEXPECTED": [],
   "KB_RUNTIME_UNKNOWN_COMMAND": [],
   "KB_RUNTIME_WAIT_NOT_FINISHED": [],
@@ -3090,6 +3170,7 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": ["connectionId"],
   "KB_SERVICE_HEALTH_TIMEOUT": [],
   "KB_SERVICE_UNAVAILABLE": [],
+  "KB_SESSION_NOT_FOUND": [],
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": [],
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["argsSummary","elapsed","tool"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["version"],
@@ -3161,6 +3242,13 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_AUTH_TOKEN_EXPIRED": ["gatewayUrl"],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": ["gatewayUrl"],
   "KB_AUTH_USER_INACTIVE": ["gatewayUrl"],
+  "KB_BACKEND_BINARY_MISSING": [],
+  "KB_BACKEND_DISABLED": [],
+  "KB_BACKEND_NEEDS_LOGIN": [],
+  "KB_BACKEND_UNAVAILABLE": [],
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": [],
+  "KB_BACKEND_VERIFY_FAILED": [],
+  "KB_BACKEND_VERIFY_TIMEOUT": [],
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": [],
   "KB_CLI_RESULT_UNAVAILABLE": [],
   "KB_CONFIG_APPLY_FAILED": [],
@@ -3399,6 +3487,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": ["maxBytes","pathBytes","root","socketNameBytes"],
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": [],
   "KB_RUNTIME_TIMEOUT": ["correlationId"],
+  "KB_RUNTIME_UNAVAILABLE": [],
   "KB_RUNTIME_UNEXPECTED": ["correlationId"],
   "KB_RUNTIME_UNKNOWN_COMMAND": ["binary"],
   "KB_RUNTIME_WAIT_NOT_FINISHED": [],
@@ -3427,6 +3516,7 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": [],
   "KB_SERVICE_HEALTH_TIMEOUT": [],
   "KB_SERVICE_UNAVAILABLE": [],
+  "KB_SESSION_NOT_FOUND": [],
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": [],
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["nextCommand"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["nextCommand"],
@@ -3498,6 +3588,13 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_AUTH_TOKEN_EXPIRED": ["deviceStatus","reason"],
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": ["reason"],
   "KB_AUTH_USER_INACTIVE": ["reason"],
+  "KB_BACKEND_BINARY_MISSING": [],
+  "KB_BACKEND_DISABLED": [],
+  "KB_BACKEND_NEEDS_LOGIN": [],
+  "KB_BACKEND_UNAVAILABLE": [],
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": [],
+  "KB_BACKEND_VERIFY_FAILED": [],
+  "KB_BACKEND_VERIFY_TIMEOUT": [],
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": [],
   "KB_CLI_RESULT_UNAVAILABLE": ["binary","cause"],
   "KB_CONFIG_APPLY_FAILED": [],
@@ -3736,6 +3833,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": [],
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": [],
   "KB_RUNTIME_TIMEOUT": ["serviceId","timeoutMs"],
+  "KB_RUNTIME_UNAVAILABLE": [],
   "KB_RUNTIME_UNEXPECTED": ["dep","remoteCorrelationId","target"],
   "KB_RUNTIME_UNKNOWN_COMMAND": ["command","pluginDiagnostics","suggestions"],
   "KB_RUNTIME_WAIT_NOT_FINISHED": [],
@@ -3764,6 +3862,7 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": [],
   "KB_SERVICE_HEALTH_TIMEOUT": [],
   "KB_SERVICE_UNAVAILABLE": ["service","status","timeout"],
+  "KB_SESSION_NOT_FOUND": [],
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": [],
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": ["tool","argsSummary","elapsed","stderrTail","nextCommand","diagnosticPath","logPath"],
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": ["diagnosticPath","logPath"],
@@ -3835,6 +3934,13 @@ export interface CatalogMessageTemplateParameters {
   "KB_AUTH_TOKEN_EXPIRED": Record<never, never>;
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": Record<never, never>;
   "KB_AUTH_USER_INACTIVE": Record<never, never>;
+  "KB_BACKEND_BINARY_MISSING": Record<never, never>;
+  "KB_BACKEND_DISABLED": Record<never, never>;
+  "KB_BACKEND_NEEDS_LOGIN": Record<never, never>;
+  "KB_BACKEND_UNAVAILABLE": Record<never, never>;
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": Record<never, never>;
+  "KB_BACKEND_VERIFY_FAILED": Record<never, never>;
+  "KB_BACKEND_VERIFY_TIMEOUT": Record<never, never>;
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": Record<never, never>;
   "KB_CLI_RESULT_UNAVAILABLE": { "binary": string; "cause": string };
   "KB_CONFIG_APPLY_FAILED": Record<never, never>;
@@ -4073,6 +4179,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": Record<never, never>;
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": Record<never, never>;
   "KB_RUNTIME_TIMEOUT": Record<never, never>;
+  "KB_RUNTIME_UNAVAILABLE": Record<never, never>;
   "KB_RUNTIME_UNEXPECTED": Record<never, never>;
   "KB_RUNTIME_UNKNOWN_COMMAND": Record<never, never>;
   "KB_RUNTIME_WAIT_NOT_FINISHED": Record<never, never>;
@@ -4101,6 +4208,7 @@ export interface CatalogMessageTemplateParameters {
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": { "connectionId": string };
   "KB_SERVICE_HEALTH_TIMEOUT": Record<never, never>;
   "KB_SERVICE_UNAVAILABLE": Record<never, never>;
+  "KB_SESSION_NOT_FOUND": Record<never, never>;
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": Record<never, never>;
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": { "argsSummary": string; "elapsed": string; "tool": string };
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": { "version": string };
@@ -4172,6 +4280,13 @@ export interface CatalogHintTemplateParameters {
   "KB_AUTH_TOKEN_EXPIRED": { "gatewayUrl": string };
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": { "gatewayUrl": string };
   "KB_AUTH_USER_INACTIVE": { "gatewayUrl": string };
+  "KB_BACKEND_BINARY_MISSING": Record<never, never>;
+  "KB_BACKEND_DISABLED": Record<never, never>;
+  "KB_BACKEND_NEEDS_LOGIN": Record<never, never>;
+  "KB_BACKEND_UNAVAILABLE": Record<never, never>;
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": Record<never, never>;
+  "KB_BACKEND_VERIFY_FAILED": Record<never, never>;
+  "KB_BACKEND_VERIFY_TIMEOUT": Record<never, never>;
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": Record<never, never>;
   "KB_CLI_RESULT_UNAVAILABLE": Record<never, never>;
   "KB_CONFIG_APPLY_FAILED": Record<never, never>;
@@ -4410,6 +4525,7 @@ export interface CatalogHintTemplateParameters {
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": { "maxBytes": string; "pathBytes": string; "root": string; "socketNameBytes": string };
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": Record<never, never>;
   "KB_RUNTIME_TIMEOUT": Record<never, never>;
+  "KB_RUNTIME_UNAVAILABLE": Record<never, never>;
   "KB_RUNTIME_UNEXPECTED": Record<never, never>;
   "KB_RUNTIME_UNKNOWN_COMMAND": Record<never, never>;
   "KB_RUNTIME_WAIT_NOT_FINISHED": Record<never, never>;
@@ -4438,6 +4554,7 @@ export interface CatalogHintTemplateParameters {
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": Record<never, never>;
   "KB_SERVICE_HEALTH_TIMEOUT": Record<never, never>;
   "KB_SERVICE_UNAVAILABLE": Record<never, never>;
+  "KB_SESSION_NOT_FOUND": Record<never, never>;
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": Record<never, never>;
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": { "nextCommand": string };
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": { "nextCommand": string };
@@ -4509,6 +4626,13 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_AUTH_TOKEN_EXPIRED": Record<never, never>;
   "KB_AUTH_TOKEN_REISSUE_REQUIRED": Record<never, never>;
   "KB_AUTH_USER_INACTIVE": Record<never, never>;
+  "KB_BACKEND_BINARY_MISSING": Record<never, never>;
+  "KB_BACKEND_DISABLED": Record<never, never>;
+  "KB_BACKEND_NEEDS_LOGIN": Record<never, never>;
+  "KB_BACKEND_UNAVAILABLE": Record<never, never>;
+  "KB_BACKEND_UNSUPPORTED_IN_CLI": Record<never, never>;
+  "KB_BACKEND_VERIFY_FAILED": Record<never, never>;
+  "KB_BACKEND_VERIFY_TIMEOUT": Record<never, never>;
   "KB_CLI_PLATFORM_VERSION_UNAVAILABLE": Record<never, never>;
   "KB_CLI_RESULT_UNAVAILABLE": Record<never, never>;
   "KB_CONFIG_APPLY_FAILED": Record<never, never>;
@@ -4747,6 +4871,7 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_RUNTIME_RUN_SCRATCH_PATH_TOO_LONG": Record<never, never>;
   "KB_RUNTIME_START_CONTEXT_NOT_CANCELLABLE": Record<never, never>;
   "KB_RUNTIME_TIMEOUT": { "correlationId"?: string };
+  "KB_RUNTIME_UNAVAILABLE": Record<never, never>;
   "KB_RUNTIME_UNEXPECTED": { "correlationId"?: string };
   "KB_RUNTIME_UNKNOWN_COMMAND": { "binary": string };
   "KB_RUNTIME_WAIT_NOT_FINISHED": Record<never, never>;
@@ -4775,6 +4900,7 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_RUNTIME_WS_CONNECTION_UNAVAILABLE": Record<never, never>;
   "KB_SERVICE_HEALTH_TIMEOUT": Record<never, never>;
   "KB_SERVICE_UNAVAILABLE": Record<never, never>;
+  "KB_SESSION_NOT_FOUND": Record<never, never>;
   "KB_STATE_BROKER_PERSISTENCE_CORRUPT": Record<never, never>;
   "KB_TOOLCHAIN_EXTERNAL_TIMEOUT": Record<never, never>;
   "KB_TOOLCHAIN_PNPM_UNAVAILABLE": Record<never, never>;

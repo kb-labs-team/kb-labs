@@ -51,7 +51,7 @@
   line-height: 18px;
   text-align: left;
   cursor: pointer;
-  transition: background 120ms ease;
+  transition: background var(--motion-fast) var(--ease-out);
 }
 
 .modelOption:hover:not(:disabled) {
@@ -113,7 +113,7 @@
   padding: 3px 8px;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
 }
 
 .effortPill:hover:not(:disabled) {
