@@ -199,11 +199,16 @@ export interface ShellOutput {
   ok: boolean;
 }
 
-function shellCommandFailure(output: ShellOutput, signal?: string): Record<string, unknown> {
+type ShellFailureOutput = Omit<ShellOutput, 'exitCode'> & { exitCode?: number };
+
+function shellCommandFailure(output: ShellFailureOutput, signal?: string): Record<string, unknown> {
   const terminated = signal !== undefined;
-  const { exitCode } = output;
+  const { exitCode, stdout, stderr } = output;
+  const hasExitCode = !terminated && typeof exitCode === 'number';
   return {
-    ...output,
+    stdout,
+    stderr,
+    ...(hasExitCode ? { exitCode } : {}),
     ok: false,
     error: {
       code: terminated ? 'WORKFLOW_SHELL_PROCESS_TERMINATED' : 'WORKFLOW_SHELL_COMMAND_FAILED',
@@ -673,7 +678,10 @@ async function shellHandler(
     if (ctx.signal?.aborted) { throw new Error('Shell command execution aborted'); }
 
     const processSignal = result.signal ?? undefined;
-    const exitCode = result.exitCode ?? 1;
+    const rawExitCode = typeof result.exitCode === 'number' ? result.exitCode : undefined;
+    const exitCode = rawExitCode ?? 1;
+    const stdout = stdoutFull || result.stdout;
+    const stderr = stderrFull || result.stderr;
     if (registrationGateError && processSignal === undefined) {
       return {
         ok: false,
@@ -687,58 +695,69 @@ async function shellHandler(
           hint: 'Retry the workflow after checking local shell execution.',
           details: { reason: 'process_registration_channel_closed' },
         },
-        stdout: stdoutFull || result.stdout,
-        stderr: stderrFull || result.stderr,
+        stdout,
+        stderr,
         exitCode,
       };
     }
-    const output: ShellOutput = {
-      // Use our accumulated buffers — result.stdout/stderr are empty because
-      // we consumed the streams via 'data' listeners above.
-      stdout: stdoutFull || result.stdout,
-      stderr: stderrFull || result.stderr,
-      exitCode,
-      ok: result.failed !== true && processSignal === undefined && result.exitCode === 0,
-    };
+    const succeeded = result.failed !== true && processSignal === undefined && rawExitCode === 0;
 
-    if (output.ok) {
+    if (succeeded) {
+      const output: ShellOutput = {
+        // Use our accumulated buffers — result.stdout/stderr are empty because
+        // we consumed the streams via 'data' listeners above.
+        stdout,
+        stderr,
+        exitCode: 0,
+        ok: true,
+      };
       ctx.platform.logger.info('Shell command completed successfully', {
         exitCode: output.exitCode,
         stdoutLines: output.stdout.split('\n').length,
       });
-    } else {
-      // Attach the actual output, not just its shape — this is the log entry
-      // that shows up in `kb workflow runs logs`, and it used to carry only
-      // exitCode + a line count. Debugging a failed step meant re-running the
-      // command outside the workflow just to see why it failed.
-      ctx.platform.logger.warn('Shell command failed', {
-        exitCode: output.exitCode,
-        stderrLines: output.stderr.split('\n').length,
-        stderrTail: tail(output.stderr, FAILURE_OUTPUT_TAIL_CHARS),
-        stdoutTail: tail(output.stdout, FAILURE_OUTPUT_TAIL_CHARS),
-      });
-
-      return shellCommandFailure(output, processSignal);
+      return mergeJsonOutputs(output, (msg) => ctx.platform.logger.warn(`[shell] ${msg}`));
     }
 
-    return mergeJsonOutputs(output, (msg) => ctx.platform.logger.warn(`[shell] ${msg}`));
+    // Attach the actual output, not just its shape — this is the log entry
+    // that shows up in `kb workflow runs logs`, and it used to carry only
+    // exitCode + a line count. Debugging a failed step meant re-running the
+    // command outside the workflow just to see why it failed.
+    ctx.platform.logger.warn('Shell command failed', {
+      ...(processSignal !== undefined ? { signal: processSignal } : { exitCode }),
+      stderrLines: stderr.split('\n').length,
+      stderrTail: tail(stderr, FAILURE_OUTPUT_TAIL_CHARS),
+      stdoutTail: tail(stdout, FAILURE_OUTPUT_TAIL_CHARS),
+    });
+
+    return shellCommandFailure(
+      {
+        stdout,
+        stderr,
+        exitCode: processSignal !== undefined ? rawExitCode : exitCode,
+        ok: false,
+      },
+      processSignal,
+    );
   } catch (error) {
     // Handle execution error
     if (error && typeof error === 'object' && 'exitCode' in error) {
       const execError = error as { exitCode?: number; stdout?: string; stderr?: string; signal?: string };
-      const output: ShellOutput = {
+      const signal = typeof execError.signal === 'string' && execError.signal.length > 0 ? execError.signal : undefined;
+      const rawExitCode = typeof execError.exitCode === 'number' ? execError.exitCode : undefined;
+      const exitCode = signal !== undefined ? rawExitCode : (rawExitCode ?? 1);
+      const output: ShellFailureOutput = {
         stdout: execError.stdout ?? '',
         stderr: execError.stderr ?? '',
-        exitCode: execError.exitCode ?? 1,
+        exitCode,
         ok: false,
       };
 
       ctx.platform.logger.error('Shell command execution failed', undefined, {
-        exitCode: output.exitCode,
+        ...(signal !== undefined ? { signal } : { exitCode }),
         stderr: output.stderr.slice(0, 500),
       });
 
-      return shellCommandFailure(output, execError.signal);
+      return shellCommandFailure(output, signal);
     }
 
     throw error;

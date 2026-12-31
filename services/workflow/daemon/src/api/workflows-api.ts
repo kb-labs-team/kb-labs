@@ -192,8 +192,11 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
       if (message === 'Workflow not found') {
         return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_NOT_FOUND', message: message });
       }
-      // Invalid request payload (e.g. missing required inputs) is a client error.
-      if (message.startsWith('Missing required input')) {
+      // Invalid request payload (e.g. missing required inputs) or non-runnable spec is a client error.
+      if (
+        message.startsWith('Missing required input')
+        || message.includes('does not have a runnable workflow spec')
+      ) {
         return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_INPUT_INVALID', message: message });
       }
       logger.error('[workflows-api] Error running workflow', error instanceof Error ? error : undefined);

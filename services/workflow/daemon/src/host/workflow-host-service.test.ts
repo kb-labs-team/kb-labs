@@ -394,6 +394,60 @@ describe('WorkflowHostService', () => {
       namespace: 'team-a/prod', environmentId: 'env-1', sourceRef: 'main',
     });
   });
+
+  it('rejects starting a plugin workflow whose spec input is undefined instead of crashing on target', async () => {
+    const runFromSpec = vi.fn(async () => ({ id: 'run-1', status: 'queued' }));
+    const get = vi.fn(async () => ({
+      id: 'plugin:@kb-labs/release/dry-run',
+      source: 'plugin',
+      pluginId: '@kb-labs/release',
+      name: 'Preview release',
+      triggers: [{ type: 'manual' }],
+      status: 'active',
+    }));
+    const service = createService({ engine: { runFromSpec }, workflowService: { get } });
+
+    await expect(
+      service.runWorkflow('plugin:@kb-labs/release/dry-run', { input: {} }),
+    ).rejects.toThrow(/does not have a runnable workflow spec/i);
+    expect(runFromSpec).not.toHaveBeenCalled();
+  });
+
+  it('runs a plugin workflow template when its loaded YAML spec is populated in workflow.input', async () => {
+    const runFromSpec = vi.fn(async () => ({ id: 'run-plugin-1', status: 'queued' }));
+    const get = vi.fn(async () => ({
+      id: 'plugin:@kb-labs/release/dry-run',
+      source: 'plugin',
+      pluginId: '@kb-labs/release',
+      name: 'Preview release',
+      triggers: [{ type: 'manual' }],
+      status: 'active',
+      input: {
+        name: 'Release Dry Run',
+        version: '1.0.0',
+        on: { manual: true },
+        inputs: {
+          scope: { type: 'string', default: 'root' },
+          bump: { type: 'string', default: 'auto' },
+        },
+        jobs: {
+          dry_run: {
+            runsOn: 'local',
+            steps: [{ name: 'Plan', run: 'kb release plan --scope ${{ inputs.scope }}' }],
+          },
+        },
+      },
+    }));
+    const service = createService({ engine: { runFromSpec }, workflowService: { get } });
+
+    const result = await service.runWorkflow('plugin:@kb-labs/release/dry-run', { input: {} });
+
+    expect(result).toEqual({ runId: 'run-plugin-1', status: 'queued' });
+    expect(runFromSpec).toHaveBeenCalledOnce();
+    const callArg = (runFromSpec as any).mock.calls[0]?.[1];
+    expect(callArg.inputs).toEqual({ scope: 'root', bump: 'auto' });
+    expect(callArg.metadata.workflowId).toBe('plugin:@kb-labs/release/dry-run');
+  });
 });
 
 describe('WorkflowHostService.rerunWorkflow', () => {
@@ -542,6 +596,17 @@ describe('WorkflowHostService.rerunWorkflow', () => {
     });
 
     await expect(service.rerunWorkflow('missing-run', { failedOnly: false })).rejects.toThrow('Run not found');
+  });
+
+  it('RW-D2: failedOnly=false rejects cleanly when workflow spec input is missing', async () => {
+    const service = createService({
+      engine: { getRun: vi.fn(async () => baseRun), runFromSpec: vi.fn() },
+      workflowService: { get: vi.fn(async () => ({ id: 'plugin:@kb-labs/release/dry-run', source: 'plugin' })) },
+    });
+
+    await expect(service.rerunWorkflow('run-src', { failedOnly: false })).rejects.toThrow(
+      /does not have a runnable workflow spec/i,
+    );
   });
 
   it('RW-E: failedOnly=true throws a clear error when no snapshot exists for the source run', async () => {
