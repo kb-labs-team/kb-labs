@@ -19,6 +19,7 @@ import {
 } from '@kb-labs/gateway-auth';
 import {
   registerRegistryAuthorRoutes,
+  resolveRegistryAuthorRateLimitFromEnv,
   type RegistryAuthorRateLimitConfig,
 } from '../registry-author-routes.js';
 
@@ -29,6 +30,8 @@ async function createRouteApp(options: {
   publicSignupEnabled?: boolean;
   isPublicSignupSuspended?: () => boolean;
   rateLimit?: RegistryAuthorRateLimitConfig;
+  trustProxy?: boolean | string | string[];
+  rateLimiter?: ReturnType<typeof createRateLimiter>;
 }): Promise<FastifyInstance> {
   const docs = createInMemoryDocumentDatabase();
   const kv = createInMemoryKVStore();
@@ -47,10 +50,10 @@ async function createRouteApp(options: {
     securityAudit: new SecurityAuditStore(docs),
   });
 
-  const app = Fastify();
+  const app = Fastify({ trustProxy: options.trustProxy ?? false });
   registerRegistryAuthorRoutes(app, {
     registryAuthorService,
-    rateLimiter: createRateLimiter(kv),
+    rateLimiter: options.rateLimiter ?? createRateLimiter(kv),
     tenantResolver: createTenantResolver({
       pattern: '{tenant}.kblabs.test',
     }),
@@ -239,5 +242,233 @@ describe('registerRegistryAuthorRoutes', () => {
     expect(second.statusCode).toBe(429);
     expect(second.headers['retry-after']).toBeDefined();
     expect(second.json().error.code).toBe('KB_RUNTIME_RATE_LIMITED');
+  });
+
+  it('enforces hourly per-IP, daily per-IP, and global hourly signup limits with max Retry-After', async () => {
+    const secret = `HubA!${randomBytes(6).toString('hex')}`;
+    const makePayload = (handle: string): Record<string, unknown> => {
+      const payload: Record<string, unknown> = { handle };
+      payload['password'] = secret;
+      return payload;
+    };
+
+    // Hourly per-IP default (10/hr)
+    const hourlyApp = await createRouteApp({
+      rateLimit: {
+        signupPerIpPerMinute: 100,
+        signupPerHandlePerMinute: 100,
+        signupPerIpPerDay: 100,
+        signupGlobalPerHour: 200,
+      },
+    });
+    apps.push(hourlyApp);
+    for (let i = 0; i < 10; i++) {
+      const res = await hourlyApp.inject({
+        method: 'POST',
+        url: '/auth/signup',
+        headers: { host: HOST },
+        payload: makePayload(`hour-dev-${i}`),
+      });
+      expect(res.statusCode).toBe(201);
+    }
+    const hourlyBlocked = await hourlyApp.inject({
+      method: 'POST',
+      url: '/auth/signup',
+      headers: { host: HOST },
+      payload: makePayload('hour-dev-blocked'),
+    });
+    expect(hourlyBlocked.statusCode).toBe(429);
+    expect(hourlyBlocked.json().error.code).toBe('KB_RUNTIME_RATE_LIMITED');
+    expect(Number(hourlyBlocked.headers['retry-after'])).toBeGreaterThan(60);
+
+    // Daily per-IP default (20/day)
+    const dailyApp = await createRouteApp({
+      rateLimit: {
+        signupPerIpPerMinute: 100,
+        signupPerHandlePerMinute: 100,
+        signupPerIpPerHour: 100,
+        signupGlobalPerHour: 200,
+      },
+    });
+    apps.push(dailyApp);
+    for (let i = 0; i < 20; i++) {
+      const res = await dailyApp.inject({
+        method: 'POST',
+        url: '/auth/signup',
+        headers: { host: HOST },
+        payload: makePayload(`day-dev-${i}`),
+      });
+      expect(res.statusCode).toBe(201);
+    }
+    const dailyBlocked = await dailyApp.inject({
+      method: 'POST',
+      url: '/auth/signup',
+      headers: { host: HOST },
+      payload: makePayload('day-dev-blocked'),
+    });
+    expect(dailyBlocked.statusCode).toBe(429);
+    expect(Number(dailyBlocked.headers['retry-after'])).toBeGreaterThan(3600);
+
+    // Global hourly default (100/hr) across distinct client IPs
+    const globalApp = await createRouteApp({
+      trustProxy: 'loopback',
+      rateLimit: {
+        signupPerIpPerMinute: 100,
+        signupPerHandlePerMinute: 100,
+        signupPerIpPerHour: 100,
+        signupPerIpPerDay: 100,
+      },
+    });
+    apps.push(globalApp);
+    for (let i = 0; i < 100; i++) {
+      const res = await globalApp.inject({
+        method: 'POST',
+        url: '/auth/signup',
+        remoteAddress: '127.0.0.1',
+        headers: {
+          host: HOST,
+          'x-forwarded-for': `203.0.113.${(i % 250) + 1}`,
+        },
+        payload: makePayload(`global-dev-${i}`),
+      });
+      expect(res.statusCode).toBe(201);
+    }
+    const globalBlocked = await globalApp.inject({
+      method: 'POST',
+      url: '/auth/signup',
+      remoteAddress: '127.0.0.1',
+      headers: {
+        host: HOST,
+        'x-forwarded-for': '198.51.100.77',
+      },
+      payload: makePayload('global-dev-blocked'),
+    });
+    expect(globalBlocked.statusCode).toBe(429);
+    expect(globalBlocked.json().error.code).toBe('KB_RUNTIME_RATE_LIMITED');
+    expect(Number(globalBlocked.headers['retry-after'])).toBeGreaterThan(60);
+
+    // When multiple windows fail, Retry-After uses the maximum retryAfterSec among failed checks.
+    const maxRetryLimiter = {
+      peek: async () => ({ allowed: true, remaining: 10, retryAfterSec: 0 }),
+      check: async (key: string) => {
+        if (key === 'rl:signup:ip:127.0.0.1') {
+          return { allowed: false, remaining: 0, retryAfterSec: 42 };
+        }
+        if (key === 'rl:signup:ip:day:127.0.0.1') {
+          return { allowed: false, remaining: 0, retryAfterSec: 7200 };
+        }
+        if (key === 'rl:signup:global:hour') {
+          return { allowed: false, remaining: 0, retryAfterSec: 1800 };
+        }
+        return { allowed: true, remaining: 10, retryAfterSec: 0 };
+      },
+    };
+    const multiFailApp = await createRouteApp({
+      rateLimiter: maxRetryLimiter,
+    });
+    apps.push(multiFailApp);
+    const multiFailRes = await multiFailApp.inject({
+      method: 'POST',
+      url: '/auth/signup',
+      remoteAddress: '127.0.0.1',
+      headers: { host: HOST },
+      payload: makePayload('multi-fail-dev'),
+    });
+    expect(multiFailRes.statusCode).toBe(429);
+    expect(multiFailRes.headers['retry-after']).toBe('7200');
+  });
+
+  it('respects trustProxy when deriving client IP for signup rate limits', async () => {
+    const secret = `HubA!${randomBytes(6).toString('hex')}`;
+    const makePayload = (handle: string): Record<string, unknown> => {
+      const payload: Record<string, unknown> = { handle };
+      payload['password'] = secret;
+      return payload;
+    };
+
+    // trustProxy: false ignores spoofed X-Forwarded-For headers.
+    const untrustedApp = await createRouteApp({
+      trustProxy: false,
+      rateLimit: {
+        signupPerIpPerMinute: 1,
+        signupPerHandlePerMinute: 10,
+        signupPerIpPerHour: 10,
+        signupPerIpPerDay: 20,
+        signupGlobalPerHour: 100,
+      },
+    });
+    apps.push(untrustedApp);
+    const u1 = await untrustedApp.inject({
+      method: 'POST',
+      url: '/auth/signup',
+      remoteAddress: '127.0.0.1',
+      headers: { host: HOST, 'x-forwarded-for': '203.0.113.10' },
+      payload: makePayload('untrusted-a'),
+    });
+    expect(u1.statusCode).toBe(201);
+    const u2 = await untrustedApp.inject({
+      method: 'POST',
+      url: '/auth/signup',
+      remoteAddress: '127.0.0.1',
+      headers: { host: HOST, 'x-forwarded-for': '203.0.113.11' },
+      payload: makePayload('untrusted-b'),
+    });
+    expect(u2.statusCode).toBe(429);
+
+    // trustProxy: 'loopback' trusts X-Forwarded-For from loopback proxy.
+    const loopbackApp = await createRouteApp({
+      trustProxy: 'loopback',
+      rateLimit: {
+        signupPerIpPerMinute: 1,
+        signupPerHandlePerMinute: 10,
+        signupPerIpPerHour: 10,
+        signupPerIpPerDay: 20,
+        signupGlobalPerHour: 100,
+      },
+    });
+    apps.push(loopbackApp);
+    const l1 = await loopbackApp.inject({
+      method: 'POST',
+      url: '/auth/signup',
+      remoteAddress: '127.0.0.1',
+      headers: { host: HOST, 'x-forwarded-for': '203.0.113.20' },
+      payload: makePayload('loopback-a'),
+    });
+    expect(l1.statusCode).toBe(201);
+    const l2 = await loopbackApp.inject({
+      method: 'POST',
+      url: '/auth/signup',
+      remoteAddress: '127.0.0.1',
+      headers: { host: HOST, 'x-forwarded-for': '203.0.113.21' },
+      payload: makePayload('loopback-b'),
+    });
+    expect(l2.statusCode).toBe(201);
+    const l3 = await loopbackApp.inject({
+      method: 'POST',
+      url: '/auth/signup',
+      remoteAddress: '127.0.0.1',
+      headers: { host: HOST, 'x-forwarded-for': '203.0.113.20' },
+      payload: makePayload('loopback-c'),
+    });
+    expect(l3.statusCode).toBe(429);
+  });
+
+  it('parses only positive integers in resolveRegistryAuthorRateLimitFromEnv', () => {
+    expect(resolveRegistryAuthorRateLimitFromEnv({
+      GATEWAY_SIGNUP_RATE_LIMIT_IP_MIN: '7',
+      GATEWAY_SIGNUP_RATE_LIMIT_IP_HOUR: '12',
+      GATEWAY_SIGNUP_RATE_LIMIT_IP_DAY: '0',
+      GATEWAY_SIGNUP_RATE_LIMIT_GLOBAL_HOUR: '250',
+      GATEWAY_SIGNUP_RATE_LIMIT_HANDLE_MIN: '-3',
+    })).toEqual({
+      signupPerIpPerMinute: 7,
+      signupPerIpPerHour: 12,
+      signupGlobalPerHour: 250,
+    });
+    expect(resolveRegistryAuthorRateLimitFromEnv({
+      GATEWAY_SIGNUP_RATE_LIMIT_IP_MIN: '10abc',
+      GATEWAY_SIGNUP_RATE_LIMIT_IP_HOUR: '3.5',
+      GATEWAY_SIGNUP_RATE_LIMIT_IP_DAY: '',
+    })).toEqual({});
   });
 });

@@ -27,6 +27,8 @@ function defaultRegistryPackageErrorHint(code: string, identity: string): string
       return `Publish "${identity}" in the Marketplace Registry, then retry installation.`;
     case 'PACKAGE_NOT_FOUND':
       return `Check the package identity "${identity}" and publish it to the Marketplace Registry before retrying.`;
+    case 'VERSION_YANKED':
+      return `This version of "${identity}" has been yanked and cannot be installed. Select a different non-yanked version from the Registry.`;
     case 'DEPENDENCY_RESOLUTION_FAILED':
       return `Verify the production dependencies declared by "${identity}" and the configured npm registry URL, then retry installation.`;
     default:
@@ -106,6 +108,7 @@ export class RegistryPackageSource implements MarketplaceSource {
     resolveUrl.search = query.toString();
     const response = await this.fetch(resolveUrl.toString(), identity, { allowRedirects: false });
     if (!response.ok) {
+      await throwIfRegistryYanked(response, identity);
       const code = response.status === 401 || response.status === 403
         ? 'AUTH_FAILED'
         : response.status >= 500 ? 'TRANSPORT_FAILED' : 'RESOLUTION_FAILED';
@@ -113,6 +116,9 @@ export class RegistryPackageSource implements MarketplaceSource {
     }
     const result = await response.json() as import('@kb-labs/marketplace-contracts').MarketplaceSourceResolution;
     if (result.status !== 'found') { return result; }
+    if ((result.package as { yanked?: boolean }).yanked === true) {
+      throw new RegistryPackageError('VERSION_YANKED', `Version ${result.package.version} of ${identity} has been yanked`, identity);
+    }
     const downloadUrl = this.createTrustedDownloadUrl(result.package.signatureSubject, result.package.version, result.package.id)
       ?? (result.package.downloadUrl ? this.resolveDownloadUrl(result.package.downloadUrl, identity) : undefined);
     return {
@@ -145,6 +151,7 @@ export class RegistryPackageSource implements MarketplaceSource {
       const url = this.resolveDownloadUrl(pkg.downloadUrl, pkg.id);
       const response = await this.fetch(url, pkg.id, { allowRedirects: true });
       if (!response.ok) {
+        await throwIfRegistryYanked(response, pkg.id);
         throw new RegistryPackageError(response.status === 401 || response.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${response.status}`, pkg.id);
       }
       tarball = Buffer.from(await response.arrayBuffer());
@@ -213,6 +220,7 @@ export class RegistryPackageSource implements MarketplaceSource {
       const url = this.resolveDownloadUrl(pkg.downloadUrl, pkg.id);
       const response = await this.fetch(url, pkg.id, { allowRedirects: true });
       if (!response.ok) {
+        await throwIfRegistryYanked(response, pkg.id);
         throw new RegistryPackageError(response.status === 401 || response.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${response.status}`, pkg.id);
       }
       tarball = Buffer.from(await response.arrayBuffer());
@@ -265,6 +273,7 @@ export class RegistryPackageSource implements MarketplaceSource {
       const downloadUrl = this.resolveDownloadUrl(pkg.downloadUrl!, pkg.id);
       const resp = await this.fetch(downloadUrl, pkg.id, { allowRedirects: true });
       if (!resp.ok) {
+        await throwIfRegistryYanked(resp, pkg.id);
         throw new RegistryPackageError(resp.status === 401 || resp.status === 403 ? 'AUTH_FAILED' : 'TRANSPORT_FAILED', `Failed to download ${pkg.id}@${pkg.version}: ${resp.status}`, pkg.id);
       }
       tarball = Buffer.from(await resp.arrayBuffer());
@@ -549,4 +558,24 @@ function splitIdentityVersion(spec: string): { identity: string; version?: strin
   return versionSeparator > 0
     ? { identity: spec.slice(0, versionSeparator), version: spec.slice(versionSeparator + 1) }
     : { identity: spec };
+}
+
+async function throwIfRegistryYanked(response: Response, identity: string): Promise<void> {
+  if (response.status !== 403 && response.status !== 409 && response.status !== 410) {
+    return;
+  }
+  const payload = await response.clone().json().catch(() => null) as { code?: unknown; message?: unknown; error?: { code?: unknown; message?: unknown } } | null;
+  const code = typeof payload?.code === 'string'
+    ? payload.code
+    : typeof payload?.error?.code === 'string'
+      ? payload.error.code
+      : undefined;
+  if (code === 'VERSION_YANKED') {
+    const message = typeof payload?.message === 'string'
+      ? payload.message
+      : typeof payload?.error?.message === 'string'
+        ? payload.error.message
+        : `Requested version of ${identity} has been yanked`;
+    throw new RegistryPackageError('VERSION_YANKED', message, identity);
+  }
 }

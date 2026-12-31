@@ -1966,6 +1966,24 @@ export class RegistryService {
       return this.resolutionForEntry(entry, callerNamespaceId, shareToken, inaccessibleExact, requestedVersion, identity, qualifiedIdentity, effectiveChannel);
     }
 
+    if (requestedVersion) {
+      const yankedMatch = entries.find(candidate => candidate.versions.some(version => {
+        if (!version.yanked || version.version !== requestedVersion) { return false; }
+        const candidateIdentity = versionIdentity(candidate, version);
+        if (!candidateIdentity) { return false; }
+        const identityMatches = qualifiedIdentity
+          ? candidateIdentity === identity
+          : shortIdentity(candidateIdentity) === identity;
+        return identityMatches && this.canAccess(candidate, callerNamespaceId, shareToken, version.version);
+      }));
+      if (yankedMatch) {
+        throw Object.assign(
+          new Error(`Version ${requestedVersion} of ${identity} has been yanked`),
+          { code: 'VERSION_YANKED' },
+        );
+      }
+    }
+
     const namespace = canonicalIdentityNamespace(identity);
     if (namespace && entries.some(candidate => {
       const candidateIdentity = candidate.meta?.identity;

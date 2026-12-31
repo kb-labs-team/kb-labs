@@ -29,6 +29,9 @@ import { gatewayRequestUrl } from './tokens.js';
 export interface RegistryAuthorRateLimitConfig {
   readonly signupPerIpPerMinute?: number;
   readonly signupPerHandlePerMinute?: number;
+  readonly signupPerIpPerHour?: number;
+  readonly signupPerIpPerDay?: number;
+  readonly signupGlobalPerHour?: number;
   readonly recoverPerIpPerMinute?: number;
   readonly recoverPerHandlePerMinute?: number;
   readonly loginPerIpPerMinute?: number;
@@ -48,11 +51,41 @@ export interface RegistryAuthorRouteDeps {
 const DEFAULT_LIMITS: Required<RegistryAuthorRateLimitConfig> = Object.freeze({
   signupPerIpPerMinute: 5,
   signupPerHandlePerMinute: 5,
+  signupPerIpPerHour: 10,
+  signupPerIpPerDay: 20,
+  signupGlobalPerHour: 100,
   recoverPerIpPerMinute: 5,
   recoverPerHandlePerMinute: 5,
   loginPerIpPerMinute: 10,
   loginPerHandlePerMinute: 5,
 });
+
+function parsePositiveIntEnv(env: NodeJS.ProcessEnv, name: string): number | undefined {
+  const raw = env[name]?.trim();
+  if (!raw || !/^\d+$/.test(raw)) {
+    return undefined;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+export function resolveRegistryAuthorRateLimitFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): RegistryAuthorRateLimitConfig {
+  const signupPerIpPerMinute = parsePositiveIntEnv(env, 'GATEWAY_SIGNUP_RATE_LIMIT_IP_MIN');
+  const signupPerHandlePerMinute = parsePositiveIntEnv(env, 'GATEWAY_SIGNUP_RATE_LIMIT_HANDLE_MIN');
+  const signupPerIpPerHour = parsePositiveIntEnv(env, 'GATEWAY_SIGNUP_RATE_LIMIT_IP_HOUR');
+  const signupPerIpPerDay = parsePositiveIntEnv(env, 'GATEWAY_SIGNUP_RATE_LIMIT_IP_DAY');
+  const signupGlobalPerHour = parsePositiveIntEnv(env, 'GATEWAY_SIGNUP_RATE_LIMIT_GLOBAL_HOUR');
+
+  return {
+    ...(signupPerIpPerMinute !== undefined ? { signupPerIpPerMinute } : {}),
+    ...(signupPerHandlePerMinute !== undefined ? { signupPerHandlePerMinute } : {}),
+    ...(signupPerIpPerHour !== undefined ? { signupPerIpPerHour } : {}),
+    ...(signupPerIpPerDay !== undefined ? { signupPerIpPerDay } : {}),
+    ...(signupGlobalPerHour !== undefined ? { signupGlobalPerHour } : {}),
+  };
+}
 
 function resolveTenant(
   request: FastifyRequest,
@@ -117,6 +150,32 @@ function sendRateLimited(reply: FastifyReply, retryAfterSec: number): FastifyRep
   });
 }
 
+interface RateLimitCheckSpec {
+  readonly key: string;
+  readonly max: number;
+  readonly windowMs: number;
+}
+
+async function checkMultiRateLimit(
+  rateLimiter: RateLimiter | undefined,
+  reply: FastifyReply,
+  checks: readonly RateLimitCheckSpec[],
+): Promise<boolean> {
+  if (!rateLimiter || checks.length === 0) {
+    return true;
+  }
+  const results = await Promise.all(
+    checks.map((spec) => rateLimiter.check(spec.key, { max: spec.max, windowMs: spec.windowMs })),
+  );
+  const failed = results.filter((result) => !result.allowed);
+  if (failed.length > 0) {
+    const retryAfter = Math.max(1, ...failed.map((result) => result.retryAfterSec));
+    void sendRateLimited(reply, retryAfter);
+    return false;
+  }
+  return true;
+}
+
 async function checkDualRateLimit(
   rateLimiter: RateLimiter | undefined,
   reply: FastifyReply,
@@ -125,23 +184,10 @@ async function checkDualRateLimit(
   handleKey: string,
   handleMax: number,
 ): Promise<boolean> {
-  if (!rateLimiter) {
-    return true;
-  }
-  const [ipCheck, handleCheck] = await Promise.all([
-    rateLimiter.check(ipKey, { max: ipMax, windowMs: 60_000 }),
-    rateLimiter.check(handleKey, { max: handleMax, windowMs: 60_000 }),
+  return checkMultiRateLimit(rateLimiter, reply, [
+    { key: ipKey, max: ipMax, windowMs: 60_000 },
+    { key: handleKey, max: handleMax, windowMs: 60_000 },
   ]);
-  if (!ipCheck.allowed || !handleCheck.allowed) {
-    const retryAfter = !ipCheck.allowed
-      ? ipCheck.retryAfterSec
-      : !handleCheck.allowed
-        ? handleCheck.retryAfterSec
-        : 60;
-    void sendRateLimited(reply, retryAfter);
-    return false;
-  }
-  return true;
 }
 
 function handleAuthorError(
@@ -248,14 +294,13 @@ export function registerRegistryAuthorRoutes(
     const bodyTenantId = typeof body.tenantId === 'string' ? body.tenantId.trim() : undefined;
     const canonicalHandle = canonicalizeAuthorHandle(rawHandle) || '__empty__';
 
-    if (!(await checkDualRateLimit(
-      rateLimiter,
-      reply,
-      `rl:signup:ip:${request.ip}`,
-      limits.signupPerIpPerMinute,
-      `rl:signup:handle:${canonicalHandle}`,
-      limits.signupPerHandlePerMinute,
-    ))) {
+    if (!(await checkMultiRateLimit(rateLimiter, reply, [
+      { key: `rl:signup:ip:${request.ip}`, max: limits.signupPerIpPerMinute, windowMs: 60_000 },
+      { key: `rl:signup:handle:${canonicalHandle}`, max: limits.signupPerHandlePerMinute, windowMs: 60_000 },
+      { key: `rl:signup:ip:hour:${request.ip}`, max: limits.signupPerIpPerHour, windowMs: 3_600_000 },
+      { key: `rl:signup:ip:day:${request.ip}`, max: limits.signupPerIpPerDay, windowMs: 86_400_000 },
+      { key: 'rl:signup:global:hour', max: limits.signupGlobalPerHour, windowMs: 3_600_000 },
+    ]))) {
       return;
     }
 

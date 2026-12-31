@@ -276,6 +276,8 @@ export interface RegistryInstallRequest {
   replaceLink?: boolean;
   /** Optimistic concurrency guard returning 409 if current installed version drifted. */
   expectedCurrentVersion?: string;
+  /** Immutable optimistic concurrency fingerprint (`computeMarketplacePinRevision` or `'absent'`). */
+  expectedPinRevision?: string;
 }
 
 export interface RegistryCatalogStatus {
@@ -373,6 +375,7 @@ export type MarketplaceEntryWithId = MarketplaceLockEntry & {
   description?: string;
   author?: string;
   license?: string;
+  pinRevision?: string;
   adapterMeta?: MarketplaceAdapterMeta;
 };
 
@@ -521,6 +524,8 @@ export interface InstallResultEntry {
   signatureStatus: 'verified' | 'unsigned' | 'not-applicable';
   /** Deterministic whole-package tree SHA-256 SRI hash (`sha256-<base64>`). */
   treeIntegrity?: string;
+  /** Deterministic pin revision digest of the committed lock entry. */
+  pinRevision?: string;
 }
 
 export interface InstallResult {

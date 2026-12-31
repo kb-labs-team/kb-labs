@@ -83,6 +83,7 @@ import { resolveGatewayPressureConfig } from "@kb-labs/gateway-contracts";
 import { createServer, type DistributedExecutionServerOptions, type GatewayPlatformAdminOptions, type UserAuthServerDeps } from "./server.js";
 import { HostRegistry } from "./hosts/registry.js";
 import { globalDispatcher } from "./hosts/dispatcher.js";
+import { resolveRegistryAuthorRateLimitFromEnv } from "./auth/registry-author-routes.js";
 import { stripPreviewTokenFromUrl } from "./preview/routes.js";
 import { registerPressureLimits } from "./pressure/index.js";
 import type { WebhookManifestEntry } from "./webhook/router.js";
@@ -643,6 +644,7 @@ export async function startGateway(
     const loginPerEmailPerMinute = process.env.AUTH_LOGIN_RATE_LIMIT_PER_EMAIL
       ? parseInt(process.env.AUTH_LOGIN_RATE_LIMIT_PER_EMAIL, 10)
       : (config.auth?.rateLimit?.loginPerEmailPerMinute ?? 5);
+    const registryAuthorRateLimit = resolveRegistryAuthorRateLimitFromEnv(process.env);
 
     const oauthState = new OAuthStateStore(kv);
 
@@ -691,6 +693,7 @@ export async function startGateway(
       inviteTtlMs,
       rateLimiter,
       authRateLimit: { loginPerIpPerMinute, loginPerEmailPerMinute },
+      ...(Object.keys(registryAuthorRateLimit).length > 0 ? { registryAuthorRateLimit } : {}),
       oauthState,
       authReadiness,
       docs,

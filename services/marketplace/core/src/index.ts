@@ -7,6 +7,7 @@ export {
   MarketplaceService,
   AdapterScopeError,
   InvalidEntityError,
+  MarketplaceConflictError,
   MarketplaceInstallRollbackError,
   MarketplaceBootstrapInstallError,
   MarketplaceVersionError,
@@ -16,7 +17,12 @@ export {
   mergeScopedEntries,
   readContainedJsonStrict,
 } from './marketplace-service.js';
-export type { ContainedPluginManifestResult, MarketplaceServiceOptions } from './marketplace-service.js';
+export type {
+  ContainedPluginManifestResult,
+  MarketplaceServiceOptions,
+  RegistryInstallOptions,
+  RegistryInstallPreCommitContext,
+} from './marketplace-service.js';
 export { ScopeResolutionError, resolveScopeRoot, resolveQueryRoots } from './scope.js';
 export type { ServiceRoots } from './scope.js';
 

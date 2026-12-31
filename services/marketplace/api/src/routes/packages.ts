@@ -158,24 +158,27 @@ export async function lookupCatalogPackageForSpec(
   try {
     if (parsed.handle) {
       const pkg = await marketplace.getRegistryCatalogPackage(parsed.handle, parsed.name);
-      return pkg
-        ? { status: 'found', pkg, ...(parsed.version ? { requestedVersion: parsed.version } : {}) }
-        : { status: 'not-found' };
+      if (pkg) {
+        return { status: 'found', pkg, ...(parsed.version ? { requestedVersion: parsed.version } : {}) };
+      }
     }
-    // Short identity (e.g. "demo-hello" or "demo-hello@1.0.0"): resolve via catalog list.
+    // Fallback: resolve authoritative publication coordinates when author handle differs from @scope/name identity.
     if (typeof marketplace.listRegistryCatalogPackages !== 'function') {
-      return { status: 'unconfigured' };
+      return parsed.handle ? { status: 'not-found' } : { status: 'unconfigured' };
     }
     const listed = await marketplace.listRegistryCatalogPackages(parsed.name);
     if (!Array.isArray(listed)) {
-      return { status: 'unconfigured' };
+      return parsed.handle ? { status: 'not-found' } : { status: 'unconfigured' };
     }
     const exactMatches = (listed as RegistryCatalogSummary[]).filter((item) => (
-      item.name === parsed.name
-      || item.identity === parsed.name
-      || (typeof item.identity === 'string' && item.identity.endsWith(`/${parsed.name}`))
-      || item.fullName === parsed.name
-      || item.fullName.endsWith(`/${parsed.name}`)
+      item.identity === parsed.canonicalId
+      || (!parsed.handle && (
+        item.name === parsed.name
+        || item.identity === parsed.name
+        || (typeof item.identity === 'string' && item.identity.endsWith(`/${parsed.name}`))
+        || item.fullName === parsed.name
+        || item.fullName.endsWith(`/${parsed.name}`)
+      ))
     ));
     if (exactMatches.length === 0) {
       return { status: 'not-found' };
@@ -555,19 +558,28 @@ function manifestProvidesAuthProvider(manifest: unknown): boolean {
     return false;
   }
   try {
-    return adapterManifestProvidesSlot(manifest as AdapterManifest, 'authProvider');
+    if (adapterManifestProvidesSlot(manifest as AdapterManifest, 'authProvider')) {
+      return true;
+    }
   } catch {
-    const impl = (manifest as { implements?: unknown }).implements;
-    if (typeof impl === 'string') {
-      return impl === 'IAuthAdapter' || impl === 'IIdentityProvider' || impl === 'authProvider';
-    }
-    if (Array.isArray(impl)) {
-      return impl.some(
-        (v) => v === 'IAuthAdapter' || v === 'IIdentityProvider' || v === 'authProvider',
-      );
-    }
-    return false;
+    // Fall through to explicit structural capability checks.
   }
+  const impl = (manifest as { implements?: unknown }).implements;
+  if (typeof impl === 'string') {
+    if (impl === 'IAuthAdapter' || impl === 'IIdentityProvider' || impl === 'authProvider') {
+      return true;
+    }
+  } else if (
+    Array.isArray(impl)
+    && impl.some((v) => v === 'IAuthAdapter' || v === 'IIdentityProvider' || v === 'authProvider')
+  ) {
+    return true;
+  }
+  const provides = (manifest as { provides?: unknown }).provides;
+  if (Array.isArray(provides) && provides.includes('authProvider')) {
+    return true;
+  }
+  return false;
 }
 
 const STATIC_ADAPTER_MANIFEST_FILES = [
@@ -901,6 +913,10 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
         required: ['spec'],
         properties: {
           spec: { type: 'string', minLength: 1, description: 'Canonical Registry plugin identity and exact version' },
+          allowDowngrade: { type: 'boolean', default: false, description: 'Permit installing a lower valid non-yanked version' },
+          replaceLink: { type: 'boolean', default: false, description: 'Atomically replace an active local link without deleting source files' },
+          expectedCurrentVersion: { type: 'string', minLength: 1, description: 'Optimistic concurrency guard for current installed version' },
+          expectedPinRevision: { type: 'string', minLength: 1, description: 'Optimistic concurrency fingerprint for current installed entry' },
           currentPermissions: {},
           nextPermissions: {},
           permissionApproval: permissionApprovalSchema,
@@ -911,6 +927,10 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
   }, async (request, reply) => {
     const body = request.body as {
       spec: string;
+      allowDowngrade?: boolean;
+      replaceLink?: boolean;
+      expectedCurrentVersion?: string;
+      expectedPinRevision?: string;
       currentPermissions?: unknown;
       nextPermissions?: unknown;
       permissionApproval?: PermissionApprovalPayload;
@@ -925,31 +945,58 @@ export function registerPackagesRoutes(app: FastifyInstance): void {
       permissionApproval: body.permissionApproval,
       requireRegistryMetadata: true,
     }, reply)) { return; }
-    if (ctx.scope === 'platform' && !isOwnerReauthenticatedHeaders(request.headers)) {
+    const ownerReauthenticated = isOwnerReauthenticatedHeaders(request.headers);
+    if (ctx.scope === 'platform' && !ownerReauthenticated) {
       const pkgId = extractPackageIdFromSpec(body.spec);
       if (await existingPlatformEntryProvidesAuthProvider(app, pkgId)) {
         requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
         return;
       }
     }
-    const result = await app.observability.observeOperation(
-      'marketplace.install.registry',
-      () => app.marketplace.installRegistryPackage(ctx, body.spec),
-    );
-    if (!isOwnerReauthenticatedHeaders(request.headers) && Array.isArray(result?.installed)) {
-      const authEntries: string[] = [];
-      for (const entry of result.installed) {
-        if (await installEntryProvidesAuthProvider(entry)) {
-          authEntries.push(entry.id);
-        }
-      }
-      if (authEntries.length > 0) {
-        if (typeof app.marketplace.uninstall === 'function') {
-          await app.marketplace.uninstall(ctx, authEntries).catch(() => undefined);
-        }
+    const authProviderRejectedSymbol = Symbol('auth-provider-reauth-required');
+    let result;
+    try {
+      result = await app.observability.observeOperation(
+        'marketplace.install.registry',
+        () => app.marketplace.installRegistryPackage(
+          ctx,
+          {
+            spec: body.spec,
+            allowDowngrade: body.allowDowngrade === true,
+            replaceLink: body.replaceLink === true,
+            ...(body.expectedCurrentVersion !== undefined ? { expectedCurrentVersion: body.expectedCurrentVersion } : {}),
+            ...(body.expectedPinRevision !== undefined ? { expectedPinRevision: body.expectedPinRevision } : {}),
+          },
+          {
+            preCommitGuard: async (guardCtx) => {
+              if (ownerReauthenticated) {
+                return;
+              }
+              const existingProvidesAuth = Boolean(
+                guardCtx.existingEntry && (
+                  ('primaryKind' in guardCtx.existingEntry && (guardCtx.existingEntry.primaryKind as string) === 'authProvider')
+                  || ('provides' in guardCtx.existingEntry && Array.isArray(guardCtx.existingEntry.provides) && guardCtx.existingEntry.provides.includes('authProvider' as EntityKind))
+                  || await packageRootProvidesAuthProvider(guardCtx.existingPackageRoot ?? undefined, guardCtx.canonicalId)
+                ),
+              );
+              const targetProvidesAuth = (
+                (guardCtx.targetPrimaryKind as string) === 'authProvider'
+                || guardCtx.targetProvides.includes('authProvider' as EntityKind)
+                || await packageRootProvidesAuthProvider(guardCtx.stagedPackageRoot ?? undefined, guardCtx.canonicalId)
+              );
+              if (existingProvidesAuth || targetProvidesAuth) {
+                throw authProviderRejectedSymbol;
+              }
+            },
+          },
+        ),
+      );
+    } catch (error) {
+      if (error === authProviderRejectedSymbol) {
         requireOwnerReauthenticatedForAuthProvider(request.headers, reply);
         return;
       }
+      throw error;
     }
     return reply.code(201).send(result);
   });
