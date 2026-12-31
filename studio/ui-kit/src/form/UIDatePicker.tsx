@@ -9,9 +9,13 @@
 import * as React from 'react';
 import { DatePicker as AntDatePicker, TimePicker as AntTimePicker } from 'antd';
 import type { DatePickerProps as AntDatePickerProps, TimePickerProps as AntTimePickerProps } from 'antd';
+import { MEDIA_QUERIES } from '@kb-labs/studio-ui-core';
+import clsx from 'clsx';
 import type { Dayjs } from 'dayjs';
 import { toAntSize } from '../core/UISize';
 import type { UICompatibleSize } from '../core/UISize';
+import { useUiKitMediaQuery } from '../internal/use-media-query';
+import styles from './UIDatePicker.module.css';
 
 export interface UIDatePickerProps extends Omit<AntDatePickerProps, 'onChange' | 'size'> {
   /** Selected date */
@@ -75,6 +79,7 @@ export function UIDatePicker({
   showTime,
   size,
   onChange,
+  style,
   ...rest
 }: UIDatePickerProps) {
   return (
@@ -88,6 +93,7 @@ export function UIDatePicker({
       showTime={showTime}
       size={toAntSize(size)}
       onChange={onChange}
+      style={{ maxWidth: '100%', ...style }}
       {...rest}
     />
   );
@@ -111,6 +117,7 @@ export function UITimePicker({
   allowClear = true,
   size,
   onChange,
+  style,
   ...rest
 }: UITimePickerProps) {
   return (
@@ -123,6 +130,7 @@ export function UITimePicker({
       allowClear={allowClear}
       size={toAntSize(size)}
       onChange={onChange}
+      style={{ maxWidth: '100%', ...style }}
       {...rest}
     />
   );
@@ -133,6 +141,24 @@ export function UITimePicker({
  */
 export type UIRangePickerProps = Omit<React.ComponentProps<typeof AntDatePicker.RangePicker>, 'size'> & { size?: UICompatibleSize };
 
-export function UIRangePicker({ size, ...props }: UIRangePickerProps) {
-  return <AntDatePicker.RangePicker {...props} size={toAntSize(size)} />;
+export function UIRangePicker({ size, style, classNames, ...props }: UIRangePickerProps) {
+  const isMobile = useUiKitMediaQuery(MEDIA_QUERIES.mobile, false);
+  const mergedClassNames: UIRangePickerProps['classNames'] = isMobile
+    ? {
+        ...classNames,
+        popup: {
+          ...classNames?.popup,
+          root: clsx(styles.mobileRangePopup, classNames?.popup?.root),
+        },
+      }
+    : classNames;
+
+  return (
+    <AntDatePicker.RangePicker
+      {...props}
+      size={toAntSize(size)}
+      style={{ maxWidth: '100%', ...style }}
+      classNames={mergedClassNames}
+    />
+  );
 }

@@ -57,11 +57,13 @@ it('marks interactive onRow clickable rows with pointer affordance and keyboard 
   const interactiveRow = screen.getByText('Interactive case').closest('tr')!;
   const passiveRow = screen.getByText('Read-only case').closest('tr')!;
 
-  expect(interactiveRow.classList.contains(styles.clickableRow)).toBe(true);
+  const clickableRowClass = styles.clickableRow ?? '';
+  expect(clickableRowClass).not.toBe('');
+  expect(interactiveRow.classList.contains(clickableRowClass)).toBe(true);
   expect(interactiveRow.getAttribute('data-clickable')).toBe('true');
   expect(interactiveRow.getAttribute('tabindex')).toBe('0');
 
-  expect(passiveRow.classList.contains(styles.clickableRow)).toBe(false);
+  expect(passiveRow.classList.contains(clickableRowClass)).toBe(false);
   expect(passiveRow.getAttribute('data-clickable')).toBeNull();
 
   fireEvent.keyDown(interactiveRow, { key: 'Enter' });

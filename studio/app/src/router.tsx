@@ -2,7 +2,7 @@ import * as React from 'react';
 import { createBrowserRouter, matchPath, Navigate, Outlet, useLocation, useMatches, useNavigate } from 'react-router-dom';
 // Real auth provider (ADR-0020).
 import { useAuth } from './auth/auth-provider';
-import { RequireAuth, RequirePermission } from './auth/guards';
+import { ForbiddenPage, RequireAccess, RequireAuth, RequirePermission } from './auth/guards';
 import { getStudioAccess } from './auth/studio-access';
 import {
   AdministrationPage,
@@ -12,7 +12,6 @@ import {
   TokenManagementGuard,
   PersonalConnectionsGuard,
 } from './modules/admin/administration-page';
-import { ForbiddenPage } from './auth/guards';
 import { PlatformOverviewPage } from './modules/admin/platform-overview-page';
 import { PlatformMcpPage } from './modules/admin/platform-mcp-page';
 import { PlatformConnectionsPage } from './modules/admin/platform-connections-page';
@@ -558,8 +557,8 @@ function LayoutContent() {
         breadcrumbTitle={isNotFound ? t('shell.notFound', undefined, 'Not Found') : undefined}
         sidebarProps={{
           items: navigationItems,
-          width: 261,
-          collapsedWidth: 50,
+          width: 272,
+          collapsedWidth: 52,
           contextKey: marketplaceActive ? pluginsNavigation.key
             : location.pathname.startsWith('/account/') ? 'settings'
             : location.pathname.startsWith('/admin/') && access.canAdminister ? 'admin'
@@ -706,30 +705,6 @@ function Layout() {
   );
 }
 
-function McpAccessGuard({ children }: { children: React.ReactNode }) {
-  const auth = useAuth();
-  if (auth.status === 'loading' || (auth.status === 'authenticated' && auth.isProjectPermissionsLoading)) {
-    return null;
-  }
-  const access = getStudioAccess(auth);
-  if (!access.canViewMcp) {
-    return <ForbiddenPage />;
-  }
-  return <>{children}</>;
-}
-
-function MarketplaceAccessGuard({ children }: { children: React.ReactNode }) {
-  const auth = useAuth();
-  if (auth.status === 'loading') {
-    return null;
-  }
-  const access = getStudioAccess(auth);
-  if (!access.canViewMarketplace) {
-    return <ForbiddenPage />;
-  }
-  return <>{children}</>;
-}
-
 const guardedPluginsRoutes = pluginsRoutes.map((route) => {
   // Keep /marketplace/settings outside the Marketplace admin guard so users can edit
   // their own userOverridable plugin preferences (ADR-0065 / S-418).
@@ -738,7 +713,7 @@ const guardedPluginsRoutes = pluginsRoutes.map((route) => {
   }
   return {
     ...route,
-    element: <MarketplaceAccessGuard>{route.element}</MarketplaceAccessGuard>,
+    element: <RequireAccess check={(access) => access.canViewMarketplace}>{route.element}</RequireAccess>,
   };
 });
 
@@ -808,7 +783,7 @@ export const router = createBrowserRouter([
       },
       {
         path: PLATFORM_ADMIN_PATHS.MCP,
-        element: <McpAccessGuard><PlatformMcpPage /></McpAccessGuard>,
+        element: <RequireAccess check={(access) => access.canViewMcp}><PlatformMcpPage /></RequireAccess>,
         errorElement: <ErrorBoundary />,
       },
       {

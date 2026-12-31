@@ -127,7 +127,6 @@ test('local Admin & Settings IA, theme persistence, profile/Help menus, switcher
     ['/admin/platform/mcp', /MCP/i],
     ['/admin/platform/nodes', /Execution|Nodes/i],
     ['/admin/roles', /Roles/i],
-    ['/observability/system-events', /System Events/i],
     ['/observability/state-broker', /State Broker/i],
     ['/admin/platform/configuration', /^Configuration$/i],
     ['/admin/api-routes', /API routes/i],
@@ -142,6 +141,12 @@ test('local Admin & Settings IA, theme persistence, profile/Help menus, switcher
       expect(overviewText).not.toMatch(/\b0\s*(ms|мс)\b/);
     }
   }
+
+  // Legacy System Events route is retired and redirects cleanly to Platform overview (S-362.2).
+  await page.goto(`${gateway}/observability/system-events`);
+  await settle(page);
+  await expect(page).toHaveURL(/\/admin\/platform\/overview$/);
+  await expect(page.getByRole('heading', { level: 1, name: /Platform overview/i })).toBeVisible();
 
   expect(serverErrors, `Unexpected 403/5xx responses: ${serverErrors.join('; ')}`).toEqual([]);
   expect(consoleErrors, `Unexpected console errors: ${consoleErrors.join('; ')}`).toEqual([]);

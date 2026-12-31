@@ -26,6 +26,38 @@
 }
 
 /*
+ * Text-only loading overlay - keeps label width in flow to prevent horizontal jitter
+ */
+.loadingOverlay {
+  position: relative;
+  cursor: wait;
+}
+
+.uiButton.loadingOverlay:disabled,
+.uiButton.loadingOverlay:global(.ant-btn-disabled) {
+  cursor: wait;
+  opacity: 0.72;
+}
+
+.uiButton.loadingOverlay:disabled svg,
+.uiButton.loadingOverlay:global(.ant-btn-disabled) svg {
+  opacity: 1;
+}
+
+.loadingLabel {
+  visibility: hidden;
+}
+
+.loadingSpinner {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+/*
  * Size variants - ensure SVG scales properly
  */
 .uiButton:global(.ant-btn-sm) svg {

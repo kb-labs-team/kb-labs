@@ -54,6 +54,8 @@ export interface KBSidebarProps {
   contextKey?: string;
   /** Render the secondary panel as a floating overlay beside the docked rail (tablet mode). */
   overlayPanel?: boolean;
+  /** Hide built-in collapse/expand buttons because the host renders a fixed toggle in TopBar. */
+  externalPanelToggle?: boolean;
   expandedKeys?: string[];
   onExpandedChange?: (keys: string[]) => void;
   /** Reorder pinned apps by key (used by mobile DnD pinned tiles). */
@@ -151,9 +153,22 @@ export function shouldAutoCollapsePanel({
   if (hasContextPanel) { return false; }
   const current = findCurrent(items, currentPath);
   const section = findItem(items, contextKey) ?? current[0] ?? items[0];
-  if (!section || section.key === 'apps' || section.pinned) { return false; }
+  if (!section || section.key === 'apps') { return false; }
   const entries = section.children ?? (section.path ? [section] : []);
   return entries.length <= 1;
+}
+
+export function sectionHasPanel(args: {
+  items: NavigationItem[];
+  currentPath?: string;
+  contextKey?: string;
+  hasContextPanel?: boolean;
+}): boolean {
+  return !shouldAutoCollapsePanel(args);
+}
+
+function itemHasPanel(item: NavigationItem): boolean {
+  return item.key === 'apps' || item.key === 'plugins' || (item.children?.length ?? 0) > 1;
 }
 
 export function filterApps(entries: NavigationItem[], rawQuery: string): NavigationItem[] {
@@ -190,9 +205,10 @@ export function filterApps(entries: NavigationItem[], rawQuery: string): Navigat
 }
 
 export function KBSidebar({
-  items, collapsed: controlledCollapsed, onCollapse, width = 261, collapsedWidth = 50,
+  items, collapsed: controlledCollapsed, onCollapse, width = 272, collapsedWidth = 52,
   currentPath, currentUrl, scope, onNavigate, onLogout, profileMenuItems, userAvatar, userName: userNameProp,
   onOpenSearch, onOpenShortcuts, projectSelector, contextPanel, renderContextPanel, contextKey, overlayPanel = false,
+  externalPanelToggle = false,
   expandedKeys = [], onExpandedChange, panelFooter, filterThreshold = 8,
   notifications = [], pendingRequests,
   unreadNotificationsCount = 0, onMarkNotificationAsRead, onMarkAllNotificationsAsRead,
@@ -230,6 +246,8 @@ export function KBSidebar({
 
   const current = React.useMemo(() => findCurrent(items, currentPath), [items, currentPath]);
   const railItems = items.filter(item => item.key !== 'admin' && item.key !== 'settings');
+  const coreRailItems = railItems.filter(item => !item.pinned && item.key !== 'apps');
+  const appRailItems = railItems.filter(item => Boolean(item.pinned) || item.key === 'apps');
   const settingsItems = items.filter(item => item.key === 'admin' || item.key === 'settings');
   const currentLeaf = current[current.length - 1];
   const selectedUrl = currentUrl ?? currentPath;
@@ -320,12 +338,29 @@ export function KBSidebar({
 
   const selectRail = (item: NavigationItem) => {
     if (item.key === 'apps') {
+      if (override === 'apps' && !collapsed) {
+        setSectionOverride(undefined);
+        if (!current[0] || !itemHasPanel(current[0])) {
+          setCollapsed(true);
+        }
+        return;
+      }
+      if (current[0]?.key === 'apps' && !override) {
+        setCollapsed(!collapsed);
+        return;
+      }
       setSectionOverride({ key: item.key, url: selectedUrl });
       if (collapsed) { setCollapsed(false); }
       return;
     }
-    setSectionOverride(undefined);
     const isHomeSubroute = item.key === 'home' && activeRailKey === 'home' && Boolean(currentPath && currentPath !== '/');
+    if (activeRailKey === item.key && !override && !isHomeSubroute) {
+      if (itemHasPanel(item) || Boolean(resolvedContextPanel)) {
+        setCollapsed(!collapsed);
+      }
+      return;
+    }
+    setSectionOverride(undefined);
     const previous = isHomeSubroute
       ? undefined
       : (history.current.get(JSON.stringify([scope, item.key])) ?? readNavigationHistory(undefined, scope, item.key));
@@ -334,8 +369,9 @@ export function KBSidebar({
       ? '/'
       : (previous && match?.at(-1)?.key === previous.key ? previous.url : firstPath(item));
     if (path && path !== selectedUrl) onNavigate?.(path);
-    if (collapsed && !overlayPanel) setCollapsed(false);
-    if (overlayPanel) {
+    if (!overlayPanel) {
+      setCollapsed(!itemHasPanel(item));
+    } else {
       if (item.children?.length && !isHomeSubroute) {
         setCollapsed(false);
       } else {
@@ -591,13 +627,15 @@ export function KBSidebar({
       data-testid={overlayPanel ? 'studio-tablet-overlay-panel' : undefined}
     >
       <div className={styles.panelHeader}>
-        <span>{panelTitle}</span>
-        <UITooltip title={t('shell.collapsePanel', undefined, 'Collapse sidebar')}>
-          <UIButton variant="text" htmlType="button" className={styles.panelToggle} aria-label={t('shell.collapsePanel', undefined, 'Collapse sidebar')}
-            onClick={() => setCollapsed(true)}>
-            <UIIcon name="panel-left-close" size="base" />
-          </UIButton>
-        </UITooltip>
+        <span className={styles.panelHeaderTitle}>{panelTitle}</span>
+        {!externalPanelToggle && (
+          <UITooltip title={t('shell.collapsePanel', undefined, 'Collapse sidebar')}>
+            <UIButton variant="text" htmlType="button" className={styles.panelToggle} aria-label={t('shell.collapsePanel', undefined, 'Collapse sidebar')}
+              onClick={() => setCollapsed(true)}>
+              <UIIcon name="panel-left-close" size="base" />
+            </UIButton>
+          </UITooltip>
+        )}
       </div>
       {showFilter && (
         <div className={styles.panelFilter}>
@@ -628,23 +666,6 @@ export function KBSidebar({
         )}
       </div>
       {isAppsPanel && panelFooter && <div className={styles.panelFooter}>{panelFooter}</div>}
-      <UIDropdown
-        trigger={['click']}
-        placement="topLeft"
-        open={helpOpen}
-        onOpenChange={setHelpOpen}
-        overlayStyle={{ zIndex: 1300 }}
-        popupRender={() =>
-          renderPopoverMenu(helpItems, {
-            ariaLabel: t('shell.help', undefined, 'Help'),
-            onClose: () => setHelpOpen(false),
-          })
-        }
-      >
-        <UIButton variant="text" htmlType="button" className={styles.helpLink} aria-expanded={helpOpen}>
-          <UIIcon name="help-circle" size="base" /> {t('shell.help', undefined, 'Help')}
-        </UIButton>
-      </UIDropdown>
     </section>
   );
 
@@ -685,14 +706,22 @@ export function KBSidebar({
                 </UITooltip>
               )}
             </div>
-            {collapsed && <UITooltip title={t('shell.expandPanel', undefined, 'Expand sidebar')} placement="right" trigger={['hover', 'focus']}>
+            {!externalPanelToggle && collapsed && <UITooltip title={t('shell.expandPanel', undefined, 'Expand sidebar')} placement="right" trigger={['hover', 'focus']}>
               <UIButton variant="text" htmlType="button" className={styles.railButton} aria-label={t('shell.expandPanel', undefined, 'Expand sidebar')} onClick={() => setCollapsed(false)}>
                 <UIIcon name="panel-left-open" size="base" />
               </UIButton>
             </UITooltip>}
             <div className={styles.railDivider} />
             <nav className={styles.railScroll} aria-label={t('shell.workspaceNavigation', undefined, 'Workspace navigation')}>
-              <div role="menu" aria-label={t('nav.workspace', undefined, 'Workspace')}>{railItems.map(railButton)}</div>
+              <div role="menu" aria-label={t('nav.workspace', undefined, 'Workspace')}>
+                <div className={styles.railGroup}>{coreRailItems.map(railButton)}</div>
+                {coreRailItems.length > 0 && appRailItems.length > 0 && (
+                  <div className={styles.railGroupDivider} aria-hidden="true" />
+                )}
+                {appRailItems.length > 0 && (
+                  <div className={styles.railGroup}>{appRailItems.map(railButton)}</div>
+                )}
+              </div>
             </nav>
             <div className={styles.railFooter}>
               {hasNotifications && <div className={styles.bellWrap}>
@@ -702,6 +731,31 @@ export function KBSidebar({
                   onNotificationClick={onNotificationClick} />
               </div>}
               <div role="menu" aria-label={t('shell.adminAndSettings', undefined, 'Administration and settings')}>{settingsItems.map(railButton)}</div>
+              <UIDropdown
+                trigger={['click']}
+                placement="topLeft"
+                open={helpOpen}
+                onOpenChange={setHelpOpen}
+                overlayStyle={{ zIndex: 1300 }}
+                popupRender={() =>
+                  renderPopoverMenu(helpItems, {
+                    ariaLabel: t('shell.help', undefined, 'Help'),
+                    onClose: () => setHelpOpen(false),
+                  })
+                }
+              >
+                <UITooltip title={t('shell.help', undefined, 'Help')} placement="right" trigger={['hover', 'focus']} open={helpOpen ? false : undefined}>
+                  <UIButton
+                    variant="text"
+                    htmlType="button"
+                    className={styles.railButton}
+                    aria-label={t('shell.help', undefined, 'Help')}
+                    aria-expanded={helpOpen}
+                  >
+                    <UIIcon name="help-circle" size="base" />
+                  </UIButton>
+                </UITooltip>
+              </UIDropdown>
               <UIDropdown
                 placement="topLeft"
                 trigger={['click']}

@@ -85,7 +85,7 @@ describe('MarketplaceUpdates platform plugin feedback', () => {
       resolveFetch = resolve;
     });
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(fetchPromise);
-    const openSpy = vi.spyOn(UIMessage, 'open').mockImplementation(() => (() => {}) as ReturnType<typeof UIMessage.open>);
+    const openSpy = vi.spyOn(UIMessage, 'open').mockResolvedValue(true);
 
     const { invalidateSpy } = renderUpdates();
 
@@ -128,7 +128,7 @@ describe('MarketplaceUpdates platform plugin feedback', () => {
       JSON.stringify({ error: { message: 'Registry timeout' } }),
       { status: 502, headers: { 'content-type': 'application/json' } },
     ));
-    const openSpy = vi.spyOn(UIMessage, 'open').mockImplementation(() => (() => {}) as ReturnType<typeof UIMessage.open>);
+    const openSpy = vi.spyOn(UIMessage, 'open').mockResolvedValue(true);
 
     renderUpdates();
 

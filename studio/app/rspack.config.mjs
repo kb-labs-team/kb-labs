@@ -133,6 +133,7 @@ export default defineConfig({
       { context: ['/api/auth'], target: proxyTarget, changeOrigin: true, pathRewrite: { '^/api': '' }, on: { proxyReq: rewriteGatewayOrigin } },
       { context: ['/api'], target: proxyTarget, changeOrigin: true, ws: true, on: { proxyReq: rewriteGatewayOrigin, proxyReqWs: rewriteGatewayOrigin } },
       { context: ['/plugins/'], target: proxyTarget, changeOrigin: true, on: { proxyReq: rewriteGatewayOrigin } },
+      { context: ['/openapi-merged.json', '/docs-all'], target: proxyTarget, changeOrigin: true, on: { proxyReq: rewriteGatewayOrigin } },
     ],
   },
   builtins: {

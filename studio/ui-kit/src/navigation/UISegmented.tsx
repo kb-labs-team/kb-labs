@@ -16,9 +16,24 @@ export interface UISegmentedProps extends Omit<AntSegmentedProps, 'size'> {
 }
 
 export function UISegmented({ size, style, ...props }: UISegmentedProps) {
+  const isBlock = Boolean(props.block);
   return (
-    <div style={{ maxWidth: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-      <AntSegmented {...props} size={toAntSize(size)} style={style} />
+    <div
+      style={{
+        display: isBlock ? 'flex' : 'inline-flex',
+        width: isBlock ? '100%' : undefined,
+        maxWidth: '100%',
+        minWidth: 0,
+        overflowX: 'auto',
+        WebkitOverflowScrolling: 'touch',
+        fontVariantNumeric: 'tabular-nums',
+      }}
+    >
+      <AntSegmented
+        {...props}
+        size={toAntSize(size)}
+        style={isBlock ? { width: '100%', ...style } : style}
+      />
     </div>
   );
 }

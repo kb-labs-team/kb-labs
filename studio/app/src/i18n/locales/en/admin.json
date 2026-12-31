@@ -149,6 +149,8 @@
     "empty": "No API routes available.",
     "noMatchesTitle": "No matching routes",
     "noMatchesDescription": "Adjust or clear the path and method filters.",
+    "expandAll": "Expand all",
+    "collapseAll": "Collapse all",
     "loading": "Loading API routes…"
   },
   "invites": {
@@ -755,12 +757,16 @@
       "projectPlaceholder": "Select project",
       "warmAction": "Warm up",
       "recycleAction": "Recycle",
+      "restartingAction": "Restarting…",
+      "updatingPool": "Updating pool…",
+      "newWorkerBadge": "New",
       "loading": "Loading local workers…",
       "loadErrorTitle": "Failed to load local workers",
       "invalidResponse": "Invalid worker-pool response",
       "warmSuccess": "Worker pool warm-up requested",
       "warmError": "Failed to warm up worker pool",
       "recycleSuccess": "Worker {id} scheduled for recycle",
+      "recycleComplete": "Worker restarted and ready",
       "recycleError": "Failed to recycle worker",
       "conflictReload": "Worker state changed before this action ran. Refreshed latest state.",
       "noProjectsTitle": "No projects available",
@@ -777,9 +783,22 @@
       "tableAria": "Local execution workers",
       "metrics": {
         "mode": "Execution mode",
+        "poolStatus": "Pool status",
         "capacity": "Idle / Busy / Total",
-        "queue": "Queued",
-        "latency": "Avg / P95 latency"
+        "availableBusy": "Available / Busy",
+        "totalSublabel": "{total} total",
+        "queue": "Queue",
+        "latency": "Avg / P95 latency",
+        "avgLatency": "Avg latency"
+      },
+      "runtimeState": {
+        "ready": "Ready",
+        "stopped": "Stopped",
+        "starting": "Starting",
+        "restarting": "Restarting",
+        "reloading": "Reloading",
+        "stopping": "Stopping",
+        "failed": "Failed"
       },
       "limits": {
         "poolSize": "Pool size",
@@ -797,7 +816,9 @@
       },
       "health": {
         "healthy": "Healthy",
-        "unhealthy": "Degraded"
+        "unhealthy": "Degraded",
+        "restarting": "Restarting",
+        "starting": "Starting"
       },
       "col": {
         "worker": "Worker",
@@ -822,7 +843,6 @@
     "platformApps": "Platform apps",
     "teamAndAccess": "Team & Access",
     "diagnostics": "Diagnostics",
-    "systemEvents": "System Events",
     "configuration": "Configuration",
     "apiRoutes": "API routes",
     "updates": "Updates"

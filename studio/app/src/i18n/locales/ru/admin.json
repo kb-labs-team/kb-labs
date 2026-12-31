@@ -149,6 +149,8 @@
     "empty": "API-маршруты недоступны.",
     "noMatchesTitle": "Совпадающие маршруты не найдены",
     "noMatchesDescription": "Измените или сбросьте фильтры пути и метода.",
+    "expandAll": "Развернуть все",
+    "collapseAll": "Свернуть все",
     "loading": "Загрузка маршрутов API…"
   },
   "invites": {
@@ -755,12 +757,16 @@
       "projectPlaceholder": "Выберите проект",
       "warmAction": "Прогреть",
       "recycleAction": "Перезапустить",
+      "restartingAction": "Перезапуск…",
+      "updatingPool": "Обновление пула…",
+      "newWorkerBadge": "Новый",
       "loading": "Загрузка локальных воркеров…",
       "loadErrorTitle": "Не удалось загрузить локальных воркеров",
       "invalidResponse": "Некорректный ответ пула воркеров",
       "warmSuccess": "Запрошен прогрев пула воркеров",
       "warmError": "Не удалось прогреть пул воркеров",
       "recycleSuccess": "Воркер {id} запланирован к перезапуску",
+      "recycleComplete": "Воркер перезапущен и готов",
       "recycleError": "Не удалось перезапустить воркер",
       "conflictReload": "Состояние воркера изменилось до выполнения действия. Данные обновлены.",
       "noProjectsTitle": "Нет доступных проектов",
@@ -777,9 +783,22 @@
       "tableAria": "Локальные воркеры выполнения",
       "metrics": {
         "mode": "Режим выполнения",
+        "poolStatus": "Статус пула",
         "capacity": "Свободно / Занято / Всего",
-        "queue": "В очереди",
-        "latency": "Средняя / P95 задержка"
+        "availableBusy": "Свободно / Занято",
+        "totalSublabel": "Всего: {total}",
+        "queue": "Очередь",
+        "latency": "Средняя / P95 задержка",
+        "avgLatency": "Средняя задержка"
+      },
+      "runtimeState": {
+        "ready": "Готов",
+        "stopped": "Остановлен",
+        "starting": "Запускается",
+        "restarting": "Перезапускается",
+        "reloading": "Перезагружается",
+        "stopping": "Останавливается",
+        "failed": "Сбой"
       },
       "limits": {
         "poolSize": "Размер пула",
@@ -797,7 +816,9 @@
       },
       "health": {
         "healthy": "Работает",
-        "unhealthy": "Деградация"
+        "unhealthy": "Деградация",
+        "restarting": "Перезапускается",
+        "starting": "Запускается"
       },
       "col": {
         "worker": "Воркер",
@@ -822,7 +843,6 @@
     "platformApps": "Приложения",
     "teamAndAccess": "Команда и доступ",
     "diagnostics": "Диагностика",
-    "systemEvents": "Системные события",
     "configuration": "Конфигурация",
     "apiRoutes": "API-маршруты",
     "updates": "Обновления"

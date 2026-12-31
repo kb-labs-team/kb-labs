@@ -63,7 +63,7 @@ export function UIConfirmModal({
       }
     >
       {description ? (
-        <div style={{ fontSize: 13.5, lineHeight: 1.55, color: 'var(--text-secondary)' }}>
+        <div style={{ fontSize: 13, lineHeight: '20px', color: 'var(--text-secondary)' }}>
           {description}
         </div>
       ) : null}

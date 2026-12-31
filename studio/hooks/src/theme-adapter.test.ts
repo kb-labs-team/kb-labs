@@ -30,3 +30,38 @@ it('uses a shared compact scale across navigation, fields, and overlays', () => 
     itemHeight: 32, itemSelectedBg: 'var(--bg-tertiary)', itemSelectedColor: 'var(--text-primary)',
   });
 });
+
+it('separates elevated surfaces, semantic tints, monochrome selection, and tooltip contrast', () => {
+  const tokens = getAntDesignTokens()!;
+  const components = getAntDesignComponents()!;
+  const elevated = 'var(--bg-elevated, var(--bg-secondary, #FFFFFF))';
+
+  expect(tokens).toMatchObject({
+    colorBgElevated: elevated,
+    colorSuccessBg: 'var(--status-success-bg, var(--bg-tertiary))',
+    colorWarningBg: 'var(--status-warning-bg, var(--bg-tertiary))',
+    colorErrorBg: 'var(--status-error-bg, var(--bg-tertiary))',
+    colorInfoBg: 'var(--status-info-bg, var(--bg-tertiary))',
+  });
+  expect(components.Select).toMatchObject({
+    colorBgElevated: elevated,
+    optionSelectedBg: 'var(--bg-elevated-selected, var(--bg-tertiary))',
+    optionActiveBg: 'var(--bg-elevated-hover, var(--bg-hover))',
+  });
+  expect(components.Dropdown).toMatchObject({
+    colorBgElevated: elevated,
+    controlItemBgActive: 'var(--bg-elevated-selected, var(--bg-tertiary))',
+    controlItemBgActiveHover: 'var(--bg-elevated-hover, var(--bg-hover))',
+    colorPrimary: 'var(--text-primary)',
+    colorPrimaryHover: 'var(--text-primary)',
+  });
+  expect(components.Popover?.colorBgElevated).toBe(elevated);
+  expect(components.DatePicker?.colorBgElevated).toBe(elevated);
+  expect(components.TreeSelect?.colorBgElevated).toBe(elevated);
+  expect(components.Cascader?.colorBgElevated).toBe(elevated);
+  expect(components.Tooltip).toMatchObject({
+    colorBgSpotlight: 'var(--tooltip-bg, #18181B)',
+    colorText: 'var(--tooltip-text, #FAFAFA)',
+    colorTextLightSolid: 'var(--tooltip-text, #FAFAFA)',
+  });
+});

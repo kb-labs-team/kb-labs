@@ -7,13 +7,28 @@
 
 import * as React from 'react';
 import { Dropdown as AntDropdown, type DropdownProps as AntDropdownProps } from 'antd';
+import clsx from 'clsx';
+import styles from './UIDropdown.module.css';
 
 export interface UIDropdownProps extends AntDropdownProps {}
 
-export function UIDropdown(props: UIDropdownProps) {
-  return <AntDropdown {...props} />;
+export function UIDropdown({ overlayClassName, ...props }: UIDropdownProps) {
+  return (
+    <AntDropdown
+      {...props}
+      overlayClassName={clsx(styles.menu, overlayClassName)}
+    />
+  );
 }
 
-export function UIDropdownButton(props: React.ComponentProps<typeof AntDropdown.Button>) {
-  return <AntDropdown.Button {...props} />;
+export function UIDropdownButton({
+  overlayClassName,
+  ...props
+}: React.ComponentProps<typeof AntDropdown.Button>) {
+  return (
+    <AntDropdown.Button
+      {...props}
+      overlayClassName={clsx(styles.menu, overlayClassName)}
+    />
+  );
 }

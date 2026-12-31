@@ -4,6 +4,7 @@ import { UIButton, UIIcon, UITooltip } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { DataSourcesContext } from '@/providers/data-sources-provider';
 import { useRecentMarketplacePackages } from '../model/marketplace-recent';
+import { usePendingTrustCount } from '../model/marketplace-trust';
 import { useAvailableUpdatesCount } from './marketplace-updates';
 import styles from './marketplace-panel.module.css';
 
@@ -15,6 +16,27 @@ const packageIcons = {
 } as const;
 
 type MarketplaceTab = 'installed' | 'discover' | 'updates' | 'sources';
+
+function MarketplacePendingTrustBadge() {
+  const { t } = useLocale();
+  const count = usePendingTrustCount();
+  if (count <= 0) return null;
+  return (
+    <UITooltip
+      title={t(
+        'plugins.trust.sidebarPendingTooltip',
+        { count },
+        count === 1
+          ? '1 package awaiting trust approval'
+          : `${count} packages awaiting trust approval`,
+      )}
+    >
+      <span className={styles.trustCountPill} aria-hidden="true">
+        {count}
+      </span>
+    </UITooltip>
+  );
+}
 
 function MarketplaceUpdatesCountBadge() {
   const { t } = useLocale();
@@ -60,6 +82,7 @@ export function MarketplacePanel({ onAfterNavigate }: { onAfterNavigate?: () => 
   return <nav className={styles.panel} aria-label={t('plugins.marketplace.panelAria', undefined, 'Marketplace navigation')}>
     <Link className={styles.link} to={listPath('installed')} aria-current={onList && tab === 'installed' ? 'page' : undefined} onClick={onAfterNavigate}>
       <UIIcon name="package-check" size="sm" /><span>{t('plugins.marketplace.installed', undefined, 'Installed')}</span>
+      {hasDataSources && <MarketplacePendingTrustBadge />}
     </Link>
     <Link className={styles.link} to={listPath('discover')} aria-current={onList && tab === 'discover' ? 'page' : undefined} onClick={onAfterNavigate}>
       <UIIcon name="compass" size="sm" /><span>{t('plugins.marketplace.discover', undefined, 'Discover')}</span>

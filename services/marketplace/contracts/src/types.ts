@@ -205,6 +205,13 @@ export interface MarketplaceBootstrapResult {
   }>;
 }
 
+export interface RegistryCatalogCompatibility {
+  platformRange?: string;
+  sdkRange?: string;
+  compatible?: boolean;
+  reason?: string;
+}
+
 export interface RegistryCatalogSummary {
   handle: string;
   name: string;
@@ -217,6 +224,7 @@ export interface RegistryCatalogSummary {
   badges?: string[];
   trust?: string;
   installs?: number;
+  compatibility?: RegistryCatalogCompatibility;
 }
 
 export interface RegistryCatalogMeta {
@@ -226,6 +234,7 @@ export interface RegistryCatalogMeta {
   description?: string;
   readme?: string;
   permissions?: string[];
+  compatibility?: RegistryCatalogCompatibility;
 }
 
 export interface RegistryCatalogVersion {
@@ -272,6 +281,7 @@ export interface RegistryInstallRequest {
 export interface RegistryCatalogStatus {
   configured: boolean;
   trustedInstallAvailable: boolean;
+  platformVersion?: string;
 }
 
 export interface UnconfiguredRegistryCatalogResponse {

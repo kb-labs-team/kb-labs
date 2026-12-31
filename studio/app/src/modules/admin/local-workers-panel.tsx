@@ -44,6 +44,18 @@ interface ScopedSnapshot {
   data: ExecutionWorkersSnapshotPayload;
 }
 
+interface RecycleWatch {
+  workerId: string;
+  targetCount: number;
+  existingIds: Set<string>;
+  startedAt: number;
+}
+
+const RECYCLE_POLL_INTERVAL_MS = 600;
+const TRANSITION_POLL_INTERVAL_MS = 1000;
+const POLL_TIMEOUT_MS = 20_000;
+const NEW_BADGE_TTL_MS = 12_000;
+
 function workerBadgeVariant(
   state: ExecutionWorkerState,
 ): 'success' | 'warning' | 'error' | 'info' | 'default' {
@@ -111,14 +123,41 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
   const requestSeqRef = React.useRef(0);
   const warmSeqRef = React.useRef(0);
   const recycleSeqRef = React.useRef(0);
+  const pollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const newBadgeTimersRef = React.useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const transitionPollCountRef = React.useRef(0);
+
   const [scopedSnapshot, setScopedSnapshot] = React.useState<ScopedSnapshot | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [warming, setWarming] = React.useState(false);
   const [recyclingId, setRecyclingId] = React.useState<string | null>(null);
+  const [watchingRecycle, setWatchingRecycle] = React.useState<RecycleWatch | null>(null);
+  const [recentWorkerIds, setRecentWorkerIds] = React.useState<Set<string>>(() => new Set());
 
   const snapshot = scopedSnapshot?.projectId === selectedProjectId ? scopedSnapshot.data : null;
   const actionsReady = Boolean(selectedProjectId) && snapshot !== null && !loading;
+
+  const clearPollTimer = React.useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  const clearNewBadgeTimers = React.useCallback(() => {
+    for (const timer of newBadgeTimersRef.current) {
+      clearTimeout(timer);
+    }
+    newBadgeTimersRef.current = [];
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      clearPollTimer();
+      clearNewBadgeTimers();
+    };
+  }, [clearNewBadgeTimers, clearPollTimer]);
 
   React.useEffect(() => {
     if (!selectedProjectId && projects.length > 0) {
@@ -126,17 +165,20 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
     }
   }, [projects, selectedProjectId]);
 
-  const loadSnapshot = React.useCallback(async (projectId: string) => {
+  const loadSnapshot = React.useCallback(async (projectId: string, options?: { silent?: boolean }) => {
     const seq = ++requestSeqRef.current;
+    const silent = options?.silent === true;
     if (!projectId) {
       setScopedSnapshot(null);
       setError(null);
       setLoading(false);
       return;
     }
-    setLoading(true);
-    setError(null);
-    setScopedSnapshot((prev) => (prev?.projectId === projectId ? prev : null));
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+      setScopedSnapshot((prev) => (prev?.projectId === projectId ? prev : null));
+    }
     try {
       const response = await authClient.fetch<
         { ok: boolean; data: ExecutionWorkersSnapshotPayload } | ExecutionWorkersSnapshotPayload
@@ -151,17 +193,22 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
         );
       }
       setScopedSnapshot({ projectId, data: parsed });
+      if (silent) {
+        setError(null);
+      }
     } catch (err) {
       if (seq !== requestSeqRef.current || selectedProjectIdRef.current !== projectId) {
         return;
       }
-      setError(
-        err instanceof Error
-          ? err.message
-          : t('admin.nodes.workers.loadErrorTitle', undefined, 'Failed to load local workers'),
-      );
+      if (!silent) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : t('admin.nodes.workers.loadErrorTitle', undefined, 'Failed to load local workers'),
+        );
+      }
     } finally {
-      if (seq === requestSeqRef.current && selectedProjectIdRef.current === projectId) {
+      if (!silent && seq === requestSeqRef.current && selectedProjectIdRef.current === projectId) {
         setLoading(false);
       }
     }
@@ -171,17 +218,94 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
     void loadSnapshot(selectedProjectId);
   }, [loadSnapshot, selectedProjectId]);
 
+  // Live silent polling while a worker recycle or transitional state is in progress.
+  React.useEffect(() => {
+    clearPollTimer();
+    if (!selectedProjectId || !snapshot) {
+      return;
+    }
+
+    const hasTransitioning = snapshot.workers.some(
+      (worker) => worker.state === 'draining' || worker.state === 'starting',
+    );
+
+    if (watchingRecycle) {
+      const watchedWorker = snapshot.workers.find((worker) => worker.id === watchingRecycle.workerId);
+      // If the watched worker is still present as idle (e.g. static mock/no-op), stop watching immediately.
+      if (watchedWorker && watchedWorker.state === 'idle') {
+        setWatchingRecycle(null);
+        return;
+      }
+      if (!watchedWorker && !hasTransitioning && snapshot.workers.length >= watchingRecycle.targetCount) {
+        const spawnedIds = snapshot.workers
+          .map((worker) => worker.id)
+          .filter((id) => !watchingRecycle.existingIds.has(id));
+        if (spawnedIds.length > 0) {
+          setRecentWorkerIds((prev) => {
+            const next = new Set(prev);
+            for (const id of spawnedIds) {
+              next.add(id);
+            }
+            return next;
+          });
+          const timer = setTimeout(() => {
+            setRecentWorkerIds((prev) => {
+              const next = new Set(prev);
+              for (const id of spawnedIds) {
+                next.delete(id);
+              }
+              return next;
+            });
+          }, NEW_BADGE_TTL_MS);
+          newBadgeTimersRef.current.push(timer);
+        }
+        setWatchingRecycle(null);
+        transitionPollCountRef.current = 0;
+        void UIMessage.success(
+          t('admin.nodes.workers.recycleComplete', undefined, 'Worker restarted and ready'),
+        );
+        return;
+      }
+      if (Date.now() - watchingRecycle.startedAt >= POLL_TIMEOUT_MS) {
+        setWatchingRecycle(null);
+        return;
+      }
+      pollTimerRef.current = setTimeout(() => {
+        void loadSnapshot(selectedProjectId, { silent: true });
+      }, RECYCLE_POLL_INTERVAL_MS);
+      return;
+    }
+
+    if (hasTransitioning) {
+      if (transitionPollCountRef.current >= 20) {
+        return;
+      }
+      transitionPollCountRef.current += 1;
+      pollTimerRef.current = setTimeout(() => {
+        void loadSnapshot(selectedProjectId, { silent: true });
+      }, TRANSITION_POLL_INTERVAL_MS);
+      return;
+    }
+
+    transitionPollCountRef.current = 0;
+  }, [clearPollTimer, loadSnapshot, selectedProjectId, snapshot, t, watchingRecycle]);
+
   const handleProjectChange = React.useCallback((nextProjectId: string) => {
     if (nextProjectId === selectedProjectIdRef.current) {return;}
     requestSeqRef.current += 1;
     warmSeqRef.current += 1;
     recycleSeqRef.current += 1;
+    transitionPollCountRef.current = 0;
+    clearPollTimer();
+    clearNewBadgeTimers();
     setScopedSnapshot(null);
     setError(null);
     setRecyclingId(null);
     setWarming(false);
+    setWatchingRecycle(null);
+    setRecentWorkerIds(new Set());
     setSelectedProjectId(nextProjectId);
-  }, []);
+  }, [clearNewBadgeTimers, clearPollTimer]);
 
   const handleWarm = React.useCallback(async () => {
     const targetProjectId = selectedProjectIdRef.current;
@@ -247,6 +371,8 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
     const startSeq = requestSeqRef.current;
     if (!targetProjectId || recyclingId || !canWrite || !snapshot || worker.state !== 'idle') { return; }
     const recycleSeq = ++recycleSeqRef.current;
+    const existingIds = new Set(snapshot.workers.map((item) => item.id));
+    const targetCount = Math.max(snapshot.limits?.min ?? 0, snapshot.workers.length);
     setRecyclingId(worker.id);
     try {
       const activeGen = snapshot.runtimeGeneration ?? undefined;
@@ -265,6 +391,27 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
       if (requestSeqRef.current !== startSeq || selectedProjectIdRef.current !== targetProjectId) {
         return;
       }
+      // Optimistically show draining right away before the silent follow-up fetch lands.
+      setScopedSnapshot((prev) => {
+        if (!prev || prev.projectId !== targetProjectId) {
+          return prev;
+        }
+        return {
+          ...prev,
+          data: {
+            ...prev.data,
+            workers: prev.data.workers.map((item) =>
+              item.id === worker.id ? { ...item, state: 'draining', healthy: false } : item,
+            ),
+          },
+        };
+      });
+      setWatchingRecycle({
+        workerId: worker.id,
+        targetCount,
+        existingIds,
+        startedAt: Date.now(),
+      });
       void UIMessage.success(
         t(
           'admin.nodes.workers.recycleSuccess',
@@ -272,7 +419,7 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
           'Worker {id} scheduled for recycle',
         ),
       );
-      await loadSnapshot(targetProjectId);
+      await loadSnapshot(targetProjectId, { silent: true });
     } catch (err) {
       if (requestSeqRef.current !== startSeq || selectedProjectIdRef.current !== targetProjectId) {
         return;
@@ -306,10 +453,12 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
     'Requires platform-settings:write permission to manage workers.',
   );
 
-  const renderWarmButton = (label?: string) => {
+  const isWarmPrimary = snapshot === null || snapshot.runtimeState !== 'ready' || snapshot.workers.length === 0;
+
+  const renderWarmButton = (label?: string, forcePrimary = false) => {
     const btn = (
       <UIButton
-        variant="primary"
+        variant={forcePrimary || isWarmPrimary ? 'primary' : 'default'}
         icon={<UIIcon name="play" size="sm" />}
         loading={warming}
         disabled={!canWrite || !actionsReady}
@@ -337,6 +486,32 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
     }
   }, [t]);
 
+  const runtimeStateLabel = React.useCallback((state: string): string => {
+    switch (state) {
+      case 'ready':
+        return t('admin.nodes.workers.runtimeState.ready', undefined, 'Ready');
+      case 'stopped':
+        return t('admin.nodes.workers.runtimeState.stopped', undefined, 'Stopped');
+      case 'starting':
+        return t('admin.nodes.workers.runtimeState.starting', undefined, 'Starting');
+      case 'restarting':
+        return t('admin.nodes.workers.runtimeState.restarting', undefined, 'Restarting');
+      case 'reloading':
+        return t('admin.nodes.workers.runtimeState.reloading', undefined, 'Reloading');
+      case 'stopping':
+        return t('admin.nodes.workers.runtimeState.stopping', undefined, 'Stopping');
+      case 'failed':
+        return t('admin.nodes.workers.runtimeState.failed', undefined, 'Failed');
+      default:
+        return state;
+    }
+  }, [t]);
+
+  const isTransitioning = Boolean(
+    watchingRecycle ||
+    snapshot?.workers.some((worker) => worker.state === 'draining' || worker.state === 'starting'),
+  );
+
   const projectOptions = React.useMemo(
     () => projects.map((project) => ({ value: project.id, label: project.name })),
     [projects],
@@ -348,7 +523,14 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
       title: t('admin.nodes.workers.col.worker', undefined, 'Worker'),
       render: (_, worker) => (
         <div className={styles.nodeIdentity}>
-          <code className={styles.monoId}>{worker.id}</code>
+          <div className={styles.workerIdRow}>
+            <code className={styles.monoId}>{worker.id}</code>
+            {recentWorkerIds.has(worker.id) ? (
+              <span className={styles.workerNewBadge}>
+                {t('admin.nodes.workers.newWorkerBadge', undefined, 'New')}
+              </span>
+            ) : null}
+          </div>
           {worker.pid !== undefined ? (
             <span className={styles.nodeSubline}>{`PID ${worker.pid}`}</span>
           ) : null}
@@ -358,7 +540,7 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
     {
       key: 'state',
       title: t('admin.nodes.workers.col.state', undefined, 'State'),
-      width: 130,
+      width: 140,
       render: (_, worker) => (
         <UIStatusBadge
           status={worker.state}
@@ -370,26 +552,52 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
     {
       key: 'health',
       title: t('admin.nodes.workers.col.health', undefined, 'Health'),
-      width: 120,
-      render: (_, worker) => (
-        <UITag variant={worker.healthy ? 'success' : 'warning'}>
-          {worker.healthy
-            ? t('admin.nodes.workers.health.healthy', undefined, 'Healthy')
-            : t('admin.nodes.workers.health.unhealthy', undefined, 'Degraded')}
-        </UITag>
-      ),
+      width: 130,
+      render: (_, worker) => {
+        if (worker.state === 'draining') {
+          return (
+            <span className={styles.mutedText}>
+              {t('admin.nodes.workers.health.restarting', undefined, 'Restarting')}
+            </span>
+          );
+        }
+        if (worker.state === 'starting') {
+          return (
+            <span className={styles.mutedText}>
+              {t('admin.nodes.workers.health.starting', undefined, 'Starting')}
+            </span>
+          );
+        }
+        if (worker.state === 'stopped') {
+          return <span className={styles.mutedText}>—</span>;
+        }
+        if (worker.healthy) {
+          return (
+            <span className={styles.workerHealthHealthy}>
+              {t('admin.nodes.workers.health.healthy', undefined, 'Healthy')}
+            </span>
+          );
+        }
+        return (
+          <UITag variant="warning">
+            {t('admin.nodes.workers.health.unhealthy', undefined, 'Degraded')}
+          </UITag>
+        );
+      },
     },
     {
       key: 'requests',
       title: t('admin.nodes.workers.col.requests', undefined, 'Requests'),
-      width: 110,
-      render: (_, worker) => <span>{worker.requestCount}</span>,
+      align: 'right',
+      width: 100,
+      render: (_, worker) => <span className={styles.tabular}>{worker.requestCount}</span>,
     },
     {
       key: 'uptime',
       title: t('admin.nodes.workers.col.uptime', undefined, 'Uptime'),
-      width: 110,
-      render: (_, worker) => <span>{formatDuration(worker.uptimeMs)}</span>,
+      align: 'right',
+      width: 100,
+      render: (_, worker) => <span className={styles.tabular}>{formatDuration(worker.uptimeMs)}</span>,
     },
     {
       key: 'lastError',
@@ -407,6 +615,7 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
       align: 'right',
       width: 140,
       render: (_, worker) => {
+        const isDraining = worker.state === 'draining';
         const btn = (
           <UIButton
             size="small"
@@ -414,7 +623,9 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
             loading={recyclingId === worker.id}
             onClick={() => { void handleRecycle(worker); }}
           >
-            {t('admin.nodes.workers.recycleAction', undefined, 'Recycle')}
+            {isDraining
+              ? t('admin.nodes.workers.restartingAction', undefined, 'Restarting…')
+              : t('admin.nodes.workers.recycleAction', undefined, 'Recycle')}
           </UIButton>
         );
         return canWrite ? btn : <UITooltip title={readOnlyTooltip}>{btn}</UITooltip>;
@@ -451,6 +662,12 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
               }
             }}
           />
+          {isTransitioning ? (
+            <span className={styles.workerLiveStatus} role="status" aria-live="polite">
+              <span className={styles.workerLiveDot} aria-hidden="true" />
+              {t('admin.nodes.workers.updatingPool', undefined, 'Updating pool…')}
+            </span>
+          ) : null}
         </div>
         <div className={styles.workerToolbarActions}>
           <UIButton
@@ -493,28 +710,35 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
             metrics={[
               {
                 key: 'mode',
-                label: t('admin.nodes.workers.metrics.mode', undefined, 'Execution mode'),
-                value: `${snapshot.mode} · ${snapshot.runtimeState}`,
+                label: t('admin.nodes.workers.metrics.poolStatus', undefined, 'Pool status'),
+                value: runtimeStateLabel(snapshot.runtimeState),
+                sublabel: snapshot.mode,
                 tone: snapshot.runtimeState === 'ready' ? 'default' : 'muted',
               },
               {
                 key: 'capacity',
-                label: t('admin.nodes.workers.metrics.capacity', undefined, 'Idle / Busy / Total'),
-                value: `${snapshot.summary.idle} / ${snapshot.summary.busy} / ${snapshot.summary.total}`,
+                label: t('admin.nodes.workers.metrics.availableBusy', undefined, 'Available / Busy'),
+                value: `${snapshot.summary.idle} / ${snapshot.summary.busy}`,
+                sublabel: t(
+                  'admin.nodes.workers.metrics.totalSublabel',
+                  { total: snapshot.summary.total },
+                  '{total} total',
+                ),
                 tone: snapshot.summary.idle > 0 ? 'success' : 'muted',
               },
               {
                 key: 'queue',
-                label: t('admin.nodes.workers.metrics.queue', undefined, 'Queued'),
+                label: t('admin.nodes.workers.metrics.queue', undefined, 'Queue'),
                 value: snapshot.summary.queued,
                 tone: snapshot.summary.queued > 0 ? 'warning' : 'muted',
               },
               {
                 key: 'latency',
-                label: t('admin.nodes.workers.metrics.latency', undefined, 'Avg / P95 latency'),
-                value: snapshot.stats
-                  ? `${Math.round(snapshot.stats.avgExecutionTimeMs)}ms / ${snapshot.stats.p95ExecutionTimeMs !== undefined ? `${Math.round(snapshot.stats.p95ExecutionTimeMs)}ms` : '—'}`
-                  : '—',
+                label: t('admin.nodes.workers.metrics.avgLatency', undefined, 'Avg latency'),
+                value: snapshot.stats ? `${Math.round(snapshot.stats.avgExecutionTimeMs)} ms` : '—',
+                sublabel: snapshot.stats?.p95ExecutionTimeMs !== undefined
+                  ? `P95: ${Math.round(snapshot.stats.p95ExecutionTimeMs)} ms`
+                  : 'P95: —',
                 tone: 'default',
               },
             ]}
@@ -536,12 +760,15 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
                   <span className={styles.workerLimitItem}>
                     {`${t('admin.nodes.workers.limits.poolSize', undefined, 'Pool size')}: ${snapshot.limits.min}–${snapshot.limits.max}`}
                   </span>
+                  <span className={styles.workerLimitSep} aria-hidden="true">·</span>
                   <span className={styles.workerLimitItem}>
                     {`${t('admin.nodes.workers.limits.maxRequests', undefined, 'Max requests')}: ${snapshot.limits.maxRequestsPerWorker}`}
                   </span>
+                  <span className={styles.workerLimitSep} aria-hidden="true">·</span>
                   <span className={styles.workerLimitItem}>
                     {`${t('admin.nodes.workers.limits.maxUptime', undefined, 'Max uptime')}: ${formatDuration(snapshot.limits.maxUptimeMsPerWorker)}`}
                   </span>
+                  <span className={styles.workerLimitSep} aria-hidden="true">·</span>
                   <span className={styles.workerLimitItem}>
                     {`${t('admin.nodes.workers.limits.maxQueue', undefined, 'Max queue')}: ${snapshot.limits.maxQueueSize}`}
                   </span>
@@ -573,7 +800,7 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
                 undefined,
                 'Viewing this tab does not cold-start the runtime. Click Warm up when you want to start and prewarm local workers.',
               )}
-              action={renderWarmButton()}
+              action={renderWarmButton(undefined, true)}
             />
           ) : snapshot.mode !== 'worker-pool' ? (
             <UIAlert
@@ -598,7 +825,7 @@ export function LocalWorkersPanel({ projects, initialProjectId }: LocalWorkersPa
                 undefined,
                 'Warm up the pool to pre-spawn workers before the first request arrives.',
               )}
-              action={renderWarmButton()}
+              action={renderWarmButton(undefined, true)}
             />
           ) : (
             <UITable<ExecutionWorkerSnapshot>

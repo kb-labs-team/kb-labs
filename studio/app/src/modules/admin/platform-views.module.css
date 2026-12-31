@@ -183,22 +183,44 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border-primary);
-  overflow-wrap: anywhere;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  overflow-wrap: break-word;
   font-size: 13px;
   line-height: 20px;
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+.routeRow:hover {
+  background: var(--bg-hover);
 }
 
 .routeRow:last-child {
   border-bottom: none;
 }
 
-.routeRow code {
+.routeUrl {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12.5px;
   color: var(--text-primary);
   min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.routeParam {
+  color: var(--info-text);
+  background: var(--accent-subtle);
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+.methodGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .method {
@@ -206,18 +228,142 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  min-width: 68px;
-  padding: 2px 8px;
+  min-width: 54px;
+  height: 22px;
+  padding: 0 6px;
   border: 1px solid var(--border-primary);
-  border-radius: 6px;
+  border-radius: 5px;
   background: var(--bg-tertiary);
   color: var(--text-secondary);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  line-height: 16px;
+  line-height: 1;
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
+}
+
+.methodGet {
+  background: var(--status-success-bg);
+  border-color: var(--status-success-border);
+  color: var(--success-text);
+}
+
+.methodPost {
+  background: var(--accent-subtle);
+  border-color: rgba(58, 130, 246, 0.25);
+  color: var(--info-text);
+}
+
+.methodPut {
+  background: var(--status-warning-bg);
+  border-color: var(--status-warning-border);
+  color: var(--warning-text);
+}
+
+.methodDelete {
+  background: var(--status-error-bg);
+  border-color: var(--status-error-border);
+  color: var(--error-text);
+}
+
+.routeCopy {
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.routeRow:hover .routeCopy,
+.routeRow:focus-within .routeCopy {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .routeCopy {
+    opacity: 1;
+  }
+}
+
+.routeSections {
+  display: flex;
+  flex-direction: column;
+}
+
+.routeSection {
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.routeSection:last-child {
+  border-bottom: none;
+}
+
+.routeSectionHeader {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--bg-tertiary);
+  border: none;
+  cursor: pointer;
+  color: var(--text-primary);
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+
+.routeSectionHeader:hover {
+  background: var(--bg-hover);
+}
+
+.routeSectionHeader:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: -2px;
+}
+
+.routeSectionLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.routeSectionChevron {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.routeSectionPrefix {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.routeSectionCount {
+  flex-shrink: 0;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.routeSectionBody {
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+  background: var(--bg-secondary);
+}
+
+.routeSectionBody .routeRow {
+  padding-left: 36px;
 }
 
 .groups {
@@ -704,32 +850,86 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--border-primary);
-  border-radius: 8px;
-  background: var(--bg-secondary);
+  gap: 8px 16px;
+  padding: 2px 2px;
 }
 
 .workerLimitsItems {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: 6px 10px;
 }
 
 .workerLimitItem {
-  font-size: 12.5px;
-  color: var(--text-secondary);
+  font-size: 12px;
+  color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
 
+.workerLimitSep {
+  font-size: 12px;
+  color: var(--border-secondary);
+  user-select: none;
+}
+
 .workerConfigLink {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
+  color: var(--text-secondary);
+  text-decoration: none;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.workerConfigLink:hover {
   color: var(--text-primary);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.workerIdRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workerNewBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--accent-subtle);
+  color: var(--info-text);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.workerHealthHealthy {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.workerLiveStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.workerLiveDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--warning);
+  animation: worker-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes worker-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
 
 .mutedText {

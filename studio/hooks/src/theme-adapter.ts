@@ -31,7 +31,7 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     colorSuccess: 'var(--success, #16A34A)',
     colorSuccessHover: 'var(--success, #16A34A)', // Use same color
     colorSuccessActive: 'var(--success, #16A34A)',
-    colorSuccessBg: 'var(--bg-tertiary, #F3F4F6)', // Light background, could be success-specific
+    colorSuccessBg: 'var(--status-success-bg, var(--bg-tertiary))',
     colorSuccessBgHover: 'var(--bg-tertiary, #F3F4F6)',
     colorSuccessBorder: 'var(--success, #16A34A)',
     colorSuccessBorderHover: 'var(--success, #16A34A)',
@@ -43,7 +43,7 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     colorWarning: 'var(--warning, #F59E0B)',
     colorWarningHover: 'var(--warning, #F59E0B)',
     colorWarningActive: 'var(--warning, #F59E0B)',
-    colorWarningBg: 'var(--bg-tertiary, #F3F4F6)',
+    colorWarningBg: 'var(--status-warning-bg, var(--bg-tertiary))',
     colorWarningBgHover: 'var(--bg-tertiary, #F3F4F6)',
     colorWarningBorder: 'var(--warning, #F59E0B)',
     colorWarningBorderHover: 'var(--warning, #F59E0B)',
@@ -56,7 +56,7 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     colorError: 'var(--error, #DC2626)',
     colorErrorHover: 'var(--error, #DC2626)',
     colorErrorActive: 'var(--error, #DC2626)',
-    colorErrorBg: 'var(--bg-tertiary, #F3F4F6)',
+    colorErrorBg: 'var(--status-error-bg, var(--bg-tertiary))',
     colorErrorBgHover: 'var(--bg-tertiary, #F3F4F6)',
     colorErrorBorder: 'var(--error, #DC2626)',
     colorErrorBorderHover: 'var(--error, #DC2626)',
@@ -69,7 +69,7 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     colorInfo: 'var(--info, #0EA5E9)',
     colorInfoHover: 'var(--info, #0EA5E9)',
     colorInfoActive: 'var(--info, #0EA5E9)',
-    colorInfoBg: 'var(--bg-tertiary, #F3F4F6)',
+    colorInfoBg: 'var(--status-info-bg, var(--bg-tertiary))',
     colorInfoBgHover: 'var(--bg-tertiary, #F3F4F6)',
     colorInfoBorder: 'var(--info, #0EA5E9)',
     colorInfoBorderHover: 'var(--info, #0EA5E9)',
@@ -80,7 +80,7 @@ export function getAntDesignTokens(): ThemeConfig['token'] {
     // ============ Background Colors ============
     colorBgContainer: 'var(--bg-secondary, #FFFFFF)',
     colorBgBase: 'var(--bg-primary, #F9FAFB)',
-    colorBgElevated: 'var(--bg-secondary, #FFFFFF)',
+    colorBgElevated: 'var(--bg-elevated, var(--bg-secondary, #FFFFFF))',
     colorBgLayout: 'var(--bg-primary, #F9FAFB)',
     colorBgSpotlight: 'var(--bg-tertiary, #F3F4F6)',
     colorBgMask: 'rgba(0, 0, 0, 0.45)', // Overlay/modal backdrop - use standard dark overlay
@@ -429,7 +429,7 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorText: 'var(--text-primary)',
       colorBgContainer: 'var(--bg-secondary)', // Input background
       colorBorder: 'var(--border-primary)', // Input border
-      colorBgElevated: 'var(--bg-secondary)', // Dropdown panel background
+      colorBgElevated: 'var(--bg-elevated, var(--bg-secondary, #FFFFFF))', // Dropdown panel background
       colorTextPlaceholder: 'var(--text-tertiary)', // Placeholder text
 
       // ============ Primary & status colors ============
@@ -437,9 +437,9 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorPrimaryHover: 'var(--link-hover)', // Selected item hover
 
       // ============ Options/items (IMPORTANT for selection feedback) ============
-      optionSelectedBg: 'var(--accent-subtle)', // Selected option background
+      optionSelectedBg: 'var(--bg-elevated-selected, var(--bg-tertiary))', // Selected option background
       optionSelectedColor: 'var(--text-primary)',
-      optionActiveBg: 'var(--bg-hover)', // Option hover background
+      optionActiveBg: 'var(--bg-elevated-hover, var(--bg-hover))', // Option hover background
       optionSelectedFontWeight: 500,
 
       // ============ Multiple select (tags mode) ============
@@ -457,18 +457,18 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
     Dropdown: {
       // ============ Base colors ============
       colorText: 'var(--text-primary)',
-      colorBgElevated: 'var(--bg-secondary)', // Dropdown panel background
+      colorBgElevated: 'var(--bg-elevated, var(--bg-secondary, #FFFFFF))', // Dropdown panel background
       colorBorder: 'var(--border-primary)',
       colorTextDisabled: 'var(--disabled)',
 
       // ============ Item states (IMPORTANT for visual feedback) ============
-      controlItemBgHover: 'var(--bg-hover)', // Item hover background
-      controlItemBgActive: 'var(--accent-subtle)', // Selected item background
-      controlItemBgActiveHover: 'var(--accent-subtle)', // Selected item hover
+      controlItemBgHover: 'var(--bg-elevated-hover, var(--bg-hover))', // Item hover background
+      controlItemBgActive: 'var(--bg-elevated-selected, var(--bg-tertiary))', // Selected item background
+      controlItemBgActiveHover: 'var(--bg-elevated-hover, var(--bg-hover))', // Selected item hover
 
       // ============ Colors for items ============
-      colorPrimary: 'var(--link)', // Primary color for selected items
-      colorPrimaryHover: 'var(--link-hover)', // Primary hover
+      colorPrimary: 'var(--text-primary)', // Primary color for selected items
+      colorPrimaryHover: 'var(--text-primary)', // Primary hover
 
       // ============ Dropdown.Button specific ============
       colorBgContainer: 'var(--bg-secondary)', // Button background
@@ -587,13 +587,13 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
     },
     Popover: {
       colorText: 'var(--text-primary)',
-      colorBgElevated: 'var(--bg-secondary)',
+      colorBgElevated: 'var(--bg-elevated, var(--bg-secondary, #FFFFFF))',
       colorBorder: 'var(--border-primary)',
     },
     Tooltip: {
-      colorText: 'var(--text-primary)',
-      colorBgSpotlight: 'var(--bg-secondary)',
-      colorTextLightSolid: 'var(--text-primary)',
+      colorText: 'var(--tooltip-text, #FAFAFA)',
+      colorBgSpotlight: 'var(--tooltip-bg, #18181B)',
+      colorTextLightSolid: 'var(--tooltip-text, #FAFAFA)',
     },
     List: {
       // Base colors
@@ -606,8 +606,8 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       avatarMarginRight: 16, // NEW: Avatar spacing
     },
     Switch: {
-      colorPrimary: 'var(--link)',
-      colorPrimaryHover: 'var(--link-hover)',
+      colorPrimary: 'var(--text-primary)',
+      colorPrimaryHover: 'var(--text-secondary)',
     },
     Radio: {
       colorPrimary: 'var(--link)',
@@ -630,7 +630,7 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorText: 'var(--text-primary)',
       colorBgContainer: 'var(--bg-secondary)',
       colorBorder: 'var(--border-primary)',
-      colorBgElevated: 'var(--bg-secondary)',
+      colorBgElevated: 'var(--bg-elevated, var(--bg-secondary, #FFFFFF))',
       colorTextPlaceholder: 'var(--text-tertiary)',
       colorTextDisabled: 'var(--disabled)',
 
@@ -747,7 +747,7 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorText: 'var(--text-primary)',
       colorBgContainer: 'var(--bg-secondary)',
       colorBorder: 'var(--border-primary)',
-      colorBgElevated: 'var(--bg-secondary)',
+      colorBgElevated: 'var(--bg-elevated, var(--bg-secondary, #FFFFFF))',
       nodeHoverBg: 'var(--bg-hover)',
       nodeSelectedBg: 'var(--accent-subtle)',
     },
@@ -755,7 +755,7 @@ export function getAntDesignComponents(): ThemeConfig['components'] {
       colorText: 'var(--text-primary)',
       colorBgContainer: 'var(--bg-secondary)',
       colorBorder: 'var(--border-primary)',
-      colorBgElevated: 'var(--bg-secondary)',
+      colorBgElevated: 'var(--bg-elevated, var(--bg-secondary, #FFFFFF))',
       optionSelectedBg: 'var(--bg-hover)',
     },
     Segmented: {

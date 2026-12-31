@@ -64,6 +64,9 @@
 .avatarMark::after,
 .trailingAction::after,
 .trailingBadge::after,
+.trailingSwitch::after,
+.trailingMenuDot::after,
+.cardFooterAction::after,
 .detailHeroMark::after,
 .docCallout::after {
   content: '';
@@ -257,6 +260,9 @@
 .avatarMark,
 .trailingAction,
 .trailingBadge,
+.trailingSwitch,
+.trailingMenuDot,
+.cardFooterAction,
 .detailHeroMark,
 .docCallout {
   position: relative;
@@ -273,9 +279,31 @@
 }
 
 .avatarSquare {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md, 8px);
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+}
+
+.trailingControls {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  width: 84px;
+  flex-shrink: 0;
+}
+
+.trailingSwitch {
+  width: 44px;
+  height: 22px;
+  border-radius: 999px;
+}
+
+.trailingMenuDot {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  opacity: 0.65;
 }
 
 .trailingAction {
@@ -321,8 +349,8 @@
 .listRow {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: 16px;
+  padding: 13px 16px;
   border-bottom: 1px solid color-mix(in srgb, var(--border-primary) 54%, transparent);
 }
 
@@ -396,7 +424,7 @@
 
 .cardsGrid {
   display: grid;
-  gap: 14px;
+  gap: 16px;
   width: 100%;
 }
 
@@ -405,18 +433,18 @@
 }
 
 .cardsGrid2 {
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
 }
 
 .cardsGrid3 {
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr));
 }
 
 .cardTile {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px;
+  padding: 18px;
 }
 
 .cardHeader {
@@ -436,7 +464,9 @@
 .cardLines {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 8px;
+  min-height: 39px;
 }
 
 .cardFooter {
@@ -446,7 +476,20 @@
   gap: 8px;
   margin-top: auto;
   padding-top: 12px;
+  min-height: 36px;
   border-top: 1px solid color-mix(in srgb, var(--border-primary) 54%, transparent);
+}
+
+.cardFooterStatus {
+  width: 108px;
+  height: 11px;
+  opacity: 0.72;
+}
+
+.cardFooterAction {
+  width: 64px;
+  height: 24px;
+  border-radius: var(--radius-md, 6px);
 }
 
 .detailSkeleton {

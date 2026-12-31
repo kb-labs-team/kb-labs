@@ -13,4 +13,12 @@ describe('UIBadge', () => {
     const button = screen.getByRole('button', { name: 'Notifications' });
     expect(button.parentElement?.textContent).toContain('3');
   });
+
+  it('applies tabular-nums by default and lets caller style override it', () => {
+    const { container, rerender } = render(<UIBadge variant="success">Healthy</UIBadge>);
+    expect(container.querySelector('.ant-badge')).toHaveStyle({ fontVariantNumeric: 'tabular-nums' });
+
+    rerender(<UIBadge variant="success" style={{ fontVariantNumeric: 'normal' }}>Healthy</UIBadge>);
+    expect(container.querySelector('.ant-badge')).toHaveStyle({ fontVariantNumeric: 'normal' });
+  });
 });

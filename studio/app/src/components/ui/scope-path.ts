@@ -31,8 +31,6 @@ export function isGlobalScopePath(currentPath: string | undefined): boolean {
     path.startsWith('/admin/') ||
     path === '/observability/state-broker' ||
     path.startsWith('/observability/state-broker/') ||
-    path === '/observability/system-events' ||
-    path.startsWith('/observability/system-events/') ||
     path === '/account' ||
     path.startsWith('/account/') ||
     path === '/settings' ||

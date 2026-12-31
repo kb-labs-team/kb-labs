@@ -72,10 +72,12 @@ export default function EventsPage() {
           <>
             <UISelect aria-label={t('events.filter.typeAria', undefined, 'Event type')} placeholder={t('events.filter.typePlaceholder', undefined, 'All event types')} allowClear showSearch value={type || undefined}
               className={styles.typeSelect}
+              style={{ width: 'min(180px, 100%)' }}
               options={Object.keys(options.data?.stats.byType ?? {}).sort().map(value => ({ label: value, value }))}
               onChange={value => { setType(typeof value === 'string' ? value : ''); reset(); }} />
             <UISelect aria-label={t('events.filter.sourceAria', undefined, 'Source')} placeholder={t('events.filter.sourcePlaceholder', undefined, 'All sources')} allowClear showSearch value={source || undefined}
               className={styles.sourceSelect}
+              style={{ width: 'min(160px, 100%)' }}
               options={Object.keys(options.data?.stats.bySource ?? {}).sort().map(value => ({ label: value, value }))}
               onChange={value => { setSource(typeof value === 'string' ? value : ''); reset(); }} />
           </>

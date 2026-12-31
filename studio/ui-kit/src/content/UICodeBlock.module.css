@@ -47,6 +47,19 @@
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 
+.toggleLabelStack {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.toggleLabelStack > span {
+  grid-area: 1 / 1;
+}
+
+.toggleLabelHidden {
+  visibility: hidden;
+}
+
 .pre {
   margin: 0;
   padding: 12px 14px;

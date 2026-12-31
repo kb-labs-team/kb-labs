@@ -80,7 +80,7 @@ export function ProjectOverviewStrip() {
                   <UIStatusBadge status={activeProject.runtime.state} />
                 </div>
                 <span className={styles.projectName}>{activeProject.name}</span>
-                <UITooltip title={activeProject.path}>
+                <UITooltip title={activeProject.path} onlyWhenTruncated>
                   <span className={styles.projectPath}>
                     {activeProject.path}
                   </span>

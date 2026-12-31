@@ -229,7 +229,7 @@ export function MarketplaceTrustGate({
     return null;
   }
 
-  const visibleWildcards = wildcards.slice(0, 4);
+  const visibleWildcards = wildcards.slice(0, 3);
   const hiddenWildcards = Math.max(0, wildcards.length - visibleWildcards.length);
 
   return (
@@ -306,7 +306,7 @@ export function MarketplaceTrustGate({
             {wildcards.length > 0 && (
               <div className={styles.trustWildcardRow} role="note">
                 <span className={styles.trustWildcardLabel}>
-                  {t('plugins.trust.wildcardBadge', { count: wildcards.length }, 'Wildcards ({count}):')}
+                  {t('plugins.trust.wildcardBadge', { count: wildcards.length }, 'Wildcards ({count})')}
                 </span>
                 {visibleWildcards.map((perm) => (
                   <code key={perm} className={styles.trustWildcardChip}>{perm}</code>

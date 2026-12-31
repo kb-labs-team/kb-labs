@@ -1,0 +1,45 @@
+.mobileRangePopup {
+  max-width: calc(100vw - 16px);
+}
+
+.mobileRangePopup :global(.ant-picker-panel-container) {
+  max-width: calc(100vw - 16px);
+  overflow-x: hidden;
+}
+
+.mobileRangePopup :global(.ant-picker-panels) {
+  flex-direction: column;
+}
+
+.mobileRangePopup :global(.ant-picker-datetime-panel) {
+  flex-direction: column;
+}
+
+.mobileRangePopup :global(.ant-picker-date-panel) {
+  width: 100%;
+  min-width: 0;
+}
+
+.mobileRangePopup :global(.ant-picker-time-panel) {
+  width: 100%;
+  border-inline-start: 0 !important;
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
+}
+
+.mobileRangePopup :global(.ant-picker-time-panel .ant-picker-header) {
+  display: none;
+}
+
+.mobileRangePopup :global(.ant-picker-time-panel .ant-picker-content),
+.mobileRangePopup :global(.ant-picker-time-panel-column) {
+  height: 112px;
+}
+
+.mobileRangePopup :global(.ant-picker-footer) {
+  width: 100%;
+  min-width: 0;
+}
+
+.mobileRangePopup :global(.ant-picker-ranges) {
+  padding: 6px 10px;
+}

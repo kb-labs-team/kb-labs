@@ -363,4 +363,94 @@ describe('Execution & Nodes Local Workers tab (S-476.6)', () => {
     }
     expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(false);
   });
+
+  // case: S-476.6
+  it('shows honest transitional health during recycle, polls silently until replacement is idle, and tags the new worker', async () => {
+    const successSpy = vi.spyOn(UIMessage, 'success').mockImplementation(() => ({}) as ReturnType<typeof UIMessage.success>);
+    let pollStep = 0;
+    const mockFetch = vi.fn(async (path: string, init?: RequestInit): Promise<unknown> => {
+      if (path === '/v1/projects/prj-alpha/rest/execution/workers' && (!init?.method || init.method === 'GET')) {
+        pollStep += 1;
+        if (pollStep === 1) {
+          return {
+            ok: true,
+            data: makeSnapshot({
+              workers: [
+                { id: 'worker_old', state: 'idle', pid: 1001, healthy: true, createdAt: Date.now() - 60_000, uptimeMs: 60_000, requestCount: 5 },
+                { id: 'worker_draining_init', state: 'draining', pid: 1002, healthy: false, createdAt: Date.now() - 30_000, uptimeMs: 30_000, requestCount: 2 },
+              ],
+            }),
+          };
+        }
+        if (pollStep === 2) {
+          return {
+            ok: true,
+            data: makeSnapshot({
+              workers: [
+                { id: 'worker_old', state: 'draining', pid: 1001, healthy: false, createdAt: Date.now() - 60_000, uptimeMs: 60_000, requestCount: 5 },
+                { id: 'worker_draining_init', state: 'idle', pid: 1002, healthy: true, createdAt: Date.now() - 30_000, uptimeMs: 30_000, requestCount: 2 },
+              ],
+            }),
+          };
+        }
+        if (pollStep === 3) {
+          return {
+            ok: true,
+            data: makeSnapshot({
+              workers: [
+                { id: 'worker_draining_init', state: 'idle', pid: 1002, healthy: true, createdAt: Date.now() - 30_000, uptimeMs: 30_000, requestCount: 2 },
+                { id: 'worker_fresh', state: 'starting', pid: 1003, healthy: false, createdAt: Date.now(), uptimeMs: 200, requestCount: 0 },
+              ],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          data: makeSnapshot({
+            workers: [
+              { id: 'worker_draining_init', state: 'idle', pid: 1002, healthy: true, createdAt: Date.now() - 30_000, uptimeMs: 30_000, requestCount: 2 },
+              { id: 'worker_fresh', state: 'idle', pid: 1003, healthy: true, createdAt: Date.now(), uptimeMs: 1_000, requestCount: 0 },
+            ],
+          }),
+        };
+      }
+      if (path === '/v1/projects/prj-alpha/rest/execution/workers/worker_old/recycle' && init?.method === 'POST') {
+        return { ok: true, data: { workerId: 'worker_old', state: 'draining', runtimeGeneration: 'gen-42' } };
+      }
+      return {};
+    });
+    _setAuthClientForTesting({
+      fetch: <T = unknown>(path: string, init?: RequestInit) => mockFetch(path, init) as Promise<T>,
+    });
+
+    render(
+      <MemoryRouter>
+        <LocalWorkersPanel projects={[{ id: 'prj-alpha', name: 'Alpha' }]} />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('worker_old')).toBeDefined();
+    });
+
+    // Draining worker must show transitional health ("Restarting"), never "Degraded".
+    expect(screen.getByText('Restarting')).toBeDefined();
+    expect(screen.queryByText('Degraded')).toBeNull();
+
+    // Recycle worker_old and verify silent polling resolves replacement worker_fresh with "New" badge.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Recycle' })[0]!);
+
+    await waitFor(() => {
+      expect(screen.getByText('worker_fresh')).toBeDefined();
+      expect(screen.getByText('New')).toBeDefined();
+    }, { timeout: 5000 });
+
+    expect(successSpy).toHaveBeenCalledWith('Worker restarted and ready');
+    expect(screen.queryByText('worker_old')).toBeNull();
+
+    // Polling should stop once replacement reaches idle.
+    const countAfterReady = pollStep;
+    await new Promise((resolve) => { setTimeout(resolve, 900); });
+    expect(pollStep).toBe(countAfterReady);
+  });
 });

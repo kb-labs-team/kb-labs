@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterApiRoutes, getConfigurationRows, groupApiRoutes } from '../platform-view-data';
+import { buildCompactRouteSections, filterApiRoutes, getConfigurationRows, groupApiRoutes } from '../platform-view-data';
 
 describe('platform views', () => {
   it('filters routes by exact method and case-insensitive path in both views', () => {
@@ -43,6 +43,51 @@ describe('platform views', () => {
       { path: 'queue.nested.0.token', value: 'Withheld' },
       { path: 'logger.endpoint', value: 'Withheld' },
       { path: 'logger.level', value: 'info' },
+    ]);
+  });
+
+  it('groups API routes into flat 1-level domain sections sorted by prefix and URL', () => {
+    const routes = [
+      { method: 'GET', url: '/api/v1/admin/platform/config' },
+      { method: 'POST', url: '/api/v1/admin/platform/config' },
+      { method: 'GET', url: '/api/v1/admin/platform/health' },
+      { method: 'GET', url: '/api/v1/admin/rbac/roles' },
+      { method: 'GET', url: '/api/v1/projects/:id/logs' },
+      { method: 'GET', url: '/auth/apps' },
+      { method: 'POST', url: '/auth/apps/{appId}/revoke' },
+      { method: 'GET', url: '/health' },
+      { method: 'GET', url: '/health/adapters' },
+      { method: 'GET', url: '/' },
+    ];
+    expect(buildCompactRouteSections(routes)).toEqual([
+      { prefix: '/', routes: [{ method: 'GET', url: '/' }] },
+      {
+        prefix: '/api/v1/admin',
+        routes: [
+          { method: 'GET', url: '/api/v1/admin/platform/config' },
+          { method: 'POST', url: '/api/v1/admin/platform/config' },
+          { method: 'GET', url: '/api/v1/admin/platform/health' },
+          { method: 'GET', url: '/api/v1/admin/rbac/roles' },
+        ],
+      },
+      {
+        prefix: '/api/v1/projects',
+        routes: [{ method: 'GET', url: '/api/v1/projects/:id/logs' }],
+      },
+      {
+        prefix: '/auth',
+        routes: [
+          { method: 'GET', url: '/auth/apps' },
+          { method: 'POST', url: '/auth/apps/{appId}/revoke' },
+        ],
+      },
+      {
+        prefix: '/health',
+        routes: [
+          { method: 'GET', url: '/health' },
+          { method: 'GET', url: '/health/adapters' },
+        ],
+      },
     ]);
   });
 });

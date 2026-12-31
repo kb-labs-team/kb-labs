@@ -85,7 +85,7 @@
     "searchPlaceholder": "Поиск пакетов",
     "packageKindAria": "Тип пакета",
     "packageSourceAria": "Источник пакета",
-    "resetSearch": "Сбросить поиск",
+    "resetSearch": "Сбросить фильтры",
     "installBySpec": "Установить по спецификации",
     "installAction": "Установить…",
     "backToMarketplace": "Назад в Маркетплейс",
@@ -177,7 +177,17 @@
     "updatedToast": "{name} обновлён до v{version}",
     "installedProject": "Установлен · Проект",
     "installedPlatform": "Установлен · Платформа",
-    "updateError": "Не удалось обновить {name}. Повторите попытку."
+    "updateError": "Не удалось обновить {name}. Повторите попытку.",
+    "resultsCount": "{count, plural, =0 {0 пакетов} one {# пакет} few {# пакета} many {# пакетов} other {# пакетов}}",
+    "incompatibleRange": "Требуется платформа {range}",
+    "incompatibleGeneric": "Несовместим с платформой",
+    "incompatibleTooltip": "Требуется платформа {range} (текущая: v{current})",
+    "incompatibleInstallHint": "Обновите платформу до {range} для установки",
+    "surfaceStudio": "Studio",
+    "surfaceCli": "CLI",
+    "surfaceRest": "REST",
+    "surfaceWorkflows": "Воркфлоу",
+    "sectionPackages": "Плагины и адаптеры"
   },
   "installed": {
     "pluginsTitle": "Плагины",
@@ -224,6 +234,7 @@
     "unboundSlot": "Не привязан",
     "mcpTitle": "MCP-серверы",
     "mcpEmpty": "MCP-серверы ещё не подключены.",
+    "mcpLoading": "Загрузка MCP-серверов…",
     "manageMcp": "Управление MCP"
   },
   "adapters": {
@@ -313,6 +324,10 @@
     "statusInstalled": "Установлен",
     "statusAvailable": "Доступен",
     "reviewPermissions": "Просмотреть разрешения",
+    "moreActions": "Ещё действия",
+    "cliRunLabel": "CLI",
+    "cliInstallLabel": "Установить через CLI",
+    "cliRemoveLabel": "Удалить через CLI",
     "homepageBlocked": "Сайт (небезопасный URL заблокирован)",
     "repositoryBlocked": "Репозиторий (небезопасный URL заблокирован)",
     "builtOn": "Собран {date}",
@@ -354,7 +369,10 @@
     "copyPluginId": "Скопировать ID пакета",
     "languages": "Языки",
     "updateKind": "Обновить {kind}",
-    "updateName": "Обновить {name}"
+    "updateName": "Обновить {name}",
+    "incompatibleBannerTitle": "Этот пакет несовместим с текущей версией платформы.",
+    "incompatibleBannerDesc": "Пакет требует платформу {range}, но сейчас установлена v{current}. Обновите платформу перед установкой.",
+    "openPlatformUpdates": "Обновления платформы"
   },
   "statusStrip": {
     "validManifest": "Манифест действителен",
@@ -517,8 +535,17 @@
     "permissionsCount": "Разрешения ({count})",
     "hidePermissions": "Скрыть разрешения",
     "reviewAllPermissions": "Показать все ({count})",
-    "wildcardBadge": "Wildcard ({count}):",
-    "moreCount": "+ ещё {count}"
+    "wildcardBadge": "Wildcard ({count})",
+    "moreCount": "+ ещё {count}",
+    "badgeRequired": "Требуется доверие",
+    "badgeReview": "Требуется пересмотр",
+    "pausedStatusRequired": "Приостановлен · Требуется доверие",
+    "pausedStatusReview": "Приостановлен · Требуется пересмотр",
+    "pausedTooltip": "Выполнение и интерфейс Studio приостановлены до подтверждения доверия. Откройте, чтобы проверить права.",
+    "summaryPaused": "{count, plural, one {# пакет приостановлен — требуется доверие} few {# пакета приостановлены — требуется доверие} many {# пакетов приостановлены — требуется доверие} other {# пакетов приостановлены — требуется доверие}}",
+    "filterOnlyPaused": "Показать только их",
+    "filterShowAll": "Показать все",
+    "sidebarPendingTooltip": "{count, plural, one {# пакет ожидает подтверждения доверия} few {# пакета ожидают подтверждения доверия} many {# пакетов ожидают подтверждения доверия} other {# пакетов ожидают подтверждения доверия}}"
   },
   "remove": {
     "title": "Удалить {name}?",

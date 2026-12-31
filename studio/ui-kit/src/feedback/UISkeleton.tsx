@@ -407,7 +407,7 @@ export interface UISkeletonListProps {
   /** Include a muted secondary description line in each row. */
   secondaryLine?: boolean;
   /** Right-aligned trailing silhouette. */
-  trailing?: 'action' | 'badge' | 'meta' | 'none';
+  trailing?: 'action' | 'badge' | 'meta' | 'controls' | 'none';
   /** Wrap each list/section in a hairline bordered panel. */
   bordered?: boolean;
   /** Tighter vertical row padding. */
@@ -494,6 +494,12 @@ export function UISkeletonList({
                   </div>
                   {trailing === 'action' && <span className={styles.trailingAction} />}
                   {trailing === 'badge' && <span className={styles.trailingBadge} />}
+                  {trailing === 'controls' && (
+                    <span className={styles.trailingControls}>
+                      <span className={styles.trailingSwitch} />
+                      <span className={styles.trailingMenuDot} />
+                    </span>
+                  )}
                   {trailing === 'meta' && (
                     <span
                       className={clsx(styles.bar, styles.trailingMeta)}
@@ -709,8 +715,8 @@ export function UISkeletonCards({
           )}
           {footer && (
             <div className={styles.cardFooter}>
-              <span className={styles.trailingBadge} />
-              <span className={styles.trailingAction} />
+              <span className={clsx(styles.bar, styles.cardFooterStatus)} />
+              <span className={styles.cardFooterAction} />
             </div>
           )}
         </div>

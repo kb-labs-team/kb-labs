@@ -85,7 +85,7 @@
     "searchPlaceholder": "Search packages",
     "packageKindAria": "Package kind",
     "packageSourceAria": "Package source",
-    "resetSearch": "Reset search",
+    "resetSearch": "Reset filters",
     "installBySpec": "Install by package spec",
     "installAction": "Install…",
     "backToMarketplace": "Back to Marketplace",
@@ -177,7 +177,17 @@
     "updatedToast": "Updated {name} to v{version}",
     "installedProject": "Installed · Project",
     "installedPlatform": "Installed · Platform",
-    "updateError": "Could not update {name}. Try again."
+    "updateError": "Could not update {name}. Try again.",
+    "resultsCount": "{count, plural, one {# package} other {# packages}}",
+    "incompatibleRange": "Requires platform {range}",
+    "incompatibleGeneric": "Incompatible with platform",
+    "incompatibleTooltip": "Requires platform {range} (current: v{current})",
+    "incompatibleInstallHint": "Update platform to {range} to install",
+    "surfaceStudio": "Studio",
+    "surfaceCli": "CLI",
+    "surfaceRest": "REST",
+    "surfaceWorkflows": "Workflows",
+    "sectionPackages": "Plugins & adapters"
   },
   "installed": {
     "pluginsTitle": "Plugins",
@@ -224,6 +234,7 @@
     "unboundSlot": "Unbound",
     "mcpTitle": "MCP servers",
     "mcpEmpty": "No MCP servers connected yet.",
+    "mcpLoading": "Loading MCP servers…",
     "manageMcp": "Manage MCP"
   },
   "adapters": {
@@ -313,6 +324,10 @@
     "statusInstalled": "Installed",
     "statusAvailable": "Available",
     "reviewPermissions": "Review permissions",
+    "moreActions": "More actions",
+    "cliRunLabel": "CLI",
+    "cliInstallLabel": "Install via CLI",
+    "cliRemoveLabel": "Remove via CLI",
     "homepageBlocked": "Homepage (blocked unsafe URL)",
     "repositoryBlocked": "Repository (blocked unsafe URL)",
     "builtOn": "Built {date}",
@@ -354,7 +369,10 @@
     "copyPluginId": "Copy Package ID",
     "languages": "Languages",
     "updateKind": "Update {kind}",
-    "updateName": "Update {name}"
+    "updateName": "Update {name}",
+    "incompatibleBannerTitle": "This package is not compatible with the current platform version.",
+    "incompatibleBannerDesc": "This package requires platform {range}, but this installation is running v{current}. Update the platform before installing.",
+    "openPlatformUpdates": "Platform updates"
   },
   "statusStrip": {
     "validManifest": "Valid manifest",
@@ -517,8 +535,17 @@
     "permissionsCount": "Permissions ({count})",
     "hidePermissions": "Hide permissions",
     "reviewAllPermissions": "Review all {count}",
-    "wildcardBadge": "Wildcards ({count}):",
-    "moreCount": "+{count} more"
+    "wildcardBadge": "Wildcards ({count})",
+    "moreCount": "+{count} more",
+    "badgeRequired": "Trust required",
+    "badgeReview": "Review required",
+    "pausedStatusRequired": "Paused · Trust required",
+    "pausedStatusReview": "Paused · Review required",
+    "pausedTooltip": "Execution and Studio UI are paused until trust is approved. Open to review permissions.",
+    "summaryPaused": "{count, plural, one {# package paused — trust required} other {# packages paused — trust required}}",
+    "filterOnlyPaused": "Show only these",
+    "filterShowAll": "Show all",
+    "sidebarPendingTooltip": "{count, plural, one {# package awaiting trust approval} other {# packages awaiting trust approval}}"
   },
   "remove": {
     "title": "Remove {name}?",

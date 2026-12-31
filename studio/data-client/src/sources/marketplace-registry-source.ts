@@ -1,3 +1,10 @@
+export interface MarketplacePackageCompatibility {
+  platformRange?: string;
+  sdkRange?: string;
+  compatible?: boolean;
+  reason?: string;
+}
+
 export interface MarketplacePackageSummary {
   handle: string;
   name: string;
@@ -10,6 +17,7 @@ export interface MarketplacePackageSummary {
   badges: string[];
   trust: 'trusted' | 'untrusted' | string;
   installs: number;
+  compatibility?: MarketplacePackageCompatibility;
 }
 
 export interface MarketplaceRegistryPackage {
@@ -23,6 +31,7 @@ export interface MarketplaceRegistryPackage {
     description?: string;
     readme?: string;
     permissions?: string[];
+    compatibility?: MarketplacePackageCompatibility;
   };
   versions: Array<{ version: string; publishedAt: string; integrity: string }>;
 }
@@ -30,6 +39,7 @@ export interface MarketplaceRegistryPackage {
 export interface MarketplaceRegistryStatus {
   configured?: boolean;
   trustedInstallAvailable: boolean;
+  platformVersion?: string;
 }
 
 export interface MarketplaceRegistryDataSource {
