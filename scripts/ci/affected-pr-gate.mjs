@@ -70,7 +70,7 @@ export function evaluateAffectedPrGate(input) {
     throw new Error('perimeter generic suite output is missing or malformed');
   }
   if (typeof input.fullCi !== 'boolean') throw new Error('fullCi is missing or malformed');
-  for (const name of ['selectedAuth', 'selectedOauth', 'selectedLauncher', 'selectedLauncherContracts', 'launcherChanged', 'qaCasesChanged', 'releasePreflightRequired', 'perimeterAutoE2e', 'perimeterHasAuth']) {
+  for (const name of ['selectedAuth', 'selectedOauth', 'selectedLauncher', 'selectedLauncherContracts', 'launcherChanged', 'qaCasesChanged', 'releasePreflightRequired', 'perimeterAutoE2e', 'perimeterHasAuth', 'perimeterHasOauth']) {
     if (typeof input[name] !== 'boolean') throw new Error(`selector output ${name} is missing or malformed`);
   }
 
@@ -87,11 +87,11 @@ export function evaluateAffectedPrGate(input) {
     requireSelectedResult('Platform E2E', results.e2ePlatform, true);
     requireSelectedResult('release build preflight', results.releasePreflight, input.releasePreflightRequired);
   } else if (perimeterE2eActive) {
-    const e2eSelected = input.perimeterGeneric.length > 0 || input.perimeterHasAuth;
+    const e2eSelected = input.perimeterGeneric.length > 0 || input.perimeterHasAuth || input.perimeterHasOauth;
     requireSelectedResult('E2E preparation', results.e2ePrepare, e2eSelected);
     requireSelectedResult('Docker E2E', results.e2eDocker, input.perimeterGeneric.length > 0);
     requireSelectedResult('Auth E2E', results.e2eAuth, input.perimeterHasAuth);
-    requireSelectedResult('OAuth E2E', results.e2eOauth, false);
+    requireSelectedResult('OAuth E2E', results.e2eOauth, input.perimeterHasOauth);
     requireSelectedResult('Platform E2E', results.e2ePlatform, false);
     requireSelectedResult('release build preflight', results.releasePreflight, false);
     requireSelectedResult('launcher E2E', results.launcherE2e, false);
@@ -126,7 +126,7 @@ export function evaluateAffectedPrGate(input) {
     `Selected auth: ${input.selectedAuth}`,
     `Selected OAuth: ${input.selectedOauth}`,
     `Selected launcher: ${input.selectedLauncher || input.launcherChanged}`,
-    `Perimeter auto-E2E: ${perimeterE2eActive ? `enabled (docker=${JSON.stringify(input.perimeterGeneric)}, auth=${input.perimeterHasAuth})` : 'not triggered'}`,
+    `Perimeter auto-E2E: ${perimeterE2eActive ? `enabled (docker=${JSON.stringify(input.perimeterGeneric)}, auth=${input.perimeterHasAuth}, oauth=${input.perimeterHasOauth})` : 'not triggered'}`,
     `Heavy PR validation: ${input.fullCi ? 'enabled' : perimeterE2eActive ? 'perimeter E2E only (use full-ci for full suite)' : 'deferred to nightly/release (use full-ci to opt in)'}`,
     `Affected PR gate passed for ${actualSha}.`,
   ].join('\n');
@@ -168,6 +168,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       perimeterAutoE2e: flag('PERIMETER_AUTO_E2E'),
       perimeterGeneric,
       perimeterHasAuth: flag('PERIMETER_HAS_AUTH'),
+      perimeterHasOauth: flag('PERIMETER_HAS_OAUTH'),
       results: {
         prStructure: process.env.PR_STRUCTURE_RESULT,
         preflight: process.env.PREFLIGHT_RESULT,

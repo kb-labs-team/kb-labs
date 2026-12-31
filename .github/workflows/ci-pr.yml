@@ -157,6 +157,7 @@ jobs:
       perimeter_auto_e2e: ${{ steps.matrix.outputs.perimeter_auto_e2e }}
       perimeter_generic: ${{ steps.matrix.outputs.perimeter_generic }}
       perimeter_has_auth: ${{ steps.matrix.outputs.perimeter_has_auth }}
+      perimeter_has_oauth: ${{ steps.matrix.outputs.perimeter_has_oauth }}
     permissions:
       contents: read
     steps:
@@ -237,7 +238,7 @@ jobs:
             }
           }
           const perimeter = resolvePerimeterE2E(plan.changes);
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `generic=${JSON.stringify([...generic])}\nhas_auth=${auth}\nhas_oauth=${oauth}\nhas_launcher=${launcher}\nlauncher_changed=${launcherChanged}\nqa_cases_changed=${qaCasesChanged}\nlauncher_contracts_required=${launcherContractsRequired}\nrelease_preflight_required=${releasePreflight}\nrelease_contracts_required=${releaseContractsRequired}\nperimeter_auto_e2e=${perimeter.perimeter_auto_e2e}\nperimeter_generic=${JSON.stringify(perimeter.perimeter_generic)}\nperimeter_has_auth=${perimeter.perimeter_has_auth}\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `generic=${JSON.stringify([...generic])}\nhas_auth=${auth}\nhas_oauth=${oauth}\nhas_launcher=${launcher}\nlauncher_changed=${launcherChanged}\nqa_cases_changed=${qaCasesChanged}\nlauncher_contracts_required=${launcherContractsRequired}\nrelease_preflight_required=${releasePreflight}\nrelease_contracts_required=${releaseContractsRequired}\nperimeter_auto_e2e=${perimeter.perimeter_auto_e2e}\nperimeter_generic=${JSON.stringify(perimeter.perimeter_generic)}\nperimeter_has_auth=${perimeter.perimeter_has_auth}\nperimeter_has_oauth=${perimeter.perimeter_has_oauth}\n`);
           NODE
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -1250,7 +1251,7 @@ jobs:
   affected-e2e-oauth:
     name: E2E / Affected / oauth
     needs: [e2e-test-plan, affected-e2e-prepare]
-    if: 'false'
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'full-ci') && needs.e2e-test-plan.outputs.perimeter_has_oauth == 'true'
     uses: ./.github/workflows/reusable-e2e-playwright.yml
     with:
       suite: oauth
@@ -1381,6 +1382,7 @@ jobs:
           PERIMETER_AUTO_E2E: ${{ needs.e2e-test-plan.outputs.perimeter_auto_e2e }}
           PERIMETER_GENERIC: ${{ needs.e2e-test-plan.outputs.perimeter_generic }}
           PERIMETER_HAS_AUTH: ${{ needs.e2e-test-plan.outputs.perimeter_has_auth }}
+          PERIMETER_HAS_OAUTH: ${{ needs.e2e-test-plan.outputs.perimeter_has_oauth }}
         run: |
           set -euo pipefail
           node scripts/ci/affected-pr-gate.mjs 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"

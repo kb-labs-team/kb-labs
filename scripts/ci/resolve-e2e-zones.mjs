@@ -21,11 +21,40 @@ const SHARED_PERIMETER_PREFIXES = [
   'services/marketplace/core/',
   'core/plugin-execution/',
 ];
-const PERIMETER_DOCKER_ORDER = ['gateway', 'services'];
+const MARKETPLACE_REGISTRY_PREFIXES = [
+  'services/marketplace-registry/',
+  'e2e/marketplace-registry/',
+];
+const MARKETPLACE_PREFIXES = [
+  'services/marketplace/',
+  'e2e/marketplace/',
+];
+const MARKETPLACE_EXCLUDED_PREFIXES = [
+  'services/marketplace/ui/',
+];
+const PLUGINS_E2E_PREFIXES = [
+  'core/plugin-execution/',
+  'core/plugin-execution-factory/',
+  'plugins/quality/',
+  'plugins/commit/',
+  'plugins/review/',
+  'plugins/scaffold/',
+  'e2e/plugins/',
+];
+const OAUTH_E2E_PREFIXES = [
+  'services/gateway/auth/',
+  'e2e/auth/specs-oauth/',
+  'e2e/auth/oauth-nginx.conf',
+  'e2e/auth/playwright.oauth.config.ts',
+  'e2e/oidc-idp/',
+  'e2e/docker-compose.oauth-ci.yml',
+];
+const PERIMETER_DOCKER_ORDER = ['gateway', 'services', 'marketplace', 'marketplace-registry', 'plugins'];
 
 export function resolvePerimeterE2E(changes) {
   const generic = new Set();
   let hasAuth = false;
+  let hasOauth = false;
   for (const change of changes ?? []) {
     if (!change || !Array.isArray(change.paths)) continue;
     for (const file of change.paths) {
@@ -34,7 +63,22 @@ export function resolvePerimeterE2E(changes) {
         generic.add('gateway');
         generic.add('services');
         hasAuth = true;
-        continue;
+      }
+      if (MARKETPLACE_REGISTRY_PREFIXES.some((prefix) => file.startsWith(prefix))) {
+        generic.add('marketplace-registry');
+        generic.add('marketplace');
+      }
+      if (
+        MARKETPLACE_PREFIXES.some((prefix) => file.startsWith(prefix)) &&
+        !MARKETPLACE_EXCLUDED_PREFIXES.some((prefix) => file.startsWith(prefix))
+      ) {
+        generic.add('marketplace');
+      }
+      if (PLUGINS_E2E_PREFIXES.some((prefix) => file.startsWith(prefix))) {
+        generic.add('plugins');
+      }
+      if (OAUTH_E2E_PREFIXES.some((prefix) => file.startsWith(prefix))) {
+        hasOauth = true;
       }
       if (file.startsWith('e2e/auth/')) hasAuth = true;
       if (file.startsWith('e2e/gateway/')) generic.add('gateway');
@@ -43,9 +87,10 @@ export function resolvePerimeterE2E(changes) {
   }
   const perimeterGeneric = PERIMETER_DOCKER_ORDER.filter((suite) => generic.has(suite));
   return {
-    perimeter_auto_e2e: perimeterGeneric.length > 0 || hasAuth,
+    perimeter_auto_e2e: perimeterGeneric.length > 0 || hasAuth || hasOauth,
     perimeter_generic: perimeterGeneric,
     perimeter_has_auth: hasAuth,
+    perimeter_has_oauth: hasOauth,
   };
 }
 
@@ -176,6 +221,7 @@ export function markdown(plan, baseRef) {
     const suites = [
       ...plan.perimeter.perimeter_generic.map((suite) => `\`e2e-${suite}\``),
       ...(plan.perimeter.perimeter_has_auth ? ['`e2e-auth`'] : []),
+      ...(plan.perimeter.perimeter_has_oauth ? ['`e2e-oauth`'] : []),
     ];
     lines.push('', '### Automatic perimeter E2E (PR without `full-ci`)', '', `- Runs automatically on \`pull_request\`: ${suites.join(', ')}`);
   }

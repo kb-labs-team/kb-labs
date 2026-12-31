@@ -203,14 +203,15 @@ test('PR heavy suites stay opt-in except targeted perimeter E2E on non-draft pul
   for (const id of ['affected-release-preflight', 'e2e-platform', 'launcher-e2e']) {
     assert.match(ciPr.jobs[id].if, /full-ci/, `${id} must stay opt-in via full-ci`);
   }
-  for (const id of ['affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth']) {
+  for (const id of ['affected-e2e-prepare', 'affected-e2e-docker', 'affected-e2e-auth', 'affected-e2e-oauth']) {
     assert.match(ciPr.jobs[id].if, /github\.event_name == 'pull_request'/, `${id} must never run on merge_group`);
     assert.match(ciPr.jobs[id].if, /!github\.event\.pull_request\.draft/, `${id} must skip on draft PRs`);
     assert.match(ciPr.jobs[id].if, /perimeter_/, `${id} auto-runs for critical perimeter PRs`);
     assert.match(ciPr.jobs[id].if, /!contains\(github\.event\.pull_request\.labels\.\*\.name, 'full-ci'\)/,
       `${id} must skip on full-ci where e2e-platform covers all 13 suites`);
   }
-  assert.equal(ciPr.jobs['affected-e2e-oauth'].if, 'false', 'OAuth runs in e2e-platform on full-ci, not duplicated in affected-e2e-oauth');
+  assert.match(ciPr.jobs['affected-e2e-oauth'].if, /perimeter_has_oauth == 'true'/,
+    'OAuth auto-runs only when perimeter_has_oauth is true on non-draft PRs without full-ci');
 
   const e2ePlatform = workflow('e2e-platform.yml');
   const suites = e2ePlatform.jobs.e2e.strategy.matrix.suite;
