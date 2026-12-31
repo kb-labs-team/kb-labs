@@ -2302,7 +2302,9 @@ export class MarketplaceService implements MarketplaceServiceAPI {
 
     await previous;
     try {
-      return await withMarketplaceMutationFileLock(expectedLockPath, externalLock?.token, action);
+      return await withMarketplaceMutationFileLock(expectedLockPath, externalLock?.token, action, {
+        allowStaleReclaim: scope === 'project',
+      });
     } finally {
       release();
       if (this.mutationTails.get(expectedLockPath) === queuedTail) {
@@ -5458,7 +5460,12 @@ async function resolveMarketplaceMutationLockPath(scopeRoot: string, scope: Mark
   return path.resolve(scopeRoot, '.kb', 'v2', 'marketplace.lock.guard');
 }
 
-async function withMarketplaceMutationFileLock<T>(lockPath: string, externalToken: string | undefined, action: () => Promise<T>): Promise<T> {
+async function withMarketplaceMutationFileLock<T>(
+  lockPath: string,
+  externalToken: string | undefined,
+  action: () => Promise<T>,
+  options?: { allowStaleReclaim?: boolean },
+): Promise<T> {
   await fs.mkdir(path.dirname(lockPath), { recursive: true });
   if (externalToken) {
     const owner = await readMarketplaceMutationOwner(lockPath);
@@ -5477,8 +5484,10 @@ async function withMarketplaceMutationFileLock<T>(lockPath: string, externalToke
       acquired = true;
     } catch (error) {
       if (!isAlreadyExists(error)) { throw error; }
-      const reclaimed = await tryReclaimStaleMutationLock(lockPath);
-      if (reclaimed) { continue; }
+      if (options?.allowStaleReclaim) {
+        const reclaimed = await tryReclaimStaleMutationLock(lockPath);
+        if (reclaimed) { continue; }
+      }
       if (Date.now() >= deadline) { throw marketplaceMutationBusyError(await readMarketplaceMutationOwner(lockPath), lockPath); }
       await new Promise(resolve => { setTimeout(resolve, 50); });
     }
