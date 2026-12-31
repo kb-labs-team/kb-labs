@@ -58,7 +58,6 @@
     "boundaries:check": "./tools/kb-devkit/kb-devkit check",
     "test:checks": "./tools/kb-devkit/kb-devkit run build --no-cache && ./tools/kb-devkit/kb-devkit check --only repository-script-tests",
     "test": "./tools/kb-devkit/kb-devkit run test",
-    "test:catalog": "./tools/kb-devkit/kb-devkit check --only test-catalog",
     "catalog:generate": "node scripts/test-catalog.mjs",
     "tools:rebuild": "bash scripts/rebuild-tool-binaries.sh",
     "type-check": "./tools/kb-devkit/kb-devkit run type-check",

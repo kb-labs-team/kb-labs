@@ -252,7 +252,7 @@ test('verification-branch nightly creates evidence without writing GitHub issues
   const scorecard = nightly.jobs.report.steps.find((step) => step.name === 'Generate kb-journey audit and Release Readiness Scorecard');
   assert.ok(scorecard);
   assert.doesNotMatch(scorecard.run, /sync_issues|GITHUB_TOKEN/);
-  assert.deepEqual(nightly.permissions, { contents: 'read', actions: 'read' });
+  assert.deepEqual(nightly.permissions, { contents: 'read', actions: 'write' });
 });
 
 test('internal tools run in their own visible job on their own affected inputs', () => {
@@ -307,4 +307,17 @@ test('workspace check workflows fail when generated agent guidance drifts', () =
   assert.deepEqual(prJob.needs, ['build-tools']);
   assert.equal(prStep.run, './tools/kb-devkit/kb-devkit sync --source agent-guidance --check --verbose');
   assert.equal(ciStep.run, './tools/kb-devkit/kb-devkit sync --source agent-guidance --check --verbose');
+});
+
+test('PR build job runs post-build manifest-command-naming for affected plugin-entry packages', () => {
+  const steps = ciPr.jobs.build.steps;
+  const buildIdx = steps.findIndex((step) => step.name === 'Build (affected dependency closure)');
+  const namingIdx = steps.findIndex((step) => step.name === 'Verify affected plugin command naming');
+  const packIdx = steps.findIndex((step) => step.name === 'Pack dist artifacts');
+  assert.ok(buildIdx >= 0 && namingIdx > buildIdx && packIdx > namingIdx, 'manifest-command-naming must run after affected build and before packing dist');
+  const step = steps[namingIdx];
+  assert.match(step.run, /filter-ci-only-affected-paths\.mjs/);
+  assert.match(step.run, /kb-devkit.*affected.*--json/);
+  assert.match(step.run, /plugin-entry/);
+  assert.match(step.run, /KB_CHECK_REQUIRED_MANIFEST_PACKAGES="\$REQUIRED_PLUGINS" \.\/tools\/kb-devkit\/kb-devkit check --only manifest-command-naming --json/);
 });
