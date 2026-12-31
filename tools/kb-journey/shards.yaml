@@ -32,6 +32,7 @@ shards:
       - suites/cli/local-plugin-dx-and-versioning.journey.yaml
       - suites/cli/marketplace-unified-cli.journey.yaml
       - suites/plugins/local-plugin-loop.journey.yaml
+      - suites/plugins/external-author-hub-loop.journey.yaml
       - suites/plugins/marketplace-rbac-and-registry.journey.yaml
       - suites/plugins/marketplace-trust-and-sources.journey.yaml
       - suites/plugins/project-plugin-isolation.journey.yaml
