@@ -2499,7 +2499,14 @@ export async function createWorkflowWorker(
           clearTimeout(timer);
           timer = undefined;
         }
-        timer = setTimeout(() => settle({ kind: currentKind }), Math.max(0, delayMs));
+        timer = setTimeout(() => {
+          const remaining = handle.deadlineAt - Date.now();
+          if (currentKind === "work" && remaining > 0) {
+            armTimer(remaining);
+            return;
+          }
+          settle({ kind: currentKind });
+        }, Math.max(0, delayMs));
         timer.unref?.();
       };
 
