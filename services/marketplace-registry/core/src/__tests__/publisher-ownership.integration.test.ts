@@ -3,9 +3,8 @@ import { InMemoryCache, InMemoryStorage } from '@kb-labs/core-platform/inmemory'
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import type { PublishRequest } from '@kb-labs/marketplace-registry-contracts';
 import { RegistryService } from '../registry-service.js';
+import { makeValidTarballForPublish } from './test-tarball-helper.js';
 
-const TARBALL_V1 = Buffer.from('fake-tarball-v1');
-const TARBALL_V2 = Buffer.from('fake-tarball-v2');
 const ALICE_PRINCIPAL = 'user:tenant-1:usr_alice';
 const BOB_PRINCIPAL = 'user:tenant-1:usr_bob';
 
@@ -27,6 +26,10 @@ function makePublishReq(
   };
 }
 
+function tarballFor(req: PublishRequest, tag = 'v1'): Buffer {
+  return makeValidTarballForPublish(req, [{ name: 'package/dist/index.js', content: `export const tag = ${JSON.stringify(tag)};\n` }]);
+}
+
 function makeService(storage: InMemoryStorage, cache: InMemoryCache): RegistryService {
   return new RegistryService({
     storage,
@@ -43,15 +46,19 @@ describe('RegistryPublisherPrincipal ownership isolation & migration (P0.1)', ()
     const cache = new InMemoryCache();
     const svc = makeService(storage, cache);
 
-    await svc.publish(TARBALL_V1, makePublishReq('alice', 'secret-tool', '1.0.0', 'private'), 'alice', ALICE_PRINCIPAL);
-    await svc.publish(TARBALL_V1, makePublishReq('alice', 'public-tool', '1.0.0', 'public'), 'alice', ALICE_PRINCIPAL);
+    const reqSecret1 = makePublishReq('alice', 'secret-tool', '1.0.0', 'private');
+    const reqPublic1 = makePublishReq('alice', 'public-tool', '1.0.0', 'public');
+    const reqSecret11 = makePublishReq('alice', 'secret-tool', '1.1.0', 'private');
+    const reqHijacked = makePublishReq('alice', 'hijacked', '1.0.0', 'public');
+    await svc.publish(tarballFor(reqSecret1, 'v1'), reqSecret1, 'alice', ALICE_PRINCIPAL);
+    await svc.publish(tarballFor(reqPublic1, 'v1'), reqPublic1, 'alice', ALICE_PRINCIPAL);
 
     // Same-tenant Bob cannot publish under Alice's handle
     await expect(
-      svc.publish(TARBALL_V2, makePublishReq('alice', 'secret-tool', '1.1.0', 'private'), 'alice', BOB_PRINCIPAL),
+      svc.publish(tarballFor(reqSecret11, 'v2'), reqSecret11, 'alice', BOB_PRINCIPAL),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(
-      svc.publish(TARBALL_V1, makePublishReq('alice', 'hijacked', '1.0.0', 'public'), 'alice', BOB_PRINCIPAL),
+      svc.publish(tarballFor(reqHijacked, 'v1'), reqHijacked, 'alice', BOB_PRINCIPAL),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
     // Bob's listByAuthor never includes Alice's packages
@@ -93,9 +100,11 @@ describe('RegistryPublisherPrincipal ownership isolation & migration (P0.1)', ()
     const replicaA = makeService(storage, new InMemoryCache());
     const replicaB = makeService(storage, new InMemoryCache());
 
+    const reqA = makePublishReq('alice', 'pkg-a', '1.0.0', 'public');
+    const reqB = makePublishReq('alice', 'pkg-b', '1.0.0', 'public');
     const results = await Promise.allSettled([
-      replicaA.publish(TARBALL_V1, makePublishReq('alice', 'pkg-a', '1.0.0', 'public'), 'alice', ALICE_PRINCIPAL),
-      replicaB.publish(TARBALL_V1, makePublishReq('alice', 'pkg-b', '1.0.0', 'public'), 'alice', BOB_PRINCIPAL),
+      replicaA.publish(tarballFor(reqA, 'v1'), reqA, 'alice', ALICE_PRINCIPAL),
+      replicaB.publish(tarballFor(reqB, 'v1'), reqB, 'alice', BOB_PRINCIPAL),
     ]);
 
     const fulfilled = results.filter((r) => r.status === 'fulfilled');
@@ -117,11 +126,13 @@ describe('RegistryPublisherPrincipal ownership isolation & migration (P0.1)', ()
 
     // Fresh RegistryService instance with cold cache honors persisted handle ownership
     const restarted = makeService(storage, new InMemoryCache());
+    const reqC = makePublishReq('alice', 'pkg-c', '1.0.0', 'public');
+    const reqD = makePublishReq('alice', 'pkg-d', '1.0.0', 'public');
     await expect(
-      restarted.publish(TARBALL_V1, makePublishReq('alice', 'pkg-c', '1.0.0', 'public'), 'alice', loserPrincipal),
+      restarted.publish(tarballFor(reqC, 'v1'), reqC, 'alice', loserPrincipal),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(
-      restarted.publish(TARBALL_V1, makePublishReq('alice', 'pkg-d', '1.0.0', 'public'), 'alice', winnerPrincipal),
+      restarted.publish(tarballFor(reqD, 'v1'), reqD, 'alice', winnerPrincipal),
     ).resolves.toMatchObject({ handle: 'alice', name: 'pkg-d' });
   });
 
@@ -132,7 +143,8 @@ describe('RegistryPublisherPrincipal ownership isolation & migration (P0.1)', ()
     const svc = makeService(storage, cache);
 
     // Seed legacy package owned by raw tenantId
-    await svc.publish(TARBALL_V1, makePublishReq('legacy-org', 'old-plugin', '1.0.0', 'private'), 'legacy-org', 'tenant-legacy');
+    const reqOld1 = makePublishReq('legacy-org', 'old-plugin', '1.0.0', 'private');
+    await svc.publish(tarballFor(reqOld1, 'v1'), reqOld1, 'legacy-org', 'tenant-legacy');
 
     // Simulate crash right after meta.json migration, before _handles/legacy-org.json update
     const origWrite = storage.write.bind(storage);
@@ -172,11 +184,12 @@ describe('RegistryPublisherPrincipal ownership isolation & migration (P0.1)', ()
     expect((entry as { legacyAuthorNamespaceId?: string } | null)?.legacyAuthorNamespaceId).toBe('tenant-legacy');
 
     // Old tenantId can no longer mutate; migrated principal can
+    const reqOld11 = makePublishReq('legacy-org', 'old-plugin', '1.1.0', 'private');
     await expect(
-      restarted.publish(TARBALL_V2, makePublishReq('legacy-org', 'old-plugin', '1.1.0', 'private'), 'legacy-org', 'tenant-legacy'),
+      restarted.publish(tarballFor(reqOld11, 'v2'), reqOld11, 'legacy-org', 'tenant-legacy'),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(
-      restarted.publish(TARBALL_V2, makePublishReq('legacy-org', 'old-plugin', '1.1.0', 'private'), 'legacy-org', 'user:tenant-legacy:usr_owner'),
+      restarted.publish(tarballFor(reqOld11, 'v2'), reqOld11, 'legacy-org', 'user:tenant-legacy:usr_owner'),
     ).resolves.toMatchObject({ handle: 'legacy-org', name: 'old-plugin', version: '1.1.0' });
 
     const ownerRecord = await storage.read('marketplace-registry/_handles/legacy-org.json');

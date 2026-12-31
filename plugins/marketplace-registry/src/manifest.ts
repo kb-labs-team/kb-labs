@@ -44,9 +44,16 @@ export const manifest = {
         path: 'hub publish',
         category: 'Registry',
         operationType: 'mutate' as const,
-        describe: 'Publish plugin to KB Labs Registry',
+        describe: 'Publish plugin or adapter to KB Labs Registry',
         handler: './commands/publish.js#default',
-        flags: REGISTRY_FLAGS,
+        flags: [
+          ...REGISTRY_FLAGS,
+          { name: 'private', type: 'boolean', description: 'Publish as a private package' },
+          { name: 'path', type: 'string', description: 'Path to package root directory (defaults to cwd)' },
+          { name: 'meta-only', type: 'boolean', description: 'Update package metadata only without uploading a tarball' },
+          { name: 'channel', type: 'string', description: 'Target release channel (stable, canary, candidate)' },
+          { name: 'notes', type: 'string', description: 'Optional explicit release notes (<= 16384 chars)' },
+        ],
         permissions: pluginPermissions,
       },
       {
