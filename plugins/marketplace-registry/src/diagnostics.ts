@@ -260,6 +260,16 @@ export function classifyRegistryHttpError(
     );
   }
 
+  if (remoteCode === 'INVALID_CHANNEL') {
+    return new GatewayApiError(
+      createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+        message: remoteMessage ?? 'Invalid release channel.',
+        hint: remoteHint ?? "Use one of: 'stable', 'canary', 'candidate'.",
+        details: { field: 'channel' },
+      }),
+    );
+  }
+
   if (remoteCode && ARCHIVE_ERROR_CODES.has(remoteCode)) {
     return new GatewayApiError(
       createErrorEnvelope('KB_MARKETPLACE_PACKAGE_INVALID', {
@@ -290,7 +300,28 @@ export function classifyRegistryHttpError(
     );
   }
 
-  if (remoteCode === 'KB_SERVICE_UNAVAILABLE' || status === 503) {
+  if (remoteCode === 'QUOTA_EXCEEDED') {
+    return new GatewayApiError(
+      createErrorEnvelope('KB_MARKETPLACE_PACKAGE_INVALID', {
+        message: remoteMessage ?? 'Registry quota exceeded for this account or package.',
+        hint:
+          remoteHint
+          ?? 'Remove unnecessary artifacts or contact the Registry operator to request a higher quota.',
+      }),
+    );
+  }
+
+  if (remoteCode === 'REGISTRY_CAPACITY_EXCEEDED' || status === 507) {
+    return new GatewayApiError(
+      createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+        message: remoteMessage ?? `Registry ${origin} has reached its storage capacity limit (HTTP 507).`,
+        hint: remoteHint ?? 'Publishing is temporarily paused while storage capacity is expanded.',
+        details: { service: 'hub-registry' },
+      }),
+    );
+  }
+
+  if (remoteCode === 'REGISTRY_PUBLISH_SUSPENDED' || remoteCode === 'KB_SERVICE_UNAVAILABLE' || status === 503) {
     return new GatewayApiError(
       createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
         message: remoteMessage ?? `Registry service ${origin} is temporarily unavailable (HTTP 503).`,
@@ -331,14 +362,18 @@ export function classifyRegistryHttpError(
     );
   }
 
-  if (status === 429 || remoteCode === 'KB_RUNTIME_RATE_LIMITED') {
-    const retryAfter =
-      typeof remote?.details?.retryAfter === 'string' ? remote.details.retryAfter : '60';
+  if (status === 429 || remoteCode === 'KB_RUNTIME_RATE_LIMITED' || remoteCode === 'RATE_LIMITED') {
+    const rawRetry =
+      typeof remote?.details?.retryAfter === 'string'
+        ? remote.details.retryAfter
+        : typeof (payload as { retryAfter?: unknown } | null)?.retryAfter === 'number'
+          ? String((payload as { retryAfter: number }).retryAfter)
+          : '60';
     return new GatewayApiError(
       createErrorEnvelope('KB_RUNTIME_RATE_LIMITED', {
         message: remoteMessage ?? 'Too many requests to Registry. Please wait and try again.',
-        hint: remoteHint ?? `Retry after ${retryAfter}s.`,
-        details: { retryAfter },
+        hint: remoteHint ?? `Retry after ${rawRetry}s.`,
+        details: { retryAfter: rawRetry },
       }),
     );
   }

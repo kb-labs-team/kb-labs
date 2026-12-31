@@ -23,8 +23,9 @@ export function createTestTarball(
     { name: 'package/package.json', content: Buffer.from(JSON.stringify(pkgJson, null, 2)) },
   ]
 
-  if (opts.manifest) {
-    const manifest = opts.manifest === true ? defaultManifest(pkgJson) : opts.manifest
+  const includeManifest = opts.manifest ?? true
+  if (includeManifest) {
+    const manifest = includeManifest === true ? defaultManifest(pkgJson) : includeManifest
     files.push({
       name: 'package/kb.plugin.json',
       content: Buffer.from(JSON.stringify(manifest, null, 2)),

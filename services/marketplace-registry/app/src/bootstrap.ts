@@ -24,6 +24,18 @@ function parseCsvEnv(value: string | undefined): string[] | undefined {
   return entries.length > 0 ? entries : undefined;
 }
 
+function parsePositiveIntEnv(value: string | undefined): number | undefined {
+  if (!value) { return undefined; }
+  const parsed = Number.parseInt(value.trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function parseNonNegativeIntEnv(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === '') { return undefined; }
+  const parsed = Number.parseInt(value.trim(), 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
 async function main(): Promise<void> {
   await runService({
     appId: "marketplace-registry",
@@ -39,6 +51,11 @@ async function main(): Promise<void> {
     async setup({ platform, logger, port, host, platformRoot }) {
       void platformRoot; // reserved for future per-project scoping
 
+      const maxOfficialTarballBytes = parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_OFFICIAL_TARBALL_BYTES);
+      const maxTarballBytes = parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_TARBALL_BYTES);
+      const maxUploadBytes = Math.max(maxOfficialTarballBytes ?? 50 * 1024 * 1024, maxTarballBytes ?? 15 * 1024 * 1024);
+      const maxMutationsPerAuthorPerMinute = parseNonNegativeIntEnv(process.env.KB_REGISTRY_MAX_MUTATIONS_PER_MINUTE);
+
       const service = new RegistryService({
         storage: platform.storage,
         cache: platform.cache,
@@ -48,6 +65,38 @@ async function main(): Promise<void> {
         officialNamespaces: parseCsvEnv(process.env.KB_REGISTRY_OFFICIAL_NAMESPACES),
         officialPublisherNamespaces: parseCsvEnv(process.env.KB_REGISTRY_OFFICIAL_PUBLISHER_NAMESPACES),
         siteUrl: process.env.KB_SITE_URL ?? "https://kblabs.ru",
+        limits: {
+          ...(maxTarballBytes !== undefined ? { maxTarballBytes } : {}),
+          ...(maxOfficialTarballBytes !== undefined ? { maxOfficialTarballBytes } : {}),
+          ...(parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_UNCOMPRESSED_BYTES) !== undefined
+            ? { maxUncompressedBytes: parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_UNCOMPRESSED_BYTES) }
+            : {}),
+          ...(parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_ARCHIVE_ENTRIES) !== undefined
+            ? { maxArchiveEntries: parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_ARCHIVE_ENTRIES) }
+            : {}),
+          ...(parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_PACKAGES_PER_AUTHOR) !== undefined
+            ? { maxPackagesPerAuthor: parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_PACKAGES_PER_AUTHOR) }
+            : {}),
+          ...(parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_VERSIONS_PER_PACKAGE) !== undefined
+            ? { maxVersionsPerPackage: parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_VERSIONS_PER_PACKAGE) }
+            : {}),
+          ...(parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_AUTHOR_BYTES) !== undefined
+            ? { maxTotalBytesPerAuthor: parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_AUTHOR_BYTES) }
+            : {}),
+          ...(parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_TOTAL_BYTES) !== undefined
+            ? { maxTotalRegistryBytes: parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_TOTAL_BYTES) }
+            : {}),
+          ...(parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_PUBLISHES_PER_HOUR) !== undefined
+            ? { maxPublishesPerAuthorPerHour: parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_PUBLISHES_PER_HOUR) }
+            : {}),
+          ...(parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_PUBLISHES_PER_DAY) !== undefined
+            ? { maxPublishesPerAuthorPerDay: parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_PUBLISHES_PER_DAY) }
+            : {}),
+          ...(parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_GLOBAL_PUBLISHES_PER_HOUR) !== undefined
+            ? { maxGlobalPublishesPerHour: parsePositiveIntEnv(process.env.KB_REGISTRY_MAX_GLOBAL_PUBLISHES_PER_HOUR) }
+            : {}),
+          publishSuspended: () => process.env.KB_REGISTRY_SUSPEND_PUBLISH === 'true',
+        },
       });
 
       const internalSecret = requireEnvironmentSecret("GATEWAY_INTERNAL_SECRET");
@@ -58,6 +107,8 @@ async function main(): Promise<void> {
         logger: platform.logger,
         registry: service,
         internalSecret,
+        maxUploadBytes,
+        ...(maxMutationsPerAuthorPerMinute !== undefined ? { maxMutationsPerAuthorPerMinute } : {}),
       });
       await server.listen(getListenOptions(port, host));
 

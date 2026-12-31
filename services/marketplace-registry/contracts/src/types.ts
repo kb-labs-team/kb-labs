@@ -450,6 +450,10 @@ export interface PublishRequest {
   primaryKind: EntityKind;
   /** Target release channel (defaults to 'stable'). */
   channel?: RegistryChannel;
+  /** Optional explicit release notes supplied via `--notes`. */
+  releaseNotes?: string;
+  /** Optional declarative archive descriptor cross-checked against `kb.registry.json` and `package.json`. */
+  descriptor?: RegistryArchiveDescriptor;
 }
 
 export interface PublishResponse {

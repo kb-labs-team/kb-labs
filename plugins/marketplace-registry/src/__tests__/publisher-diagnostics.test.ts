@@ -565,6 +565,41 @@ describe('Hub publisher CLI UX, anti-confusion diagnostics, and distributed pers
     expect(unavailable.envelope.code).toBe('KB_SERVICE_UNAVAILABLE');
     expect(unavailable.envelope.message).toBe('Paused');
     expect(unavailable.envelope.hint).toBe('Retry later.');
+
+    const quota = classifyRegistryHttpError(422, hubOrigin, '/packages/publish', {
+      code: 'QUOTA_EXCEEDED',
+      message: 'Author reached max packages (25).',
+    });
+    expect(quota.envelope.code).toBe('KB_MARKETPLACE_PACKAGE_INVALID');
+    expect(quota.envelope.message).toContain('25');
+
+    const capacity = classifyRegistryHttpError(507, hubOrigin, '/packages/publish', {
+      code: 'REGISTRY_CAPACITY_EXCEEDED',
+      message: 'Capacity exceeded.',
+    });
+    expect(capacity.envelope.code).toBe('KB_SERVICE_UNAVAILABLE');
+
+    const suspended = classifyRegistryHttpError(503, hubOrigin, '/packages/publish', {
+      code: 'REGISTRY_PUBLISH_SUSPENDED',
+      message: 'Publishing suspended.',
+    });
+    expect(suspended.envelope.code).toBe('KB_SERVICE_UNAVAILABLE');
+
+    const limited = classifyRegistryHttpError(429, hubOrigin, '/packages/publish', {
+      code: 'RATE_LIMITED',
+      message: 'Too many publishes.',
+      retryAfter: 120,
+    });
+    expect(limited.envelope.code).toBe('KB_RUNTIME_RATE_LIMITED');
+    expect(limited.envelope.details).toMatchObject({ retryAfter: '120' });
+
+    const invalidChannel = classifyRegistryHttpError(422, hubOrigin, '/packages/publish', {
+      code: 'INVALID_CHANNEL',
+      message: "Invalid release channel 'beta'",
+      hint: "Use one of: 'stable', 'canary', 'candidate'.",
+    });
+    expect(invalidChannel.envelope.code).toBe('KB_RUNTIME_INPUT_INVALID');
+    expect(invalidChannel.envelope.hint).toContain('candidate');
   });
 
   it('fails fast in non-TTY mode and preserves strict positional recovery stdin lines', async () => {

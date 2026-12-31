@@ -1,9 +1,13 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mockCLIInput, createCapturedUI, createMockContext } from '@kb-labs/sdk/testing';
 
 // Mock packer — avoids execa + node:fs built-ins
 vi.mock('../../../src/pack-plugin.js', () => ({
   packPlugin: vi.fn(),
+  embedRegistryDescriptor: vi.fn((tarball: Buffer) => tarball),
 }));
 
 // Mock registry HTTP client (includes resolveRegistryHandle — credential provider chain)
@@ -129,7 +133,7 @@ describe('marketplace:publish', () => {
     expect(mockedPackPlugin).not.toHaveBeenCalled();
   });
 
-  it('PB-07: --meta-only patches metadata, no tarball upload', async () => {
+  it('PB-07: --meta-only patches only allowlisted descriptive metadata, no tarball upload', async () => {
     mockedPatch.mockResolvedValue(undefined);
     const { ui, captured } = createCapturedUI();
     const ctx = createCtxWithHandle(ui);
@@ -138,7 +142,19 @@ describe('marketplace:publish', () => {
     expect(result).toBeUndefined();
     expect(mockedPackPlugin).not.toHaveBeenCalled();
     expect(mockedPostMultipart).not.toHaveBeenCalled();
-    expect(mockedPatch).toHaveBeenCalled();
+    expect(mockedPatch).toHaveBeenCalledWith(
+      '/packages/kirill/my-plugin/meta',
+      expect.objectContaining({ description: 'Test plugin' }),
+      expect.anything(),
+    );
+    const sentBody = mockedPatch.mock.calls[0]?.[1] as Record<string, unknown>;
+    const allowed = new Set(['description', 'readme', 'keywords', 'homepage', 'repository', 'license', 'author']);
+    expect(Object.keys(sentBody).every((k) => allowed.has(k))).toBe(true);
+    expect(sentBody).not.toHaveProperty('name');
+    expect(sentBody).not.toHaveProperty('identity');
+    expect(sentBody).not.toHaveProperty('version');
+    expect(sentBody).not.toHaveProperty('permissions');
+    expect(sentBody).not.toHaveProperty('commands');
     expect(captured.success.length).toBeGreaterThan(0);
   });
 
@@ -164,6 +180,7 @@ describe('marketplace:publish', () => {
       name: '@scope/my-plugin',
       version: '1.0.0',
       description: 'Scoped plugin',
+      keywords: ['scoped'],
       kb: { manifest: { id: '@scope/my-plugin' } },
     }) as any);
     mockedPatch.mockResolvedValue(undefined);
@@ -175,9 +192,12 @@ describe('marketplace:publish', () => {
 
     expect(mockedPatch).toHaveBeenCalledWith(
       '/packages/kirill/%40scope%2Fmy-plugin/meta',
-      expect.objectContaining({ name: '@scope/my-plugin' }),
+      expect.objectContaining({ description: 'Scoped plugin', keywords: ['scoped'] }),
       expect.anything(),
     );
+    const sentBody = mockedPatch.mock.calls[0]?.[1] as Record<string, unknown>;
+    const allowed = new Set(['description', 'readme', 'keywords', 'homepage', 'repository', 'license', 'author']);
+    expect(Object.keys(sentBody).every((k) => allowed.has(k))).toBe(true);
   });
 
   it('PB-08: packPlugin failure — exitCode 1, error shown', async () => {
@@ -231,5 +251,145 @@ describe('marketplace:publish', () => {
     await publishCommand.execute(ctx, mockCLIInput({ flags: { path: 'my-plugin' } }));
 
     expect(mockedPackPlugin).toHaveBeenCalledWith('/workspace/my-plugin');
+  });
+
+  it('PB-13: embeds declarative descriptor and forwards --notes and --channel', async () => {
+    const { ui } = createCapturedUI();
+    const ctx = createCtxWithHandle(ui);
+    await publishCommand.execute(ctx, mockCLIInput({
+      flags: { notes: 'Initial release notes', channel: 'candidate' },
+    }));
+
+    const embedSpy = vi.mocked(packModule.embedRegistryDescriptor);
+    expect(embedSpy).toHaveBeenCalledWith(
+      FAKE_TARBALL,
+      expect.objectContaining({
+        schemaVersion: 1,
+        packageName: 'my-plugin',
+        version: '1.0.0',
+        identity: '@kb-labs/test',
+        primaryKind: 'plugin',
+      }),
+    );
+    const fields = mockedPostMultipart.mock.calls[0]?.[2];
+    const parsed = JSON.parse(fields!.meta!);
+    expect(parsed.releaseNotes).toBe('Initial release notes');
+    expect(parsed.channel).toBe('candidate');
+    expect(parsed.descriptor).toMatchObject({
+      schemaVersion: 1,
+      identity: '@kb-labs/test',
+      primaryKind: 'plugin',
+    });
+  });
+
+  it('PB-14: rejects unresolved workspace:/link:/file: dependencies before packing', async () => {
+    mockedReadFile.mockResolvedValue(JSON.stringify({
+      name: 'my-plugin',
+      version: '1.0.0',
+      kb: { manifest: { id: '@alice/my-plugin' } },
+      dependencies: { '@kb-labs/sdk': 'workspace:*' },
+    }) as any);
+    const { ui } = createCapturedUI();
+    const ctx = createCtxWithHandle(ui);
+    const result = await publishCommand.execute(ctx, mockCLIInput({ flags: {} }));
+
+    expect(result).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/) } });
+    expect(mockedPackPlugin).not.toHaveBeenCalled();
+  });
+
+  it('PB-15: requires compiled manifest file path for adapters and rejects inline adapter objects', async () => {
+    // Inline object rejected before packing (matches Registry archive-inspector contract)
+    mockedReadFile.mockResolvedValue(JSON.stringify({
+      name: 'my-adapter',
+      version: '1.0.0',
+      kb: { adapter: { manifest: { id: '@alice/my-adapter', permissions: ['network:read'] } } },
+    }) as any);
+    const { ui: inlineUi } = createCapturedUI();
+    const inlineResult = await publishCommand.execute(createCtxWithHandle(inlineUi), mockCLIInput({ flags: {} }));
+    expect(inlineResult).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/) } });
+    expect(mockedPackPlugin).not.toHaveBeenCalled();
+
+    // Real compiled adapter manifest file succeeds and extracts permissions
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-adapter-pub-'));
+    try {
+      await fs.mkdir(path.join(tmpDir, 'dist'), { recursive: true });
+      await fs.writeFile(
+        path.join(tmpDir, 'dist', 'manifest.js'),
+        "export const manifest = { id: '@alice/my-adapter', version: '1.0.0', permissions: ['network:read'] };\n",
+        'utf8',
+      );
+      mockedReadFile.mockResolvedValue(JSON.stringify({
+        name: 'my-adapter',
+        version: '1.0.0',
+        kb: { adapter: { manifest: './dist/manifest.js' } },
+      }) as any);
+      const { ui } = createCapturedUI();
+      await publishCommand.execute(createCtxWithHandle(ui, tmpDir), mockCLIInput({ flags: {} }));
+
+      const fields = mockedPostMultipart.mock.calls[0]?.[2];
+      const parsed = JSON.parse(fields!.meta!);
+      expect(parsed.primaryKind).toBe('adapter');
+      expect(parsed.meta.identity).toBe('@alice/my-adapter');
+      expect(parsed.meta.permissions).toEqual(['network:read']);
+      expect(parsed.descriptor).toMatchObject({
+        schemaVersion: 1,
+        primaryKind: 'adapter',
+        identity: '@alice/my-adapter',
+        permissions: ['network:read'],
+      });
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('PB-16: rejects overly long --notes and invalid --channel before packing', async () => {
+    const { ui } = createCapturedUI();
+    const ctx = createCtxWithHandle(ui);
+    const notesRes = await publishCommand.execute(ctx, mockCLIInput({ flags: { notes: 'x'.repeat(16_385) } }));
+    expect(notesRes).toMatchObject({ ok: false, error: { code: expect.stringMatching(/^KB_/) } });
+    expect(mockedPackPlugin).not.toHaveBeenCalled();
+
+    const channelRes = await publishCommand.execute(ctx, mockCLIInput({ flags: { channel: 'beta' } }));
+    expect(channelRes).toMatchObject({
+      ok: false,
+      error: {
+        code: expect.stringMatching(/^KB_/),
+        hint: expect.stringContaining('candidate'),
+      },
+    });
+    expect(mockedPackPlugin).not.toHaveBeenCalled();
+  });
+
+  it('PB-17: returns structured validation error for malformed, missing-dep, or exportless compiled manifests', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-bad-manifest-'));
+    try {
+      await fs.mkdir(path.join(tmpDir, 'dist'), { recursive: true });
+      const cases = [
+        { name: 'syntax', code: 'export const manifest = { broken' },
+        { name: 'missing-dep', code: "import 'definitely-missing-pkg-xyz'; export const manifest = { id: '@a/b' };" },
+        { name: 'no-export', code: 'export const somethingElse = 123;' },
+      ];
+      for (const tc of cases) {
+        await fs.writeFile(path.join(tmpDir, 'dist', 'manifest.js'), tc.code, 'utf8');
+        mockedReadFile.mockResolvedValue(JSON.stringify({
+          name: `bad-${tc.name}`,
+          version: '1.0.0',
+          kb: { manifest: './dist/manifest.js' },
+        }) as any);
+        const { ui } = createCapturedUI();
+        const res = await publishCommand.execute(createCtxWithHandle(ui, tmpDir), mockCLIInput({ flags: {} }));
+        expect(res, tc.name).toMatchObject({
+          ok: false,
+          error: {
+            code: expect.stringMatching(/^KB_/),
+            message: expect.any(String),
+            hint: expect.any(String),
+          },
+        });
+        expect(mockedPackPlugin).not.toHaveBeenCalled();
+      }
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

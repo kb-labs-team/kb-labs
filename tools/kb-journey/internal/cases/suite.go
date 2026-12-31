@@ -107,6 +107,28 @@ type Context struct {
 	reportDir   string
 	env         map[string]string
 	secrets     []string
+	cleanups    []func()
+}
+
+// Defer registers a cleanup callback executed in LIFO order when Suite.Run exits,
+// regardless of step failure, cancellation, or partial selection.
+func (c *Context) Defer(fn func()) {
+	if fn == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cleanups = append(c.cleanups, fn)
+}
+
+func (c *Context) runCleanups() {
+	c.mu.Lock()
+	fns := append([]func(){}, c.cleanups...)
+	c.cleanups = nil
+	c.mu.Unlock()
+	for i := len(fns) - 1; i >= 0; i-- {
+		fns[i]()
+	}
 }
 
 // Provide stores a value under key for downstream steps that Require it.
@@ -310,6 +332,7 @@ func (s *Suite) Run(ctx context.Context, cfg RunConfig) (*RunResult, error) {
 		env:        cfg.Env,
 		secrets:    cfg.ExtraSecrets,
 	}
+	defer stepCtx.runCleanups()
 
 	claims := make([]Claim, 0)
 	serviceSteps := make([]ServiceStep, 0, len(s.steps))

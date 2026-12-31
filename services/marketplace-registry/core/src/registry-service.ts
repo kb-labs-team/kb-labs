@@ -24,6 +24,7 @@ import {
   type MarketplaceOutboxRecord,
 } from '@kb-labs/marketplace-registry-contracts';
 import type { EntitySignature } from '@kb-labs/plugin-contracts';
+import { inspectRegistryArchive } from './archive-inspector.js';
 import {
   MarketplaceOutboxStore,
   type OutboxDrainOptions,
@@ -37,7 +38,42 @@ const STORAGE_PREFIX = 'marketplace-registry';
 const CACHE_TTL_META = 5 * 60 * 1000;
 const CACHE_TTL_SEARCH = 60 * 1000;
 const CACHE_TTL_SHARE_DEFAULT = 7 * 24 * 60 * 60 * 1000; // 7 days
-const MAX_TARBALL_SIZE = 50 * 1024 * 1024; // 50 MB
+const MAX_TARBALL_SIZE = 50 * 1024 * 1024; // 50 MB (official ceiling)
+
+/**
+ * Concrete anti-spam, quota, and rate-limit configuration for RegistryService.
+ * Authorized `officialPublisherNamespaces` are exempt from community rate limits
+ * and small community quotas so multi-plugin `@kb-labs/*` release waves never self-throttle.
+ */
+export interface RegistryLimitsConfig {
+  readonly maxTarballBytes: number;
+  readonly maxOfficialTarballBytes: number;
+  readonly maxUncompressedBytes: number;
+  readonly maxArchiveEntries: number;
+  readonly maxPackagesPerAuthor: number;
+  readonly maxVersionsPerPackage: number;
+  readonly maxTotalBytesPerAuthor: number;
+  readonly maxTotalRegistryBytes: number;
+  readonly maxPublishesPerAuthorPerHour: number;
+  readonly maxPublishesPerAuthorPerDay: number;
+  readonly maxGlobalPublishesPerHour: number;
+  readonly publishSuspended: boolean | (() => boolean);
+}
+
+export const DEFAULT_REGISTRY_LIMITS: RegistryLimitsConfig = Object.freeze({
+  maxTarballBytes: 15 * 1024 * 1024, // 15 MB community compressed cap
+  maxOfficialTarballBytes: MAX_TARBALL_SIZE, // 50 MB official compressed cap
+  maxUncompressedBytes: 64 * 1024 * 1024, // 64 MB community uncompressed cap
+  maxArchiveEntries: 2_000, // 2,000 community archive entries
+  maxPackagesPerAuthor: 25,
+  maxVersionsPerPackage: 100,
+  maxTotalBytesPerAuthor: 200 * 1024 * 1024, // 200 MB per community author
+  maxTotalRegistryBytes: 5 * 1024 * 1024 * 1024, // 5 GB global community cap
+  maxPublishesPerAuthorPerHour: 10,
+  maxPublishesPerAuthorPerDay: 30,
+  maxGlobalPublishesPerHour: 100,
+  publishSuspended: false,
+});
 const SHARE_TOKEN_PATTERN = /^kbrt_(?:[a-f0-9]{32}|[A-Za-z0-9_-]{43})$/;
 const SHARE_TOKEN_DIGEST_PREFIX = 'sha256:';
 const MAX_PACKAGE_CACHE_ALIASES = 4096;
@@ -308,6 +344,7 @@ function rejectInvalidMetadata(message: string): never {
   throw Object.assign(new Error(message), { code: 'INVALID_METADATA' });
 }
 
+const MAX_RELEASE_NOTES_LENGTH = 16_384;
 const MAX_META_DESCRIPTION_LENGTH = 2000;
 const MAX_META_README_LENGTH = 256_000;
 const MAX_META_KEYWORDS_COUNT = 32;
@@ -352,6 +389,11 @@ function validatePublishRequest(req: unknown): asserts req is PublishRequest {
   }
   if (req.channel !== undefined) {
     validateChannel(req.channel);
+  }
+  if (req.releaseNotes !== undefined) {
+    if (typeof req.releaseNotes !== 'string' || req.releaseNotes.length > MAX_RELEASE_NOTES_LENGTH) {
+      rejectInvalidMetadata(`releaseNotes must be a string <= ${MAX_RELEASE_NOTES_LENGTH} chars`);
+    }
   }
   if (req.meta.identity !== undefined && typeof req.meta.identity !== 'string') {
     rejectInvalidMetadata('Metadata field identity must be a string');
@@ -426,6 +468,8 @@ export interface RegistryServiceOptions {
   officialPublisherNamespaces?: readonly string[];
   /** Site URL for marketplace pages (e.g. https://kblabs.ru) */
   siteUrl?: string;
+  /** Optional anti-spam, quota, and rate-limit overrides for community publishes. */
+  limits?: Partial<RegistryLimitsConfig>;
 }
 
 export interface RegistryReadAccess {
@@ -443,7 +487,9 @@ export class RegistryService {
   private readonly officialScopes: Set<string>;
   private readonly officialPublisherNamespaces: Set<string>;
   private readonly siteUrl?: string;
+  private readonly limits: RegistryLimitsConfig;
   private readonly publishTails = new Map<string, Promise<void>>();
+  private readonly rateLimitTails = new Map<string, Promise<void>>();
   private readonly packageCacheKeys = new Map<string, string>();
   private readonly outbox: MarketplaceOutboxStore;
 
@@ -460,12 +506,180 @@ export class RegistryService {
       (opts.officialPublisherNamespaces ?? []).map(ns => ns.trim()).filter(Boolean),
     );
     this.siteUrl = opts.siteUrl;
+    this.limits = {
+      ...DEFAULT_REGISTRY_LIMITS,
+      ...opts.limits,
+    };
     this.outbox = new MarketplaceOutboxStore({
       storage: this.storage,
       cache: this.cache,
       storagePrefix: STORAGE_PREFIX,
       logger: this.log,
     });
+  }
+
+  /** Exposed for API-layer mutation rate-limiter exemption checks. */
+  isOfficialPublisherNamespace(publisherId: string): boolean {
+    return this.isOfficialPublisher(publisherId);
+  }
+
+  private isPublishSuspended(): boolean {
+    return typeof this.limits.publishSuspended === 'function'
+      ? this.limits.publishSuspended()
+      : this.limits.publishSuspended;
+  }
+
+  private async incrementRateLimitWindow(
+    key: string,
+    max: number,
+    windowMs: number,
+    nowMs: number,
+  ): Promise<{ allowed: boolean; retryAfter: number }> {
+    const previous = this.rateLimitTails.get(key) ?? Promise.resolve();
+    let release: () => void = () => undefined;
+    const tail = new Promise<void>((resolve) => { release = resolve; });
+    const queuedTail = previous.then(() => tail);
+    this.rateLimitTails.set(key, queuedTail);
+
+    await previous;
+    try {
+      const current = await this.cache.get<number>(key);
+      const count = typeof current === 'number' && Number.isFinite(current) ? current : 0;
+      const elapsedInWindow = nowMs % windowMs;
+      const retryAfter = Math.max(1, Math.ceil((windowMs - elapsedInWindow) / 1000));
+      if (count >= max) {
+        return { allowed: false, retryAfter };
+      }
+      await this.cache.set(key, count + 1, windowMs);
+      return { allowed: true, retryAfter };
+    } finally {
+      release();
+      if (this.rateLimitTails.get(key) === queuedTail) {
+        this.rateLimitTails.delete(key);
+      }
+    }
+  }
+
+  private async enforceCommunityPublishRateLimits(authorNamespaceId: string): Promise<void> {
+    const nowMs = Date.now();
+    const hourMs = 3_600_000;
+    const dayMs = 86_400_000;
+    const hourBucket = Math.floor(nowMs / hourMs);
+    const dayBucket = Math.floor(nowMs / dayMs);
+
+    const checks: Array<{ key: string; max: number; windowMs: number; label: string }> = [
+      {
+        key: `registry:rl:publish:author-hour:${authorNamespaceId}:${hourBucket}`,
+        max: this.limits.maxPublishesPerAuthorPerHour,
+        windowMs: hourMs,
+        label: `author hourly limit (${this.limits.maxPublishesPerAuthorPerHour}/hour)`,
+      },
+      {
+        key: `registry:rl:publish:author-day:${authorNamespaceId}:${dayBucket}`,
+        max: this.limits.maxPublishesPerAuthorPerDay,
+        windowMs: dayMs,
+        label: `author daily limit (${this.limits.maxPublishesPerAuthorPerDay}/day)`,
+      },
+      {
+        key: `registry:rl:publish:global-hour:${hourBucket}`,
+        max: this.limits.maxGlobalPublishesPerHour,
+        windowMs: hourMs,
+        label: `global hourly publish limit (${this.limits.maxGlobalPublishesPerHour}/hour)`,
+      },
+    ];
+
+    for (const check of checks) {
+      if (check.max <= 0) {
+        continue;
+      }
+      const res = await this.incrementRateLimitWindow(check.key, check.max, check.windowMs, nowMs);
+      if (!res.allowed) {
+        throw Object.assign(
+          new Error(`Publish rate limit exceeded: ${check.label}.`),
+          {
+            code: 'RATE_LIMITED',
+            statusCode: 429,
+            retryAfter: res.retryAfter,
+            hint: `Wait ${res.retryAfter}s before publishing again.`,
+          },
+        );
+      }
+    }
+  }
+
+  private async enforceCommunityQuotas(
+    authorNamespaceId: string,
+    existing: StoredRegistryEntry | null,
+    incomingBytes: number,
+  ): Promise<void> {
+    if (existing && existing.versions.length >= this.limits.maxVersionsPerPackage) {
+      throw Object.assign(
+        new Error(
+          `Package ${existing.authorHandle}/${existing.name} reached the maximum version limit (${this.limits.maxVersionsPerPackage}).`,
+        ),
+        {
+          code: 'QUOTA_EXCEEDED',
+          statusCode: 422,
+          hint: 'Publish under a new package or contact the Registry operator to request a higher quota.',
+        },
+      );
+    }
+
+    const entries = await this.loadResolveEntries();
+    let authorPackageCount = 0;
+    let authorBytes = 0;
+    let globalCommunityBytes = 0;
+
+    for (const entry of entries) {
+      if (this.isOfficialPublisher(entry.authorNamespaceId)) {
+        continue;
+      }
+      const entryBytes = entry.versions.reduce((sum, v) => sum + (v.sizeBytes ?? 0), 0);
+      globalCommunityBytes += entryBytes;
+      if (entry.authorNamespaceId === authorNamespaceId) {
+        authorPackageCount += 1;
+        authorBytes += entryBytes;
+      }
+    }
+
+    if (!existing && authorPackageCount >= this.limits.maxPackagesPerAuthor) {
+      throw Object.assign(
+        new Error(
+          `Author reached the maximum package limit (${this.limits.maxPackagesPerAuthor} packages).`,
+        ),
+        {
+          code: 'QUOTA_EXCEEDED',
+          statusCode: 422,
+          hint: 'Update existing packages instead of creating new ones, or contact the Registry operator to request a higher quota.',
+        },
+      );
+    }
+
+    if (authorBytes + incomingBytes > this.limits.maxTotalBytesPerAuthor) {
+      throw Object.assign(
+        new Error(
+          `Author storage quota exceeded (${this.limits.maxTotalBytesPerAuthor} bytes max across all versions).`,
+        ),
+        {
+          code: 'QUOTA_EXCEEDED',
+          statusCode: 422,
+          hint: 'Reduce tarball size or contact the Registry operator to request a higher storage quota.',
+        },
+      );
+    }
+
+    if (globalCommunityBytes + incomingBytes > this.limits.maxTotalRegistryBytes) {
+      throw Object.assign(
+        new Error(
+          `Registry community storage capacity exceeded (${this.limits.maxTotalRegistryBytes} bytes max).`,
+        ),
+        {
+          code: 'REGISTRY_CAPACITY_EXCEEDED',
+          statusCode: 507,
+          hint: 'Publishing is temporarily paused while Registry storage capacity is expanded.',
+        },
+      );
+    }
   }
 
   private isReservedOfficialTarget(authorHandle: string, name: string, identity?: string): boolean {
@@ -604,6 +818,29 @@ export class RegistryService {
     }
     const isOfficialTarget = this.isReservedOfficialTarget(authorHandle, name, req.meta.identity);
     const isOfficialPublisher = this.isOfficialPublisher(authorNamespaceId);
+    if (!isOfficialPublisher && this.isPublishSuspended()) {
+      throw Object.assign(
+        new Error('Community publishing is temporarily suspended.'),
+        {
+          code: 'REGISTRY_PUBLISH_SUSPENDED',
+          statusCode: 503,
+          hint: 'Community publishing is temporarily suspended; downloads and existing packages remain available.',
+        },
+      );
+    }
+    const maxCompressedBytes = isOfficialPublisher
+      ? this.limits.maxOfficialTarballBytes
+      : this.limits.maxTarballBytes;
+    if (tarball.length > maxCompressedBytes) {
+      throw Object.assign(
+        new Error(`Tarball exceeds ${maxCompressedBytes} bytes limit.`),
+        {
+          code: 'TARBALL_TOO_LARGE',
+          statusCode: 422,
+          hint: 'Exclude unnecessary artifacts or reduce package size before publishing again.',
+        },
+      );
+    }
     if (isOfficialTarget && !isOfficialPublisher) {
       throw Object.assign(
         new Error(
@@ -652,8 +889,19 @@ export class RegistryService {
     const channel: RegistryChannel = req.channel ?? 'stable';
     const { name, version } = meta;
 
-    if (tarball.length > MAX_TARBALL_SIZE) {
-      throw Object.assign(new Error('Tarball exceeds 50 MB limit'), { code: 'TARBALL_TOO_LARGE' });
+    const isOfficialPublisher = this.isOfficialPublisher(authorNamespaceId);
+    const maxCompressedBytes = isOfficialPublisher
+      ? this.limits.maxOfficialTarballBytes
+      : this.limits.maxTarballBytes;
+    if (tarball.length > maxCompressedBytes) {
+      throw Object.assign(
+        new Error(`Tarball exceeds ${maxCompressedBytes} bytes limit.`),
+        {
+          code: 'TARBALL_TOO_LARGE',
+          statusCode: 422,
+          hint: 'Exclude unnecessary artifacts or reduce package size before publishing again.',
+        },
+      );
     }
 
     const existing = await this.loadEntry(authorHandle, name);
@@ -671,7 +919,6 @@ export class RegistryService {
           { code: 'VERSION_ALREADY_EXISTS' },
         );
       }
-      await this.ensureHandleOwnerRecord(authorHandle, authorNamespaceId);
     } else {
       const persistedOwner = await this.loadHandleOwner(authorHandle);
       if (persistedOwner && persistedOwner.publisherId !== authorNamespaceId) {
@@ -680,7 +927,37 @@ export class RegistryService {
           { code: 'FORBIDDEN' },
         );
       }
-      if (!persistedOwner) {
+    }
+
+    // Layer 1 anti-spam: enforce rate limits & quotas BEFORE decompressing tarballs
+    // (protects CPU/memory from gunzip spam) and BEFORE any storage write or handle claim.
+    if (!isOfficialPublisher) {
+      await this.enforceCommunityPublishRateLimits(authorNamespaceId);
+      await this.enforceCommunityQuotas(authorNamespaceId, existing, tarball.length);
+    }
+
+    // P0.4: Bounded, strictly non-executing archive inspection BEFORE claiming handles
+    // or writing any tarball, signature, or metadata blobs to storage.
+    await inspectRegistryArchive(tarball, req, {
+      limits: {
+        maxCompressedBytes,
+        maxUncompressedBytes: isOfficialPublisher ? 128 * 1024 * 1024 : this.limits.maxUncompressedBytes,
+        maxEntries: isOfficialPublisher ? 5_000 : this.limits.maxArchiveEntries,
+      },
+    });
+
+    if (existing) {
+      await this.ensureHandleOwnerRecord(authorHandle, authorNamespaceId);
+    } else {
+      const persistedOwner = await this.loadHandleOwner(authorHandle);
+      if (persistedOwner) {
+        if (persistedOwner.publisherId !== authorNamespaceId) {
+          throw Object.assign(
+            new Error(`Namespace ${authorNamespaceId} does not own handle ${authorHandle}`),
+            { code: 'FORBIDDEN' },
+          );
+        }
+      } else {
         const entries = await this.loadResolveEntries();
         const handleOwner = entries.find(candidate => candidate.authorHandle.toLowerCase() === authorHandle.toLowerCase());
         if (handleOwner && handleOwner.authorNamespaceId !== authorNamespaceId) {
@@ -720,6 +997,8 @@ export class RegistryService {
       visibility,
       meta,
       primaryKind,
+      sizeBytes: tarball.length,
+      ...(req.releaseNotes !== undefined ? { releaseNotes: req.releaseNotes } : {}),
       signature,
     };
 

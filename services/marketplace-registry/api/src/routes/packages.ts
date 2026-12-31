@@ -43,7 +43,70 @@ function isRegistryChannel(value: unknown): value is RegistryChannel {
   return typeof value === 'string' && VALID_CHANNELS.has(value as RegistryChannel);
 }
 
-export function registerPackageRoutes(app: FastifyInstance, registry: RegistryService): void {
+export interface RegisterPackageRoutesOptions {
+  /** Maximum upload bytes passed to multipart parser (default: 50 MB). */
+  readonly maxUploadBytes?: number;
+  /** Per-author mutation requests allowed per minute (0 disables; default: 20). */
+  readonly maxMutationsPerAuthorPerMinute?: number;
+}
+
+class MutationRateLimiter {
+  private readonly maxPerMinute: number;
+  private readonly buckets = new Map<string, { bucket: number; count: number }>();
+
+  constructor(maxPerMinute: number) {
+    this.maxPerMinute = maxPerMinute;
+  }
+
+  check(publisherId: string, nowMs: number = Date.now()): void {
+    if (this.maxPerMinute <= 0) {
+      return;
+    }
+    const windowMs = 60_000;
+    const bucket = Math.floor(nowMs / windowMs);
+    const existing = this.buckets.get(publisherId);
+    if (!existing || existing.bucket !== bucket) {
+      // Opportunistic bound on memory if many distinct authors hit the server.
+      if (this.buckets.size > 10_000) {
+        for (const [key, entry] of this.buckets) {
+          if (entry.bucket < bucket) {
+            this.buckets.delete(key);
+          }
+        }
+      }
+      this.buckets.set(publisherId, { bucket, count: 1 });
+      return;
+    }
+    if (existing.count >= this.maxPerMinute) {
+      const retryAfter = Math.max(1, Math.ceil((windowMs - (nowMs % windowMs)) / 1000));
+      throw Object.assign(
+        new Error(`Mutation rate limit exceeded (${this.maxPerMinute}/minute).`),
+        {
+          code: 'RATE_LIMITED',
+          statusCode: 429,
+          retryAfter,
+          hint: `Wait ${retryAfter}s before retrying package mutations.`,
+        },
+      );
+    }
+    existing.count += 1;
+  }
+}
+
+export function registerPackageRoutes(
+  app: FastifyInstance,
+  registry: RegistryService,
+  options: RegisterPackageRoutesOptions = {},
+): void {
+  const maxUploadBytes = options.maxUploadBytes ?? 50 * 1024 * 1024;
+  const mutationLimiter = new MutationRateLimiter(options.maxMutationsPerAuthorPerMinute ?? 20);
+  const enforceMutationLimit = (req: FastifyRequest): void => {
+    const { publisherId } = requireRegistryPublisher(req).registryPublisher;
+    if (registry.isOfficialPublisherNamespace?.(publisherId)) {
+      return;
+    }
+    mutationLimiter.check(publisherId);
+  };
   app.get<{ Querystring: { identity: string; version?: string; channel?: RegistryChannel; token?: string } }>(
     '/api/v1/resolve',
     {
@@ -168,7 +231,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
       return reply.code(400).send({ error: 'Missing X-Author-Handle header' });
     }
 
-    const { tarball, fields } = await parseMultipart(req);
+    const { tarball, fields } = await parseMultipart(req, maxUploadBytes);
     if (!tarball) { return reply.code(400).send({ error: 'Missing tarball file' }); }
     if (!fields.meta) { return reply.code(400).send({ error: 'Missing meta field' }); }
 
@@ -194,6 +257,13 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
         code: 'INVALID_CHANNEL',
         message: `Invalid release channel '${String(parsedMeta.channel)}'`,
         hint: "Use one of: 'stable', 'canary', 'candidate'.",
+      });
+    }
+    if (parsedMeta.releaseNotes !== undefined && (typeof parsedMeta.releaseNotes !== 'string' || parsedMeta.releaseNotes.length > 16_384)) {
+      return reply.code(422).send({
+        error: 'UnprocessableEntity',
+        code: 'INVALID_METADATA',
+        message: 'releaseNotes must be a string <= 16384 chars',
       });
     }
     const metaErr = validateMetaFieldValues(parsedMeta.meta);
@@ -235,6 +305,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
     async (req, reply) => {
       const { handle, name, channel } = req.params;
       const { publisherId } = requireRegistryPublisher(req).registryPublisher;
+      enforceMutationLimit(req);
       await assertOwner(req, registry, handle, name);
       if (!isRegistryChannel(channel)) {
         return reply.code(422).send({
@@ -296,6 +367,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
     { config: { registryAccess: 'publisher' } },
     async (req, reply) => {
       const { handle, name } = req.params;
+      enforceMutationLimit(req);
       await assertOwner(req, registry, handle, name);
       if (req.body !== undefined && !isPlainObject(req.body)) {
         return reply.code(422).send({ error: 'UnprocessableEntity', code: 'INVALID_METADATA', message: 'Metadata update body must be a JSON object' });
@@ -316,6 +388,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
     { config: { registryAccess: 'publisher' } },
     async (req, reply) => {
       const { handle, name, version } = req.params;
+      enforceMutationLimit(req);
       await assertOwner(req, registry, handle, name);
       const { reason } = (req.body as any) ?? {};
       await registry.yank(handle, name, version, reason);
@@ -329,6 +402,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
     { config: { registryAccess: 'publisher' } },
     async (req, reply) => {
       const { handle, name } = req.params;
+      enforceMutationLimit(req);
       await assertOwner(req, registry, handle, name);
       const { message } = (req.body as any) ?? {};
       await registry.deprecate(handle, name, message);
@@ -342,6 +416,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
     { config: { registryAccess: 'publisher' } },
     async (req, reply) => {
       const { handle, name } = req.params;
+      enforceMutationLimit(req);
       await assertOwner(req, registry, handle, name);
       const { namespaceId } = (req.body as any) ?? {};
       if (!namespaceId) { return reply.code(400).send({ error: 'Missing namespaceId' }); }
@@ -356,6 +431,7 @@ export function registerPackageRoutes(app: FastifyInstance, registry: RegistrySe
     { config: { registryAccess: 'publisher' } },
     async (req, reply) => {
       const { handle, name } = req.params;
+      enforceMutationLimit(req);
       await assertOwner(req, registry, handle, name);
       const body = isPlainObject(req.body) ? req.body : {};
       let ttlMs: number | undefined;
