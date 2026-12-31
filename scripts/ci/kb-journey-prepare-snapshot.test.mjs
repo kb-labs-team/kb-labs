@@ -19,6 +19,7 @@ import {
   normalizeTierFilter,
   parseShardFilter,
   resolveCandidateInstallConfig,
+  resolveCandidatePlatformChannel,
   selectMatrix,
   selectShardsForOS,
 } from './kb-journey-prepare-snapshot.mjs';
@@ -472,6 +473,7 @@ test('resolveCandidateInstallConfig extracts sealed npm pin and gates /etc/hosts
     registryBindPort: 0,
     registryHostsAlias: '',
     registryPublicOrigin: '',
+    platformChannel: 'stable',
     nonNpmSourceKinds: [],
   });
 
@@ -488,6 +490,7 @@ test('resolveCandidateInstallConfig extracts sealed npm pin and gates /etc/hosts
     registryBindPort: 4873,
     registryHostsAlias: 'verdaccio',
     registryPublicOrigin: 'http://verdaccio:4873',
+    platformChannel: 'stable',
     nonNpmSourceKinds: ['registry'],
   });
 
@@ -502,6 +505,7 @@ test('resolveCandidateInstallConfig extracts sealed npm pin and gates /etc/hosts
     registryBindPort: 4999,
     registryHostsAlias: '',
     registryPublicOrigin: 'http://127.0.0.1:4999',
+    platformChannel: 'stable',
     nonNpmSourceKinds: [],
   });
 
@@ -577,6 +581,7 @@ test('CLI candidate-install-config emits json and github-output formats', () => 
     assert.equal(jsonOut.registryBindPort, 4873);
     assert.equal(jsonOut.registryHostsAlias, 'verdaccio');
     assert.equal(jsonOut.registryPublicOrigin, 'http://verdaccio:4873');
+    assert.equal(jsonOut.platformChannel, 'stable');
 
     const ghOut = execFileSync(
       process.execPath,
@@ -591,6 +596,7 @@ test('CLI candidate-install-config emits json and github-output formats', () => 
         'registry_bind_port=4873',
         'registry_hosts_alias=verdaccio',
         'registry_public_origin=http://verdaccio:4873',
+        'platform_channel=stable',
         '',
       ].join('\n'),
     );
@@ -599,6 +605,175 @@ test('CLI candidate-install-config emits json and github-output formats', () => 
       () => execFileSync(process.execPath, [SCRIPT_PATH, 'candidate-install-config'], { encoding: 'utf8' }),
       /Missing required flag --index/,
     );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('resolveCandidatePlatformChannel resolves canary/stable precedence and provenance', () => {
+  assert.equal(
+    resolveCandidatePlatformChannel({ channels: { canary: '2.125.0-canary.53377dfe1' } }),
+    'canary',
+  );
+  assert.equal(
+    resolveCandidatePlatformChannel({ channels: { stable: '2.125.0' } }),
+    'stable',
+  );
+  assert.equal(
+    resolveCandidatePlatformChannel(
+      { channels: { stable: '2.125.0', canary: '2.125.0-canary.53377dfe1' } },
+      { channel: 'canary' },
+    ),
+    'canary',
+  );
+  assert.equal(
+    resolveCandidatePlatformChannel({
+      channels: { stable: '2.125.0', canary: '2.125.0-canary.53377dfe1' },
+    }),
+    'stable',
+  );
+  assert.equal(
+    resolveCandidatePlatformChannel({ channels: { stable: '2.125.0' } }, { channel: 'canary' }),
+    'stable',
+  );
+  assert.equal(
+    resolveCandidatePlatformChannel({}, { channel: 'canary' }),
+    'canary',
+  );
+  assert.equal(resolveCandidatePlatformChannel({}), 'stable');
+  assert.throws(() => resolveCandidatePlatformChannel(null), /JSON object/);
+  assert.throws(() => resolveCandidatePlatformChannel([]), /JSON object/);
+
+  const cfg = resolveCandidateInstallConfig(
+    { channels: { stable: '2.125.0', canary: '2.125.0-canary.53377dfe1' } },
+    { channel: 'canary' },
+  );
+  assert.equal(cfg.platformChannel, 'canary');
+});
+
+test('CLI candidate-install-config honors --provenance in json and github-output modes', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-journey-install-prov-'));
+  try {
+    const indexPath = path.join(tmpDir, 'release-index.json');
+    const provPath = path.join(tmpDir, 'provenance.json');
+    fs.writeFileSync(
+      indexPath,
+      JSON.stringify({
+        channels: { stable: '2.125.0', canary: '2.125.0-canary.53377dfe1' },
+      }),
+    );
+    fs.writeFileSync(provPath, JSON.stringify({ channel: 'canary' }));
+
+    const jsonOut = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [SCRIPT_PATH, 'candidate-install-config', '--index', indexPath, '--provenance', provPath, '--format', 'json'],
+        { encoding: 'utf8' },
+      ),
+    );
+    assert.equal(jsonOut.platformChannel, 'canary');
+
+    const ghOut = execFileSync(
+      process.execPath,
+      [SCRIPT_PATH, 'candidate-install-config', '--index', indexPath, '--provenance', provPath, '--format', 'github-output'],
+      { encoding: 'utf8' },
+    );
+    assert.match(ghOut, /^platform_channel=canary$/m);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('kb-journey-create-base-snapshot.sh passes --platform-channel canary for release-candidate bundle', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-journey-snap-channel-'));
+  try {
+    const binDir = path.join(tmpDir, 'bin');
+    const candDir = path.join(tmpDir, 'candidate');
+    const marketDir = path.join(tmpDir, 'marketplace');
+    const snapWork = path.join(tmpDir, 'snap-work');
+    const snapTar = path.join(tmpDir, 'base-snapshot.tar');
+    const argvLog = path.join(tmpDir, 'kb-create-argv.json');
+    const pkgSrc = path.join(tmpDir, 'pkg-src', 'package');
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(path.join(candDir, 'npm'), { recursive: true });
+    fs.mkdirSync(marketDir, { recursive: true });
+    fs.mkdirSync(pkgSrc, { recursive: true });
+
+    fs.writeFileSync(path.join(pkgSrc, 'package.json'), JSON.stringify({ name: '@kb-labs/stub', version: '2.125.0-canary.deadbeef1' }));
+    execFileSync('tar', ['-czf', path.join(candDir, 'npm', 'stub.tgz'), '-C', path.join(tmpDir, 'pkg-src'), 'package']);
+    execFileSync('tar', ['-czf', path.join(marketDir, 'market.tgz'), '-C', path.join(tmpDir, 'pkg-src'), 'package']);
+
+    fs.writeFileSync(
+      path.join(candDir, 'release-index.json'),
+      JSON.stringify({ channels: { canary: '2.125.0-canary.deadbeef1' } }),
+    );
+    fs.writeFileSync(
+      path.join(candDir, 'provenance.json'),
+      JSON.stringify({ channel: 'canary' }),
+    );
+
+    const kbCreateStub = path.join(binDir, 'kb-create');
+    fs.writeFileSync(
+      kbCreateStub,
+      `#!/usr/bin/env bash
+set -euo pipefail
+node -e '
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const args = process.argv.slice(2);
+  fs.writeFileSync(process.argv[1], JSON.stringify(args));
+  const idx = args.indexOf("--platform-root");
+  if (idx !== -1 && args[idx + 1]) {
+    const receiptDir = path.join(args[idx + 1], "current", ".kb", "v2");
+    fs.mkdirSync(receiptDir, { recursive: true });
+    fs.writeFileSync(path.join(receiptDir, "receipt.json"), "{}");
+  }
+' ${JSON.stringify(argvLog)} "$@"
+`,
+      { mode: 0o755 },
+    );
+
+    const kbJourneyStub = path.join(binDir, 'kb-journey');
+    fs.writeFileSync(
+      kbJourneyStub,
+      `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "\${1:-}" == "snapshot" && "\${2:-}" == "create" ]]; then
+  out=""
+  shift 2
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "--out" ]]; then
+      out="$2"
+      shift 2
+    else
+      shift
+    fi
+  done
+  mkdir -p "$out"
+  echo '{}' > "$out.manifest.json"
+fi
+echo '{"ok":true}'
+`,
+      { mode: 0o755 },
+    );
+
+    execFileSync('bash', ['scripts/ci/kb-journey-create-base-snapshot.sh'], {
+      cwd: REPO_ROOT,
+      env: {
+        ...process.env,
+        BIN_DIR: binDir,
+        CANDIDATE_DIR: candDir,
+        MARKETPLACE_DIR: marketDir,
+        SNAP_WORK: snapWork,
+        SNAP_TAR: snapTar,
+      },
+      stdio: 'pipe',
+    });
+
+    const recorded = JSON.parse(fs.readFileSync(argvLog, 'utf8'));
+    const channelIdx = recorded.indexOf('--platform-channel');
+    assert.notEqual(channelIdx, -1, `expected --platform-channel in argv: ${JSON.stringify(recorded)}`);
+    assert.equal(recorded[channelIdx + 1], 'canary');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

@@ -104,6 +104,8 @@ PY
   REGISTRY_BIND_PORT="$(read_cfg_field registryBindPort)"
   REGISTRY_HOSTS_ALIAS="$(read_cfg_field registryHostsAlias)"
   REGISTRY_PUBLIC_ORIGIN="$(read_cfg_field registryPublicOrigin)"
+  PLATFORM_CHANNEL="$(read_cfg_field platformChannel)"
+  PLATFORM_CHANNEL="${PLATFORM_CHANNEL:-stable}"
   REGISTRY_BIND_PORT="${REGISTRY_BIND_PORT:-0}"
 
   if [[ -n "$PINNED_MARKETPLACE_URL" && -z "$REGISTRY_PUBLIC_ORIGIN" ]]; then
@@ -208,6 +210,7 @@ PY
     install --json
     --index "$INDEX_PATH"
     --platform-root "$INSTALLED_ROOT"
+    --platform-channel "$PLATFORM_CHANNEL"
     --service-profile default
     --components workflow,mcp,studio
     --scenario explore
@@ -219,7 +222,7 @@ PY
     install_args+=(--marketplace-npm-url "$PINNED_MARKETPLACE_URL")
   fi
 
-  echo "Installing candidate bundle via kb-create (registry=${CANDIDATE_REGISTRY_URL}, marketplace-npm-url=${PINNED_MARKETPLACE_URL:-<unset>}, binary-source=http://127.0.0.1:${BIN_PORT})"
+  echo "Installing candidate bundle via kb-create (channel=${PLATFORM_CHANNEL}, registry=${CANDIDATE_REGISTRY_URL}, marketplace-npm-url=${PINNED_MARKETPLACE_URL:-<unset>}, binary-source=http://127.0.0.1:${BIN_PORT})"
   "$BIN_DIR/kb-create" "${install_args[@]}"
 
   test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
@@ -369,11 +372,29 @@ elif [[ -f "$CANDIDATE_ROOT/release-index.json" && -d "$CANDIDATE_ROOT/npm" ]]; 
     exit 1
   fi
 
-  echo "Installing release-candidate bundle via kb-create (registry=${CANDIDATE_REGISTRY_URL}, binary-source=http://127.0.0.1:${BIN_PORT})"
+  RC_INSTALL_CFG_ARGS=(
+    scripts/ci/kb-journey-prepare-snapshot.mjs
+    candidate-install-config
+    --index "$CANDIDATE_ROOT/release-index.json"
+    --format json
+  )
+  if [[ -f "$CANDIDATE_ROOT/provenance.json" ]]; then
+    RC_INSTALL_CFG_ARGS+=(--provenance "$CANDIDATE_ROOT/provenance.json")
+  fi
+  RC_INSTALL_CFG_JSON="$SNAP_WORK/rc-candidate-install-config.json"
+  node "${RC_INSTALL_CFG_ARGS[@]}" > "$RC_INSTALL_CFG_JSON"
+  PLATFORM_CHANNEL=$(node -e '
+    const fs = require("node:fs");
+    const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    process.stdout.write(typeof data.platformChannel === "string" && data.platformChannel ? data.platformChannel : "stable");
+  ' "$RC_INSTALL_CFG_JSON")
+
+  echo "Installing release-candidate bundle via kb-create (channel=${PLATFORM_CHANNEL}, registry=${CANDIDATE_REGISTRY_URL}, binary-source=http://127.0.0.1:${BIN_PORT})"
   "$BIN_DIR/kb-create" \
     install --json \
     --index "$CANDIDATE_ROOT/release-index.json" \
     --platform-root "$INSTALLED_ROOT" \
+    --platform-channel "$PLATFORM_CHANNEL" \
     --service-profile default \
     --components workflow,mcp,studio \
     --scenario explore \
