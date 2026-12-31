@@ -15,7 +15,7 @@ import { defineAdapterManifest } from '@kb-labs/sdk/adapters';
 export const manifest = defineAdapterManifest({
   schema: 'kb.adapter/1',
   manifestVersion: '1.0.0',
-  id: '<%= it.name %>',
+  id: '<%= it.pluginId %>',
   name: '<%= it.name %>',
   version: '0.1.0',
   type: 'extension',
