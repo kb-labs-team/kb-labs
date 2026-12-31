@@ -512,6 +512,12 @@ function validateReadAddress(handle: string, name: string, version?: string): vo
   }
 }
 
+function buildPackageDownloadUrl(baseUrl: string, authorHandle: string, name: string, version: string): string {
+  const normalized = baseUrl.replace(/\/+$/, '');
+  const apiPrefix = normalized.endsWith('/api/v1/registry') || normalized.endsWith('/api/v1') ? '' : '/api/v1';
+  return `${normalized}${apiPrefix}/packages/${authorHandle}/${encodeURIComponent(name)}/${version}/tarball`;
+}
+
 function validatePublishAddress(handle: string, name: string, version: string): void {
   validateReadAddress(handle, name, version);
 }
@@ -2153,7 +2159,7 @@ export class RegistryService {
         integrity: latest.integrity,
         ...(latest.signature ? { signature: latest.signature } : {}),
         primaryKind: latest.primaryKind ?? entry.primaryKind,
-        downloadUrl: `${this.baseUrl}/api/v1/packages/${entry.authorHandle}/${encodeURIComponent(entry.name)}/${latest.version}/tarball`,
+        downloadUrl: buildPackageDownloadUrl(this.baseUrl, entry.authorHandle, entry.name, latest.version),
         signatureSubject: `${entry.authorHandle}/${entry.name}`,
       },
     };
