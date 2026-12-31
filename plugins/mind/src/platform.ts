@@ -40,9 +40,6 @@ export function buildServices(): MindServices {
   if (!cache) {
     missing.push('cache');
   }
-  if (!llm) {
-    missing.push('llm');
-  }
   if (missing.length > 0) {
     throw new Error(
       `mind: required platform adapters not configured: ${missing.join(', ')}. ` +
@@ -50,7 +47,14 @@ export function buildServices(): MindServices {
     );
   }
 
-  return { vectorStore: vectorStore!, embeddings: embeddings!, storage: storage!, cache: cache!, llm: llm!, logger };
+  return {
+    vectorStore: vectorStore!,
+    embeddings: embeddings!,
+    storage: storage!,
+    cache: cache!,
+    ...(llm ? { llm } : {}),
+    logger,
+  };
 }
 
 /** Resolve the plugin config from the `mind` config section. */

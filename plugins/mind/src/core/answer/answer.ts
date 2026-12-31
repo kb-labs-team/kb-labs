@@ -36,10 +36,10 @@ function extractiveAnswer(query: string, ranked: RankedChunk[]): string {
 export async function synthesizeAnswer(
   query: string,
   ranked: RankedChunk[],
-  llm: ILLM,
+  llm: ILLM | undefined,
   useLLM: boolean,
 ): Promise<string> {
-  if (!useLLM || ranked.length === 0) {
+  if (!useLLM || !llm || ranked.length === 0) {
     return extractiveAnswer(query, ranked);
   }
 

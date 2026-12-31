@@ -29,6 +29,7 @@ import type {
   DropResponse,
 } from '../contracts/index.js';
 import { effectiveIndexConfig, resolveScope } from '../contracts/index.js';
+import { AdapterUnavailableError } from '@kb-labs/sdk';
 import type { MindServices } from './services';
 import type { RankedChunk } from './retrieval/retrieve';
 import { ingest, type IngestProgress } from './ingest/ingest';
@@ -178,9 +179,14 @@ export function createMind(
       // Feedback: record the query (best-effort).
       await recordQuery(services.cache, indexId, req.text, t0);
 
+      const llm = services.llm;
+      if (budget.useLLM && !llm) {
+        throw new AdapterUnavailableError('llm', 'not-configured');
+      }
+
       // Decompose into sub-queries for richer modes; always retains the original.
-      const queries = budget.useLLM
-        ? await decompose(req.text, services.llm, budget.maxSubqueries)
+      const queries = budget.useLLM && llm
+        ? await decompose(req.text, llm, budget.maxSubqueries)
         : [req.text];
 
       // Gather across sub-queries, merging by chunk id (keep best score).
@@ -211,7 +217,7 @@ export function createMind(
       const verification = await verifySources(ranked, services.storage);
       const base = computeConfidence(retrievalConfidence, verification.rate, config.confidence.floor);
 
-      const answer = await synthesizeAnswer(req.text, ranked, services.llm, budget.useLLM);
+      const answer = await synthesizeAnswer(req.text, ranked, llm, budget.useLLM);
 
       // Field-check (anti-hallucination): symbols the answer names must exist in
       // the retrieved sources. Ungrounded terms penalise confidence and warn.

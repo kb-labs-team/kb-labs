@@ -8,36 +8,45 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { promises as fsp } from "node:fs";
 import type { SubRepo } from '../types/index.js';
 
+async function markerExists(markerPath: string): Promise<boolean> {
+  try {
+    await fsp.access(markerPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Find repository root by searching for markers in priority order.
- * First searches entire tree for pnpm-workspace.yaml (monorepo root),
- * then .git, then package.json as fallback.
+ * Find repository root by walking upward directory-by-directory.
+ * Stops at the nearest directory containing `pnpm-workspace.yaml` or `.git`
+ * (file or directory, so nested git worktrees do not escape to an outer
+ * monorepo root). Falls back to the nearest `package.json`, then `startDir`.
  */
 export async function findRepoRoot(startDir = process.cwd()): Promise<string> {
-    const markersPriority = ["pnpm-workspace.yaml", ".git", "package.json"];
+  let dir = path.resolve(startDir);
+  let packageJsonFallback: string | undefined;
 
-    // Try each marker in priority order, searching entire tree each time
-    for (const marker of markersPriority) {
-        let dir = path.resolve(startDir);
-        while (true) {
-            try {
-                await fsp.access(path.join(dir, marker));
-                return dir; // Found it!
-            } catch {
-                // Continue searching upward
-            }
-
-            const parent = path.dirname(dir);
-            if (parent === dir) {
-                // Reached filesystem root without finding this marker
-                break;
-            }
-            dir = parent;
-        }
+  while (true) {
+    if (
+      await markerExists(path.join(dir, 'pnpm-workspace.yaml')) ||
+      await markerExists(path.join(dir, '.git'))
+    ) {
+      return dir;
     }
 
-    // Fallback: return current directory if nothing found
-    return path.resolve(startDir);
+    if (packageJsonFallback === undefined && await markerExists(path.join(dir, 'package.json'))) {
+      packageJsonFallback = dir;
+    }
+
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      break;
+    }
+    dir = parent;
+  }
+
+  return packageJsonFallback ?? path.resolve(startDir);
 }
 
 /**

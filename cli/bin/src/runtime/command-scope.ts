@@ -13,7 +13,7 @@ export function resolveProjectScope(
     return 'platform';
   }
   if (route.type === 'not-found' || route.type === 'ambiguous') {
-    return route.type === 'not-found' && cmdPath.length > 0 && hasRegisteredProject
+    return cmdPath.length > 0 && hasRegisteredProject
       ? 'required'
       : 'platform';
   }

@@ -26,6 +26,39 @@ describe('findRepoRoot', () => {
     // Implementation returns the start directory as fallback
     expect(found).toBe(path.resolve(start))
   })
+
+  it('stops at a nested git worktree (.git file) instead of escaping to an outer pnpm-workspace.yaml', async () => {
+    const outer = await mkd('kb-outer-monorepo-')
+    await fsp.writeFile(path.join(outer, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+    await fsp.mkdir(path.join(outer, '.git'))
+
+    const worktree = path.join(outer, '.worktrees', 'clean-wt')
+    const nested = path.join(worktree, 'apps', 'demo')
+    await fsp.mkdir(nested, { recursive: true })
+    await fsp.writeFile(path.join(worktree, '.git'), 'gitdir: ../../.git/worktrees/clean-wt\n')
+    await fsp.writeFile(path.join(nested, 'package.json'), '{"name":"demo"}\n')
+
+    expect(await findRepoRoot(nested)).toBe(worktree)
+  })
+
+  it('walks past a monorepo subdirectory package.json to the workspace root', async () => {
+    const root = await mkd('kb-monorepo-')
+    const pkgDir = path.join(root, 'packages', 'app')
+    await fsp.mkdir(pkgDir, { recursive: true })
+    await fsp.writeFile(path.join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+    await fsp.writeFile(path.join(pkgDir, 'package.json'), '{"name":"app"}\n')
+
+    expect(await findRepoRoot(pkgDir)).toBe(root)
+  })
+
+  it('falls back to the nearest package.json when no workspace or .git marker exists', async () => {
+    const root = await mkd('kb-pkg-only-')
+    const nested = path.join(root, 'src', 'feature')
+    await fsp.mkdir(nested, { recursive: true })
+    await fsp.writeFile(path.join(root, 'package.json'), '{"name":"solo"}\n')
+
+    expect(await findRepoRoot(nested)).toBe(root)
+  })
 })
 
 

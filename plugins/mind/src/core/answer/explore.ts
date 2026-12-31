@@ -47,10 +47,10 @@ export function spreadOf(files: string[]): number {
 export async function orientationSummary(
   task: string,
   entries: ExploreEntry[],
-  llm: ILLM,
+  llm: ILLM | undefined,
   useLLM: boolean,
 ): Promise<string> {
-  if (!useLLM || entries.length === 0) {
+  if (!useLLM || !llm || entries.length === 0) {
     return '';
   }
   const list = entries.map((e, i) => `[${i + 1}] ${e.file}:${e.lines[0]}-${e.lines[1]} — ${e.why}`).join('\n');

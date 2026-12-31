@@ -8,7 +8,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { unwrapGatewaySuccess } from '@kb-labs/e2e-shared/auth.js'
 
-const GATEWAY_URL = process.env.KB_AUDIT_GATEWAY_URL ?? process.env.ADR0062_GATEWAY_URL ?? 'http://127.0.0.1:5050'
+const GATEWAY_URL = process.env.KB_AUDIT_GATEWAY_URL ?? process.env.ADR0062_GATEWAY_URL ?? process.env.GATEWAY_URL ?? 'http://127.0.0.1:5050'
 const LOCAL_URL = process.env.KB_AUDIT_LOCAL_URL ?? process.env.ADR0062_LOCAL_URL ?? ''
 const PROJECT_ALPHA_ID = process.env.KB_AUDIT_PROJECT_ALPHA_ID ?? process.env.ADR0062_PROJECT_ALPHA_ID ?? 'project-alpha'
 const PROJECT_BETA_ID = process.env.KB_AUDIT_PROJECT_BETA_ID ?? process.env.ADR0062_PROJECT_BETA_ID ?? 'project-beta'
