@@ -12,18 +12,22 @@
 
 import * as React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Info, Search, SlidersHorizontal } from 'lucide-react';
 import {
+  UIAccordion,
   UIButton,
   UICopyButton,
   UIDrawer,
   UIEmptyState,
   UIErrorState,
+  UIIcon,
   UIInput,
   UIPage,
   UIPageHeader,
   UISelect,
+  UITable,
+  UITabs,
   UITag,
+  type UITableColumn,
 } from '@kb-labs/studio-ui-kit';
 import { useLocale } from '@kb-labs/studio-hooks';
 import type { AdminAuditLogsQuery, LogRecord } from '@kb-labs/studio-data-client';
@@ -70,30 +74,30 @@ function renderEventCode(event: string | undefined, fallback?: string): React.Re
 }
 
 function outcomeTagColor(outcome: string | undefined): 'success' | 'error' | 'warning' | 'default' {
-  if (outcome === 'success' || outcome === 'allow') return 'success';
-  if (outcome === 'denied' || outcome === 'deny' || outcome === 'failure') return 'error';
-  if (outcome === 'cancelled') return 'warning';
+  if (outcome === 'success' || outcome === 'allow') {return 'success';}
+  if (outcome === 'denied' || outcome === 'deny' || outcome === 'failure') {return 'error';}
+  if (outcome === 'cancelled') {return 'warning';}
   return 'default';
 }
 
 function formatAbsoluteTime(isoOrTs: string | number | undefined): string {
-  if (isoOrTs === undefined) return '—';
+  if (isoOrTs === undefined) {return '—';}
   const d = new Date(isoOrTs);
-  if (Number.isNaN(d.getTime())) return String(isoOrTs);
+  if (Number.isNaN(d.getTime())) {return String(isoOrTs);}
   return `${d.toISOString().replace('T', ' ').slice(0, 19)} UTC`;
 }
 
 function extractDiff(details: unknown): { added: string[]; removed: string[] } | null {
-  if (!details || typeof details !== 'object') return null;
+  if (!details || typeof details !== 'object') {return null;}
   const diff = (details as { diff?: unknown }).diff;
-  if (!diff || typeof diff !== 'object') return null;
+  if (!diff || typeof diff !== 'object') {return null;}
   const added = Array.isArray((diff as { added?: unknown }).added)
     ? ((diff as { added: unknown[] }).added.filter((x): x is string => typeof x === 'string'))
     : [];
   const removed = Array.isArray((diff as { removed?: unknown }).removed)
     ? ((diff as { removed: unknown[] }).removed.filter((x): x is string => typeof x === 'string'))
     : [];
-  if (added.length === 0 && removed.length === 0) return null;
+  if (added.length === 0 && removed.length === 0) {return null;}
   return { added, removed };
 }
 
@@ -126,12 +130,12 @@ function buildPinnedUrl(record: LogRecord, currentParams: URLSearchParams): stri
 
 function buildRelatedLogsHref(record: LogRecord): string | null {
   const params = new URLSearchParams();
-  if (record.projectId) params.set('projectId', record.projectId);
-  if (record.traceId) params.set('traceId', record.traceId);
-  else if (record.requestId) params.set('requestId', record.requestId);
-  else if (record.executionId) params.set('executionId', record.executionId);
-  else if (record.runId) params.set('runId', record.runId);
-  else return null;
+  if (record.projectId) {params.set('projectId', record.projectId);}
+  if (record.traceId) {params.set('traceId', record.traceId);}
+  else if (record.requestId) {params.set('requestId', record.requestId);}
+  else if (record.executionId) {params.set('executionId', record.executionId);}
+  else if (record.runId) {params.set('runId', record.runId);}
+  else {return null;}
   params.set('range', 'all');
   return `/observability/logs?${params.toString()}`;
 }
@@ -252,8 +256,8 @@ export function AdminAuditPage() {
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
         for (const [k, v] of Object.entries(patch)) {
-          if (v === null || v === '') next.delete(k);
-          else next.set(k, v);
+          if (v === null || v === '') {next.delete(k);}
+          else {next.set(k, v);}
         }
         return next;
       }, { replace: true });
@@ -272,19 +276,19 @@ export function AdminAuditPage() {
         origin: 'platform',
         limit: 50,
       };
-      if (eventFilter.trim()) query.event = eventFilter.trim();
-      else if (presetSpec.event) query.event = presetSpec.event;
-      if (outcomeFilter.trim()) query.outcome = outcomeFilter.trim();
-      else if (presetSpec.outcome) query.outcome = presetSpec.outcome;
-      if (actorId.trim()) query.actorId = actorId.trim();
-      if (projectFilter.trim()) query.projectId = projectFilter.trim();
-      if (searchQuery.trim()) query.search = searchQuery.trim();
-      if (fromParam) query.from = fromParam;
-      if (toParam) query.to = toParam;
+      if (eventFilter.trim()) {query.event = eventFilter.trim();}
+      else if (presetSpec.event) {query.event = presetSpec.event;}
+      if (outcomeFilter.trim()) {query.outcome = outcomeFilter.trim();}
+      else if (presetSpec.outcome) {query.outcome = presetSpec.outcome;}
+      if (actorId.trim()) {query.actorId = actorId.trim();}
+      if (projectFilter.trim()) {query.projectId = projectFilter.trim();}
+      if (searchQuery.trim()) {query.search = searchQuery.trim();}
+      if (fromParam) {query.from = fromParam;}
+      if (toParam) {query.to = toParam;}
       if (!fromParam && !toParam && rangeParam !== 'custom') {
         query.from = new Date(Date.now() - RANGE_MS[rangeParam]).toISOString();
       }
-      if (cursor) query.cursor = cursor;
+      if (cursor) {query.cursor = cursor;}
       return query;
     },
     [preset, eventFilter, outcomeFilter, actorId, projectFilter, searchQuery, fromParam, toParam, rangeParam],
@@ -293,12 +297,12 @@ export function AdminAuditPage() {
   // Load accessible projects for optional projectId filter
   React.useEffect(() => {
     const listProjects = sources.projects?.listProjects;
-    if (!listProjects) return;
+    if (!listProjects) {return;}
     let cancelled = false;
     void (async () => {
       try {
         const list = await listProjects.call(sources.projects);
-        if (cancelled || !Array.isArray(list)) return;
+        if (cancelled || !Array.isArray(list)) {return;}
         setProjects(list.map((p) => ({ id: p.id, name: p.name || p.id })));
       } catch {
         // Optional filter degrades cleanly if projects endpoint unavailable
@@ -311,12 +315,12 @@ export function AdminAuditPage() {
 
   // Load actor directory only when caller has `users:read`
   React.useEffect(() => {
-    if (!access.canViewUsers || access.isLocal) return;
+    if (!access.canViewUsers || access.isLocal) {return;}
     let cancelled = false;
     void (async () => {
       try {
         const res = await authClient.fetch<{ users?: Array<{ userId: string; displayName?: string; email?: string }> }>('/auth/users');
-        if (cancelled || !Array.isArray(res?.users)) return;
+        if (cancelled || !Array.isArray(res?.users)) {return;}
         setActors(
           res.users.map((u) => ({
             id: u.userId,
@@ -348,20 +352,20 @@ export function AdminAuditPage() {
     void (async () => {
       try {
         const data = await queryFn(buildQuery());
-        if (cancelled) return;
+        if (cancelled) {return;}
         setRows(Array.isArray(data.logs) ? data.logs : []);
         setHasMore(Boolean(data.hasMore));
         setNextCursor(data.nextCursor);
         setMode(data.mode);
         setDegraded(Boolean(data.degraded));
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled) {return;}
         setError(err instanceof Error ? err.message : t('admin.audit.loadError', undefined, 'Failed to load audit events'));
         setRows([]);
         setHasMore(false);
         setNextCursor(undefined);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {setLoading(false);}
       }
     })();
 
@@ -372,7 +376,7 @@ export function AdminAuditPage() {
 
   const handleLoadMore = async () => {
     const queryFn = sources.observability.queryAdminLogs?.bind(sources.observability);
-    if (!queryFn || !nextCursor || loadingMore) return;
+    if (!queryFn || !nextCursor || loadingMore) {return;}
     setLoadingMore(true);
     try {
       const data = await queryFn(buildQuery(nextCursor));
@@ -388,7 +392,7 @@ export function AdminAuditPage() {
 
   const handleExport = async () => {
     const exportFn = sources.observability.exportAdminLogs?.bind(sources.observability);
-    if (!exportFn || exporting) return;
+    if (!exportFn || exporting) {return;}
     setExporting(true);
     setExportNotice(null);
     try {
@@ -423,15 +427,15 @@ export function AdminAuditPage() {
       return;
     }
     const queryFn = sources.observability.queryAdminLogs?.bind(sources.observability);
-    if (!queryFn) return;
+    if (!queryFn) {return;}
     let cancelled = false;
     void (async () => {
       try {
         const res = await queryFn({ origin: 'platform', eventId: selectedEventId, limit: 1 });
-        if (cancelled) return;
+        if (cancelled) {return;}
         setPinnedRecord(Array.isArray(res.logs) && res.logs.length > 0 ? res.logs[0]! : null);
       } catch {
-        if (!cancelled) setPinnedRecord(null);
+        if (!cancelled) {setPinnedRecord(null);}
       }
     })();
     return () => {
@@ -450,20 +454,20 @@ export function AdminAuditPage() {
       return;
     }
     const relatedFn = sources.observability.getAdminLogRelated?.bind(sources.observability);
-    if (!relatedFn) return;
+    if (!relatedFn) {return;}
     let cancelled = false;
     setRelatedLoading(true);
     setRelatedError(null);
     void (async () => {
       try {
         const res = await relatedFn(selectedRecord.id!);
-        if (cancelled) return;
+        if (cancelled) {return;}
         setRelatedLogs(Array.isArray(res.logs) ? res.logs : []);
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled) {return;}
         setRelatedError(err instanceof Error ? err.message : t('admin.audit.relatedError', undefined, 'Failed to load correlated logs.'));
       } finally {
-        if (!cancelled) setRelatedLoading(false);
+        if (!cancelled) {setRelatedLoading(false);}
       }
     })();
     return () => {
@@ -482,6 +486,51 @@ export function AdminAuditPage() {
     { key: 'access', label: t('admin.audit.presetAccess', undefined, 'Access & RBAC') },
     { key: 'plugins', label: t('admin.audit.presetPlugins', undefined, 'Plugins & Tasks') },
   ];
+
+  const tableColumns = React.useMemo<UITableColumn<LogRecord>[]>(
+    () => [
+      {
+        key: 'time',
+        title: t('admin.audit.colTime', undefined, 'Time'),
+        className: `${styles.mono} ${styles.timeCell}`,
+        render: (_, row) => formatAbsoluteTime(row.timestamp ?? row.time),
+      },
+      {
+        key: 'actor',
+        title: t('admin.audit.colActor', undefined, 'Actor'),
+        render: (_, row) => {
+          const actor = resolveActorDisplay(row);
+          return (
+            <div className={styles.actorCell}>
+              <span className={styles.actorPrimary}>{actor.primary}</span>
+              {actor.secondary && <span className={styles.actorMeta}>{actor.secondary}</span>}
+            </div>
+          );
+        },
+      },
+      {
+        key: 'event',
+        title: t('admin.audit.colEvent', undefined, 'Event'),
+        className: styles.eventCell,
+        render: (_, row) => renderEventCode(row.event, row.msg),
+      },
+      {
+        key: 'target',
+        title: t('admin.audit.colTarget', undefined, 'Target'),
+        render: (_, row) => row.targetLabel || row.targetId || '—',
+      },
+      {
+        key: 'outcome',
+        title: t('admin.audit.colOutcome', undefined, 'Outcome'),
+        render: (_, row) => (
+          <UITag color={outcomeTagColor(row.outcome)}>
+            {formatOutcome(row.outcome)}
+          </UITag>
+        ),
+      },
+    ],
+    [t, resolveActorDisplay, formatOutcome],
+  );
 
   const actorControl = isLocalMode ? null : actors.length > 0 ? (
     <UISelect
@@ -585,14 +634,14 @@ export function AdminAuditPage() {
       <div className={styles.pageBody}>
         {isLocalMode && (
           <div className={styles.noticeStrip} role="status">
-            <Info size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <UIIcon name="info" size="sm" />
             <span className={styles.noticeTitle}>{t('admin.audit.localModeTitle', undefined, 'Local mode')}</span>
             <span className={styles.noticeText}>{t('admin.audit.localModeDescription', undefined, 'Actions are attributed to the local operator; users and RBAC apply in secured mode.')}</span>
           </div>
         )}
         {degraded && (
           <div className={`${styles.noticeStrip} ${styles.noticeStripWarn}`} role="alert">
-            <Info size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <UIIcon name="info" size="sm" />
             <span className={styles.noticeTitle}>{t('admin.audit.degradedTitle', undefined, 'Persistent log store unavailable')}</span>
             <span className={styles.noticeText}>{t('admin.audit.degradedDescription', undefined, 'The Gateway could not access the unified log database. Events may be incomplete until persistence is configured.')}</span>
           </div>
@@ -602,37 +651,31 @@ export function AdminAuditPage() {
             className={`${styles.noticeStrip} ${exportNotice.type === 'warning' ? styles.noticeStripWarn : styles.noticeStripError}`}
             role="alert"
           >
-            <Info size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
+            <UIIcon name="info" size="sm" />
             <span>{exportNotice.message}</span>
           </div>
         )}
 
         <div className={styles.toolbar}>
           <div className={styles.viewBar}>
-            <div className={styles.presetTabs} role="tablist" aria-label={t('admin.audit.title', undefined, 'Audit log')}>
-              {presetItems.map((item) => {
-                const selected = preset === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    className={`${styles.presetTab} ${selected ? styles.presetTabActive : ''}`}
-                    onClick={() => updateParams({ preset: item.key === 'all' ? null : item.key, event: null, outcome: null })}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
+            <UITabs
+              className={styles.presetTabs}
+              variant="underline"
+              activeKey={preset}
+              onChange={(key) => updateParams({ preset: key === 'all' ? null : key, event: null, outcome: null })}
+              items={presetItems.map((item) => ({
+                key: item.key,
+                label: item.label,
+                children: null,
+              }))}
+            />
             <div className={styles.desktopRange}>{rangeControl}</div>
           </div>
 
           <div className={styles.filterRow}>
             <UIInput
               className={styles.searchInput}
-              prefix={<Search size={14} aria-hidden="true" className={styles.searchIcon} />}
+              prefix={<UIIcon name="search" size="sm" className={styles.searchIcon} />}
               value={searchQuery}
               placeholder={t('admin.audit.searchPlaceholder', undefined, 'Search ID or message…')}
               onChange={(value: string) => updateParams({ search: value || null })}
@@ -655,7 +698,7 @@ export function AdminAuditPage() {
             <UIButton
               variant="default"
               className={styles.mobileFiltersBtn}
-              icon={<SlidersHorizontal size={14} aria-hidden="true" />}
+              icon={<UIIcon name="sliders-horizontal" size="sm" />}
               onClick={() => setMobileFiltersOpen(true)}
             >
               {activeFilterCount > 0 ? `${t('admin.audit.filters', undefined, 'Filters')} (${activeFilterCount})` : t('admin.audit.filters', undefined, 'Filters')}
@@ -700,47 +743,24 @@ export function AdminAuditPage() {
         ) : (
           <>
             <div className={styles.tableWrap}>
-              <table className={styles.table} aria-label={t('admin.audit.title', undefined, 'Audit log')}>
-                <thead>
-                  <tr>
-                    <th>{t('admin.audit.colTime', undefined, 'Time')}</th>
-                    <th>{t('admin.audit.colActor', undefined, 'Actor')}</th>
-                    <th>{t('admin.audit.colEvent', undefined, 'Event')}</th>
-                    <th>{t('admin.audit.colTarget', undefined, 'Target')}</th>
-                    <th>{t('admin.audit.colOutcome', undefined, 'Outcome')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => {
-                    const rowKey = row.eventId ?? row.id ?? `${row.time}-${row.event ?? ''}`;
-                    const isSelected = Boolean(selectedEventId && (row.eventId ?? row.id) === selectedEventId);
-                    const actor = resolveActorDisplay(row);
-                    return (
-                      <tr
-                        key={rowKey}
-                        data-testid="audit-row"
-                        className={`${styles.rowButton} ${isSelected ? styles.rowSelected : ''}`}
-                        onClick={() => updateParams({ eventId: row.eventId ?? row.id ?? null })}
-                      >
-                        <td className={`${styles.mono} ${styles.timeCell}`}>{formatAbsoluteTime(row.timestamp ?? row.time)}</td>
-                        <td>
-                          <div className={styles.actorCell}>
-                            <span className={styles.actorPrimary}>{actor.primary}</span>
-                            {actor.secondary && <span className={styles.actorMeta}>{actor.secondary}</span>}
-                          </div>
-                        </td>
-                        <td className={styles.eventCell}>{renderEventCode(row.event, row.msg)}</td>
-                        <td>{row.targetLabel || row.targetId || '—'}</td>
-                        <td>
-                          <UITag color={outcomeTagColor(row.outcome)}>
-                            {formatOutcome(row.outcome)}
-                          </UITag>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <UITable<LogRecord>
+                ariaLabel={t('admin.audit.title', undefined, 'Audit log')}
+                className={styles.table}
+                columns={tableColumns}
+                dataSource={rows}
+                rowKey={(row) => row.eventId ?? row.id ?? `${row.time}-${row.event ?? ''}`}
+                pagination={false}
+                scroll={{ x: 'max-content' }}
+                onRow={(row) => {
+                  const isSelected = Boolean(selectedEventId && (row.eventId ?? row.id) === selectedEventId);
+                  const rowProps = {
+                    'data-testid': 'audit-row',
+                    className: `${styles.rowButton} ${isSelected ? styles.rowSelected : ''}`,
+                    onClick: () => updateParams({ eventId: row.eventId ?? row.id ?? null }),
+                  };
+                  return rowProps;
+                }}
+              />
             </div>
 
             <div className={styles.mobileGroup} data-testid="audit-mobile-list">
@@ -748,9 +768,9 @@ export function AdminAuditPage() {
                 const rowKey = row.eventId ?? row.id ?? `${row.time}-${row.event ?? ''}`;
                 const actor = resolveActorDisplay(row);
                 return (
-                  <button
+                  <UIButton
                     key={rowKey}
-                    type="button"
+                    variant="text"
                     className={styles.mobileRow}
                     onClick={() => updateParams({ eventId: row.eventId ?? row.id ?? null })}
                   >
@@ -763,7 +783,7 @@ export function AdminAuditPage() {
                       {(row.targetLabel || row.targetId) && <span>· {row.targetLabel || row.targetId}</span>}
                     </div>
                     <span className={`${styles.mono} ${styles.actorMeta}`}>{formatAbsoluteTime(row.timestamp ?? row.time)}</span>
-                  </button>
+                  </UIButton>
                 );
               })}
             </div>
@@ -942,12 +962,21 @@ export function AdminAuditPage() {
             )}
 
             {selectedRecord.details && (
-              <details className={styles.section}>
-                <summary className={styles.sectionTitle} style={{ cursor: 'pointer' }}>
-                  {t('admin.audit.sectionDetails', undefined, 'Raw details')}
-                </summary>
-                <pre className={styles.preBlock}>{JSON.stringify(selectedRecord.details, null, 2)}</pre>
-              </details>
+              <div className={styles.section}>
+                <UIAccordion
+                  ghost
+                  size="small"
+                  items={[
+                    {
+                      key: 'raw-details',
+                      label: t('admin.audit.sectionDetails', undefined, 'Raw details'),
+                      children: (
+                        <pre className={styles.preBlock}>{JSON.stringify(selectedRecord.details, null, 2)}</pre>
+                      ),
+                    },
+                  ]}
+                />
+              </div>
             )}
 
             <div className={styles.section}>

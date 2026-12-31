@@ -78,7 +78,7 @@
 
 .rowButton {
   cursor: pointer;
-  transition: background-color 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-out);
 }
 
 .rowButton:hover {
@@ -153,12 +153,17 @@
 .mobileRow {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
   gap: 4px;
   width: 100%;
+  height: auto;
   min-height: 60px;
   padding: 12px 14px;
   text-align: left;
+  white-space: normal;
   border: none;
+  border-radius: 0;
   border-bottom: 1px solid var(--border-primary);
   background: transparent;
   color: var(--text-primary);
@@ -389,41 +394,24 @@
 }
 
 .presetTabs {
-  display: flex;
-  align-items: center;
-  gap: 20px;
+  flex: 1 1 auto;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 
-.presetTabs::-webkit-scrollbar {
+.presetTabs :global(.ant-tabs-nav) {
+  margin-bottom: 0;
+}
+
+.presetTabs :global(.ant-tabs-nav::before) {
+  border-bottom: none;
+}
+
+.presetTabs :global(.ant-tabs-content-holder) {
   display: none;
 }
 
-.presetTab {
-  position: relative;
-  padding: 8px 0 10px;
-  margin-bottom: -1px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 18px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color 120ms ease, border-color 120ms ease;
-}
-
-.presetTab:hover {
-  color: var(--text-primary);
-}
-
-.presetTabActive {
-  color: var(--text-primary);
-  border-bottom-color: var(--text-primary);
+.presetTabs :global(.ant-tabs-tab) {
+  transition: color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
 }
 
 .desktopRange {
