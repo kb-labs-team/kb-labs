@@ -5,7 +5,7 @@ persona: team-admin
 area: security
 priority: P0
 status: planned
-release: false
+release: true
 modes: [local, secured]
 surfaces: [studio, cli, api, agent]
 ---

@@ -37,6 +37,8 @@ import { ExecutionLeaseQueue, ExecutionMeteringJournal, HostStore } from "@kb-la
 import {
   AccountResolver,
   ApiTokensStore,
+  AuthorHandlesStore,
+  AuthorRecoveryCodesStore,
   AuthProviderInstancesStore,
   AuthService,
   AuthTransactionStore,
@@ -63,6 +65,7 @@ import {
   createPasswordPolicy,
   createPolicyPDP,
   createRateLimiter,
+  createRegistryAuthorService,
   createTenantResolver,
   createUserAuthService,
   ensureBootstrapAdmin,
@@ -326,6 +329,8 @@ export async function startGateway(
     const authTransactions = new AuthTransactionStore(kv);
     const replayGuard = new KvAssertionReplayGuard(kv);
     const recoveryTokens = new RecoveryTokensStore(docs);
+    const authorHandles = new AuthorHandlesStore(docs);
+    const authorRecoveryCodes = new AuthorRecoveryCodesStore(docs);
 
     // Sweep expired local recovery code files at startup (`S-400.15`, secured mode only).
     if (access.authEnabled) {
@@ -423,6 +428,23 @@ export async function startGateway(
       securityAudit,
       ...(options.projectExists ? { projectExists: options.projectExists } : {}),
     });
+
+    const registryAuthorService = createRegistryAuthorService({
+      docs,
+      users,
+      credentials,
+      roles,
+      roleBindings,
+      sessions,
+      apiTokens,
+      authorHandles,
+      authorRecoveryCodes,
+      passwordPolicy,
+      bcryptCost,
+      policyRevisions,
+      securityAudit,
+    });
+    const publicSignupEnabled = process.env.GATEWAY_ALLOW_PUBLIC_SIGNUP === "true";
 
     let bootstrapStatus: BootstrapStatus = "not-configured";
     const adminEmail =
@@ -688,6 +710,10 @@ export async function startGateway(
       userIdentities,
       authTransactions,
       recoveryTokens,
+      authorRecoveryCodes,
+      registryAuthorService,
+      publicSignupEnabled,
+      isPublicSignupSuspended: () => process.env.GATEWAY_SUSPEND_PUBLIC_SIGNUP === "true",
       accountResolver,
       trustedProxyCidrs: config.auth?.trustedProxyCidrs,
       provisioning: config.auth?.provisioning,

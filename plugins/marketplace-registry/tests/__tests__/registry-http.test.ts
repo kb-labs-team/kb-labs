@@ -37,6 +37,7 @@ import { registryPatch, registryPost, registryPostMultipart, resolveRegistryHand
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   gatewayApiFetch.mockReset();
   loadToken.mockReset();
   sessionLoad.mockReset();
@@ -54,36 +55,48 @@ beforeEach(() => {
   credentialsLoad.mockResolvedValue(undefined);
 });
 
-describe('registry HTTP uses the shared gateway client', () => {
-  it('fails closed when only KB_GATEWAY_URL is set and sends JSON requests with an explicit registry base URL', async () => {
+describe('registry HTTP uses origin-scoped fetch and shared gateway client', () => {
+  it('fails closed when only KB_GATEWAY_URL is set and sends explicit token JSON requests directly via fetch', async () => {
     await expect(registryPost('/packages/test', { name: 'test' })).rejects.toMatchObject({ code: 'KB_CONFIG_INVALID' });
     expect(gatewayApiFetch).not.toHaveBeenCalled();
 
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ok({ ok: true }));
     process.env.KB_REGISTRY_URL = 'https://registry.example.test/api/v1/registry/';
     process.env.KB_REGISTRY_TOKEN = 'tok-123';
-    gatewayApiFetch.mockImplementation(async () => ok({ ok: true }));
     await registryPatch('/packages/test/meta', { version: '1.0.0' });
-    expect(gatewayApiFetch).toHaveBeenLastCalledWith(
+    expect(gatewayApiFetch).not.toHaveBeenCalled();
+    expect(fetchSpy).toHaveBeenLastCalledWith(
       'https://registry.example.test/api/v1/registry/packages/test/meta',
       expect.objectContaining({ method: 'PATCH' }),
-      { gatewayUrl: 'https://registry.example.test' },
     );
-    const [, init] = gatewayApiFetch.mock.calls[0] as [string, RequestInit];
+    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer tok-123');
   });
 
-  it('sends multipart publishing through the shared gateway client', async () => {
+  it('sends explicit token multipart publishing directly via fetch with handle header', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(ok({ published: true }));
     process.env.KB_REGISTRY_URL = 'https://registry.example.test';
     process.env.KB_REGISTRY_TOKEN = 'tok-456';
-    gatewayApiFetch.mockResolvedValue(ok({ published: true }));
     await registryPostMultipart('/packages/publish', Buffer.from('package'), { meta: '{}' }, 'author');
-    const [url, init, target] = gatewayApiFetch.mock.calls[0] as [string, RequestInit, { gatewayUrl: string }];
+    expect(gatewayApiFetch).not.toHaveBeenCalled();
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(url).toBe('https://registry.example.test/api/v1/registry/packages/publish');
-    expect(target).toEqual({ gatewayUrl: 'https://registry.example.test' });
     expect(init.method).toBe('POST');
     expect(init.body).toBeInstanceOf(FormData);
     expect(new Headers(init.headers).get('X-Author-Handle')).toBe('author');
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer tok-456');
+  });
+
+  it('uses gatewayApiFetch when authenticating via an existing origin session credential', async () => {
+    process.env.KB_REGISTRY_URL = 'https://registry.example.test';
+    sessionLoad.mockResolvedValue({ accessToken: 'sess-a', refreshToken: 'ref-a', expiresAt: Date.now() + 60_000 });
+    gatewayApiFetch.mockResolvedValue(ok({ ok: true }));
+    await registryPost('/packages/check', { ping: true });
+    expect(gatewayApiFetch).toHaveBeenCalledWith(
+      'https://registry.example.test/api/v1/registry/packages/check',
+      expect.objectContaining({ method: 'POST' }),
+      { gatewayUrl: 'https://registry.example.test' },
+    );
   });
 
   it('resolves the configured author handle and gives the exact setup instructions when missing', async () => {

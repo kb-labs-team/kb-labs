@@ -149,9 +149,16 @@ export class CredentialsStore {
     }
   }
 
-  async getCredential(userId: string, providerId: string): Promise<Credential | null> {
-    await this.ensureSchema();
-    const [doc] = await this.docs.find<CredentialDoc>(
+  async getCredential(
+    userId: string,
+    providerId: string,
+    tx?: IDocumentTransaction,
+  ): Promise<Credential | null> {
+    if (!tx) {
+      await this.ensureSchema();
+    }
+    const store = tx ?? this.docs;
+    const [doc] = await store.find<CredentialDoc>(
       COLLECTION,
       {
         $and: [
