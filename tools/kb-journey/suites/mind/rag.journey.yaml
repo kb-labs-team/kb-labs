@@ -126,30 +126,6 @@ scenarios:
             - src/auth.ts
           noSecret: true
 
-  - id: mind-ask-agent
-    name: Ask Mind in agent mode with structured answer and sources
-    cases:
-      - S-016.5
-    steps:
-      - id: ask-agent
-        name: Run kb mind ask in agent JSON mode
-        cli:
-          command: "${{ vars.kbBin }}"
-          args:
-            - mind
-            - ask
-            - --text
-            - explain the plugin system
-            - --agent
-          cwd: "${{ vars.repoPath }}"
-        expect:
-          exitCode: 0
-          contains:
-            - answer
-            - sources
-            - src/plugins.ts
-          noSecret: true
-
   - id: mind-ask-missing-llm
     name: Report typed missing LLM capability error with adapter bind hint
     cases:
@@ -171,4 +147,43 @@ scenarios:
           contains:
             - llm
             - kb marketplace bind llm
+          noSecret: true
+
+  - id: mind-ask-agent
+    name: Ask Mind in agent mode with structured answer and sources
+    cases:
+      - S-016.5
+    steps:
+      - id: bind-fixture-llm-config
+        name: Bind loopback OpenAI-compatible fixture LLM endpoint for S-016.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - platform.adapterOptions.llm.baseUrl
+            - "${{ env.KB_JOURNEY_LLM_URL }}/v1"
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: ask-agent
+        name: Run kb mind ask in agent JSON mode
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - mind
+            - ask
+            - --text
+            - explain the plugin system
+            - --agent
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - answer
+            - sources
+            - src/plugins.ts
           noSecret: true

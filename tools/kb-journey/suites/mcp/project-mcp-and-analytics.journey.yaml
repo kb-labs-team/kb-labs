@@ -22,8 +22,8 @@ vars:
   baseUrl: "http://127.0.0.1:4000"
   adminEmail: "admin@kb-labs.local"
   adminPasswordEnv: KB_JOURNEY_ADMIN_PASSWORD
-  projectAId: project-alpha
-  projectBId: project-beta
+  projectAId: "${{ env.KB_PROJECT_ID }}"
+  projectBId: "${{ env.KB_STUDIO_PROJECT_B_ID }}"
   projectADir: "${{ env.KB_JOURNEY_PROJECT_A_DIR }}"
   projectBDir: "${{ env.KB_JOURNEY_PROJECT_B_DIR }}"
   unregisteredDir: "${{ env.KB_JOURNEY_UNREGISTERED_DIR }}"

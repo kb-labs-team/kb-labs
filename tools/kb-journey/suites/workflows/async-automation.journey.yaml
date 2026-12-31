@@ -104,9 +104,9 @@ scenarios:
         expect:
           status: 201
           jsonPath:
-            connection.provider: github
-            connection.enabled: true
-            connection.hasSecret: true
+            data.connection.provider: github
+            data.connection.enabled: true
+            data.connection.hasSecret: true
           noSecret: true
       - id: list-connections
         name: Confirm connection list redacts stored secrets
@@ -129,7 +129,7 @@ scenarios:
           - S-446.2
         http:
           method: GET
-          url: "${{ vars.baseUrl }}/api/v1/connections/${{ steps.create-connection.out.json.connection.connectionId }}/deliveries"
+          url: "${{ vars.baseUrl }}/api/v1/connections/${{ steps.create-connection.out.json.data.connection.connectionId }}/deliveries"
         expect:
           status: 200
           noSecret: true
@@ -156,9 +156,9 @@ scenarios:
           status: 201
           jsonPath:
             ok: true
-            trigger.subscriptionId: "${{ vars.triggerId }}"
-            trigger.enabled: true
-            trigger.source: github
+            data.trigger.subscriptionId: "${{ vars.triggerId }}"
+            data.trigger.enabled: true
+            data.trigger.source: github
           noSecret: true
       - id: list-triggers-cli
         name: Confirm created trigger appears in kb workflow triggers list
@@ -195,9 +195,9 @@ scenarios:
           status: 200
           jsonPath:
             ok: true
-            dryRun: true
-            matched: true
-            runsCreated: 0
+            data.dryRun: true
+            data.matched: true
+            data.runsCreated: 0
           noSecret: true
       - id: dry-run-trigger-cli
         name: Run dry-run evaluation against trigger via CLI without creating runs
@@ -217,8 +217,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            matched: true
-            runsCreated: 0
+            data.matched: true
+            data.runsCreated: 0
           noSecret: true
       - id: disable-trigger-cli
         name: Pause enabled trigger subscription via CLI
@@ -237,7 +237,7 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            enabled: false
+            data.enabled: false
           noSecret: true
       - id: list-paused-triggers-cli
         name: Verify paused trigger is returned when filtering enabled=false
@@ -276,7 +276,7 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            enabled: true
+            data.enabled: true
           noSecret: true
       - id: list-deliveries-cli
         name: List trigger delivery history via CLI
@@ -334,7 +334,7 @@ scenarios:
             - "${{ vars.importTriggerId }}"
           jsonPath:
             ok: true
-            mode: preview
+            data.mode: preview
           noSecret: true
       - id: preview-trigger-import-http
         name: Preview YAML trigger import from trusted master ref via REST API
@@ -357,8 +357,8 @@ scenarios:
           status: 200
           jsonPath:
             ok: true
-            sourceRef: master
-            hasConflicts: false
+            data.sourceRef: master
+            data.hasConflicts: false
           noSecret: true
       - id: reject-untrusted-branch-cli
         name: Reject YAML trigger import from untrusted pull request branch via CLI
@@ -423,11 +423,11 @@ scenarios:
           - S-446.2
         http:
           method: DELETE
-          url: "${{ vars.baseUrl }}/api/v1/connections/${{ steps.create-connection.out.json.connection.connectionId }}"
+          url: "${{ vars.baseUrl }}/api/v1/connections/${{ steps.create-connection.out.json.data.connection.connectionId }}"
         expect:
           status: 200
           jsonPath:
-            deleted: true
+            data.deleted: true
           noSecret: true
 
   - id: event-emit-reserved-namespace-guard
@@ -458,7 +458,7 @@ scenarios:
         expect:
           status: 202
           jsonPath:
-            status: accepted
+            data.status: accepted
           noSecret: true
       - id: reject-workflow-reserved-topic
         name: Reject reserved workflow.run.completed topic on public emit endpoint
@@ -559,7 +559,7 @@ scenarios:
           status: 201
           jsonPath:
             ok: true
-            proposal.status: pending
+            data.proposal.status: pending
           noSecret: true
       - id: list-trigger-proposals
         name: Confirm created proposal appears in project trigger proposals list
@@ -581,12 +581,12 @@ scenarios:
           - S-448.3
         http:
           method: POST
-          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-proposal-repo.out.projectId }}/trigger-proposals/${{ steps.create-trigger-proposal.out.json.proposal.proposalId }}/reject"
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-proposal-repo.out.projectId }}/trigger-proposals/${{ steps.create-trigger-proposal.out.json.data.proposal.proposalId }}/reject"
           json:
             reason: "Declined during journey smoke check"
         expect:
           status: 200
           jsonPath:
             ok: true
-            proposal.status: rejected
+            data.proposal.status: rejected
           noSecret: true

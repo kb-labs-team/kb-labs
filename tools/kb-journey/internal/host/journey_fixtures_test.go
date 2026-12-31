@@ -1,0 +1,248 @@
+package host
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLLMFixtureToolCallsAndFollowUp(t *testing.T) {
+	fx, err := StartLLMFixture(context.Background())
+	if err != nil {
+		t.Fatalf("StartLLMFixture: %v", err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	// Turn 1 with tools returns tool_calls.
+	req1 := `{"tools":[{"type":"function","function":{"name":"read_file","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}],"messages":[{"role":"user","content":"inspect README"}]}`
+	resp1, err := http.Post(fx.URL+"/v1/chat/completions", "application/json", bytes.NewBufferString(req1))
+	if err != nil {
+		t.Fatalf("turn 1: %v", err)
+	}
+	defer resp1.Body.Close()
+	body1, _ := io.ReadAll(resp1.Body)
+	if !strings.Contains(string(body1), `"tool_calls"`) || !strings.Contains(string(body1), `"read_file"`) {
+		t.Fatalf("expected tool_calls in turn 1, got: %s", string(body1))
+	}
+
+	// Turn 2 streaming with tool result returns grounded text + [DONE].
+	req2 := `{"stream":true,"tools":[{"type":"function","function":{"name":"read_file"}}],"messages":[{"role":"user","content":"inspect README"},{"role":"tool","content":"README says hello"}]}`
+	resp2, err := http.Post(fx.URL+"/v1/chat/completions", "application/json", bytes.NewBufferString(req2))
+	if err != nil {
+		t.Fatalf("turn 2: %v", err)
+	}
+	defer resp2.Body.Close()
+	body2, _ := io.ReadAll(resp2.Body)
+	if !strings.Contains(string(body2), "README says hello") || !strings.Contains(string(body2), "data: [DONE]") {
+		t.Fatalf("expected grounded follow-up stream, got: %s", string(body2))
+	}
+
+	// Turn 1 streaming with tools returns SSE tool_calls delta.
+	req3 := `{"stream":true,"tools":[{"type":"function","function":{"name":"search_code"}}],"messages":[{"role":"user","content":"search"}]}`
+	resp3, err := http.Post(fx.URL+"/v1/chat/completions", "application/json", bytes.NewBufferString(req3))
+	if err != nil {
+		t.Fatalf("turn 1 stream: %v", err)
+	}
+	defer resp3.Body.Close()
+	body3, _ := io.ReadAll(resp3.Body)
+	if !strings.Contains(string(body3), `"search_code"`) || !strings.Contains(string(body3), `"finish_reason":"tool_calls"`) {
+		t.Fatalf("expected streaming tool_calls, got: %s", string(body3))
+	}
+}
+
+func TestLoopbackReleaseAndWebhookFixtures(t *testing.T) {
+	stage, err := StartStageFixture("cand-123", "abc123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stage.Close() }()
+	sr, err := http.Get(stage.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sr.Body.Close()
+	if sr.StatusCode != http.StatusOK {
+		t.Fatalf("stage /health = %d", sr.StatusCode)
+	}
+
+	missing, err := StartMissingRegistryFixture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = missing.Close() }()
+	mr, err := http.Get(missing.URL + "/release-index.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mr.Body.Close()
+	if mr.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing registry status = %d", mr.StatusCode)
+	}
+
+	tampered, err := StartTamperedRegistryFixture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tampered.Close() }()
+	tr, err := http.Get(tampered.URL + "/@kb-labs/foo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	_ = json.NewDecoder(tr.Body).Decode(&doc)
+	tr.Body.Close()
+	if doc["name"] != "@kb-labs/foo" {
+		t.Fatalf("unexpected tampered doc: %+v", doc)
+	}
+
+	wh, err := StartAutomationWebhookFixture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = wh.Close() }()
+	wr, err := http.Post(wh.URL, "application/json", bytes.NewBufferString(`{"grantId":"g-1"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wr.Body.Close()
+	if wr.StatusCode != http.StatusOK {
+		t.Fatalf("webhook status = %d", wr.StatusCode)
+	}
+
+	dir, id, err := CreateLocalFailingPlugin(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "@acme/journey-error" {
+		t.Fatalf("unexpected plugin id %q", id)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dist", "throw.js")); err != nil {
+		t.Fatalf("missing throw.js: %v", err)
+	}
+}
+
+func TestSeedSecuredAuthFixturesParsesActivationURLAndFetchesMe(t *testing.T) {
+	var currentUser string
+	var inviteSeq int
+	var patOwner string
+	tokensByEmail := make(map[string]string)
+
+	fx, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/login":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			email := body["email"]
+			if email == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing email"})
+				return
+			}
+			currentUser = email
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodGet && r.URL.Path == "/auth/me":
+			writeJSON(w, http.StatusOK, map[string]any{"userId": "uid-" + currentUser, "email": currentUser})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/invites":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["role"] != "admin" && body["role"] != "member" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid role"})
+				return
+			}
+			inviteSeq++
+			tok := "tok/invite+" + body["email"]
+			tokensByEmail[tok] = body["email"]
+			writeJSON(w, http.StatusCreated, map[string]any{
+				"inviteId":      "inv-" + string(rune('0'+inviteSeq)),
+				"activationUrl": "http://127.0.0.1/activate/" + strings.ReplaceAll(strings.ReplaceAll(tok, "/", "%2F"), "+", "%2B"),
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/activate":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if _, ok := tokensByEmail[body["token"]]; !ok {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown token"})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/auth/invites/") && strings.HasSuffix(r.URL.Path, "/revoke"):
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/tokens":
+			patOwner = currentUser
+			writeJSON(w, http.StatusCreated, map[string]any{"token": "pat-vasya-123"})
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	res, err := SeedSecuredAuthFixtures(context.Background(), fx.URL, "admin@kb-labs.local", "Owner!1", "Member!1", "Act!1")
+	if err != nil {
+		t.Fatalf("SeedSecuredAuthFixtures: %v", err)
+	}
+	if res.OwnerUserID != "uid-admin@kb-labs.local" {
+		t.Fatalf("OwnerUserID = %q", res.OwnerUserID)
+	}
+	if res.MemberUserID != "uid-member@kb-labs.local" {
+		t.Fatalf("MemberUserID = %q", res.MemberUserID)
+	}
+	if res.VasyaUserID != "uid-vasya@kb-labs.local" {
+		t.Fatalf("VasyaUserID = %q", res.VasyaUserID)
+	}
+	if res.VasyaPATToken != "pat-vasya-123" || patOwner != "vasya@kb-labs.local" {
+		t.Fatalf("PAT = %q owned by %q", res.VasyaPATToken, patOwner)
+	}
+	if res.InviteID == "" || res.InviteToken != "tok/invite+invited-user@kb-labs.local" {
+		t.Fatalf("unexpected pending invite: id=%q tok=%q", res.InviteID, res.InviteToken)
+	}
+	if res.RevokedInviteToken != "tok/invite+revoked-user@kb-labs.local" {
+		t.Fatalf("unexpected revoked invite token: %q", res.RevokedInviteToken)
+	}
+}
+
+func TestAuthenticateCLISessionWritesSessionFile(t *testing.T) {
+	fx, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/auth/login/cli" {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+			return
+		}
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["email"] != "admin@kb-labs.local" || body["password"] != "Secret!123" {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "bad creds"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"accessToken":  "acc-tok-123",
+			"refreshToken": "ref-tok-456",
+			"expiresIn":    600,
+		})
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	kbHome := filepath.Join(t.TempDir(), ".kb")
+	if err := AuthenticateCLISession(context.Background(), fx.URL, kbHome, "admin@kb-labs.local", "Secret!123"); err != nil {
+		t.Fatalf("AuthenticateCLISession: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(kbHome, "session.json"))
+	if err != nil {
+		t.Fatalf("read session.json: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode session.json: %v", err)
+	}
+	if doc["accessToken"] != "acc-tok-123" || doc["refreshToken"] != "ref-tok-456" || doc["gatewayUrl"] != fx.URL {
+		t.Fatalf("unexpected session.json: %+v", doc)
+	}
+}

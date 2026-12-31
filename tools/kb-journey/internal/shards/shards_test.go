@@ -58,6 +58,7 @@ func TestRepoShardsManifestCoversEverySuiteExactlyOnce(t *testing.T) {
 		"plugin-analytics",
 		"plugin-ops",
 		"plugin-finops",
+		"workspace-harnesses",
 	}
 	if got := m.Names(); !reflect.DeepEqual(got, wantNames) {
 		t.Fatalf("shard names mismatch: got %v, want %v", got, wantNames)
@@ -76,6 +77,13 @@ func TestRepoShardsManifestCoversEverySuiteExactlyOnce(t *testing.T) {
 	}
 	if len(pluginShards) != 7 || pluginShards[0].Name != "plugin-mind" || pluginShards[0].Plugin != "@kb-labs/mind" {
 		t.Fatalf("unexpected plugin shards: %+v", pluginShards)
+	}
+	harnessShards, err := m.FilterByTier(TierHarness)
+	if err != nil {
+		t.Fatalf("FilterByTier(harness) failed: %v", err)
+	}
+	if len(harnessShards) != 1 || harnessShards[0].Name != "workspace-harnesses" || len(harnessShards[0].Specs) != 6 {
+		t.Fatalf("unexpected harness shards: %+v", harnessShards)
 	}
 	if _, err := m.FilterByTier("unknown"); err == nil {
 		t.Fatalf("expected FilterByTier(unknown) to fail")

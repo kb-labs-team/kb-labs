@@ -13,7 +13,6 @@ shards:
       - suites/cli/config-local-and-tracing.journey.yaml
       - suites/cli/diagnostics-and-observability.journey.yaml
       - suites/cli/help-and-developer-flows.journey.yaml
-      - suites/execution/distributed-nodes-and-logs.journey.yaml
       - suites/projects/multi-project-isolation.journey.yaml
       - suites/projects/worktree-scope.journey.yaml
   - name: auth-secured
@@ -21,11 +20,9 @@ shards:
     description: Authentication, access control, and invites
     specs:
       - suites/auth/access-and-invites.journey.yaml
-      - suites/auth/adapter-and-identity.journey.yaml
       - suites/auth/admin-and-settings-secured.journey.yaml
       - suites/auth/audit-and-actor-logs.journey.yaml
-      - suites/auth/delegated-iam-and-project-rbac.journey.yaml
-      - suites/auth/plugin-perimeter-and-capabilities.journey.yaml
+      - suites/studio/audit-and-logs.journey.yaml
   - name: marketplace
     tier: core
     description: Local plugin loop, project plugin isolation, RBAC/Trust, and unified Marketplace CLI
@@ -34,7 +31,6 @@ shards:
       - suites/cli/marketplace-unified-cli.journey.yaml
       - suites/plugins/local-plugin-loop.journey.yaml
       - suites/plugins/external-author-hub-loop.journey.yaml
-      - suites/plugins/marketplace-rbac-and-registry.journey.yaml
       - suites/plugins/marketplace-trust-and-sources.journey.yaml
       - suites/plugins/project-plugin-isolation.journey.yaml
   - name: runtime-mcp
@@ -56,8 +52,6 @@ shards:
       - suites/studio/admin-and-settings-local.journey.yaml
       - suites/studio/agent-chat-experience.journey.yaml
       - suites/studio/marketplace-ux-and-adapters.journey.yaml
-      - suites/studio/audit-and-logs.journey.yaml
-      - suites/studio/platform-updates.journey.yaml
       - suites/studio/release-train-and-parity.journey.yaml
       - suites/studio/responsive-i18n-and-plugins.journey.yaml
       - suites/studio/visual-and-navigation.journey.yaml
@@ -108,3 +102,13 @@ shards:
     description: FinOps plugin CLI discovery and renewals/CI cost contract journey
     specs:
       - suites/plugins/plugin-finops.journey.yaml
+  - name: workspace-harnesses
+    tier: harness
+    description: Compiled-workspace Node harness and external-service specs (release:false)
+    specs:
+      - suites/auth/adapter-and-identity.journey.yaml
+      - suites/auth/delegated-iam-and-project-rbac.journey.yaml
+      - suites/auth/plugin-perimeter-and-capabilities.journey.yaml
+      - suites/execution/distributed-nodes-and-logs.journey.yaml
+      - suites/plugins/marketplace-rbac-and-registry.journey.yaml
+      - suites/studio/platform-updates.journey.yaml

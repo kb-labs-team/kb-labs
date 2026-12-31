@@ -1008,3 +1008,50 @@ func TestDoMCPStreamableHTTPAndSSEParsing(t *testing.T) {
 		}
 	})
 }
+
+func TestRunPlaywrightMergesParamsEnv(t *testing.T) {
+	var captured []string
+	state := &State{
+		Env: map[string]string{
+			"SHARED_KEY":  "from-state",
+			"STATE_ONLY":  "kept",
+		},
+		PlaywrightRunner: func(_ context.Context, cfg playwright.RunConfig) (*playwright.ParsedReport, error) {
+			captured = append([]string(nil), cfg.Env...)
+			return &playwright.ParsedReport{
+				TotalSpecs:    1,
+				ExecutedSpecs: 1,
+				CaseRun: &cases.CaseRun{
+					Claims: []cases.Claim{{ClaimID: "S-474.1", Status: "PASS"}},
+				},
+			}, nil
+		},
+	}
+	_, err := Dispatch(context.Background(), NamePlaywright, map[string]any{
+		"command": "playwright",
+		"args":    []string{"test.spec.ts"},
+		"env": map[string]string{
+			"SHARED_KEY":                     "from-params",
+			"KB_STUDIO_PLATFORM_UPDATES_JOURNEY": "1",
+		},
+		"expectedCases": []string{"S-474.1"},
+	}, state)
+	if err != nil {
+		t.Fatalf("Dispatch playwright with env failed: %v", err)
+	}
+	got := make(map[string]string, len(captured))
+	for _, entry := range captured {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			got[k] = v
+		}
+	}
+	if got["KB_STUDIO_PLATFORM_UPDATES_JOURNEY"] != "1" {
+		t.Fatalf("expected KB_STUDIO_PLATFORM_UPDATES_JOURNEY=1, got %q", got["KB_STUDIO_PLATFORM_UPDATES_JOURNEY"])
+	}
+	if got["SHARED_KEY"] != "from-params" {
+		t.Fatalf("expected params env to override state env, got %q", got["SHARED_KEY"])
+	}
+	if got["STATE_ONLY"] != "kept" {
+		t.Fatalf("expected STATE_ONLY=kept, got %q", got["STATE_ONLY"])
+	}
+}

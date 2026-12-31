@@ -1,0 +1,541 @@
+package host
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// LoopbackFixture represents a lightweight in-process loopback HTTP fixture server.
+type LoopbackFixture struct {
+	URL    string
+	server *http.Server
+	ln     net.Listener
+}
+
+// Close shuts down the fixture server.
+func (f *LoopbackFixture) Close() error {
+	if f == nil || f.server == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	err := f.server.Shutdown(ctx)
+	if err != nil {
+		_ = f.ln.Close()
+	}
+	return err
+}
+
+func startLoopbackHTTP(handler http.Handler) (*LoopbackFixture, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("listen loopback fixture: %w", err)
+	}
+	fx := &LoopbackFixture{
+		URL: fmt.Sprintf("http://%s", ln.Addr().String()),
+		ln:  ln,
+	}
+	fx.server = &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		_ = fx.server.Serve(ln)
+	}()
+	return fx, nil
+}
+
+// StartStageFixture starts a loopback stage readiness HTTP server for S-377.9.
+func StartStageFixture(candidateID, sourceCommit string) (*LoopbackFixture, error) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":          true,
+			"status":      "ready",
+			"candidateId": candidateID,
+			"commit":      sourceCommit,
+		})
+	})
+	return startLoopbackHTTP(mux)
+}
+
+// StartMissingRegistryFixture starts a loopback HTTP server returning 404 for all
+// release index and package requests (KB_MISSING_DEFAULT_REGISTRY).
+func StartMissingRegistryFixture() (*LoopbackFixture, error) {
+	return startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusNotFound, map[string]any{
+			"error": "Not found: default registry fixture intentionally missing",
+		})
+	}))
+}
+
+// StartTamperedRegistryFixture starts a loopback npm/release registry whose
+// tarball integrity SHA-512 intentionally mismatches the served bytes so
+// integrity checks fail closed (KB_TAMPERED_DEFAULT_REGISTRY).
+func StartTamperedRegistryFixture() (*LoopbackFixture, error) {
+	var fx *LoopbackFixture
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".tgz") {
+			w.Header().Set("Content-Type", "application/gzip")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("tampered-archive-bytes-mismatching-integrity"))
+			return
+		}
+		if strings.Contains(r.URL.Path, "release-index") {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"schema": "kb.release-index/v1",
+				"channels": map[string]any{
+					"stable": "9.9.9-tampered",
+				},
+				"artifacts": []map[string]any{
+					{
+						"package":   "@kb-labs/tampered-fixture",
+						"version":   "9.9.9-tampered",
+						"integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+					},
+				},
+			})
+			return
+		}
+		pkg := strings.TrimPrefix(r.URL.Path, "/")
+		if pkg == "" {
+			pkg = "@kb-labs/tampered-fixture"
+		}
+		tarballURL := fx.URL + "/tarballs/tampered.tgz"
+		writeJSON(w, http.StatusOK, map[string]any{
+			"name": pkg,
+			"dist-tags": map[string]any{
+				"latest": "9.9.9-tampered",
+			},
+			"versions": map[string]any{
+				"9.9.9-tampered": map[string]any{
+					"name":    pkg,
+					"version": "9.9.9-tampered",
+					"dist": map[string]any{
+						"tarball":   tarballURL,
+						"integrity": "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+					},
+				},
+			},
+		})
+	})
+	var err error
+	fx, err = startLoopbackHTTP(handler)
+	return fx, err
+}
+
+// StartAutomationWebhookFixture starts a loopback webhook receiver for
+// automation trigger delivery tests (KB_JOURNEY_AUTOMATION_WEBHOOK_URL).
+func StartAutomationWebhookFixture() (*LoopbackFixture, error) {
+	return startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+			return
+		}
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":       true,
+			"received": true,
+			"grantId":  payload["grantId"],
+		})
+	}))
+}
+
+// SecuredAuthSeedResult holds real credentials/IDs created via the Gateway auth API.
+type SecuredAuthSeedResult struct {
+	MemberUserID       string
+	InviteID           string
+	InviteToken        string
+	RevokedInviteToken string
+	OwnerUserID        string
+	VasyaUserID        string
+	VasyaPATToken      string
+}
+
+// SeedSecuredAuthFixtures creates real member/invite/revoked-invite/audit users
+// and tokens against a booted secured Gateway using only public HTTP auth APIs.
+func SeedSecuredAuthFixtures(
+	ctx context.Context,
+	baseURL, adminEmail, adminPass, memberPass, activatePass string,
+) (SecuredAuthSeedResult, error) {
+	var out SecuredAuthSeedResult
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" || adminEmail == "" || adminPass == "" {
+		return out, fmt.Errorf("baseURL, adminEmail, and adminPass are required")
+	}
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return out, err
+	}
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	parsedBase, err := url.Parse(baseURL)
+	if err != nil {
+		return out, err
+	}
+	csrfToken := func() string {
+		for _, c := range jar.Cookies(parsedBase) {
+			if strings.Contains(strings.ToLower(c.Name), "csrf") {
+				return c.Value
+			}
+		}
+		return ""
+	}
+	doJSON := func(method, path string, body any) (int, map[string]any, error) {
+		var rdr io.Reader
+		if body != nil {
+			b, mErr := json.Marshal(body)
+			if mErr != nil {
+				return 0, nil, mErr
+			}
+			rdr = bytes.NewReader(b)
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, method, baseURL+path, rdr)
+		if reqErr != nil {
+			return 0, nil, reqErr
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Origin", baseURL)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if tok := csrfToken(); tok != "" {
+			req.Header.Set("X-CSRF-Token", tok)
+		}
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			return 0, nil, doErr
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		var doc map[string]any
+		_ = json.Unmarshal(raw, &doc)
+		return resp.StatusCode, doc, nil
+	}
+
+	status, _, err := doJSON(http.MethodPost, "/auth/login", map[string]any{
+		"email":    adminEmail,
+		"password": adminPass,
+	})
+	if err != nil || status >= 400 {
+		return out, fmt.Errorf("admin login failed (status=%d err=%v)", status, err)
+	}
+	if meSt, meDoc, meErr := doJSON(http.MethodGet, "/auth/me", nil); meErr == nil && meSt < 400 {
+		out.OwnerUserID = extractNestedString(meDoc, "userId", "user.userId", "user.id", "data.user.id", "data.userId")
+	} else {
+		fmt.Fprintf(os.Stderr, "[kb-journey] warn: GET /auth/me after admin login failed (status=%d err=%v)\n", meSt, meErr)
+	}
+
+	extractActivationToken := func(inv map[string]any) string {
+		if tok := extractNestedString(inv, "activationToken", "data.activationToken", "token", "data.token"); tok != "" {
+			return tok
+		}
+		rawURL := extractNestedString(inv, "activationUrl", "data.activationUrl")
+		if rawURL == "" {
+			return ""
+		}
+		u, parseErr := url.Parse(rawURL)
+		path := rawURL
+		if parseErr == nil {
+			path = u.Path
+		}
+		const prefix = "/activate/"
+		if idx := strings.Index(path, prefix); idx >= 0 {
+			encoded := strings.TrimSpace(path[idx+len(prefix):])
+			if encoded != "" {
+				if decoded, unescErr := url.PathUnescape(encoded); unescErr == nil && decoded != "" {
+					return decoded
+				}
+				return encoded
+			}
+		}
+		return ""
+	}
+
+	createAndActivate := func(email, role, password string) (string, error) {
+		st, inv, iErr := doJSON(http.MethodPost, "/auth/invites", map[string]any{
+			"email": email,
+			"role":  role,
+		})
+		if iErr != nil || st >= 400 {
+			return "", fmt.Errorf("invite %s failed (status=%d code=%s err=%v)", email, st, extractNestedString(inv, "error.code", "error"), iErr)
+		}
+		token := extractActivationToken(inv)
+		if token == "" {
+			return "", fmt.Errorf("invite %s returned no activationToken or activationUrl", email)
+		}
+		actSt, actDoc, aErr := doJSON(http.MethodPost, "/auth/activate", map[string]any{
+			"token":    token,
+			"password": password,
+		})
+		if aErr != nil || actSt >= 400 {
+			return "", fmt.Errorf("activate %s failed (status=%d code=%s err=%v)", email, actSt, extractNestedString(actDoc, "error.code", "error"), aErr)
+		}
+		// Sign in as the activated user to verify credentials and read their exact userId.
+		if lSt, lDoc, lErr := doJSON(http.MethodPost, "/auth/login", map[string]any{
+			"email":    email,
+			"password": password,
+		}); lErr != nil || lSt >= 400 {
+			return "", fmt.Errorf("login activated %s failed (status=%d code=%s err=%v)", email, lSt, extractNestedString(lDoc, "error.code", "error"), lErr)
+		}
+		if meSt, meDoc, meErr := doJSON(http.MethodGet, "/auth/me", nil); meErr == nil && meSt < 400 {
+			if uid := extractNestedString(meDoc, "userId", "user.userId", "user.id", "data.user.id", "data.userId"); uid != "" {
+				return uid, nil
+			}
+		}
+		return extractNestedString(actDoc, "userId", "user.userId", "user.id", "data.user.id", "data.userId"), nil
+	}
+
+	// Re-authenticate as admin after activating/logging in as a seeded user.
+	reloginAdmin := func() error {
+		st, doc, lErr := doJSON(http.MethodPost, "/auth/login", map[string]any{
+			"email":    adminEmail,
+			"password": adminPass,
+		})
+		if lErr != nil || st >= 400 {
+			return fmt.Errorf("admin relogin failed (status=%d code=%s err=%v)", st, extractNestedString(doc, "error.code", "error"), lErr)
+		}
+		return nil
+	}
+
+	var seedErrs []string
+	if uid, cErr := createAndActivate("member@kb-labs.local", "member", memberPass); cErr == nil {
+		out.MemberUserID = uid
+	} else {
+		seedErrs = append(seedErrs, cErr.Error())
+	}
+	if err := reloginAdmin(); err != nil {
+		seedErrs = append(seedErrs, err.Error())
+	}
+
+	if uid, cErr := createAndActivate("vasya@kb-labs.local", "member", activatePass); cErr == nil {
+		out.VasyaUserID = uid
+		// createAndActivate leaves the jar signed in as vasya, so the PAT belongs to vasya.
+		st, tokDoc, tErr := doJSON(http.MethodPost, "/auth/tokens", map[string]any{
+			"name":    "journey-vasya-pat",
+			"profile": "all",
+			"purpose": "mcp",
+		})
+		if tErr == nil && st < 400 {
+			out.VasyaPATToken = extractNestedString(tokDoc, "token", "accessToken", "data.token", "data.accessToken")
+		} else {
+			seedErrs = append(seedErrs, fmt.Sprintf("vasya PAT create failed (status=%d code=%s err=%v)", st, extractNestedString(tokDoc, "error.code", "error"), tErr))
+		}
+	} else {
+		seedErrs = append(seedErrs, cErr.Error())
+	}
+	if err := reloginAdmin(); err != nil {
+		seedErrs = append(seedErrs, err.Error())
+	}
+
+	for _, u := range []struct {
+		email string
+		role  string
+	}{
+		{"org-admin@kb-labs.local", "admin"},
+		{"project-admin@kb-labs.local", "member"},
+		{"users-reader@kb-labs.local", "member"},
+		{"owner@kb-labs.local", "admin"},
+	} {
+		if _, cErr := createAndActivate(u.email, u.role, adminPass); cErr != nil {
+			seedErrs = append(seedErrs, cErr.Error())
+		}
+		if err := reloginAdmin(); err != nil {
+			seedErrs = append(seedErrs, err.Error())
+		}
+	}
+
+	// Pending invite for S-106.2 / S-107.
+	if st, inv, iErr := doJSON(http.MethodPost, "/auth/invites", map[string]any{
+		"email": "invited-user@kb-labs.local",
+		"role":  "member",
+	}); iErr == nil && st < 400 {
+		out.InviteID = extractNestedString(inv, "inviteId", "invite.inviteId", "invite.id", "id", "data.inviteId", "data.invite.id")
+		out.InviteToken = extractActivationToken(inv)
+	} else {
+		seedErrs = append(seedErrs, fmt.Sprintf("pending invite failed (status=%d code=%s err=%v)", st, extractNestedString(inv, "error.code", "error"), iErr))
+	}
+
+	// Revoked invite for S-106.3.
+	if st, inv, iErr := doJSON(http.MethodPost, "/auth/invites", map[string]any{
+		"email": "revoked-user@kb-labs.local",
+		"role":  "member",
+	}); iErr == nil && st < 400 {
+		revID := extractNestedString(inv, "inviteId", "invite.inviteId", "invite.id", "id", "data.inviteId", "data.invite.id")
+		out.RevokedInviteToken = extractActivationToken(inv)
+		if revID != "" {
+			if rSt, rDoc, rErr := doJSON(http.MethodPost, "/auth/invites/"+revID+"/revoke", map[string]any{}); rErr != nil || rSt >= 400 {
+				seedErrs = append(seedErrs, fmt.Sprintf("revoke invite %s failed (status=%d code=%s err=%v)", revID, rSt, extractNestedString(rDoc, "error.code", "error"), rErr))
+			}
+		}
+	} else {
+		seedErrs = append(seedErrs, fmt.Sprintf("revoked invite failed (status=%d code=%s err=%v)", st, extractNestedString(inv, "error.code", "error"), iErr))
+	}
+	if len(seedErrs) > 0 {
+		return out, fmt.Errorf("secured auth fixture seeding incomplete: %s", strings.Join(seedErrs, "; "))
+	}
+	return out, nil
+}
+
+// AuthenticateCLISession signs in via POST /auth/login/cli and writes the
+// resulting session record to <kbHome>/session.json so subsequent `kb` CLI
+// commands (such as `kb project add` and `kb marketplace install`) run
+// authenticated in secured mode.
+func AuthenticateCLISession(ctx context.Context, baseURL, kbHome, email, password string) error {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" || strings.TrimSpace(kbHome) == "" || email == "" || password == "" {
+		return fmt.Errorf("baseURL, kbHome, email, and password are required")
+	}
+	payload, err := json.Marshal(map[string]string{
+		"email":    email,
+		"password": password,
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/auth/login/cli", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("POST /auth/login/cli: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("POST /auth/login/cli failed (status=%d code=%s)", resp.StatusCode, extractNestedString(doc, "error.code", "error"))
+	}
+	accessToken := extractNestedString(doc, "accessToken", "data.accessToken")
+	refreshToken := extractNestedString(doc, "refreshToken", "data.refreshToken")
+	if accessToken == "" {
+		return fmt.Errorf("POST /auth/login/cli returned no accessToken (status=%d)", resp.StatusCode)
+	}
+	expiresInSec := 900.0
+	if v, ok := doc["expiresIn"].(float64); ok && v > 0 {
+		expiresInSec = v
+	}
+	sessionDoc := map[string]any{
+		"gatewayUrl":   baseURL,
+		"accessToken":  accessToken,
+		"refreshToken": refreshToken,
+		"expiresAt":    time.Now().Add(time.Duration(expiresInSec) * time.Second).UnixMilli(),
+		"email":        email,
+	}
+	sessionPath := filepath.Join(kbHome, "session.json")
+	if err := os.MkdirAll(filepath.Dir(sessionPath), 0o750); err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(sessionDoc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(sessionPath, append(encoded, '\n'), 0o600)
+}
+
+func extractNestedString(doc map[string]any, paths ...string) string {
+	for _, p := range paths {
+		parts := strings.Split(p, ".")
+		var cur any = doc
+		ok := true
+		for _, part := range parts {
+			m, isMap := cur.(map[string]any)
+			if !isMap {
+				ok = false
+				break
+			}
+			cur, ok = m[part]
+			if !ok {
+				break
+			}
+		}
+		if ok {
+			if s, isStr := cur.(string); isStr && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	return ""
+}
+
+// CreateLocalFailingPlugin writes a minimal real local plugin package with
+// command `journey-error throw` that logs an error (without leaking --secret)
+// and exits 1 with KB_PLUGIN_COMMAND_FAILED (S-270.2 / S-270.3).
+func CreateLocalFailingPlugin(baseDir string) (pluginDir, pluginID string, err error) {
+	pluginID = "@acme/journey-error"
+	pluginDir = filepath.Join(baseDir, "journey-error-plugin")
+	distDir := filepath.Join(pluginDir, "dist")
+	if err := os.MkdirAll(distDir, 0o750); err != nil {
+		return "", "", err
+	}
+	pkgJSON := `{
+  "name": "@acme/journey-error",
+  "version": "1.0.0",
+  "type": "module",
+  "kb": { "manifest": "./dist/manifest.js" }
+}
+`
+	manifestJS := `export const manifest = {
+  schema: 'kb.plugin/3',
+  id: '@acme/journey-error',
+  version: '1.0.0',
+  permissions: {},
+  cli: {
+    commands: [
+      {
+        path: 'journey-error throw',
+        describe: 'Deliberately fail for correlated log diagnostics',
+        handler: './throw.js',
+        flags: [
+          {
+            name: 'secret',
+            type: 'string',
+            description: 'Redacted diagnostic sentinel'
+          }
+        ]
+      }
+    ]
+  }
+};
+export default manifest;
+`
+	manifestJSON := `{"schema":"kb.plugin/3","id":"@acme/journey-error","version":"1.0.0","permissions":{},"cli":{"commands":[{"path":"journey-error throw","describe":"Deliberately fail for correlated log diagnostics","handler":"./throw.js","flags":[{"name":"secret","type":"string","description":"Redacted diagnostic sentinel"}]}]}}`
+	throwJS := `export default {
+  async execute(ctx) {
+    ctx?.platform?.logger?.error?.('journey-error deliberate plugin failure', { code: 'KB_PLUGIN_COMMAND_FAILED' });
+    const err = new Error('Deliberate journey plugin failure');
+    err.code = 'KB_PLUGIN_COMMAND_FAILED';
+    throw err;
+  }
+};
+`
+	if err := os.WriteFile(filepath.Join(pluginDir, "package.json"), []byte(pkgJSON), 0o600); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "manifest.js"), []byte(manifestJS), 0o600); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "manifest.json"), []byte(manifestJSON), 0o600); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "throw.js"), []byte(throwJS), 0o600); err != nil {
+		return "", "", err
+	}
+	return pluginDir, pluginID, nil
+}

@@ -140,6 +140,8 @@ scenarios:
           args:
             - marketplace
             - link
+            - --scope
+            - platform
             - --link
             - /path/outside/scope/plugin
         expect:

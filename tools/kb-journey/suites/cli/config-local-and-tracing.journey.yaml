@@ -38,6 +38,43 @@ scenarios:
         with:
           kbBin: "${{ vars.kbBin }}"
           projectDir: "${{ vars.repoPath }}"
+      - id: set-platform-base-model
+        name: Seed base platform LLM model value so local config overrides it
+        cases:
+          - S-404.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - platform.adapterOptions.llm.model
+            - journey-platform-base-model
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: set-platform-base-api-key
+        name: Seed platform base LLM apiKey so local override is reported by --overrides-only
+        cases:
+          - S-404.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - platform.adapterOptions.llm.apiKey
+            - "${OPENAI_API_KEY}"
+            - --allow-missing-env
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: write-local-config-override
         name: Write platform local config overriding model and apiKey
         cases:
@@ -73,10 +110,10 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - '"layer": "local"'
+            - '"layer":"local"'
             - "${{ vars.localModelValue }}"
             - '"history"'
-            - '"overridden": true'
+            - '"overridden":true'
             - '"layers"'
           notContains:
             - "${{ vars.localSecretSentinel }}"
@@ -97,10 +134,10 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - '"layer": "local"'
+            - '"layer":"local"'
             - "${{ vars.localModelValue }}"
-            - '"overridden": true'
-            - '"action": "replace"'
+            - '"overridden":true'
+            - '"action":"replace"'
           noSecret: true
       - id: config-show-overrides-only-redacted
         name: Verify kb config show --overrides-only --field redacts secrets in value and history
@@ -158,7 +195,7 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - '"layer": "container"'
+            - '"layer":"container"'
             - "${{ vars.containerModelValue }}"
             - "${{ vars.localModelValue }}"
             - '"platform"'

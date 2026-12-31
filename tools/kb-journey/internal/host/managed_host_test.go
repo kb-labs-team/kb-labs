@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/kb-labs/create/v2/contracts"
+	"github.com/kb-labs/create/v2/versionroot"
 	"github.com/kb-labs/kb-journey/internal/diag"
 )
 
@@ -207,6 +208,49 @@ func TestManagedHostCoWCloneIsolation(t *testing.T) {
 	}
 	if _, err := os.Stat(workDir); !os.IsNotExist(err) {
 		t.Errorf("expected auto-created WorkDir %q cleaned up after Close", workDir)
+	}
+}
+
+func TestRebindClonedReceiptHealthURL(t *testing.T) {
+	root := t.TempDir()
+	receiptPath := filepath.Join(root, ".kb", "v2", "receipt.json")
+	if err := os.MkdirAll(filepath.Dir(receiptPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	orig := `{
+  "schema": "kb.install-receipt/v2",
+  "id": "rcpt-1",
+  "installationId": "inst-1",
+  "plan": {
+    "planHash": "hash-keep",
+    "host": {
+      "command": "kb-host",
+      "healthUrl": "http://127.0.0.1:4000/health"
+    },
+    "artifacts": [{"id": "@kb-labs/core", "sha256": "deadbeef"}]
+  }
+}`
+	if err := os.WriteFile(receiptPath, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebindClonedReceiptHealthURL(root, "http://127.0.0.1:51234/"); err != nil {
+		t.Fatalf("rebindClonedReceiptHealthURL: %v", err)
+	}
+	raw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	plan := doc["plan"].(map[string]any)
+	hostCfg := plan["host"].(map[string]any)
+	if got := hostCfg["healthUrl"]; got != "http://127.0.0.1:51234/health" {
+		t.Fatalf("healthUrl = %v, want http://127.0.0.1:51234/health", got)
+	}
+	if plan["planHash"] != "hash-keep" || doc["installationId"] != "inst-1" {
+		t.Fatalf("unexpected mutation of receipt identity fields: %+v", doc)
 	}
 }
 
@@ -1269,5 +1313,147 @@ func TestManagedHostRebindsClonedKBShim(t *testing.T) {
 	}
 	if string(srcShimAfter) != staleShim {
 		t.Fatalf("source snapshot shim was mutated:\n%s", string(srcShimAfter))
+	}
+}
+
+func TestManagedHostRebindsClonedWorkspaceOverrides(t *testing.T) {
+	shaA := strings.Repeat("a", 64)
+	shaB := strings.Repeat("b", 64)
+	src := t.TempDir()
+	versionDir := filepath.Join(src, "versions", "2.122.0")
+	pkgDir := filepath.Join(versionDir, ".kb", "v2", "cache", "packages")
+	mpPkgDir := filepath.Join(versionDir, ".kb", "v2", "cache", "marketplace", "packages")
+	if err := os.MkdirAll(pkgDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(mpPkgDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, shaA+".tgz"), []byte("archive-a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mpPkgDir, shaB+".tgz"), []byte("archive-b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("versions", "2.122.0"), filepath.Join(src, "current")); err != nil {
+		t.Fatal(err)
+	}
+	origWorkspace := strings.Join([]string{
+		"packages:",
+		"  - .",
+		"overrides:",
+		"  '@kb-labs/core': file:/old/runner/.kb/v2/cache/packages/" + shaA + ".tgz",
+		"  '@kb-labs/plugin-a': file:/old/runner/.kb/v2/cache/marketplace/packages/" + shaB + ".tgz",
+		"  local-unsealed: file:/custom/local/pkg.tgz",
+		"  pinned-semver: 1.2.3",
+		"",
+	}, "\n")
+	wsPath := filepath.Join(versionDir, "pnpm-workspace.yaml")
+	if err := os.WriteFile(wsPath, []byte(origWorkspace), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+		SnapshotDir: src,
+		PortCount:   2,
+	})
+	if err != nil {
+		t.Fatalf("ProvisionManagedHost: %v", err)
+	}
+	defer func() { _ = mh.Close(context.Background()) }()
+
+	clonedActive := filepath.Join(mh.PlatformRoot, "versions", "2.122.0")
+	realCache, err := filepath.EvalSymlinks(filepath.Join(clonedActive, ".kb", "v2", "cache"))
+	if err != nil {
+		t.Fatalf("EvalSymlinks cache: %v", err)
+	}
+	rawCloned, err := os.ReadFile(filepath.Join(clonedActive, "pnpm-workspace.yaml"))
+	if err != nil {
+		t.Fatalf("read cloned pnpm-workspace.yaml: %v", err)
+	}
+	clonedStr := string(rawCloned)
+	wantA := "file:" + filepath.ToSlash(filepath.Join(realCache, "packages", shaA+".tgz"))
+	wantB := "file:" + filepath.ToSlash(filepath.Join(realCache, "marketplace", "packages", shaB+".tgz"))
+	if !strings.Contains(clonedStr, wantA) {
+		t.Fatalf("expected rebound core override %q in:\n%s", wantA, clonedStr)
+	}
+	if !strings.Contains(clonedStr, wantB) {
+		t.Fatalf("expected rebound marketplace override %q in:\n%s", wantB, clonedStr)
+	}
+	if !strings.Contains(clonedStr, "file:/custom/local/pkg.tgz") {
+		t.Fatalf("non-sealed override should be untouched:\n%s", clonedStr)
+	}
+	if !strings.Contains(clonedStr, "1.2.3") {
+		t.Fatalf("semver override should be untouched:\n%s", clonedStr)
+	}
+	if strings.Contains(clonedStr, "/old/runner/") {
+		t.Fatalf("stale runner path leaked into cloned pnpm-workspace.yaml:\n%s", clonedStr)
+	}
+	srcAfter, err := os.ReadFile(wsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(srcAfter) != origWorkspace {
+		t.Fatalf("source snapshot pnpm-workspace.yaml was mutated:\n%s", string(srcAfter))
+	}
+
+	// Missing archive in cache must fail closed.
+	missingDir := t.TempDir()
+	missingCache := filepath.Join(missingDir, ".kb", "v2", "cache", "packages")
+	if err := os.MkdirAll(missingCache, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	missingWS := "overrides:\n  '@kb-labs/missing': file:/old/runner/.kb/v2/cache/packages/" + strings.Repeat("c", 64) + ".tgz\n"
+	if err := os.WriteFile(filepath.Join(missingDir, "pnpm-workspace.yaml"), []byte(missingWS), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebindClonedWorkspaceOverrides(missingDir, missingDir); err == nil {
+		t.Fatal("expected error when sealed override archive is missing from cloned cache")
+	}
+}
+
+func TestManagedHostRebindsClonedInstallLayout(t *testing.T) {
+	src := t.TempDir()
+	verDir := filepath.Join(src, "versions", "2.124.0")
+	if err := os.MkdirAll(verDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("/stale/build/installed", "versions", "2.124.0"), filepath.Join(src, "current")); err != nil {
+		t.Fatal(err)
+	}
+	layout, err := versionroot.ForPlatformPath(src)
+	if err != nil {
+		t.Fatalf("ForPlatformPath: %v", err)
+	}
+	metaPath := filepath.Join(layout.InstallerStateDir(), "layout.json")
+	if err := os.MkdirAll(filepath.Dir(metaPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	metaRaw := `{"schema":"kb.install-layout/v1","installationId":"inst-1","initialTarget":"/stale/build/installed","lastHealthyRoot":"/stale/build/installed/versions/2.124.0","recoveryRoot":"/stale/build/installed/versions/2.124.0"}`
+	if err := os.WriteFile(metaPath, []byte(metaRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := rebindClonedInstallLayout(src, verDir); err != nil {
+		t.Fatalf("rebindClonedInstallLayout: %v", err)
+	}
+
+	linkTarget, err := os.Readlink(filepath.Join(src, "current"))
+	if err != nil {
+		t.Fatalf("Readlink: %v", err)
+	}
+	if linkTarget != filepath.Join("versions", "2.124.0") {
+		t.Fatalf("expected relative current symlink, got %q", linkTarget)
+	}
+	updatedRaw, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatalf("read layout.json: %v", err)
+	}
+	updated := string(updatedRaw)
+	if strings.Contains(updated, "/stale/build/installed") {
+		t.Fatalf("stale build path remained in layout.json:\n%s", updated)
+	}
+	if !strings.Contains(updated, verDir) {
+		t.Fatalf("expected rebound version root %q in layout.json:\n%s", verDir, updated)
 	}
 }
