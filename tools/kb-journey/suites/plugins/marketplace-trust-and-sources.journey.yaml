@@ -99,7 +99,8 @@ scenarios:
           exitCode: 0
           contains:
             - "@acme/untrusted-demo"
-            - "executionApproved"
+            - '"source":"local"'
+            - '"signatureStatus":"not-applicable"'
           noSecret: true
       - id: verify-untrusted-backend-fail-closed
         name: Verify untrusted plugin execution fails closed when container isolation is unavailable

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/kb-labs/create/v2/contracts"
+	creategateway "github.com/kb-labs/create/v2/gateway"
 	createhost "github.com/kb-labs/create/v2/host"
 	createshim "github.com/kb-labs/create/v2/shim"
 	"github.com/kb-labs/create/v2/versionroot"
@@ -345,6 +346,12 @@ func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedH
 		if err := rebindClonedWorkspaceOverrides(platformRoot, activePlatformRoot); err != nil {
 			cleanupOnErr()
 			return nil, fmt.Errorf("rebind cloned workspace overrides: %w", err)
+		}
+		if _, rStatErr := os.Stat(filepath.Join(activePlatformRoot, ".kb", "v2", "receipt.json")); rStatErr == nil {
+			gwReg := creategateway.Registry{Path: filepath.Join(xdgDataHome, "kb-create", "gateway-roots.json")}
+			if regErr := gwReg.Writer(creategateway.Apply).Register(activePlatformRoot, baseURL); regErr != nil {
+				fmt.Fprintf(os.Stderr, "[kb-journey] warn: register cloned gateway root failed: %v\n", regErr)
+			}
 		}
 	}
 	installationID, err := readAndRebindInstallReceipt(activePlatformRoot, baseURL, snapDir != "")

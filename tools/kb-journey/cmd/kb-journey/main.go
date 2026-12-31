@@ -1622,6 +1622,11 @@ func runShardSpecIsolated(
 
 	// Seed real secured Gateway users, invites, revoked invite, and PATs when running secured auth specs.
 	if needsSecured && specBaseURL != "" {
+		if kbHome := lookupSuiteEnv(specEnv, "KB_HOME"); kbHome != "" {
+			if authErr := host.AuthenticateCLISession(ctx, specBaseURL, kbHome, "admin@kb-labs.local", ownerPass); authErr != nil {
+				fmt.Fprintf(os.Stderr, "[kb-journey] warn: AuthenticateCLISession for %s: %v\n", loadedSpec.Name, authErr)
+			}
+		}
 		seedRes, seedErr := host.SeedSecuredAuthFixtures(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, memberPass, activatePass)
 		if seedErr != nil {
 			fmt.Fprintf(os.Stderr, "[kb-journey] warn: SeedSecuredAuthFixtures for %s: %v\n", loadedSpec.Name, seedErr)
@@ -1717,7 +1722,7 @@ func runShardSpecIsolated(
 		} else {
 			projADir, projAID, projErr := provisionIsolatedNamedProject(ctx, specManaged, specEnv, "journey-project", true)
 			if projErr != nil {
-				return nil, diag.Wrap(projErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to provision isolated Project A for spec %q.", loadedSpec.Name))
+				return nil, diag.Wrap(projErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to provision isolated Project A for spec %q.", loadedSpec.Name), diag.WithCause(projErr.Error()))
 			}
 			specEnv["KB_PROJECT_ROOT"] = projADir
 			specEnv["KB_JOURNEY_PROJECT_DIR"] = projADir
@@ -1763,7 +1768,8 @@ func runShardSpecIsolated(
 			case "marketplace-ux-and-adapters",
 				"studio-release-train-and-parity",
 				"studio-agent-chat-experience",
-				"studio-responsive-i18n-and-plugins":
+				"studio-responsive-i18n-and-plugins",
+				"installer-lifecycle-and-boundaries":
 				for _, pkg := range []string{"@kb-labs/agents", "@kb-labs/release"} {
 					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "marketplace", "install", pkg, "--scope", "project", "--json"); iErr != nil {
 						fmt.Fprintf(os.Stderr, "[kb-journey] warn: seed %s for %s failed: %v\n", pkg, loadedSpec.Name, iErr)
@@ -2530,15 +2536,26 @@ func seedInstallerFixtureFiles(workspaceRoot, workDir string, specEnv map[string
 	if _, err := os.Stat(indexDst); os.IsNotExist(err) {
 		var copied bool
 		if runnerTemp := strings.TrimSpace(os.Getenv("RUNNER_TEMP")); runnerTemp != "" {
-			for _, rel := range []string{
-				filepath.Join("kb-journey-candidate-registry", ".journey", "release", "journey-candidate", "release-index.json"),
-				filepath.Join("kb-journey-candidate-registry", "release-index.json"),
+			for _, relDir := range []string{
+				filepath.Join("kb-journey-candidate-registry", ".journey", "release", "journey-candidate"),
+				filepath.Join("kb-journey-candidate-registry"),
 			} {
-				cand := filepath.Join(runnerTemp, rel)
+				candDir := filepath.Join(runnerTemp, relDir)
+				cand := filepath.Join(candDir, "release-index.json")
 				if data, rErr := os.ReadFile(cand); rErr == nil {
 					if wErr := os.WriteFile(indexDst, data, 0o600); wErr == nil {
 						copied = true
 						cleanups = append(cleanups, func() { _ = os.Remove(indexDst) })
+						for _, companion := range []string{"release-index.json.sig", "release-index.pub", "checksums.txt"} {
+							cSrc := filepath.Join(candDir, companion)
+							cDst := filepath.Join(workspaceRoot, companion)
+							if cData, cErr := os.ReadFile(cSrc); cErr == nil {
+								if cwErr := os.WriteFile(cDst, cData, 0o600); cwErr == nil {
+									dstToRemove := cDst
+									cleanups = append(cleanups, func() { _ = os.Remove(dstToRemove) })
+								}
+							}
+						}
 						break
 					}
 				}
@@ -2564,11 +2581,15 @@ func seedInstallerFixtureFiles(workspaceRoot, workDir string, specEnv map[string
 		}
 	}
 	if xdgData := lookupSuiteEnv(specEnv, "XDG_DATA_HOME"); xdgData != "" {
-		xdgIndexDst := filepath.Join(xdgData, "kb-create", "release-index.json")
-		if _, err := os.Stat(xdgIndexDst); os.IsNotExist(err) {
-			if data, rErr := os.ReadFile(indexDst); rErr == nil {
-				if mkErr := os.MkdirAll(filepath.Dir(xdgIndexDst), 0o750); mkErr == nil {
-					_ = os.WriteFile(xdgIndexDst, data, 0o600)
+		xdgKBCreate := filepath.Join(xdgData, "kb-create")
+		if mkErr := os.MkdirAll(xdgKBCreate, 0o750); mkErr == nil {
+			for _, name := range []string{"release-index.json", "release-index.json.sig", "release-index.pub", "checksums.txt"} {
+				src := filepath.Join(workspaceRoot, name)
+				dst := filepath.Join(xdgKBCreate, name)
+				if _, err := os.Stat(dst); os.IsNotExist(err) {
+					if data, rErr := os.ReadFile(src); rErr == nil {
+						_ = os.WriteFile(dst, data, 0o600)
+					}
 				}
 			}
 		}

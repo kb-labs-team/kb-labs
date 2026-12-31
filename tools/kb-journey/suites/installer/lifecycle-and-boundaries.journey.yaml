@@ -116,7 +116,28 @@ scenarios:
         expect:
           noSecret: true
       - id: wizard-answer-and-wait
-        name: Continue interactive install and confirm plan version, artifact count, and completion
+        name: Accept default project directory prompt in interactive install wizard
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: send-line
+          text: ""
+        expect:
+          noSecret: true
+      - id: wizard-expect-scenario
+        name: Confirm interactive install prompts for scenario selection
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: expect
+          pattern: "Scenario"
+          timeoutMs: 10000
+        expect:
+          noSecret: true
+      - id: wizard-answer-scenario
+        name: Accept default explore scenario to generate install plan
         cases:
           - S-040.2
         pty:
@@ -342,6 +363,14 @@ scenarios:
         expect:
           equals:
             exists: true
+      - id: write-project-note
+        name: Seed project sentinel note outside platform root before uninstall
+        cases:
+          - S-050.1
+        fs:
+          action: write
+          path: "${{ vars.projectRoot }}/note.txt"
+          content: "journey first value\n"
       - id: inspect-project-note
         name: Verify project sentinel note exists outside platform root before uninstall
         cases:

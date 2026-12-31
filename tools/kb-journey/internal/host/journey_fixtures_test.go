@@ -206,3 +206,43 @@ func TestSeedSecuredAuthFixturesParsesActivationURLAndFetchesMe(t *testing.T) {
 		t.Fatalf("unexpected revoked invite token: %q", res.RevokedInviteToken)
 	}
 }
+
+func TestAuthenticateCLISessionWritesSessionFile(t *testing.T) {
+	fx, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/auth/login/cli" {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+			return
+		}
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["email"] != "admin@kb-labs.local" || body["password"] != "Secret!123" {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "bad creds"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"accessToken":  "acc-tok-123",
+			"refreshToken": "ref-tok-456",
+			"expiresIn":    600,
+		})
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	kbHome := filepath.Join(t.TempDir(), ".kb")
+	if err := AuthenticateCLISession(context.Background(), fx.URL, kbHome, "admin@kb-labs.local", "Secret!123"); err != nil {
+		t.Fatalf("AuthenticateCLISession: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(kbHome, "session.json"))
+	if err != nil {
+		t.Fatalf("read session.json: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode session.json: %v", err)
+	}
+	if doc["accessToken"] != "acc-tok-123" || doc["refreshToken"] != "ref-tok-456" || doc["gatewayUrl"] != fx.URL {
+		t.Fatalf("unexpected session.json: %+v", doc)
+	}
+}

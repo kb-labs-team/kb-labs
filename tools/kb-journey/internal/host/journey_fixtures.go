@@ -389,6 +389,66 @@ func SeedSecuredAuthFixtures(
 	return out, nil
 }
 
+// AuthenticateCLISession signs in via POST /auth/login/cli and writes the
+// resulting session record to <kbHome>/session.json so subsequent `kb` CLI
+// commands (such as `kb project add` and `kb marketplace install`) run
+// authenticated in secured mode.
+func AuthenticateCLISession(ctx context.Context, baseURL, kbHome, email, password string) error {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" || strings.TrimSpace(kbHome) == "" || email == "" || password == "" {
+		return fmt.Errorf("baseURL, kbHome, email, and password are required")
+	}
+	payload, err := json.Marshal(map[string]string{
+		"email":    email,
+		"password": password,
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/auth/login/cli", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("POST /auth/login/cli: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("POST /auth/login/cli failed (status=%d code=%s)", resp.StatusCode, extractNestedString(doc, "error.code", "error"))
+	}
+	accessToken := extractNestedString(doc, "accessToken", "data.accessToken")
+	refreshToken := extractNestedString(doc, "refreshToken", "data.refreshToken")
+	if accessToken == "" {
+		return fmt.Errorf("POST /auth/login/cli returned no accessToken (status=%d)", resp.StatusCode)
+	}
+	expiresInSec := 900.0
+	if v, ok := doc["expiresIn"].(float64); ok && v > 0 {
+		expiresInSec = v
+	}
+	sessionDoc := map[string]any{
+		"gatewayUrl":   baseURL,
+		"accessToken":  accessToken,
+		"refreshToken": refreshToken,
+		"expiresAt":    time.Now().Add(time.Duration(expiresInSec) * time.Second).UnixMilli(),
+		"email":        email,
+	}
+	sessionPath := filepath.Join(kbHome, "session.json")
+	if err := os.MkdirAll(filepath.Dir(sessionPath), 0o750); err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(sessionDoc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(sessionPath, append(encoded, '\n'), 0o600)
+}
+
 func extractNestedString(doc map[string]any, paths ...string) string {
 	for _, p := range paths {
 		parts := strings.Split(p, ".")
