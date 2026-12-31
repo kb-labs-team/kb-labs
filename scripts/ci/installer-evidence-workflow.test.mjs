@@ -63,7 +63,12 @@ test('kb-journey-live-gate and all its callers grant actions:read for reusable w
   ];
   for (const [file, jobId] of callers) {
     const doc = load(readFileSync(path.join(root, '.github/workflows', file), 'utf8'));
-    assert.equal(doc.permissions?.actions, 'read', `${file} top-level permissions must include actions: read`);
+    // GitHub reusable workflows inherit at most the caller's top-level grant; write satisfies read
+    // (e.g. nightly-user-journey.yml also calls ci.yml whose prune-caches job requests actions: write).
+    assert.ok(
+      ['read', 'write'].includes(doc.permissions?.actions),
+      `${file} top-level permissions must grant at least actions: read (got ${doc.permissions?.actions ?? 'none'})`,
+    );
     const job = doc.jobs[jobId];
     assert.ok(job, `${file} must contain caller job ${jobId}`);
     assert.equal(job.permissions?.actions, 'read', `${file} caller job ${jobId} must include actions: read`);

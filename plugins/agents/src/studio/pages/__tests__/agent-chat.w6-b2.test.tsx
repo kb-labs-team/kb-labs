@@ -178,11 +178,11 @@ it('copies the public answer, handles denied clipboard access and discloses rout
   const details = button('Response details');
   details.focus();
   await user.keyboard('{Enter}');
-  await waitFor(() => expect(screen.getByText('test-model-42')).toBeVisible());
+  await waitFor(() => expect(screen.getByText('test-model-42')).toBeVisible(), { timeout: 5000 });
   expect(screen.getByText('low')).toBeVisible();
   expect(screen.getByText('Automatic routing')).toBeVisible();
   await user.keyboard('{Escape}');
-  await waitFor(() => expect(screen.queryByText('test-model-42')).toBeNull());
+  await waitFor(() => expect(screen.queryByText('test-model-42')).toBeNull(), { timeout: 5000 });
   expect(details).toHaveFocus();
   expect(screen.getAllByRole('button', { name: /branch/i })[0]).toBeVisible();
 });

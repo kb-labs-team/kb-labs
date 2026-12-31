@@ -26,6 +26,7 @@ test('known CI and non-case documentation paths do not expand affected package b
     'scripts/ci/remote-verify-workflow.test.mjs',
     'docs/ci-cd.md',
     'docs/DEVELOPMENT-PROCESS.md',
+    'docs/test-catalog.md',
   ];
   assert.deepEqual(filterBuildRelevantPaths(ciOnly), []);
 });

@@ -25,7 +25,7 @@ on:
 
 permissions:
   contents: read
-  actions: read
+  actions: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -137,6 +137,7 @@ jobs:
       skip-release-preflight: ${{ needs.schedule-gate.outputs.journey_mode == 'live' }}
     permissions:
       contents: read
+      actions: write
 
   master-smoke:
     name: Master installed smoke

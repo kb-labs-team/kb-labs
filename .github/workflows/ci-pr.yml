@@ -754,6 +754,27 @@ jobs:
         # --diff-only every package is classified as "dirty", defeating the
         # affected graph and rebuilding the full workspace on every PR.
         run: ./tools/kb-devkit/kb-devkit run build --affected --diff-only
+      - name: Verify affected plugin command naming
+        env:
+          KB_DEVKIT_BASE_REF: ${{ env.KB_DEVKIT_BASE_REF }}
+        run: |
+          set -euo pipefail
+          mkdir -p .ci
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          if (!process.env.KB_DEVKIT_BASE_REF) throw new Error('KB_DEVKIT_BASE_REF is required for post-build manifest-command-naming');
+          const paths = execFileSync('git', ['diff', '--name-only', '--no-renames', process.env.KB_DEVKIT_BASE_REF], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean);
+          fs.writeFileSync('.ci/build-changed-raw.json', `${JSON.stringify(paths)}\n`);
+          NODE
+          node scripts/ci/filter-ci-only-affected-paths.mjs --json .ci/build-changed-raw.json .ci/build-changed-paths.json
+          ./tools/kb-devkit/kb-devkit --config devkit.yaml affected --changed-files-file .ci/build-changed-paths.json --json > .ci/build-affected-selection.json
+          REQUIRED_PLUGINS="$(node -e "const fs = require('node:fs'); const data = JSON.parse(fs.readFileSync('.ci/build-affected-selection.json', 'utf8')).data ?? {}; const dirs = (data.packageMetadata ?? []).filter((item) => item.category === 'plugin-entry').map((item) => item.path); process.stdout.write(dirs.join(','));")"
+          if [ -n "$REQUIRED_PLUGINS" ]; then
+            KB_CHECK_REQUIRED_MANIFEST_PACKAGES="$REQUIRED_PLUGINS" ./tools/kb-devkit/kb-devkit check --only manifest-command-naming --json > /dev/null
+          else
+            echo "No affected plugin-entry packages; skipping post-build manifest-command-naming."
+          fi
       - name: Pack dist artifacts
         run: find . -path "*/dist" -not -path "*/node_modules/*" -type d | tar cf dist-artifacts.tar -T -
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

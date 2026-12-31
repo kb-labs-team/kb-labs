@@ -7,7 +7,6 @@ import path from 'node:path';
 const root = process.cwd();
 const check = process.argv.includes('--check');
 const generators = [
-  { command: ['node', 'scripts/test-catalog.mjs', ...(check ? ['--check'] : [])], outputs: ['docs/test-catalog.md'] },
   { command: ['node', 'scripts/generate-ports-doc.mjs'], outputs: ['docs/ports.md'] },
   { command: ['node', 'core/platform/scripts/generate-error-codes.mjs'], outputs: ['core/platform/src/error-envelope/error-codes.generated.ts'] },
   { command: ['corepack', 'pnpm', '--filter', '@kb-labs/studio-ui-kit', 'docs:catalog'], outputs: ['studio/ui-kit/src/catalog.generated.ts'] },

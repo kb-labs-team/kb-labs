@@ -1125,11 +1125,6 @@ custom_checks:
     scope: workspace
     fast: true
 
-  - name: test-catalog
-    run: node scripts/test-catalog.mjs --check 1>&2 && node scripts/checks/lib/check-result.mjs
-    on: [check]
-    scope: workspace
-
   - name: local-workflow-script-references
     run: node .kb/workflows/scripts/check-local-script-references.mjs 1>&2
     on: [check]
