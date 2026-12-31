@@ -134,6 +134,12 @@ function isApiTokenEntry(value: unknown): value is ApiTokenEntry {
   }
   if (record.name !== undefined && typeof record.name !== 'string') { return false; }
   if (record.handle !== undefined && typeof record.handle !== 'string') { return false; }
+  if (
+    record.scopes !== undefined
+    && (!Array.isArray(record.scopes) || !record.scopes.every((scope) => typeof scope === 'string' && scope.length > 0))
+  ) {
+    return false;
+  }
   if (record.expiresAt !== undefined && (typeof record.expiresAt !== 'number' || !Number.isFinite(record.expiresAt))) { return false; }
   try {
     normalizeGatewayOrigin(record.gatewayUrl);

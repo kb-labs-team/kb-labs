@@ -4,7 +4,7 @@
   "manifest": {
     "display": {
       "name": "Marketplace Registry",
-      "description": "Publish and manage plugins in KB Labs Registry"
+      "description": "Register a Hub publisher account, publish, and manage plugins/adapters in KB Labs Registry"
     }
   }
 }
