@@ -2,6 +2,9 @@
   "name": "<%= it.scope ? it.scope + '/' : '' %><%= it.name %>",
   "version": "0.1.0",
   "type": "module",
+<% if (it.vars.author) { %>
+  "author": "<%= it.vars.author %>",
+<% } %>
   "description": "<%= it.vars.description %>",
   "license": "<%= it.vars.license %>",
   "main": "./dist/index.js",
@@ -14,6 +17,11 @@
     "./manifest": {
       "import": "./dist/manifest.js",
       "types": "./dist/manifest.d.ts"
+    }
+  },
+  "kb": {
+    "adapter": {
+      "manifest": "./dist/manifest.js"
     }
   },
   "files": ["dist"],
