@@ -226,6 +226,14 @@ jobs:
           path: .kb/release
           if-no-files-found: error
           retention-days: 1
+      - name: Upload built release verifier dist
+        if: inputs.flow == 'platform'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-verifier-dist-${{ inputs.candidate_id }}
+          path: plugins/release/dist
+          if-no-files-found: error
+          retention-days: 1
 
   candidate-acceptance:
     name: Candidate acceptance
@@ -457,6 +465,34 @@ jobs:
         with:
           name: marketplace-candidate-${{ inputs.candidate_id }}
           path: ${{ runner.temp }}/s375-1-candidate/marketplace
+
+      - name: Download built release verifier dist for S-375.1 verification
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Restores the compiled plugins/release/dist verifier bundle produced by prepare-candidate before running verify_release_candidate_artifacts.mjs on the signing runner.
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-verifier-dist-${{ inputs.candidate_id }}
+          path: plugins/release/dist
+
+      - name: Setup Node 24 for S-375.1 verification
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Ensures Node.js 24 is available for verify_release_candidate_artifacts.mjs on the signing runner before optional OCI sidecar setup.
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+
+      - name: Setup Go for S-375.1 launcher seal check
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Provides the pinned Go 1.26.12 toolchain required by runPlanSealCheck inside verify_release_candidate_artifacts.mjs.
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.12'
 
       - name: Verify same-run candidate artifact API digests and contents
         if: inputs.flow == 'platform'
