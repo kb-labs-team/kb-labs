@@ -14,7 +14,7 @@ import type { IContextLogger } from '@kb-labs/core-platform';
 import { createErrorEnvelope, createCatalogErrorEnvelope, getCatalogEntry, isErrorCode, toErrorEnvelope, type CatalogErrorRequest } from '@kb-labs/core-platform';
 import type { ServiceHealthStatus, ObservabilityCheckStatus } from '@kb-labs/core-contracts';
 import { registerRoutes } from './routes/index.js';
-import { MarketplaceInstallRollbackError, MarketplaceVersionError, type MarketplaceService } from '@kb-labs/marketplace-core';
+import { MarketplaceConflictError, MarketplaceInstallRollbackError, MarketplaceVersionError, type MarketplaceService } from '@kb-labs/marketplace-core';
 import { ScopeResolutionError, AdapterScopeError, InvalidEntityError, PackageClassificationError } from '@kb-labs/marketplace-core';
 import { PackageInstallError, PackageMetadataError, PlatformArtifactPinsError, projectPackageManagerDiagnostics, RegistryPackageError } from '@kb-labs/marketplace-npm';
 import { ScopeRequestError } from './scope-parser.js';
@@ -169,7 +169,28 @@ function asError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
 
-function mapMarketplaceError(err: Error, correlationId: string, scope: string): { statusCode: number; envelope: ReturnType<typeof createErrorEnvelope> } {
+type MarketplaceErrorEnvelope = ReturnType<typeof createErrorEnvelope>;
+
+function customMarketplaceErrorEnvelope(
+  base: MarketplaceErrorEnvelope,
+  code: 'KB_CONFLICT' | 'VERSION_YANKED' | 'DOWNGRADE_NOT_ALLOWED',
+  details: Record<string, string>,
+): MarketplaceErrorEnvelope {
+  return { ...base, code, details } as MarketplaceErrorEnvelope;
+}
+
+function mapMarketplaceError(err: Error, correlationId: string, scope: string): { statusCode: number; envelope: MarketplaceErrorEnvelope } {
+  if (err instanceof MarketplaceConflictError) {
+    const base = createErrorEnvelope('KB_UPDATE_CONFLICT', {
+      correlationId,
+      message: err.message,
+      hint: err.hint,
+    });
+    return {
+      statusCode: 409,
+      envelope: customMarketplaceErrorEnvelope(base, 'KB_CONFLICT', err.details),
+    };
+  }
   if (err instanceof MarketplaceInstallRollbackError) {
     const entry = getCatalogEntry('KB_MARKETPLACE_INSTALL_FAILED');
     const packageInstallError = findPackageInstallError(err);
@@ -234,6 +255,18 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
       diagnostic = { code: 'KB_MARKETPLACE_RESOLUTION_FAILED', details: { package: err.packageId, scope } };
     }
   } else if (err instanceof RegistryPackageError) {
+    if (err.code === 'VERSION_YANKED') {
+      const base = createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+        correlationId,
+        details: { permission: 'registry:install' },
+        message: err.message,
+        hint: err.hint,
+      });
+      return {
+        statusCode: 403,
+        envelope: customMarketplaceErrorEnvelope(base, 'VERSION_YANKED', { package: err.identity, scope }),
+      };
+    }
     if (err.code === 'SIGNATURE_INVALID') { diagnostic = { code: 'KB_MARKETPLACE_SIGNATURE_INVALID', details: { package: err.identity, scope } }; }
     else if (err.code === 'INTEGRITY_MISMATCH') { diagnostic = { code: 'KB_MARKETPLACE_INTEGRITY_MISMATCH', details: { package: err.identity, scope } }; }
     else if (err.code === 'AUTH_FAILED') { diagnostic = { code: 'KB_MARKETPLACE_AUTH_FAILED', details: { package: err.identity, scope } }; }
@@ -292,6 +325,45 @@ function mapMarketplaceError(err: Error, correlationId: string, scope: string): 
       };
     }
   } else if (err instanceof MarketplaceVersionError) {
+    if (err.code === 'VERSION_YANKED') {
+      const base = createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+        correlationId,
+        details: { permission: 'registry:install' },
+        message: err.message,
+        hint: err.hint,
+      });
+      return {
+        statusCode: 403,
+        envelope: customMarketplaceErrorEnvelope(base, 'VERSION_YANKED', {
+          package: err.packageId,
+          ...(err.installedVersion ? { installedVersion: err.installedVersion } : {}),
+          requestedVersion: err.requestedVersion,
+          scope,
+        }),
+      };
+    }
+    if (err.code === 'DOWNGRADE_NOT_ALLOWED') {
+      const base = createErrorEnvelope('KB_MARKETPLACE_VERSION_NOT_HIGHER', {
+        correlationId,
+        details: {
+          package: err.packageId,
+          installedVersion: err.installedVersion,
+          requestedVersion: err.requestedVersion,
+          scope,
+        },
+        message: err.message,
+        hint: err.hint,
+      });
+      return {
+        statusCode: 409,
+        envelope: customMarketplaceErrorEnvelope(base, 'DOWNGRADE_NOT_ALLOWED', {
+          package: err.packageId,
+          installedVersion: err.installedVersion,
+          requestedVersion: err.requestedVersion,
+          scope,
+        }),
+      };
+    }
     if (err.code === 'INTEGRITY_MISMATCH') {
       diagnostic = { code: 'KB_MARKETPLACE_VERSION_IMMUTABLE', details: { package: err.packageId, installedVersion: err.installedVersion, requestedVersion: err.requestedVersion, scope } };
       message = err.message;

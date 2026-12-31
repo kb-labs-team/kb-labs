@@ -940,6 +940,27 @@ describe('RegistryService.yank', () => {
     const err = await svc.getTarball('kirill', 'my-plugin', '1.0.0').catch(e => e);
     expect(err.code).toBe('VERSION_YANKED');
   });
+
+  it('RS-13: resolveIdentity for exact yanked version throws VERSION_YANKED for authorized callers and hides private yanked versions', async () => {
+    const svc = makeService();
+    await svc.publish(SMALL_TARBALL, makePkg(), 'kirill', 'ns-kirill');
+    await svc.yank('kirill', 'my-plugin', '1.0.0', 'security');
+    const pubErr = await svc.resolveIdentity('@test/my-plugin', null, null, '1.0.0').catch(e => e);
+    expect(pubErr.code).toBe('VERSION_YANKED');
+
+    const privateSvc = makeService();
+    await privateSvc.publish(
+      SMALL_TARBALL,
+      { ...makePkg(), visibility: 'private' as const },
+      'kirill',
+      'ns-kirill',
+    );
+    await privateSvc.yank('kirill', 'my-plugin', '1.0.0', 'security');
+    const ownerErr = await privateSvc.resolveIdentity('@test/my-plugin', 'ns-kirill', null, '1.0.0').catch(e => e);
+    expect(ownerErr.code).toBe('VERSION_YANKED');
+    const outsiderRes = await privateSvc.resolveIdentity('@test/my-plugin', 'ns-other', null, '1.0.0');
+    expect(outsiderRes.status).toBe('not-found-owned');
+  });
 });
 
 describe('RegistryService.deprecate', () => {

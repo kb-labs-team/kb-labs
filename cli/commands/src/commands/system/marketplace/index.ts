@@ -77,12 +77,19 @@ const listKindFlag = {
 const marketplaceInstall = marketplaceCommand('install', 'Install package(s)', {
   dev: { type: 'boolean', description: 'Install development dependencies' },
   replace: { type: 'boolean', description: 'Replace an existing local or pinned entry with a local build (local topology only)' },
+  'replace-link': { type: 'boolean', description: 'Atomically replace an active local link with an exact Registry release without deleting local source files' },
+  'allow-downgrade': { type: 'boolean', description: 'Permit installing a lower valid non-yanked Registry version' },
+  'expected-pin-revision': { type: 'string', description: 'Optimistic concurrency pin revision digest for the current installed entry' },
   'approve-permissions': { type: 'boolean', description: 'Explicitly approve expanded permissions (never implied by --yes)' },
   token: { type: 'string', description: 'Marketplace access token', secret: true },
   'dry-run': { type: 'boolean', description: 'Preview without installing' },
   json: jsonFlag,
   scope: scopeFlag,
-}, installHandler, ['kb marketplace install @kb-labs/commit', 'kb marketplace install ./my-plugin --scope project']);
+}, installHandler, [
+  'kb marketplace install @kb-labs/commit',
+  'kb marketplace install ./my-plugin --scope project',
+  'kb marketplace install @alice/demo@1.1.0 --replace-link',
+]);
 
 const marketplaceRemove = marketplaceCommand('remove', 'Remove installed package(s)', {
   'dry-run': { type: 'boolean', description: 'Preview without removing' },

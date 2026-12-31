@@ -222,6 +222,13 @@ describe('RegistryPackageSource', () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('network unavailable'); }));
     await expect(source.resolveIdentity('@kb-labs/private'))
       .rejects.toMatchObject({ code: 'TRANSPORT_FAILED' });
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({ error: 'Forbidden', code: 'VERSION_YANKED', message: 'Version 1.0.0 has been yanked' }),
+      { status: 403, headers: { 'content-type': 'application/json' } },
+    )));
+    await expect(source.resolveIdentity('@alice/demo@1.0.0'))
+      .rejects.toMatchObject({ code: 'VERSION_YANKED' });
   });
 
   // case: S-268.1

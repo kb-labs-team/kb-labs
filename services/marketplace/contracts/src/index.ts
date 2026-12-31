@@ -53,3 +53,9 @@ export type {
   DoctorIssue,
   MarketplaceProvenance,
 } from './types.js';
+
+export {
+  ABSENT_PIN_REVISION,
+  computeMarketplacePinRevision,
+  type MarketplacePinRevisionInput,
+} from './pin-revision.js';
