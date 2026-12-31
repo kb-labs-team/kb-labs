@@ -8,6 +8,11 @@ export interface TarballOptions {
    * pkgJson, or an explicit manifest object to control its contents.
    */
   manifest?: true | Record<string, unknown>
+  /**
+   * Override the `id` written into the default `kb.plugin.json` so it matches
+   * an explicit `meta.identity` (for example `@<handle>/<pkgName>`).
+   */
+  identity?: string
 }
 
 /**
@@ -25,7 +30,7 @@ export function createTestTarball(
 
   const includeManifest = opts.manifest ?? true
   if (includeManifest) {
-    const manifest = includeManifest === true ? defaultManifest(pkgJson) : includeManifest
+    const manifest = includeManifest === true ? defaultManifest(pkgJson, opts.identity) : includeManifest
     files.push({
       name: 'package/kb.plugin.json',
       content: Buffer.from(JSON.stringify(manifest, null, 2)),
@@ -75,11 +80,11 @@ export function testManifestIdentity(name: string): string {
 }
 
 /** Minimal valid ManifestV3 derived from the package metadata. */
-function defaultManifest(pkgJson: Record<string, unknown>): Record<string, unknown> {
+function defaultManifest(pkgJson: Record<string, unknown>, explicitIdentity?: string): Record<string, unknown> {
   const name = typeof pkgJson.name === 'string' ? pkgJson.name : 'test'
   const version = typeof pkgJson.version === 'string' ? pkgJson.version : '1.0.0'
   // Manifest id must be @scope/name; scope unscoped package names under @e2e.
-  const id = testManifestIdentity(name)
+  const id = explicitIdentity ?? testManifestIdentity(name)
   return {
     schema: 'kb.plugin/3',
     id,

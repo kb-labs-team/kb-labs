@@ -172,7 +172,7 @@ class NormalizingExecutionBackend implements ExecutionBackend {
     let returnedFailure = false;
     let returnedFailureError: unknown;
     if (result.ok) {
-      if (isUxResultCandidate(result.data) && result.data.ok === false) {
+      if (isUxResultCandidate(result.data) && result.data.ok === false && 'error' in result.data) {
         returnedFailure = true;
         returnedFailureError = result.data.error;
         const failure = normalizeExecutionFailure(result.data.error, request);

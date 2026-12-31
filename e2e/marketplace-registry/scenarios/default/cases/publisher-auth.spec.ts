@@ -14,7 +14,10 @@ async function publishAttempt(
   handle: string,
   pkgName: string,
 ) {
-  const tarball = createTestTarball({ name: pkgName, version: '1.0.0', description: 'P0.2 auth test' })
+  const tarball = createTestTarball(
+    { name: pkgName, version: '1.0.0', description: 'P0.2 auth test' },
+    { identity: `@${handle}/${pkgName}` },
+  )
   return request.post(`${REGISTRY}/api/v1/packages/publish`, {
     headers: { Authorization: `Bearer ${token}`, 'X-Author-Handle': handle },
     multipart: {

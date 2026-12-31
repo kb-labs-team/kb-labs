@@ -11,7 +11,10 @@ function uniqueHandle(prefix = 'pub'): string {
 test('S-026.8: unauthenticated publish fails closed and public signup reserves unique registry-author handle @S-026.8', async ({ request }) => {
   const handle = uniqueHandle('s0268')
   const pkgName = `signup-demo-${Date.now()}`
-  const tarball = createTestTarball({ name: pkgName, version: '1.0.0', description: 'Signed up author pkg' })
+  const tarball = createTestTarball(
+    { name: pkgName, version: '1.0.0', description: 'Signed up author pkg' },
+    { identity: `@${handle}/${pkgName}` },
+  )
   const testPw = `HubTest!${randomBytes(6).toString('hex')}`
 
   // Publishing before Hub sign-in fails closed
@@ -128,7 +131,7 @@ test('S-026.9: single-use recovery atomically rotates password, revokes prior PA
       tarball: {
         name: `${revName}-1.0.0.tgz`,
         mimeType: 'application/octet-stream',
-        buffer: createTestTarball({ name: revName, version: '1.0.0' }),
+        buffer: createTestTarball({ name: revName, version: '1.0.0' }, { identity: `@${handle}/${revName}` }),
       },
       meta: JSON.stringify({
         meta: { name: revName, version: '1.0.0', identity: `@${handle}/${revName}` },
@@ -171,7 +174,7 @@ test('S-026.9: single-use recovery atomically rotates password, revokes prior PA
       tarball: {
         name: `${pkgName}-1.0.0.tgz`,
         mimeType: 'application/octet-stream',
-        buffer: createTestTarball({ name: pkgName, version: '1.0.0' }),
+        buffer: createTestTarball({ name: pkgName, version: '1.0.0' }, { identity: `@${handle}/${pkgName}` }),
       },
       meta: JSON.stringify({
         meta: { name: pkgName, version: '1.0.0', identity: `@${handle}/${pkgName}` },
