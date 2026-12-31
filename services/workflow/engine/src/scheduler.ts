@@ -121,7 +121,7 @@ export class Scheduler {
     return null
   }
 
-  async reschedule(entry: JobQueueEntry, delayMs: number): Promise<void> {
+  async reschedule(entry: JobQueueEntry, delayMs: number, options?: { notify?: boolean }): Promise<void> {
     const availableAt = Date.now() + delayMs
     const next: JobQueueEntry = {
       ...entry,
@@ -133,7 +133,9 @@ export class Scheduler {
       availableAt,
       JSON.stringify(next),
     )
-    this.notifyEnqueued(delayMs > 0 ? delayMs : 0)
+    if (options?.notify !== false) {
+      this.notifyEnqueued(delayMs > 0 ? delayMs : 0)
+    }
     this.logger.debug('Job rescheduled', {
       runId: entry.runId,
       jobId: entry.jobId,

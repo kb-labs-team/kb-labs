@@ -3598,7 +3598,9 @@ export class WorkflowEngine {
     } catch (error) {
       if (admission.isUnavailable(error)) { return null }
       // A transient registry/storage failure must not discard this dispatch.
-      await this.scheduler.reschedule(entry, 1000)
+      // Requeue immediately (delayMs=0) for direct callers while suppressing
+      // wake-up notification so WorkflowWorker backs off on the thrown error.
+      await this.scheduler.reschedule(entry, 0, { notify: false })
       throw error
     }
   }
