@@ -4,7 +4,7 @@
   "manifest": {
     "display": {
       "name": "Реестр маркетплейса",
-      "description": "Публикация и управление плагинами в KB Labs Registry"
+      "description": "Регистрация аккаунта издателя Hub, публикация и управление плагинами и адаптерами в KB Labs Registry"
     }
   }
 }
