@@ -275,7 +275,11 @@ jobs:
         if: inputs.suite == 'marketplace-registry' || inputs.suite == 'marketplace'
         run: |
           fixture_dir=$(mktemp -d)
-          rendered=$(node services/marketplace-registry/app/scripts/render-journey-composition.mjs --output "$fixture_dir" --registry-url http://marketplace-registry:5071 --platform-suite)
+          signup_flag=""
+          if [ "${{ inputs.suite }}" = marketplace-registry ]; then
+            signup_flag="--allow-public-signup"
+          fi
+          rendered=$(node services/marketplace-registry/app/scripts/render-journey-composition.mjs --output "$fixture_dir" --registry-url http://marketplace-registry:5071 --platform-suite $signup_flag)
           overlay=$(printf '%s' "$rendered" | jq -r '.composeOverlayPath')
           echo "COMPOSE_FILE=$COMPOSE_FILE:$overlay" >> "$GITHUB_ENV"
           bash tools/release/prepare-platform-image-deploys.sh registry-journey

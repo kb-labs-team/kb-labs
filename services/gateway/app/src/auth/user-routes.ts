@@ -65,6 +65,8 @@ import {
   type RateLimiter,
   type RbacPluginCatalogStore,
   type RecoveryTokensStore,
+  type AuthorRecoveryCodesStore,
+  type RegistryAuthorService,
   type RoleBindingsStore,
   type RolesStore,
   type SecurityAuditStore,
@@ -76,6 +78,10 @@ import {
   type UsersStore,
 } from '@kb-labs/gateway-auth';
 import { registerCliAndRecoveryRoutes } from './cli-and-recovery-routes.js';
+import {
+  registerRegistryAuthorRoutes,
+  type RegistryAuthorRateLimitConfig,
+} from './registry-author-routes.js';
 import { sendAuthError } from './error-response.js';
 import { isVerifiedLocalOperatorRequest } from './health-route.js';
 import { registerOAuthRoutes } from './oauth-routes.js';
@@ -195,6 +201,11 @@ export interface UserAuthRouteDeps {
   authProviderInstances?: AuthProviderInstancesStore;
   userIdentities?: UserIdentitiesStore;
   recoveryTokens?: RecoveryTokensStore;
+  authorRecoveryCodes?: AuthorRecoveryCodesStore;
+  registryAuthorService?: RegistryAuthorService;
+  publicSignupEnabled?: boolean;
+  isPublicSignupSuspended?: () => boolean;
+  registryAuthorRateLimit?: RegistryAuthorRateLimitConfig;
   securityAudit?: SecurityAuditStore;
   catalog?: IEntityRegistry;
   projectExists?: (
@@ -502,6 +513,11 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     authProviderInstances,
     userIdentities,
     recoveryTokens,
+    authorRecoveryCodes: _authorRecoveryCodes,
+    registryAuthorService,
+    publicSignupEnabled,
+    isPublicSignupSuspended,
+    registryAuthorRateLimit,
     securityAudit,
     catalog,
     projectExists,
@@ -610,6 +626,15 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       refreshTtlSec,
       jwtConfig,
       rateLimiter,
+    });
+    registerRegistryAuthorRoutes(app, {
+      registryAuthorService,
+      rateLimiter,
+      tenantResolver,
+      bootstrapTenantId,
+      publicSignupEnabled,
+      isPublicSignupSuspended,
+      rateLimit: registryAuthorRateLimit,
     });
   }
 

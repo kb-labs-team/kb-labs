@@ -497,6 +497,52 @@ export type {
 } from './recovery-tokens-store.js';
 
 export {
+  RESERVED_AUTHOR_HANDLES,
+  canonicalizeAuthorHandle,
+  validateAuthorHandle,
+  isReservedAuthorHandle,
+} from './author-handle.js';
+
+export {
+  AuthorHandlesStore,
+} from './author-handles-store.js';
+export type {
+  AuthorHandleRecord,
+  ReserveAuthorHandleInput,
+} from './author-handles-store.js';
+
+export {
+  AuthorRecoveryCodesStore,
+  AUTHOR_RECOVERY_CODE_COUNT,
+  generateAuthorRecoveryCode,
+  normalizeAuthorRecoveryCode,
+  hashAuthorRecoveryCode,
+} from './author-recovery-codes-store.js';
+export type {
+  AuthorRecoveryCodeRecord,
+  IssueAuthorRecoverySetInput,
+  IssueAuthorRecoverySetResult,
+  ConsumeAuthorRecoveryCodeInput,
+} from './author-recovery-codes-store.js';
+
+export {
+  createRegistryAuthorService,
+  RegistryAuthorError,
+  DEFAULT_AUTHOR_PAT_TTL_MS,
+} from './registry-author-service.js';
+export type {
+  RegistryAuthorErrorCode,
+  RegistryAuthorServiceOptions,
+  RegistryAuthorSignupInput,
+  RegistryAuthorRecoverInput,
+  RegistryAuthorLoginInput,
+  RegistryAuthorIssuedToken,
+  RegistryAuthorSignupResult,
+  RegistryAuthorRecoverResult,
+  RegistryAuthorService,
+} from './registry-author-service.js';
+
+export {
   recoverOwner,
   exchangeRecoveryCode,
   unlinkOwnerRecoveryFile,

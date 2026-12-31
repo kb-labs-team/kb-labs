@@ -66,6 +66,8 @@ import {
   type RateLimiter,
   type RbacPluginCatalogStore,
   type RecoveryTokensStore,
+  type AuthorRecoveryCodesStore,
+  type RegistryAuthorService,
   type RoleBindingsStore,
   type RolesStore,
   type SecurityAuditStore,
@@ -90,6 +92,7 @@ import {
   createUserRefreshFn,
   type UserAuthServiceForRoutes,
 } from "./auth/user-routes.js";
+import type { RegistryAuthorRateLimitConfig } from "./auth/registry-author-routes.js";
 import { registerExecuteRoutes } from "./execute/routes.js";
 import { registerLLMGatewayRoutes } from "./llm/routes.js";
 import { createLlmBudgetGuard } from "./llm/budget-guard.js";
@@ -228,6 +231,11 @@ export interface UserAuthServerDeps {
   userIdentities?: UserIdentitiesStore;
   authTransactions?: AuthTransactionStore;
   recoveryTokens?: RecoveryTokensStore;
+  authorRecoveryCodes?: AuthorRecoveryCodesStore;
+  registryAuthorService?: RegistryAuthorService;
+  publicSignupEnabled?: boolean;
+  isPublicSignupSuspended?: () => boolean;
+  registryAuthorRateLimit?: RegistryAuthorRateLimitConfig;
   accountResolver?: AccountResolver;
   trustedProxyCidrs?: readonly string[];
   provisioning?: AccountProvisioningConfig;
@@ -426,6 +434,7 @@ export async function createServer(
     internalSecret: effectiveInternalSecret,
     webhookManifests,
     hostTokenResolver: hostRegistry,
+    publicSignupEnabled: userAuth?.publicSignupEnabled,
     localSimulatePermissions: config.policy?.localSimulatePermissions,
     ...(userAuth?.projectMemberships ? {
       getLocalSimulatePermissions: async () => {
@@ -819,6 +828,11 @@ export async function createServer(
           authProviderInstances: userAuth.authProviderInstances,
           userIdentities: userAuth.userIdentities,
           recoveryTokens: userAuth.recoveryTokens,
+          authorRecoveryCodes: userAuth.authorRecoveryCodes,
+          registryAuthorService: userAuth.registryAuthorService,
+          publicSignupEnabled: userAuth.publicSignupEnabled,
+          isPublicSignupSuspended: userAuth.isPublicSignupSuspended,
+          registryAuthorRateLimit: userAuth.registryAuthorRateLimit,
           securityAudit: userAuth.securityAudit,
           catalog: userAuth.catalog,
           projectExists: userAuth.projectExists,

@@ -73,13 +73,22 @@ const PUBLIC_ROUTES = new Map<string, ReadonlySet<string>>([
 
 type WebhookManifest = { pluginId: string; manifest: ManifestV3 };
 
+const PUBLIC_SIGNUP_ROUTES = new Map<string, ReadonlySet<string>>([
+  ['/auth/signup', new Set(['POST'])],
+  ['/auth/recover/code', new Set(['POST'])],
+  ['/auth/hub/login', new Set(['POST'])],
+]);
+
 export function isPlatformPublicRoute(
   method: string,
   routePath: string,
-  options: { readonly authEnabled?: boolean } = {},
+  options: { readonly authEnabled?: boolean; readonly publicSignupEnabled?: boolean } = {},
 ): boolean {
   const authEnabled = options.authEnabled ?? true;
   if (PUBLIC_ROUTES.get(routePath)?.has(method)) { return true; }
+  if (options.publicSignupEnabled === true && PUBLIC_SIGNUP_ROUTES.get(routePath)?.has(method)) {
+    return true;
+  }
   if (['GET', 'HEAD'].includes(method) && isRegistryPublicReadRoute(routePath)) { return true; }
   const oauthSegments = routePath.split('/').filter(Boolean);
   if (oauthSegments[0] === 'auth' && oauthSegments[1] === 'oauth' && oauthSegments.length === 4) {
@@ -265,6 +274,7 @@ export function createAuthMiddleware(
     studioEnabled?: boolean;
     studioPublicAsset?: (method: string, path: string) => Promise<boolean>;
     hostTokenResolver?: HostTokenResolver;
+    publicSignupEnabled?: boolean;
     localSimulatePermissions?: readonly string[];
     getLocalSimulatePermissions?: () => Promise<readonly string[] | undefined> | readonly string[] | undefined;
   } = {},
@@ -445,7 +455,10 @@ export function createAuthMiddleware(
       request.method === 'GET' &&
       /^\/auth\/oauth\/[^/]+\/start$/.test(routePath) &&
       (query['stepUp'] === '1' || query['link'] === '1');
-    if (!isAuthenticatedOauthStart && isPlatformPublicRoute(request.method, routePath, { authEnabled }) && !registryPublicRead) {
+    if (!isAuthenticatedOauthStart && isPlatformPublicRoute(request.method, routePath, {
+      authEnabled,
+      publicSignupEnabled: options.publicSignupEnabled,
+    }) && !registryPublicRead) {
       if (claimedProxyHeaders.length > 0 && !peerTrustedProxy) {
         stripUntrustedProxyHeaders(request.headers as Record<string, unknown>, claimedProxyHeaders);
       }
