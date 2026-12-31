@@ -18,7 +18,10 @@ test('P0.1: two registry-author publishers in the same tenant cannot access or m
 
   const handle = uniqueHandle('alice')
   const pkgName = `priv-${Date.now()}`
-  const tarball = createTestTarball({ name: pkgName, version: '1.0.0', description: 'Private pkg' })
+  const tarball = createTestTarball(
+    { name: pkgName, version: '1.0.0', description: 'Private pkg' },
+    { identity: `@${handle}/${pkgName}` },
+  )
 
   const pub = await request.post(`${REGISTRY}/api/v1/packages/publish`, {
     headers: { Authorization: `Bearer ${alice.accessToken}`, 'X-Author-Handle': handle },
@@ -37,7 +40,10 @@ test('P0.1: two registry-author publishers in the same tenant cannot access or m
 
   // Bob cannot publish a new version or new package under Alice's handle
   const evilName = `evil-${Date.now()}`
-  const evilTarball = createTestTarball({ name: evilName, version: '1.0.0', description: 'Hijack attempt' })
+  const evilTarball = createTestTarball(
+    { name: evilName, version: '1.0.0', description: 'Hijack attempt' },
+    { identity: `@${handle}/${evilName}` },
+  )
   const hijack = await request.post(`${REGISTRY}/api/v1/packages/publish`, {
     headers: { ...bobHeaders, 'X-Author-Handle': handle },
     multipart: {

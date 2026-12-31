@@ -4,7 +4,9 @@ import { PERMISSIONS } from '@kb-labs/core-contracts';
 import {
   createRegistryAuthMiddleware,
   deriveRegistryPublisherId,
+  hasEffectiveRegistryAdminPermission,
   hasRegistryPublishPermission,
+  isAuthorizedOfficialPublisher,
 } from '../auth-middleware.js';
 import { registerPackageRoutes } from '../routes/packages.js';
 import type { RegistryService } from '@kb-labs/marketplace-registry-core';
@@ -347,5 +349,88 @@ describe('registry gateway identity', () => {
       permissions: ['*'],
       patAllowedPermissions: [PERMISSIONS.PLUGINS_READ],
     })).toBe(false);
+  });
+
+  // case: S-338.1
+  it('enforces effective registry admin permissions and official publisher allowlist', () => {
+    const isAllowlisted = (candidate: string) =>
+      candidate === 'kblabs-cloud' ||
+      candidate === 'ns-official-machine' ||
+      candidate === 'user:tenant-a:usr_pinned';
+
+    // Exact machine publisherId
+    expect(isAuthorizedOfficialPublisher({
+      type: 'machine',
+      userId: 'svc_release',
+      namespaceId: 'ns-official-machine',
+      tier: 'free',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH],
+    }, isAllowlisted)).toBe(true);
+
+    // Exact user:<tenant>:<userId>
+    expect(isAuthorizedOfficialPublisher({
+      type: 'user',
+      userId: 'usr_pinned',
+      namespaceId: 'tenant-a',
+      tier: 'free',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH],
+    }, isAllowlisted)).toBe(true);
+
+    // Tenant-allowlisted user with registry:admin
+    expect(isAuthorizedOfficialPublisher({
+      type: 'user',
+      userId: 'usr_admin',
+      namespaceId: 'kblabs-cloud',
+      tier: 'free',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH, PERMISSIONS.REGISTRY_ADMIN],
+    }, isAllowlisted)).toBe(true);
+
+    // Tenant-allowlisted user with platform:settings:write
+    expect(isAuthorizedOfficialPublisher({
+      type: 'user',
+      userId: 'usr_settings_admin',
+      namespaceId: 'kblabs-cloud',
+      tier: 'free',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH, PERMISSIONS.PLATFORM_SETTINGS_WRITE],
+    }, isAllowlisted)).toBe(true);
+
+    // Tenant-allowlisted community registry-author -> false
+    expect(isAuthorizedOfficialPublisher({
+      type: 'user',
+      userId: 'usr_community',
+      namespaceId: 'kblabs-cloud',
+      tier: 'free',
+      permissions: [PERMISSIONS.REGISTRY_PUBLISH],
+    }, isAllowlisted)).toBe(false);
+
+    // Tenant-allowlisted org-admin with narrowed PAT lacking admin permission -> false
+    const narrowedAdmin = {
+      type: 'user' as const,
+      userId: 'usr_admin',
+      namespaceId: 'kblabs-cloud',
+      tier: 'free' as const,
+      permissions: ['*'],
+      patAllowedPermissions: [PERMISSIONS.REGISTRY_PUBLISH],
+    };
+    expect(hasEffectiveRegistryAdminPermission(narrowedAdmin)).toBe(false);
+    expect(isAuthorizedOfficialPublisher(narrowedAdmin, isAllowlisted)).toBe(false);
+
+    // Unlisted tenant org-admin -> false
+    expect(isAuthorizedOfficialPublisher({
+      type: 'user',
+      userId: 'usr_other_admin',
+      namespaceId: 'other-tenant',
+      tier: 'free',
+      permissions: ['*'],
+    }, isAllowlisted)).toBe(false);
+
+    // Empty allowlist -> false (fail-closed)
+    expect(isAuthorizedOfficialPublisher({
+      type: 'user',
+      userId: 'usr_admin',
+      namespaceId: 'kblabs-cloud',
+      tier: 'free',
+      permissions: ['*'],
+    }, () => false)).toBe(false);
   });
 });

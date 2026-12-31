@@ -712,7 +712,7 @@ export class RegistryService {
     let globalCommunityBytes = 0;
 
     for (const entry of entries) {
-      if (this.isOfficialPublisher(entry.authorNamespaceId)) {
+      if (this.isOfficialPublisher(entry.authorNamespaceId) || entry.trust === 'trusted') {
         continue;
       }
       const entryBytes = entry.versions.reduce((sum, v) => sum + (v.sizeBytes ?? 0), 0);
@@ -890,6 +890,7 @@ export class RegistryService {
     req: PublishRequest,
     authorHandle: string,
     authorNamespaceId: string,
+    options?: { officialPublisherAuthorized?: boolean },
   ): Promise<PublishResponse> {
     validatePublishRequest(req);
     const { name, version } = req.meta;
@@ -898,7 +899,7 @@ export class RegistryService {
       rejectPublishAddress('author handle');
     }
     const isOfficialTarget = this.isReservedOfficialTarget(authorHandle, name, req.meta.identity);
-    const isOfficialPublisher = this.isOfficialPublisher(authorNamespaceId);
+    const isOfficialPublisher = Boolean(options?.officialPublisherAuthorized) || this.isOfficialPublisher(authorNamespaceId);
     if (!isOfficialPublisher && this.isPublishSuspended()) {
       throw Object.assign(
         new Error('Community publishing is temporarily suspended.'),
@@ -951,6 +952,7 @@ export class RegistryService {
           req,
           authorHandle,
           authorNamespaceId,
+          isOfficialPublisher,
           isOfficialTarget && isOfficialPublisher,
           writeLock,
         ),
@@ -963,6 +965,7 @@ export class RegistryService {
     req: PublishRequest,
     authorHandle: string,
     authorNamespaceId: string,
+    isOfficialPublisher: boolean,
     canSignOfficial: boolean,
     writeLock: WriteLockContext,
   ): Promise<PublishResponse> {
@@ -970,7 +973,6 @@ export class RegistryService {
     const channel: RegistryChannel = req.channel ?? 'stable';
     const { name, version } = meta;
 
-    const isOfficialPublisher = this.isOfficialPublisher(authorNamespaceId);
     const maxCompressedBytes = isOfficialPublisher
       ? this.limits.maxOfficialTarballBytes
       : this.limits.maxTarballBytes;

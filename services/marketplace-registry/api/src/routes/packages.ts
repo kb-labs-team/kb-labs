@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { RegistryService } from '@kb-labs/marketplace-registry-core';
 import type { PublishRequest, PromoteChannelRequest, RegistryChannel } from '@kb-labs/marketplace-registry-contracts';
 import {
+  isAuthorizedOfficialPublisher,
   requireRegistryAuth,
   requireRegistryPublisher,
   resolveRegistryPrincipalId,
@@ -101,11 +102,15 @@ export function registerPackageRoutes(
   const maxUploadBytes = options.maxUploadBytes ?? 50 * 1024 * 1024;
   const mutationLimiter = new MutationRateLimiter(options.maxMutationsPerAuthorPerMinute ?? 20);
   const enforceMutationLimit = (req: FastifyRequest): void => {
-    const { publisherId } = requireRegistryPublisher(req).registryPublisher;
-    if (registry.isOfficialPublisherNamespace?.(publisherId)) {
+    const { authContext, registryPublisher } = requireRegistryPublisher(req);
+    if (
+      isAuthorizedOfficialPublisher(authContext, (candidate) =>
+        Boolean(registry.isOfficialPublisherNamespace?.(candidate)),
+      )
+    ) {
       return;
     }
-    mutationLimiter.check(publisherId);
+    mutationLimiter.check(registryPublisher.publisherId);
   };
   app.get<{ Querystring: { identity: string; version?: string; channel?: RegistryChannel; token?: string } }>(
     '/api/v1/resolve',
@@ -225,7 +230,8 @@ export function registerPackageRoutes(
 
   // ── Auth: publish (multipart: tarball + meta JSON) ───────────────────────
   app.post('/api/v1/packages/publish', { config: { registryAccess: 'publisher' } }, async (req, reply) => {
-    const { publisherId } = requireRegistryPublisher(req).registryPublisher;
+    const { authContext, registryPublisher } = requireRegistryPublisher(req);
+    const { publisherId } = registryPublisher;
     const handle = req.headers['x-author-handle'] as string | undefined;
     if (!handle) {
       return reply.code(400).send({ error: 'Missing X-Author-Handle header' });
@@ -272,7 +278,12 @@ export function registerPackageRoutes(
     }
 
     const publishReq = parsedMeta as unknown as PublishRequest;
-    const result = await registry.publish(tarball, publishReq, handle, publisherId);
+    const isOfficial = isAuthorizedOfficialPublisher(authContext, (candidate) =>
+      Boolean(registry.isOfficialPublisherNamespace?.(candidate)),
+    );
+    const result = await registry.publish(tarball, publishReq, handle, publisherId, {
+      officialPublisherAuthorized: isOfficial,
+    });
     return reply.code(201).send(result);
   });
 

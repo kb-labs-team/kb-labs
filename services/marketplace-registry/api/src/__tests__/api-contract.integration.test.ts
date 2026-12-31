@@ -603,10 +603,10 @@ describe('public Registry resolution and tarball access', () => {
     expect(registry.publish).toHaveBeenCalledTimes(2);
     expect(registry.publish).toHaveBeenNthCalledWith(1, expect.any(Buffer), {
       meta: { name: 'widget-public', version: '1.0.0', identity: '@shared/widget' }, visibility: 'public', primaryKind: 'plugin',
-    }, 'public-author', 'ns-public');
+    }, 'public-author', 'ns-public', { officialPublisherAuthorized: false });
     expect(registry.publish).toHaveBeenNthCalledWith(2, expect.any(Buffer), {
       meta: { name: 'widget-private', version: '1.0.0', identity: '@shared/widget' }, visibility: 'private', primaryKind: 'plugin',
-    }, 'private-author', 'ns-private');
+    }, 'private-author', 'ns-private', { officialPublisherAuthorized: false });
   });
 
   // case: S-268.22
@@ -634,7 +634,7 @@ describe('public Registry resolution and tarball access', () => {
       expect(registry.publish).toHaveBeenCalledWith(expect.any(Buffer), {
         meta: { name: 'my-plugin', version: '1.1.0', identity: '@kirill/my-plugin' },
         visibility: 'public', primaryKind: 'plugin',
-      }, 'kirill', 'ns-other');
+      }, 'kirill', 'ns-other', { officialPublisherAuthorized: false });
     } finally { await app.close(); }
   });
 
@@ -1143,6 +1143,105 @@ describe('official signing and channel HTTP integration', () => {
         stable: { version: '1.1.0', revision: 2 },
         canary: { version: '1.1.0-canary.1', revision: 1 },
         candidate: { version: '1.1.0', revision: 1 },
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  // case: S-338.1
+  it('authorizes tenant-allowlisted user with effective registry:admin for official publishing while rejecting community users and narrowed PATs', async () => {
+    const { privateKey } = generateKeyPairSync('ed25519');
+    const registry = new RegistryService({
+      storage: createMemoryStorage(),
+      cache: createMemoryCache(),
+      logger: noopLog,
+      baseUrl: 'https://registry.test',
+      signingPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      officialPublisherNamespaces: ['kblabs-cloud'],
+    });
+    const app = await createRegistryServer({
+      logger: noopLog,
+      registry,
+      internalSecret: REGISTRY_INTERNAL_SECRET,
+    });
+
+    try {
+      const makeAdapterPayload = () =>
+        publishMultipartBody(
+          makeValidTarball({ name: 'official-adapter', version: '1.0.0', identity: '@kb-labs/official-adapter' }, 'adapter', 'official-tenant-admin'),
+          {
+            meta: { name: 'official-adapter', version: '1.0.0', identity: '@kb-labs/official-adapter' },
+            visibility: 'public',
+            primaryKind: 'adapter',
+          },
+        );
+
+      // Community registry-author in the same allowlisted tenant -> 403 OFFICIAL_NAMESPACE_FORBIDDEN
+      const community = makeAdapterPayload();
+      const communityRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: community.payload,
+        headers: {
+          ...gatewayHeaders({
+            type: 'user',
+            namespaceId: 'kblabs-cloud',
+            permissions: [PERMISSIONS.REGISTRY_PUBLISH],
+          }),
+          'x-kb-auth-user-id': 'usr-community',
+          'x-author-handle': 'kb-labs',
+          'content-type': `multipart/form-data; boundary=${community.boundary}`,
+        },
+      });
+      expect(communityRes.statusCode).toBe(403);
+      expect(communityRes.json()).toMatchObject({ code: 'OFFICIAL_NAMESPACE_FORBIDDEN' });
+
+      // Admin user with narrowed PAT lacking registry:admin -> 403 OFFICIAL_NAMESPACE_FORBIDDEN
+      const narrowed = makeAdapterPayload();
+      const narrowedRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: narrowed.payload,
+        headers: {
+          ...gatewayHeaders({
+            type: 'user',
+            namespaceId: 'kblabs-cloud',
+            permissions: [PERMISSIONS.REGISTRY_PUBLISH, PERMISSIONS.REGISTRY_ADMIN],
+          }),
+          'x-kb-auth-user-id': 'usr-admin',
+          'x-kb-auth-pat-permissions': JSON.stringify([PERMISSIONS.REGISTRY_PUBLISH]),
+          'x-author-handle': 'kb-labs',
+          'content-type': `multipart/form-data; boundary=${narrowed.boundary}`,
+        },
+      });
+      expect(narrowedRes.statusCode).toBe(403);
+      expect(narrowedRes.json()).toMatchObject({ code: 'OFFICIAL_NAMESPACE_FORBIDDEN' });
+
+      // Admin user in allowlisted tenant with effective registry:admin -> 201 official signed
+      const admin = makeAdapterPayload();
+      const adminRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/packages/publish',
+        payload: admin.payload,
+        headers: {
+          ...gatewayHeaders({
+            type: 'user',
+            namespaceId: 'kblabs-cloud',
+            permissions: [PERMISSIONS.REGISTRY_PUBLISH, PERMISSIONS.REGISTRY_ADMIN],
+          }),
+          'x-kb-auth-user-id': 'usr-admin',
+          'x-author-handle': 'kb-labs',
+          'content-type': `multipart/form-data; boundary=${admin.boundary}`,
+        },
+      });
+      expect(adminRes.statusCode).toBe(201);
+      expect(adminRes.json()).toMatchObject({
+        trust: 'trusted',
+        signature: expect.objectContaining({
+          algorithm: 'ed25519',
+          value: expect.any(String),
+        }),
       });
     } finally {
       await app.close();

@@ -86,6 +86,41 @@ function hasRegistryAdminPermission(permissions: readonly string[]): boolean {
   );
 }
 
+/**
+ * Enforce `registry:admin` (or `platform:settings:write`) independently on both
+ * effective user permissions AND scoped PAT constraints (`patAllowedPermissions`).
+ */
+export function hasEffectiveRegistryAdminPermission(auth: AuthContext): boolean {
+  if (!hasRegistryAdminPermission(auth.permissions)) {
+    return false;
+  }
+  if (auth.patAllowedPermissions !== undefined) {
+    return hasRegistryAdminPermission(auth.patAllowedPermissions);
+  }
+  return true;
+}
+
+/**
+ * Authorize official (`@kb-labs/*`) publishing when either the exact
+ * publisher principal (`user:<tenant>:<userId>` or machine `namespaceId`) is
+ * allowlisted OR a human user holds effective registry admin authority inside
+ * an allowlisted official tenant `namespaceId`.
+ */
+export function isAuthorizedOfficialPublisher(
+  auth: AuthContext,
+  isOfficialNamespace: (candidate: string) => boolean,
+): boolean {
+  const publisherId = deriveRegistryPublisherId(auth);
+  if (isOfficialNamespace(publisherId)) {
+    return true;
+  }
+  return (
+    auth.type === 'user' &&
+    hasEffectiveRegistryAdminPermission(auth) &&
+    isOfficialNamespace(auth.namespaceId)
+  );
+}
+
 export function createRegistryAuthMiddleware(internalSecret?: string) {
   return async function registryGatewayIdentity(
     request: FastifyRequest,
@@ -104,7 +139,7 @@ export function createRegistryAuthMiddleware(internalSecret?: string) {
           : access === 'publisher'
             ? activeIdentity && hasRegistryPublishPermission(forwarded.auth)
             : access === 'admin'
-              ? activeIdentity && hasRegistryAdminPermission(forwarded.auth.permissions)
+              ? activeIdentity && hasEffectiveRegistryAdminPermission(forwarded.auth)
               : false;
 
     if (!allowed) {
