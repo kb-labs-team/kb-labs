@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterBuildRelevantPaths, isBuildRelevantPath } from './filter-ci-only-affected-paths.mjs';
+import {
+  classifyAffectedPaths,
+  filterBuildRelevantPaths,
+  isAgentGuidancePath,
+  isBuildRelevantPath,
+} from './filter-ci-only-affected-paths.mjs';
 
 // case: S-262.28
 test('known CI and non-case documentation paths do not expand affected package builds', () => {
@@ -57,4 +62,33 @@ test('invalid path entries are rejected instead of being silently filtered', () 
   assert.throws(() => filterBuildRelevantPaths(['..\\outside.ts']), /repository-relative/);
   assert.throws(() => filterBuildRelevantPaths(['/outside.ts']), /repository-relative/);
   assert.throws(() => filterBuildRelevantPaths(null), /must be an array/);
+});
+
+// case: S-262.28
+test('agent guidance files fast-path out of package builds while devkit assets stay build-relevant', () => {
+  const guidance = [
+    '.agents/skills/intent-flow/SKILL.md',
+    '.agents/skill-sync.json',
+    '.claude/skills/intent-flow/SKILL.md',
+    'AGENTS.md',
+    'CLAUDE.md',
+    'GEMINI.md',
+  ];
+  for (const file of guidance) {
+    assert.equal(isAgentGuidancePath(file), true, file);
+    assert.equal(isBuildRelevantPath(file), false, file);
+  }
+  const devkitAsset = 'infra/devkit/assets/claude/skills/kb-labs-workflow/SKILL.md';
+  assert.equal(isAgentGuidancePath(devkitAsset), false);
+  assert.equal(isBuildRelevantPath(devkitAsset), true);
+
+  const classified = classifyAffectedPaths([
+    ...guidance,
+    devkitAsset,
+    'scripts/ci/prune-gh-caches.mjs',
+  ]);
+  assert.deepEqual(classified.agentGuidance, guidance);
+  assert.deepEqual(classified.ciOnly, ['scripts/ci/prune-gh-caches.mjs']);
+  assert.deepEqual(classified.buildRelevant, [devkitAsset]);
+  assert.equal(classified.releaseContractsRequired, false);
 });
