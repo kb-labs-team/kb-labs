@@ -24,12 +24,12 @@ variables:
   - name: mode
     type: select
     describe: Where will this adapter live?
-    default: in-workspace
+    default: standalone
     choices:
-      - value: in-workspace
-        label: Inside a KB Labs workspace (workspace:* deps)
       - value: standalone
         label: Standalone repo (semver-pinned deps)
+      - value: in-workspace
+        label: Inside a KB Labs workspace (workspace:* deps)
 
 defaults:
   blocks:

@@ -1,0 +1,306 @@
+schema: kb.journey-spec/v1
+name: external-author-hub-loop
+description: External standalone plugin author scaffold loop (S-478.8) covering canonical --author handle generation, reserved handle rejection, zero workspace:* deps, build, tests, type-check, and linking via kb marketplace link.
+cases:
+  - S-478.8
+vars:
+  kbBin: kb
+  pnpmBin: pnpm
+  repoPath: external-author-repo
+  pluginDir: external-author-repo/demo
+  pluginRelPath: "./demo"
+  pluginId: "@alice/demo"
+  adapterDir: external-author-repo/my-llm
+  adapterId: "@alice/my-llm"
+scenarios:
+  - id: standalone-author-scaffold-build-link
+    name: Reject reserved author handle, scaffold standalone @alice/demo, test/type-check/build, link locally, and run command
+    cases:
+      - S-478.8
+    steps:
+      - id: init-repo
+        name: Initialize clean foreign repository outside the platform monorepo
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.repoPath }}"
+          branch: main
+          readmeContent: "# External Author Repository\n"
+          commitMessage: "chore: initialize external author fixture repo"
+      - id: register-repo
+        name: Register foreign repository as a KB Labs project before linking
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
+      - id: reject-reserved-handle
+        name: Reject reserved kb-labs handle before writing files
+        cases:
+          - S-478.8
+        cli:
+          allowNonZero: true
+          command: "${{ vars.kbBin }}"
+          args:
+            - scaffold
+            - run
+            - plugin
+            - demo
+            - --mode
+            - standalone
+            - --author
+            - kb-labs
+            - --out
+            - ./demo
+            - --yes
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 2
+          contains:
+            - reserved
+          noSecret: true
+      - id: assert-reserved-handle-no-output
+        name: Verify rejected reserved handle did not create output directory
+        cases:
+          - S-478.8
+        fs:
+          action: assert-absent
+          path: "${{ vars.pluginDir }}"
+      - id: scaffold-external-demo
+        name: Scaffold standalone plugin under author handle alice
+        cases:
+          - S-478.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - scaffold
+            - run
+            - plugin
+            - demo
+            - --mode
+            - standalone
+            - --author
+            - alice
+            - --out
+            - ./demo
+            - --yes
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - kb marketplace link
+          noSecret: true
+      - id: assert-package-json-identity
+        name: Verify package.json declares @alice/demo and author alice without workspace:*
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.pluginDir }}/package.json"
+          content: '"name": "@alice/demo"'
+      - id: assert-package-json-author
+        name: Verify package.json records author field alice
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.pluginDir }}/package.json"
+          content: '"author": "alice"'
+      - id: assert-package-json-no-workspace
+        name: Verify package.json contains zero workspace:* dependencies
+        cases:
+          - S-478.8
+        fs:
+          action: assert-absent
+          path: "${{ vars.pluginDir }}/package.json"
+          content: "workspace:*"
+      - id: assert-manifest-identity
+        name: Verify src/manifest.ts declares canonical identity @alice/demo
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.pluginDir }}/src/manifest.ts"
+          content: "${{ vars.pluginId }}"
+      - id: install-demo-deps
+        name: Install dependencies for external author plugin
+        cases:
+          - S-478.8
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - install
+          cwd: "${{ vars.pluginDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: test-demo-source
+        name: Run generated greeting unit test
+        cases:
+          - S-478.8
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - exec
+            - vitest
+            - run
+            - src/core/tests/hello.test.ts
+          cwd: "${{ vars.pluginDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: type-check-demo
+        name: Type-check generated external author plugin
+        cases:
+          - S-478.8
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - type-check
+          cwd: "${{ vars.pluginDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: build-demo
+        name: Build generated external author plugin
+        cases:
+          - S-478.8
+        cli:
+          command: "${{ vars.pnpmBin }}"
+          args:
+            - build
+          cwd: "${{ vars.pluginDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: assert-built-manifest-id
+        name: Verify built dist/manifest.json declares @alice/demo
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.pluginDir }}/dist/manifest.json"
+          content: "${{ vars.pluginId }}"
+      - id: assert-built-manifest-handlers
+        name: Verify built dist/manifest.json points CLI handlers to dist/cli/commands
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.pluginDir }}/dist/manifest.json"
+          content: "dist/cli/commands"
+      - id: link-external-demo
+        name: Link built external author plugin via kb marketplace link
+        cases:
+          - S-478.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - link
+            - "${{ vars.pluginRelPath }}"
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: list-external-demo
+        name: Verify @alice/demo appears in project marketplace list
+        cases:
+          - S-478.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - list
+            - --scope
+            - project
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - "${{ vars.pluginId }}"
+          noSecret: true
+      - id: assert-lock-entry
+        name: Verify .kb/marketplace.lock records relative path ./demo
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.repoPath }}/.kb/marketplace.lock"
+          content: "${{ vars.pluginRelPath }}"
+      - id: run-external-demo-hello
+        name: Execute hello command from linked @alice/demo plugin
+        cases:
+          - S-478.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - demo
+            - hello
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - Hello, World from demo!
+          noSecret: true
+      - id: scaffold-external-adapter
+        name: Scaffold standalone adapter @alice/my-llm using default standalone mode
+        cases:
+          - S-478.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - scaffold
+            - run
+            - adapter
+            - my-llm
+            - --author
+            - alice
+            - --out
+            - ./my-llm
+            - --yes
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - kb marketplace link --scope platform
+          noSecret: true
+      - id: assert-adapter-package-name
+        name: Verify adapter package.json declares @alice/my-llm
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.adapterDir }}/package.json"
+          content: '"name": "@alice/my-llm"'
+      - id: assert-adapter-package-author
+        name: Verify adapter package.json records author field alice
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.adapterDir }}/package.json"
+          content: '"author": "alice"'
+      - id: assert-adapter-package-manifest-pointer
+        name: Verify adapter package.json declares kb.adapter.manifest for Hub publish
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.adapterDir }}/package.json"
+          content: '"./dist/manifest.js"'
+      - id: assert-adapter-package-no-workspace
+        name: Verify adapter package.json contains zero workspace:* dependencies
+        cases:
+          - S-478.8
+        fs:
+          action: assert-absent
+          path: "${{ vars.adapterDir }}/package.json"
+          content: "workspace:*"
+      - id: assert-adapter-manifest-id
+        name: Verify adapter src/manifest.ts declares canonical id @alice/my-llm
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.adapterDir }}/src/manifest.ts"
+          content: "${{ vars.adapterId }}"

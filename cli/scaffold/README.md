@@ -82,7 +82,7 @@ kb scaffold doctor --json                # JSON output
 |------|-------------|
 | `--blocks` | Comma-separated block IDs (e.g. `base,cli,rest`) |
 | `--scope` | npm scope for the generated package (e.g. `@acme`) |
-| `--mode` | `in-workspace` (default) or `standalone` |
+| `--mode` | `standalone` (default) or `in-workspace` |
 | `--out` | Override output directory |
 | `--yes / -y` | Accept defaults, skip prompts |
 | `--force` | Overwrite non-empty target directory |
