@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/kb-labs/clikit/diag"
@@ -316,6 +318,87 @@ func HasNonIdentitySecrets(path string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// SnapshotSanitizeResult summarizes private state sanitization performed
+// before creating a reusable platform snapshot.
+type SnapshotSanitizeResult struct {
+	Sanitized               bool
+	PreservedInstallationID bool
+	RemovedTempFiles        []string
+}
+
+// SanitizeForSnapshot removes temporary private state files and strips
+// generated secrets and bootstrap metadata from private state records under
+// root, preserving only the opaque "installation.id" identity key.
+func SanitizeForSnapshot(root string) (SnapshotSanitizeResult, error) {
+	if strings.TrimSpace(root) == "" {
+		return SnapshotSanitizeResult{}, errors.New("snapshot root path is required")
+	}
+	var res SnapshotSanitizeResult
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == root {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(rel)
+		if entry.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if IsTemporaryPrivateRecordFile(relSlash) {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove temporary private state file %q: %w", relSlash, err)
+			}
+			res.RemovedTempFiles = append(res.RemovedTempFiles, relSlash)
+			return nil
+		}
+		if !IsPrivateRecordFile(relSlash) {
+			return nil
+		}
+		record, exists, err := Load(path)
+		if err != nil {
+			return fmt.Errorf("load private state record %q: %w", relSlash, err)
+		}
+		if !exists {
+			return nil
+		}
+		gen := record.generation
+		if gen == 0 {
+			gen = 1
+		}
+		sanitized := Record{
+			schema:       SchemaVersion,
+			generation:   gen,
+			requirements: map[string]string{},
+		}
+		if installID, ok := record.requirements["installation.id"]; ok && strings.TrimSpace(installID) != "" {
+			sanitized.requirements["installation.id"] = strings.TrimSpace(installID)
+			res.PreservedInstallationID = true
+		}
+		data, err := Encode(sanitized)
+		if err != nil {
+			return fmt.Errorf("encode sanitized private state record %q: %w", relSlash, err)
+		}
+		if err := writePrivateRecord(path, data); err != nil {
+			return fmt.Errorf("write sanitized private state record %q: %w", relSlash, err)
+		}
+		res.Sanitized = true
+		return nil
+	})
+	if err != nil {
+		return SnapshotSanitizeResult{}, err
+	}
+	sort.Strings(res.RemovedTempFiles)
+	return res, nil
 }
 
 // EnsureGeneratedRequirement stores a random requirement only when it is not

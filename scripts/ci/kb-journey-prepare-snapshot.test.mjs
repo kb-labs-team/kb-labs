@@ -684,7 +684,7 @@ test('CLI candidate-install-config honors --provenance in json and github-output
   }
 });
 
-test('kb-journey-create-base-snapshot.sh passes --platform-channel canary for release-candidate bundle', () => {
+test('kb-journey-create-base-snapshot.sh passes --platform-channel canary, stops host, and passes --sanitize-secrets', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-journey-snap-channel-'));
   try {
     const binDir = path.join(tmpDir, 'bin');
@@ -692,7 +692,8 @@ test('kb-journey-create-base-snapshot.sh passes --platform-channel canary for re
     const marketDir = path.join(tmpDir, 'marketplace');
     const snapWork = path.join(tmpDir, 'snap-work');
     const snapTar = path.join(tmpDir, 'base-snapshot.tar');
-    const argvLog = path.join(tmpDir, 'kb-create-argv.json');
+    const createCallsLog = path.join(tmpDir, 'kb-create-calls.jsonl');
+    const journeyCallsLog = path.join(tmpDir, 'kb-journey-calls.jsonl');
     const pkgSrc = path.join(tmpDir, 'pkg-src', 'package');
     fs.mkdirSync(binDir, { recursive: true });
     fs.mkdirSync(path.join(candDir, 'npm'), { recursive: true });
@@ -721,14 +722,16 @@ node -e '
   const fs = require("node:fs");
   const path = require("node:path");
   const args = process.argv.slice(2);
-  fs.writeFileSync(process.argv[1], JSON.stringify(args));
-  const idx = args.indexOf("--platform-root");
-  if (idx !== -1 && args[idx + 1]) {
-    const receiptDir = path.join(args[idx + 1], "current", ".kb", "v2");
-    fs.mkdirSync(receiptDir, { recursive: true });
-    fs.writeFileSync(path.join(receiptDir, "receipt.json"), "{}");
+  fs.appendFileSync(process.argv[1], JSON.stringify(args) + "\\n");
+  if (args[0] === "install") {
+    const idx = args.indexOf("--platform-root");
+    if (idx !== -1 && args[idx + 1]) {
+      const receiptDir = path.join(args[idx + 1], "current", ".kb", "v2");
+      fs.mkdirSync(receiptDir, { recursive: true });
+      fs.writeFileSync(path.join(receiptDir, "receipt.json"), "{}");
+    }
   }
-' ${JSON.stringify(argvLog)} "$@"
+' ${JSON.stringify(createCallsLog)} "$@"
 `,
       { mode: 0o755 },
     );
@@ -738,6 +741,10 @@ node -e '
       kbJourneyStub,
       `#!/usr/bin/env bash
 set -euo pipefail
+node -e '
+  const fs = require("node:fs");
+  fs.appendFileSync(process.argv[1], JSON.stringify(process.argv.slice(2)) + "\\n");
+' ${JSON.stringify(journeyCallsLog)} "$@"
 if [[ "\${1:-}" == "snapshot" && "\${2:-}" == "create" ]]; then
   out=""
   shift 2
@@ -770,10 +777,19 @@ echo '{"ok":true}'
       stdio: 'pipe',
     });
 
-    const recorded = JSON.parse(fs.readFileSync(argvLog, 'utf8'));
-    const channelIdx = recorded.indexOf('--platform-channel');
-    assert.notEqual(channelIdx, -1, `expected --platform-channel in argv: ${JSON.stringify(recorded)}`);
-    assert.equal(recorded[channelIdx + 1], 'canary');
+    const createCalls = fs.readFileSync(createCallsLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const installCall = createCalls.find((c) => c[0] === 'install');
+    const stopCall = createCalls.find((c) => c[0] === 'stop');
+    assert.ok(installCall, `expected install call in ${JSON.stringify(createCalls)}`);
+    assert.ok(stopCall, `expected stop call in ${JSON.stringify(createCalls)}`);
+    const channelIdx = installCall.indexOf('--platform-channel');
+    assert.notEqual(channelIdx, -1, `expected --platform-channel in argv: ${JSON.stringify(installCall)}`);
+    assert.equal(installCall[channelIdx + 1], 'canary');
+
+    const journeyCalls = fs.readFileSync(journeyCallsLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const snapCreateCall = journeyCalls.find((c) => c[0] === 'snapshot' && c[1] === 'create');
+    assert.ok(snapCreateCall, `expected snapshot create call in ${JSON.stringify(journeyCalls)}`);
+    assert.ok(snapCreateCall.includes('--sanitize-secrets'), `expected --sanitize-secrets in ${JSON.stringify(snapCreateCall)}`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

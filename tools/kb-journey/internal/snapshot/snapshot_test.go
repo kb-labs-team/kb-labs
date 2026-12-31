@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/kb-labs/clikit/secretstate"
 )
 
 func buildFixtureRoot(t *testing.T) string {
@@ -273,5 +275,20 @@ func TestSnapshotRejectsTemporaryPrivateStateFile(t *testing.T) {
 	_, err = CreateCopy(context.Background(), src, filepath.Join(work, "copy-snap"), filepath.Join(work, "copy-manifest.json"), Options{})
 	if err == nil || !strings.Contains(err.Error(), tempRel) {
 		t.Fatalf("expected CreateCopy to reject %s, got: %v", tempRel, err)
+	}
+}
+
+func TestCreateCopyWithSanitizeSecrets(t *testing.T) {
+	src := buildFixtureRoot(t)
+	if _, err := secretstate.EnsureGeneratedRequirementAtRoot(src, "GATEWAY_INTERNAL_SECRET"); err != nil {
+		t.Fatalf("EnsureGeneratedRequirementAtRoot: %v", err)
+	}
+	work := t.TempDir()
+
+	if _, err := CreateCopy(context.Background(), src, filepath.Join(work, "fail-snap"), filepath.Join(work, "fail.manifest.json"), Options{}); err == nil {
+		t.Fatalf("expected CreateCopy without SanitizeSecrets to reject generated secret")
+	}
+	if _, err := CreateCopy(context.Background(), src, filepath.Join(work, "ok-snap"), filepath.Join(work, "ok.manifest.json"), Options{SanitizeSecrets: true}); err != nil {
+		t.Fatalf("expected CreateCopy with SanitizeSecrets to succeed, got: %v", err)
 	}
 }
