@@ -51,6 +51,7 @@ const ciOnlyPaths = new Set([
   'scripts/ci/warm-build-lookup.cjs',
   'docs/ci-cd.md',
   'docs/DEVELOPMENT-PROCESS.md',
+  'docs/test-catalog.md',
 ]);
 
 // Known release-tooling paths are routed to the mandatory

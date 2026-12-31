@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFileSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
@@ -60,11 +60,122 @@ export function buildPrerequisitesForTestPackages(packages) {
   return [...new Set(packages.flatMap((name) => TEST_BUILD_PREREQUISITES.get(name) ?? []))].sort();
 }
 
+const DEFAULT_PACKAGE_TEST_WEIGHT = 5;
+const PACKAGE_TEST_WEIGHTS = new Map([
+  ['@kb-labs/release', 110],
+  ['github.com/kb-labs/clikit', 100],
+  ['@kb-labs/gateway-app', 95],
+  ['@kb-labs/cli-bin', 70],
+  ['@kb-labs/studio-ui-kit', 65],
+  ['@kb-labs/e2e-platform', 60],
+  ['@kb-labs/agents', 60],
+  ['@kb-labs/host-app', 55],
+  ['@kb-labs/studio-app', 50],
+  ['@kb-labs/marketplace-npm', 45],
+  ['@kb-labs/mind-engine', 45],
+  ['@kb-labs/workflow-engine', 45],
+]);
+const WORKSPACE_SCAN_SKIP_DIRS = new Set([
+  'node_modules', 'dist', '.git', '.worktrees', '.kb', 'coverage', 'docs', 'sites', 'tools',
+]);
+
+function collectDeclaredDistTargets(value, output = []) {
+  if (typeof value === 'string') {
+    const normalized = value.replace(/^\.\//, '');
+    if (normalized.startsWith('dist/') && !normalized.includes('*')) {
+      output.push(normalized);
+    }
+  } else if (Array.isArray(value)) {
+    for (const entry of value) collectDeclaredDistTargets(entry, output);
+  } else if (value && typeof value === 'object') {
+    for (const entry of Object.values(value)) collectDeclaredDistTargets(entry, output);
+  }
+  return output;
+}
+
+function hasBuiltDist(pkgDir) {
+  const distDir = path.join(pkgDir, 'dist');
+  if (!existsSync(distDir)) return false;
+  try {
+    if (!statSync(distDir).isDirectory() || readdirSync(distDir).length === 0) return false;
+  } catch {
+    return false;
+  }
+  const pkgJsonPath = path.join(pkgDir, 'package.json');
+  if (!existsSync(pkgJsonPath)) return false;
+  try {
+    const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
+    const targets = [
+      ...collectDeclaredDistTargets(pkgJson.main),
+      ...collectDeclaredDistTargets(pkgJson.bin),
+      ...collectDeclaredDistTargets(pkgJson.exports),
+    ];
+    for (const target of targets) {
+      if (!existsSync(path.join(pkgDir, target))) return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function resolveWorkspacePackageDirs(root, targetNames) {
+  const wanted = new Set(targetNames);
+  const resolved = new Map();
+  if (wanted.size === 0) return resolved;
+  const walk = (dir, depth) => {
+    if (depth > 4 || resolved.size === wanted.size) return;
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || WORKSPACE_SCAN_SKIP_DIRS.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      const pkgJsonPath = path.join(full, 'package.json');
+      if (existsSync(pkgJsonPath)) {
+        try {
+          const pkgJson = JSON.parse(readFileSync(pkgJsonPath, 'utf8'));
+          if (typeof pkgJson.name === 'string' && wanted.has(pkgJson.name) && !resolved.has(pkgJson.name)) {
+            resolved.set(pkgJson.name, full);
+          }
+        } catch {
+          // ignore unreadable package.json files
+        }
+      }
+      walk(full, depth + 1);
+    }
+  };
+  walk(root, 0);
+  return resolved;
+}
+
+export function partitionMissingBuiltPrerequisites(prerequisites, { root = process.cwd(), packageDirs } = {}) {
+  const dirs = packageDirs ?? resolveWorkspacePackageDirs(root, prerequisites);
+  const present = [];
+  const missing = [];
+  for (const name of prerequisites) {
+    const pkgDir = dirs.get(name);
+    if (pkgDir && hasBuiltDist(pkgDir)) {
+      present.push(name);
+    } else {
+      missing.push(name);
+    }
+  }
+  return { present, missing };
+}
+
 function buildTestPrerequisites(packages) {
   const prerequisites = buildPrerequisitesForTestPackages(packages);
   if (prerequisites.length === 0) return;
+  const { present, missing } = partitionMissingBuiltPrerequisites(prerequisites);
+  if (present.length > 0) {
+    process.stdout.write(`Prerequisite dist outputs already present on disk (${present.length}): ${present.join(', ')}\n`);
+  }
+  if (missing.length === 0) {
+    process.stdout.write('All test fixture prerequisites already have built dist outputs; skipping redundant build.\n');
+    return;
+  }
   const execution = spawnSync('./tools/kb-devkit/kb-devkit', [
-    'run', 'build', '--packages', prerequisites.join(','), '--concurrency', '2', '--json',
+    'run', 'build', '--packages', missing.join(','), '--concurrency', '2', '--json',
   ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (execution.error) throw execution.error;
   let envelope;
@@ -76,9 +187,9 @@ function buildTestPrerequisites(packages) {
   const summary = envelope?.data?.summary;
   if (execution.status !== 0 || envelope?.ok !== true || !Array.isArray(results)
       || !summary || summary.failed !== 0 || summary.blocked !== 0) {
-    throw new Error(`kb-devkit test fixture build failed for ${prerequisites.join(', ')}.`);
+    throw new Error(`kb-devkit test fixture build failed for ${missing.join(', ')}.`);
   }
-  for (const name of prerequisites) {
+  for (const name of missing) {
     if (!results.some((item) => item?.Package === name && item?.Task === 'build' && item.OK === true)) {
       throw new Error(`kb-devkit test fixture build omitted a successful build task for ${name}.`);
     }
@@ -118,7 +229,22 @@ export function createAffectedTestPlan({ sha, baseSha, changedPaths, selection, 
   const packages = [...new Set([...testPackages, ...selected.testCliPackages])].sort();
   const count = Math.min(shardLimit, Math.max(1, packages.length));
   const shards = Array.from({ length: count }, (_, index) => ({ shard: index + 1, packages: [] }));
-  packages.forEach((name, index) => shards[index % count].packages.push(name));
+  const shardWeights = new Array(count).fill(0);
+  const weighted = [...packages].sort((a, b) => {
+    const diff = (PACKAGE_TEST_WEIGHTS.get(b) ?? DEFAULT_PACKAGE_TEST_WEIGHT)
+      - (PACKAGE_TEST_WEIGHTS.get(a) ?? DEFAULT_PACKAGE_TEST_WEIGHT);
+    if (diff !== 0) return diff;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+  for (const name of weighted) {
+    let bestIndex = 0;
+    for (let i = 1; i < count; i += 1) {
+      if (shardWeights[i] < shardWeights[bestIndex]) bestIndex = i;
+    }
+    shards[bestIndex].packages.push(name);
+    shardWeights[bestIndex] += PACKAGE_TEST_WEIGHTS.get(name) ?? DEFAULT_PACKAGE_TEST_WEIGHT;
+  }
+  for (const shard of shards) shard.packages.sort();
   const union = shards.flatMap((shard) => shard.packages);
   if (union.length !== packages.length || new Set(union).size !== union.length || packages.some((name) => !union.includes(name))) {
     throw new Error('Affected test shard plan does not partition the selected package set exactly once.');
