@@ -636,7 +636,7 @@ const handlers = {
         namespaceId: 't-sec',
         projectId: 'proj-b',
         tier: 'pro',
-        permissions: [PERMISSIONS.USERS_READ, PERMISSIONS.PROJECTS_READ], // missing plugin:@kb-labs/commit:access
+        permissions: [PERMISSIONS.USERS_READ, PERMISSIONS.PROJECTS_READ, PERMISSIONS.LOGS_READ], // missing plugin:@kb-labs/commit:access
       }, 'journey-rest-secret');
       const res = await app.inject({ method: 'GET', url: '/api/v1/logs?search=TOP_SECRET_MARKER_PROJ_B', headers: deniedHeaders });
       assert(res.statusCode === 200 && res.json().data.logs.length === 0, `unauthorized search must return 0 hits, got ${res.statusCode} ${res.body}`);

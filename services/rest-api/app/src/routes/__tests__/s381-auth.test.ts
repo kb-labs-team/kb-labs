@@ -41,6 +41,13 @@ const operatorHeaders = forwardedIdentityHeaders({
   tier: 'pro',
   permissions: [PERMISSIONS.USERS_READ],
 }, internalSecret);
+const logOperatorHeaders = forwardedIdentityHeaders({
+  type: 'user',
+  userId: 'admin-1',
+  namespaceId: 'tenant-a',
+  tier: 'pro',
+  permissions: [PERMISSIONS.USERS_READ, PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ],
+}, internalSecret);
 
 const sampleLog: LogRecord = {
   id: 'log-1',
@@ -209,7 +216,7 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
     const abort = new AbortController();
     try {
       const response = await fetch(`${origin}/api/v1/logs/stream`, {
-        headers: { ...operatorHeaders, origin: 'https://evil.example' },
+        headers: { ...logOperatorHeaders, origin: 'https://evil.example' },
         signal: abort.signal,
       });
       expect(response.status).toBe(200);
@@ -258,7 +265,7 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
     const listRes = await app.inject({
       method: 'GET',
       url: '/api/v1/logs',
-      headers: operatorHeaders,
+      headers: logOperatorHeaders,
     });
     expect(listRes.statusCode).toBe(200);
     expect(listRes.json().data.logs.map((l: { id: string }) => l.id)).toEqual(['log-1']);
@@ -267,35 +274,35 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
     const untaggedById = await app.inject({
       method: 'GET',
       url: '/api/v1/logs/log-untagged',
-      headers: operatorHeaders,
+      headers: logOperatorHeaders,
     });
     expect(untaggedById.statusCode).toBe(404);
 
     const crossTenantById = await app.inject({
       method: 'GET',
       url: '/api/v1/logs/log-tenant-b',
-      headers: operatorHeaders,
+      headers: logOperatorHeaders,
     });
     expect(crossTenantById.statusCode).toBe(404);
 
     const untaggedRelated = await app.inject({
       method: 'GET',
       url: '/api/v1/logs/log-untagged/related',
-      headers: operatorHeaders,
+      headers: logOperatorHeaders,
     });
     expect(untaggedRelated.statusCode).toBe(404);
 
     const crossTenantRelated = await app.inject({
       method: 'GET',
       url: '/api/v1/logs/log-tenant-b/related',
-      headers: operatorHeaders,
+      headers: logOperatorHeaders,
     });
     expect(crossTenantRelated.statusCode).toBe(404);
 
     const ownRelated = await app.inject({
       method: 'GET',
       url: '/api/v1/logs/log-1/related',
-      headers: operatorHeaders,
+      headers: logOperatorHeaders,
     });
     expect(ownRelated.statusCode).toBe(200);
     expect(ownRelated.json().data.logs).toHaveLength(0);
@@ -303,7 +310,7 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
     const sumRes = await app.inject({
       method: 'POST',
       url: '/api/v1/logs/summarize',
-      headers: operatorHeaders,
+      headers: logOperatorHeaders,
       payload: {},
     });
     expect(sumRes.statusCode).toBe(200);
@@ -313,7 +320,7 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
     const abort = new AbortController();
     try {
       const response = await fetch(`${origin}/api/v1/logs/stream`, {
-        headers: operatorHeaders,
+        headers: logOperatorHeaders,
         signal: abort.signal,
       });
       expect(response.status).toBe(200);
@@ -413,7 +420,7 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
     const llmRes = await app.inject({
       method: 'POST',
       url: '/api/v1/logs/summarize',
-      headers: operatorHeaders,
+      headers: logOperatorHeaders,
       payload: { question: `Why did ${syntheticKbToken} fail?`, groupBy: 'plugin' },
     });
     expect(llmRes.statusCode).toBe(200);
@@ -444,7 +451,7 @@ describe('REST platform config and logs auth guards (S-381.2)', () => {
     const fallbackRes = await app.inject({
       method: 'POST',
       url: '/api/v1/logs/summarize',
-      headers: operatorHeaders,
+      headers: logOperatorHeaders,
       payload: { question: `Fallback ${syntheticRuntimeToken}` },
     });
     expect(fallbackRes.statusCode).toBe(200);

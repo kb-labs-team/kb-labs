@@ -27,16 +27,19 @@ function createTestPdp(
   };
   return {
     async check(_identity: Identity, action: string): Promise<PolicyDecision> {
-      return { allow: allows(action) };
+      return allows(action) ? { allow: true } : { allow: false, reason: "permission_denied" };
     },
     async enumeratePermissions(): Promise<string[]> {
       return [...(grants.org ?? [])];
     },
     async authorize(req: AuthorizationRequest): Promise<AuthorizationDecision> {
-      const projectId = req.resource.scope === "project" ? req.resource.projectId : undefined;
+      const projectId = req.resource?.scope === "project" ? req.resource.projectId : undefined;
+      const allow = allows(req.action, projectId);
       return {
-        allow: allows(req.action, projectId),
-        reason: allows(req.action, projectId) ? undefined : "permission_denied",
+        allow,
+        reason: allow ? "granted" : "permission_denied",
+        policyRevision: 1,
+        effectivePermissions: allow ? [req.action] : [],
       };
     },
   };

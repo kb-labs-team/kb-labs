@@ -298,20 +298,20 @@ describe('DocumentLogPersistence retention.rules, transactional append, and curs
 
       await persistence.runRetentionOnce!(now);
 
-      const unlimitedDoc = (await docs.find<{ id: string; createdAt: number; updatedAt: number; fields?: Record<string, unknown> }>('logs', { logId: 'unlimited-new-1' }))[0] ?? null;
+      const unlimitedDoc = (await docs.find<{ id: string; createdAt: number; updatedAt: number; logId: string; fields?: Record<string, unknown> }>('logs', { logId: 'unlimited-new-1' }))[0] ?? null;
       expect(unlimitedDoc).not.toBeNull();
       expect(unlimitedDoc?.fields?.retentionUnlimited).toBe(true);
 
-      const legacyUnlimitedDoc = (await docs.find<{ id: string; createdAt: number; updatedAt: number; fields?: Record<string, unknown> }>('logs', { logId: 'legacy-compliance-unlimited' }))[0] ?? null;
+      const legacyUnlimitedDoc = (await docs.find<{ id: string; createdAt: number; updatedAt: number; logId: string; fields?: Record<string, unknown> }>('logs', { logId: 'legacy-compliance-unlimited' }))[0] ?? null;
       expect(legacyUnlimitedDoc).not.toBeNull();
       expect(legacyUnlimitedDoc?.fields?.retentionUnlimited).toBe(true);
 
-      const rbacDoc = (await docs.find<{ id: string; createdAt: number; updatedAt: number; expiresAt?: number }>('logs', { logId: 'legacy-rbac-2h' }))[0] ?? null;
+      const rbacDoc = (await docs.find<{ id: string; createdAt: number; updatedAt: number; logId: string; expiresAt?: number }>('logs', { logId: 'legacy-rbac-2h' }))[0] ?? null;
       expect(rbacDoc).not.toBeNull();
       expect(typeof rbacDoc?.expiresAt).toBe('number');
       expect(rbacDoc!.expiresAt!).toBeGreaterThan(now);
 
-      expect((await docs.find('logs', { logId: 'legacy-info-2h' }))[0] ?? null).toBeNull();
+      expect((await docs.find<{ id: string; createdAt: number; updatedAt: number; logId: string }>('logs', { logId: 'legacy-info-2h' }))[0] ?? null).toBeNull();
     } finally {
       await persistence.close();
     }

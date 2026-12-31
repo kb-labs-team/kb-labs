@@ -208,7 +208,7 @@ describe('IAM Guards, Full-Impact Privilege Ceiling, Non-Guessing Migration, and
     expect(events.length).toBeGreaterThanOrEqual(blockedOps.length + 1);
 
     // Unified logs doc should include resolved actorLabel & targetLabel for blocked Owner mutations
-    const rawLogs = await docs.find<{ id: string; logId: string; fields: Record<string, unknown>; [key: string]: unknown }>('logs', {
+    const rawLogs = await docs.find<{ id: string; createdAt: number; updatedAt: number; logId: string; fields: Record<string, unknown>; [key: string]: unknown }>('logs', {
       'fields.event': { $eq: 'owner.mutation.blocked:disable' },
     });
     expect(rawLogs[0]?.fields.actorLabel).toBe('admin2@corp.test');
@@ -220,7 +220,7 @@ describe('IAM Guards, Full-Impact Privilege Ceiling, Non-Guessing Migration, and
       action: 'auth.provider.registered',
       outcome: 'info',
     });
-    const sysLogs = await docs.find<{ id: string; logId: string; fields: Record<string, unknown> }>('logs', {
+    const sysLogs = await docs.find<{ id: string; createdAt: number; updatedAt: number; logId: string; fields: Record<string, unknown> }>('logs', {
       logId: { $eq: sysEvent.eventId },
     });
     expect(sysLogs[0]?.fields.actorType).toBe('system');
@@ -237,7 +237,7 @@ describe('IAM Guards, Full-Impact Privilege Ceiling, Non-Guessing Migration, and
       action: 'rbac.role.created',
       outcome: 'allow',
     });
-    const shortLogs = await docs.find<{ id: string; logId: string; expiresAt?: number }>('logs', {
+    const shortLogs = await docs.find<{ id: string; createdAt: number; updatedAt: number; logId: string; expiresAt?: number }>('logs', {
       logId: { $eq: shortEv.eventId },
     });
     expect(shortLogs[0]?.expiresAt).toBe(now + 60_000);

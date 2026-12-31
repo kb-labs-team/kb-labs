@@ -240,14 +240,14 @@ describe('REST /api/v1/logs ScopedLogReader isolation & field overwrite safety',
     await registerLogRoutes(app as unknown as Parameters<typeof registerLogRoutes>[0]);
     await app.ready();
 
-    // Secured operator WITHOUT PROJECTS_READ and WITHOUT projectId: must NOT see project-bearing execution logs.
+    // Secured operator with LOGS_READ but WITHOUT PROJECTS_READ and WITHOUT projectId: must NOT see project-bearing execution logs.
     const limitedHeaders = forwardedIdentityHeaders(
       {
         type: 'user',
         userId: 'op_1',
         namespaceId: 'tenant_a',
         tier: 'pro',
-        permissions: [PERMISSIONS.USERS_READ],
+        permissions: [PERMISSIONS.USERS_READ, PERMISSIONS.LOGS_READ],
       },
       'test-secret',
     );

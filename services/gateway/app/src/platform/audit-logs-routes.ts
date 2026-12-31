@@ -295,7 +295,7 @@ async function hasPermission(
   if (!deps.authEnabled) {
     return true;
   }
-  if (!principal || !deps.pdp) {
+  if (!principal || !deps.pdp?.authorize) {
     return false;
   }
   const orgDecision = await deps.pdp.authorize({
@@ -405,6 +405,48 @@ async function authorizeAndResolveOrigin(
   return { access, effectiveParams };
 }
 
+const adminLogItemSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string' },
+    eventId: { type: 'string' },
+    time: { type: 'string', format: 'date-time' },
+    timestamp: { type: 'number' },
+    expiresAt: { type: 'number' },
+    level: { type: 'string' },
+    msg: { type: 'string' },
+    source: { type: 'string' },
+  },
+  required: ['id', 'eventId', 'time', 'timestamp', 'level', 'msg', 'source'],
+  additionalProperties: true,
+} as const;
+
+const adminLogsQuerySchema = {
+  type: 'object',
+  properties: {
+    origin: { type: 'string' },
+    eventId: { type: 'string' },
+    actorId: { type: 'string' },
+    actorType: { type: 'string' },
+    event: { type: 'string' },
+    outcome: { type: 'string' },
+    targetId: { type: 'string' },
+    targetType: { type: 'string' },
+    projectId: { type: 'string' },
+    plugin: { type: 'string' },
+    service: { type: 'string' },
+    level: { type: 'string' },
+    requestId: { type: 'string' },
+    traceId: { type: 'string' },
+    from: { type: 'string' },
+    to: { type: 'string' },
+    search: { type: 'string' },
+    limit: { type: 'string' },
+    cursor: { type: 'string' },
+  },
+  additionalProperties: false,
+} as const;
+
 export function registerAuditLogsRoutes(app: FastifyInstance, deps: AuditLogsRouteDeps): void {
   app.get<{ Querystring: AdminLogsQueryParams }>(
     '/api/v1/admin/logs',
@@ -412,6 +454,29 @@ export function registerAuditLogsRoutes(app: FastifyInstance, deps: AuditLogsRou
       schema: {
         tags: ['Audit'],
         summary: 'Query unified actor-attributed logs and platform audit events',
+        querystring: adminLogsQuerySchema,
+        response: {
+          200: {
+            type: 'object',
+            properties: {
+              ok: { const: true },
+              data: {
+                type: 'object',
+                properties: {
+                  logs: { type: 'array', items: adminLogItemSchema },
+                  hasMore: { type: 'boolean' },
+                  nextCursor: { type: 'string' },
+                  mode: { enum: ['local', 'secured'] },
+                  degraded: { type: 'boolean' },
+                },
+                required: ['logs', 'hasMore', 'mode', 'degraded'],
+                additionalProperties: false,
+              },
+            },
+            required: ['ok', 'data'],
+            additionalProperties: false,
+          },
+        },
       },
     },
     async (request, reply) => {
@@ -468,6 +533,36 @@ export function registerAuditLogsRoutes(app: FastifyInstance, deps: AuditLogsRou
       schema: {
         tags: ['Audit'],
         summary: 'Export filtered actor-attributed logs and audit events with explicit truncation cap',
+        querystring: {
+          ...adminLogsQuerySchema,
+          properties: {
+            ...adminLogsQuerySchema.properties,
+            maxRecords: { type: 'string' },
+          },
+        },
+        response: {
+          200: {
+            type: 'object',
+            properties: {
+              ok: { const: true },
+              data: {
+                type: 'object',
+                properties: {
+                  logs: { type: 'array', items: adminLogItemSchema },
+                  truncated: { type: 'boolean' },
+                  limit: { type: 'integer' },
+                  exportedAt: { type: 'string', format: 'date-time' },
+                  mode: { enum: ['local', 'secured'] },
+                  degraded: { type: 'boolean' },
+                },
+                required: ['logs', 'truncated', 'limit', 'exportedAt', 'mode', 'degraded'],
+                additionalProperties: false,
+              },
+            },
+            required: ['ok', 'data'],
+            additionalProperties: false,
+          },
+        },
       },
     },
     async (request, reply) => {
@@ -543,9 +638,36 @@ export function registerAuditLogsRoutes(app: FastifyInstance, deps: AuditLogsRou
   app.get<{ Params: { id: string } }>(
     '/api/v1/admin/logs/:id/related',
     {
+      config: { uxFixture: { validResult: 'error-envelope' } },
       schema: {
         tags: ['Audit'],
         summary: 'Read technical logs correlated to an audit event (requires logs:read)',
+        params: {
+          type: 'object',
+          properties: { id: { type: 'string', minLength: 1 } },
+          required: ['id'],
+          additionalProperties: false,
+        },
+        querystring: { type: 'object', additionalProperties: false },
+        response: {
+          200: {
+            type: 'object',
+            properties: {
+              ok: { const: true },
+              data: {
+                type: 'object',
+                properties: {
+                  logs: { type: 'array', items: adminLogItemSchema },
+                  total: { type: 'integer' },
+                },
+                required: ['logs', 'total'],
+                additionalProperties: false,
+              },
+            },
+            required: ['ok', 'data'],
+            additionalProperties: false,
+          },
+        },
       },
     },
     async (request, reply) => {

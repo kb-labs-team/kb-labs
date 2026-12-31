@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
+import { PERMISSIONS, permissionSetAllows, type Permission } from '@kb-labs/core-contracts';
 import { createErrorEnvelope } from '@kb-labs/core-platform';
 import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
 
@@ -53,7 +53,7 @@ export async function requireRestLogPermission(
         permissions: identity.auth.permissions,
       };
     }
-    void reply.code(403).send({
+    await reply.code(403).send({
       error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
         correlationId: String(request.id),
         details: { permission: requiredList[0] },
@@ -64,7 +64,7 @@ export async function requireRestLogPermission(
 
   const statusCode = identity.kind === 'rejected' ? 401 : 403;
   const code = identity.kind === 'rejected' ? 'KB_AUTH_REQUIRED' : 'KB_AUTH_FORBIDDEN';
-  void reply.code(statusCode).send({
+  await reply.code(statusCode).send({
     error: createErrorEnvelope(code, {
       correlationId: String(request.id),
       ...(code === 'KB_AUTH_FORBIDDEN'

@@ -679,8 +679,8 @@ export async function registerLogRoutes(
     "/api/v1/logs",
     { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "Query logs with filters", querystring: logQuerySchema, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { logs: { type: 'array', items: logRecordSchema }, total: { type: 'integer' }, hasMore: { type: 'boolean' }, incomplete: { type: 'boolean' }, nextScanCursor: { type: 'integer' }, summary: { type: 'object', properties: { errors: { type: 'integer' }, warnings: { type: 'integer' }, traces: { type: 'integer' }, executions: { type: 'integer' }, exact: { type: 'boolean' } }, required: ['errors', 'warnings', 'traces', 'executions', 'exact'], additionalProperties: false }, filters: { type: 'object', properties: { level: { type: 'string' }, plugin: { type: 'string' }, service: { type: 'string' }, nodeId: { type: 'string' }, traceId: { type: 'string' }, requestId: { type: 'string' }, reasonCode: { type: 'string' }, runId: { type: 'string' }, executionId: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' }, search: { type: 'string' }, limit: { type: 'string' }, offset: { type: 'string' }, scanCursor: { type: 'string' } }, additionalProperties: false }, source: { type: 'string' }, stats: { type: 'object', properties: { buffer: { type: 'object', properties: { size: { type: 'integer' }, maxSize: { type: 'integer' }, oldest: { type: 'string' }, newest: { type: 'string' } }, required: ['size', 'maxSize'], additionalProperties: false }, persistence: { type: 'object', properties: { totalLogs: { type: 'integer' }, oldestTimestamp: { type: 'string' }, newestTimestamp: { type: 'string' }, sizeBytes: { type: 'integer' } }, required: ['totalLogs', 'sizeBytes'], additionalProperties: false } }, additionalProperties: false } }, required: ['logs', 'total', 'hasMore', 'filters', 'stats'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
     async (request, reply) => {
-      await requireRestLogPermission(request, reply, [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]);
-      if (reply.sent) {
+      const logAccess = await requireRestLogPermission(request, reply, [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]);
+      if (!logAccess || reply.sent) {
         return;
       }
       const scope = resolveLogAccessScope(request);
@@ -944,8 +944,8 @@ export async function registerLogRoutes(
     "/api/v1/logs/:id",
     { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "Get log entry by ID", params: { type: 'object', properties: { id: { type: 'string', minLength: 1 } }, required: ['id'], additionalProperties: false }, querystring: { type: 'object', properties: { includeRelated: { enum: ['true', 'false'] } }, additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { log: logRecordSchema, related: { type: 'array', items: logRecordSchema } }, required: ['log'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
     async (request, reply) => {
-      await requireRestLogPermission(request, reply, [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]);
-      if (reply.sent) {
+      const logAccess = await requireRestLogPermission(request, reply, [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]);
+      if (!logAccess || reply.sent) {
         return;
       }
       const scope = resolveLogAccessScope(request);
@@ -1002,8 +1002,8 @@ export async function registerLogRoutes(
       },
     },
     async (request, reply) => {
-      await requireRestLogPermission(request, reply, [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]);
-      if (reply.sent) {
+      const logAccess = await requireRestLogPermission(request, reply, [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]);
+      if (!logAccess || reply.sent) {
         return;
       }
       const scope = resolveLogAccessScope(request);
@@ -1065,8 +1065,8 @@ export async function registerLogRoutes(
     "/api/v1/logs/stream",
     { config: { ux: 'raw' }, schema: { hide: true, querystring: { type: 'object', properties: { level: { type: 'string', minLength: 1 }, plugin: { type: 'string', minLength: 1 }, service: { type: 'string', minLength: 1 }, nodeId: { type: 'string', minLength: 1 }, traceId: { type: 'string', minLength: 1 }, requestId: { type: 'string', minLength: 1 }, reasonCode: { type: 'string', minLength: 1 }, runId: { type: 'string', minLength: 1 }, executionId: { type: 'string', minLength: 1 }, lastEventId: { type: 'string', pattern: '^[0-9]+$' } }, additionalProperties: false } } },
     async (request, reply) => {
-      await requireRestLogPermission(request, reply, [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]);
-      if (reply.sent) {
+      const logAccess = await requireRestLogPermission(request, reply, [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]);
+      if (!logAccess || reply.sent) {
         return;
       }
       const scope = resolveLogAccessScope(request);
@@ -1249,10 +1249,10 @@ export async function registerLogRoutes(
    */
   server.get(
     "/api/v1/logs/stats",
-    { schema: { tags: ["Logs"], summary: "Get log storage statistics", querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { capabilities: { type: 'object', properties: { hasBuffer: { type: 'boolean' }, hasPersistence: { type: 'boolean' }, hasSearch: { type: 'boolean' }, hasStreaming: { type: 'boolean' } }, required: ['hasBuffer', 'hasPersistence', 'hasSearch', 'hasStreaming'], additionalProperties: false }, buffer: { type: 'object', properties: { size: { type: 'integer' }, maxSize: { type: 'integer' }, oldest: { type: 'string', format: 'date-time' }, newest: { type: 'string', format: 'date-time' } }, required: ['size', 'maxSize'], additionalProperties: false }, persistence: { type: 'object', properties: { totalLogs: { type: 'integer' }, oldest: { type: 'string', format: 'date-time' }, newest: { type: 'string', format: 'date-time' }, sizeBytes: { type: 'integer' } }, required: ['totalLogs', 'sizeBytes'], additionalProperties: false } }, required: ['capabilities'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
+    { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "Get log storage statistics", querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { capabilities: { type: 'object', properties: { hasBuffer: { type: 'boolean' }, hasPersistence: { type: 'boolean' }, hasSearch: { type: 'boolean' }, hasStreaming: { type: 'boolean' } }, required: ['hasBuffer', 'hasPersistence', 'hasSearch', 'hasStreaming'], additionalProperties: false }, buffer: { type: 'object', properties: { size: { type: 'integer' }, maxSize: { type: 'integer' }, oldest: { type: 'string', format: 'date-time' }, newest: { type: 'string', format: 'date-time' } }, required: ['size', 'maxSize'], additionalProperties: false }, persistence: { type: 'object', properties: { totalLogs: { type: 'integer' }, oldest: { type: 'string', format: 'date-time' }, newest: { type: 'string', format: 'date-time' }, sizeBytes: { type: 'integer' } }, required: ['totalLogs', 'sizeBytes'], additionalProperties: false } }, required: ['capabilities'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
     async (request, reply) => {
-      await requireRestLogPermission(request, reply, [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]);
-      if (reply.sent) {
+      const logAccess = await requireRestLogPermission(request, reply, [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]);
+      if (!logAccess || reply.sent) {
         return;
       }
       const scope = resolveLogAccessScope(request);
@@ -1339,8 +1339,8 @@ export async function registerLogRoutes(
     "/api/v1/logs/summarize",
     { config: { uxFixture: { validResult: 'error-envelope' } }, schema: { tags: ["Logs"], summary: "AI-powered log summarization", querystring: { type: 'object', additionalProperties: false }, body: { type: 'object', properties: { timeRange: { type: 'object', properties: { from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' } }, additionalProperties: false }, filters: { type: 'object', properties: { level: { type: 'string' }, plugin: { type: 'string' }, service: { type: 'string' }, nodeId: { type: 'string' }, runId: { type: 'string' }, traceId: { type: 'string' }, executionId: { type: 'string' } }, additionalProperties: false }, groupBy: { enum: ['trace', 'execution', 'plugin', 'node'] }, question: { type: 'string' }, includeContext: { type: 'object', properties: { errors: { type: 'boolean' }, warnings: { type: 'boolean' }, info: { type: 'boolean' }, metadata: { type: 'boolean' }, stackTraces: { type: 'boolean' } }, additionalProperties: false } }, additionalProperties: false }, response: withUxErrorResponses({ 200: { type: 'object', properties: { ok: { const: true }, data: { type: 'object', properties: { summary: { type: 'object', properties: { question: { type: 'string' }, timeRange: { type: 'object', properties: { from: { type: ['string', 'null'] }, to: { type: ['string', 'null'] } }, required: ['from', 'to'], additionalProperties: false }, total: { type: 'integer' }, stats: { type: 'object', properties: { total: { type: 'integer' }, byLevel: { type: 'object', additionalProperties: { type: 'integer' } }, byPlugin: { type: 'object', additionalProperties: { type: 'integer' } }, topErrors: { type: 'array', items: { type: 'object', properties: { message: { type: 'string' }, count: { type: 'integer' } }, required: ['message', 'count'], additionalProperties: false } }, timeRange: { type: 'object', properties: { from: { type: ['string', 'null'] }, to: { type: ['string', 'null'] } }, required: ['from', 'to'], additionalProperties: false } }, required: ['total', 'byLevel', 'byPlugin', 'topErrors', 'timeRange'], additionalProperties: false }, groups: { anyOf: [{ type: 'null' }, { type: 'object', additionalProperties: { type: 'array', items: logRecordSchema } }] } }, required: ['question', 'timeRange', 'total', 'stats'], additionalProperties: false }, aiSummary: { type: ['string', 'null'] }, message: { type: ['string', 'null'] } }, required: ['summary', 'aiSummary', 'message'], additionalProperties: false } }, required: ['ok', 'data'], additionalProperties: false } }) } },
     async (request, reply) => {
-      await requireRestLogPermission(request, reply, [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]);
-      if (reply.sent) {
+      const logAccess = await requireRestLogPermission(request, reply, [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]);
+      if (!logAccess || reply.sent) {
         return;
       }
       const scope = resolveLogAccessScope(request);
