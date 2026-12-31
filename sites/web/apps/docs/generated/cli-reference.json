@@ -914,6 +914,10 @@
           "description": "Install package(s) from marketplace",
           "flags": [
             {
+              "name": "allow-downgrade",
+              "type": "boolean"
+            },
+            {
               "name": "approve-permissions",
               "type": "boolean"
             },
@@ -926,11 +930,19 @@
               "type": "boolean"
             },
             {
+              "name": "expected-pin-revision",
+              "type": "string"
+            },
+            {
               "name": "json",
               "type": "boolean"
             },
             {
               "name": "replace",
+              "type": "boolean"
+            },
+            {
+              "name": "replace-link",
               "type": "boolean"
             },
             {

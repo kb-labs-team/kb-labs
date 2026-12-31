@@ -690,7 +690,9 @@ describe('U6 — Registry cutover transactional state matrix (P0.6, P0.7)', () =
     const trackGuard = async () => {
       inCritical += 1;
       maxConcurrent = Math.max(maxConcurrent, inCritical);
-      await new Promise(resolve => setTimeout(resolve, 25));
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, 25);
+      });
       inCritical -= 1;
     };
     const [ra, rb] = await Promise.all([
