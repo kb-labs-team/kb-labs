@@ -59,7 +59,7 @@ test('Observability log row expands and collapses via keyboard activation @S-270
   expect(response.ok()).toBe(true);
   await expect(page.getByRole('heading', { name: 'Logs', exact: true })).toBeVisible();
 
-  const row = page.getByRole('button').filter({ hasText: /info|warn|error/i }).first();
+  const row = page.locator('[data-log-row-index] button[aria-expanded]').first();
   await expect(row).toBeVisible();
   await row.focus();
   await page.keyboard.press('Enter');

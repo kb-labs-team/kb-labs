@@ -67,8 +67,10 @@ test('live Studio Russian locale renders zero raw i18n keys and translates prima
     const rawKeyFindings: string[] = [];
 
     for (const entry of CORE_PAGES) {
-      await page.goto(`${gateway}${entry.path}`, { waitUntil: 'networkidle' });
+      await page.goto(`${gateway}${entry.path}`, { waitUntil: 'domcontentloaded' });
       await expect(page.locator('html')).toHaveAttribute('lang', 'ru');
+      await expect(page.locator('aside').first()).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole('main').getByRole('heading').first()).toBeVisible({ timeout: 15_000 });
 
       const bodyText = await page.locator('body').innerText();
       const matches = [...new Set(bodyText.match(RAW_I18N_KEY_RE) ?? [])];
@@ -77,8 +79,16 @@ test('live Studio Russian locale renders zero raw i18n keys and translates prima
       }
     }
 
-    await page.goto(`${gateway}/`, { waitUntil: 'networkidle' });
-    const navText = await page.locator('nav').first().innerText();
+    await page.goto(`${gateway}/`, { waitUntil: 'domcontentloaded' });
+    const sidebar = page.locator('aside').first();
+    await expect(sidebar.getByRole('menuitem', { name: 'Дашборд', exact: true })).toBeVisible({ timeout: 15_000 });
+    const navText = await sidebar.evaluate((aside) => {
+      const labels = Array.from(aside.querySelectorAll('[role="menuitem"]'))
+        .map((el) => el.getAttribute('aria-label')?.trim() || el.textContent?.trim() || '')
+        .filter(Boolean);
+      const panelText = aside.querySelector('section')?.textContent?.trim() || '';
+      return [panelText, ...labels].join(' ');
+    });
     for (const expectedRuLabel of EXPECTED_RU_NAV_LABELS) {
       expect(navText, `Expected translated Russian navigation label "${expectedRuLabel}" on /`).toContain(expectedRuLabel);
     }
