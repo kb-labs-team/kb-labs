@@ -127,6 +127,64 @@ describe('RegistryService.publish', () => {
     });
   });
 
+  // case: S-268.1
+  it.each([
+    [
+      'https://api.kblabs.ru/api/v1/registry',
+      'https://api.kblabs.ru/api/v1/registry/packages/journey/%40kb-labs%2Fcommit/1.0.0/tarball',
+    ],
+    [
+      'https://api.kblabs.ru/api/v1/registry/',
+      'https://api.kblabs.ru/api/v1/registry/packages/journey/%40kb-labs%2Fcommit/1.0.0/tarball',
+    ],
+    [
+      'https://api.kblabs.ru/api/v1/marketplace-registry',
+      'https://api.kblabs.ru/api/v1/marketplace-registry/api/v1/packages/journey/%40kb-labs%2Fcommit/1.0.0/tarball',
+    ],
+    [
+      '/api/v1/marketplace-registry',
+      '/api/v1/marketplace-registry/api/v1/packages/journey/%40kb-labs%2Fcommit/1.0.0/tarball',
+    ],
+    [
+      '/api/v1/marketplace-registry/',
+      '/api/v1/marketplace-registry/api/v1/packages/journey/%40kb-labs%2Fcommit/1.0.0/tarball',
+    ],
+    [
+      'http://localhost:5071',
+      'http://localhost:5071/api/v1/packages/journey/%40kb-labs%2Fcommit/1.0.0/tarball',
+    ],
+    [
+      'http://localhost:5071/',
+      'http://localhost:5071/api/v1/packages/journey/%40kb-labs%2Fcommit/1.0.0/tarball',
+    ],
+    [
+      'https://api.kblabs.ru/api/v1/marketplace-registry/api/v1',
+      'https://api.kblabs.ru/api/v1/marketplace-registry/api/v1/packages/journey/%40kb-labs%2Fcommit/1.0.0/tarball',
+    ],
+    [
+      'https://api.kblabs.ru/api/v1/marketplace-registry/api/v1/',
+      'https://api.kblabs.ru/api/v1/marketplace-registry/api/v1/packages/journey/%40kb-labs%2Fcommit/1.0.0/tarball',
+    ],
+  ])('builds downloadUrl without duplicate /api/v1 for baseUrl %s', async (baseUrl, expectedDownloadUrl) => {
+    const svc = new RegistryService({
+      storage: createMemoryStorage(),
+      cache: createMemoryCache(),
+      logger: noopLogger,
+      baseUrl,
+      siteUrl: 'https://kblabs.ru',
+      officialPublisherNamespaces: ['journey-namespace'],
+    });
+    const reqCommit = makePkg({ name: '@kb-labs/commit', identity: '@kb-labs/commit' });
+    await svc.publish(tarFor(reqCommit), reqCommit, 'journey', 'journey-namespace');
+
+    await expect(svc.resolveIdentity('@kb-labs/commit')).resolves.toMatchObject({
+      status: 'found',
+      package: {
+        downloadUrl: expectedDownloadUrl,
+      },
+    });
+  });
+
   it('resolves canonical identity and returns Registry ownership results', async () => {
     const svc = makeService({ officialPublisherNamespaces: ['ns-kirill'] });
     await svc.publish(tarFor(makePkg({ name: '@kb-labs/commit', identity: '@kb-labs/commit' })), makePkg({ name: '@kb-labs/commit', identity: '@kb-labs/commit' }), 'kirill', 'ns-kirill');
