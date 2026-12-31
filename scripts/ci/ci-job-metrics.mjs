@@ -777,37 +777,78 @@ async function mapLimit(items, fn, concurrency = CONCURRENCY) {
   return results;
 }
 
+const RETRYABLE_HTTP_STATUSES = new Set([429, 500, 502, 503, 504]);
+const MAX_RETRY_DELAY_MS = 30_000;
+
+function parseRetryAfterMs(headerValue) {
+  if (!headerValue) return null;
+  const seconds = Number(headerValue);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(seconds * SECOND, MAX_RETRY_DELAY_MS);
+  }
+  return null;
+}
+
+function isRetryableGhError(err) {
+  const detail = `${err?.stderr ?? ''} ${err?.message ?? ''}`;
+  return /\bHTTP\s+(?:429|500|502|503|504)\b|\b(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up)\b/i.test(detail);
+}
+
 /**
  * Create a read-only GitHub API client. Uses native fetch with GITHUB_TOKEN/GH_TOKEN
  * when provided (ideal for GitHub Actions), falling back to `gh api` locally.
  */
-export function createGitHubClient(env = process.env) {
+export function createGitHubClient(env = process.env, options = {}) {
+  const maxAttempts = Math.max(1, options.maxAttempts ?? 4);
+  const baseDelayMs = Math.max(0, options.baseDelayMs ?? 1000);
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const sleepImpl = options.sleepImpl ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const token = env.GITHUB_TOKEN || env.GH_TOKEN;
   const apiBase = (env.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, '');
   if (token) {
     return {
       async json(path) {
         const cleanPath = path.replace(/^\/+/, '');
-        const res = await fetch(`${apiBase}/${cleanPath}`, {
-          headers: {
-            Accept: 'application/vnd.github+json',
-            Authorization: `Bearer ${token}`,
-            'X-GitHub-Api-Version': '2022-11-28',
-            'User-Agent': 'kb-labs-ci-job-metrics',
-          },
-        });
-        if (!res.ok) {
+        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+          let res;
+          try {
+            res = await fetchImpl(`${apiBase}/${cleanPath}`, {
+              headers: {
+                Accept: 'application/vnd.github+json',
+                Authorization: `Bearer ${token}`,
+                'X-GitHub-Api-Version': '2022-11-28',
+                'User-Agent': 'kb-labs-ci-job-metrics',
+              },
+            });
+          } catch (err) {
+            if (attempt >= maxAttempts) throw err;
+            await sleepImpl(Math.min(baseDelayMs * 2 ** (attempt - 1), MAX_RETRY_DELAY_MS));
+            continue;
+          }
+          if (res.ok) return res.json();
           const text = await res.text().catch(() => '');
+          if (RETRYABLE_HTTP_STATUSES.has(res.status) && attempt < maxAttempts) {
+            const retryAfterMs = parseRetryAfterMs(res.headers?.get?.('retry-after'));
+            const delayMs = retryAfterMs ?? Math.min(baseDelayMs * 2 ** (attempt - 1), MAX_RETRY_DELAY_MS);
+            await sleepImpl(delayMs);
+            continue;
+          }
           throw new Error(`GitHub API GET ${cleanPath} failed: HTTP ${res.status} ${text.slice(0, 200)}`);
         }
-        return res.json();
       },
     };
   }
   return {
     async json(path) {
-      const { stdout } = await execFileAsync('gh', ['api', path], { maxBuffer: 256 * 1024 * 1024 });
-      return JSON.parse(stdout);
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+          const { stdout } = await execFileAsync('gh', ['api', path], { maxBuffer: 256 * 1024 * 1024 });
+          return JSON.parse(stdout);
+        } catch (err) {
+          if (!isRetryableGhError(err) || attempt >= maxAttempts) throw err;
+          await sleepImpl(Math.min(baseDelayMs * 2 ** (attempt - 1), MAX_RETRY_DELAY_MS));
+        }
+      }
     },
   };
 }
