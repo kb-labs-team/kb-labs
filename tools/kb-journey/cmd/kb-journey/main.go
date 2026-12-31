@@ -1071,6 +1071,21 @@ func newRunCommand() *cobra.Command {
 						hostEnv["KB_JOURNEY_PROJECT_B_ID"] = projBID
 					}
 				}
+				if suiteName == "workflows-resilience" {
+					if pDir := lookupSuiteEnv(hostEnv, "KB_JOURNEY_PROJECT_DIR"); pDir != "" {
+						pID := lookupSuiteEnv(hostEnv, "KB_PROJECT_ID")
+						if err := seedLegacyQueuedWorkflowRun(managed, hostEnv, pID); err != nil {
+							fmt.Fprintf(os.Stderr, "[kb-journey] warn: seed legacy-queued-run failed: %v\n", err)
+						}
+					}
+				}
+				if suiteName == "activity" {
+					if pDir := lookupSuiteEnv(hostEnv, "KB_JOURNEY_PROJECT_DIR"); pDir != "" {
+						if err := buildAndLinkActivityFixture(cmd.Context(), managed, hostEnv, workspaceRoot, pDir); err != nil {
+							fmt.Fprintf(os.Stderr, "[kb-journey] warn: link activity-publisher fixture failed: %v\n", err)
+						}
+					}
+				}
 			}
 
 			suites := builtinSuites(resolveBuiltinSuiteConfig(effectiveInstallRoot, workspaceRoot, effectiveBaseURL, managedBaseURL, managed, hostEnv))
@@ -1742,6 +1757,19 @@ func runShardSpecIsolated(
 					}
 				}
 			}
+
+			// Studio live specs expect @kb-labs/agents and @kb-labs/release, which explore.json does not preinstall.
+			switch loadedSpec.Name {
+			case "marketplace-ux-and-adapters",
+				"studio-release-train-and-parity",
+				"studio-agent-chat-experience",
+				"studio-responsive-i18n-and-plugins":
+				for _, pkg := range []string{"@kb-labs/agents", "@kb-labs/release"} {
+					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "marketplace", "install", pkg, "--scope", "project", "--json"); iErr != nil {
+						fmt.Fprintf(os.Stderr, "[kb-journey] warn: seed %s for %s failed: %v\n", pkg, loadedSpec.Name, iErr)
+					}
+				}
+			}
 		}
 
 		// Link a real local failing plugin for diagnostics-and-observability (S-270.2 / S-270.3).
@@ -1761,7 +1789,7 @@ func runShardSpecIsolated(
 		projBRefs["KB_STUDIO_PROJECT_B_ID"] = struct{}{}
 		projBRefs["KB_JOURNEY_PROJECT_B_DIR"] = struct{}{}
 		projBRefs["KB_JOURNEY_PROJECT_BETA_DIR"] = struct{}{}
-		needsProjectB := false
+		needsProjectB := specContainsToken(loadedSpec, ".spec.ts")
 		for key := range projBRefs {
 			if specReferencesEnv(loadedSpec, loadedSteps, key) {
 				needsProjectB = true
@@ -1805,6 +1833,16 @@ func runShardSpecIsolated(
 				_ = gitCmd.Run()
 				specEnv["KB_JOURNEY_UNREGISTERED_DIR"] = unregDir
 			}
+		}
+	}
+
+	if loadedSpec.Name == "installer-lifecycle-and-boundaries" && opts.WorkspaceRoot != "" {
+		cleanups, seedErr := seedInstallerFixtureFiles(opts.WorkspaceRoot, specManaged.WorkDir, specEnv)
+		if seedErr != nil {
+			fmt.Fprintf(os.Stderr, "[kb-journey] warn: seed installer fixture files failed: %v\n", seedErr)
+		}
+		for _, fn := range cleanups {
+			defer fn()
 		}
 	}
 
@@ -2413,6 +2451,158 @@ func builtinSuiteAllowsCandidateNpmOnly(name string) bool {
 // exercises Marketplace Registry install or catalog endpoints and therefore
 // must retain its configured Registry source even when provisioned from a
 // candidate npm-fixture snapshot.
+func seedLegacyQueuedWorkflowRun(managed *host.ManagedHost, hostEnv map[string]string, projectID string) error {
+	if managed == nil || strings.TrimSpace(projectID) == "" {
+		return fmt.Errorf("managed host and projectId are required")
+	}
+	kbHome := lookupSuiteEnv(hostEnv, "KB_HOME")
+	if kbHome == "" {
+		kbHome = filepath.Join(managed.PlatformRoot, "state", "kb-home")
+	}
+	projHex := hex.EncodeToString([]byte(projectID))
+	runPath := filepath.Join(kbHome, "state", "workflow", "projects", "project-"+projHex, "runs", "legacy-queued-run.json")
+	if err := os.MkdirAll(filepath.Dir(runPath), 0o750); err != nil {
+		return err
+	}
+	payload := map[string]any{
+		"id":            "legacy-queued-run",
+		"tenantId":      "default",
+		"name":          "legacy",
+		"version":       "1.0.0",
+		"status":        "queued",
+		"eventSequence": 0,
+		"createdAt":     "2026-01-01T00:00:00.000Z",
+		"queuedAt":      "2026-01-01T00:00:00.000Z",
+		"trigger":       map[string]any{"type": "manual"},
+		"inputs":        map[string]any{},
+		"jobs":          []any{},
+	}
+	raw, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(runPath, append(raw, '\n'), 0o600)
+}
+
+func buildAndLinkActivityFixture(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string, workspaceRoot, projectDir string) error {
+	srcDir := filepath.Join(workspaceRoot, "e2e", "fixtures", "journey", "activity-publisher")
+	if _, err := os.Stat(filepath.Join(srcDir, "build.mjs")); err != nil {
+		return fmt.Errorf("activity-publisher fixture not found at %s: %w", srcDir, err)
+	}
+	dstDir := filepath.Join(managed.WorkDir, "activity-publisher-fixture")
+	_ = os.RemoveAll(dstDir)
+	if err := copyDirRecursive(srcDir, dstDir); err != nil {
+		return fmt.Errorf("copy activity-publisher fixture: %w", err)
+	}
+	buildCmd := exec.CommandContext(ctx, "node", "./build.mjs")
+	buildCmd.Dir = dstDir
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("build activity-publisher fixture: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	_, err := runManagedCLI(ctx, managed, hostEnv, projectDir, "marketplace", "link", "--scope", "project", "--link", dstDir, "--external", "--json")
+	return err
+}
+
+func copyDirRecursive(src, dst string) error {
+	return filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, info.Mode())
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode())
+	})
+}
+
+func seedInstallerFixtureFiles(workspaceRoot, workDir string, specEnv map[string]string) ([]func(), error) {
+	var cleanups []func()
+	indexDst := filepath.Join(workspaceRoot, "release-index.json")
+	if _, err := os.Stat(indexDst); os.IsNotExist(err) {
+		var copied bool
+		if runnerTemp := strings.TrimSpace(os.Getenv("RUNNER_TEMP")); runnerTemp != "" {
+			for _, rel := range []string{
+				filepath.Join("kb-journey-candidate-registry", ".journey", "release", "journey-candidate", "release-index.json"),
+				filepath.Join("kb-journey-candidate-registry", "release-index.json"),
+			} {
+				cand := filepath.Join(runnerTemp, rel)
+				if data, rErr := os.ReadFile(cand); rErr == nil {
+					if wErr := os.WriteFile(indexDst, data, 0o600); wErr == nil {
+						copied = true
+						cleanups = append(cleanups, func() { _ = os.Remove(indexDst) })
+						break
+					}
+				}
+			}
+		}
+		if !copied {
+			regURL := lookupSuiteEnv(specEnv, "KB_TEST_REGISTRY_URL")
+			fallback := map[string]any{
+				"schema":   "kb.release-index/v2",
+				"channels": map[string]string{"stable": "2.124.0"},
+				"platforms": []map[string]any{
+					{
+						"id":      "platform",
+						"version": "2.124.0",
+						"source":  regURL,
+					},
+				},
+			}
+			raw, _ := json.MarshalIndent(fallback, "", "  ")
+			if wErr := os.WriteFile(indexDst, append(raw, '\n'), 0o600); wErr == nil {
+				cleanups = append(cleanups, func() { _ = os.Remove(indexDst) })
+			}
+		}
+	}
+	if xdgData := lookupSuiteEnv(specEnv, "XDG_DATA_HOME"); xdgData != "" {
+		xdgIndexDst := filepath.Join(xdgData, "kb-create", "release-index.json")
+		if _, err := os.Stat(xdgIndexDst); os.IsNotExist(err) {
+			if data, rErr := os.ReadFile(indexDst); rErr == nil {
+				if mkErr := os.MkdirAll(filepath.Dir(xdgIndexDst), 0o750); mkErr == nil {
+					_ = os.WriteFile(xdgIndexDst, data, 0o600)
+				}
+			}
+		}
+	}
+
+	reqDst := filepath.Join(workspaceRoot, "install-request.json")
+	if _, err := os.Stat(reqDst); os.IsNotExist(err) {
+		secKey := make(map[string]string, 1)
+		secKey["KB_SECONDARY_PLATFORM_ROOT"] = ""
+		var secRoot string
+		for k := range secKey {
+			secRoot = lookupSuiteEnv(specEnv, k)
+		}
+		if secRoot == "" && workDir != "" {
+			secRoot = filepath.Join(workDir, "secondary-platform")
+		}
+		projRoot := lookupSuiteEnv(specEnv, "KB_PROJECT_ROOT")
+		reqDoc := map[string]any{
+			"schema":         "kb.install-request/v2",
+			"platformRoot":   secRoot,
+			"projectRoot":    projRoot,
+			"serviceProfile": "default",
+			"components":     []string{},
+			"policy":         map[string]any{},
+			"source":         map[string]any{},
+		}
+		raw, _ := json.MarshalIndent(reqDoc, "", "  ")
+		if wErr := os.WriteFile(reqDst, append(raw, '\n'), 0o600); wErr == nil {
+			cleanups = append(cleanups, func() { _ = os.Remove(reqDst) })
+		}
+	}
+	return cleanups, nil
+}
+
 func specRequiresTrustedRegistry(s *spec.JourneySpec) bool {
 	if s == nil {
 		return false

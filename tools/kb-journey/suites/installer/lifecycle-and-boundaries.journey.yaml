@@ -160,9 +160,9 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            installed: true
-            running: true
-            reachable: true
+            data.installed: true
+            data.running: true
+            data.reachable: true
           noSecret: true
       - id: status-current-symlink
         name: Check kb-create status using the current symlink path
@@ -228,6 +228,22 @@ scenarios:
       - S-047.2
       - S-047.3
     steps:
+      - id: install-target-plugin
+        name: Install target marketplace plugin (@kb-labs/ops) into project root before uninstall check
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.targetPluginPkg }}"
+          expectedPluginId: "${{ vars.targetPluginPkg }}"
+          cwd: "${{ vars.projectRoot }}"
+      - id: install-unrelated-plugin
+        name: Install sibling marketplace plugin (@kb-labs/commit) into project root before uninstall check
+        uses: steps/install-plugin
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          pluginRef: "${{ vars.unrelatedPluginPkg }}"
+          expectedPluginId: "${{ vars.unrelatedPluginPkg }}"
+          cwd: "${{ vars.projectRoot }}"
       - id: uninstall-target-plugin
         name: Remove target marketplace plugin from project root
         cases:

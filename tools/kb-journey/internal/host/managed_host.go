@@ -891,7 +891,45 @@ func rebindClonedGatewayURL(platformRoot, activePlatformRoot, baseURL string, po
 			return err
 		}
 	}
-	return nil
+	return rebindClonedReceiptHealthURL(activePlatformRoot, baseURL)
+}
+
+// rebindClonedReceiptHealthURL updates plan.host.healthUrl inside a disposable
+// snapshot clone's .kb/v2/receipt.json to match the cloned host's dynamic port,
+// preserving all identity and artifact fields (plan.planHash, plan.artifacts,
+// installationId, id, schema). Plan artifact identity checks remain untouched.
+func rebindClonedReceiptHealthURL(activePlatformRoot, baseURL string) error {
+	receiptPath := filepath.Join(activePlatformRoot, ".kb", "v2", "receipt.json")
+	raw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", receiptPath, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("decode %s: %w", receiptPath, err)
+	}
+	plan, ok := doc["plan"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	hostCfg, ok := plan["host"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	wantHealthURL := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/health"
+	if cur, _ := hostCfg["healthUrl"].(string); cur == wantHealthURL {
+		return nil
+	}
+	hostCfg["healthUrl"] = wantHealthURL
+	encoded, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", receiptPath, err)
+	}
+	encoded = append(encoded, '\n')
+	return writeHostFileAtomic(receiptPath, encoded, 0o600)
 }
 
 func rebindClonedInstallLayout(installRoot, _ string) error {

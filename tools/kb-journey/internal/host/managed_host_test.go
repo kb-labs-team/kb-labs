@@ -211,6 +211,49 @@ func TestManagedHostCoWCloneIsolation(t *testing.T) {
 	}
 }
 
+func TestRebindClonedReceiptHealthURL(t *testing.T) {
+	root := t.TempDir()
+	receiptPath := filepath.Join(root, ".kb", "v2", "receipt.json")
+	if err := os.MkdirAll(filepath.Dir(receiptPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	orig := `{
+  "schema": "kb.install-receipt/v2",
+  "id": "rcpt-1",
+  "installationId": "inst-1",
+  "plan": {
+    "planHash": "hash-keep",
+    "host": {
+      "command": "kb-host",
+      "healthUrl": "http://127.0.0.1:4000/health"
+    },
+    "artifacts": [{"id": "@kb-labs/core", "sha256": "deadbeef"}]
+  }
+}`
+	if err := os.WriteFile(receiptPath, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebindClonedReceiptHealthURL(root, "http://127.0.0.1:51234/"); err != nil {
+		t.Fatalf("rebindClonedReceiptHealthURL: %v", err)
+	}
+	raw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	plan := doc["plan"].(map[string]any)
+	hostCfg := plan["host"].(map[string]any)
+	if got := hostCfg["healthUrl"]; got != "http://127.0.0.1:51234/health" {
+		t.Fatalf("healthUrl = %v, want http://127.0.0.1:51234/health", got)
+	}
+	if plan["planHash"] != "hash-keep" || doc["installationId"] != "inst-1" {
+		t.Fatalf("unexpected mutation of receipt identity fields: %+v", doc)
+	}
+}
+
 func TestManagedHostLifecycleHealthAndRedactedDossier(t *testing.T) {
 	dossierDir := filepath.Join(t.TempDir(), "dossier")
 	secretToken := "super-secret-token-value-123456"
