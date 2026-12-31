@@ -476,6 +476,15 @@ jobs:
           name: release-verifier-dist-${{ inputs.candidate_id }}
           path: plugins/release/dist
 
+      - name: Setup pnpm for S-375.1 verification
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Sets up pnpm on the signing runner so root verifier dependencies (semver) can be installed before verify_release_candidate_artifacts.mjs runs.
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+
       - name: Setup Node 24 for S-375.1 verification
         if: inputs.flow == 'platform'
         env:
@@ -484,6 +493,13 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: 24
+
+      - name: Install root verifier dependencies for S-375.1 verification
+        if: inputs.flow == 'platform'
+        env:
+          RELEASE_PREFLIGHT_COVERAGE: hosted-only
+          RELEASE_PREFLIGHT_HOSTED_ONLY_REASON: Installs frozen root devDependencies (including semver) without lifecycle scripts for verify_release_candidate_artifacts.mjs on the signing runner.
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter "{.}"
 
       - name: Setup Go for S-375.1 launcher seal check
         if: inputs.flow == 'platform'
