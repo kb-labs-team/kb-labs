@@ -1,13 +1,15 @@
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { PERMISSIONS, permissionSetAllows } from '@kb-labs/core-contracts';
 import { readForwardedIdentity, type AuthContext } from '@kb-labs/gateway-contracts';
+import type { RegistryPublisherPrincipal } from '@kb-labs/marketplace-registry-contracts';
 import { createErrorEnvelope } from '@kb-labs/core-platform';
 
-export type RegistryAccessClass = 'public' | 'service' | 'user' | 'admin';
+export type RegistryAccessClass = 'public' | 'service' | 'user' | 'publisher' | 'admin';
 
 declare module 'fastify' {
   interface FastifyRequest {
     authContext?: AuthContext;
+    registryPublisher?: RegistryPublisherPrincipal;
   }
 
   interface FastifyContextConfig {
@@ -15,16 +17,62 @@ declare module 'fastify' {
   }
 }
 
-export type AuthenticatedRegistryRequest = FastifyRequest & { authContext: AuthContext };
+export type AuthenticatedRegistryRequest = FastifyRequest & {
+  authContext: AuthContext;
+  registryPublisher: RegistryPublisherPrincipal;
+};
+
+/**
+ * Derive an authoritative, server-side ownership principal for the Registry.
+ * Human users in the same tenant are strictly isolated (`user:<tenantId>:<userId>`);
+ * legacy machine identities remain scoped to their machine `namespaceId`.
+ */
+export function deriveRegistryPublisherId(auth: AuthContext): string {
+  if (auth.type === 'user') {
+    return `user:${auth.namespaceId}:${auth.userId}`;
+  }
+  return auth.namespaceId;
+}
+
+export function resolveRegistryPrincipalId(auth?: AuthContext): string | null {
+  return auth ? deriveRegistryPublisherId(auth) : null;
+}
+
+/**
+ * Enforce `registry:publish` independently on both effective user permissions
+ * AND scoped PAT constraints (`patAllowedPermissions`) when present (P0.2).
+ */
+export function hasRegistryPublishPermission(auth: AuthContext): boolean {
+  if (!permissionSetAllows(auth.permissions, PERMISSIONS.REGISTRY_PUBLISH)) {
+    return false;
+  }
+  if (auth.patAllowedPermissions !== undefined) {
+    return permissionSetAllows(auth.patAllowedPermissions, PERMISSIONS.REGISTRY_PUBLISH);
+  }
+  return true;
+}
+
+function toPublisherPrincipal(auth: AuthContext, handle?: string): RegistryPublisherPrincipal {
+  return {
+    publisherId: deriveRegistryPublisherId(auth),
+    handle: handle ?? auth.userId,
+    permissions: [...auth.permissions],
+  };
+}
 
 export function requireRegistryAuth(request: FastifyRequest): AuthenticatedRegistryRequest {
   const authContext = request.authContext;
   if (!authContext) {
-    // The route-access middleware admits only identities to user/admin routes, so a
+    // The route-access middleware admits only identities to user/publisher/admin routes, so a
     // missing context here is a server invariant breach, not a caller auth failure.
-    throw new Error(`Marketplace route ${request.method} ${request.routeOptions.url} reached its handler without an authenticated identity; declare registryAccess 'user' or 'admin' on it`);
+    throw new Error(`Marketplace route ${request.method} ${request.routeOptions.url} reached its handler without an authenticated identity; declare registryAccess 'user', 'publisher', or 'admin' on it`);
   }
-  return Object.assign(request, { authContext });
+  const registryPublisher = request.registryPublisher ?? toPublisherPrincipal(authContext);
+  return Object.assign(request, { authContext, registryPublisher });
+}
+
+export function requireRegistryPublisher(request: FastifyRequest): AuthenticatedRegistryRequest {
+  return requireRegistryAuth(request);
 }
 
 function isAuthorityActive(auth: AuthContext): boolean {
@@ -53,15 +101,24 @@ export function createRegistryAuthMiddleware(internalSecret?: string) {
         ? forwarded.kind === 'service'
         : access === 'user'
           ? activeIdentity
-          : access === 'admin'
-            ? activeIdentity && hasRegistryAdminPermission(forwarded.auth.permissions)
-            : false;
+          : access === 'publisher'
+            ? activeIdentity && hasRegistryPublishPermission(forwarded.auth)
+            : access === 'admin'
+              ? activeIdentity && hasRegistryAdminPermission(forwarded.auth.permissions)
+              : false;
 
     if (!allowed) {
-      const forbidden = access === 'admin' && activeIdentity;
-      if (forbidden) {
+      if (access === 'admin' && activeIdentity) {
         return reply.code(403).send({ ok: false, error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
           details: { permission: PERMISSIONS.REGISTRY_ADMIN },
+          correlationId: String(request.id),
+        }) });
+      }
+      if (access === 'publisher' && activeIdentity) {
+        return reply.code(403).send({ ok: false, error: createErrorEnvelope('KB_AUTH_FORBIDDEN', {
+          details: { permission: PERMISSIONS.REGISTRY_PUBLISH },
+          message: 'This credential does not have Hub publishing permission (registry:publish). Platform sessions and read-only tokens cannot publish packages.',
+          hint: 'Sign in with a Hub publisher account via `kb hub auth login --registry <url> --token-stdin`.',
           correlationId: String(request.id),
         }) });
       }
@@ -71,6 +128,12 @@ export function createRegistryAuthMiddleware(internalSecret?: string) {
       }) });
     }
 
-    if (forwarded.kind === 'identity' && activeIdentity) { request.authContext = forwarded.auth; }
+    if (forwarded.kind === 'identity' && activeIdentity) {
+      request.authContext = forwarded.auth;
+      const headerHandle = typeof request.headers['x-author-handle'] === 'string'
+        ? request.headers['x-author-handle']
+        : undefined;
+      request.registryPublisher = toPublisherPrincipal(forwarded.auth, headerHandle);
+    }
   };
 }

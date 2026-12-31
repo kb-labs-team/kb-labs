@@ -28,6 +28,7 @@ export const BUILTIN_ROLE_IDS = Object.freeze({
   ORG_ADMIN: 'org-admin',
   ORG_MEMBER: 'org-member',
   GUEST: 'guest',
+  REGISTRY_AUTHOR: 'registry-author',
   PROJECT_ADMIN: 'project-admin',
   DEVELOPER: 'developer',
   VIEWER: 'viewer',
@@ -38,6 +39,10 @@ export type BuiltInRoleId = (typeof BUILTIN_ROLE_IDS)[keyof typeof BUILTIN_ROLE_
 export const ORG_ADMIN_DEFAULT_PERMISSIONS: readonly string[] = Object.freeze(
   Object.values(PERMISSIONS).filter((perm) => perm !== PERMISSIONS.AUTH_PROVIDERS_MANAGE),
 );
+
+export const REGISTRY_AUTHOR_DEFAULT_PERMISSIONS: readonly string[] = Object.freeze([
+  PERMISSIONS.REGISTRY_PUBLISH,
+]);
 
 export const ORG_MEMBER_DEFAULT_PERMISSIONS: readonly string[] = Object.freeze([
   PERMISSIONS.PROJECTS_READ,
@@ -165,6 +170,15 @@ const BUILTIN_ROLE_SEEDS: readonly BuiltInRoleSeed[] = Object.freeze([
     description: 'External collaborator with access only to explicitly granted projects.',
     scope: 'organization',
     permissions: GUEST_DEFAULT_PERMISSIONS,
+    immutablePermissions: false,
+  },
+  {
+    roleId: BUILTIN_ROLE_IDS.REGISTRY_AUTHOR,
+    slug: BUILTIN_ROLE_IDS.REGISTRY_AUTHOR,
+    title: 'Registry Author',
+    description: 'External plugin or adapter publisher scoped strictly to registry publishing.',
+    scope: 'organization',
+    permissions: REGISTRY_AUTHOR_DEFAULT_PERMISSIONS,
     immutablePermissions: false,
   },
   {
@@ -308,7 +322,7 @@ export class RolesStore {
   }
 
   /**
-   * Idempotently seed all 7 built-in roles for `tenantId`.
+   * Idempotently seed all 8 built-in roles for `tenantId`.
    */
   async ensureBuiltInRoles(tenantId: string, tx?: IDocumentTransaction): Promise<void> {
     if (!tx) {
