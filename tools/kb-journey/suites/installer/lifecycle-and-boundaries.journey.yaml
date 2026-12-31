@@ -179,9 +179,9 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            installed: true
-            running: true
-            reachable: true
+            data.installed: true
+            data.running: true
+            data.reachable: true
           noSecret: true
       - id: status-active-version-root
         name: Check kb-create status using the canonical active version root path
@@ -198,9 +198,9 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            installed: true
-            running: true
-            reachable: true
+            data.installed: true
+            data.running: true
+            data.reachable: true
           noSecret: true
       - id: doctor-after-install
         name: Verify kb-create doctor reports healthy installed platform
@@ -217,8 +217,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            installed: true
-            platform.ok: true
+            data.installed: true
+            data.platform.ok: true
           noSecret: true
 
   - id: marketplace-plugin-uninstall
@@ -322,7 +322,7 @@ scenarios:
           - S-050.1
         fs:
           action: exists
-          path: "${{ vars.platformRoot }}/current/.kb/v2/receipt.json"
+          path: "${{ vars.receiptPath }}"
         expect:
           equals:
             exists: true
@@ -424,7 +424,7 @@ scenarios:
           - S-050.4
         fs:
           action: exists
-          path: "${{ vars.platformRoot }}/current/.kb/v2/receipt.json"
+          path: "${{ vars.receiptPath }}"
         expect:
           equals:
             exists: true
@@ -671,8 +671,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            installed: true
-            platform.ok: true
+            data.installed: true
+            data.platform.ok: true
           noSecret: true
       - id: move-receipt-aside
         name: Temporarily move active receipt.json aside to simulate broken install metadata
@@ -751,8 +751,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            installed: true
-            platform.ok: true
+            data.installed: true
+            data.platform.ok: true
           noSecret: true
 
   - id: platform-marketplace-release-boundaries
@@ -774,9 +774,8 @@ scenarios:
         cases:
           - S-375.1
         cli:
-          command: "${{ vars.pnpmBin }}"
+          command: "${{ vars.kbBin }}"
           args:
-            - kb
             - release
             - plan
             - --flow
@@ -968,9 +967,8 @@ scenarios:
         cases:
           - S-377.1
         cli:
-          command: "${{ vars.pnpmBin }}"
+          command: "${{ vars.kbBin }}"
           args:
-            - kb
             - release
             - plan
             - --flow
@@ -986,9 +984,8 @@ scenarios:
         cases:
           - S-377.2
         cli:
-          command: "${{ vars.pnpmBin }}"
+          command: "${{ vars.kbBin }}"
           args:
-            - kb
             - release
             - status
             - --flow

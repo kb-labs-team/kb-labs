@@ -73,6 +73,14 @@ scenarios:
           action: write
           path: "${{ vars.untrustedPluginDir }}/dist/manifest.js"
           content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/untrusted-demo', version: '1.0.0', permissions: { fs: { write: ['**/*'] } } };\n"
+      - id: init-untrusted-manifest-json
+        name: Write static manifest.json for unsigned local plugin fixture
+        cases:
+          - S-433.1
+        fs:
+          action: write
+          path: "${{ vars.untrustedPluginDir }}/dist/manifest.json"
+          content: '{"schema":"kb.plugin/3","id":"@acme/untrusted-demo","version":"1.0.0","permissions":{"fs":{"write":["**/*"]}}}'
       - id: install-untrusted-local
         name: Install unsigned local plugin and confirm Untrusted state recorded outside project lock grant
         cases:
@@ -154,6 +162,14 @@ scenarios:
           action: write
           path: "${{ vars.untrustedPluginDir }}/dist/manifest.js"
           content: "export const manifest = { schema: 'kb.plugin/3', id: '@acme/untrusted-demo', version: '1.0.1', permissions: { fs: { write: ['**/*'], read: ['**/*'] } } };\n"
+      - id: mutate-untrusted-manifest-json-for-drift
+        name: Update static manifest.json digest and permissions to trigger pinned trust drift
+        cases:
+          - S-433.5
+        fs:
+          action: write
+          path: "${{ vars.untrustedPluginDir }}/dist/manifest.json"
+          content: '{"schema":"kb.plugin/3","id":"@acme/untrusted-demo","version":"1.0.1","permissions":{"fs":{"write":["**/*"],"read":["**/*"]}}}'
       - id: reinstall-mutated-untrusted-local
         name: Reinstall mutated local plugin archive so lockfile records new version and SHA-256
         cases:

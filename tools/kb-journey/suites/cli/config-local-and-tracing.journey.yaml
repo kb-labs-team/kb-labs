@@ -56,6 +56,25 @@ scenarios:
         expect:
           exitCode: 0
           noSecret: true
+      - id: set-platform-base-api-key
+        name: Seed platform base LLM apiKey so local override is reported by --overrides-only
+        cases:
+          - S-404.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - platform.adapterOptions.llm.apiKey
+            - "${OPENAI_API_KEY}"
+            - --allow-missing-env
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: write-local-config-override
         name: Write platform local config overriding model and apiKey
         cases:

@@ -1385,7 +1385,7 @@ func runShardSpecIsolated(
 		}
 		defer func() { _ = llmFx.Close() }()
 		provisionEnv["KB_JOURNEY_LLM_URL"] = llmFx.URL
-		if strings.TrimSpace(provisionEnv["OPENAI_API_KEY"]) == "" {
+		if loadedSpec.Name != "foreign-repo-smoke" && strings.TrimSpace(provisionEnv["OPENAI_API_KEY"]) == "" {
 			provisionEnv["OPENAI_API_KEY"] = "kb-journey-local-fixture-key"
 		}
 	}
@@ -1553,10 +1553,11 @@ func runShardSpecIsolated(
 	}
 	if llmFx != nil {
 		specEnv["KB_JOURNEY_LLM_URL"] = llmFx.URL
-		if strings.TrimSpace(specEnv["OPENAI_API_KEY"]) == "" {
+		if loadedSpec.Name != "foreign-repo-smoke" && strings.TrimSpace(specEnv["OPENAI_API_KEY"]) == "" {
 			specEnv["OPENAI_API_KEY"] = "kb-journey-local-fixture-key"
 		}
 	}
+	specEnv["CI"] = "true"
 	if opts.ReportDir != "" {
 		absReportDir := opts.ReportDir
 		if resolved, absErr := filepath.Abs(opts.ReportDir); absErr == nil {
@@ -1585,7 +1586,11 @@ func runShardSpecIsolated(
 			}
 			if llmFx != nil {
 				specEnv["KB_JOURNEY_LLM_URL"] = llmFx.URL
+				if loadedSpec.Name != "foreign-repo-smoke" && strings.TrimSpace(specEnv["OPENAI_API_KEY"]) == "" {
+					specEnv["OPENAI_API_KEY"] = "kb-journey-local-fixture-key"
+				}
 			}
+			specEnv["CI"] = "true"
 			if opts.ReportDir != "" {
 				absReportDir := opts.ReportDir
 				if resolved, absErr := filepath.Abs(opts.ReportDir); absErr == nil {
@@ -1603,28 +1608,29 @@ func runShardSpecIsolated(
 	// Seed real secured Gateway users, invites, revoked invite, and PATs when running secured auth specs.
 	if needsSecured && specBaseURL != "" {
 		seedRes, seedErr := host.SeedSecuredAuthFixtures(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, memberPass, activatePass)
-		if seedErr == nil {
-			if seedRes.MemberUserID != "" {
-				specEnv["KB_JOURNEY_MEMBER_USER_ID"] = seedRes.MemberUserID
-			}
-			if seedRes.InviteID != "" {
-				specEnv["KB_JOURNEY_INVITE_ID"] = seedRes.InviteID
-			}
-			if seedRes.InviteToken != "" {
-				specEnv["KB_JOURNEY_INVITE_TOKEN"] = seedRes.InviteToken
-			}
-			if seedRes.RevokedInviteToken != "" {
-				specEnv["KB_JOURNEY_REVOKED_INVITE_TOKEN"] = seedRes.RevokedInviteToken
-			}
-			if seedRes.OwnerUserID != "" {
-				specEnv["KB_JOURNEY_OWNER_USER_ID"] = seedRes.OwnerUserID
-			}
-			if seedRes.VasyaUserID != "" {
-				specEnv["KB_JOURNEY_VASYA_USER_ID"] = seedRes.VasyaUserID
-			}
-			if seedRes.VasyaPATToken != "" {
-				specEnv["KB_JOURNEY_VASYA_PAT_TOKEN"] = seedRes.VasyaPATToken
-			}
+		if seedErr != nil {
+			fmt.Fprintf(os.Stderr, "[kb-journey] warn: SeedSecuredAuthFixtures for %s: %v\n", loadedSpec.Name, seedErr)
+		}
+		if seedRes.MemberUserID != "" {
+			specEnv["KB_JOURNEY_MEMBER_USER_ID"] = seedRes.MemberUserID
+		}
+		if seedRes.InviteID != "" {
+			specEnv["KB_JOURNEY_INVITE_ID"] = seedRes.InviteID
+		}
+		if seedRes.InviteToken != "" {
+			specEnv["KB_JOURNEY_INVITE_TOKEN"] = seedRes.InviteToken
+		}
+		if seedRes.RevokedInviteToken != "" {
+			specEnv["KB_JOURNEY_REVOKED_INVITE_TOKEN"] = seedRes.RevokedInviteToken
+		}
+		if seedRes.OwnerUserID != "" {
+			specEnv["KB_JOURNEY_OWNER_USER_ID"] = seedRes.OwnerUserID
+		}
+		if seedRes.VasyaUserID != "" {
+			specEnv["KB_JOURNEY_VASYA_USER_ID"] = seedRes.VasyaUserID
+		}
+		if seedRes.VasyaPATToken != "" {
+			specEnv["KB_JOURNEY_VASYA_PAT_TOKEN"] = seedRes.VasyaPATToken
 		}
 	}
 
@@ -1679,8 +1685,25 @@ func runShardSpecIsolated(
 		}
 		specEnv["KB_ACTIVE_VERSION_ROOT"] = activeVersionRoot
 	}
-	if specManaged.CanStart() && lookupSuiteEnv(specEnv, "KB_JOURNEY_PROJECT_DIR") == "" {
-		if projADir, projAID, projErr := provisionIsolatedNamedProject(ctx, specManaged, specEnv, "journey-project", true); projErr == nil {
+	if specManaged.CanStart() {
+		if existingProjDir := lookupSuiteEnv(specEnv, "KB_JOURNEY_PROJECT_DIR"); existingProjDir != "" {
+			projAliases := make([]string, 0, 2)
+			aliasSet := make(map[string]struct{}, 2)
+			aliasSet["KB_JOURNEY_PROJECT_A_DIR"] = struct{}{}
+			aliasSet["KB_JOURNEY_PROJECT_ALPHA_DIR"] = struct{}{}
+			for k := range aliasSet {
+				projAliases = append(projAliases, k)
+			}
+			for _, alias := range projAliases {
+				if lookupSuiteEnv(specEnv, alias) == "" {
+					specEnv[alias] = existingProjDir
+				}
+			}
+		} else {
+			projADir, projAID, projErr := provisionIsolatedNamedProject(ctx, specManaged, specEnv, "journey-project", true)
+			if projErr != nil {
+				return nil, diag.Wrap(projErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to provision isolated Project A for spec %q.", loadedSpec.Name))
+			}
 			specEnv["KB_PROJECT_ROOT"] = projADir
 			specEnv["KB_JOURNEY_PROJECT_DIR"] = projADir
 			specEnv["KB_JOURNEY_PROJECT_A_DIR"] = projADir
@@ -1701,6 +1724,8 @@ func runShardSpecIsolated(
 						if rid := extractRunIDFromCLIOutput(out); rid != "" {
 							specEnv["KB_JOURNEY_RUN_A_ID"] = rid
 						}
+					} else {
+						fmt.Fprintf(os.Stderr, "[kb-journey] warn: seed workflow run A for %s failed: %v\n", loadedSpec.Name, rErr)
 					}
 				}
 			}
@@ -1712,6 +1737,8 @@ func runShardSpecIsolated(
 				if specReferencesEnv(loadedSpec, loadedSteps, k) {
 					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "marketplace", "install", "@kb-labs/commit", "--scope", "project", "--json"); iErr == nil {
 						specEnv["KB_JOURNEY_SECOND_PLUGIN_ID"] = "@kb-labs/commit"
+					} else {
+						fmt.Fprintf(os.Stderr, "[kb-journey] warn: seed second plugin for %s failed: %v\n", loadedSpec.Name, iErr)
 					}
 				}
 			}
@@ -2389,6 +2416,9 @@ func builtinSuiteAllowsCandidateNpmOnly(name string) bool {
 func specRequiresTrustedRegistry(s *spec.JourneySpec) bool {
 	if s == nil {
 		return false
+	}
+	if s.Name == "marketplace-trust-and-sources" {
+		return true
 	}
 	for _, sc := range s.Scenarios {
 		for _, st := range sc.Steps {

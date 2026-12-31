@@ -225,14 +225,44 @@ func SeedSecuredAuthFixtures(
 		return resp.StatusCode, doc, nil
 	}
 
-	status, loginDoc, err := doJSON(http.MethodPost, "/auth/login", map[string]any{
+	status, _, err := doJSON(http.MethodPost, "/auth/login", map[string]any{
 		"email":    adminEmail,
 		"password": adminPass,
 	})
 	if err != nil || status >= 400 {
 		return out, fmt.Errorf("admin login failed (status=%d err=%v)", status, err)
 	}
-	out.OwnerUserID = extractNestedString(loginDoc, "userId", "user.userId", "user.id", "data.user.id", "data.userId")
+	if meSt, meDoc, meErr := doJSON(http.MethodGet, "/auth/me", nil); meErr == nil && meSt < 400 {
+		out.OwnerUserID = extractNestedString(meDoc, "userId", "user.userId", "user.id", "data.user.id", "data.userId")
+	} else {
+		fmt.Fprintf(os.Stderr, "[kb-journey] warn: GET /auth/me after admin login failed (status=%d err=%v)\n", meSt, meErr)
+	}
+
+	extractActivationToken := func(inv map[string]any) string {
+		if tok := extractNestedString(inv, "activationToken", "data.activationToken", "token", "data.token"); tok != "" {
+			return tok
+		}
+		rawURL := extractNestedString(inv, "activationUrl", "data.activationUrl")
+		if rawURL == "" {
+			return ""
+		}
+		u, parseErr := url.Parse(rawURL)
+		path := rawURL
+		if parseErr == nil {
+			path = u.Path
+		}
+		const prefix = "/activate/"
+		if idx := strings.Index(path, prefix); idx >= 0 {
+			encoded := strings.TrimSpace(path[idx+len(prefix):])
+			if encoded != "" {
+				if decoded, unescErr := url.PathUnescape(encoded); unescErr == nil && decoded != "" {
+					return decoded
+				}
+				return encoded
+			}
+		}
+		return ""
+	}
 
 	createAndActivate := func(email, role, password string) (string, error) {
 		st, inv, iErr := doJSON(http.MethodPost, "/auth/invites", map[string]any{
@@ -240,41 +270,59 @@ func SeedSecuredAuthFixtures(
 			"role":  role,
 		})
 		if iErr != nil || st >= 400 {
-			return "", fmt.Errorf("invite %s failed (status=%d err=%v)", email, st, iErr)
+			return "", fmt.Errorf("invite %s failed (status=%d code=%s err=%v)", email, st, extractNestedString(inv, "error.code", "error"), iErr)
 		}
-		token := extractNestedString(inv, "activationToken", "data.activationToken", "token", "data.token")
+		token := extractActivationToken(inv)
 		if token == "" {
-			return "", fmt.Errorf("invite %s returned no activationToken", email)
+			return "", fmt.Errorf("invite %s returned no activationToken or activationUrl", email)
 		}
 		actSt, actDoc, aErr := doJSON(http.MethodPost, "/auth/activate", map[string]any{
 			"token":    token,
 			"password": password,
 		})
 		if aErr != nil || actSt >= 400 {
-			return "", fmt.Errorf("activate %s failed (status=%d err=%v)", email, actSt, aErr)
+			return "", fmt.Errorf("activate %s failed (status=%d code=%s err=%v)", email, actSt, extractNestedString(actDoc, "error.code", "error"), aErr)
+		}
+		// Sign in as the activated user to verify credentials and read their exact userId.
+		if lSt, lDoc, lErr := doJSON(http.MethodPost, "/auth/login", map[string]any{
+			"email":    email,
+			"password": password,
+		}); lErr != nil || lSt >= 400 {
+			return "", fmt.Errorf("login activated %s failed (status=%d code=%s err=%v)", email, lSt, extractNestedString(lDoc, "error.code", "error"), lErr)
+		}
+		if meSt, meDoc, meErr := doJSON(http.MethodGet, "/auth/me", nil); meErr == nil && meSt < 400 {
+			if uid := extractNestedString(meDoc, "userId", "user.userId", "user.id", "data.user.id", "data.userId"); uid != "" {
+				return uid, nil
+			}
 		}
 		return extractNestedString(actDoc, "userId", "user.userId", "user.id", "data.user.id", "data.userId"), nil
 	}
 
-	// Re-authenticate as admin after activate potentially replaces cookie jar.
+	// Re-authenticate as admin after activating/logging in as a seeded user.
 	reloginAdmin := func() error {
-		st, _, lErr := doJSON(http.MethodPost, "/auth/login", map[string]any{
+		st, doc, lErr := doJSON(http.MethodPost, "/auth/login", map[string]any{
 			"email":    adminEmail,
 			"password": adminPass,
 		})
 		if lErr != nil || st >= 400 {
-			return fmt.Errorf("admin relogin failed (status=%d err=%v)", st, lErr)
+			return fmt.Errorf("admin relogin failed (status=%d code=%s err=%v)", st, extractNestedString(doc, "error.code", "error"), lErr)
 		}
 		return nil
 	}
 
+	var seedErrs []string
 	if uid, cErr := createAndActivate("member@kb-labs.local", "member", memberPass); cErr == nil {
 		out.MemberUserID = uid
+	} else {
+		seedErrs = append(seedErrs, cErr.Error())
 	}
-	_ = reloginAdmin()
+	if err := reloginAdmin(); err != nil {
+		seedErrs = append(seedErrs, err.Error())
+	}
 
 	if uid, cErr := createAndActivate("vasya@kb-labs.local", "member", activatePass); cErr == nil {
 		out.VasyaUserID = uid
+		// createAndActivate leaves the jar signed in as vasya, so the PAT belongs to vasya.
 		st, tokDoc, tErr := doJSON(http.MethodPost, "/auth/tokens", map[string]any{
 			"name":    "journey-vasya-pat",
 			"profile": "all",
@@ -282,9 +330,15 @@ func SeedSecuredAuthFixtures(
 		})
 		if tErr == nil && st < 400 {
 			out.VasyaPATToken = extractNestedString(tokDoc, "token", "accessToken", "data.token", "data.accessToken")
+		} else {
+			seedErrs = append(seedErrs, fmt.Sprintf("vasya PAT create failed (status=%d code=%s err=%v)", st, extractNestedString(tokDoc, "error.code", "error"), tErr))
 		}
+	} else {
+		seedErrs = append(seedErrs, cErr.Error())
 	}
-	_ = reloginAdmin()
+	if err := reloginAdmin(); err != nil {
+		seedErrs = append(seedErrs, err.Error())
+	}
 
 	for _, u := range []struct {
 		email string
@@ -292,11 +346,15 @@ func SeedSecuredAuthFixtures(
 	}{
 		{"org-admin@kb-labs.local", "admin"},
 		{"project-admin@kb-labs.local", "member"},
-		{"users-reader@kb-labs.local", "viewer"},
+		{"users-reader@kb-labs.local", "member"},
 		{"owner@kb-labs.local", "admin"},
 	} {
-		_, _ = createAndActivate(u.email, u.role, adminPass)
-		_ = reloginAdmin()
+		if _, cErr := createAndActivate(u.email, u.role, adminPass); cErr != nil {
+			seedErrs = append(seedErrs, cErr.Error())
+		}
+		if err := reloginAdmin(); err != nil {
+			seedErrs = append(seedErrs, err.Error())
+		}
 	}
 
 	// Pending invite for S-106.2 / S-107.
@@ -305,7 +363,9 @@ func SeedSecuredAuthFixtures(
 		"role":  "member",
 	}); iErr == nil && st < 400 {
 		out.InviteID = extractNestedString(inv, "inviteId", "invite.inviteId", "invite.id", "id", "data.inviteId", "data.invite.id")
-		out.InviteToken = extractNestedString(inv, "activationToken", "data.activationToken", "token", "data.token")
+		out.InviteToken = extractActivationToken(inv)
+	} else {
+		seedErrs = append(seedErrs, fmt.Sprintf("pending invite failed (status=%d code=%s err=%v)", st, extractNestedString(inv, "error.code", "error"), iErr))
 	}
 
 	// Revoked invite for S-106.3.
@@ -314,10 +374,17 @@ func SeedSecuredAuthFixtures(
 		"role":  "member",
 	}); iErr == nil && st < 400 {
 		revID := extractNestedString(inv, "inviteId", "invite.inviteId", "invite.id", "id", "data.inviteId", "data.invite.id")
-		out.RevokedInviteToken = extractNestedString(inv, "activationToken", "data.activationToken", "token", "data.token")
+		out.RevokedInviteToken = extractActivationToken(inv)
 		if revID != "" {
-			_, _, _ = doJSON(http.MethodPost, "/auth/invites/"+revID+"/revoke", map[string]any{})
+			if rSt, rDoc, rErr := doJSON(http.MethodPost, "/auth/invites/"+revID+"/revoke", map[string]any{}); rErr != nil || rSt >= 400 {
+				seedErrs = append(seedErrs, fmt.Sprintf("revoke invite %s failed (status=%d code=%s err=%v)", revID, rSt, extractNestedString(rDoc, "error.code", "error"), rErr))
+			}
 		}
+	} else {
+		seedErrs = append(seedErrs, fmt.Sprintf("revoked invite failed (status=%d code=%s err=%v)", st, extractNestedString(inv, "error.code", "error"), iErr))
+	}
+	if len(seedErrs) > 0 {
+		return out, fmt.Errorf("secured auth fixture seeding incomplete: %s", strings.Join(seedErrs, "; "))
 	}
 	return out, nil
 }

@@ -126,3 +126,83 @@ func TestLoopbackReleaseAndWebhookFixtures(t *testing.T) {
 		t.Fatalf("missing throw.js: %v", err)
 	}
 }
+
+func TestSeedSecuredAuthFixturesParsesActivationURLAndFetchesMe(t *testing.T) {
+	var currentUser string
+	var inviteSeq int
+	var patOwner string
+	tokensByEmail := make(map[string]string)
+
+	fx, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/login":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			email := body["email"]
+			if email == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "missing email"})
+				return
+			}
+			currentUser = email
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodGet && r.URL.Path == "/auth/me":
+			writeJSON(w, http.StatusOK, map[string]any{"userId": "uid-" + currentUser, "email": currentUser})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/invites":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["role"] != "admin" && body["role"] != "member" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid role"})
+				return
+			}
+			inviteSeq++
+			tok := "tok/invite+" + body["email"]
+			tokensByEmail[tok] = body["email"]
+			writeJSON(w, http.StatusCreated, map[string]any{
+				"inviteId":      "inv-" + string(rune('0'+inviteSeq)),
+				"activationUrl": "http://127.0.0.1/activate/" + strings.ReplaceAll(strings.ReplaceAll(tok, "/", "%2F"), "+", "%2B"),
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/activate":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if _, ok := tokensByEmail[body["token"]]; !ok {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown token"})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/auth/invites/") && strings.HasSuffix(r.URL.Path, "/revoke"):
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/tokens":
+			patOwner = currentUser
+			writeJSON(w, http.StatusCreated, map[string]any{"token": "pat-vasya-123"})
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	res, err := SeedSecuredAuthFixtures(context.Background(), fx.URL, "admin@kb-labs.local", "Owner!1", "Member!1", "Act!1")
+	if err != nil {
+		t.Fatalf("SeedSecuredAuthFixtures: %v", err)
+	}
+	if res.OwnerUserID != "uid-admin@kb-labs.local" {
+		t.Fatalf("OwnerUserID = %q", res.OwnerUserID)
+	}
+	if res.MemberUserID != "uid-member@kb-labs.local" {
+		t.Fatalf("MemberUserID = %q", res.MemberUserID)
+	}
+	if res.VasyaUserID != "uid-vasya@kb-labs.local" {
+		t.Fatalf("VasyaUserID = %q", res.VasyaUserID)
+	}
+	if res.VasyaPATToken != "pat-vasya-123" || patOwner != "vasya@kb-labs.local" {
+		t.Fatalf("PAT = %q owned by %q", res.VasyaPATToken, patOwner)
+	}
+	if res.InviteID == "" || res.InviteToken != "tok/invite+invited-user@kb-labs.local" {
+		t.Fatalf("unexpected pending invite: id=%q tok=%q", res.InviteID, res.InviteToken)
+	}
+	if res.RevokedInviteToken != "tok/invite+revoked-user@kb-labs.local" {
+		t.Fatalf("unexpected revoked invite token: %q", res.RevokedInviteToken)
+	}
+}

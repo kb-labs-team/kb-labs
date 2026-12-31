@@ -217,8 +217,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            matched: true
-            runsCreated: 0
+            data.matched: true
+            data.runsCreated: 0
           noSecret: true
       - id: disable-trigger-cli
         name: Pause enabled trigger subscription via CLI
@@ -237,7 +237,7 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            enabled: false
+            data.enabled: false
           noSecret: true
       - id: list-paused-triggers-cli
         name: Verify paused trigger is returned when filtering enabled=false
@@ -276,7 +276,7 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
-            enabled: true
+            data.enabled: true
           noSecret: true
       - id: list-deliveries-cli
         name: List trigger delivery history via CLI
@@ -334,7 +334,7 @@ scenarios:
             - "${{ vars.importTriggerId }}"
           jsonPath:
             ok: true
-            mode: preview
+            data.mode: preview
           noSecret: true
       - id: preview-trigger-import-http
         name: Preview YAML trigger import from trusted master ref via REST API
