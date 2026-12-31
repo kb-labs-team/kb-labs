@@ -10,6 +10,8 @@ vars:
   pluginDir: external-author-repo/demo
   pluginRelPath: "./demo"
   pluginId: "@alice/demo"
+  adapterDir: external-author-repo/my-llm
+  adapterId: "@alice/my-llm"
 scenarios:
   - id: standalone-author-scaffold-build-link
     name: Reject reserved author handle, scaffold standalone @alice/demo, test/type-check/build, link locally, and run command
@@ -240,3 +242,65 @@ scenarios:
           contains:
             - Hello, World from demo!
           noSecret: true
+      - id: scaffold-external-adapter
+        name: Scaffold standalone adapter @alice/my-llm using default standalone mode
+        cases:
+          - S-478.8
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - scaffold
+            - run
+            - adapter
+            - my-llm
+            - --author
+            - alice
+            - --out
+            - ./my-llm
+            - --yes
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          contains:
+            - kb marketplace link --scope platform
+          noSecret: true
+      - id: assert-adapter-package-name
+        name: Verify adapter package.json declares @alice/my-llm
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.adapterDir }}/package.json"
+          content: '"name": "@alice/my-llm"'
+      - id: assert-adapter-package-author
+        name: Verify adapter package.json records author field alice
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.adapterDir }}/package.json"
+          content: '"author": "alice"'
+      - id: assert-adapter-package-manifest-pointer
+        name: Verify adapter package.json declares kb.adapter.manifest for Hub publish
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.adapterDir }}/package.json"
+          content: '"./dist/manifest.js"'
+      - id: assert-adapter-package-no-workspace
+        name: Verify adapter package.json contains zero workspace:* dependencies
+        cases:
+          - S-478.8
+        fs:
+          action: assert-absent
+          path: "${{ vars.adapterDir }}/package.json"
+          content: "workspace:*"
+      - id: assert-adapter-manifest-id
+        name: Verify adapter src/manifest.ts declares canonical id @alice/my-llm
+        cases:
+          - S-478.8
+        fs:
+          action: assert-contains
+          path: "${{ vars.adapterDir }}/src/manifest.ts"
+          content: "${{ vars.adapterId }}"

@@ -175,23 +175,23 @@ async function runDefault(
   const entity = await loadEntity(templatesRoot, entityArg);
 
   const entityModeDefault = entity.variables.find((v) => v.name === 'mode')?.default;
-  const resolvedMode = (input.mode ?? (typeof entityModeDefault === 'string' ? entityModeDefault : 'in-workspace')) as
+  const resolvedMode = (input.mode ?? (typeof entityModeDefault === 'string' ? entityModeDefault : 'standalone')) as
     | 'in-workspace'
     | 'standalone';
 
   let normalizedAuthor: string | undefined;
   let derivedScope: string | undefined;
   if (input.author !== undefined) {
-    if (entityArg !== 'plugin') {
+    if (entityArg !== 'plugin' && entityArg !== 'adapter') {
       return validationError(
-        `Flag --author is only supported for "plugin" scaffolds, not "${entityArg}".`,
-        'Use --scope <@org> for adapters or switch to `kb scaffold run plugin <name> --mode standalone --author <handle>`.',
+        `Flag --author is only supported for "plugin" and "adapter" scaffolds, not "${entityArg}".`,
+        'Use `kb scaffold run plugin <name> --author <handle>` or `kb scaffold run adapter <name> --author <handle>`.',
       );
     }
     if (resolvedMode !== 'standalone') {
       return validationError(
-        'Flag --author is only supported with `--mode standalone`.',
-        'Pass `--mode standalone` to scaffold an external plugin under your publisher handle.',
+        'Flag --author is only supported in standalone mode.',
+        'Omit `--mode` (standalone is the default) or pass `--mode standalone` to scaffold under your publisher handle.',
       );
     }
     const trimmed = input.author.trim();
@@ -253,9 +253,7 @@ async function runDefault(
   }
 
   const scope = (vars.scope as string) ?? input.scope ?? '';
-  const mode = (input.mode ?? (vars.mode as string) ?? 'in-workspace') as
-    | 'in-workspace'
-    | 'standalone';
+  const mode = resolvedMode;
 
   const versions = await detectVersions();
 
@@ -311,6 +309,7 @@ async function runDefault(
   }
 
   const isSinglePackagePlugin = entityArg === 'plugin' && result.files.some((f) => f.path === 'package.json');
+  const isSinglePackageAdapter = entityArg === 'adapter' && result.files.some((f) => f.path === 'package.json');
   const linkPath = relative(ctx.cwd, entityArg === 'plugin' && !isSinglePackagePlugin
     ? resolve(outRoot, 'packages', `${nameArg}-entry`)
     : outRoot) || '.';
@@ -337,8 +336,8 @@ async function runDefault(
         ] : [
           `cd ${outRoot}`,
           'pnpm install',
-          'pnpm -w build',
-          `kb marketplace link --scope platform --link ${linkPath}`,
+          isSinglePackageAdapter ? 'pnpm build' : 'pnpm -w build',
+          `kb marketplace link --scope platform ${linkPath}`,
           `kb marketplace bind <slot> ${scope ? `${scope}/` : ''}${nameArg}`,
         ],
       },
@@ -362,17 +361,18 @@ export const scaffoldRun = defineSystemCommand({
     'dry-run': { type: 'boolean', description: 'Print the tree that would be written and exit' },
     out: { type: 'string', description: 'Override the output directory' },
     scope: { type: 'string', description: 'npm scope for the generated package' },
-    author: { type: 'string', description: 'Publisher handle for standalone external plugins (sets @<handle>/<name>)' },
+    author: { type: 'string', description: 'Publisher handle for standalone plugins and adapters (sets @<handle>/<name>)' },
     mode: {
       type: 'string',
-      description: 'Layout mode: "in-workspace" (workspace:* deps) or "standalone" (semver deps + pnpm-workspace.yaml)',
+      description: 'Layout mode: "standalone" (default, semver deps) or "in-workspace" (workspace:* deps)',
     },
   },
   examples: [
     'kb scaffold run plugin my-plugin',
-    'kb scaffold run adapter my-llm --blocks base',
+    'kb scaffold run plugin demo --author alice --out ./demo --yes',
+    'kb scaffold run adapter my-llm --author alice --out ./my-llm --yes',
     'kb scaffold run plugin ui --scope @acme --yes',
-    'kb scaffold run plugin demo --mode standalone --author alice --out ./demo --yes',
+    'kb scaffold run plugin demo --mode in-workspace --yes',
     'kb scaffold run plugin demo --dry-run',
   ],
   async handler(ctx, argv, flags) {

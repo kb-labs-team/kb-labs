@@ -243,14 +243,51 @@ describe('standalone plugin --author scaffolding', () => {
   });
 
   // case: S-478.8
-  it('rejects --author for non-plugin entities and non-standalone mode without writing files', async () => {
+  it('defaults to standalone mode when --mode is omitted (accepts --author without --mode for plugins and adapters)', async () => {
+    const cwd = await makeTempDir('kb-scaffold-default-standalone-');
+    const pluginOut = join(cwd, 'demo');
+    const adapterOut = join(cwd, 'my-llm');
+
+    const { ui: pUi } = createCapturedUI();
+    const pCtx = createMockContext({ cwd, ui: pUi });
+    expect(await scaffoldRun.run(pCtx, ['plugin', 'demo'], { author: 'alice', out: pluginOut, yes: true })).toBe(0);
+    const pluginPkg = JSON.parse(await readFile(join(pluginOut, 'package.json'), 'utf8')) as { name: string; author?: string };
+    expect(pluginPkg.name).toBe('@alice/demo');
+    expect(pluginPkg.author).toBe('alice');
+
+    const { ui: aUi, captured: aCaptured } = createCapturedUI();
+    const aCtx = createMockContext({ cwd, ui: aUi });
+    expect(await scaffoldRun.run(aCtx, ['adapter', 'my-llm'], { author: 'alice', out: adapterOut, yes: true })).toBe(0);
+    const adapterPkgRaw = await readFile(join(adapterOut, 'package.json'), 'utf8');
+    const adapterPkg = JSON.parse(adapterPkgRaw) as {
+      name: string;
+      author?: string;
+      kb?: { adapter?: { manifest?: string } };
+    };
+    expect(adapterPkg.name).toBe('@alice/my-llm');
+    expect(adapterPkg.author).toBe('alice');
+    expect(adapterPkg.kb?.adapter?.manifest).toBe('./dist/manifest.js');
+    expect(adapterPkgRaw).not.toContain('workspace:*');
+
+    const adapterManifest = await readFile(join(adapterOut, 'src', 'manifest.ts'), 'utf8');
+    expect(adapterManifest).toContain("schema: 'kb.adapter/1'");
+    expect(adapterManifest).toContain("id: '@alice/my-llm'");
+
+    const adapterSuccess = JSON.stringify(aCaptured.success);
+    expect(adapterSuccess).toContain('pnpm build');
+    expect(adapterSuccess).not.toContain('pnpm -w build');
+    expect(adapterSuccess).toContain('kb marketplace link --scope platform my-llm');
+    expect(adapterSuccess).toContain('kb marketplace bind <slot> @alice/my-llm');
+  });
+
+  // case: S-478.8
+  it('rejects --author with --mode in-workspace for both plugins and adapters without writing files', async () => {
     const cwd = await makeTempDir('kb-scaffold-author-mode-');
     const outDir = join(cwd, 'out');
 
     const cases: Array<{ argv: string[]; flags: Record<string, unknown>; pattern: RegExp }> = [
-      { argv: ['adapter', 'my-llm'], flags: { mode: 'standalone', author: 'alice', out: outDir, yes: true, json: true }, pattern: /plugin/i },
       { argv: ['plugin', 'demo'], flags: { mode: 'in-workspace', author: 'alice', out: outDir, yes: true, json: true }, pattern: /standalone/i },
-      { argv: ['plugin', 'demo'], flags: { author: 'alice', out: outDir, yes: true, json: true }, pattern: /standalone/i },
+      { argv: ['adapter', 'my-llm'], flags: { mode: 'in-workspace', author: 'alice', out: outDir, yes: true, json: true }, pattern: /standalone/i },
     ];
 
     for (const tc of cases) {
@@ -264,7 +301,7 @@ describe('standalone plugin --author scaffolding', () => {
   });
 
   // case: S-478.8
-  it('preserves S-003.1 default @kb-labs/demo under .kb/plugins/demo when --author is omitted', async () => {
+  it('preserves S-003.1 default @kb-labs/demo under .kb/plugins/demo when --author and --mode are omitted (defaults to standalone)', async () => {
     const cwd = await makeTempDir('kb-scaffold-default-');
     const { ui } = createCapturedUI();
     const ctx = createMockContext({ cwd, ui });
@@ -273,18 +310,19 @@ describe('standalone plugin --author scaffolding', () => {
     process.chdir(cwd);
     try {
       const exitCode = await scaffoldRun.run(ctx, ['plugin', 'demo'], {
-        mode: 'standalone',
         yes: true,
       });
 
       expect(exitCode).toBe(0);
       const expectedDir = join(cwd, '.kb', 'plugins', 'demo');
-      const pkg = JSON.parse(await readFile(join(expectedDir, 'package.json'), 'utf8')) as {
+      const pkgRaw = await readFile(join(expectedDir, 'package.json'), 'utf8');
+      const pkg = JSON.parse(pkgRaw) as {
         name: string;
         author?: string;
       };
       expect(pkg.name).toBe('@kb-labs/demo');
       expect(pkg.author).toBeUndefined();
+      expect(pkgRaw).not.toContain('workspace:*');
       expect(await readFile(join(expectedDir, 'src', 'manifest.ts'), 'utf8')).toContain('@kb-labs/demo');
     } finally {
       process.chdir(prevCwd);

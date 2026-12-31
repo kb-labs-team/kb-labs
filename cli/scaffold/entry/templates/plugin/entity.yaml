@@ -26,12 +26,12 @@ variables:
   - name: mode
     type: select
     describe: Where will this plugin live?
-    default: in-workspace
+    default: standalone
     choices:
-      - value: in-workspace
-        label: Inside an existing KB Labs workspace (SDK dependency uses workspace:*)
       - value: standalone
         label: Standalone repo (semver-pinned deps, own pnpm-workspace.yaml)
+      - value: in-workspace
+        label: Inside an existing KB Labs workspace (SDK dependency uses workspace:*)
 
 defaults:
   blocks:
