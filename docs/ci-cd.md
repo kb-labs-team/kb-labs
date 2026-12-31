@@ -96,7 +96,7 @@ description lint and Docs Bot run separately.
 | [Nightly user journeys](../.github/workflows/nightly-user-journey.yml) | Daily at 21:00 UTC and by manual dispatch. Pins the triggering SHA across installer journeys, full platform E2E, master installed smoke, and full workspace checks; the report records each lane's actual outcome. |
 | [Journey batch](../.github/workflows/journey-batch.yml) | Pushes to `batch/**` and manual dispatch. The workflow retains full installed runs and targeted diagnostics. |
 | [Installer journey (reusable)](../.github/workflows/reusable-installer-journey.yml) | Called by Releases and Nightly (`workflow_call`). |
-| [Security scan](../.github/workflows/security.yml) and [Deploy](../.github/workflows/deploy.yml) | Their respective schedules, deployment paths, and manual triggers are in the workflow files. |
+| [Security scan](../.github/workflows/security.yml) | Runs on its schedule and manual triggers defined in the workflow file. Production VPS deployment lives exclusively in the private `kb-labs-infra` repository. |
 
 `Master integration smoke` runs the local installed smoke for PC-001.2, PC-002.3,
 and PC-002.8 against its pinned source revision; it is not the secured smoke or
