@@ -25,6 +25,7 @@ const baseInput = () => ({
   perimeterAutoE2e: false,
   perimeterGeneric: [],
   perimeterHasAuth: false,
+  perimeterHasOauth: false,
   results: {
     prStructure: 'success',
     preflight: 'success',
@@ -354,7 +355,18 @@ test('perimeter PRs require targeted Docker/auth E2E when non-draft while draft 
 
   perimeter.results.e2eAuth = 'success';
   const summary = evaluateAffectedPrGate(perimeter);
-  assert.match(summary, /Perimeter auto-E2E: enabled \(docker=\["gateway","services"\], auth=true\)/);
+  assert.match(summary, /Perimeter auto-E2E: enabled \(docker=\["gateway","services"\], auth=true, oauth=false\)/);
+
+  const oauthPerimeter = baseInput();
+  oauthPerimeter.perimeterAutoE2e = true;
+  oauthPerimeter.perimeterGeneric = [];
+  oauthPerimeter.perimeterHasAuth = false;
+  oauthPerimeter.perimeterHasOauth = true;
+  assert.throws(() => evaluateAffectedPrGate(oauthPerimeter), /E2E preparation is skipped/);
+  oauthPerimeter.results.e2ePrepare = 'success';
+  assert.throws(() => evaluateAffectedPrGate(oauthPerimeter), /OAuth E2E is skipped/);
+  oauthPerimeter.results.e2eOauth = 'success';
+  assert.match(evaluateAffectedPrGate(oauthPerimeter), /Perimeter auto-E2E: enabled \(docker=\[\], auth=false, oauth=true\)/);
 
   const draftPerimeter = baseInput();
   draftPerimeter.isDraft = true;
