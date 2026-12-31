@@ -11,9 +11,11 @@ import {
   DEFAULT_BASELINE_SECONDS,
   MACOS_RELEASE1_SHARDS,
   SHARD_TIERS,
+  SHARD_PLUGINS,
   aggregateTimingReports,
   buildCrossCompileCommands,
   formatMarkdownSummary,
+  loadExcludedPlugins,
   loadShardsManifest,
   normalizeOsFilter,
   normalizeTierFilter,
@@ -452,6 +454,7 @@ test('loadShardsManifest parses shards.yaml and rejects invalid manifests', () =
     const parsed = loadShardsManifest(validPath);
     assert.deepEqual(parsed.allShards, ['alpha', 'plugin-beta']);
     assert.deepEqual(parsed.shardTiers, { alpha: 'core', 'plugin-beta': 'plugin' });
+    assert.deepEqual(parsed.shardPlugins, { 'plugin-beta': '@kb-labs/beta' });
 
     const missingTierPath = path.join(tmpDir, 'missing-tier.yaml');
     fs.writeFileSync(missingTierPath, 'shards:\n  - name: orphan\n');
@@ -463,6 +466,25 @@ test('loadShardsManifest parses shards.yaml and rejects invalid manifests', () =
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('selectMatrix skips marketplace.excludedPlugins shards when excludeExcludedPlugins is enabled', () => {
+  const excluded = loadExcludedPlugins();
+  assert.ok(excluded.has('@kb-labs/finops'));
+  assert.equal(SHARD_PLUGINS['plugin-finops'], '@kb-labs/finops');
+
+  const withExcluded = selectMatrix({ osFilter: 'linux', tierFilter: 'plugin', excludeExcludedPlugins: true });
+  assert.ok(!withExcluded.linux.includes('plugin-finops'));
+  assert.ok(withExcluded.linux.includes('plugin-mind'));
+  assert.ok(withExcluded.linux.includes('plugin-commit'));
+
+  const cliFiltered = JSON.parse(
+    execFileSync(process.execPath, [SCRIPT_PATH, 'matrix', '--os-filter', 'linux', '--tier-filter', 'plugin', '--exclude-excluded-plugins'], {
+      encoding: 'utf8',
+    }),
+  );
+  assert.ok(!cliFiltered.linux.includes('plugin-finops'));
+  assert.ok(cliFiltered.linux.includes('plugin-ops'));
 });
 
 test('resolveCandidateInstallConfig extracts sealed npm pin and gates /etc/hosts alias safely', () => {

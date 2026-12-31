@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/kb-labs/kb-journey/internal/diag"
 	"github.com/kb-labs/kb-journey/internal/snapshot"
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -335,6 +337,10 @@ func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedH
 		if err := rebindClonedKBShim(installRoot, activePlatformRoot); err != nil {
 			cleanupOnErr()
 			return nil, fmt.Errorf("rebind cloned kb shim: %w", err)
+		}
+		if err := rebindClonedWorkspaceOverrides(platformRoot, activePlatformRoot); err != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("rebind cloned workspace overrides: %w", err)
 		}
 	}
 	installationID, err := readAndRebindInstallReceipt(activePlatformRoot, baseURL, snapDir != "")
@@ -907,6 +913,84 @@ func rebindClonedKBShim(installRoot, activePlatformRoot string) error {
 		return fmt.Errorf("stat cloned kb shim %s: %w", shimPath, err)
 	}
 	return createshim.EnsureVersionTarget(layout.InstallRoot(), versionRoot)
+}
+
+var sealedCacheOverrideRe = regexp.MustCompile(`^file:.+/\.kb/v2/cache/(packages|marketplace/packages)/([a-f0-9]{64}\.tgz)$`)
+
+// rebindClonedWorkspaceOverrides updates sealed platform runtime cache file:
+// overrides inside a disposable snapshot clone's pnpm-workspace.yaml so they
+// point to realpath(<activePlatformRoot>/.kb/v2/cache/<scope>/<sha256>.tgz),
+// matching assertSealedPlatformOverrides (S-054.14) without weakening it.
+// Non-sealed overrides are left untouched. Missing target archives fail closed.
+func rebindClonedWorkspaceOverrides(platformRoot, activePlatformRoot string) error {
+	_ = platformRoot
+	workspacePath := filepath.Join(activePlatformRoot, "pnpm-workspace.yaml")
+	raw, err := os.ReadFile(workspacePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", workspacePath, err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("decode %s: %w", workspacePath, err)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	rootMap := doc.Content[0]
+	var overridesNode *yaml.Node
+	for i := 0; i+1 < len(rootMap.Content); i += 2 {
+		if rootMap.Content[i].Value == "overrides" {
+			overridesNode = rootMap.Content[i+1]
+			break
+		}
+	}
+	if overridesNode == nil || overridesNode.Kind != yaml.MappingNode {
+		return nil
+	}
+
+	cacheRoot := filepath.Join(activePlatformRoot, ".kb", "v2", "cache")
+	realCacheRoot, err := filepath.EvalSymlinks(cacheRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("resolve cloned cache root %s: %w", cacheRoot, err)
+	}
+
+	changed := false
+	for i := 0; i+1 < len(overridesNode.Content); i += 2 {
+		keyNode := overridesNode.Content[i]
+		valNode := overridesNode.Content[i+1]
+		if valNode.Kind != yaml.ScalarNode {
+			continue
+		}
+		match := sealedCacheOverrideRe.FindStringSubmatch(strings.TrimSpace(valNode.Value))
+		if match == nil {
+			continue
+		}
+		scope, filename := match[1], match[2]
+		targetArchive := filepath.Join(realCacheRoot, scope, filename)
+		if info, statErr := os.Stat(targetArchive); statErr != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("sealed override %q targets missing archive %s", keyNode.Value, targetArchive)
+		}
+		rebound := "file:" + filepath.ToSlash(targetArchive)
+		if valNode.Value != rebound {
+			valNode.Value = rebound
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+
+	encoded, err := yaml.Marshal(&doc)
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", workspacePath, err)
+	}
+	return writeHostFileAtomic(workspacePath, encoded, 0o644)
 }
 
 func rebindClonedGatewayConfigFile(cfgPath, baseURL string, port int) error {

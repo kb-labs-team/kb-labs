@@ -631,6 +631,7 @@ type PlaywrightParams struct {
 	CandidateID   string            `json:"candidateId,omitempty"`
 	Profile       map[string]string `json:"profile,omitempty"`
 	ExpectedCases []string          `json:"expectedCases,omitempty"`
+	Env           map[string]string `json:"env,omitempty"`
 }
 
 // RunPlaywright runs Playwright via State.PlaywrightRunner (defaulting to internal/playwright.Run).
@@ -676,6 +677,17 @@ func RunPlaywright(ctx context.Context, p PlaywrightParams, state *State) (*play
 				}
 			}
 		}
+	}
+	if len(p.Env) > 0 {
+		redactEnv := make(map[string]string, len(envMap)+len(p.Env))
+		for k, v := range envMap {
+			redactEnv[k] = v
+		}
+		for k, v := range p.Env {
+			mergedEnv[k] = v
+			redactEnv[k] = v
+		}
+		envMap = redactEnv
 	}
 	if gw := strings.TrimSpace(mergedEnv["GATEWAY_URL"]); gw == "" {
 		if kbGW := strings.TrimSpace(mergedEnv["KB_GATEWAY_URL"]); kbGW != "" {

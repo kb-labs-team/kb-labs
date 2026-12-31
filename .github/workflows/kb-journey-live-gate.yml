@@ -170,6 +170,7 @@ jobs:
       - name: Compute OS shard matrices
         id: matrix
         env:
+          MODE: ${{ steps.mode.outputs.mode }}
           TIER_FILTER: ${{ inputs.tier_filter || 'all' }}
           SHARD_FILTER: ${{ inputs.shard_filter || 'all' }}
           OS_FILTER: ${{ inputs.os_filter || 'all' }}
@@ -181,10 +182,15 @@ jobs:
               exit 1
             fi
           fi
+          extra_args=()
+          if [[ "$MODE" == "live" && "$SHARD_FILTER" == "all" ]]; then
+            extra_args+=(--exclude-excluded-plugins)
+          fi
           node scripts/ci/kb-journey-prepare-snapshot.mjs matrix \
             --tier-filter "$TIER_FILTER" \
             --shard-filter "$SHARD_FILTER" \
             --os-filter "$OS_FILTER" \
+            "${extra_args[@]}" \
             --github-output >> "$GITHUB_OUTPUT"
 
       - name: Cross-compile kb-journey and kb-create (reuse candidate kb-create when live)
@@ -506,6 +512,7 @@ jobs:
         env:
           REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-archive/kb-journey-candidate-registry.tar
           REG_WORK: ${{ runner.temp }}/kb-journey-candidate-registry
+          START_CORP_REGISTRY: ${{ matrix.shard == 'marketplace' && '1' || '' }}
         run: bash scripts/ci/kb-journey-candidate-registry-ctl.sh start
 
       - name: Set up pnpm (live mode only)
@@ -516,7 +523,9 @@ jobs:
 
       - name: Install e2e/studio dependencies (studio-live and auth-secured live mode only)
         if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured') && needs.prepare.outputs.mode == 'live'
-        run: pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+        run: |
+          pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+          pnpm --filter @kb-labs/plugin-contracts... build
 
       - name: Resolve Playwright version for browser cache key (studio-live and auth-secured live mode only)
         id: playwright-version
@@ -601,6 +610,9 @@ jobs:
               --timing-out "$phase_timing"
               --json
             )
+            if [[ "$SHARD" == "auth-secured" ]]; then
+              run_args+=(--mode secured)
+            fi
             if [[ -n "${SPEC_PATH:-}" ]]; then
               run_args+=(--spec "$SPEC_PATH")
               if [[ -n "${SCENARIO_FILTER:-}" ]]; then
@@ -744,6 +756,7 @@ jobs:
         env:
           REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-archive/kb-journey-candidate-registry-macos.tar
           REG_WORK: ${{ runner.temp }}/kb-journey-candidate-registry
+          START_CORP_REGISTRY: ${{ matrix.shard == 'marketplace' && '1' || '' }}
         run: bash scripts/ci/kb-journey-candidate-registry-ctl.sh start
 
       - name: Set up pnpm (live mode only)
@@ -754,7 +767,9 @@ jobs:
 
       - name: Install e2e/studio dependencies (studio-live and auth-secured live mode only)
         if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured') && needs.prepare.outputs.mode == 'live'
-        run: pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+        run: |
+          pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+          pnpm --filter @kb-labs/plugin-contracts... build
 
       - name: Resolve Playwright version for browser cache key (studio-live and auth-secured live mode only)
         id: playwright-version
@@ -833,6 +848,9 @@ jobs:
               --timing-out "$phase_timing"
               --json
             )
+            if [[ "$SHARD" == "auth-secured" ]]; then
+              run_args+=(--mode secured)
+            fi
             if [[ -n "${SPEC_PATH:-}" ]]; then
               run_args+=(--spec "$SPEC_PATH")
               if [[ -n "${SCENARIO_FILTER:-}" ]]; then

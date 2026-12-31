@@ -21,12 +21,12 @@ case "$*" in
     echo '{"ok":false,"error":{"code":"KB_ACTIVITY_INVALID_ACTION"}}' >&2
     exit 1
     ;;
-  "project disable --json"|"project enable --json")
+  "project remove "*" --yes --json"|"project add "*" --json")
     echo '{"ok":true,"data":{"ok":true}}'
     ;;
   "workflow run --workflow-id=journey-hello --json")
     if [ -f "` + filepath.Join(dirA, ".disabled") + `" ]; then
-      echo '{"ok":false,"error":{"code":"KB_PROJECT_DISABLED"}}' >&2
+      echo '{"ok":false,"error":{"code":"KB_PROJECT_UNKNOWN"}}' >&2
       exit 1
     fi
     echo '{"ok":true,"data":{"runId":"run-live-1","status":"queued"}}'
@@ -38,11 +38,11 @@ case "$*" in
       echo '{"ok":true,"data":[{"id":"run-proj-a-1","status":"success"}]}'
     fi
     ;;
-  "workflow workspaces list --json")
-    echo '{"ok":true,"data":[{"workspaceId":"ws-1","status":"preserved","path":"/tmp/preserved-ws"}]}'
+  "logs query --json")
+    echo '{"ok":true,"data":{"data":{"logs":[{"msg":"Preserved workflow worktree for recovery","workspaceId":"ws-1","status":"preserved","path":"/tmp/preserved-ws","reason":"dirty"}]}}}'
     ;;
   "project list --json")
-    echo '{"ok":true,"data":[{"id":"proj-a","path":"/tmp/proj-a"},{"id":"proj-b","path":"/tmp/proj-b"}]}'
+    echo '{"ok":true,"data":{"projects":[{"id":"proj-a","path":"/tmp/proj-a"},{"id":"proj-b","path":"/tmp/proj-b"}],"total":2}}'
     ;;
   "workflow runs view legacy-queued-run --json=all")
     echo '{"ok":true,"data":{"id":"legacy-queued-run","name":"legacy","status":"queued","inputs":{},"jobs":[]}}'
@@ -53,11 +53,11 @@ case "$*" in
   "activity read --input"*)
     echo '{"ok":true,"data":{"record":{"id":"act-live-1","status":"running"}}}'
     ;;
-  "activity control-receipt --input"*)
-    echo '{"ok":true,"data":{"status":"applied"}}'
+  "activity control-pull --input"*)
+    echo '{"ok":true,"data":{"commands":[]}}'
     ;;
   "logs query --level error --json")
-    echo '{"ok":true,"data":{"logs":[{"code":"KB_PROJECT_RUNTIME_IDENTITY_MISMATCH"}]}}'
+    echo '{"ok":true,"data":{"data":{"logs":[{"code":"KB_PROJECT_RUNTIME_IDENTITY_MISMATCH"}]}}}'
     ;;
   *)
     echo "unexpected args: $*" >&2
@@ -69,8 +69,8 @@ esac
 	wrapper := `#!/bin/sh
 set -eu
 case "$*" in
-  "project disable --json") touch "` + filepath.Join(dirA, ".disabled") + `"; echo '{"ok":true,"data":{"disabled":true}}'; exit 0 ;;
-  "project enable --json") rm -f "` + filepath.Join(dirA, ".disabled") + `"; echo '{"ok":true,"data":{"enabled":true}}'; exit 0 ;;
+  "project remove "*" --yes --json") touch "` + filepath.Join(dirA, ".disabled") + `"; echo '{"ok":true,"data":{"project":{"id":"proj-a"}}}'; exit 0 ;;
+  "project add "*" --json") rm -f "` + filepath.Join(dirA, ".disabled") + `"; echo '{"ok":true,"data":{"project":{"id":"proj-a"}}}'; exit 0 ;;
 esac
 exec "` + cliScript + `" "$@"
 `

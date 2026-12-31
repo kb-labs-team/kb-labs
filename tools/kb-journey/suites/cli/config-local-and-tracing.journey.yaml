@@ -73,10 +73,10 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - '"layer": "local"'
+            - '"layer":"local"'
             - "${{ vars.localModelValue }}"
             - '"history"'
-            - '"overridden": true'
+            - '"overridden":true'
             - '"layers"'
           notContains:
             - "${{ vars.localSecretSentinel }}"
@@ -97,10 +97,10 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - '"layer": "local"'
+            - '"layer":"local"'
             - "${{ vars.localModelValue }}"
-            - '"overridden": true'
-            - '"action": "replace"'
+            - '"overridden":true'
+            - '"action":"replace"'
           noSecret: true
       - id: config-show-overrides-only-redacted
         name: Verify kb config show --overrides-only --field redacts secrets in value and history
@@ -158,7 +158,7 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - '"layer": "container"'
+            - '"layer":"container"'
             - "${{ vars.containerModelValue }}"
             - "${{ vars.localModelValue }}"
             - '"platform"'

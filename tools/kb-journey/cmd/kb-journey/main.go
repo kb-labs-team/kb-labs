@@ -2,11 +2,15 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,15 +116,24 @@ func resolveBuiltinSuiteConfig(installRoot, workspaceRoot, baseURL, managedBaseU
 }
 
 func provisionIsolatedSuiteProject(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string) (string, string, error) {
+	return provisionIsolatedNamedProject(ctx, managed, hostEnv, "journey-project", true)
+}
+
+func provisionIsolatedNamedProject(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string, dirName string, seedWorkflows bool) (string, string, error) {
 	if managed == nil || strings.TrimSpace(managed.WorkDir) == "" {
 		return "", "", fmt.Errorf("managed host workDir is required to provision suite project")
 	}
-	projectDir := filepath.Join(managed.WorkDir, "journey-project")
+	projectDir := filepath.Join(managed.WorkDir, dirName)
 	if err := os.MkdirAll(projectDir, 0o750); err != nil {
 		return "", "", fmt.Errorf("create suite project dir: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("# KB Journey Suite Project\n"), 0o600); err != nil {
 		return "", "", fmt.Errorf("write suite project README: %w", err)
+	}
+	if seedWorkflows {
+		if err := seedBasicProjectWorkflows(projectDir); err != nil {
+			return "", "", fmt.Errorf("seed suite project workflows: %w", err)
+		}
 	}
 	runGit := func(args ...string) error {
 		cmd := exec.CommandContext(ctx, "git", args...)
@@ -142,7 +155,7 @@ func provisionIsolatedSuiteProject(ctx context.Context, managed *host.ManagedHos
 	if err := runGit("config", "user.name", "KB Journey"); err != nil {
 		return "", "", err
 	}
-	if err := runGit("add", "README.md"); err != nil {
+	if err := runGit("add", "-A"); err != nil {
 		return "", "", err
 	}
 	if err := runGit("commit", "-m", "chore: init journey suite project"); err != nil {
@@ -172,6 +185,159 @@ func provisionIsolatedSuiteProject(ctx context.Context, managed *host.ManagedHos
 		return "", "", fmt.Errorf("kb project add returned no projectId: %s", strings.TrimSpace(stdout.String()))
 	}
 	return projectDir, projectID, nil
+}
+
+func seedBasicProjectWorkflows(projectDir string) error {
+	wfDir := filepath.Join(projectDir, ".kb", "workflows")
+	if err := os.MkdirAll(wfDir, 0o750); err != nil {
+		return err
+	}
+	fixtures := map[string]string{
+		"hello.yml": `name: hello
+version: 1.0.0
+on:
+  manual: true
+jobs:
+  greet:
+    runsOn: local
+    steps:
+      - name: Say hello
+        id: greet
+        uses: builtin:shell
+        with:
+          command: "echo hello-workflow"
+`,
+		"journey-hello.yml": `name: journey-hello
+version: 1.0.0
+on:
+  manual: true
+jobs:
+  greet:
+    runsOn: local
+    steps:
+      - name: Say journey hello
+        id: greet
+        uses: builtin:shell
+        with:
+          command: "echo hello"
+`,
+		"journey-fails.yml": `name: journey-fails
+version: 1.0.0
+on:
+  manual: true
+jobs:
+  fail:
+    runsOn: local
+    steps:
+      - name: Deliberate failure
+        id: deliberate-failure
+        uses: builtin:shell
+        with:
+          command: "echo journey-failure-diagnostic >&2; exit 23"
+`,
+		"journey-command-fails.yml": `name: journey-command-fails
+version: 1.0.0
+on:
+  manual: true
+jobs:
+  fail:
+    runsOn: local
+    steps:
+      - name: Command failure
+        id: command-failure
+        uses: builtin:shell
+        with:
+          command: "echo partial workflow report; echo workflow failure details >&2; exit 23"
+`,
+		"journey-signal-fails.yml": `name: journey-signal-fails
+version: 1.0.0
+on:
+  manual: true
+jobs:
+  fail:
+    runsOn: local
+    steps:
+      - name: Signal termination
+        id: signal-termination
+        uses: builtin:shell
+        with:
+          command: "kill -KILL $$"
+`,
+	}
+	for filename, content := range fixtures {
+		target := filepath.Join(wfDir, filename)
+		if _, err := os.Stat(target); err == nil {
+			continue
+		}
+		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func generateEphemeralPassword() (string, error) {
+	buf := make([]byte, 18)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return "Kb!" + hex.EncodeToString(buf), nil
+}
+
+func enableSecuredHostConfig(platformRoot string) error {
+	candidates := []string{
+		filepath.Join(platformRoot, "state", "kb.config.json"),
+		filepath.Join(platformRoot, "current", ".kb", "kb.config.json"),
+	}
+	for _, cfgPath := range candidates {
+		raw, err := os.ReadFile(cfgPath)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("read %s: %w", cfgPath, err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			return fmt.Errorf("decode %s: %w", cfgPath, err)
+		}
+		hostCfg, _ := doc["host"].(map[string]any)
+		if hostCfg == nil {
+			hostCfg = make(map[string]any)
+		}
+		hostCfg["auth"] = "on"
+		doc["host"] = hostCfg
+		encoded, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return err
+		}
+		encoded = append(encoded, '\n')
+		if err := os.WriteFile(cfgPath, encoded, 0o600); err != nil {
+			return fmt.Errorf("write %s: %w", cfgPath, err)
+		}
+		return nil
+	}
+	stateCfg := filepath.Join(platformRoot, "state", "kb.config.json")
+	if err := os.MkdirAll(filepath.Dir(stateCfg), 0o750); err != nil {
+		return err
+	}
+	return os.WriteFile(stateCfg, []byte("{\n  \"host\": {\n    \"auth\": \"on\"\n  }\n}\n"), 0o600)
+}
+
+func specReferencesEnv(sp *spec.JourneySpec, steps map[string]*spec.CompositeStepSpec, envName string) bool {
+	if sp == nil || strings.TrimSpace(envName) == "" {
+		return false
+	}
+	needle := "env." + envName
+	if raw, err := json.Marshal(sp); err == nil && strings.Contains(string(raw), needle) {
+		return true
+	}
+	if steps != nil {
+		if raw, err := json.Marshal(steps); err == nil && strings.Contains(string(raw), needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func lookupSuiteEnv(env map[string]string, key string) string {
@@ -866,8 +1032,16 @@ func specRequiresLiveHost(sp *spec.JourneySpec, steps map[string]*spec.Composite
 }
 
 func collectProvisionEnv() map[string]string {
+	wanted := make(map[string]struct{}, 7)
+	wanted["KB_TEST_REGISTRY_URL"] = struct{}{}
+	wanted["KB_UPDATES_INDEX_URL"] = struct{}{}
+	wanted["KB_DEPLOYMENT_MODE"] = struct{}{}
+	wanted["KB_CANDIDATE_COMMIT_VERSION"] = struct{}{}
+	wanted["KB_CANDIDATE_COMMIT_INTEGRITY"] = struct{}{}
+	wanted["KB_JOURNEY_CORP_REGISTRY_URL"] = struct{}{}
+	wanted["KB_JOURNEY_LLM_URL"] = struct{}{}
 	var out map[string]string
-	for _, key := range []string{"KB_TEST_REGISTRY_URL", "KB_UPDATES_INDEX_URL", "KB_DEPLOYMENT_MODE"} {
+	for key := range wanted {
 		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
 			if out == nil {
 				out = make(map[string]string)
@@ -876,6 +1050,93 @@ func collectProvisionEnv() map[string]string {
 		}
 	}
 	return out
+}
+
+func existingNodeHarnessForSpec(specPath, workspaceRoot string) (harnessScript string, readySentinel string, ok bool) {
+	if strings.TrimSpace(specPath) == "" || strings.TrimSpace(workspaceRoot) == "" {
+		return "", "", false
+	}
+	norm := filepath.ToSlash(specPath)
+	switch {
+	case strings.HasSuffix(norm, "suites/auth/adapter-and-identity.journey.yaml"),
+		strings.HasSuffix(norm, "suites/auth/delegated-iam-and-project-rbac.journey.yaml"),
+		strings.HasSuffix(norm, "suites/auth/plugin-perimeter-and-capabilities.journey.yaml"):
+		return filepath.Join(workspaceRoot, "tools", "kb-journey", "suites", "auth", "testdata", "yaml_live_harness.mjs"),
+			filepath.Join(workspaceRoot, "services", "gateway", "app", "dist", "index.js"), true
+	case strings.HasSuffix(norm, "suites/execution/distributed-nodes-and-logs.journey.yaml"):
+		return filepath.Join(workspaceRoot, "tools", "kb-journey", "suites", "execution", "testdata", "yaml_live_execution_harness.mjs"),
+			filepath.Join(workspaceRoot, "services", "host-agent", "app", "dist", "index.js"), true
+	default:
+		return "", "", false
+	}
+}
+
+func runSpecWithNodeHarness(
+	ctx context.Context,
+	loadedSpec *spec.JourneySpec,
+	loadedSteps map[string]*spec.CompositeStepSpec,
+	stepsDir string,
+	vars map[string]any,
+	opts specExecOptions,
+	harnessScript string,
+) (*cases.RunResult, error) {
+	hCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	hCmd := exec.CommandContext(hCtx, "node", harnessScript)
+	stdout, err := hCmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	var hStderr bytes.Buffer
+	hCmd.Stderr = &hStderr
+	if err := hCmd.Start(); err != nil {
+		return nil, fmt.Errorf("start node harness %s: %w", harnessScript, err)
+	}
+	defer func() {
+		cancel()
+		_ = hCmd.Wait()
+	}()
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		return nil, fmt.Errorf("read node harness readiness (%s): %w (stderr=%s)", harnessScript, err, strings.TrimSpace(hStderr.String()))
+	}
+	var info struct {
+		Ready      bool              `json:"ready"`
+		BaseURL    string            `json:"baseUrl"`
+		ControlURL string            `json:"controlUrl"`
+		Env        map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &info); err != nil || !info.Ready || info.BaseURL == "" {
+		return nil, fmt.Errorf("invalid node harness readiness payload %q (stderr=%s)", strings.TrimSpace(line), strings.TrimSpace(hStderr.String()))
+	}
+	defer func() {
+		if info.ControlURL != "" {
+			req, _ := http.NewRequest(http.MethodPost, info.ControlURL+"/shutdown", nil)
+			if req != nil {
+				if resp, doErr := (&http.Client{Timeout: 3 * time.Second}).Do(req); doErr == nil {
+					_ = resp.Body.Close()
+				}
+			}
+		}
+	}()
+
+	env := make(map[string]string, len(opts.Env)+len(info.Env)+4)
+	for k, v := range opts.Env {
+		env[k] = v
+	}
+	for k, v := range info.Env {
+		env[k] = v
+	}
+	if opts.ReportDir != "" {
+		if absReportDir, absErr := filepath.Abs(opts.ReportDir); absErr == nil {
+			env["KB_JOURNEY_REPORT_DIR"] = absReportDir
+		}
+	}
+	opts.BaseURL = info.BaseURL
+	opts.ManagedBaseURL = info.BaseURL
+	opts.Mode = "secured"
+	opts.Env = env
+	return executeLoadedSpec(ctx, loadedSpec, loadedSteps, stepsDir, vars, opts)
 }
 
 func runShardSpecIsolated(
@@ -891,12 +1152,81 @@ func runShardSpecIsolated(
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if harnessScript, readySentinel, hasHarness := existingNodeHarnessForSpec(loadedSpec.FilePath, opts.WorkspaceRoot); hasHarness {
+		if _, statErr := os.Stat(readySentinel); statErr == nil {
+			return runSpecWithNodeHarness(ctx, loadedSpec, loadedSteps, stepsDir, vars, opts, harnessScript)
+		}
+		return nil, diag.New("KB_RUNTIME_INPUT_INVALID",
+			fmt.Sprintf("Spec %q requires its Node live control harness (%s), but prebuilt workspace artifact %s is absent on this runner.", loadedSpec.Name, harnessScript, readySentinel),
+			diag.WithHint("Run this spec on a workspace-built runner via its Go harness test (e.g., TestLiveAuthYAMLSpecsExecuteAllScenarios / TestLiveExecutionYAMLSpecExecutesAllScenarios)."))
+	}
+
 	dossierDir := ""
 	if opts.ReportDir != "" {
 		dossierDir = filepath.Join(opts.ReportDir, "host-dossier")
 	}
 	provisionStart := time.Now()
 	provisionEnv := collectProvisionEnv()
+	if provisionEnv == nil {
+		provisionEnv = make(map[string]string)
+	}
+
+	var llmFx *host.LLMFixture
+	llmEnvRefs := make(map[string]struct{}, 1)
+	llmEnvRefs["KB_JOURNEY_LLM_URL"] = struct{}{}
+	needsLLM := false
+	for key := range llmEnvRefs {
+		if specReferencesEnv(loadedSpec, loadedSteps, key) && strings.TrimSpace(provisionEnv[key]) == "" {
+			needsLLM = true
+		}
+	}
+	if needsLLM {
+		var fxErr error
+		llmFx, fxErr = host.StartLLMFixture(ctx)
+		if fxErr != nil {
+			return nil, diag.Wrap(fxErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to start loopback LLM fixture for spec %q.", loadedSpec.Name))
+		}
+		defer func() { _ = llmFx.Close() }()
+		provisionEnv["KB_JOURNEY_LLM_URL"] = llmFx.URL
+	}
+
+	var securedPasswords map[string]string
+	if opts.Mode == "secured" {
+		ownerPass, err := generateEphemeralPassword()
+		if err != nil {
+			return nil, err
+		}
+		memberPass, err := generateEphemeralPassword()
+		if err != nil {
+			return nil, err
+		}
+		viewerPass, err := generateEphemeralPassword()
+		if err != nil {
+			return nil, err
+		}
+		securedPasswords = make(map[string]string, 17)
+		securedPasswords["GATEWAY_BOOTSTRAP_ADMIN_EMAIL"] = "admin@kb-labs.local"
+		securedPasswords["GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"] = ownerPass
+		securedPasswords["KB_SECURED_OWNER_EMAIL"] = "admin@kb-labs.local"
+		securedPasswords["KB_SECURED_OWNER_PASSWORD"] = ownerPass
+		securedPasswords["KB_STUDIO_ADMIN_EMAIL"] = "admin@kb-labs.local"
+		securedPasswords["KB_STUDIO_ADMIN_PASSWORD"] = ownerPass
+		securedPasswords["KB_JOURNEY_ADMIN_EMAIL"] = "admin@kb-labs.local"
+		securedPasswords["KB_JOURNEY_ADMIN_PASSWORD"] = ownerPass
+		securedPasswords["KB_JOURNEY_OWNER_PASSWORD"] = ownerPass
+		securedPasswords["KB_AUDIT_ORG_ADMIN_PASSWORD"] = ownerPass
+		securedPasswords["KB_SECURED_DEV_EMAIL"] = "member@kb-labs.local"
+		securedPasswords["KB_SECURED_DEV_PASSWORD"] = memberPass
+		securedPasswords["KB_JOURNEY_MEMBER_EMAIL"] = "member@kb-labs.local"
+		securedPasswords["KB_JOURNEY_MEMBER_PASSWORD"] = memberPass
+		securedPasswords["KB_JOURNEY_VIEWER_PASSWORD"] = viewerPass
+		securedPasswords["KB_SECURED_MODE"] = "true"
+		securedPasswords["KB_DEPLOYMENT_MODE"] = "secured"
+		for k, v := range securedPasswords {
+			provisionEnv[k] = v
+		}
+	}
+
 	specManaged, err := host.ProvisionManagedHost(ctx, host.ManagedHostConfig{
 		SnapshotDir:           provisionFrom,
 		DossierDir:            dossierDir,
@@ -915,11 +1245,23 @@ func runShardSpecIsolated(
 		timing.TeardownMs += time.Since(teardownStart).Milliseconds()
 	}()
 
+	if opts.Mode == "secured" {
+		if err := enableSecuredHostConfig(specManaged.PlatformRoot); err != nil {
+			return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to enable secured host config for spec %q.", loadedSpec.Name))
+		}
+	}
+
 	timing.PlatformRoot = specManaged.PlatformRoot
 	timing.ProvisionMode = specManaged.ProvisionMode
 	timing.Ports = append([]int(nil), specManaged.Ports...)
 
 	specEnv := specManaged.EnvMap()
+	for k, v := range securedPasswords {
+		specEnv[k] = v
+	}
+	if llmFx != nil {
+		specEnv["KB_JOURNEY_LLM_URL"] = llmFx.URL
+	}
 	if opts.ReportDir != "" {
 		absReportDir := opts.ReportDir
 		if resolved, absErr := filepath.Abs(opts.ReportDir); absErr == nil {
@@ -940,6 +1282,12 @@ func runShardSpecIsolated(
 			specBaseURL = specManaged.BaseURL
 			specManagedBaseURL = specManaged.BaseURL
 			specEnv = specManaged.EnvMap()
+			for k, v := range securedPasswords {
+				specEnv[k] = v
+			}
+			if llmFx != nil {
+				specEnv["KB_JOURNEY_LLM_URL"] = llmFx.URL
+			}
 			if opts.ReportDir != "" {
 				absReportDir := opts.ReportDir
 				if resolved, absErr := filepath.Abs(opts.ReportDir); absErr == nil {
@@ -951,6 +1299,74 @@ func runShardSpecIsolated(
 			return nil, diag.New("KB_RUNTIME_INPUT_INVALID",
 				fmt.Sprintf("Spec %q requires a live host (http/mcp/auth), but snapshot %q has no startable host receipt and --base-url is empty.", loadedSpec.Name, provisionFrom),
 				diag.WithHint("Pass --base-url <url> or provision from a snapshot with an active kb-create/v2 host receipt."))
+		}
+	}
+
+	// Provision isolated workspace/project fixtures on demand when a spec expects them.
+	if specManaged.WorkDir != "" {
+		emptyHome := filepath.Join(specManaged.WorkDir, "empty-home")
+		if mkErr := os.MkdirAll(emptyHome, 0o750); mkErr == nil {
+			specEnv["KB_JOURNEY_EMPTY_HOME"] = emptyHome
+		}
+		siblingDir := filepath.Join(specManaged.WorkDir, "sibling-dir")
+		if mkErr := os.MkdirAll(siblingDir, 0o750); mkErr == nil {
+			specEnv["KB_SIBLING_DIR"] = siblingDir
+		}
+		specEnv["KB_SECONDARY_PLATFORM_ROOT"] = filepath.Join(specManaged.WorkDir, "secondary-platform")
+		activeVersionRoot := specManaged.PlatformRoot
+		if cur, evalErr := filepath.EvalSymlinks(filepath.Join(specManaged.PlatformRoot, "current")); evalErr == nil {
+			activeVersionRoot = cur
+		}
+		specEnv["KB_ACTIVE_VERSION_ROOT"] = activeVersionRoot
+	}
+	if specManaged.CanStart() && lookupSuiteEnv(specEnv, "KB_JOURNEY_PROJECT_DIR") == "" {
+		if projADir, projAID, projErr := provisionIsolatedNamedProject(ctx, specManaged, specEnv, "journey-project", true); projErr == nil {
+			specEnv["KB_PROJECT_ROOT"] = projADir
+			specEnv["KB_JOURNEY_PROJECT_DIR"] = projADir
+			specEnv["KB_JOURNEY_PROJECT_A_DIR"] = projADir
+			specEnv["KB_JOURNEY_PROJECT_ALPHA_DIR"] = projADir
+			specEnv["KB_PROJECT_ID"] = projAID
+			specEnv["KB_STUDIO_PROJECT_ID"] = projAID
+			specEnv["KB_JOURNEY_PROJECT_ALPHA_CLI_ID"] = projAID
+			specEnv["KB_STUDIO_PROJECT_NAME"] = filepath.Base(projADir)
+			specEnv["KB_STUDIO_PROJECT_A_NAME"] = filepath.Base(projADir)
+		}
+		projBRefs := make(map[string]struct{}, 3)
+		projBRefs["KB_STUDIO_PROJECT_B_ID"] = struct{}{}
+		projBRefs["KB_JOURNEY_PROJECT_B_DIR"] = struct{}{}
+		projBRefs["KB_JOURNEY_PROJECT_BETA_DIR"] = struct{}{}
+		needsProjectB := false
+		for key := range projBRefs {
+			if specReferencesEnv(loadedSpec, loadedSteps, key) {
+				needsProjectB = true
+				break
+			}
+		}
+		if needsProjectB {
+			if projBDir, projBID, projBErr := provisionIsolatedNamedProject(ctx, specManaged, specEnv, "journey-project-b", true); projBErr == nil {
+				specEnv["KB_JOURNEY_PROJECT_B_DIR"] = projBDir
+				specEnv["KB_JOURNEY_PROJECT_BETA_DIR"] = projBDir
+				specEnv["KB_STUDIO_PROJECT_B_ID"] = projBID
+				specEnv["KB_STUDIO_PROJECT_B_NAME"] = filepath.Base(projBDir)
+			}
+		}
+		unregRefs := make(map[string]struct{}, 1)
+		unregRefs["KB_JOURNEY_UNREGISTERED_DIR"] = struct{}{}
+		needsUnreg := false
+		for key := range unregRefs {
+			if specReferencesEnv(loadedSpec, loadedSteps, key) {
+				needsUnreg = true
+			}
+		}
+		if needsUnreg {
+			unregDir := filepath.Join(specManaged.WorkDir, "unregistered-project")
+			if mkErr := os.MkdirAll(unregDir, 0o750); mkErr == nil {
+				_ = os.WriteFile(filepath.Join(unregDir, "README.md"), []byte("# Unregistered\n"), 0o600)
+				gitCmd := exec.CommandContext(ctx, "git", "init")
+				gitCmd.Dir = unregDir
+				_ = gitCmd.Run()
+				specEnv["KB_JOURNEY_UNREGISTERED_DIR"] = unregDir
+			}
 		}
 	}
 

@@ -13,11 +13,33 @@ const DEFAULT_SHARDS_YAML_PATH = path.resolve(
   '../../tools/kb-journey/shards.yaml',
 );
 
+const DEFAULT_PLATFORM_RELEASE_CONFIG_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../tools/kb-create/config/platform-release.jsonc',
+);
+
+export function loadExcludedPlugins(configPath = DEFAULT_PLATFORM_RELEASE_CONFIG_PATH) {
+  if (!fs.existsSync(configPath)) {
+    return new Set();
+  }
+  const raw = fs.readFileSync(configPath, 'utf8');
+  const stripped = raw
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1');
+  const data = JSON.parse(stripped);
+  const list = data?.marketplace?.excludedPlugins;
+  if (!Array.isArray(list)) {
+    return new Set();
+  }
+  return new Set(list.filter((entry) => typeof entry === 'string' && entry.trim().length > 0).map((entry) => entry.trim()));
+}
+
 export function loadShardsManifest(shardsYamlPath = DEFAULT_SHARDS_YAML_PATH) {
   const raw = fs.readFileSync(shardsYamlPath, 'utf8');
   const lines = raw.split(/\r?\n/);
   const names = [];
   const tiers = {};
+  const plugins = {};
   const seen = new Set();
   let inShards = false;
   let current = null;
@@ -38,6 +60,9 @@ export function loadShardsManifest(shardsYamlPath = DEFAULT_SHARDS_YAML_PATH) {
     seen.add(current.name);
     names.push(current.name);
     tiers[current.name] = current.tier;
+    if (current.plugin) {
+      plugins[current.name] = current.plugin;
+    }
     current = null;
   };
 
@@ -57,12 +82,17 @@ export function loadShardsManifest(shardsYamlPath = DEFAULT_SHARDS_YAML_PATH) {
     const nameMatch = /^\s*-\s*name\s*:\s*(.+?)\s*$/.exec(line);
     if (nameMatch) {
       commitCurrent();
-      current = { name: nameMatch[1].replace(/^['"]|['"]$/g, '').trim(), tier: null };
+      current = { name: nameMatch[1].replace(/^['"]|['"]$/g, '').trim(), tier: null, plugin: null };
       continue;
     }
     const tierMatch = /^\s+tier\s*:\s*(.+?)\s*$/.exec(line);
     if (tierMatch && current) {
       current.tier = tierMatch[1].replace(/^['"]|['"]$/g, '').trim();
+      continue;
+    }
+    const pluginMatch = /^\s+plugin\s*:\s*(.+?)\s*$/.exec(line);
+    if (pluginMatch && current) {
+      current.plugin = pluginMatch[1].replace(/^['"]|['"]$/g, '').trim();
     }
   }
   commitCurrent();
@@ -74,6 +104,7 @@ export function loadShardsManifest(shardsYamlPath = DEFAULT_SHARDS_YAML_PATH) {
   return {
     allShards: Object.freeze(names),
     shardTiers: Object.freeze(tiers),
+    shardPlugins: Object.freeze(plugins),
   };
 }
 
@@ -82,6 +113,8 @@ const DEFAULT_SHARDS_MANIFEST = loadShardsManifest();
 export const ALL_SHARDS = DEFAULT_SHARDS_MANIFEST.allShards;
 
 export const SHARD_TIERS = DEFAULT_SHARDS_MANIFEST.shardTiers;
+
+export const SHARD_PLUGINS = DEFAULT_SHARDS_MANIFEST.shardPlugins;
 
 export const MACOS_RELEASE1_SHARDS = Object.freeze([
   'foundation',
@@ -279,10 +312,26 @@ function applyShardFilter(candidatesByOs, requestedShards, scopeLabel) {
  * Fails closed when osFilter is invalid or any requested shard ID is absent from the
  * active OS shard list(s).
  */
-export function selectMatrix({ osFilter = 'all', shardFilter, tierFilter = 'all', allShards = ALL_SHARDS, shardTiers = SHARD_TIERS } = {}) {
+export function selectMatrix({
+  osFilter = 'all',
+  shardFilter,
+  tierFilter = 'all',
+  allShards = ALL_SHARDS,
+  shardTiers = SHARD_TIERS,
+  shardPlugins = SHARD_PLUGINS,
+  excludeExcludedPlugins = false,
+  excludedPlugins = null,
+} = {}) {
   const normalizedOs = normalizeOsFilter(osFilter);
   const requested = parseShardFilter(shardFilter);
-  const tierShards = applyTierFilter(allShards, tierFilter, shardTiers);
+  let tierShards = applyTierFilter(allShards, tierFilter, shardTiers);
+  if (excludeExcludedPlugins) {
+    const excluded = excludedPlugins instanceof Set ? excludedPlugins : loadExcludedPlugins();
+    tierShards = tierShards.filter((shard) => {
+      const pluginId = shardPlugins[shard];
+      return !(shardTiers[shard] === 'plugin' && pluginId && excluded.has(pluginId));
+    });
+  }
 
   const active = {};
   if (normalizedOs === 'all' || normalizedOs === 'linux') {
@@ -535,7 +584,14 @@ function runMatrixCli(flags) {
   if (flags.os !== undefined) {
     const osName = String(flags.os).trim().toLowerCase();
     // Validate --os before comparing against --os-filter.
-    const tierShards = applyTierFilter(ALL_SHARDS, flags['tier-filter']);
+    let tierShards = applyTierFilter(ALL_SHARDS, flags['tier-filter']);
+    if (flags['exclude-excluded-plugins']) {
+      const excluded = loadExcludedPlugins();
+      tierShards = tierShards.filter((shard) => {
+        const pluginId = SHARD_PLUGINS[shard];
+        return !(SHARD_TIERS[shard] === 'plugin' && pluginId && excluded.has(pluginId));
+      });
+    }
     const osShards = selectShardsForOS(String(flags.os), tierShards);
     if (flags['os-filter'] !== undefined) {
       const osFilter = normalizeOsFilter(flags['os-filter']);
@@ -553,6 +609,7 @@ function runMatrixCli(flags) {
     osFilter: flags['os-filter'],
     shardFilter: flags['shard-filter'],
     tierFilter: flags['tier-filter'],
+    excludeExcludedPlugins: Boolean(flags['exclude-excluded-plugins']),
   });
 
   if (flags['github-output']) {

@@ -1271,3 +1271,99 @@ func TestManagedHostRebindsClonedKBShim(t *testing.T) {
 		t.Fatalf("source snapshot shim was mutated:\n%s", string(srcShimAfter))
 	}
 }
+
+func TestManagedHostRebindsClonedWorkspaceOverrides(t *testing.T) {
+	shaA := strings.Repeat("a", 64)
+	shaB := strings.Repeat("b", 64)
+	src := t.TempDir()
+	versionDir := filepath.Join(src, "versions", "2.122.0")
+	pkgDir := filepath.Join(versionDir, ".kb", "v2", "cache", "packages")
+	mpPkgDir := filepath.Join(versionDir, ".kb", "v2", "cache", "marketplace", "packages")
+	if err := os.MkdirAll(pkgDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(mpPkgDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, shaA+".tgz"), []byte("archive-a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mpPkgDir, shaB+".tgz"), []byte("archive-b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("versions", "2.122.0"), filepath.Join(src, "current")); err != nil {
+		t.Fatal(err)
+	}
+	origWorkspace := strings.Join([]string{
+		"packages:",
+		"  - .",
+		"overrides:",
+		"  '@kb-labs/core': file:/old/runner/.kb/v2/cache/packages/" + shaA + ".tgz",
+		"  '@kb-labs/plugin-a': file:/old/runner/.kb/v2/cache/marketplace/packages/" + shaB + ".tgz",
+		"  local-unsealed: file:/custom/local/pkg.tgz",
+		"  pinned-semver: 1.2.3",
+		"",
+	}, "\n")
+	wsPath := filepath.Join(versionDir, "pnpm-workspace.yaml")
+	if err := os.WriteFile(wsPath, []byte(origWorkspace), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+		SnapshotDir: src,
+		PortCount:   2,
+	})
+	if err != nil {
+		t.Fatalf("ProvisionManagedHost: %v", err)
+	}
+	defer func() { _ = mh.Close(context.Background()) }()
+
+	clonedActive := filepath.Join(mh.PlatformRoot, "versions", "2.122.0")
+	realCache, err := filepath.EvalSymlinks(filepath.Join(clonedActive, ".kb", "v2", "cache"))
+	if err != nil {
+		t.Fatalf("EvalSymlinks cache: %v", err)
+	}
+	rawCloned, err := os.ReadFile(filepath.Join(clonedActive, "pnpm-workspace.yaml"))
+	if err != nil {
+		t.Fatalf("read cloned pnpm-workspace.yaml: %v", err)
+	}
+	clonedStr := string(rawCloned)
+	wantA := "file:" + filepath.ToSlash(filepath.Join(realCache, "packages", shaA+".tgz"))
+	wantB := "file:" + filepath.ToSlash(filepath.Join(realCache, "marketplace", "packages", shaB+".tgz"))
+	if !strings.Contains(clonedStr, wantA) {
+		t.Fatalf("expected rebound core override %q in:\n%s", wantA, clonedStr)
+	}
+	if !strings.Contains(clonedStr, wantB) {
+		t.Fatalf("expected rebound marketplace override %q in:\n%s", wantB, clonedStr)
+	}
+	if !strings.Contains(clonedStr, "file:/custom/local/pkg.tgz") {
+		t.Fatalf("non-sealed override should be untouched:\n%s", clonedStr)
+	}
+	if !strings.Contains(clonedStr, "1.2.3") {
+		t.Fatalf("semver override should be untouched:\n%s", clonedStr)
+	}
+	if strings.Contains(clonedStr, "/old/runner/") {
+		t.Fatalf("stale runner path leaked into cloned pnpm-workspace.yaml:\n%s", clonedStr)
+	}
+	srcAfter, err := os.ReadFile(wsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(srcAfter) != origWorkspace {
+		t.Fatalf("source snapshot pnpm-workspace.yaml was mutated:\n%s", string(srcAfter))
+	}
+
+	// Missing archive in cache must fail closed.
+	missingDir := t.TempDir()
+	missingCache := filepath.Join(missingDir, ".kb", "v2", "cache", "packages")
+	if err := os.MkdirAll(missingCache, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	missingWS := "overrides:\n  '@kb-labs/missing': file:/old/runner/.kb/v2/cache/packages/" + strings.Repeat("c", 64) + ".tgz\n"
+	if err := os.WriteFile(filepath.Join(missingDir, "pnpm-workspace.yaml"), []byte(missingWS), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebindClonedWorkspaceOverrides(missingDir, missingDir); err == nil {
+		t.Fatal("expected error when sealed override archive is missing from cloned cache")
+	}
+}

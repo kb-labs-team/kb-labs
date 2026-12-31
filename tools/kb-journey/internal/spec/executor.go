@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -35,12 +36,18 @@ func (e *Executor) RunSpec(ctx context.Context, sp *JourneySpec, vars map[string
 	envMap := buildEnvMap(e.RunConfig.Env)
 
 	// Merge static spec vars with runtime vars (runtime overrides spec defaults).
+	// Sort keys so interpolation errors are reported deterministically.
 	mergedVars := make(map[string]any, len(sp.Vars)+len(vars))
 	varCtx := &interpContext{
 		env: envMap,
 	}
-	for k, v := range sp.Vars {
-		rv, err := resolveValue(v, varCtx, false)
+	varKeys := make([]string, 0, len(sp.Vars))
+	for k := range sp.Vars {
+		varKeys = append(varKeys, k)
+	}
+	sort.Strings(varKeys)
+	for _, k := range varKeys {
+		rv, err := resolveValue(sp.Vars[k], varCtx, false)
 		if err != nil {
 			return nil, fmt.Errorf("resolve vars.%s: %w", k, err)
 		}

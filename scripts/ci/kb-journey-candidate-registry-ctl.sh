@@ -7,6 +7,9 @@ action="${1:-}"
 
 HOSTS_MARKER="# kb-journey-live-gate"
 PID_FILE="$REG_WORK/registry.pid"
+CORP_PID_FILE="$REG_WORK/corp-registry.pid"
+CORP_URL_FILE="$REG_WORK/corp-registry.url"
+CORP_LOG_FILE="$REG_WORK/corp-reg-server.log"
 ALIAS_FILE="$REG_WORK/hosts.alias"
 URL_FILE="$REG_WORK/candidate-registry.url"
 LOG_FILE="$REG_WORK/reg-server.log"
@@ -37,10 +40,11 @@ PY
   rm -f "$tmp_hosts"
 }
 
-stop_registry() {
-  if [[ -f "$PID_FILE" ]]; then
+stop_pid_file() {
+  local pf="$1"
+  if [[ -f "$pf" ]]; then
     local pid
-    pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+    pid="$(cat "$pf" 2>/dev/null || true)"
     if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
       kill "$pid" 2>/dev/null || true
       for _ in $(seq 1 20); do
@@ -53,8 +57,13 @@ stop_registry() {
         kill -9 "$pid" 2>/dev/null || true
       fi
     fi
-    rm -f "$PID_FILE"
+    rm -f "$pf"
   fi
+}
+
+stop_registry() {
+  stop_pid_file "$PID_FILE"
+  stop_pid_file "$CORP_PID_FILE"
   if [[ -f "$ALIAS_FILE" ]]; then
     local alias
     alias="$(cat "$ALIAS_FILE" 2>/dev/null || true)"
@@ -195,6 +204,79 @@ PY
     printf 'KB_TEST_REGISTRY_URL=%s\n' "$announced" >> "$GITHUB_ENV"
   fi
   echo "Candidate registry ready at ${announced} (pid=${pid})"
+
+  # Query @kb-labs/commit metadata and export version + integrity for plugin isolation/registry journeys.
+  local commit_meta
+  if commit_meta="$(node -e '
+    const url = process.argv[1].replace(/\/+$/, "") + "/@kb-labs%2fcommit";
+    fetch(url).then(async (res) => {
+      if (!res.ok) {
+        process.stderr.write(`HTTP ${res.status} querying ${url}\n`);
+        process.exit(1);
+      }
+      const doc = await res.json();
+      const versions = doc && typeof doc.versions === "object" && doc.versions ? doc.versions : {};
+      const ver = (doc && doc["dist-tags"] && doc["dist-tags"].latest) || Object.keys(versions).at(-1) || "";
+      const integrity = ver && versions[ver] && versions[ver].dist && versions[ver].dist.integrity || "";
+      if (!ver) {
+        process.stderr.write(`No version found in ${url}\n`);
+        process.exit(1);
+      }
+      process.stdout.write(`${ver}\n${integrity}\n`);
+    }).catch((err) => {
+      process.stderr.write(`${err?.message || err}\n`);
+      process.exit(1);
+    });
+  ' "$announced" 2>"$REG_WORK/commit-meta.err")"; then
+    local commit_version commit_integrity
+    commit_version="$(printf '%s\n' "$commit_meta" | sed -n '1p')"
+    commit_integrity="$(printf '%s\n' "$commit_meta" | sed -n '2p')"
+    echo "Resolved @kb-labs/commit metadata: version=${commit_version} integrity=${commit_integrity:+present}"
+    if [[ -n "${GITHUB_ENV:-}" ]]; then
+      printf 'KB_CANDIDATE_COMMIT_VERSION=%s\n' "$commit_version" >> "$GITHUB_ENV"
+      if [[ -n "$commit_integrity" ]]; then
+        printf 'KB_CANDIDATE_COMMIT_INTEGRITY=%s\n' "$commit_integrity" >> "$GITHUB_ENV"
+      fi
+    fi
+  else
+    echo "::warning::Could not resolve @kb-labs/commit metadata from ${announced}: $(cat "$REG_WORK/commit-meta.err" 2>/dev/null || true)"
+  fi
+
+  # Optional second loopback npm registry for marketplace multi-registry journeys (KB_JOURNEY_CORP_REGISTRY_URL).
+  if [[ "${START_CORP_REGISTRY:-}" == "1" ]]; then
+    : > "$CORP_URL_FILE"
+    nohup node tools/release/candidate-package-registry.mjs \
+      "$REG_WORK/e2e/packages" \
+      "$REG_WORK/.journey/release/journey-candidate" \
+      "0" \
+      "${UPSTREAM_NPM_REGISTRY:-https://registry.npmjs.org}" </dev/null > "$CORP_URL_FILE" 2> "$CORP_LOG_FILE" &
+    local corp_pid=$!
+    printf '%s' "$corp_pid" > "$CORP_PID_FILE"
+    local corp_announced=""
+    for _ in $(seq 1 50); do
+      if [[ -s "$CORP_URL_FILE" ]]; then
+        corp_announced="$(head -n1 "$CORP_URL_FILE" | tr -d '[:space:]')"
+        break
+      fi
+      if ! kill -0 "$corp_pid" 2>/dev/null; then
+        echo "::error::corp candidate-package-registry.mjs exited prematurely." >&2
+        cat "$CORP_LOG_FILE" >&2 || true
+        stop_registry
+        exit 1
+      fi
+      sleep 0.2
+    done
+    if [[ -z "$corp_announced" ]]; then
+      echo "::error::Timed out waiting for corp candidate-package-registry.mjs URL." >&2
+      cat "$CORP_LOG_FILE" >&2 || true
+      stop_registry
+      exit 1
+    fi
+    if [[ -n "${GITHUB_ENV:-}" ]]; then
+      printf 'KB_JOURNEY_CORP_REGISTRY_URL=%s\n' "$corp_announced" >> "$GITHUB_ENV"
+    fi
+    echo "Corporate candidate registry ready at ${corp_announced} (pid=${corp_pid})"
+  fi
 }
 
 case "$action" in
