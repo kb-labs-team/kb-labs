@@ -149,75 +149,124 @@ test('workspace build reports task cache as unavailable when DevKit omits its su
   assert.equal(result.cache.devkit, 'unavailable');
 });
 
+async function withRemotePrebuiltDist(value, fn) {
+  const previous = process.env.REMOTE_PREBUILT_DIST;
+  if (value === undefined) {
+    delete process.env.REMOTE_PREBUILT_DIST;
+  } else {
+    process.env.REMOTE_PREBUILT_DIST = value;
+  }
+  try {
+    return await fn();
+  } finally {
+    if (previous === undefined) {
+      delete process.env.REMOTE_PREBUILT_DIST;
+    } else {
+      process.env.REMOTE_PREBUILT_DIST = previous;
+    }
+  }
+}
+
 // case: S-262.7
 test('workspace package shard uses kb-devkit and records a stage result with elapsed time', async () => {
-  let now = 1_000;
-  let invocation;
-  const result = await runStage({
-    stage: profile.packageTestStage,
-    packageNames: ['@kb-labs/core', '@kb-labs/cli'],
-    selectedPackageCount: 41,
-    shard: 3,
-    runCommand: async (command, args) => {
-      invocation = [command, args];
-      now += 250;
-      return {
-        status: 0,
-        stdout: JSON.stringify({ ok: true, data: { results: [{ Package: '@kb-labs/core', Task: 'test', OK: true }] } }),
-        stderr: '',
-      };
-    },
-    now: () => now,
-  });
+  await withRemotePrebuiltDist(undefined, async () => {
+    let now = 1_000;
+    let invocation;
+    const result = await runStage({
+      stage: profile.packageTestStage,
+      packageNames: ['@kb-labs/core', '@kb-labs/cli'],
+      selectedPackageCount: 41,
+      shard: 3,
+      runCommand: async (command, args) => {
+        invocation = [command, args];
+        now += 250;
+        return {
+          status: 0,
+          stdout: JSON.stringify({ ok: true, data: { results: [{ Package: '@kb-labs/core', Task: 'test', OK: true }] } }),
+          stderr: '',
+        };
+      },
+      now: () => now,
+    });
 
-  assert.deepEqual(invocation, ['./tools/kb-devkit/kb-devkit', ['run', 'test', '--packages', '@kb-labs/core,@kb-labs/cli', '--concurrency', '1', '--json']]);
-  assert.equal(result.name, `${profile.packageTestStage}:shard-3`);
-  assert.deepEqual(result.packages, ['@kb-labs/core', '@kb-labs/cli']);
-  assert.equal(result.status, 'pass');
-  assert.equal(result.durationMs, 250);
-  assert.equal(result.selectedPackageCount, 2);
+    assert.deepEqual(invocation, ['./tools/kb-devkit/kb-devkit', ['run', 'test', '--packages', '@kb-labs/core,@kb-labs/cli', '--concurrency', '1', '--json']]);
+    assert.equal(result.name, `${profile.packageTestStage}:shard-3`);
+    assert.deepEqual(result.packages, ['@kb-labs/core', '@kb-labs/cli']);
+    assert.equal(result.status, 'pass');
+    assert.equal(result.durationMs, 250);
+    assert.equal(result.selectedPackageCount, 2);
+  });
+});
+
+// case: S-262.7
+test('workspace package shard uses --no-deps and concurrency 2 when REMOTE_PREBUILT_DIST=1', async () => {
+  await withRemotePrebuiltDist('1', async () => {
+    let invocation;
+    const result = await runStage({
+      stage: profile.packageTestStage,
+      packageNames: ['@kb-labs/core', '@kb-labs/cli'],
+      selectedPackageCount: 2,
+      shard: 1,
+      runCommand: async (command, args) => {
+        invocation = [command, args];
+        return {
+          status: 0,
+          stdout: JSON.stringify({ ok: true, data: { results: [{ Package: '@kb-labs/core', Task: 'test', OK: true }] } }),
+          stderr: '',
+        };
+      },
+    });
+
+    assert.deepEqual(invocation, [
+      './tools/kb-devkit/kb-devkit',
+      ['run', 'test', '--packages', '@kb-labs/core,@kb-labs/cli', '--no-deps', '--concurrency', '2', '--json'],
+    ]);
+    assert.equal(result.status, 'pass');
+  });
 });
 
 // case: S-262.7
 test('remote host-app test shard builds fixture packages before running integration tests', async () => {
-  const invocations = [];
-  const result = await runStage({
-    stage: profile.packageTestStage,
-    packageNames: ['@kb-labs/host-app'],
-    selectedPackageCount: 1,
-    shard: 1,
-    runCommand: async (command, args) => {
-      invocations.push([command, args]);
-      if (args[1] === 'build') {
-        const packages = args[3].split(',');
+  await withRemotePrebuiltDist(undefined, async () => {
+    const invocations = [];
+    const result = await runStage({
+      stage: profile.packageTestStage,
+      packageNames: ['@kb-labs/host-app'],
+      selectedPackageCount: 1,
+      shard: 1,
+      runCommand: async (command, args) => {
+        invocations.push([command, args]);
+        if (args[1] === 'build') {
+          const packages = args[3].split(',');
+          return {
+            status: 0,
+            stdout: JSON.stringify({ ok: true, data: {
+              results: packages.map((Package) => ({ Package, Task: 'build', OK: true })),
+              summary: { scheduled: packages.length, cached: 0, passed: packages.length, failed: 0, blocked: 0 },
+            } }),
+            stderr: '',
+          };
+        }
         return {
           status: 0,
-          stdout: JSON.stringify({ ok: true, data: {
-            results: packages.map((Package) => ({ Package, Task: 'build', OK: true })),
-            summary: { scheduled: packages.length, cached: 0, passed: packages.length, failed: 0, blocked: 0 },
-          } }),
+          stdout: JSON.stringify({ ok: true, data: { results: [{ Package: '@kb-labs/host-app', Task: 'test', OK: true }] } }),
           stderr: '',
         };
-      }
-      return {
-        status: 0,
-        stdout: JSON.stringify({ ok: true, data: { results: [{ Package: '@kb-labs/host-app', Task: 'test', OK: true }] } }),
-        stderr: '',
-      };
-    },
-  });
+      },
+    });
 
-  assert.equal(invocations.length, 2);
-  assert.deepEqual(invocations[0].slice(0, 2), [
-    './tools/kb-devkit/kb-devkit',
-    ['run', 'build', '--packages', invocations[0][1][3], '--concurrency', '2', '--json'],
-  ]);
-  assert.match(invocations[0][1][3], /@kb-labs\/commit/);
-  assert.match(invocations[0][1][3], /@kb-labs\/adapters-fs/);
-  assert.deepEqual(invocations[1], [
-    './tools/kb-devkit/kb-devkit', ['run', 'test', '--packages', '@kb-labs/host-app', '--concurrency', '1', '--json'],
-  ]);
-  assert.equal(result.status, 'pass');
+    assert.equal(invocations.length, 2);
+    assert.deepEqual(invocations[0].slice(0, 2), [
+      './tools/kb-devkit/kb-devkit',
+      ['run', 'build', '--packages', invocations[0][1][3], '--concurrency', '2', '--json'],
+    ]);
+    assert.match(invocations[0][1][3], /@kb-labs\/commit/);
+    assert.match(invocations[0][1][3], /@kb-labs\/adapters-fs/);
+    assert.deepEqual(invocations[1], [
+      './tools/kb-devkit/kb-devkit', ['run', 'test', '--packages', '@kb-labs/host-app', '--concurrency', '1', '--json'],
+    ]);
+    assert.equal(result.status, 'pass');
+  });
 });
 
 // case: S-262.7
