@@ -210,3 +210,6 @@ __pycache__/
 
 # Root Playwright test output
 /test-results/
+
+# On-demand generated test catalog (generate with `node scripts/test-catalog.mjs`)
+docs/test-catalog.md

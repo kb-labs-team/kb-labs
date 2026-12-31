@@ -336,6 +336,8 @@ describe('manifest-command-naming (0.5)', () => {
       'ops container logs',
       'ops diagnose',
       'ops history',
+      'plugin register',
+      'plugin recover',
     ]) {
       assert.deepEqual(validateManifest(manifest([{ path }])), [], path);
     }

@@ -59,3 +59,30 @@ test('nightly report includes full master CI and both journey outcomes', () => {
     assert.match(nightly.jobs[id].if, /needs\.schedule-gate\.outputs\.should_run == 'true'/, `${id} must respect schedule-gate should_run`);
   }
 });
+
+// case: S-261.12
+test('nightly grants every permission requested by jobs in reusable ci.yml', () => {
+  const rank = { none: 0, read: 1, write: 2 };
+  const nightly = workflow('nightly-user-journey.yml');
+  const ci = workflow('ci.yml');
+  const required = { ...(ci.permissions ?? {}) };
+  for (const job of Object.values(ci.jobs ?? {})) {
+    for (const [scope, level] of Object.entries(job.permissions ?? {})) {
+      if ((rank[level] ?? 0) > (rank[required[scope]] ?? 0)) {
+        required[scope] = level;
+      }
+    }
+  }
+  assert.equal(required.actions, 'write', 'ci.yml prune-caches requires actions: write');
+  for (const [label, granted] of [
+    ['nightly top-level permissions', nightly.permissions ?? {}],
+    ['nightly jobs.master-ci.permissions', nightly.jobs['master-ci'].permissions ?? {}],
+  ]) {
+    for (const [scope, level] of Object.entries(required)) {
+      assert.ok(
+        (rank[granted[scope]] ?? 0) >= (rank[level] ?? 0),
+        `${label} must grant ${scope}: ${level} (got ${granted[scope] ?? 'none'})`,
+      );
+    }
+  }
+});
