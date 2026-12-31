@@ -88,7 +88,7 @@ describe('Marketplace', () => {
   });
 
   // case: S-182.10
-  it('groups installed scope and source and opens the plugin with a separate action', () => {
+  it('opens the plugin with a separate action without inline scope or source chips', () => {
     render(
       <MemoryRouter>
         <Routes>
@@ -101,12 +101,16 @@ describe('Marketplace', () => {
         </Routes>
       </MemoryRouter>,
     );
-    const commit = screen.getByRole('link', { name: 'Commit' }).closest('article')!;
-    const files = screen.getByRole('link', { name: 'Files' }).closest('article')!;
-    expect(within(commit).getByText('Platform')).toBeDefined();
-    expect(within(commit).getByText('Local')).toBeDefined();
-    expect(within(files).getByText('Platform')).toBeDefined();
-    expect(within(files).getByText('Registry')).toBeDefined();
+    const commitLink = screen.getByRole('link', { name: 'Commit' });
+    const filesLink = screen.getByRole('link', { name: 'Files' });
+    expect(commitLink.getAttribute('href')).toBe('/details');
+    expect(filesLink.getAttribute('href')).toBe('/files');
+    const commit = commitLink.closest('article')!;
+    const files = filesLink.closest('article')!;
+    expect(within(commit).queryByText('Platform')).toBeNull();
+    expect(within(commit).queryByText('Local')).toBeNull();
+    expect(within(files).queryByText('Platform')).toBeNull();
+    expect(within(files).queryByText('Registry')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     expect(screen.getByText('Commit workspace')).toBeDefined();
   });
@@ -135,10 +139,13 @@ describe('Marketplace', () => {
       id: '@kb-labs/workspace-plugin', version: '', source: 'workspace',
       primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
     }]);
-    expect(await screen.findByRole('link', { name: 'Workspace Plugin' })).toBeDefined();
-    expect(screen.getAllByText('Platform').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('switch')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
+    const link = await screen.findByRole('link', { name: 'Workspace Plugin' });
+    const row = link.closest('article')!;
+    expect(link.getAttribute('href')).toContain('scope=platform');
+    expect(within(row).getByText('Platform-managed')).toBeDefined();
+    expect(within(row).queryByRole('switch')).toBeNull();
+    expect(within(row).queryByRole('button', { name: 'Remove' })).toBeNull();
+    expect(within(row).queryByRole('button', { name: 'More actions for Workspace Plugin' })).toBeNull();
   });
 
   // case: S-182.16
@@ -149,8 +156,10 @@ describe('Marketplace', () => {
         primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
       }],
     });
-    const row = (await screen.findByRole('link', { name: 'Commit' })).closest('article')!;
-    expect(within(row).getByText('Platform')).toBeDefined();
+    const link = await screen.findByRole('link', { name: 'Commit' });
+    const row = link.closest('article')!;
+    expect(link.getAttribute('href')).toContain('scope=platform');
+    expect(within(row).getByText('Platform-managed')).toBeDefined();
     expect(within(row).queryByRole('switch')).toBeNull();
     expect(within(row).queryByRole('button', { name: 'More actions for Commit' })).toBeNull();
     expect(screen.queryByText('No plugins installed')).toBeNull();
@@ -169,14 +178,17 @@ describe('Marketplace', () => {
     });
     const links = await screen.findAllByRole('link', { name: 'Commit' });
     expect(links).toHaveLength(2);
-    const projectRow = links[0]!.closest('article')!;
-    const platformRow = links[1]!.closest('article')!;
-    expect(within(projectRow).getByText('Project')).toBeDefined();
+    const projectLink = links[0]!;
+    const platformLink = links[1]!;
+    const projectRow = projectLink.closest('article')!;
+    const platformRow = platformLink.closest('article')!;
+    expect(projectLink.getAttribute('href')).toContain('scope=project');
     expect(within(projectRow).getByText('Overrides platform')).toBeDefined();
     expect(within(projectRow).getByRole('switch')).toBeDefined();
     expect(within(projectRow).getByRole('button', { name: 'More actions for Commit' })).toBeDefined();
-    expect(within(platformRow).getByText('Platform')).toBeDefined();
+    expect(platformLink.getAttribute('href')).toContain('scope=platform');
     expect(within(platformRow).getByText('Overridden by project')).toBeDefined();
+    expect(within(platformRow).getByText('Platform-managed')).toBeDefined();
   });
 
   // case: S-182.16
@@ -188,8 +200,10 @@ describe('Marketplace', () => {
         primaryKind: 'plugin', provides: ['plugin'], enabled: true, scope: 'platform',
       }],
     });
-    const row = (await screen.findByRole('link', { name: 'Agents' })).closest('article')!;
-    expect(within(row).getByText('Platform')).toBeDefined();
+    const link = await screen.findByRole('link', { name: 'Agents' });
+    const row = link.closest('article')!;
+    expect(link.getAttribute('href')).toContain('scope=platform');
+    expect(within(row).getByText('Platform-managed')).toBeDefined();
     expect(within(row).queryByRole('switch')).toBeNull();
     expect(within(row).queryByRole('button', { name: 'More actions for Agents' })).toBeNull();
     expect(screen.queryByText('Select a project to view installed plugins.')).toBeNull();
@@ -286,7 +300,7 @@ describe('Marketplace', () => {
   });
 
   // case: S-342.9
-  it('shows Installed and Manage instead of disabled Install for already-installed platform plugins on Discover', async () => {
+  it('shows Platform-managed status and detail link instead of Install for already-installed platform plugins on Discover', async () => {
     const sources = {
       projects: { listProjects: vi.fn().mockResolvedValue([{ id: 'project-a', name: 'Project A' }]) },
       projectPlugins: { listPlugins: vi.fn().mockResolvedValue([]) },
@@ -329,8 +343,10 @@ describe('Marketplace', () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByText('Platform-managed')).toBeDefined();
-    const card = screen.getByRole('link', { name: 'Agent System' }).closest('article')!;
-    expect(within(card).getByRole('button', { name: 'Manage' })).toBeDefined();
+    const link = screen.getByRole('link', { name: 'Agent System' });
+    const card = link.closest('article')!;
+    expect(link.getAttribute('href')).toContain('/marketplace/package/@kb-labs/agents');
+    expect(within(card).queryByRole('button', { name: 'Manage' })).toBeNull();
     expect(within(card).queryByRole('button', { name: /Install/i })).toBeNull();
   });
 

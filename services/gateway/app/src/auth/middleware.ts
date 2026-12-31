@@ -110,7 +110,7 @@ export function isPlatformPublicRoute(
 
 function isRegistryPublicReadRoute(routePath: string): boolean {
   const path = routePath.replace(/\/+$/, '') || '/';
-  const publicReads = '(?:resolve|packages|packages/[^/]+/[^/]+(?:/stats|/channels|/[^/]+/tarball)?)';
+  const publicReads = '(?:resolve|packages|packages/[^/]+/[^/]+(?:/stats|/channels|/versions|/[^/]+/tarball)?)';
   const apiReads = `api/v1/${publicReads}`;
   return new RegExp(`^/api/v1/registry/${publicReads}$`).test(path) ||
     new RegExp(`^/api/v1/marketplace-registry/${apiReads}$`).test(path) ||
