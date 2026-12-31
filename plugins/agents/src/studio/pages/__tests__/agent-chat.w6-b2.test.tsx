@@ -598,3 +598,213 @@ it('retries the runner list after a failure and allows Codex with Ask', async ()
   expect(screen.getByText('Codex uses the selected KB Labs tool permissions.')).toBeVisible();
   expect(button('Tool access')).toHaveTextContent('Ask');
 });
+
+// case: S-413.3
+it('unifies Read-only inside Tool access, hides command permissions and Open Activity, and sends read-only profile', async () => {
+  const page = () => <MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>;
+  render(page());
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Tool access'));
+  expect(screen.queryByRole('link', { name: 'Open Activity' })).toBeNull();
+  expect(await screen.findByRole('button', { name: 'Manage command permissions' })).toBeInTheDocument();
+  const readOnlyRadio = await screen.findByRole('radio', { name: 'Read-only' });
+  await user.click(readOnlyRadio.closest('label') ?? readOnlyRadio);
+  expect(button('Tool access')).toHaveTextContent('Read-only');
+  expect(screen.queryByRole('button', { name: 'Manage command permissions' })).toBeNull();
+  mutate.mockResolvedValueOnce({ sessionId, runId, userTurn });
+  enter('Inspect repo safely');
+  expect(await screen.findByRole('heading', { name: 'First chat' })).toBeVisible();
+  expect(mutate.mock.calls.at(-1)?.[2]).toMatchObject({ accessProfileId: 'read-only' });
+});
+
+// case: S-475.11
+it('renders flat model options with context windows for Codex CLI without a nested combobox', async () => {
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        supportsTierRouting: true, supportsAutoEscalation: true, supportsResponseMode: true, supportsCompaction: true,
+        supportsModelSelection: false, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'codex', label: 'Codex CLI', kind: 'cli', implemented: true, available: true, enabled: true,
+        supportsTierRouting: false, supportsAutoEscalation: false, supportsResponseMode: false, supportsCompaction: false,
+        supportsModelSelection: true, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'full'],
+        defaultModel: 'gpt-6.3-astra', defaultEffort: 'medium',
+        models: [
+          { id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', defaultEffort: 'low', supportedEfforts: ['low', 'medium', 'high', 'persistent'], contextWindow: 272000 },
+          { id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', defaultEffort: 'low', supportedEfforts: ['low', 'medium', 'high'], contextWindow: 500000 },
+        ],
+      },
+    ],
+  });
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('Codex CLI'));
+  expect(screen.queryByRole('combobox')).toBeNull();
+  const solOption = await screen.findByRole('option', { name: /GPT-6\.2-Sol.*500K/ });
+  expect(screen.getByRole('radio', { name: 'persistent' })).toBeVisible();
+  await user.click(solOption);
+  expect(solOption).toHaveAttribute('aria-selected', 'true');
+  expect(screen.queryByRole('radio', { name: 'persistent' })).toBeNull();
+  expect(button('Model settings')).toHaveTextContent('GPT-6.2-Sol · medium');
+});
+
+// case: S-478.2, S-478.8
+it('renders inline plugin surfaces via UISurfaceSlot and inserts draft text without auto-sending', async () => {
+  const { StudioSurfaceHostProvider } = await import('@kb-labs/sdk/studio');
+  const surface = {
+    schema: 'kb.studio-surface/1' as const,
+    instanceId: 'agent-desk:br_1',
+    provider: 'plugin' as const,
+    ownerId: '@kb-labs/agent-desk',
+    surfaceId: 'agent-desk.session-card',
+    propsVersion: 1,
+    placement: 'inline' as const,
+    props: { sessionId: 'br_1', url: 'http://localhost:3040/p/agent' },
+    fallback: { title: 'Agent Desk', summary: 'http://localhost:3040/p/agent' },
+  };
+  data.set(base + '/turns', {
+    turns: [{
+      id: 'assistant-surface',
+      type: 'assistant',
+      sequence: 2,
+      startedAt: stamp,
+      completedAt: stamp,
+      status: 'completed',
+      metadata: { agentId: 'orchestrator', runId },
+      steps: [
+        {
+          id: 'tool-1',
+          type: 'tool_use',
+          timestamp: stamp,
+          toolName: 'agent-desk:open',
+          input: { url: 'http://localhost:3040/p/agent' },
+          status: 'done',
+          success: true,
+          metadata: { surfaces: [surface] },
+        },
+        { id: 'txt-1', type: 'text', timestamp: stamp, role: 'assistant', content: 'Opened browser session.' },
+      ],
+    }],
+    total: 1,
+  });
+  const user = userEvent.setup({ delay: null });
+  render(
+    <StudioSurfaceHostProvider renderSurface={({ descriptor, bridge }) => (
+      <div data-testid="mounted-surface">
+        <span>{descriptor.surfaceId}</span>
+        <button type="button" onClick={() => bridge?.insertDraft?.('Checked ' + String(descriptor.props.url))}>
+          Insert draft
+        </button>
+      </div>
+    )}>
+      <MemoryRouter initialEntries={['/p/agent?session=' + sessionId]}>
+        <AgentsPage />
+      </MemoryRouter>
+    </StudioSurfaceHostProvider>,
+  );
+  expect(await screen.findByTestId('mounted-surface')).toHaveTextContent('agent-desk.session-card');
+  await user.click(screen.getByRole('button', { name: 'Insert draft' }));
+  expect(composer()).toHaveValue('Checked http://localhost:3040/p/agent');
+  expect(mutate).not.toHaveBeenCalled();
+});
+
+// case: S-478.2
+it('docks multiple plugin surfaces as tabs inside RightInspector and switches cleanly', async () => {
+  const { StudioSurfaceHostProvider } = await import('@kb-labs/sdk/studio');
+  const surfaceA = {
+    schema: 'kb.studio-surface/1' as const,
+    instanceId: 'agent-desk:br_1',
+    provider: 'plugin' as const,
+    ownerId: '@kb-labs/agent-desk',
+    surfaceId: 'agent-desk.session-card',
+    propsVersion: 1,
+    placement: 'inline' as const,
+    props: { sessionId: 'br_1' },
+    fallback: { title: 'Stand Desktop' },
+  };
+  const surfaceB = {
+    schema: 'kb.studio-surface/1' as const,
+    instanceId: 'agent-desk:br_2',
+    provider: 'plugin' as const,
+    ownerId: '@kb-labs/agent-desk',
+    surfaceId: 'agent-desk.session-card',
+    propsVersion: 1,
+    placement: 'inline' as const,
+    props: { sessionId: 'br_2' },
+    fallback: { title: 'Stand Mobile' },
+  };
+  data.set(base + '/turns', {
+    turns: [{
+      id: 'assistant-multi-surface',
+      type: 'assistant',
+      sequence: 2,
+      startedAt: stamp,
+      completedAt: stamp,
+      status: 'completed',
+      metadata: { agentId: 'orchestrator', runId },
+      steps: [
+        {
+          id: 'tool-1',
+          type: 'tool_use',
+          timestamp: stamp,
+          toolName: 'agent-desk:open',
+          input: {},
+          status: 'done',
+          success: true,
+          metadata: { surfaces: [surfaceA, surfaceB] },
+        },
+        { id: 'txt-1', type: 'text', timestamp: stamp, role: 'assistant', content: 'Opened two sessions.' },
+      ],
+    }],
+    total: 1,
+  });
+  const user = userEvent.setup({ delay: null });
+  render(
+    <StudioSurfaceHostProvider renderSurface={({ descriptor, placement, bridge }) => {
+      const effectivePlacement = placement ?? descriptor.placement;
+      if (effectivePlacement === 'inspector') {
+        return (
+          <div data-testid="inspector-surface">
+            {descriptor.instanceId} ({effectivePlacement})
+          </div>
+        );
+      }
+      return (
+        <button type="button" onClick={() => bridge?.openInspector?.(descriptor)}>
+          Dock {descriptor.fallback?.title ?? descriptor.instanceId}
+        </button>
+      );
+    }}>
+      <MemoryRouter initialEntries={['/p/agent?session=' + sessionId]}>
+        <AgentsPage />
+      </MemoryRouter>
+    </StudioSurfaceHostProvider>,
+  );
+
+  await user.click(await screen.findByRole('button', { name: 'Dock Stand Desktop' }));
+  expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_1 (inspector)');
+
+  await user.click(screen.getByRole('button', { name: 'Dock Stand Mobile' }));
+  expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_2 (inspector)');
+
+  // Both widget tabs coexist in the inspector tab strip
+  const widgetTabA = screen.getByRole('tab', { name: 'Stand Desktop' });
+  const widgetTabB = screen.getByRole('tab', { name: 'Stand Mobile' });
+  expect(widgetTabB).toHaveAttribute('aria-selected', 'true');
+  expect(widgetTabA).toHaveAttribute('aria-selected', 'false');
+
+  // Switch back to core Changes tab, then back to Stand Desktop widget tab
+  await user.click(screen.getByRole('tab', { name: 'Changes' }));
+  expect(screen.queryByTestId('inspector-surface')).toBeNull();
+  await user.click(widgetTabA);
+  expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_1 (inspector)');
+
+  // Close Stand Desktop tab — automatically falls back to Stand Mobile
+  await user.click(screen.getByRole('button', { name: 'Close Stand Desktop' }));
+  expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_2 (inspector)');
+  expect(screen.queryByRole('tab', { name: 'Stand Desktop' })).toBeNull();
+});

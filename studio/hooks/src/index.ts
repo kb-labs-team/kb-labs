@@ -61,6 +61,18 @@ export {
   type StudioHostNotification,
   type StudioHostPlatform,
 } from './use-host-bridge.js';
+export {
+  StudioSurfaceProvider,
+  StudioSurfaceHostProvider,
+  useStudioSurface,
+  useStudioSurfaceHost,
+  UISurfaceSlot,
+  type StudioSurfaceAttention,
+  type StudioSurfaceHostBridge,
+  type StudioSurfaceContextValue,
+  type StudioSurfaceSlotProps,
+  type StudioSurfaceHostRenderer,
+} from './surface-context.js';
 
 // Ant Design theme adapter — for wrapping plugin pages with studio theme
 export { createStudioTheme, getAntDesignTokens, getAntDesignComponents, getThemeAlgorithm } from './theme-adapter.js';

@@ -22,6 +22,10 @@ import { createAgentActivityPublisher } from '../../activity/agent-activity.js';
 import { selectInitialTier } from '../../model-routing.js';
 import { validateEffort } from '../../rest/model-capabilities.js';
 import { approvePlan, approvedExecutionTask, isApprovedRevision, readPlanSpec } from '../../rest/plan-revision.js';
+import { SessionControls } from '../../rest/session-controls.js';
+import { isSecuredMode, resolveCallerUserId } from '../../rest/handlers/operator-gate.js';
+import { assertCliBackendPermitted, getBackendCapabilities, isAgentBackendId } from '../../backends/index.js';
+import { materializeAgentWorkspace } from '../../workspace/agent-workspace.js';
 import type { TaskSpec } from '../../contracts/index.js';
 import { createEventRenderer, createMinimalRenderer, createDetailedRenderer, createDebugRenderer } from '../ui/index.js';
 
@@ -56,6 +60,12 @@ type RunInput = {
   timeout?: number;
   /** Override token budget (e.g. 300000 for heavy tasks). Overrides config value. */
   budget?: number;
+  /** Execution backend: native, codex, or claude. */
+  backend?: string;
+  /** Execute task inside an isolated Git worktree. */
+  worktree?: boolean;
+  /** Optional Git ref to base an isolated worktree on. */
+  'source-ref'?: string;
   /** Output structured JSON instead of human-readable output. */
   json?: boolean;
   argv?: string[];
@@ -111,8 +121,70 @@ export default defineCommand({
         debug: debugRaw = false,
         timeout: timeoutSeconds,
         budget: budgetOverride,
+        backend: requestedBackend,
+        worktree: worktreeRaw = false,
+        'source-ref': sourceRef,
         json: jsonOutput = false,
       } = flags;
+
+      if (requestedBackend !== undefined && !isAgentBackendId(requestedBackend)) {
+        return {
+          ok: false,
+          error: {
+            code: 'KB_RUNTIME_INPUT_INVALID',
+            message: `Invalid execution backend "${requestedBackend}".`,
+            hint: 'Use --backend native (or codex/claude where supported).',
+          },
+        };
+      }
+      if (requestedBackend && requestedBackend !== 'native') {
+        try {
+          assertCliBackendPermitted(getBackendCapabilities(requestedBackend), {
+            securedMode: isSecuredMode(ctx),
+            mode,
+            toolPolicyMode: toolPolicy,
+            accessProfileId: 'all',
+          });
+        } catch (error) {
+          return {
+            ok: false,
+            error: {
+              code: 'KB_AUTH_FORBIDDEN',
+              message: error instanceof Error ? error.message : 'Requested backend is not permitted in this mode.',
+            },
+          };
+        }
+        return {
+          ok: false,
+          error: {
+            code: 'KB_BACKEND_UNSUPPORTED_IN_CLI',
+            message: `CLI agent:run currently executes with the native runner; backend "${requestedBackend}" is not yet wired for CLI execution.`,
+            hint: 'Run with --backend native or start a Studio chat with this runner.',
+          },
+        };
+      }
+
+      const useWorktree = parseBooleanFlag(worktreeRaw, false) || Boolean(sourceRef);
+      if (useWorktree && sessionId) {
+        return {
+          ok: false,
+          error: {
+            code: 'KB_RUNTIME_INPUT_INVALID',
+            message: 'Choose --worktree when starting a new session.',
+            hint: 'Omit --session-id when using --worktree or --source-ref.',
+          },
+        };
+      }
+      if (useWorktree && !ctx.api?.workspace) {
+        return {
+          ok: false,
+          error: {
+            code: 'KB_RUNTIME_UNAVAILABLE',
+            message: 'Isolated Git worktree API is unavailable in this CLI environment.',
+            hint: 'Run without --worktree or execute inside a workspace-enabled host.',
+          },
+        };
+      }
 
       if (!['auto', 'small', 'medium', 'large'].includes(requestedTier) || !['default', 'low', 'medium', 'high'].includes(requestedEffort)) {
         return { ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID', message: 'Invalid model tier or reasoning effort.',
@@ -299,6 +371,10 @@ export default defineCommand({
         const activity = useActivity();
         activityPublisher = createAgentActivityPublisher(activity, runId);
         const sessionManager = ctx ? createProjectSessionManager(ctx as unknown as PluginContextV3, workingDir) : new SessionManager(workingDir);
+        const isolatedWorkspace = useWorktree && ctx.api?.workspace
+          ? await materializeAgentWorkspace(ctx.api.workspace, workingDir, runId, sourceRef)
+          : undefined;
+        const executionWorkingDir = isolatedWorkspace?.rootPath ?? workingDir;
         let effectiveSessionId = sessionId as string | undefined;
 
         // Ensure session exists for consistent history/memory behavior in CLI path.
@@ -307,8 +383,13 @@ export default defineCommand({
             mode,
             task,
             agentId: 'cli-agent',
+            workspaceOwnerRunId: isolatedWorkspace?.ownerRunId,
           });
           effectiveSessionId = createdSession.id;
+          await SessionControls.saveProvenance(workingDir, effectiveSessionId, {
+            ownerUserId: resolveCallerUserId(ctx),
+            origin: { kind: 'cli' },
+          });
         } else {
           const existing = await sessionManager.loadSession(effectiveSessionId);
           if (!existing) {
@@ -317,8 +398,13 @@ export default defineCommand({
               task,
               agentId: 'cli-agent',
               sessionId: effectiveSessionId,
+              workspaceOwnerRunId: isolatedWorkspace?.ownerRunId,
             });
             effectiveSessionId = createdSession.id;
+            await SessionControls.saveProvenance(workingDir, effectiveSessionId, {
+              ownerUserId: resolveCallerUserId(ctx),
+              origin: { kind: 'cli' },
+            });
           }
         }
 
@@ -339,7 +425,7 @@ export default defineCommand({
         // Persist user turn first so timeline ordering is deterministic.
         await sessionManager.createUserTurn(effectiveSessionId, executionTask, runId);
 
-        runTools = await openRunTools(ctx, { workingDir, task, sessionId: effectiveSessionId, runId });
+        runTools = await openRunTools(ctx, { workingDir: executionWorkingDir, task, sessionId: effectiveSessionId, runId });
         const toolRegistry = runTools.registry;
         const agentsConfig = await useConfig<AgentsPluginConfig>();
         const effectiveBudget = typeof budgetOverride === 'number' && budgetOverride > 0
@@ -381,7 +467,7 @@ export default defineCommand({
                   });
               };
               const specConfig: AgentConfig = {
-                workingDir,
+                workingDir: executionWorkingDir,
                 tenantId: ctx.tenantId,
                 projectId: ctx.projectId,
                 documentDatabase: ctx.platform?.documentDatabase,
@@ -460,7 +546,7 @@ export default defineCommand({
         // Create agent config with event callback
         const config: AgentConfig = {
           runId,
-          workingDir,
+          workingDir: executionWorkingDir,
           tenantId: ctx.tenantId,
           projectId: ctx.projectId,
           documentDatabase: ctx.platform?.documentDatabase,

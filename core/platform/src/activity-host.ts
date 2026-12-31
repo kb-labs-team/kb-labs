@@ -63,6 +63,15 @@ export class ActivityHost implements IActivityHost {
     if (!identity.permissions.some(permission => permission === required)) {
       throw new ActivityError('FORBIDDEN', 'Activity operation is not permitted.', 'Request the required plugin permission.');
     }
+    if (operation === 'activity.interaction.open' && data.surface !== undefined) {
+      const surface = data.surface;
+      const ownerId = surface && typeof surface === 'object' && !Array.isArray(surface)
+        ? (surface as Record<string, unknown>).ownerId
+        : undefined;
+      if (typeof ownerId !== 'string' || ownerId.trim() !== identity.pluginId) {
+        throw new ActivityError('FORBIDDEN', 'Surface owner must match the authenticated plugin.', 'Publish interactions with a surface owned by your own plugin.');
+      }
+    }
     this.access.set(context, { identity, operation });
     const scoped = operation === 'activity.create'
       ? { ...data, source: identity.pluginId, parentId: data.parentId ?? identity.parentId }

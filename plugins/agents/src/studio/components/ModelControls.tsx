@@ -1,34 +1,72 @@
 import React, { useEffect, useState, type ReactNode } from 'react';
-import { UIButton, UIPopover, UITypographyText, useData, useMutateData, usePluginI18n, useUIMessage } from '@kb-labs/sdk/studio';
+import { UIButton, UIIcon, UIPopover, UITypographyText, useData, useMutateData, usePluginI18n, useUIMessage } from '@kb-labs/sdk/studio';
 
 import type { ModelCapabilities, ModelSettings } from '../../contracts/index.js';
+import type { BackendDescriptorDto } from '../hooks/useAgentHarness';
 import { supportedEfforts } from '../model-efforts';
 import { ControlChoices, ControlMenu, ControlTrigger } from './WorkspaceControls';
 import styles from './ModelControls.module.css';
 export type { ModelSettings } from '../../contracts/index.js';
 export type ModelTier = ModelSettings['tier'];
-export function ModelControls({ sessionId, value, onChange, disabled, children, open: controlledOpen, onOpenChange }: {
+
+function formatWindowTokens(tokens: number | undefined): string | null {
+  if (!tokens || !Number.isFinite(tokens) || tokens <= 0) { return null; }
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`;
+  }
+  return `${Math.round(tokens / 1000)}K`;
+}
+
+export function ModelControls({
+  sessionId,
+  value,
+  onChange,
+  disabled,
+  header,
+  children,
+  open: controlledOpen,
+  onOpenChange,
+  runner,
+  externalModel,
+  onExternalModel,
+  externalEffort,
+  onExternalEffort,
+}: {
   sessionId: string | null;
   value: ModelSettings;
   onChange: (value: ModelSettings) => void;
   disabled: boolean;
+  header?: ReactNode;
   children?: ReactNode;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  runner?: BackendDescriptorDto;
+  externalModel?: string;
+  onExternalModel?: (model: string) => void;
+  externalEffort?: string;
+  onExternalEffort?: (effort: string) => void;
 }) {
   const { t } = usePluginI18n('@kb-labs/agents');
   const [localOpen, setLocalOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
   const setOpen = (next: boolean) => { setLocalOpen(next); onOpenChange?.(next); };
   const [messageApi, holder] = useUIMessage();
-  const capabilities = useData<ModelCapabilities>('/v1/plugins/agents/models/capabilities', { enabled: open });
+
+  const isExternal = Boolean(runner && runner.id !== 'native');
+  const supportsTierRouting = !isExternal || runner?.supportsTierRouting === true;
+  const supportsModelSelection = isExternal && runner?.supportsModelSelection === true;
+  const supportsEffortSelection = isExternal && runner?.supportsEffortSelection === true;
+
+  const capabilities = useData<ModelCapabilities>('/v1/plugins/agents/models/capabilities', { enabled: open && supportsTierRouting });
   const settings = useData<{ modelSettings: ModelSettings }>(
-    `/v1/plugins/agents/sessions/${sessionId ?? ''}/settings`, { enabled: !!sessionId });
+    `/v1/plugins/agents/sessions/${sessionId ?? ''}/settings`, { enabled: !!sessionId && supportsTierRouting });
   const save = useMutateData<ModelSettings, { session: { modelSettings: ModelSettings } }>(
     `/v1/plugins/agents/sessions/${sessionId ?? ''}/settings`, 'PATCH');
+
   useEffect(() => {
-    if (settings.data?.modelSettings) { onChange(settings.data.modelSettings); }
-  }, [settings.data, onChange]);
+    if (supportsTierRouting && settings.data?.modelSettings) { onChange(settings.data.modelSettings); }
+  }, [supportsTierRouting, settings.data, onChange]);
+
   const changeTier = (tier: ModelTier) => {
     const efforts = supportedEfforts(capabilities.data, tier);
     void change({ tier, effort: efforts.includes(value.effort) ? value.effort : 'default' });
@@ -48,30 +86,136 @@ export function ModelControls({ sessionId, value, onChange, disabled, children, 
     const suffix = effort[0]!.toUpperCase() + effort.slice(1);
     return t(`model.effort${suffix}`, undefined, effort);
   };
+
+  const models = runner?.models ?? [];
+  const activeModelId = externalModel ?? runner?.defaultModel ?? models[0]?.id;
+  const activeModelObj = models.find((m) => m.id === activeModelId);
+  const externalEfforts = activeModelObj?.supportedEfforts ?? [];
+  const preferredRunnerEffort = runner?.defaultEffort
+    && (!externalEfforts.length || externalEfforts.includes(runner.defaultEffort))
+    ? runner.defaultEffort
+    : undefined;
+  const activeEffort = externalEffort ?? preferredRunnerEffort ?? activeModelObj?.defaultEffort;
+  const activeWindowLabel = formatWindowTokens(activeModelObj?.contextWindow);
+
+  const triggerText = isExternal
+    ? [
+        activeModelObj?.label ?? activeModelId ?? runner?.label ?? 'CLI',
+        supportsEffortSelection && activeEffort ? activeEffort : null,
+      ].filter(Boolean).join(' · ')
+    : [
+        value.tier === 'auto' ? t('model.tierAutoShort', undefined, 'Auto') : tierLabel(value.tier),
+        value.effort !== 'default' ? effortLabel(value.effort) : null,
+      ].filter(Boolean).join(' · ');
+
   return <>
     {holder}
     <UIPopover trigger="click" placement="topLeft" open={open} onOpenChange={setOpen} content={
       <ControlMenu>
-        {capabilities.isLoading && <UITypographyText>{t('model.loading', undefined, 'Loading model capabilities…')}</UITypographyText>}
-        {capabilities.isError && <UIButton onClick={() => void capabilities.refetch()}>{t('model.retry', undefined, 'Retry model settings')}</UIButton>}
-        {capabilities.data && <>
-          <ControlChoices label={t('model.tierLabel', undefined, 'Model tier')} value={value.tier}
-            options={capabilities.data.tiers.map(tier => ({ value: tier, label: tierLabel(tier) }))}
-            onChange={tier => changeTier(tier as ModelTier)} />
-          {supportedEfforts(capabilities.data, value.tier).length > 1
-            ? <ControlChoices label={t('model.effortLabel', undefined, 'Reasoning effort')} value={value.effort}
-                options={supportedEfforts(capabilities.data, value.tier).map(effort => ({ value: effort, label: effortLabel(effort) }))}
-                onChange={effort => void change({ ...value, effort: effort as ModelSettings['effort'] })} />
-            : <div className={styles.defaultRow}>
-                <UITypographyText type="secondary" className={styles.defaultLabel}>{t('model.effortLabel', undefined, 'Reasoning effort')}</UITypographyText>
-                <UITypographyText className={styles.defaultValue}>{t('model.providerDefault', undefined, 'Provider default')}</UITypographyText>
-              </div>}
-        </>}
+        {header}
+        {supportsTierRouting && (
+          <>
+            {capabilities.isLoading && <UITypographyText>{t('model.loading', undefined, 'Loading model capabilities…')}</UITypographyText>}
+            {capabilities.isError && <UIButton onClick={() => void capabilities.refetch()}>{t('model.retry', undefined, 'Retry model settings')}</UIButton>}
+            {capabilities.data && <>
+              <ControlChoices label={t('model.tierLabel', undefined, 'Model tier')} value={value.tier}
+                options={capabilities.data.tiers.map(tier => ({ value: tier, label: tierLabel(tier) }))}
+                onChange={tier => changeTier(tier as ModelTier)} />
+              {supportedEfforts(capabilities.data, value.tier).length > 1 && (
+                <ControlChoices label={t('model.effortLabel', undefined, 'Reasoning effort')} value={value.effort}
+                  options={supportedEfforts(capabilities.data, value.tier).map(effort => ({ value: effort, label: effortLabel(effort) }))}
+                  onChange={effort => void change({ ...value, effort: effort as ModelSettings['effort'] })} />
+              )}
+            </>}
+          </>
+        )}
+        {supportsModelSelection && (
+          <div className={styles.externalSection}>
+            {models.length > 0 ? (
+              <div className={styles.fieldGroup}>
+                <UITypographyText type="secondary" className={styles.defaultLabel}>
+                  {t('model.tierLabel', undefined, 'Model')}
+                </UITypographyText>
+                <div role="listbox" aria-label={t('model.tierLabel', undefined, 'Model')} className={styles.modelList}>
+                  {models.map((m) => {
+                    const selected = m.id === activeModelId;
+                    const win = formatWindowTokens(m.contextWindow);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        disabled={disabled}
+                        onClick={() => {
+                          onExternalModel?.(m.id);
+                          if (m.supportedEfforts?.length && activeEffort && !m.supportedEfforts.includes(activeEffort)) {
+                            onExternalEffort?.(m.defaultEffort ?? m.supportedEfforts[0]!);
+                          }
+                        }}
+                        className={`${styles.modelOption} ${selected ? styles.modelOptionActive : ''}`}
+                      >
+                        <span className={styles.modelOptionName}>{m.label}</span>
+                        <span className={styles.modelOptionMeta}>
+                          {win && <span className={styles.modelOptionWindow}>{win}</span>}
+                          <span className={styles.modelOptionCheck} aria-hidden="true">
+                            {selected ? <UIIcon name="CheckOutlined" size="xs" /> : null}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className={styles.defaultRow}>
+                <UITypographyText type="secondary" className={styles.defaultLabel}>
+                  {t('model.tierLabel', undefined, 'Model')}
+                </UITypographyText>
+                <UITypographyText className={styles.defaultValue}>
+                  {activeModelId ?? t('model.providerDefault', undefined, 'Provider default')}
+                </UITypographyText>
+              </div>
+            )}
+
+            {supportsEffortSelection && externalEfforts.length > 1 && (
+              <div className={styles.fieldGroup}>
+                <UITypographyText type="secondary" className={styles.defaultLabel}>
+                  {t('model.effortLabel', undefined, 'Effort')}
+                </UITypographyText>
+                <div role="radiogroup" aria-label={t('model.effortLabel', undefined, 'Effort')} className={styles.effortPills}>
+                  {externalEfforts.map((lvl) => {
+                    const selected = activeEffort === lvl;
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        disabled={disabled}
+                        onClick={() => onExternalEffort?.(lvl)}
+                        className={`${styles.effortPill} ${selected ? styles.effortPillActive : ''}`}
+                      >
+                        {lvl}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {models.length === 0 && activeWindowLabel && (
+              <UITypographyText type="secondary" className={styles.windowHint}>
+                {t('model.contextWindowInfo', { window: activeWindowLabel }, `Context window: ${activeWindowLabel} tokens`)}
+              </UITypographyText>
+            )}
+          </div>
+        )}
         {children}
       </ControlMenu>
     }>
       <ControlTrigger label={t('model.settingsAria', undefined, 'Model settings')} icon="ThunderboltOutlined" disabled={disabled}>
-        {value.tier === 'auto' ? t('model.tierAutoTrigger', undefined, 'Model auto') : tierLabel(value.tier)} · {effortLabel(value.effort)}
+        {triggerText}
       </ControlTrigger>
     </UIPopover>
   </>;

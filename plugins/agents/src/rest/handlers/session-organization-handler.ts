@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
 import { createProjectSessionManager } from '../../core/index.js';
+import { RunManager } from '../run-manager.js';
 import { SessionControls } from '../session-controls.js';
 import { describeSession } from '../session-organization.js';
 import type { AgentSessionInfo } from '../../contracts/index.js';
@@ -52,5 +53,43 @@ export const unreadCountHandler = defineHandler({
     const ids = entries.filter(entry => entry.isDirectory() && /^[a-zA-Z0-9_-]{1,200}$/.test(entry.name)).map(entry => entry.name);
     const states = await Promise.all(ids.map(id => SessionControls.read(ctx.cwd, id)));
     return { count: states.filter(state => state.unread && !state.archived).length };
+  },
+});
+
+/**
+ * Actionable attention count (`S-365.9`): ONLY `waitingApproval`, `failed`, or
+ * `interrupted` non-archived sessions — never passive `running` or passive `unread`.
+ */
+export const attentionCountHandler = defineHandler({
+  async execute(ctx: PluginContextV3) {
+    const root = join(ctx.cwd, '.kb', 'agents', 'sessions');
+    let entries;
+    try { entries = await fs.readdir(root, { withFileTypes: true }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return { count: 0, waitingApproval: 0, failed: 0, interrupted: 0 }; }
+      throw error;
+    }
+    const ids = entries.filter(entry => entry.isDirectory() && /^[a-zA-Z0-9_-]{1,200}$/.test(entry.name)).map(entry => entry.name);
+    const states = await Promise.all(ids.map(id => SessionControls.read(ctx.cwd, id)));
+    let waitingApproval = 0;
+    let failed = 0;
+    let interrupted = 0;
+    for (const state of states) {
+      if (state.archived) { continue; }
+      if (state.waitingApproval) { waitingApproval++; }
+      else if (state.lastRunStatus === 'failed') { failed++; }
+      else if (state.activeRunId || state.dispatchingId) {
+        const liveStatus = state.activeRunId ? RunManager.get(state.activeRunId)?.status : undefined;
+        if (liveStatus !== 'running' && liveStatus !== 'stopping') {
+          interrupted++;
+        }
+      }
+    }
+    return {
+      count: waitingApproval + failed + interrupted,
+      waitingApproval,
+      failed,
+      interrupted,
+    };
   },
 });

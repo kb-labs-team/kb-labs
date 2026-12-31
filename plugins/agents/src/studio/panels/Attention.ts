@@ -1,6 +1,10 @@
 import { fetchStudioPluginData } from '@kb-labs/sdk/studio';
 
-/** Observe unread chats without mounting the Agents workspace. */
+/**
+ * Observe actionable agent blockers (`waitingApproval`, `failed`, `interrupted`)
+ * without mounting the Agents workspace (`S-365.9`). Passive `running` and passive
+ * `unread` chats never trigger the global attention indicator.
+ */
 export function subscribe(
   { projectId }: { projectId: string | null },
   publish: (attention: {
@@ -17,14 +21,14 @@ export function subscribe(
   const refresh = async () => {
     try {
       const { count } = await fetchStudioPluginData<{ count: number }>(
-        projectId, '/v1/plugins/agents/sessions/unread-count', controller.signal);
+        projectId, '/v1/plugins/agents/sessions/attention-count', controller.signal);
       if (!controller.signal.aborted) {
         publish(count ? {
-          label: `${count} unread agent chats`,
+          label: `${count} agent items need attention`,
           localized: {
-            key: 'attention.unreadChats',
+            key: 'attention.actionable',
             params: { count },
-            fallback: `${count} unread agent chats`,
+            fallback: `${count} agent items need attention`,
           },
         } : null);
       }

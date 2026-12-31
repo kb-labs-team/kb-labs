@@ -44,10 +44,13 @@ function isContextSettings(value: unknown): value is ContextSettings {
 const isProposal = (p: Proposal | undefined): p is Proposal => !!p && typeof p.proposalId === 'string' &&
   typeof p.summary === 'string' && Number.isFinite(p.beforeTokens) && Number.isFinite(p.afterTokens);
 
-export function ContextInspector({ sessionId, refreshKey, request: openRequest, compactionDisabled }: {
+export function ContextInspector({ sessionId, refreshKey, request: openRequest, compactionDisabled, supportsCompaction = true, runnerLabel, fallbackWindowTokens }: {
   sessionId: string; onBranch: (id: string) => void; refreshKey?: unknown;
   request?: { mode: 'context' | 'compact'; instructions?: string; id: number };
   compactionDisabled?: boolean;
+  supportsCompaction?: boolean;
+  runnerLabel?: string;
+  fallbackWindowTokens?: number;
 }) {
   const { token } = useUITheme();
   const { t, locale } = usePluginI18n('@kb-labs/agents');
@@ -138,7 +141,9 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
   const unknown = t('common.unknown', undefined, 'Unknown');
   const usageFormat = (value: number | null, suffix = '') => value === null ? unknown : `${format(value)}${suffix}`;
   const tokens = report?.totalTokens ?? undefined;
-  const windowSize = typeof report?.modelWindowTokens === 'number' && Number.isFinite(report.modelWindowTokens) && report.modelWindowTokens > 0 ? report.modelWindowTokens : undefined;
+  const windowSize = (typeof report?.modelWindowTokens === 'number' && Number.isFinite(report.modelWindowTokens) && report.modelWindowTokens > 0)
+    ? report.modelWindowTokens
+    : (typeof fallbackWindowTokens === 'number' && Number.isFinite(fallbackWindowTokens) && fallbackWindowTokens > 0 ? fallbackWindowTokens : undefined);
   const reportSettings = context.data?.contextSettings;
   const threshold = settingsValue?.threshold ?? (isContextSettings(reportSettings) ? reportSettings.threshold : undefined);
   const denominator = windowSize ?? threshold;
@@ -152,7 +157,7 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
   const capturedLabel = captured && Number.isFinite(captured.getTime()) ? captured.toLocaleString(locale) : undefined;
   const summary = <div className={styles.summaryRow}>
     {percent !== undefined && <UIProgress type="circle" size={72} percent={percent} strokeWidth={8}
-      strokeColor={token.colorPrimary} trailColor={token.colorTextSecondary}
+      strokeColor={token.colorPrimary} trailColor={token.colorBorder}
       format={() => tokens !== undefined && denominator && tokens > 0 && tokens < denominator / 100 ? '<1%' : `${Math.round(percent)}%`} />}
     <div className={styles.summaryMeta}>
       <UITypographyText strong>{tokens === undefined ? t('context.estimatedContextUnknown', undefined, 'Estimated context · unknown') : t('context.estimatedContext', { tokens: tokenText(tokens) }, `Estimated context · ${tokenText(tokens)}`)}</UITypographyText>
@@ -169,7 +174,7 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
   const inspectorLabel = t('context.inspector', undefined, 'Context inspector');
   return <>
     {holder}
-    <UIPopover trigger="click" placement="topRight" open={summaryOpen && !open} onOpenChange={setSummaryOpen} destroyTooltipOnHide
+    <UIPopover trigger="click" placement="topRight" open={summaryOpen && !open} onOpenChange={setSummaryOpen} destroyOnHidden
       content={<div role="dialog" aria-label={t('context.summaryAria', undefined, 'Context summary')} className={styles.popoverBody}>
         {summary}
         <UITypographyText type="secondary" className={styles.metaSm}>{windowSize ? t('context.ringModelWindow', undefined, 'Ring shows estimated input relative to the model window.') : threshold ? t('context.ringThreshold', undefined, 'Ring shows progress to the compaction trigger.') : t('context.ringUnavailable', undefined, 'Capacity and trigger unavailable.')}</UITypographyText>
@@ -181,7 +186,7 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
             className={styles.triggerButton} />
           <div aria-hidden="true" className={styles.triggerOverlay}>
             {percent !== undefined ? <UIProgress type="circle" size={20} percent={percent} showInfo={false} strokeWidth={12}
-              strokeColor={token.colorPrimary} trailColor={token.colorTextSecondary} />
+              strokeColor={token.colorPrimary} trailColor={token.colorBorder} />
               : <UIIcon name="InfoCircleOutlined" className={styles.infoIcon} />}
           </div>
         </div>
@@ -210,6 +215,7 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
           </section>
           <ContextTimeline timeline={report.timeline} />
         </>}
+        {supportsCompaction ? <>
         {settingsUnavailable && <UIButton onClick={() => void settings.refetch()}>{t('context.retrySettings', undefined, 'Retry compaction settings')}</UIButton>}
         {settingsValue && <section className={styles.settingsSection} style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}>
           <div className={styles.switchRow}>
@@ -241,6 +247,11 @@ export function ContextInspector({ sessionId, refreshKey, request: openRequest, 
             <UIButton variant="primary" onClick={() => void decide(true)} disabled={apply.isLoading || compactionDisabled}>{t('context.applyCompaction', undefined, 'Apply compaction')}</UIButton>
           </div>
         </section>}
+        </> : (
+          <UITypographyText type="secondary">
+            {t('context.managedByRunner', { runner: runnerLabel ?? 'CLI' }, `Context compaction is managed by ${runnerLabel ?? 'CLI'}.`)}
+          </UITypographyText>
+        )}
         <UIButton variant="text" aria-expanded={usageOpen} onClick={() => setUsageOpen(value => !value)}>{t('context.runUsage', undefined, 'Run usage')}</UIButton>
         {usage.isLoading && usageOpen && <UISkeleton active lines={2} />}
         {usage.isError && usageOpen && <UIButton onClick={() => void usage.refetch()}>{t('context.retryUsage', undefined, 'Retry usage')}</UIButton>}

@@ -23,6 +23,8 @@ import {
   UIIcon,
   UIButton,
   UIShimmerText,
+  UISurfaceSlot,
+  type StudioSurfaceDescriptor,
 } from '@kb-labs/sdk/studio';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 import styles from './ConversationView.module.css';
@@ -47,11 +49,14 @@ interface ConversationViewProps {
   isLoading?: boolean;
   isError?: boolean;
   onRetry?: () => void;
+  onRetryTurn?: (turn: Turn) => void;
+  onInsertDraft?: (text: string) => void;
+  onOpenSurface?: (descriptor: StudioSurfaceDescriptor) => void;
   sessionId?: string | null;
   onBranch?: (id: string) => void;
 }
 
-export function ConversationView({ turns, isLoading, isError, onRetry, sessionId, onBranch }: ConversationViewProps) {
+export function ConversationView({ turns, isLoading, isError, onRetry, onRetryTurn, onInsertDraft, onOpenSurface, sessionId, onBranch }: ConversationViewProps) {
   const { token } = useUITheme();
   const { t, locale } = usePluginI18n('@kb-labs/agents');
 
@@ -80,7 +85,7 @@ export function ConversationView({ turns, isLoading, isError, onRetry, sessionId
   return (
     <div className={styles.turnsList}>
       {turns.map((turn) => (
-        <TurnView key={turn.id} turn={turn} sessionId={sessionId} token={token} t={t} locale={locale} onBranch={onBranch} />
+        <TurnView key={turn.id} turn={turn} sessionId={sessionId} token={token} t={t} locale={locale} onBranch={onBranch} onRetryTurn={onRetryTurn} onInsertDraft={onInsertDraft} onOpenSurface={onOpenSurface} />
       ))}
     </div>
   );
@@ -88,8 +93,8 @@ export function ConversationView({ turns, isLoading, isError, onRetry, sessionId
 
 // ---------- TurnView ----------
 
-const TurnView = React.memo(function TurnView({ turn, sessionId, token, t, locale, onBranch }: {
-  turn: Turn; sessionId?: string | null; token: Token; t: TranslateFn; locale: string; onBranch?: (id: string) => void;
+const TurnView = React.memo(function TurnView({ turn, sessionId, token, t, locale, onBranch, onRetryTurn, onInsertDraft, onOpenSurface }: {
+  turn: Turn; sessionId?: string | null; token: Token; t: TranslateFn; locale: string; onBranch?: (id: string) => void; onRetryTurn?: (turn: Turn) => void; onInsertDraft?: (text: string) => void; onOpenSurface?: (descriptor: StudioSurfaceDescriptor) => void;
 }) {
   const isUser = turn.type === 'user';
   const isStreaming = turn.status === 'streaming';
@@ -123,6 +128,17 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, t, local
   const check = turn.metadata?.changeVerification;
   const runId = turn.metadata?.runId;
   const showFileChanges = !isStreaming && fileChanges && fileChanges.length > 0 && !!sessionId && !!runId;
+  const surfaceMap = new Map<string, StudioSurfaceDescriptor>();
+  for (const step of actionSteps) {
+    if (step.type === 'tool_use' && Array.isArray(step.metadata?.surfaces)) {
+      for (const surface of step.metadata.surfaces) {
+        if (surface && typeof surface.instanceId === 'string') {
+          surfaceMap.set(surface.instanceId, surface);
+        }
+      }
+    }
+  }
+  const inlineSurfaces = Array.from(surfaceMap.values()).filter((s) => s.placement === 'inline');
   const sectionStyle: React.CSSProperties = {
     color: token.colorText,
   };
@@ -156,6 +172,13 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, t, local
             <div className={styles.wrapAnywhere}>
               <strong>{t('conversation.responseFailed', undefined, 'Response failed')}</strong>
               {failureMessage && <div>{failureMessage}</div>}
+              {onRetryTurn && !isStreaming && (
+                <div className={styles.retryRow}>
+                  <UIButton size="small" onClick={() => onRetryTurn(turn)}>
+                    {t('common.retry', undefined, 'Retry')}
+                  </UIButton>
+                </div>
+              )}
             </div>
           </div>}
           {visibleTextSteps.map((step) => (
@@ -164,6 +187,21 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, t, local
             </div>
           ))}
           {answer && <div className={styles.turnSection} style={sectionStyle}><LiveMarkdown content={answer} streaming={isStreaming} /></div>}
+          {inlineSurfaces.length > 0 && (
+            <div className={styles.turnSection} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {inlineSurfaces.map((surface) => (
+                <UISurfaceSlot
+                  key={surface.instanceId}
+                  descriptor={surface}
+                  placement="inline"
+                  bridge={{
+                    insertDraft: onInsertDraft,
+                    openInspector: onOpenSurface ? (desc) => onOpenSurface(desc ?? surface) : undefined,
+                  }}
+                />
+              ))}
+            </div>
+          )}
           {isStreaming && !turn.metadata?.toolConfirmations?.length && <ThinkingRow token={token} t={t} activity={textActivity} startedAt={turn.startedAt}
             lastActivity={lastActivity} pendingActivity={pendingActivity} completedActions={completedActions} />}
           {!isStreaming && check && (
@@ -226,7 +264,7 @@ function ResponseDetails({ turn, t, locale }: { turn: Turn; t: TranslateFn; loca
   if (!model) { return null; }
   const date = new Date(turn.startedAt);
   const title = t('conversation.responseDetails', undefined, 'Response details');
-  return <UIPopover trigger="click" placement="topLeft" title={title} destroyTooltipOnHide open={open} onOpenChange={setOpen}
+  return <UIPopover trigger="click" placement="topLeft" title={title} destroyOnHidden open={open} onOpenChange={setOpen}
     content={<dl className={styles.detailsList}>
       <dt>{t('conversation.model', undefined, 'Model')}</dt><dd className={styles.detailsValue}>{model.model ?? model.tier}</dd>
       <dt>{t('conversation.effort', undefined, 'Effort')}</dt><dd className={styles.detailsValue}>{model.effort}</dd>
@@ -277,7 +315,7 @@ function ToolGroup({ steps, isStreaming, token, t }: { steps: TurnStep[]; isStre
       style={{ color: token.colorTextSecondary }}>
       <UIIcon name={expanded ? 'DownOutlined' : 'RightOutlined'} className={styles.chevronTiny} />
       <span>{actions.length ? t('conversation.actionsCount', { count: actions.length }, '{count, plural, one {# action} other {# actions}}') : t('conversation.activity', undefined, 'Activity')}</span>
-      {!compact && !expanded && summaryParts.length > 0 && <span style={{ color: token.colorTextTertiary }}>· {summaryParts.join(' · ')}</span>}
+      {!compact && !expanded && summaryParts.length > 0 && <span className={styles.toolGroupSummary} style={{ color: token.colorTextTertiary }}>· {summaryParts.join(' · ')}</span>}
       {!compact && !expanded && totalDurationMs > 0 && <span style={{ color: token.colorTextTertiary }}>· {t('conversation.durationSeconds', { seconds: (totalDurationMs / 1000).toFixed(1) }, `${(totalDurationMs / 1000).toFixed(1)}s`)}</span>}
       {!compact && (runningCount > 0 || failedCount > 0) && <span className={styles.groupStatusMeta}>
         <span aria-hidden="true">·</span>

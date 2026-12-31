@@ -20,6 +20,7 @@ import type { IAgentRunner } from '../sdk/index.js';
 import type { TaskResult } from '../contracts/index.js';
 import { buildCliAllowedEnv } from './env-allowlist.js';
 import { StreamingSecretRedactor, redactSecrets } from './redactor.js';
+import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
 import type {
   AgentBackendCapabilities,
   CliRunnerConfig,
@@ -327,6 +328,27 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         const usage = validBinding && validBinding.vendorSessionId === capturedVendorSessionId
           ? turnDelta(cumulativeUsage ?? {}, validBinding.cumulativeUsage ?? {}) : cumulativeUsage ?? {};
         const totalTokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+        if (typeof usage.inputTokens === 'number' && usage.inputTokens >= 0) {
+          void saveContextSnapshot(this.config.sessionStorageDir ?? this.config.workingDir, this.config.sessionId, {
+            id: `ctx-${vendorId}-${Date.now()}`,
+            runId: this.config.runId,
+            iteration: 1,
+            timestamp: new Date().toISOString(),
+            modelWindowTokens: this.config.contextWindow ?? null,
+            summaryThroughSequence: 0,
+            sources: [{
+              kind: 'other',
+              name: this.config.model ? `${this.capabilities.label} (${this.config.model})` : this.capabilities.label,
+              tokens: usage.inputTokens,
+            }],
+            totalTokens: usage.inputTokens,
+            cache: {
+              status: 'reported',
+              inputTokens: usage.inputTokens,
+              ...(typeof usage.cachedInputTokens === 'number' ? { cachedTokens: usage.cachedInputTokens } : {}),
+            },
+          }).catch(() => undefined);
+        }
         if (capturedVendorSessionId) {
           this.config.onBinding?.({
             tenantId: this.config.tenantId,

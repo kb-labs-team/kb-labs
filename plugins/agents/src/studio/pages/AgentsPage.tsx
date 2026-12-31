@@ -6,6 +6,8 @@ import {
   useData, useMutateData, useWebSocket, usePluginI18n,
   UIInput, UIInputTextArea, UIDropzone, UIButton, UIMenu, UIDropdown, UIPopover, UIModal, useUIMessage, useProjectScope,
   UISegmented, UISwitch, UITypographyText, UIIcon, UITooltip, useUITheme,
+  type StudioSurfaceAttention,
+  type StudioSurfaceDescriptor,
 } from '@kb-labs/sdk/studio';
 import type { WebSocketStatus } from '@kb-labs/sdk/studio';
 import { initialQueue, updateQueue, updateCorrection, type CorrectionState } from '../control-state';
@@ -13,7 +15,7 @@ import { initialRunRecovery, reduceRunRecovery, type StopOutcome } from '../run-
 import { attachmentKind, draftKey, readAttachment, readDraft, writeDraft, type DraftAttachment } from '../chat-workspace';
 import { ContextInspector } from '../components/ContextInspector';
 import { SLASH_COMMANDS, resolveSlashCommand, parseSlashCommand, type SlashCommandDescriptor } from '../../shared/slash-commands';
-import { WorkspaceControls, WorkspaceChoice, AccessProfileChoice, type WorkspaceOptions, type ToolAccess, type ThreadAccessProfileOption } from '../components/WorkspaceControls';
+import { WorkspaceControls, WorkspaceChoice, type WorkspaceOptions, type ToolAccess, type ThreadAccessProfileOption } from '../components/WorkspaceControls';
 import { ModelControls, type ModelSettings } from '../components/ModelControls';
 import { PlanReview } from '../components/PlanReview';
 import { ToolApprovals } from '../components/ToolApprovals';
@@ -25,6 +27,14 @@ import {
   createInitialState, loadProjection, setTurn, advanceSeq, applyDelta, reconcileOptimistic,
   type TurnReducerState,
 } from '../turn-reducer';
+import { useAgentHarness } from '../hooks/useAgentHarness';
+import { useWorkspaceContext } from '../hooks/useWorkspaceContext';
+import { useAgentPopoverMutex } from '../hooks/useAgentPopoverMutex';
+import { useAgentHotkeys } from '../hooks/useAgentHotkeys';
+import { useAgentInspector } from '../hooks/useAgentInspector';
+import { OnboardingCard } from '../components/OnboardingCard';
+import { RightInspector } from '../components/RightInspector';
+import { isSafeStudioRelativePath } from '../../mcp/client/surface-guard.js';
 import type { AgentSessionInfo, Turn, AgentResponseMode, ServerMessage, CorrectionResponse, QueueMutationResult } from '../../contracts/index.js';
 import styles from './AgentsPage.module.css';
 
@@ -104,6 +114,7 @@ function ComposerSettings({
   enableEscalation,
   setEnableEscalation,
   disabled,
+  isExternalRunner,
   token,
 }: {
   responseMode: AgentResponseMode;
@@ -111,41 +122,74 @@ function ComposerSettings({
   enableEscalation: boolean;
   setEnableEscalation: (v: boolean) => void;
   disabled: boolean;
+  isExternalRunner: boolean;
   token: ReturnType<typeof useUITheme>['token'];
 }) {
   const { t } = usePluginI18n('@kb-labs/agents');
+  const [expanded, setExpanded] = useState(false);
   const responseLabel = t('page.responseLabel', undefined, 'Response');
   const autoEscalateLabel = t('page.autoEscalate', undefined, 'Auto escalate');
+  const autoEscalateHint = t(
+    'page.autoEscalateHint',
+    undefined,
+    'When a weaker model struggles with a task, KB Labs automatically escalates to a stronger model. Applies only to KB Labs Native (not external CLI harnesses).',
+  );
+  const hasNonDefault = responseMode !== 'auto' || (!isExternalRunner && !enableEscalation);
   return (
     <div className={styles.composerSettings} style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}>
-      <div>
-        <UITypographyText type="secondary" className={styles.composerSettingsLabel}>{responseLabel}</UITypographyText>
-        <UISegmented
-          block
-          size="small"
-          name={responseLabel}
-          aria-label={responseLabel}
-          value={responseMode}
-          onChange={(v) => setResponseMode(v as AgentResponseMode)}
-          disabled={disabled}
-          className={styles.composerSegmented}
-          options={[
-            { value: 'auto', label: t('page.responseAuto', undefined, 'Auto') },
-            { value: 'brief', label: t('page.responseBrief', undefined, 'Brief') },
-            { value: 'deep', label: t('page.responseDeep', undefined, 'Deep') },
-          ]}
-        />
-      </div>
-      <div className={styles.switchRow}>
-        <UITypographyText className={styles.switchLabel}>{autoEscalateLabel}</UITypographyText>
-        <UISwitch
-          aria-label={autoEscalateLabel}
-          checked={enableEscalation}
-          onChange={setEnableEscalation}
-          disabled={disabled}
-          size="small"
-        />
-      </div>
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+        className={styles.moreToggle}
+      >
+        <span className={styles.moreToggleLabel}>
+          <UITypographyText type="secondary" className={styles.composerSettingsLabel}>
+            {t('page.moreOptions', undefined, 'More options')}
+          </UITypographyText>
+          {hasNonDefault && <span className={styles.moreDot} aria-hidden="true" />}
+        </span>
+        <UIIcon name={expanded ? 'DownOutlined' : 'RightOutlined'} size="xs" color="secondary" />
+      </button>
+      {expanded && (
+        <div className={styles.moreBody}>
+          <div>
+            <UITypographyText type="secondary" className={styles.composerSettingsLabel}>{responseLabel}</UITypographyText>
+            <UISegmented
+              block
+              size="small"
+              name={responseLabel}
+              aria-label={responseLabel}
+              value={responseMode}
+              onChange={(v) => setResponseMode(v as AgentResponseMode)}
+              disabled={disabled}
+              className={styles.composerSegmented}
+              options={[
+                { value: 'auto', label: t('page.responseAuto', undefined, 'Auto') },
+                { value: 'brief', label: t('page.responseBrief', undefined, 'Brief') },
+                { value: 'deep', label: t('page.responseDeep', undefined, 'Deep') },
+              ]}
+            />
+          </div>
+          <div className={styles.switchRow}>
+            <UITooltip title={autoEscalateHint}>
+              <span className={styles.switchLabelWrap} tabIndex={0}>
+                <UITypographyText type={isExternalRunner ? 'secondary' : undefined} className={styles.switchLabel}>
+                  {autoEscalateLabel}
+                </UITypographyText>
+                <UIIcon name="InfoCircleOutlined" size="xs" color="tertiary" />
+              </span>
+            </UITooltip>
+            <UISwitch
+              aria-label={autoEscalateLabel}
+              checked={isExternalRunner ? false : enableEscalation}
+              onChange={setEnableEscalation}
+              disabled={disabled || isExternalRunner}
+              size="small"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -226,19 +270,103 @@ function AgentsPage() {
   const [suggestionsDismissed, setSuggestionsDismissed] = useState(false);
   const [suggestionIndex, setSuggestionIndex] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [workspaceOpen, setWorkspaceOpen] = useState(false);
-  const [accessOpen, setAccessOpen] = useState(false);
-  const [modelOpen, setModelOpen] = useState(false);
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const popovers = useAgentPopoverMutex();
+  const workspaceOpen = popovers.isOpen('workspace');
+  const setWorkspaceOpen = useCallback((open: boolean) => popovers.setOpen('workspace', open), [popovers]);
+  const accessOpen = popovers.isOpen('access');
+  const setAccessOpen = useCallback((open: boolean) => popovers.setOpen('access', open), [popovers]);
+  const modelOpen = popovers.isOpen('model');
+  const setModelOpen = useCallback((open: boolean) => popovers.setOpen('model', open), [popovers]);
+  const addMenuOpen = popovers.isOpen('add');
+  const setAddMenuOpen = useCallback((open: boolean) => popovers.setOpen('add', open), [popovers]);
   const [contextRequest, setContextRequest] = useState<{ mode: 'context' | 'compact'; instructions?: string; id: number }>();
   const [branchOpen, setBranchOpen] = useState(false);
+  const inspector = useAgentInspector();
+  const [openSurfaces, setOpenSurfaces] = useState<StudioSurfaceDescriptor[]>([]);
+  const [activeSurfaceId, setActiveSurfaceId] = useState<string | null>(null);
+  const [surfaceAttention, setSurfaceAttention] = useState<Record<string, StudioSurfaceAttention>>({});
+  const attentionScopeKey = `${projectId ?? ''}::${currentSessionId ?? ''}`;
+  const attentionScopeRef = useRef(attentionScopeKey);
+  useEffect(() => {
+    attentionScopeRef.current = attentionScopeKey;
+    setOpenSurfaces([]);
+    setActiveSurfaceId(null);
+    setSurfaceAttention({});
+  }, [attentionScopeKey]);
+  const handleSurfaceAttentionChange = useCallback((instanceId: string, state: StudioSurfaceAttention) => {
+    if (attentionScopeRef.current !== attentionScopeKey) { return; }
+    setSurfaceAttention((prev) => {
+      const current = prev[instanceId] ?? 'idle';
+      if (current === state) { return prev; }
+      if (state === 'idle') {
+        const next = { ...prev };
+        delete next[instanceId];
+        return next;
+      }
+      return { ...prev, [instanceId]: state };
+    });
+  }, [attentionScopeKey]);
+  const aggregateSurfaceAttention: StudioSurfaceAttention = useMemo(() => {
+    let best: StudioSurfaceAttention = 'idle';
+    for (const surface of openSurfaces) {
+      const state = surfaceAttention[surface.instanceId] ?? 'idle';
+      if (state === 'needs_approval') { return 'needs_approval'; }
+      if (state === 'needs_input') { best = 'needs_input'; }
+    }
+    return best;
+  }, [openSurfaces, surfaceAttention]);
+  const handleInsertDraft = useCallback((text: string) => {
+    setTask((prev) => (prev.trim() ? `${prev}\n${text}` : text));
+    focusComposer();
+  }, []);
+  const handleOpenSurface = useCallback((descriptor: StudioSurfaceDescriptor) => {
+    setOpenSurfaces((prev) => {
+      const idx = prev.findIndex((item) => item.instanceId === descriptor.instanceId);
+      if (idx >= 0) {
+        const next = prev.slice();
+        next[idx] = descriptor;
+        return next;
+      }
+      return [...prev, descriptor];
+    });
+    setActiveSurfaceId(descriptor.instanceId);
+    if (!inspector.isOpen) {
+      inspector.openTab('changes');
+    }
+  }, [inspector]);
+  const handleCloseSurface = useCallback((instanceId: string) => {
+    setSurfaceAttention((prev) => {
+      if (!(instanceId in prev)) { return prev; }
+      const next = { ...prev };
+      delete next[instanceId];
+      return next;
+    });
+    setOpenSurfaces((prev) => {
+      const idx = prev.findIndex((item) => item.instanceId === instanceId);
+      if (idx < 0) { return prev; }
+      const next = prev.filter((item) => item.instanceId !== instanceId);
+      setActiveSurfaceId((current) => {
+        if (current !== instanceId) { return current; }
+        const fallback = next[Math.max(0, idx - 1)] ?? next[0] ?? null;
+        return fallback ? fallback.instanceId : null;
+      });
+      return next;
+    });
+  }, []);
+  const [backendId, setBackendId] = useState<string>('native');
+  const [externalModel, setExternalModel] = useState<string | undefined>(undefined);
+  const [externalEffort, setExternalEffort] = useState<string | undefined>(undefined);
   const commandData = useData<{ commands: SlashCommandDescriptor[] }>('/v1/plugins/agents/commands');
   const commands = commandData.data?.commands ?? SLASH_COMMANDS;
   const slashMatch = /(?:^|\s)\/([a-zA-Z0-9-]*)$/.exec(task);
   const skillMatch = /(?:^|\s)\$([a-zA-Z0-9_-]*)$/.exec(task);
-  const commandChoices = slashMatch ? commands.filter(command =>
-    ((command.target ?? command.name) !== 'worktree' || !currentSessionId) &&
-    command.name.startsWith((slashMatch[1] ?? '').toLowerCase())) : [];
+  const commandChoices = slashMatch ? commands.filter(command => {
+    const target = command.target ?? command.name;
+    if (target === 'worktree' && currentSessionId) { return false; }
+    if (!currentSessionId && (target === 'compact' || target === 'context' || target === 'branch')) { return false; }
+    if (target === 'compact' && backendId !== 'native') { return false; }
+    return command.name.startsWith((slashMatch[1] ?? '').toLowerCase());
+  }) : [];
   const skillChoices = slashMatch || skillMatch ? (projectSkills.data?.skills ?? []).filter(skill =>
     skill.enabled && skill.name.toLowerCase().startsWith((skillMatch?.[1] ?? '').toLowerCase()) &&
     (!slashMatch || skill.name.toLowerCase().startsWith((slashMatch[1] ?? '').toLowerCase()))) : [];
@@ -355,12 +483,38 @@ function AgentsPage() {
   const [workspace, setWorkspace] = useState<WorkspaceOptions>({ mode: 'local' });
   const [toolAccess, setToolAccess] = useState<ToolAccess>('ask');
   const [accessProfile, setAccessProfile] = useState<ThreadAccessProfileOption>('all');
-  const [backendId, setBackendId] = useState<string>('native');
-  const backendsQuery = useData<{
-    securedMode: boolean;
-    backends: Array<{ id: string; label: string; kind: 'native' | 'cli'; implemented: boolean; available: boolean; enabled: boolean }>;
-  }>('/v1/plugins/agents/backends', { staleTime: 30000, retry: 1 });
-  const availableRunners = (backendsQuery.data?.backends ?? []).filter(b => b.implemented && b.available && b.enabled);
+  const harness = useAgentHarness(projectId);
+  const backendsQuery = harness.backendsQuery;
+  const availableRunners = harness.availableRunners;
+  const workspaceContextQuery = useWorkspaceContext(projectId);
+  const workspaceContext = workspaceContextQuery.data;
+  const activeRunnerCaps = harness.getRunnerCapabilities(backendId);
+  const runnerSupportsCorrection = activeRunnerCaps?.supportsMidRunCorrection !== false;
+  const runnerSupportsCompaction = activeRunnerCaps?.supportsCompaction !== false;
+  const runnerSupportsResponseMode = activeRunnerCaps?.supportsResponseMode !== false;
+  const runnerSupportsAutoEscalation = activeRunnerCaps?.supportsAutoEscalation !== false;
+  const allowedToolPolicies = activeRunnerCaps?.supportsExecuteWithPolicy as readonly ToolAccess[] | undefined;
+  const activeExternalModelObj = activeRunnerCaps?.models?.find(m => m.id === (externalModel ?? activeRunnerCaps.defaultModel));
+  const fallbackWindowTokens = backendId !== 'native' ? activeExternalModelObj?.contextWindow : undefined;
+  useEffect(() => {
+    if (!currentSessionId) {
+      setBackendId(harness.effectiveDefaultBackend);
+      const nextRunner = harness.getRunnerCapabilities(harness.effectiveDefaultBackend);
+      if (nextRunner && nextRunner.id !== 'native') {
+        setExternalModel(harness.persistedDefaultModel ?? nextRunner.defaultModel);
+        setExternalEffort(harness.persistedDefaultEffort ?? nextRunner.defaultEffort);
+      } else {
+        setExternalModel(undefined);
+        setExternalEffort(undefined);
+      }
+    }
+  }, [currentSessionId, harness.effectiveDefaultBackend, harness.persistedDefaultModel, harness.persistedDefaultEffort, harness.getRunnerCapabilities]);
+  // Ensure toolAccess stays within the selected runner's permitted execute policies.
+  useEffect(() => {
+    if (allowedToolPolicies?.length && !allowedToolPolicies.includes(toolAccess)) {
+      setToolAccess(allowedToolPolicies[0]!);
+    }
+  }, [allowedToolPolicies, toolAccess]);
   const [modelSettings, setModelSettings] = useState<ModelSettings>({ tier: 'auto', effort: 'default' });
   const tier = modelSettings.tier;
   const [enableEscalation, setEnableEscalation] = useState(true);
@@ -388,6 +542,14 @@ function AgentsPage() {
   const { data: chatList } = useData<{ sessions: AgentSessionInfo[] }>(
     '/v1/plugins/agents/sessions?limit=1000', { enabled: !!currentSessionId });
   const selectedChat = chatList?.sessions.find(chat => chat.id === currentSessionId);
+  useEffect(() => {
+    if (!currentSessionId || !selectedChat) { return; }
+    if (selectedChat.backendId) {
+      setBackendId(selectedChat.backendId);
+      setExternalModel(selectedChat.backendModel);
+      setExternalEffort(selectedChat.backendEffort);
+    }
+  }, [currentSessionId, selectedChat?.backendId, selectedChat?.backendModel, selectedChat?.backendEffort]);
   const chatTitle = selectedChat?.name || selectedChat?.task || t('page.defaultChatTitle', undefined, 'Conversation');
   const startWith = (prompt: string) => {
     setTask(previous => previous.trim() ? previous + '\n' + prompt : prompt);
@@ -525,6 +687,7 @@ function AgentsPage() {
   const resetSession = useCallback((sessionId: string | null) => {
     setContextRequest(undefined);
     setBranchOpen(false);
+    popovers.closeAll();
     setCurrentSessionId(sessionId);
     setLoadedSessionId(null);
     selectionVersion.current++;
@@ -533,6 +696,7 @@ function AgentsPage() {
     setModelSettings({ tier: 'auto', effort: 'default' });
     setWorkspace({ mode: 'local' });
     setToolAccess('ask');
+    setBackendId(harness.effectiveDefaultBackend);
     setQueue(initialQueue(sessionId));
     setCorrection(undefined);
     setEditingId(null);
@@ -542,7 +706,53 @@ function AgentsPage() {
     setOptimisticTurns(new Map());
     setReducerState(createInitialState());
     setHasSnapshot(false);
-  }, [projectId]);
+  }, [projectId, popovers, harness.effectiveDefaultBackend]);
+
+  useAgentHotkeys({
+    enabled: !settingsView,
+    onNewChat: () => { setSearchParams({}); resetSession(null); focusComposer(); },
+    onToggleInspector: currentSessionId ? () => inspector.toggle('changes') : undefined,
+    onTogglePlanMode: () => setAgentMode(prev => prev === 'plan' ? 'execute' : 'plan'),
+    onEscapeLayer: () => {
+      if (suggestionsOpen) { setSuggestionsDismissed(true); return true; }
+      if (popovers.activePopover) { popovers.closeAll(); return true; }
+      if (helpOpen) { setHelpOpen(false); return true; }
+      if (branchOpen) { setBranchOpen(false); return true; }
+      if (inspector.isOpen) { inspector.close(); return true; }
+      return false;
+    },
+  });
+
+  // Multi-tab session deletion sync (`S-486.1`).
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') { return; }
+    const channel = new BroadcastChannel('kb-agents-sessions');
+    channel.onmessage = (event: MessageEvent<{ type?: string; sessionId?: string }>) => {
+      if (event.data?.type === 'deleted' && event.data.sessionId === currentSessionId) {
+        setSearchParams({});
+        resetSession(null);
+      }
+    };
+    return () => channel.close();
+  }, [currentSessionId, resetSession, setSearchParams]);
+
+  const requestedHandoff = searchParams.get('handoffUrl');
+  const handoffUrl = requestedHandoff && isSafeStudioRelativePath(requestedHandoff) ? requestedHandoff : null;
+  const handoffMutation = useMutateData<void, { session: AgentSessionInfo; parentSessionId: string }>(
+    currentSessionId ? `/v1/plugins/agents/sessions/${currentSessionId}/handoff` : '/v1/plugins/agents/sessions/noop/handoff',
+    'POST',
+  );
+  const selectedIsAutomation = selectedChat?.origin?.kind === 'workflow' || selectedChat?.origin?.kind === 'trigger';
+
+  const handleHandoffToChat = useCallback(async () => {
+    if (!currentSessionId) { return; }
+    try {
+      const result = await handoffMutation.mutateAsync(undefined);
+      handleSessionChange(result.session.id);
+    } catch (error) {
+      messageApi.error(error instanceof Error ? error.message : t('common.requestFailed', undefined, 'Request failed'));
+    }
+  }, [currentSessionId, handoffMutation, handleSessionChange, messageApi, t]);
 
   const requestedSession = searchParams.get('session');
   useLayoutEffect(() => {
@@ -596,7 +806,9 @@ function AgentsPage() {
           ? { mode: 'worktree', sourceRef: workspace.sourceRef?.trim() || undefined } : undefined,
         toolPolicy: { mode: toolAccess },
         ...(!currentSessionId ? { accessProfileId: accessProfile } : {}),
-        ...(backendId !== 'native' ? { backendId: backendId as RunRequest['backendId'] } : {}),
+        backendId: backendId as RunRequest['backendId'],
+        ...(backendId !== 'native' && externalModel ? { model: externalModel } : {}),
+        ...(backendId !== 'native' && externalEffort ? { backendEffort: externalEffort } : {}),
         enableEscalation,
         responseMode,
         mode: agentMode,
@@ -641,7 +853,7 @@ function AgentsPage() {
       messageApi.error(t('page.msg.failedStart', { message: error instanceof Error ? error.message : String(error) }, `Failed to start: ${error instanceof Error ? error.message : String(error)}`));
     }
   }, [
-    task, agentId, currentSessionId, tier, modelSettings.effort, workspace, toolAccess, enableEscalation,
+    task, agentId, currentSessionId, tier, modelSettings.effort, workspace, toolAccess, accessProfile, backendId, externalModel, externalEffort, enableEscalation,
     responseMode, agentMode, setSearchParams, startRunMutation, messageApi, attachments, jumpToLatest, t,
   ]);
 
@@ -820,9 +1032,41 @@ function AgentsPage() {
   }, [isRunning, turns]);
 
   const lastTurn = turns.at(-1);
+  const sessionSurfaces = useMemo<StudioSurfaceDescriptor[]>(() => {
+    const map = new Map<string, StudioSurfaceDescriptor>();
+    for (const turn of turns) {
+      for (const step of turn.steps) {
+        if (step.type === 'tool_use' && Array.isArray(step.metadata?.surfaces)) {
+          for (const surface of step.metadata.surfaces) {
+            if (surface && typeof surface.instanceId === 'string') {
+              map.set(surface.instanceId, surface);
+            }
+          }
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [turns]);
   const offeredPlugin = !isRunning && !isSwitchingSession && workspace.mode === 'local' && backendsQuery.data?.securedMode === false ? changedPlugin(lastTurn) : undefined;
   const isLoading = isSwitchingSession || (turnsFetching && turns.length === 0 && !!currentSessionId);
-  const canSend = (!!task.trim() || attachments.length > 0) && !startRunMutation.isLoading;
+  const llmUnconfigured = Boolean(
+    workspaceContext
+    && !workspaceContext.llmReady
+    && backendId === 'native'
+    && !harness.detectedCliHarness,
+  );
+  const canSend = (!!task.trim() || attachments.length > 0) && !startRunMutation.isLoading && !llmUnconfigured;
+
+  const handleRetryTurn = useCallback((failedTurn: Turn) => {
+    const failedIndex = turns.findIndex(item => item.id === failedTurn.id);
+    const priorUser = [...turns.slice(0, failedIndex >= 0 ? failedIndex : turns.length)]
+      .reverse()
+      .find(item => item.type === 'user');
+    const prompt = priorUser?.steps.find(step => step.type === 'text')?.content?.trim();
+    if (!prompt) { return; }
+    setTask(prompt);
+    focusComposer();
+  }, [turns]);
 
   const slashDescription = (command: SlashCommandDescriptor) =>
     t(`slash.${command.name}.description`, undefined, command.description);
@@ -840,14 +1084,101 @@ function AgentsPage() {
       <div className={styles.pageRow}>
       <main className={`${styles.mainPane} ${currentSessionId || settingsView ? '' : styles.mainCentered}`}>
       {settingsView ? <AgentProjectSettings onBack={returnToChat}
-        section={searchParams.get('section') ?? 'skills'} onSection={section => {
+        harness={harness}
+        workspaceContext={workspaceContextQuery}
+        section={searchParams.get('section') ?? 'runners'} onSection={section => {
           const next = new URLSearchParams(searchParams);
           next.set('section', section);
           setSearchParams(next, { replace: true });
         }} /> : <>
       {currentSessionId && <header className={styles.chatHeader}>
-        <h1 className={styles.chatTitle}>{chatTitle}</h1>
+        <div className={styles.chatTitleGroup}>
+          <h1 className={styles.chatTitle}>{chatTitle}</h1>
+          {selectedChat?.workspace?.mode === 'worktree' ? (
+            <span className={styles.chatScopeBadge} title={selectedChat.workspace.branch ?? t('workspace.isolatedWorktree', undefined, 'Worktree')}>
+              <UIIcon name="BranchesOutlined" size="xs" color="secondary" />
+              <span>{selectedChat.workspace.branch || t('workspace.isolatedWorktree', undefined, 'Worktree')}</span>
+            </span>
+          ) : workspaceContext?.git.branch ? (
+            <span className={`${styles.chatScopeBadge} ${styles.chatScopeBranch}`} title={workspaceContext.git.branch}>
+              <UIIcon name="BranchesOutlined" size="xs" color="secondary" />
+              <span>{workspaceContext.git.branch}</span>
+            </span>
+          ) : null}
+        </div>
         <div className={styles.chatHeaderActions}>
+          {selectedChat?.parentSessionId && (
+            <UIButton
+              size="small"
+              variant="text"
+              onClick={() => handleSessionChange(selectedChat.parentSessionId!)}
+            >
+              {t('handoff.viewParent', undefined, 'View source run')}
+            </UIButton>
+          )}
+          {selectedIsAutomation && (
+            <UIButton
+              size="small"
+              variant="primary"
+              loading={handoffMutation.isLoading}
+              onClick={() => void handleHandoffToChat()}
+              style={{ background: token.colorText, color: token.colorBgContainer, borderColor: token.colorText }}
+            >
+              {t('handoff.continueInChat', undefined, 'Continue in chat')}
+            </UIButton>
+          )}
+          {sessionSurfaces.length > 0 && (
+            <UITooltip title={t('inspector.openWidgetsTooltip', { count: sessionSurfaces.length }, `Open widgets (${sessionSurfaces.length})`)}>
+              <UIButton
+                size="small"
+                variant="text"
+                aria-label={t('inspector.openWidgetsTooltip', { count: sessionSurfaces.length }, `Open widgets (${sessionSurfaces.length})`)}
+                icon={<UIIcon name="AppstoreOutlined" size="sm" />}
+                onClick={() => {
+                  setOpenSurfaces(sessionSurfaces);
+                  const nextId = activeSurfaceId && sessionSurfaces.some((s) => s.instanceId === activeSurfaceId)
+                    ? activeSurfaceId
+                    : sessionSurfaces[0]!.instanceId;
+                  setActiveSurfaceId(nextId);
+                  if (!inspector.isOpen) { inspector.openTab('changes'); }
+                }}
+                style={inspector.isOpen && activeSurfaceId ? { background: token.colorFillSecondary, color: token.colorText } : undefined}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <span>{sessionSurfaces.length}</span>
+                  {aggregateSurfaceAttention !== 'idle' && (
+                    <span
+                      data-attention={aggregateSurfaceAttention}
+                      aria-label={aggregateSurfaceAttention === 'needs_approval'
+                        ? t('inspector.attentionApproval', undefined, 'Approval needed')
+                        : t('inspector.attentionInput', undefined, 'Input needed')}
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: 999,
+                        background: 'var(--warning-text, #d97706)',
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
+                </span>
+              </UIButton>
+            </UITooltip>
+          )}
+          <UITooltip title={t('inspector.tabChanges', undefined, 'Changes')}>
+            <UIButton
+              size="small"
+              variant="text"
+              aria-label={t('inspector.toggleAria', undefined, 'Toggle inspector')}
+              aria-expanded={inspector.isOpen}
+              icon={<UIIcon name="BranchesOutlined" size="sm" />}
+              onClick={() => {
+                setActiveSurfaceId(null);
+                inspector.toggle('changes');
+              }}
+              style={inspector.isOpen && !activeSurfaceId ? { background: token.colorFillSecondary, color: token.colorText } : undefined}
+            />
+          </UITooltip>
           <PlanReview key={'plan-' + currentSessionId} sessionId={currentSessionId} disabled={isRunning} access={toolAccess} model={modelSettings} onStarted={runId => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })} />
           <RunActivity key={currentSessionId} sessionId={currentSessionId} />
         </div>
@@ -856,7 +1187,10 @@ function AgentsPage() {
         <div ref={scrollContainerRef} onScroll={handleTranscriptScroll} className={styles.transcriptScroll}>
         <div ref={transcriptContentRef} className={styles.transcriptInner}>
           <ConversationView turns={turnsWithThinkingLoader} isLoading={!!currentSessionId && isLoading} isError={!!currentSessionId && turnsError}
-            onRetry={() => void refetchTurns()} sessionId={currentSessionId} onBranch={handleSessionChange} />
+            onRetry={() => void refetchTurns()} onRetryTurn={handleRetryTurn}
+            onInsertDraft={handleInsertDraft}
+            onOpenSurface={handleOpenSurface}
+            sessionId={currentSessionId} onBranch={handleSessionChange} />
         </div>
         </div>
         {showJumpToLatest && <div className={styles.jumpWrap}>
@@ -865,15 +1199,9 @@ function AgentsPage() {
           </UITooltip>
         </div>}
       </div> : <section aria-label={t('page.newConversationAria', undefined, 'New conversation')} className={styles.heroSection}>
-        <div className={styles.heroEyebrow}>
-          {t('page.eyebrow', undefined, 'Agent workspace')}
-        </div>
         <h1 className={styles.heroTitle}>
           {t('page.heroTitle', undefined, 'What are we working on?')}
         </h1>
-        <p className={styles.heroSubtitle}>
-          {t('page.heroSubtitle', undefined, 'Inspect code, plan changes, or run tasks in the selected project.')}
-        </p>
       </section>}
 
       {queue.pendingMessages.length > 0 && (
@@ -916,7 +1244,12 @@ function AgentsPage() {
       />}
       <UIModal open={helpOpen} title={t('page.composerCommandsTitle', undefined, 'Composer commands')} footer={null} onCancel={() => setHelpOpen(false)}>
         <div className={styles.modalGrid}>
-          {commands.filter(command => (command.target ?? command.name) !== 'worktree' || !currentSessionId).map(command =>
+          {commands.filter(command => {
+            const target = command.target ?? command.name;
+            if (target === 'worktree' && currentSessionId) { return false; }
+            if (target === 'compact' && !runnerSupportsCompaction) { return false; }
+            return true;
+          }).map(command =>
             <div key={command.name}><strong>/{command.name}</strong> {slashHint(command)} · {slashDescription(command)}</div>)}
         </div>
       </UIModal>
@@ -928,6 +1261,29 @@ function AgentsPage() {
         className={`${styles.composerOuter} ${currentSessionId ? (compactViewport ? styles.composerOuterCompact : styles.composerOuterSession) : styles.composerOuterNew}`}
       >
         <div className={`${styles.composerInner} ${currentSessionId ? styles.composerInnerSession : styles.composerInnerNew}`}>
+          {!currentSessionId && handoffUrl && (
+            <div role="status" className={styles.preflightBanner}>
+              <UIIcon name="LinkOutlined" size="xs" color="tertiary" />
+              <UITypographyText type="secondary" className={styles.bannerText}>
+                {t('handoff.untrustedNotice', undefined, 'Referenced route context is kept separate from your instructions.')}
+              </UITypographyText>
+              <code className={styles.bannerCode}>{handoffUrl}</code>
+              <UIButton size="small" variant="text" onClick={() => navigate(handoffUrl)} style={{ color: token.colorTextSecondary }}>
+                {t('handoff.returnToSource', undefined, 'Return to source page')} →
+              </UIButton>
+            </div>
+          )}
+          {!currentSessionId && llmUnconfigured && (
+            <div role="status" className={styles.preflightBanner}>
+              <UIIcon name="InfoCircleOutlined" size="xs" color="tertiary" />
+              <UITypographyText type="secondary" className={styles.bannerText}>
+                {t('page.unconfiguredHint', undefined, 'No LLM provider or connected CLI runner is configured yet.')}
+              </UITypographyText>
+              <UIButton size="small" variant="text" onClick={() => openSettings('skills')} style={{ color: token.colorTextSecondary }}>
+                {t('page.openSetup', undefined, 'Open settings')} →
+              </UIButton>
+            </div>
+          )}
           <UIDropzone label={t('page.dropzoneLabel', undefined, 'Drop files to attach')} disabled={runStatus === 'stopping'}
             accept="text/plain,text/markdown,image/png,image/jpeg,image/webp" multiple
             onFiles={files => void addFiles(files)}>
@@ -936,8 +1292,10 @@ function AgentsPage() {
             onBlur={() => setInputFocused(false)}
             className={styles.composerShell}
             style={{
-              border: `1px solid ${inputFocused ? 'var(--border-control, var(--border-secondary))' : 'var(--border-hairline-strong, var(--border-primary))'}`,
-              boxShadow: inputFocused ? '0 0 0 3px var(--accent-pill-bg, rgba(148,163,184,0.12))' : 'none',
+              borderColor: inputFocused ? 'var(--border-control, var(--border-secondary))' : 'var(--border-hairline-strong, var(--border-primary))',
+              boxShadow: inputFocused
+                ? '0 0 0 1px var(--border-control, var(--border-secondary)), 0 6px 20px rgba(0, 0, 0, 0.14)'
+                : '0 2px 10px rgba(0, 0, 0, 0.08)',
             }}
           >
             {runStatus === 'running' && currentRunId && (
@@ -959,6 +1317,7 @@ function AgentsPage() {
               </div>
             )}
             <UIInputTextArea
+              data-agent-composer="true"
               value={task}
               onPaste={event => {
                 if (event.clipboardData.files.length) {
@@ -972,7 +1331,7 @@ function AgentsPage() {
               aria-activedescendant={suggestionsOpen ? 'agent-suggestion-' + (suggestionIndex % suggestionCount) : undefined}
               onKeyDown={handleKeyDown}
               placeholder={runStatus === 'running' ? t('page.placeholderRunning', undefined, 'Message the agent... Enter to queue') : t('page.placeholderIdle', undefined, 'Message the agent...')}
-              autoSize={{ minRows: 1, maxRows: 8 }}
+              autoSize={{ minRows: currentSessionId ? 1 : 2, maxRows: 8 }}
               disabled={runStatus === 'stopping'}
               variant="borderless"
               className={styles.composerInput}
@@ -1077,42 +1436,99 @@ function AgentsPage() {
                   icon={<UIIcon name="CloseOutlined" size="xs" />}>{t('page.planBadge', undefined, 'Plan')}</UIButton>}
                 <WorkspaceControls access={toolAccess} onAccess={setToolAccess} disabled={isRunning}
                   accessOpen={accessOpen} onAccessOpenChange={setAccessOpen}
+                  allowedPolicies={allowedToolPolicies}
+                  readOnly={accessProfile === 'read-only'}
+                  onReadOnlyChange={(ro) => setAccessProfile(ro ? 'read-only' : 'all')}
                   onPermissions={() => openSettings('commands')} />
-                <ModelControls key={currentSessionId ?? 'new'} sessionId={currentSessionId} value={modelSettings}
-                  onChange={setModelSettings} disabled={isRunning} open={modelOpen} onOpenChange={setModelOpen}>
+                <ModelControls
+                  key={currentSessionId ?? 'new'}
+                  sessionId={currentSessionId}
+                  value={modelSettings}
+                  onChange={setModelSettings}
+                  disabled={isRunning}
+                  open={modelOpen}
+                  onOpenChange={setModelOpen}
+                  runner={activeRunnerCaps}
+                  externalModel={externalModel}
+                  onExternalModel={(m) => {
+                    setExternalModel(m);
+                    if (!currentSessionId) { void harness.chooseBackendPreferences({ defaultModel: m }); }
+                  }}
+                  externalEffort={externalEffort}
+                  onExternalEffort={(e) => {
+                    setExternalEffort(e);
+                    if (!currentSessionId) { void harness.chooseBackendPreferences({ defaultEffort: e }); }
+                  }}
+                  header={availableRunners.length > 1 ? (
+                    <div className={styles.runnerSectionTop} style={{ borderBottom: `1px solid ${token.colorBorderSecondary}` }}>
+                      {currentSessionId ? (
+                        <div className={styles.runnerLockedRow}>
+                          <div className={styles.runnerLockedTop}>
+                            <UITypographyText type="secondary" className={styles.composerSettingsLabel}>
+                              {t('page.runnerLabel', undefined, 'Runner')}
+                            </UITypographyText>
+                            <UITypographyText className={styles.runnerLockedValue}>
+                              {activeRunnerCaps?.id === 'native' ? 'Native' : (activeRunnerCaps?.label ?? backendId)}
+                            </UITypographyText>
+                          </div>
+                          <UITypographyText type="secondary" className={styles.runnerLockedHint}>
+                            {t('page.runnerLockedHint', undefined, 'Switch in a new chat')}
+                          </UITypographyText>
+                        </div>
+                      ) : (
+                        <>
+                          <UITypographyText type="secondary" className={styles.composerSettingsLabel}>
+                            {t('page.runnerLabel', undefined, 'Runner')}
+                          </UITypographyText>
+                          <UISegmented
+                            block
+                            size="small"
+                            name={t('page.runnerLabel', undefined, 'Runner')}
+                            aria-label={t('page.runnerLabel', undefined, 'Runner')}
+                            value={backendId}
+                            onChange={(v) => {
+                              const next = String(v);
+                              setBackendId(next);
+                              const nextRunner = harness.getRunnerCapabilities(next);
+                              const nextModel = nextRunner && nextRunner.id !== 'native' ? nextRunner.defaultModel : undefined;
+                              const nextEffort = nextRunner && nextRunner.id !== 'native' ? nextRunner.defaultEffort : undefined;
+                              setExternalModel(nextModel);
+                              setExternalEffort(nextEffort);
+                              void harness.chooseBackendPreferences({
+                                defaultBackend: next,
+                                ...(nextModel ? { defaultModel: nextModel } : {}),
+                                ...(nextEffort ? { defaultEffort: nextEffort } : {}),
+                              });
+                            }}
+                            disabled={isRunning}
+                            className={styles.composerSegmented}
+                            options={availableRunners.map((runner) => ({
+                              value: runner.id,
+                              label: runner.id === 'native' ? 'Native' : runner.label,
+                            }))}
+                          />
+                          {backendId !== 'native' && (
+                            <UITypographyText type="secondary" className={styles.cliRunnerHint}>
+                              {backendId === 'codex' && toolAccess === 'ask'
+                                ? t('page.codexAskHint', undefined, 'Codex uses the selected KB Labs tool permissions.')
+                                : t('page.cliRunnerHint', undefined, 'Local CLI runner: Plan/Read-only is enforced; Execute requires Full access.')}
+                            </UITypographyText>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  ) : undefined}
+                >
                   {backendsQuery.isError && (
                     <UIButton size="small" onClick={() => void backendsQuery.refetch()}>
                       {t('page.retryRunners', undefined, 'Retry loading runners')}
                     </UIButton>
                   )}
-                  {availableRunners.length > 1 && (
-                    <div className={styles.runnerSection} style={{ borderTop: `1px solid ${token.colorBorderSecondary}` }}>
-                      <UITypographyText type="secondary" className={styles.composerSettingsLabel}>
-                        {t('page.runnerLabel', undefined, 'Runner')}
-                      </UITypographyText>
-                      <UISegmented
-                        block
-                        size="small"
-                        name={t('page.runnerLabel', undefined, 'Runner')}
-                        aria-label={t('page.runnerLabel', undefined, 'Runner')}
-                        value={backendId}
-                        onChange={(v) => setBackendId(String(v))}
-                        disabled={isRunning || !!currentSessionId}
-                        className={styles.composerSegmented}
-                        options={availableRunners.map((runner) => ({ value: runner.id, label: runner.label }))}
-                      />
-                      {backendId !== 'native' && (
-                        <UITypographyText type="secondary" className={styles.cliRunnerHint}>
-                          {backendId === 'codex' && toolAccess === 'ask'
-                            ? t('page.codexAskHint', undefined, 'Codex uses the selected KB Labs tool permissions.')
-                            : t('page.cliRunnerHint', undefined, 'Local CLI runner: Plan/Read-only is enforced; Execute requires Full access.')}
-                        </UITypographyText>
-                      )}
-                    </div>
+                  {(runnerSupportsResponseMode || runnerSupportsAutoEscalation) && (
+                    <ComposerSettings responseMode={responseMode} setResponseMode={setResponseMode}
+                      enableEscalation={enableEscalation} setEnableEscalation={setEnableEscalation}
+                      disabled={isRunning} isExternalRunner={backendId !== 'native'} token={token} />
                   )}
-                  <ComposerSettings responseMode={responseMode} setResponseMode={setResponseMode}
-                    enableEscalation={enableEscalation} setEnableEscalation={setEnableEscalation}
-                    disabled={isRunning} token={token} />
                 </ModelControls>
                 <ConnectionBadge
                   status={ws.status}
@@ -1121,7 +1537,7 @@ function AgentsPage() {
                 />
               </div>
               <div className={styles.toolbarRight}>
-                {runStatus === 'running' && currentRunId && !!task.trim() && !attachments.length && (
+                {runStatus === 'running' && currentRunId && !!task.trim() && !attachments.length && runnerSupportsCorrection && (
                   <div className={styles.correctionGroup}>
                     <UIButton size="small" variant="primary" aria-label={t('page.sendCorrectionAria', undefined, 'Send correction')} disabled={correctMutation.isLoading || enqueueMutation.isLoading}
                       onClick={() => void handleCorrection()}>{t('page.correct', undefined, 'Correct')}</UIButton>
@@ -1137,7 +1553,9 @@ function AgentsPage() {
                 )}
                 <div className={styles.actionGroup}>
                 {currentSessionId && <ContextInspector key={currentSessionId} sessionId={currentSessionId}
-                  onBranch={handleSessionChange} refreshKey={runStatus} request={contextRequest} compactionDisabled={isRunning} />}
+                  onBranch={handleSessionChange} refreshKey={runStatus} request={contextRequest} compactionDisabled={isRunning}
+                  supportsCompaction={runnerSupportsCompaction} runnerLabel={activeRunnerCaps?.label}
+                  fallbackWindowTokens={fallbackWindowTokens} />}
                 {isRunning ? (
                   <UITooltip title={t('page.stop', undefined, 'Stop')}>
                     <span>
@@ -1164,49 +1582,131 @@ function AgentsPage() {
           </UIDropzone>
           {!currentSessionId && <div className={styles.newChatFooter}>
             <div className={styles.newChatControls}>
-              <WorkspaceChoice workspace={workspace} onWorkspace={setWorkspace} disabled={isRunning}
-                open={workspaceOpen} onOpenChange={setWorkspaceOpen} />
-              <AccessProfileChoice value={accessProfile} onChange={setAccessProfile} disabled={isRunning} />
-              <UIButton size="small" variant="text" onClick={() => navigate('/admin/platform/mcp?tab=connect')}
-                icon={<UIIcon name="ApiOutlined" size="sm" />}>
-                {t('page.connectExternalMcp', undefined, 'Connect external agent')}
-              </UIButton>
+              <WorkspaceChoice
+                workspace={workspace}
+                onWorkspace={setWorkspace}
+                disabled={isRunning}
+                open={workspaceOpen}
+                onOpenChange={setWorkspaceOpen}
+                branchName={workspaceContext?.git.branch ?? undefined}
+              />
             </div>
-            <span className={styles.composerHint}>{t('page.composerHint', undefined, 'Enter to send · / commands · $ skills')}</span>
+            {workspaceContext && (
+              <button
+                type="button"
+                className={styles.contextChipButton}
+                onClick={() => openSettings('skills')}
+                title={t('settings.title', undefined, 'Agent settings')}
+              >
+                {t('page.contextChip', {
+                  instructions: workspaceContext.instructionsCount,
+                  skills: workspaceContext.enabledSkillsCount,
+                  mcp: workspaceContext.mcpServers.filter(s => s.enabled).length,
+                }, `${workspaceContext.instructionsCount} AGENTS.md · ${workspaceContext.enabledSkillsCount} skills · ${workspaceContext.mcpServers.filter(s => s.enabled).length} MCP`)}
+              </button>
+            )}
           </div>}
         </div>
       </div>
       {!currentSessionId && turnsWithThinkingLoader.length === 0 && <section aria-label={t('page.starterPromptsAria', undefined, 'Suggested starting prompts')}
         className={styles.starterSection}>
-        <div className={styles.starterList}>
+        <div className={styles.starterGrid}>
           {([
             {
               key: 'review',
-              label: t('page.starter.review.label', undefined, 'Review recent changes'),
-              icon: 'search',
+              label: t('page.starter.review.label', undefined, 'Review changes'),
+              desc: t('page.starter.review.desc', undefined, 'Inspect current branch diff and spot risks'),
+              icon: 'BranchesOutlined',
               prompt: t('page.starter.review.prompt', undefined, 'Review the recent changes in this project and identify any risks.'),
             },
             {
-              key: 'explain',
-              label: t('page.starter.explain.label', undefined, 'Explain the codebase'),
-              icon: 'code',
-              prompt: t('page.starter.explain.prompt', undefined, 'Explain the structure of this codebase and its main components.'),
+              key: 'workflow',
+              label: t('page.starter.workflow.label', undefined, 'Build a workflow'),
+              desc: t('page.starter.workflow.desc', undefined, 'Design and test an automated project pipeline'),
+              icon: 'NodeIndexOutlined',
+              prompt: t('page.starter.workflow.prompt', undefined, 'Help me design and draft a KB Labs workflow for this project.'),
             },
             {
-              key: 'test',
-              label: t('page.starter.test.label', undefined, 'Investigate a failing test'),
-              icon: 'flask',
-              prompt: t('page.starter.test.prompt', undefined, 'Investigate a failing test in this project and suggest a fix.'),
+              key: 'plugin',
+              label: t('page.starter.plugin.label', undefined, 'Create a plugin'),
+              desc: t('page.starter.plugin.desc', undefined, 'Scaffold a KB Labs plugin and wire its entrypoints'),
+              icon: 'AppstoreOutlined',
+              prompt: t('page.starter.plugin.prompt', undefined, 'Help me scaffold a new KB Labs plugin in this project.'),
             },
-          ] as const).map(item => <UIButton key={item.key} variant="default" size="small"
-            className={styles.starterButton}
-            onClick={() => startWith(item.prompt)}>
-            <UIIcon name={item.icon} size="xs" color="tertiary" />{item.label}
-          </UIButton>)}
+            {
+              key: 'logs',
+              label: t('page.starter.logs.label', undefined, 'Investigate logs'),
+              desc: t('page.starter.logs.desc', undefined, 'Trace failures across service logs and tests'),
+              icon: 'FileSearchOutlined',
+              prompt: t('page.starter.logs.prompt', undefined, 'Investigate recent errors in logs and failing tests in this project and suggest a fix.'),
+            },
+          ] as const).map(item => (
+            <button
+              key={item.key}
+              type="button"
+              className={styles.starterCard}
+              onClick={() => startWith(item.prompt)}
+            >
+              <UIIcon name={item.icon} size="sm" color="secondary" className={styles.starterIcon} />
+              <span className={styles.starterText}>
+                <span className={styles.starterTitle}>{item.label}</span>
+                <span className={styles.starterDesc}>{item.desc}</span>
+              </span>
+            </button>
+          ))}
         </div>
       </section>}
+      {!currentSessionId && harness.showOnboardingCard && harness.detectedCliHarness && (
+        <div className={styles.onboardingOuter}>
+          <div className={styles.onboardingInner}>
+            <OnboardingCard
+              backend={harness.detectedCliHarness}
+              verifyState={harness.verifyState}
+              isVerifying={harness.isVerifying}
+              settingsError={harness.settingsError}
+              onVerify={() => {
+                const target = harness.detectedCliHarness!;
+                void harness.verifyBackend(target.id, { connectOnReady: true }).then((res) => {
+                  if (res?.status === 'ready') {
+                    setBackendId(target.id);
+                    messageApi.success(t('onboarding.connectedToast', { label: target.label }, `${target.label} connected`));
+                  }
+                });
+              }}
+              onUseNative={() => { void harness.chooseDefaultBackend('native'); setBackendId('native'); }}
+              onLater={harness.dismissLater}
+              onDismissPermanently={() => void harness.dismissPermanently()}
+            />
+          </div>
+        </div>
+      )}
       </>}
       </main>
+      {!settingsView && currentSessionId && inspector.activeTab && (
+        <RightInspector
+          sessionId={currentSessionId}
+          activeTab={inspector.activeTab}
+          onSelectTab={(tab) => {
+            setActiveSurfaceId(null);
+            inspector.openTab(tab);
+          }}
+          onClose={() => {
+            setActiveSurfaceId(null);
+            inspector.close();
+          }}
+          isWorktree={selectedChat?.workspace?.mode === 'worktree' || workspace.mode === 'worktree'}
+          supportsCompaction={runnerSupportsCompaction}
+          runnerLabel={activeRunnerCaps?.label}
+          fallbackWindowTokens={fallbackWindowTokens}
+          surfaces={openSurfaces}
+          activeSurfaceId={activeSurfaceId}
+          surfaceAttention={surfaceAttention}
+          onSelectSurface={(instanceId) => setActiveSurfaceId(instanceId)}
+          onCloseSurface={handleCloseSurface}
+          onSurfaceAttentionChange={handleSurfaceAttentionChange}
+          onInsertDraft={handleInsertDraft}
+        />
+      )}
       </div>
     </div>
   );

@@ -530,6 +530,21 @@ export class SessionManager {
   }
 
   /**
+   * Permanently delete a session from both the document database (session + turns)
+   * and local filesystem so deleted sessions cannot resurrect on subsequent reads.
+   */
+  async deleteSession(sessionId: string): Promise<void> {
+    const db = await this.getEnsuredDb();
+    if (db) {
+      const filter = { tenantKey: this.tenantKey, projectId: this.projectKey, sessionId };
+      await db.deleteMany<SessionDocument>(AGENT_SESSIONS_COLLECTION, filter);
+      await db.deleteMany<TurnDocument>(AGENT_TURNS_COLLECTION, filter);
+    }
+    const sessionDir = sessionDirectory(this.workingDir, sessionId);
+    await fs.rm(sessionDir, { recursive: true, force: true });
+  }
+
+  /**
    * Get session with full info
    */
   async getSessionInfo(sessionId: string): Promise<AgentSessionInfo | null> {

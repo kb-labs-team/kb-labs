@@ -925,10 +925,34 @@ export class PlatformMcpClient implements IMcpClient {
     );
     const content = isRecord(result) && Array.isArray(result.content) ? result.content : [];
     const isError = isRecord(result) && result.isError === true ? true : undefined;
+    const bounded = (value: unknown): unknown => {
+      if (value === undefined) { return undefined; }
+      try {
+        const serialized = JSON.stringify(value);
+        if (!serialized || serialized.length > 65_536) { return undefined; }
+        const parsed: unknown = JSON.parse(serialized);
+        const withinDepth = (node: unknown, depth: number): boolean => {
+          if (depth > 8) { return false; }
+          if (Array.isArray(node)) { return node.every((item) => withinDepth(item, depth + 1)); }
+          if (node && typeof node === 'object') {
+            return Object.values(node as Record<string, unknown>).every((item) => withinDepth(item, depth + 1));
+          }
+          return true;
+        };
+        return withinDepth(parsed, 0) ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const structuredContent = isRecord(result) ? bounded(result.structuredContent) : undefined;
+    const rawMeta = isRecord(result) ? bounded(result._meta) : undefined;
+    const meta = isRecord(rawMeta) ? rawMeta : undefined;
     return {
       serverId: server.id,
       toolName: input.toolName,
       content,
+      ...(structuredContent !== undefined ? { structuredContent } : {}),
+      ...(meta ? { meta } : {}),
       ...(isError ? { isError } : {}),
     };
   }

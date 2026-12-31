@@ -162,18 +162,18 @@ describe('agent context and workspace controls', () => {
     });
   });
   // case: S-374.1
-  it('renders project settings tabs and the platform MCP links', () => {
+  it('renders project settings tabs and MCP connection links', () => {
     setProjectSettingsData();
     const onSection = vi.fn();
-    renderProjectSettings('skills', onSection);
+    renderProjectSettings('runners', onSection);
     expect(screen.getByRole('heading', { name: 'Agent settings' })).toBeTruthy();
-    for (const name of ['Skills', 'Instructions', 'Command permissions']) {
+    for (const name of ['Runners', 'Skills', 'Instructions', 'Commands']) {
       expect(screen.getByRole('tab', { name })).toBeTruthy();
     }
+    expect(screen.getByRole('button', { name: /Personal MCP servers/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Platform MCP/i })).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Instructions' }));
     expect(onSection).toHaveBeenCalledWith('instructions');
-    expect(screen.getByRole('button', { name: 'MCP servers →' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Connect external agent →' })).toBeTruthy();
   });
 
   // case: S-374.2

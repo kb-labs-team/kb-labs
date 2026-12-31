@@ -49,6 +49,35 @@ import type {
 } from './manifest.js';
 import type { LocalizedText, StudioPluginI18nV2 } from './i18n.js';
 
+/** Opt-in rich UI surface provider kind (ADR-0073, agent-agnostic). */
+export type StudioSurfaceProvider = 'host' | 'plugin';
+export type StudioSurfacePlacement = 'inline' | 'inspector' | 'both';
+
+export interface StudioSurfaceEntry {
+  id: string;
+  entry: string;
+  placement: StudioSurfacePlacement;
+  /** Mandatory props contract version (exact major match required). */
+  propsVersion: number;
+  requiredPermissions?: readonly string[];
+}
+
+export interface StudioSurfaceDescriptor {
+  schema: 'kb.studio-surface/1';
+  instanceId: string;
+  provider: StudioSurfaceProvider;
+  ownerId: string;
+  surfaceId: string;
+  propsVersion: number;
+  placement: 'inline' | 'inspector';
+  props: Record<string, unknown>;
+  fallback: {
+    title: string;
+    summary: string;
+    destination?: string;
+  };
+}
+
 /** One installed plugin's browser-safe Studio V2 contribution. */
 export interface StudioPluginEntryV2 {
   pluginId: string;
@@ -58,6 +87,8 @@ export interface StudioPluginEntryV2 {
   remoteEntryUrl: string;
   pages: StudioPageEntry[];
   menus: StudioMenuEntry[];
+  /** Optional agent-agnostic rich UI surfaces declared by this plugin (ADR-0073). */
+  surfaces?: StudioSurfaceEntry[];
   navigation?: { section: StudioNavigationSection };
   panel?: StudioPanelEntry;
   /** Custom Settings page reference validated against declared `pages` (ADR-0065). */

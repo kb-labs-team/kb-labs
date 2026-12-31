@@ -26,6 +26,12 @@ export const CODEX_BACKEND_CAPABILITIES: AgentBackendCapabilities = Object.freez
   supportsMidRunCorrection: false,
   supportsMcpInjection: false,
   supportsResume: true,
+  supportsTierRouting: false,
+  supportsAutoEscalation: false,
+  supportsResponseMode: false,
+  supportsCompaction: false,
+  supportsModelSelection: true,
+  supportsEffortSelection: true,
   supportsExecuteWithPolicy: Object.freeze(['ask', 'full'] as const),
 });
 
@@ -68,6 +74,7 @@ export class CodexCliRunner extends BaseCliAgentRunner {
         options.resumeVendorSessionId,
         '--json',
         ...(this.config.model ? ['--model', this.config.model] : []),
+        ...(this.config.effort ? ['--effort', this.config.effort] : []),
         '-',
       ];
     }
@@ -77,6 +84,7 @@ export class CodexCliRunner extends BaseCliAgentRunner {
       '--sandbox',
       sandbox,
       ...(this.config.model ? ['--model', this.config.model] : []),
+      ...(this.config.effort ? ['--effort', this.config.effort] : []),
       '-',
     ];
   }

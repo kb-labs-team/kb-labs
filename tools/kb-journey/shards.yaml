@@ -53,6 +53,7 @@ shards:
     specs:
       - suites/studio/admin-and-settings-local.journey.yaml
       - suites/studio/agent-chat-experience.journey.yaml
+      - suites/studio/agent-rethink-experience.journey.yaml
       - suites/studio/marketplace-ux-and-adapters.journey.yaml
       - suites/studio/release-train-and-parity.journey.yaml
       - suites/studio/responsive-i18n-and-plugins.journey.yaml

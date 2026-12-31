@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { UIButton, UICheckbox, UIIcon, UITypographyText, useMutateData, usePluginI18n, useUITheme } from '@kb-labs/sdk/studio';
+import React, { useRef, useState } from 'react';
+import { UICheckbox, useMutateData, usePluginI18n, useUITheme } from '@kb-labs/sdk/studio';
 import type { ToolConfirmation } from '../../contracts/index.js';
+import { AgentGateCard } from './AgentGateCard';
 import styles from './ToolApprovals.module.css';
 
 type Answer = {
@@ -14,17 +15,12 @@ function ToolApproval({ request, hidden, setHidden }: {
   request: ToolConfirmation; hidden: boolean; setHidden: (id: string, hidden: boolean) => void;
 }) {
   const { t } = usePluginI18n('@kb-labs/agents');
+  const { token } = useUITheme();
   const mutation = useMutateData<Answer>('/v1/activity/activity.interaction.answer');
   const [remember, setRemember] = useState(false);
   const submitting = useRef(false);
   const [failed, setFailed] = useState(false);
   const deadline = request.expiresAt ? Date.parse(request.expiresAt) : Infinity;
-  const [expired, setExpired] = useState(() => Date.now() >= deadline);
-  useEffect(() => {
-    if (!Number.isFinite(deadline)) { return; }
-    const timer = setTimeout(() => setExpired(true), Math.max(0, deadline - Date.now()));
-    return () => clearTimeout(timer);
-  }, [deadline]);
 
   function answer(value: Answer['answer']) {
     if (submitting.current || Date.now() >= deadline) { return; }
@@ -33,49 +29,49 @@ function ToolApproval({ request, hidden, setHidden }: {
     setHidden(request.id, true);
     mutation.mutate({
       id: request.id, expectedVersion: request.version, answer: value, requestKey: crypto.randomUUID(),
-    }, { onError: () => {
-      submitting.current = false;
-      if (Date.now() < deadline) {
-        setFailed(true);
-        setHidden(request.id, false);
-      }
-    } });
+    }, {
+      onError: () => {
+        submitting.current = false;
+        if (Date.now() < deadline) {
+          setFailed(true);
+          setHidden(request.id, false);
+        }
+      },
+    });
   }
 
   const command = request.command?.trim() ? request.command : undefined;
   const cwd = request.cwd?.trim();
-  const { token } = useUITheme();
   if (hidden) { return null; }
-  return <div className={styles.card}>
-    <div role="alert" className={styles.alertBody}>
-      <div className={styles.header}>
-        <UIIcon name="SafetyCertificateOutlined" className={styles.headerIcon} style={{ color: token.colorWarning }} />
-        {command ? t('approvals.allowCommand', undefined, 'Allow this command?') : t('approvals.allowOperation', undefined, 'Allow this operation?')}
-      </div>
-      {command ? <code className={styles.commandCode} style={{ background: token.colorFillSecondary }}>{command}</code> : <div className={styles.prompt}>{request.prompt}</div>}
-      {cwd && cwd !== '.' && cwd !== './' && <div style={{ color: token.colorTextSecondary }}>
-        {t('approvals.workingDirectory', undefined, 'Working directory')} <code>{cwd}</code>
-      </div>}
-    </div>
-    <div role="status" className={styles.status} style={{ color: token.colorTextSecondary }}>
-      {expired ? t('approvals.expired', undefined, 'Request expired') : t('approvals.waiting', undefined, 'Waiting for approval')}
-      {!expired && request.risk && ` · ${t('approvals.riskSuffix', { risk: request.risk }, `${request.risk} risk`)}`}
-    </div>
-    {!expired && <>
-      {failed && <div role="alert"><UITypographyText type="danger">{t('approvals.sendError', undefined, 'Could not send the decision. Try again.')}</UITypographyText></div>}
-      <div className={styles.actionsRow}>
-        <div>{request.rememberable && <UICheckbox checked={remember} disabled={mutation.isLoading} onChange={setRemember}>
+
+  return (
+    <AgentGateCard
+      title={command ? t('approvals.allowCommand', undefined, 'Allow this command?') : t('approvals.allowOperation', undefined, 'Allow this operation?')}
+      risk={request.risk}
+      expiresAt={request.expiresAt}
+      busy={mutation.isLoading}
+      error={failed ? t('approvals.sendError', undefined, 'Could not send the decision. Try again.') : undefined}
+      declineLabel={t('approvals.deny', undefined, 'Deny')}
+      approveLabel={remember ? t('approvals.allowProject', undefined, 'Allow for project') : t('approvals.allowOnce', undefined, 'Allow once')}
+      footerLeft={request.rememberable ? (
+        <UICheckbox checked={remember} disabled={mutation.isLoading} onChange={setRemember}>
           {t('approvals.rememberProject', undefined, 'Remember for this project')}
-        </UICheckbox>}</div>
-        <div className={styles.buttons}>
-          <UIButton size="small" disabled={mutation.isLoading} onClick={() => answer('decline')}>{t('approvals.deny', undefined, 'Deny')}</UIButton>
-          <UIButton size="small" variant="primary" disabled={mutation.isLoading} onClick={() => answer(remember ? 'approve_project' : 'approve')}>
-            {remember ? t('approvals.allowProject', undefined, 'Allow for project') : t('approvals.allowOnce', undefined, 'Allow once')}
-          </UIButton>
-        </div>
+        </UICheckbox>
+      ) : undefined}
+      onDecline={() => answer('decline')}
+      onApproveOnce={() => answer('approve')}
+      onApprovePrimary={() => answer(remember ? 'approve_project' : 'approve')}
+    >
+      <div role="alert" className={styles.alertBody}>
+        {command ? <code className={styles.commandCode} style={{ background: token.colorFillSecondary }}>{command}</code> : <div className={styles.prompt}>{request.prompt}</div>}
+        {cwd && cwd !== '.' && cwd !== './' && (
+          <div style={{ color: token.colorTextSecondary }}>
+            {t('approvals.workingDirectory', undefined, 'Working directory')} <code>{cwd}</code>
+          </div>
+        )}
       </div>
-    </>}
-  </div>;
+    </AgentGateCard>
+  );
 }
 
 export function ToolApprovals({ requests }: { requests: ToolConfirmation[] }) {
@@ -90,14 +86,16 @@ export function ToolApprovals({ requests }: { requests: ToolConfirmation[] }) {
     });
   }
   if (!requests.length) { return null; }
-  return <section
-    aria-label={t('approvals.ariaLabel', undefined, 'Tool approval')}
-    className={`${styles.container} ${requests.every(request => hiddenIds.has(request.id)) ? styles.containerHidden : styles.containerVisible}`}
-    style={{
-      borderBottom: '1px solid ' + token.colorBorderSecondary,
-      color: token.colorText,
-    }}
-  >
-    {requests.map(request => <ToolApproval key={request.id} request={request} hidden={hiddenIds.has(request.id)} setHidden={setHidden} />)}
-  </section>;
+  return (
+    <section
+      aria-label={t('approvals.ariaLabel', undefined, 'Tool approval')}
+      className={`${styles.container} ${requests.every(request => hiddenIds.has(request.id)) ? styles.containerHidden : styles.containerVisible}`}
+      style={{
+        borderBottom: '1px solid ' + token.colorBorderSecondary,
+        color: token.colorText,
+      }}
+    >
+      {requests.map(request => <ToolApproval key={request.id} request={request} hidden={hiddenIds.has(request.id)} setHidden={setHidden} />)}
+    </section>
+  );
 }

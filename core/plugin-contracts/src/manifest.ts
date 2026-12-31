@@ -54,6 +54,14 @@ export interface StudioConfig {
   /** Plugin-level navigation hint inside Studio Apps */
   navigation?: StudioNavigationConfig;
   panel?: StudioPanelEntry;
+  /** Optional agent-agnostic rich UI surfaces declared by this plugin (ADR-0073). */
+  surfaces?: Array<{
+    id: string;
+    entry: string;
+    placement: 'inline' | 'inspector' | 'both';
+    propsVersion: number;
+    requiredPermissions?: readonly string[];
+  }>;
   /** Optional pointer to an existing declared page that owns plugin settings UI. */
   settings?: StudioSettingsRef;
 }

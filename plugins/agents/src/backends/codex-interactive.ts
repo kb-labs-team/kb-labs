@@ -8,6 +8,7 @@ import { ChangeTrackingMiddleware } from '../core/middleware/builtin/change-trac
 import { PendingOperations } from '../core/tools/pending-operations.js';
 import { isToolPermittedByAccessProfile } from '../core/tools/access-profile.js';
 import { authorizeTool } from '../core/tools/tool-authority.js';
+import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
 import { buildCliAllowedEnv } from './env-allowlist.js';
 import { redactSecrets } from './redactor.js';
 import type { CliRunnerConfig } from './types.js';
@@ -116,7 +117,11 @@ export async function runIsolatedTurn(
         if (msg.result?.isolatedDynamicTools !== true) throw new Error('Codex did not confirm isolated tools. Update Codex CLI.');
         thread = z.object({ id: z.string().min(1) }).parse(msg.result.thread).id;
         const text = interactive.history ? 'Prior conversation:\n' + interactive.history + '\nCurrent request:\n' + task : task;
-        send({ id: 3, method: 'turn/start', params: { threadId: thread, input: [{ type: 'text', text }] } });
+        send({ id: 3, method: 'turn/start', params: {
+          threadId: thread,
+          input: [{ type: 'text', text }],
+          ...(config.effort ? { effort: config.effort } : {}),
+        } });
       } else if (!msg.method && msg.id === 3) {
         turn = z.object({ id: z.string().min(1) }).parse(msg.result?.turn).id;
       } else if (msg.method === 'item/tool/call' && msg.id !== undefined) {
@@ -147,7 +152,7 @@ export async function runIsolatedTurn(
           fileChanges.push(...changes);
           if (!tool.readOnly) { pending.record(tool.shortName, args, result.success, output, result.metadata); }
         }
-        emit?.({ ...event(), type: 'tool:end', data: { toolName, durationMs: Date.now() - startedTool, success: result.success, output } });
+        emit?.({ ...event(), type: 'tool:end', data: { toolName, durationMs: Date.now() - startedTool, success: result.success, output, ...(result.metadata ? { metadata: result.metadata } : {}) } });
         send({ id: msg.id, result: { success: result.success, contentItems: [{ type: 'inputText', text: output }] } });
         if (failure) break;
       } else if (msg.method && msg.id !== undefined) {
@@ -194,6 +199,27 @@ export async function runIsolatedTurn(
     filesModified: [...new Set(fileChanges.map(c => c.filePath).filter(path => !created.has(path)))],
     tokensUsed: counts ? counts.inputTokens + counts.outputTokens : 0, ...(failure ? { error: failure } : {}),
   };
+  if (counts && typeof counts.inputTokens === 'number' && counts.inputTokens >= 0) {
+    await saveContextSnapshot(config.sessionStorageDir ?? config.workingDir, config.sessionId, {
+      id: `ctx-codex-${Date.now()}`,
+      runId: config.runId,
+      iteration: 1,
+      timestamp: new Date().toISOString(),
+      modelWindowTokens: config.contextWindow ?? null,
+      summaryThroughSequence: 0,
+      sources: [{
+        kind: 'other',
+        name: config.model ? `Codex CLI (${config.model})` : 'Codex CLI',
+        tokens: counts.inputTokens,
+      }],
+      totalTokens: counts.inputTokens,
+      cache: {
+        status: 'reported',
+        inputTokens: counts.inputTokens,
+        ...(typeof counts.cachedInputTokens === 'number' ? { cachedTokens: counts.cachedInputTokens } : {}),
+      },
+    }).catch(() => undefined);
+  }
   emit?.({ ...event(), type: 'agent:end', data: diagnostic ? { ...result, answer: diagnostic } : result,
     metadata: { backendId: 'codex', usage: counts } });
   return result;

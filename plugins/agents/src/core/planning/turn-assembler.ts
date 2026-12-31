@@ -656,6 +656,8 @@ export class TurnAssembler {
         summary: m.summary,
         uiHint: m.uiHint,
         structured: m.structured,
+        ...(m.ui?.length ? { ui: m.ui } : {}),
+        ...(m.surfaces?.length ? { surfaces: m.surfaces } : {}),
       };
     }
   }

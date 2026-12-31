@@ -463,10 +463,50 @@ export class MCPToolPack implements ToolPack {
       // Output redaction
       output = this.redactOutput(this.redactResolvedSecrets(output));
 
+      // Preserve bounded structured UI blocks and opt-in `_meta.kbSurface` separately
+      // from model-facing text (`ADR-0073 §4`, `S-478.1`, `S-478.3`, `S-478.7`).
+      const { isSafeStudioRelativePath, isWithinJsonBounds, validateToolSurfaceDescriptor } = await import('./surface-guard.js');
+      const rawStructured = (result as { structuredContent?: unknown }).structuredContent;
+      const rawUi = rawStructured && typeof rawStructured === 'object' && Array.isArray((rawStructured as Record<string, unknown>).ui)
+        ? (rawStructured as Record<string, unknown>).ui as unknown[]
+        : [];
+      const ui = rawUi.filter((item) => isWithinJsonBounds(item)).map((item) => {
+        if (!item || typeof item !== 'object') { return item; }
+        const rec = { ...(item as Record<string, unknown>) };
+        if ('href' in rec && !isSafeStudioRelativePath(rec.href)) { delete rec.href; }
+        if ('destination' in rec && !isSafeStudioRelativePath(rec.destination)) { delete rec.destination; }
+        return rec;
+      });
+      const rawMeta = (result as { meta?: Record<string, unknown>; _meta?: Record<string, unknown> }).meta
+        ?? (result as { _meta?: Record<string, unknown> })._meta;
+      const rawSurface = rawMeta && typeof rawMeta === 'object' ? rawMeta.kbSurface : undefined;
+      // Built-in `kb-labs` MCP server already verified `ownerId === tool.pluginId` server-side (`S-478.3`).
+      // External MCP servers remain strictly bound to `this.config.name`.
+      const trustedOwnerId = this.callbacks.builtinClient
+        && rawSurface && typeof rawSurface === 'object' && !Array.isArray(rawSurface)
+        && typeof (rawSurface as Record<string, unknown>).ownerId === 'string'
+        && (rawSurface as Record<string, unknown>).ownerId !== ''
+        ? String((rawSurface as Record<string, unknown>).ownerId)
+        : this.config.name;
+      const validatedSurface = rawSurface
+        ? validateToolSurfaceDescriptor(rawSurface, {
+            provider: 'plugin',
+            ownerId: trustedOwnerId,
+          })
+        : null;
+
       const isError = result.isError === true;
       return {
         success: !isError,
         output,
+        ...(ui.length > 0 || validatedSurface ? {
+          metadata: {
+            ...(ui.length > 0 ? { ui } : {}),
+            ...(validatedSurface ? { surfaces: [validatedSurface] } : {}),
+          },
+        } : {}),
+        ...(ui.length > 0 ? { ui } : {}),
+        ...(validatedSurface ? { surfaces: [validatedSurface] } : {}),
         ...(isError ? { error: output } : {}),
       };
     } catch (error) {

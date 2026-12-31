@@ -101,6 +101,19 @@ const runFlags = {
     type: 'boolean',
     description: 'Output structured JSON result instead of human-readable output.',
   },
+  backend: {
+    type: 'string',
+    description: 'Execution backend: native, codex, or claude.',
+  },
+  worktree: {
+    type: 'boolean',
+    description: 'Execute task inside an isolated Git worktree.',
+    default: false,
+  },
+  'source-ref': {
+    type: 'string',
+    description: 'Optional Git ref to base an isolated worktree on.',
+  },
 } as const;
 
 /**
@@ -166,6 +179,36 @@ export const manifest = {
 
   // Configuration lives under kb.config.json -> agents
   configSection: 'agents',
+  settings: {
+    defaults: {
+      backends: {
+        defaultBackend: 'native',
+        onboardingDismissed: false,
+      },
+    },
+    userOverridable: [
+      'backends.defaultBackend',
+      'backends.defaultModel',
+      'backends.defaultEffort',
+      'backends.onboardingDismissed',
+    ] as const,
+    schema: {
+      type: 'object',
+      properties: {
+        backends: {
+          type: 'object',
+          properties: {
+            defaultBackend: { type: 'string', enum: ['native', 'codex', 'claude'] },
+            defaultModel: { type: 'string' },
+            defaultEffort: { type: 'string' },
+            onboardingDismissed: { type: 'boolean' },
+          },
+          additionalProperties: true,
+        },
+      },
+      additionalProperties: true,
+    },
+  },
 
   platform: {
     requires: ['llm'],
@@ -175,10 +218,35 @@ export const manifest = {
   cli: {
     groupMeta: [
       { path: 'agent', describe: 'Autonomous agent commands' },
+      { path: 'agent backends', describe: 'Execution backend discovery and verification commands' },
+      { path: 'agent sessions', describe: 'Agent session lifecycle commands' },
       { path: 'agent trace', describe: 'Agent trace debugging commands' },
       { path: 'agent quality', describe: 'Agent quality control commands' },
     ],
     commands: [
+      {
+        path: 'agent backends list',
+        category: 'Backends',
+        describe: 'List available agent execution backends (passive discovery)',
+        operationType: 'read' as const,
+        handler: './cli/commands/backends.js#backendsListCommand',
+        flags: defineCommandFlags({
+          json: { type: 'boolean', description: 'Output JSON', default: false },
+        }),
+        examples: ['kb agent backends list --json'],
+      },
+      {
+        path: 'agent backends verify',
+        category: 'Backends',
+        describe: 'Explicitly verify a local CLI execution backend',
+        operationType: 'execute' as const,
+        handler: './cli/commands/backends.js#backendsVerifyCommand',
+        flags: defineCommandFlags({
+          id: { type: 'string', description: 'Backend ID (e.g. codex, native)' },
+          json: { type: 'boolean', description: 'Output JSON', default: false },
+        }),
+        examples: ['kb agent backends verify --id codex --json'],
+      },
       {
         path: 'agent slash run', category: 'Run', describe: 'List chat commands or review session compaction',
         operationType: 'execute' as const, handler: './cli/commands/slash.js#default',
@@ -388,24 +456,87 @@ export const manifest = {
         ],
       },
       {
+        path: 'agent sessions list',
+        category: 'Sessions',
+        describe: 'List agent sessions',
+        operationType: 'read' as const,
+        handler: './cli/commands/sessions.js#sessionsListCommand',
+        flags: defineCommandFlags({
+          origin: { type: 'string', description: 'Filter by origin (studio, cli, workflow, trigger, subagent)' },
+          status: { type: 'string', description: 'Filter by status' },
+          archived: { type: 'boolean', description: 'Filter archived sessions' },
+          limit: { type: 'number', description: 'Max sessions to return' },
+          json: { type: 'boolean', description: 'Output JSON', default: false },
+        }),
+        examples: ['kb agent sessions list --origin=cli --json'],
+      },
+      {
+        path: 'agent sessions show',
+        category: 'Sessions',
+        describe: 'Show agent session details',
+        operationType: 'read' as const,
+        handler: './cli/commands/sessions.js#sessionsShowCommand',
+        flags: defineCommandFlags({
+          'session-id': { type: 'string', description: 'Session ID' },
+          json: { type: 'boolean', description: 'Output JSON', default: false },
+        }),
+        examples: ['kb agent sessions show --session-id <id> --json'],
+      },
+      {
+        path: 'agent sessions archive',
+        category: 'Sessions',
+        describe: 'Archive an agent session',
+        operationType: 'mutate' as const,
+        handler: './cli/commands/sessions.js#sessionsArchiveCommand',
+        flags: defineCommandFlags({
+          'session-id': { type: 'string', description: 'Session ID' },
+          json: { type: 'boolean', description: 'Output JSON', default: false },
+        }),
+      },
+      {
+        path: 'agent sessions restore',
+        category: 'Sessions',
+        describe: 'Restore an archived agent session',
+        operationType: 'mutate' as const,
+        handler: './cli/commands/sessions.js#sessionsRestoreCommand',
+        flags: defineCommandFlags({
+          'session-id': { type: 'string', description: 'Session ID' },
+          json: { type: 'boolean', description: 'Output JSON', default: false },
+        }),
+      },
+      {
+        path: 'agent sessions delete',
+        category: 'Sessions',
+        describe: 'Delete an owned agent session',
+        operationType: 'mutate' as const,
+        handler: './cli/commands/sessions.js#sessionsDeleteCommand',
+        flags: defineCommandFlags({
+          'session-id': { type: 'string', description: 'Session ID' },
+          yes: { type: 'boolean', description: 'Confirm permanent deletion', default: false },
+          json: { type: 'boolean', description: 'Output JSON', default: false },
+        }),
+        examples: ['kb agent sessions delete --session-id <id> --yes --json'],
+      },
+      {
         path: 'agent diff',
         category: 'History',
-        describe: 'Show diff for specific file change',
+        describe: 'Show diff for specific file change or aggregated session net-diff',
         operationType: 'read' as const,
         longDescription:
-          'Display line-by-line diff for a specific file change. ' +
-          'Shows additions, deletions, and modifications with context.',
+          'Display line-by-line diff for a specific file change or aggregated initial-vs-final net-diff for a session.',
 
         handler: './cli/commands/diff.js#default',
 
         flags: defineCommandFlags({
           'change-id': { type: 'string', description: 'Change ID to show diff for' },
+          'session-id': { type: 'string', description: 'Session ID to inspect' },
+          aggregate: { type: 'boolean', description: 'Return aggregated net-diff for the session', default: false },
           json: { type: 'boolean', description: 'Output JSON for AI agents', default: false },
         }),
 
         examples: [
           'kb agent diff --change-id=change-abc123',
-          'kb agent diff --change-id=change-abc123 --json',
+          'kb agent diff --session-id=session-123 --aggregate --json',
         ],
       },
       {
@@ -467,6 +598,18 @@ export const manifest = {
         description: 'Allows agent runs to propose MCP configuration changes (mcp_add, mcp_update, mcp_remove, plugin_propose_enable).',
         defaultGrant: 'admin',
       },
+      {
+        id: 'run',
+        title: 'Start agent runs',
+        description: 'Allows starting interactive agent turns and creating new chats.',
+        defaultGrant: 'developer',
+      },
+      {
+        id: 'sessions-delete',
+        title: 'Delete agent sessions',
+        description: 'Allows deleting owned studio/cli sessions (or shared automation sessions with plugins:write).',
+        defaultGrant: 'developer',
+      },
     ],
   },
 
@@ -520,6 +663,7 @@ export const manifest = {
         description: 'Start a new agent run',
         handler: './rest/handlers/run-handler.js',
         security: ['none'],
+        requiredPermissions: ['plugin:@kb-labs/agents:run'],
       },
       {
         method: 'GET',
@@ -579,6 +723,20 @@ export const manifest = {
         security: ['none'],
       },
       {
+        method: 'POST',
+        path: AGENTS_ROUTES.BACKEND_VERIFY,
+        description: 'Explicitly verify a local CLI execution backend (local-only, human operator)',
+        handler: './rest/handlers/backends-verify-handler.js#backendsVerifyHandler',
+        security: ['none'],
+      },
+      {
+        method: 'GET',
+        path: AGENTS_ROUTES.WORKSPACE_CONTEXT,
+        description: 'Read-only project workspace context summary for agent composer',
+        handler: './rest/handlers/workspace-context-handler.js#workspaceContextHandler',
+        security: ['none'],
+      },
+      {
         method: 'GET',
         path: AGENTS_ROUTES.SESSION_SETTINGS,
         description: 'Read chat model settings',
@@ -598,6 +756,52 @@ export const manifest = {
         description: 'Count unread active chats',
         handler: './rest/handlers/session-organization-handler.js#unreadCountHandler',
         security: ['none'],
+      },
+      {
+        method: 'GET',
+        path: AGENTS_ROUTES.SESSION_ATTENTION_COUNT,
+        description: 'Count actionable agent blockers (waitingApproval, failed, interrupted)',
+        handler: './rest/handlers/session-organization-handler.js#attentionCountHandler',
+        security: ['none'],
+      },
+      {
+        method: 'DELETE',
+        path: AGENTS_ROUTES.SESSION_DELETE,
+        description: 'Delete an owned studio/cli session (or automation session for project admins)',
+        handler: './rest/handlers/delete-session-handler.js#deleteSessionHandler',
+        security: ['none'],
+        requiredPermissions: ['plugin:@kb-labs/agents:sessions-delete'],
+      },
+      {
+        method: 'GET',
+        path: AGENTS_ROUTES.SESSION_NET_DIFF,
+        description: 'Aggregated initial-vs-final net diff for a session',
+        handler: './rest/handlers/session-net-diff-handler.js#sessionNetDiffHandler',
+        security: ['none'],
+      },
+      {
+        method: 'POST',
+        path: AGENTS_ROUTES.SESSION_WORKTREE_APPLY,
+        description: 'Apply isolated worktree net diff cleanly to target checkout',
+        handler: './rest/handlers/worktree-lifecycle-handler.js#applyWorktreeHandler',
+        security: ['none'],
+        requiredPermissions: ['plugin:@kb-labs/agents:run', 'plugin:@kb-labs/agents:fs-write'],
+      },
+      {
+        method: 'DELETE',
+        path: AGENTS_ROUTES.SESSION_WORKTREE_DISCARD,
+        description: 'Discard isolated worktree while preserving read-only history',
+        handler: './rest/handlers/worktree-lifecycle-handler.js#discardWorktreeHandler',
+        security: ['none'],
+        requiredPermissions: ['plugin:@kb-labs/agents:run'],
+      },
+      {
+        method: 'POST',
+        path: AGENTS_ROUTES.SESSION_HANDOFF,
+        description: 'Create a linked human-owned interactive chat from an automation session',
+        handler: './rest/handlers/handoff-session-handler.js#handoffSessionHandler',
+        security: ['none'],
+        requiredPermissions: ['plugin:@kb-labs/agents:run'],
       },
       {
         method: 'PATCH',

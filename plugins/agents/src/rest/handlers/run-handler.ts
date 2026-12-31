@@ -14,7 +14,8 @@ import { skillPromptSections } from '../../core/prompt/skill-prompt.js';
 import { effectiveInstructions } from '../../workspace/project-settings.js';
 import { ThreadAccessProfileStore, intersectAccessProfiles, isThreadAccessProfileId, resolveEffectiveThreadProfile, wouldWidenAccessProfile, type ThreadAccessProfileId } from '../../core/tools/access-profile.js';
 import { createCliBackendRunner, assertCliBackendPermitted, getBackendCapabilities, isAgentBackendId, type AgentBackendId, type VendorSessionBinding } from '../../backends/index.js';
-import { isSecuredMode } from './operator-gate.js';
+import { resolveBackendModelContextWindow } from '../../backends/registry.js';
+import { assertAgentCapability, isSecuredMode, resolveCallerUserId } from './operator-gate.js';
 import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js';
 
 // Register SDKAgentRunner as the RunnerFactory (idempotent — runs once per process)
@@ -93,6 +94,7 @@ const runHandler = defineHandler({
     };
     const runId = RunManager.generateRunId();
     const securedMode = isSecuredMode(ctx);
+    assertAgentCapability(ctx, 'run');
     const agentsConfig = await useConfig<AgentsPluginConfig>();
     const requestedProfile = body.accessProfileId;
     if (requestedProfile !== undefined && !isThreadAccessProfileId(requestedProfile)) {
@@ -159,6 +161,19 @@ const runHandler = defineHandler({
         workspaceOwnerRunId: isolatedWorkspace?.ownerRunId,
       });
       sessionId = session.id;
+      const authSource = (ctx.hostContext as { authContext?: { source?: string } } | undefined)?.authContext?.source;
+      const isThreadDelivery = Boolean((input as InternalRunInput)[THREAD_DELIVERY]);
+      const originKind = isThreadDelivery
+        ? 'subagent'
+        : authSource === 'api-token'
+          ? 'cli'
+          : authSource === 'host-runner'
+            ? 'workflow'
+            : 'studio';
+      await SessionControls.saveProvenance(ctx.cwd, sessionId, {
+        ownerUserId: resolveCallerUserId(ctx),
+        origin: { kind: originKind },
+      });
       ctx.platform.logger.info(`[run-handler] Created new session ${sessionId}`);
     } else {
       const resolvedSession = await sessionManager.loadSession(sessionId);
@@ -183,6 +198,18 @@ const runHandler = defineHandler({
 
       // Keep session history in its original project even when execution uses a worktree.
       ctx.platform.logger.info(`[run-handler] Continuing session ${sessionId} (workingDir=${workingDir})`);
+      const existingControls = await SessionControls.read(ctx.cwd, sessionId);
+      const existingOrigin = existingControls.origin?.kind;
+      const isThreadDelivery = Boolean((input as InternalRunInput)[THREAD_DELIVERY]);
+      const authSource = (ctx.hostContext as { authContext?: { source?: string } } | undefined)?.authContext?.source;
+      if ((existingOrigin === 'workflow' || existingOrigin === 'trigger') && !isThreadDelivery && authSource !== 'host-runner') {
+        throw new PluginError(
+          'Automation sessions are read-only audit history. Use Continue in chat to start a linked interactive session.',
+          'KB_AUTH_FORBIDDEN',
+          { permission: 'session:handoff' },
+          'Call POST /sessions/:sessionId/handoff to create a human-owned follow-up chat.',
+        );
+      }
     }
 
     if (!RunManager.reserveSession(ctx.cwd, sessionId)) {
@@ -226,6 +253,16 @@ const runHandler = defineHandler({
 
     const effectiveBackendId: AgentBackendId =
       requestedBackend ?? savedControls.backendId ?? agentsConfig?.backends?.default ?? 'native';
+    const requestedModel = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : undefined;
+    if (requestedModel !== undefined && !/^[a-zA-Z0-9._:/-]{1,120}$/.test(requestedModel)) {
+      throw new PluginError('Invalid model identifier.', 'KB_RUNTIME_INPUT_INVALID', { field: 'model' });
+    }
+    const requestedBackendEffort = typeof body.backendEffort === 'string' && body.backendEffort.trim()
+      ? body.backendEffort.trim()
+      : undefined;
+    if (requestedBackendEffort !== undefined && !/^[a-zA-Z0-9_-]{1,40}$/.test(requestedBackendEffort)) {
+      throw new PluginError('Invalid reasoning effort identifier.', 'KB_RUNTIME_INPUT_INVALID', { field: 'backendEffort' });
+    }
     if (effectiveBackendId !== 'native') {
       assertCliBackendPermitted(getBackendCapabilities(effectiveBackendId), {
         securedMode,
@@ -233,7 +270,11 @@ const runHandler = defineHandler({
         toolPolicyMode: policyMode,
         accessProfileId: effectiveAccessProfile,
       });
-      await SessionControls.saveBackendId(ctx.cwd, sessionId, effectiveBackendId);
+      await SessionControls.saveBackendSettings(ctx.cwd, sessionId, {
+        backendId: effectiveBackendId,
+        model: requestedModel ?? savedControls.backendModel,
+        effort: requestedBackendEffort ?? savedControls.backendEffort,
+      });
     } else if (isNewSession && requestedBackend === 'native') {
       await SessionControls.saveBackendId(ctx.cwd, sessionId, 'native');
     }
@@ -376,7 +417,14 @@ const runHandler = defineHandler({
                 ? [step.role + ': ' + step.content] : [])).join('\n').slice(-12000),
           },
         } : {}),
-        model: entryCfg?.model,
+        model: requestedModel ?? savedControls.backendModel ?? entryCfg?.model,
+        effort: requestedBackendEffort ?? savedControls.backendEffort,
+        contextWindow: resolveBackendModelContextWindow(
+          effectiveBackendId,
+          requestedModel ?? savedControls.backendModel ?? entryCfg?.model,
+          agentsConfig?.backends,
+        ),
+        sessionStorageDir,
         binaryPath: entryCfg?.binaryPath,
         timeoutMs: entryCfg?.timeoutMs,
         existingBinding: savedControls.vendorSessionBinding,

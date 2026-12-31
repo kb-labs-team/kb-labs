@@ -40,13 +40,15 @@ export function ControlChoices({ label, value, options, onChange }: {
   </div>;
 }
 
-export function WorkspaceChoice({ workspace, onWorkspace, disabled, open, onOpenChange }: {
+export function WorkspaceChoice({ workspace, onWorkspace, disabled, open, onOpenChange, branchName }: {
   workspace: WorkspaceOptions; onWorkspace: (value: WorkspaceOptions) => void; disabled: boolean;
   open?: boolean; onOpenChange?: (open: boolean) => void;
+  branchName?: string;
 }) {
   const { t } = usePluginI18n('@kb-labs/agents');
   const currentBranch = t('workspace.currentBranch', undefined, 'Current branch');
   const isolatedWorktree = t('workspace.isolatedWorktree', undefined, 'Isolated worktree');
+  const triggerText = workspace.mode === 'worktree' ? isolatedWorktree : (branchName || currentBranch);
   return <UIPopover trigger="click" placement="topLeft" open={open} onOpenChange={onOpenChange} content={
       <ControlMenu>
         <ControlChoices label={t('workspace.label', undefined, 'Workspace')} value={workspace.mode}
@@ -60,38 +62,68 @@ export function WorkspaceChoice({ workspace, onWorkspace, disabled, open, onOpen
       </ControlMenu>
     }>
       <ControlTrigger label={t('workspace.settingsAria', undefined, 'Workspace settings')} icon="BranchesOutlined" disabled={disabled}>
-        {workspace.mode === 'worktree' ? isolatedWorktree : currentBranch}
+        {triggerText}
       </ControlTrigger>
     </UIPopover>;
 }
 
-export function WorkspaceControls({ access, onAccess, disabled, onPermissions, accessOpen, onAccessOpenChange }: {
+export function WorkspaceControls({ access, onAccess, disabled, onPermissions, accessOpen, onAccessOpenChange, allowedPolicies, readOnly, onReadOnlyChange }: {
   access: ToolAccess; onAccess: (value: ToolAccess) => void; disabled: boolean; onPermissions: () => void;
   accessOpen?: boolean; onAccessOpenChange?: (open: boolean) => void;
+  allowedPolicies?: readonly ToolAccess[];
+  readOnly?: boolean;
+  onReadOnlyChange?: (readOnly: boolean) => void;
 }) {
   const { t } = usePluginI18n('@kb-labs/agents');
+  const readOnlyLabel = t('workspace.accessReadOnly', undefined, 'Read-only');
   const askLabel = t('workspace.accessAsk', undefined, 'Ask');
   const autoLabel = t('workspace.accessAuto', undefined, 'Auto');
   const fullLabel = t('workspace.accessFull', undefined, 'Full access');
   const toolAccessLabel = t('workspace.toolAccess', undefined, 'Tool access');
+  const allExecuteOptions: Array<{ value: ToolAccess; label: string }> = [
+    { value: 'ask', label: askLabel },
+    { value: 'auto', label: autoLabel },
+    { value: 'full', label: fullLabel },
+  ];
+  const executeOptions = allowedPolicies?.length
+    ? allExecuteOptions.filter((opt) => allowedPolicies.includes(opt.value))
+    : allExecuteOptions;
+  const visibleOptions: Array<{ value: string; label: string }> = [
+    { value: 'read-only', label: readOnlyLabel },
+    ...executeOptions,
+  ];
+  const activeValue = readOnly ? 'read-only' : access;
+  const triggerText = readOnly
+    ? readOnlyLabel
+    : access === 'ask' ? askLabel : access === 'auto' ? autoLabel : fullLabel;
   return <UIPopover trigger="click" placement="topLeft" open={accessOpen} onOpenChange={onAccessOpenChange} content={
       <ControlMenu>
-        <ControlChoices label={toolAccessLabel} value={access}
-          options={[{ value: 'ask', label: askLabel }, { value: 'auto', label: autoLabel }, { value: 'full', label: fullLabel }]}
-          onChange={value => onAccess(value as ToolAccess)} />
+        <ControlChoices label={toolAccessLabel} value={activeValue}
+          options={visibleOptions}
+          onChange={value => {
+            if (value === 'read-only') {
+              onReadOnlyChange?.(true);
+            } else {
+              onReadOnlyChange?.(false);
+              onAccess(value as ToolAccess);
+            }
+          }} />
         <UITypographyText type="secondary">
-          {access === 'ask'
-            ? t('workspace.accessAskHint', undefined, 'Ask before running shell commands or changing files. Reads and session plans can proceed.')
-            : access === 'auto'
-              ? t('workspace.accessAutoHint', undefined, 'Rules allow routine work. A model checks shell commands and other uncertain operations. Risky actions need approval.')
-              : t('workspace.accessFullHint', undefined, 'Hard restrictions still apply.')}
+          {readOnly
+            ? t('workspace.accessReadOnlyHint', undefined, 'Read, search, and analyze only. File edits and mutating commands are blocked.')
+            : access === 'ask'
+              ? t('workspace.accessAskHint', undefined, 'Ask before running shell commands or changing files. Reads and session plans can proceed.')
+              : access === 'auto'
+                ? t('workspace.accessAutoHint', undefined, 'Rules allow routine work. A model checks shell commands and other uncertain operations. Risky actions need approval.')
+                : t('workspace.accessFullHint', undefined, 'Hard restrictions still apply.')}
         </UITypographyText>
-        <UIButton size="small" onClick={onPermissions}>{t('workspace.managePermissions', undefined, 'Manage command permissions')}</UIButton>
-        <a href="/p/activity">{t('common.openActivity', undefined, 'Open Activity')}</a>
+        {!readOnly && (
+          <UIButton size="small" block onClick={onPermissions}>{t('workspace.managePermissions', undefined, 'Manage command permissions')}</UIButton>
+        )}
       </ControlMenu>
     }>
       <ControlTrigger label={toolAccessLabel} icon="SafetyOutlined" disabled={disabled}>
-        {access === 'ask' ? askLabel : access === 'auto' ? autoLabel : fullLabel}
+        {triggerText}
       </ControlTrigger>
     </UIPopover>;
 }

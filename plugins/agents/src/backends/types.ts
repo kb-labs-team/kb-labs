@@ -17,6 +17,14 @@ export function isAgentBackendId(value: unknown): value is AgentBackendId {
   return typeof value === 'string' && (AGENT_BACKEND_IDS as readonly string[]).includes(value);
 }
 
+export interface BackendModelOption {
+  readonly id: string;
+  readonly label: string;
+  readonly defaultEffort?: string;
+  readonly supportedEfforts?: readonly string[];
+  readonly contextWindow?: number;
+}
+
 export interface AgentBackendCapabilities {
   readonly schemaVersion: 1;
   readonly id: AgentBackendId;
@@ -30,6 +38,12 @@ export interface AgentBackendCapabilities {
   readonly supportsMidRunCorrection: boolean;
   readonly supportsMcpInjection: boolean;
   readonly supportsResume: boolean;
+  readonly supportsTierRouting: boolean;
+  readonly supportsAutoEscalation: boolean;
+  readonly supportsResponseMode: boolean;
+  readonly supportsCompaction: boolean;
+  readonly supportsModelSelection: boolean;
+  readonly supportsEffortSelection: boolean;
   /** Tool policy modes in which non-read-only `execute` is permitted. */
   readonly supportsExecuteWithPolicy: readonly ToolPolicyMode[];
 }
@@ -84,6 +98,9 @@ export interface CliRunnerConfig {
   };
   readonly systemInstructions?: string;
   readonly model?: string;
+  readonly effort?: string;
+  readonly contextWindow?: number;
+  readonly sessionStorageDir?: string;
   readonly binaryPath?: string;
   readonly timeoutMs?: number;
   readonly existingBinding?: VendorSessionBinding;

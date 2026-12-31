@@ -117,8 +117,26 @@
   padding-inline: 4px;
   height: auto;
   min-height: 28px;
-  white-space: normal;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.toolGroupSummary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.retryRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
 }
 
 .chevronTiny {

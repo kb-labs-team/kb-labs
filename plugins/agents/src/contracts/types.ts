@@ -1128,6 +1128,38 @@ export interface SessionProgress {
 // Session REST API Types
 // ═══════════════════════════════════════════════════════════════════════
 
+export interface AgentSessionOrigin {
+  kind: 'studio' | 'cli' | 'workflow' | 'trigger' | 'subagent';
+  refId?: string;
+  label?: string;
+  destination?: string;
+}
+
+export interface AgentSessionWorkspace {
+  mode: 'local' | 'worktree';
+  branch?: string;
+  worktreeId?: string;
+}
+
+export interface AgentSessionDiffStats {
+  files: number;
+  added: number;
+  removed: number;
+}
+
+export interface WorkspaceContextResponse {
+  git: {
+    branch: string | null;
+    dirtyFiles: number;
+  };
+  instructionsCount: number;
+  enabledSkillsCount: number;
+  mcpServers: Array<{ id: string; name: string; enabled: boolean }>;
+  llmReady: boolean;
+  defaultBackend: string;
+  securedMode: boolean;
+}
+
 /**
  * Extended session for Studio UI (includes run count, last message, etc.)
  */
@@ -1136,11 +1168,26 @@ export interface AgentSessionInfo extends AgentSession {
   agentId: string;
   /** Human-readable session name (auto-generated or user-provided) */
   name?: string;
+  /** Server-derived owner user ID (never client-spoofable). */
+  ownerUserId?: string;
+  /** Server-derived session origin (never client-spoofable). */
+  origin?: AgentSessionOrigin;
+  /** Linked parent session ID when handed off from an automation run. */
+  parentSessionId?: string;
+  /** True when the session has an active pending approval blocker. */
+  waitingApproval?: boolean;
+  /** Workspace mode metadata (local checkout vs isolated worktree). */
+  workspace?: AgentSessionWorkspace;
+  /** Aggregated net diff counts for compact sidebar display. */
+  diffStats?: AgentSessionDiffStats;
   pinned?: boolean;
   archived?: boolean;
   unread?: boolean;
   runStatus?: 'running' | 'stopping' | 'interrupted' | 'completed' | 'failed' | 'stopped';
   modelSettings?: ModelSettings;
+  backendId?: string;
+  backendModel?: string;
+  backendEffort?: string;
   /** Number of runs in this session */
   runCount: number;
   /** Last message preview (truncated) */

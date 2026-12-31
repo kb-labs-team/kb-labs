@@ -15,7 +15,7 @@ import { defineCommand, useLogger , type CommandResult} from '@kb-labs/sdk';
 import type { PluginCommandContextV3 } from '@kb-labs/sdk';
 import { ChangeStore } from '../../history/index.js';
 import type { FileChange } from '../../history/index.js';
-import { rollbackChanges } from '../../history/rollback.js';
+import { restoreChanges } from '../../history/rollback.js';
 
 type RollbackInput = {
   'run-id'?: string;
@@ -23,6 +23,7 @@ type RollbackInput = {
   'session-id'?: string;
   sessionId?: string;
   file?: string;
+  force?: boolean;
   'dry-run'?: boolean;
   dryRun?: boolean;
   json?: boolean;
@@ -77,8 +78,10 @@ export default defineCommand({
           return output(ctx, asJson, { success: true, dryRun: true, wouldRollback: preview }, true);
         }
 
-        const { rolledBack, errors } = await rollbackChanges(workingDir, changes);
-        return output(ctx, asJson, { success: errors.length === 0, rolledBack, errors }, errors.length === 0);
+        const force = Boolean(flags['force']);
+        const { rolledBack, conflicts } = await restoreChanges(workingDir, changes, { skipConflicts: force });
+        const errors = conflicts.map(({ filePath: fp, reason }) => `${fp}: ${reason}`);
+        return output(ctx, asJson, { success: errors.length === 0, rolledBack, errors, conflicts, forced: force }, errors.length === 0);
       } catch (e) {
         logger.error('agent:rollback error', e instanceof Error ? e : undefined);
         return output(ctx, asJson, { success: false, error: String(e) }, false);

@@ -16,11 +16,12 @@ test('live project settings preserve the chat draft and expose project tabs @S-3
   await composer.fill('Draft kept while inspecting settings');
   await page.getByRole('button', { name: 'Agent settings' }).click();
   await expect(page.getByRole('heading', { name: 'Agent settings' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Runners' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Skills' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Instructions' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Command permissions' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'MCP servers →' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Connect external agent →' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Commands' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Personal MCP servers/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Platform MCP/i })).toBeVisible();
   await page.getByRole('button', { name: 'Back to chat' }).click();
   await expect(composer).toHaveValue('Draft kept while inspecting settings');
 });
