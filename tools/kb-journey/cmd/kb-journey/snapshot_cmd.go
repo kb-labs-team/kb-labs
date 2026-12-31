@@ -113,7 +113,7 @@ func newSnapshotCreateCommand() *cobra.Command {
 					diag.WithHint("Use --format cow, --format copy, or --format tar.zst."))
 			}
 			if err != nil {
-				return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Failed to create snapshot.")
+				return diag.Wrap(err, "KB_RUNTIME_INPUT_INVALID", "Failed to create snapshot.", diag.WithCause(err.Error()))
 			}
 			return result.Return(m)
 		},

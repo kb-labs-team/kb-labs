@@ -20,6 +20,7 @@ import {
   parseShardFilter,
   resolveCandidateInstallConfig,
   resolveCandidatePlatformChannel,
+  sanitizeSnapshotSecretState,
   selectMatrix,
   selectShardsForOS,
 } from './kb-journey-prepare-snapshot.mjs';
@@ -684,7 +685,77 @@ test('CLI candidate-install-config honors --provenance in json and github-output
   }
 });
 
-test('kb-journey-create-base-snapshot.sh passes --platform-channel canary for release-candidate bundle', () => {
+test('sanitizeSnapshotSecretState preserves installation.id, strips secrets, and removes temp files', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-journey-sanitize-'));
+  try {
+    const missing = sanitizeSnapshotSecretState(tmpDir);
+    assert.deepEqual(missing, { sanitized: false, preservedInstallationId: false, removedTempFiles: [] });
+
+    const stateDir = path.join(tmpDir, 'state');
+    const v2Dir = path.join(tmpDir, 'current', '.kb', 'v2');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.mkdirSync(v2Dir, { recursive: true });
+
+    const secretPath = path.join(stateDir, 'secret-state.json');
+    fs.writeFileSync(
+      secretPath,
+      JSON.stringify({
+        schema: 2,
+        generation: 7,
+        requirements: {
+          'installation.id': 'inst-12345',
+          'gateway.bootstrap.password': 'pw-secret',
+          'gateway.internalSecret': 'int-secret',
+          'gateway.jwtSecret': 'jwt-secret',
+        },
+        bootstrap: {
+          bootstrapPasswordOrigin: 'generated',
+          bootstrapPasswordDisclosed: true,
+        },
+      }),
+    );
+    fs.writeFileSync(path.join(stateDir, '.secret-state-abc123'), '{}');
+    fs.writeFileSync(path.join(v2Dir, '.secret-state.json.tmp-999'), '{}');
+
+    const res = sanitizeSnapshotSecretState(tmpDir);
+    assert.equal(res.sanitized, true);
+    assert.equal(res.preservedInstallationId, true);
+    assert.equal(res.removedTempFiles.length, 2);
+
+    const updated = JSON.parse(fs.readFileSync(secretPath, 'utf8'));
+    assert.deepEqual(updated, {
+      schema: 2,
+      generation: 7,
+      requirements: { 'installation.id': 'inst-12345' },
+      bootstrap: {},
+    });
+    assert.equal(fs.existsSync(path.join(stateDir, '.secret-state-abc123')), false);
+    assert.equal(fs.existsSync(path.join(v2Dir, '.secret-state.json.tmp-999')), false);
+
+    // Works when no installation.id is present
+    fs.writeFileSync(
+      secretPath,
+      JSON.stringify({
+        schema: 2,
+        generation: 1,
+        requirements: { 'gateway.internalSecret': 'secret-only' },
+        bootstrap: {},
+      }),
+    );
+    const noId = sanitizeSnapshotSecretState(tmpDir);
+    assert.deepEqual(noId, { sanitized: true, preservedInstallationId: false, removedTempFiles: [] });
+    assert.deepEqual(JSON.parse(fs.readFileSync(secretPath, 'utf8')), {
+      schema: 2,
+      generation: 1,
+      requirements: {},
+      bootstrap: {},
+    });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('kb-journey-create-base-snapshot.sh passes --platform-channel canary, stops host, and sanitizes secret-state.json', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-journey-snap-channel-'));
   try {
     const binDir = path.join(tmpDir, 'bin');
@@ -692,7 +763,7 @@ test('kb-journey-create-base-snapshot.sh passes --platform-channel canary for re
     const marketDir = path.join(tmpDir, 'marketplace');
     const snapWork = path.join(tmpDir, 'snap-work');
     const snapTar = path.join(tmpDir, 'base-snapshot.tar');
-    const argvLog = path.join(tmpDir, 'kb-create-argv.json');
+    const argvLog = path.join(tmpDir, 'kb-create-calls.jsonl');
     const pkgSrc = path.join(tmpDir, 'pkg-src', 'package');
     fs.mkdirSync(binDir, { recursive: true });
     fs.mkdirSync(path.join(candDir, 'npm'), { recursive: true });
@@ -721,12 +792,30 @@ node -e '
   const fs = require("node:fs");
   const path = require("node:path");
   const args = process.argv.slice(2);
-  fs.writeFileSync(process.argv[1], JSON.stringify(args));
-  const idx = args.indexOf("--platform-root");
-  if (idx !== -1 && args[idx + 1]) {
-    const receiptDir = path.join(args[idx + 1], "current", ".kb", "v2");
-    fs.mkdirSync(receiptDir, { recursive: true });
-    fs.writeFileSync(path.join(receiptDir, "receipt.json"), "{}");
+  fs.appendFileSync(process.argv[1], JSON.stringify(args) + "\\n");
+  if (args[0] === "install") {
+    const idx = args.indexOf("--platform-root");
+    if (idx !== -1 && args[idx + 1]) {
+      const root = args[idx + 1];
+      const receiptDir = path.join(root, "current", ".kb", "v2");
+      const stateDir = path.join(root, "state");
+      fs.mkdirSync(receiptDir, { recursive: true });
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.writeFileSync(path.join(receiptDir, "receipt.json"), "{}");
+      fs.writeFileSync(
+        path.join(stateDir, "secret-state.json"),
+        JSON.stringify({
+          schema: 2,
+          generation: 3,
+          requirements: {
+            "installation.id": "inst-rc-1",
+            "gateway.internalSecret": "secret-a",
+            "gateway.jwtSecret": "secret-b",
+          },
+          bootstrap: { bootstrapPasswordOrigin: "generated" },
+        }),
+      );
+    }
   }
 ' ${JSON.stringify(argvLog)} "$@"
 `,
@@ -739,16 +828,30 @@ node -e '
       `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "\${1:-}" == "snapshot" && "\${2:-}" == "create" ]]; then
+  from=""
   out=""
   shift 2
   while [[ $# -gt 0 ]]; do
-    if [[ "$1" == "--out" ]]; then
+    if [[ "$1" == "--from" ]]; then
+      from="$2"
+      shift 2
+    elif [[ "$1" == "--out" ]]; then
       out="$2"
       shift 2
     else
       shift
     fi
   done
+  node -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const doc = JSON.parse(fs.readFileSync(path.join(process.argv[1], "state", "secret-state.json"), "utf8"));
+    const keys = Object.keys(doc.requirements || {});
+    if (keys.length !== 1 || keys[0] !== "installation.id" || Object.keys(doc.bootstrap || {}).length !== 0) {
+      console.error("secret-state.json was not sanitized:", JSON.stringify(doc));
+      process.exit(1);
+    }
+  ' "$from"
   mkdir -p "$out"
   echo '{}' > "$out.manifest.json"
 fi
@@ -770,10 +873,14 @@ echo '{"ok":true}'
       stdio: 'pipe',
     });
 
-    const recorded = JSON.parse(fs.readFileSync(argvLog, 'utf8'));
-    const channelIdx = recorded.indexOf('--platform-channel');
-    assert.notEqual(channelIdx, -1, `expected --platform-channel in argv: ${JSON.stringify(recorded)}`);
-    assert.equal(recorded[channelIdx + 1], 'canary');
+    const calls = fs.readFileSync(argvLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    const installCall = calls.find((c) => c[0] === 'install');
+    const stopCall = calls.find((c) => c[0] === 'stop');
+    assert.ok(installCall, `expected install call in ${JSON.stringify(calls)}`);
+    assert.ok(stopCall, `expected stop call in ${JSON.stringify(calls)}`);
+    const channelIdx = installCall.indexOf('--platform-channel');
+    assert.notEqual(channelIdx, -1, `expected --platform-channel in argv: ${JSON.stringify(installCall)}`);
+    assert.equal(installCall[channelIdx + 1], 'canary');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

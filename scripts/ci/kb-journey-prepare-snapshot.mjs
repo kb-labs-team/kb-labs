@@ -807,6 +807,81 @@ function runCandidateInstallConfigCli(flags) {
   process.stdout.write(`${JSON.stringify(config, null, 2)}\n`);
 }
 
+const TEMP_SECRET_STATE_RE = /^\.secret-state(?:-|\.json\.tmp-)/i;
+
+/**
+ * Removes temporary private state files and strips generated secrets/bootstrap
+ * metadata from `state/secret-state.json` so a freshly installed snapshot root
+ * preserves only the opaque `installation.id` identity key.
+ */
+export function sanitizeSnapshotSecretState(installedRoot) {
+  if (typeof installedRoot !== 'string' || installedRoot.trim().length === 0) {
+    throw new Error('installedRoot must be a non-empty string.');
+  }
+  const root = path.resolve(installedRoot.trim());
+  const removedTempFiles = [];
+
+  for (const dir of [path.join(root, 'state'), path.join(root, 'current', '.kb', 'v2')]) {
+    if (!fs.existsSync(dir)) {
+      continue;
+    }
+    let stat;
+    try {
+      stat = fs.lstatSync(dir);
+    } catch {
+      continue;
+    }
+    if (!stat.isDirectory()) {
+      continue;
+    }
+    for (const entry of fs.readdirSync(dir)) {
+      if (TEMP_SECRET_STATE_RE.test(entry)) {
+        const target = path.join(dir, entry);
+        fs.rmSync(target, { force: true });
+        removedTempFiles.push(path.relative(root, target));
+      }
+    }
+  }
+
+  const secretPath = path.join(root, 'state', 'secret-state.json');
+  let sanitized = false;
+  let preservedInstallationId = false;
+
+  if (fs.existsSync(secretPath)) {
+    const stat = fs.lstatSync(secretPath);
+    if (stat.isFile()) {
+      const doc = JSON.parse(fs.readFileSync(secretPath, 'utf8'));
+      const rawId = doc && typeof doc === 'object' && doc.requirements && typeof doc.requirements === 'object'
+        ? doc.requirements['installation.id']
+        : undefined;
+      const installationId = typeof rawId === 'string' && rawId.trim().length > 0 ? rawId.trim() : '';
+      const generation = Number.isInteger(doc?.generation) && doc.generation >= 1 ? doc.generation : 1;
+      const next = {
+        schema: 2,
+        generation,
+        requirements: installationId ? { 'installation.id': installationId } : {},
+        bootstrap: {},
+      };
+      const tmpPath = path.join(root, 'state', '.snapshot-sanitize.tmp');
+      fs.writeFileSync(tmpPath, `${JSON.stringify(next)}\n`, { mode: 0o600 });
+      fs.renameSync(tmpPath, secretPath);
+      sanitized = true;
+      preservedInstallationId = installationId.length > 0;
+    }
+  }
+
+  return { sanitized, preservedInstallationId, removedTempFiles };
+}
+
+function runSanitizeSnapshotSecretsCli(flags) {
+  const root = typeof flags.root === 'string' ? flags.root.trim() : '';
+  if (!root) {
+    throw new Error('Missing required flag --root <path>');
+  }
+  const summary = sanitizeSnapshotSecretState(root);
+  process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+}
+
 export function main(argv = process.argv.slice(2)) {
   const [subcommand, ...rest] = argv;
   const { flags, positionals } = parseFlags(rest);
@@ -824,9 +899,12 @@ export function main(argv = process.argv.slice(2)) {
     case 'candidate-install-config':
       runCandidateInstallConfigCli(flags);
       break;
+    case 'sanitize-snapshot-secrets':
+      runSanitizeSnapshotSecretsCli(flags);
+      break;
     default:
       throw new Error(
-        `Usage: kb-journey-prepare-snapshot.mjs <matrix|cross-compile-plan|summarize|candidate-install-config> [options]`,
+        `Usage: kb-journey-prepare-snapshot.mjs <matrix|cross-compile-plan|summarize|candidate-install-config|sanitize-snapshot-secrets> [options]`,
       );
   }
 }

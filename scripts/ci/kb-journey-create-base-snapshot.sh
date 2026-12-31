@@ -226,6 +226,8 @@ PY
   "$BIN_DIR/kb-create" "${install_args[@]}"
 
   test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
+  "$BIN_DIR/kb-create" stop --platform-root "$INSTALLED_ROOT" --json >/dev/null 2>&1 || true
+  node scripts/ci/kb-journey-prepare-snapshot.mjs sanitize-snapshot-secrets --root "$INSTALLED_ROOT"
   if [[ -n "${CANDIDATE_REG_TAR:-}" ]]; then
     echo "Packaging compact candidate registry bundle into ${CANDIDATE_REG_TAR}"
     reg_stage="$SNAP_WORK/candidate-registry-stage"
@@ -404,6 +406,8 @@ elif [[ -f "$CANDIDATE_ROOT/release-index.json" && -d "$CANDIDATE_ROOT/npm" ]]; 
     --binary-source "http://127.0.0.1:${BIN_PORT}"
 
   test -f "$INSTALLED_ROOT/current/.kb/v2/receipt.json"
+  "$BIN_DIR/kb-create" stop --platform-root "$INSTALLED_ROOT" --json >/dev/null 2>&1 || true
+  node scripts/ci/kb-journey-prepare-snapshot.mjs sanitize-snapshot-secrets --root "$INSTALLED_ROOT"
   # Release-candidate bundles pack all candidate plugins into the local npm
   # fixture (RC_PACKAGES). Leave marketplace.sources intact in the base snapshot
   # so Registry-dependent journeys (e.g. S-431.5) keep their trusted Registry
