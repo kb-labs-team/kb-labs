@@ -31,11 +31,11 @@ function makeSeededLogReader(records: LogRecord[]): ILogReader {
   return {
     async query(filter, options) {
       const matched = records.filter((r) => {
-        if (filter.level && r.level !== filter.level) return false;
-        if (filter.source && r.source !== filter.source) return false;
+        if (filter.level && r.level !== filter.level) { return false; }
+        if (filter.source && r.source !== filter.source) { return false; }
         for (const [k, v] of Object.entries(filter)) {
-          if (['level', 'source', 'from', 'to', 'limit'].includes(k)) continue;
-          if (v !== undefined && r.fields[k] !== v) return false;
+          if (['level', 'source', 'from', 'to', 'limit'].includes(k)) { continue; }
+          if (v !== undefined && r.fields[k] !== v) { return false; }
         }
         return true;
       });

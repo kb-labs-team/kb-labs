@@ -247,18 +247,18 @@ export class HttpObservabilitySource implements ObservabilityDataSource {
     const params = buildAdminAuditParams(filters);
     const qs = params.toString();
     const url = qs ? `/admin/logs?${qs}` : '/admin/logs';
-    return await this.client.fetch<AdminAuditLogsResponse>(url);
+    return this.client.fetch<AdminAuditLogsResponse>(url);
   }
 
   async exportAdminLogs(filters: AdminAuditLogsQuery = {}): Promise<AdminAuditExportResponse> {
     const params = buildAdminAuditParams(filters);
     const qs = params.toString();
     const url = qs ? `/admin/logs/export?${qs}` : '/admin/logs/export';
-    return await this.client.fetch<AdminAuditExportResponse>(url);
+    return this.client.fetch<AdminAuditExportResponse>(url);
   }
 
   async getAdminLogRelated(id: string): Promise<AdminAuditRelatedResponse> {
-    return await this.client.fetch<AdminAuditRelatedResponse>(
+    return this.client.fetch<AdminAuditRelatedResponse>(
       `/admin/logs/${encodeURIComponent(id)}/related`
     );
   }
