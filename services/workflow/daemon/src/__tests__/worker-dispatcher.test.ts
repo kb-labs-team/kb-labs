@@ -533,7 +533,7 @@ describe('WorkflowWorker single dispatcher with wake-up and backoff (S-480.2)', 
 
       const running = worker.start();
       await new Promise((resolve) => setTimeout(resolve, 20));
-      for (let i = 0; i < 64; i++) {
+      for (let i = 0; i < 65; i++) {
         engine.getScheduler().notifyEnqueued(40 + i);
       }
       await engine.rescheduleJob(entry!, 180);
