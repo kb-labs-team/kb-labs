@@ -246,7 +246,7 @@ describe('Unified Local RBAC & realm isolation (S-103.11)', () => {
     const { localApp, apiTokens } = await buildLocalAndSecuredPair(undefined, async ({ projectId, tokenId }) => {
       expect(projectId).toBe('proj-a');
       lastId = tokenId;
-      if (++calls === 2) throw new Error('unavailable');
+      if (++calls === 2) { throw new Error('unavailable'); }
     });
     try {
       const bind = (extra = {}) => localApp.inject({

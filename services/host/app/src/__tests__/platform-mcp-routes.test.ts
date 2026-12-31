@@ -361,9 +361,9 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       res.writeHead(status, { 'content-type': 'text/plain', 'www-authenticate': 'Bearer secret-challenge' });
       res.end('secret-upstream-response');
     });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
     const addr = server.address();
-    if (!addr || typeof addr === 'string') throw new Error('No address');
+    if (!addr || typeof addr === 'string') { throw new Error('No address'); }
     try {
       const result = await app.inject({
         method: 'POST',
@@ -384,7 +384,7 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       expect(result.body).not.toContain('secret-challenge');
     } finally {
       await app.close();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => { server.close(() => resolve()); });
     }
   });
 

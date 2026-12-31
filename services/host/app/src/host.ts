@@ -1127,7 +1127,7 @@ export async function createHostConfig(
           return readMcpServersFile(resolveRuntimeStatePath(project.projectRoot, ["agents", "mcp-servers.json"]));
         },
         async tokenId => {
-          if (!localTokenStore) throw new Error("Local token management is unavailable.");
+          if (!localTokenStore) { throw new Error("Local token management is unavailable."); }
           await localTokenStore.revokeByUser(tokenId, "local-admin", { realm: "local", tenantId: "local" });
         },
       );

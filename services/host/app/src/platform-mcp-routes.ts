@@ -1192,7 +1192,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             && targetConfig.id === "kb-labs" && options.localBuiltin
             && !isDelegatedOrNonHumanSource(requestAuthContext(request)?.source)) {
             const grant = await options.localBuiltin.token(authorized.principal, projectId, targetConfig);
-            if (grant) extraHeaders = { Authorization: `Bearer ${grant}` };
+            if (grant) { extraHeaders = { Authorization: `Bearer ${grant}` }; }
           }
           const discovery = await discoverMcpTools(targetConfig, {
             securedMode: options.authEnabled,

@@ -280,7 +280,7 @@ describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-4
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ data: { result: { content: [{ type: "text", text: body.projectId }] } } }));
     });
-    await new Promise<void>(resolve => gateway.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>(resolve => { gateway.listen(0, "127.0.0.1", resolve); });
     try {
       const address = gateway.address();
       if (!address || typeof address === "string") { throw new Error("Missing gateway address"); }
@@ -296,7 +296,7 @@ describe("project-runtime setMcpClientFactory node-routed guard seam (P0-4 / S-4
       });
     } finally {
       gateway.closeAllConnections();
-      await new Promise<void>(resolve => gateway.close(() => resolve()));
+      await new Promise<void>(resolve => { gateway.close(() => resolve()); });
     }
   });
 

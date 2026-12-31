@@ -32,10 +32,10 @@ export class LocalBuiltinAccess {
     const key = identity(input.projectId);
     await this.vault.withRefreshLock(key, async () => {
       const server = (await this.projectServers(input.projectId)).find(s => this.matches(input.projectId, s));
-      if (!server?.url) throw new Error("Enable the local built-in MCP endpoint first.");
+      if (!server?.url) { throw new Error("Enable the local built-in MCP endpoint first."); }
       const issuer = new URL(server.url).origin;
       const previous = await this.vault.getGrant(key);
-      if (previous?.secret.builtinTokenId) await this.revoke(previous.secret.builtinTokenId);
+      if (previous?.secret.builtinTokenId) { await this.revoke(previous.secret.builtinTokenId); }
       await this.vault.putGrant({
         identity: key, issuer, resource: server.url,
         configFingerprint: computeMcpServerFingerprint(server),
@@ -49,13 +49,13 @@ export class LocalBuiltinAccess {
 
   async token(principal: AuthenticatedPrincipal, projectId: string, target: McpServerConfig): Promise<string | null> {
     if (principal.kind !== "local" || principal.tenantId !== "local" || principal.userId !== "local-admin"
-      || !this.matches(projectId, target)) return null;
+      || !this.matches(projectId, target)) { return null; }
     const saved = (await this.projectServers(projectId)).find(s => this.matches(projectId, s));
-    if (!saved || saved.url !== target.url) return null;
+    if (!saved || saved.url !== target.url) { return null; }
     const grant = await this.vault.getGrant(identity(projectId));
     if (!grant?.secret.builtinTokenId || grant.resource !== target.url
       || grant.configFingerprint !== computeMcpServerFingerprint(saved)
-      || !grant.secret.expiresAt || grant.secret.expiresAt <= Date.now()) return null;
+      || !grant.secret.expiresAt || grant.secret.expiresAt <= Date.now()) { return null; }
     // The target Gateway checks revocation, project binding and current authorization on every RPC.
     return grant.secret.accessToken;
   }
@@ -64,7 +64,7 @@ export class LocalBuiltinAccess {
     const key = identity(projectId);
     await this.vault.withRefreshLock(key, async () => {
       const { grant } = await this.vault.deleteGrant(key);
-      if (grant?.secret.builtinTokenId) await this.revoke(grant.secret.builtinTokenId);
+      if (grant?.secret.builtinTokenId) { await this.revoke(grant.secret.builtinTokenId); }
     });
   }
 }

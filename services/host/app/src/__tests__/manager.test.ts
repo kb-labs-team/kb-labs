@@ -650,7 +650,7 @@ describe("ProjectRuntimeManager (real child processes, fake runtime script)", ()
     launcher.probe = async runtime => {
       if (runtime.pid !== first) { return original(runtime); }
       peak = Math.max(peak, ++active);
-      await new Promise(resolve => setTimeout(resolve, 55));
+      await new Promise(resolve => { setTimeout(resolve, 55); });
       active--;
       return ++probes === 2;
     };

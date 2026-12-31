@@ -195,7 +195,9 @@ export class WorkerPool extends EventEmitter<PoolEvents> {
     // Distinct object identity for concurrent submissions, even if a caller
     // reuses the same request object. No callbacks cross the IPC boundary.
     const attempt = { ...request };
-    const accepted = new Promise<ExecutionResult>(resolve => this.acknowledgements.set(attempt, resolve));
+    const accepted = new Promise<ExecutionResult>(resolve => {
+      this.acknowledgements.set(attempt, resolve);
+    });
     const finished = this.executeToCompletion(attempt, options).finally(() => {
       this.acknowledgements.delete(attempt);
     });
