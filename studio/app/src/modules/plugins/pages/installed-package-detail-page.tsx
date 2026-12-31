@@ -18,6 +18,7 @@ import { useMarketplaceVisit } from '../model/marketplace-recent';
 import { useRegistryV2 } from '@/providers/registry-v2-provider';
 import { MarketplaceBackLink, MarketplacePackageOverview, permissionLabels } from '../components/marketplace-detail-helpers';
 import { MarketplaceRemovalDialog } from '../components/marketplace-removal-dialog';
+import { PackageVersionsTab } from '../components/package-versions-tab';
 import { runMarketplaceOperation } from '../components/marketplace-operation';
 import { PluginMarkdownContent } from '../components/plugin-detail/plugin-markdown-content';
 import { ChangelogTab } from '../components/plugin-detail/changelog-tab';
@@ -63,6 +64,42 @@ export function InstalledPackageDetailPage() {
     enabled: !!manifestEntry,
   });
   const [activeTab, setActiveTab] = useState('overview');
+  const directAddress = (() => {
+    if (packageId.startsWith('@') && packageId.includes('/')) {
+      const [scopePart, ...rest] = packageId.slice(1).split('/');
+      const namePart = rest.join('/');
+      if (scopePart && namePart) {
+        return { handle: scopePart, name: namePart };
+      }
+    }
+    return null;
+  })();
+  const registryCatalogList = useQuery({
+    queryKey: ['marketplace', 'registry', 'catalog', 'installed-lookup', packageId],
+    queryFn: () => sources.marketplaceRegistry.listPackages(packageId),
+    enabled: Boolean(packageId) && activeTab === 'versions',
+    staleTime: 30_000,
+    retry: false,
+  });
+  const registrySummary = registryCatalogList.data?.find(
+    (item) => (item.identity ?? item.fullName) === packageId,
+  );
+  const effectiveHandle = registrySummary?.handle ?? directAddress?.handle ?? '';
+  const effectiveName = registrySummary?.name ?? directAddress?.name ?? '';
+  const registryDetail = useQuery({
+    queryKey: ['marketplace', 'registry', effectiveHandle, effectiveName],
+    queryFn: () => sources.marketplaceRegistry.getPackage(effectiveHandle, effectiveName),
+    enabled: Boolean(effectiveHandle && effectiveName) && activeTab === 'versions',
+    staleTime: 30_000,
+    retry: false,
+  });
+  const registryTrust = useQuery({
+    queryKey: ['marketplace', 'registry', 'status'],
+    queryFn: () => sources.marketplaceRegistry.getStatus(),
+    enabled: activeTab === 'versions',
+    staleTime: 30_000,
+    retry: false,
+  });
   const changelog = useQuery({
     queryKey: ['marketplace', 'changelog', packageId],
     queryFn: () => sources.plugins.getPluginChangelog(packageId),
@@ -348,6 +385,61 @@ export function InstalledPackageDetailPage() {
         />
       ),
     }] : []),
+    {
+      key: 'versions',
+      label: t('plugins.common.versions', undefined, 'Versions'),
+      children: (
+        <PackageVersionsTab
+          packageId={entry.id}
+          packageName={name}
+          kind={packageKind}
+          scope={isPlatform ? 'platform' : 'project'}
+          projectId={projectId}
+          installedVersion={entry.version || manifest?.version}
+          installedSource={entry.source}
+          installedPinRevision={entry.pinRevision}
+          isLocalLink={Boolean(entry.source === 'local' || entry.link)}
+          stableVersion={registryDetail.data?.stableVersion ?? registrySummary?.stableVersion}
+          channels={registryDetail.data?.channels ?? registrySummary?.channels}
+          deprecated={registryDetail.data?.deprecated ?? registrySummary?.deprecated}
+          deprecateMessage={registryDetail.data?.deprecateMessage ?? registrySummary?.deprecateMessage}
+          trust={registryDetail.data?.trust ?? entry.trust}
+          trustedInstallAvailable={registryTrust.isSuccess && registryTrust.data?.trustedInstallAvailable === true}
+          canMutate={canWrite}
+          versions={registryDetail.data?.versions ?? []}
+          historyStatus={
+            (registryDetail.isLoading || (registryCatalogList.isLoading && !effectiveHandle))
+              ? 'loading'
+              : registryDetail.isError
+                ? 'error'
+                : registryDetail.data
+                  ? 'ready'
+                  : (registryCatalogList.isError ? 'error' : 'unavailable')
+          }
+          historyError={
+            registryDetail.error instanceof Error
+              ? registryDetail.error.message
+              : registryCatalogList.error instanceof Error
+                ? registryCatalogList.error.message
+                : undefined
+          }
+          permissionDiffUnavailable={Boolean(registryDetail.data && (!manifest || !Array.isArray(registryDetail.data.meta.permissions)))}
+          onRefresh={async () => {
+            await Promise.all([
+              registryCatalogList.refetch(),
+              registryTrust.refetch(),
+              ...(effectiveHandle && effectiveName ? [registryDetail.refetch()] : []),
+              ...(isPlugin ? [projectPlugins.refetch(), platformPlugins.refetch()] : [adapters.refetch()]),
+            ]);
+          }}
+          onMutationSuccess={() => {
+            void queryClient.invalidateQueries({ queryKey: ['marketplace'] });
+            void queryClient.invalidateQueries({ queryKey: ['projectPlugins'] });
+            void queryClient.invalidateQueries({ queryKey: ['studio-registry-v2'] });
+          }}
+        />
+      ),
+    },
   ];
 
   return <UIPage className={styles.page}>

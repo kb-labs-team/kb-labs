@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   usePlatformAdapters,
@@ -49,10 +49,29 @@ import { MarketplaceRemovalDialog, type MarketplaceRemovalRequest } from './mark
 import { fetchDependentTriggers, type DependentTriggersResult } from '../api/dependent-triggers';
 import styles from './marketplace.module.css';
 
-function matches(query: string, ...values: string[]) {
+function matches(query: string, ...values: (string | undefined)[]) {
   const trimmed = query.trim().toLowerCase();
   if (!trimmed) { return true; }
-  return values.some(value => value.toLowerCase().includes(trimmed));
+  return values.some(value => typeof value === 'string' && value.toLowerCase().includes(trimmed));
+}
+
+function buildScopedDetailPath(
+  identity: string,
+  returnTo: string,
+  scope: 'project' | 'platform',
+  kind: 'plugin' | 'adapter',
+  projectId: string | null,
+): string {
+  const raw = packageDetailPath(identity, returnTo);
+  const qIndex = raw.indexOf('?');
+  const base = qIndex >= 0 ? raw.slice(0, qIndex) : raw;
+  const params = new URLSearchParams(qIndex >= 0 ? raw.slice(qIndex + 1) : '');
+  params.set('scope', scope);
+  params.set('kind', kind);
+  if (scope === 'project' && projectId) {
+    params.set('projectId', projectId);
+  }
+  return `${base}?${params.toString()}`;
 }
 
 function InstalledPlugins({
@@ -67,6 +86,7 @@ function InstalledPlugins({
   onlyNeedsTrust?: boolean;
 }) {
   const { locale, t } = useLocale();
+  const [, setSearchParams] = useSearchParams();
   const [messageApi, contextHolder] = useUIMessage();
   const { projectId } = useProjectContext();
   const manifestI18n = useManifestI18nBundle(projectId, locale);
@@ -144,13 +164,53 @@ function InstalledPlugins({
     return getPluginTrustState(item, scope).needsTrust;
   };
 
+  const matchesPlugin = (item: MarketplaceInstalledPackage) => {
+    const manifest = manifestById.get(item.id);
+    const catalogItem = catalog.get(item.id);
+    const localizedName = locale !== 'en' ? manifestI18n[item.id]?.manifest?.display?.name : undefined;
+    const localizedDesc = locale !== 'en' ? manifestI18n[item.id]?.manifest?.display?.description : undefined;
+    const tags = [
+      ...(catalogItem?.tags ?? []),
+      ...(manifest?.display?.tags ?? []),
+    ];
+    return matches(
+      query,
+      item.id,
+      localizedName,
+      localizedDesc,
+      item.displayName,
+      catalogItem?.name,
+      manifest?.display?.name,
+      item.description,
+      catalogItem?.description,
+      manifest?.display?.description,
+      item.author,
+      catalogItem?.publisher,
+      manifest?.display?.author,
+      item.source,
+      item.marketplaceSource,
+      item.version,
+      catalogItem?.version,
+      ...(item.provides ?? []),
+      ...tags,
+    );
+  };
+
+  const resetFilters = () => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('q');
+      next.delete('kind');
+      next.delete('source');
+      return next;
+    });
+  };
+
   const projectEntries = projectAll.filter(item =>
-    matches(query, item.id, getPluginName(item.id), catalog.get(item.id)?.name ?? '')
-    && (!onlyNeedsTrust || isPluginTrustPaused(item, 'project')),
+    matchesPlugin(item) && (!onlyNeedsTrust || isPluginTrustPaused(item, 'project')),
   );
   const platformEntries = platformAll.filter(item =>
-    matches(query, item.id, getPluginName(item.id), catalog.get(item.id)?.name ?? '')
-    && (!onlyNeedsTrust || isPluginTrustPaused(item, 'platform')),
+    matchesPlugin(item) && (!onlyNeedsTrust || isPluginTrustPaused(item, 'platform')),
   );
 
   const totalAll = projectAll.length + platformAll.length;
@@ -302,9 +362,7 @@ function InstalledPlugins({
         source={item.source}
         enabled={item.enabled}
         pending={pendingIds.has(item.id)}
-        detailPath={shadowsPlatform || overriddenByProject
-          ? `${packageDetailPath(item.id, returnTo)}${returnTo ? '&' : '?'}scope=${scope}`
-          : packageDetailPath(item.id, returnTo)}
+        detailPath={buildScopedDetailPath(item.id, returnTo, scope, 'plugin', projectId)}
         {...(settingsPath && !needsTrust ? { settingsPath } : {})}
         {...(openPath && !needsTrust ? { openPath } : {})}
         {...(!openPath && firstCliCommand ? { cliCommand: firstCliCommand } : {})}
@@ -376,11 +434,18 @@ function InstalledPlugins({
               {t('plugins.installed.sectionLoadError', undefined, 'Unable to load this section.')}
             </p>
           ) : projectEntries.length === 0 ? (
-            <p className={styles.empty}>
-              {query
-                ? t('plugins.installed.pluginsEmptySearch', undefined, 'No plugins match your search.')
-                : t('plugins.installed.projectPluginsEmpty', undefined, 'No project-specific plugins pinned yet.')}
-            </p>
+            <div className={styles.empty}>
+              <p>
+                {query
+                  ? t('plugins.installed.pluginsEmptySearch', undefined, 'No plugins match your search.')
+                  : t('plugins.installed.projectPluginsEmpty', undefined, 'No project-specific plugins pinned yet.')}
+              </p>
+              {query && (
+                <UIButton size="small" variant="text" onClick={resetFilters}>
+                  {t('plugins.installed.resetFilters', undefined, 'Reset filters')}
+                </UIButton>
+              )}
+            </div>
           ) : (
             <div className={styles.rows}>
               {projectEntries.map(item => renderPluginRow(item, 'project'))}
@@ -406,11 +471,18 @@ function InstalledPlugins({
             {t('plugins.installed.sectionLoadError', undefined, 'Unable to load this section.')}
           </p>
         ) : platformEntries.length === 0 ? (
-          <p className={styles.empty}>
-            {query
-              ? t('plugins.installed.pluginsEmptySearch', undefined, 'No plugins match your search.')
-              : t('plugins.installed.platformPluginsEmpty', undefined, 'No platform plugins installed.')}
-          </p>
+          <div className={styles.empty}>
+            <p>
+              {query
+                ? t('plugins.installed.pluginsEmptySearch', undefined, 'No plugins match your search.')
+                : t('plugins.installed.platformPluginsEmpty', undefined, 'No platform plugins installed.')}
+            </p>
+            {query && (
+              <UIButton size="small" variant="text" onClick={resetFilters}>
+                {t('plugins.installed.resetFilters', undefined, 'Reset filters')}
+              </UIButton>
+            )}
+          </div>
         ) : (
           <div className={styles.rows}>
             {platformEntries.map(item => renderPluginRow(item, 'platform'))}
@@ -498,9 +570,22 @@ function InstalledAdapters({
     dependent: DependentTriggersResult;
   } | null>(null);
 
+  const [, setSearchParams] = useSearchParams();
   const entries = (inventory.data ?? []).filter(item =>
     getInventoryKind(item.primaryKind, 'adapter') === 'adapter'
-    && matches(query, item.id, getAdapterDisplayName(item), item.description ?? '', ...(item.adapterMeta?.activeSlots ?? []))
+    && matches(
+      query,
+      item.id,
+      getAdapterDisplayName(item),
+      item.description,
+      item.author,
+      item.source,
+      item.marketplaceSource,
+      item.version,
+      ...(item.provides ?? []),
+      ...(item.adapterMeta?.activeSlots ?? []),
+      ...(item.adapterMeta?.implements ?? []),
+    )
     && (!onlyNeedsTrust || (item.enabled !== false && evaluatePackageTrustState({
       entry: item,
       kind: 'adapter',
@@ -509,6 +594,15 @@ function InstalledAdapters({
       trustStore,
     }).needsTrust)),
   );
+  const resetFilters = () => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('q');
+      next.delete('kind');
+      next.delete('source');
+      return next;
+    });
+  };
 
   if (onlyNeedsTrust && entries.length === 0) {
     return null;
@@ -568,11 +662,18 @@ function InstalledAdapters({
           action={{ label: t('plugins.common.retry', undefined, 'Retry'), onClick: () => { void inventory.refetch(); } }}
         />
       ) : entries.length === 0 ? (
-        <p className={styles.empty}>
-          {query
-            ? t('plugins.installed.adaptersEmptySearch', undefined, 'No adapters match your search.')
-            : t('plugins.installed.adaptersEmpty', undefined, 'No adapters installed')}
-        </p>
+        <div className={styles.empty}>
+          <p>
+            {query
+              ? t('plugins.installed.adaptersEmptySearch', undefined, 'No adapters match your search.')
+              : t('plugins.installed.adaptersEmpty', undefined, 'No adapters installed')}
+          </p>
+          {query && (
+            <UIButton size="small" variant="text" onClick={resetFilters}>
+              {t('plugins.installed.resetFilters', undefined, 'Reset filters')}
+            </UIButton>
+          )}
+        </div>
       ) : (
         <div className={styles.rows}>
           {entries.map(item => {
@@ -624,7 +725,7 @@ function InstalledAdapters({
                 {...(!canToggle ? { readOnlyLabel: t('plugins.installed.platformManaged', undefined, 'Platform-managed') } : {})}
                 enabled={item.enabled}
                 pending={pendingIds.has(item.id)}
-                detailPath={packageDetailPath(item.id, returnTo)}
+                detailPath={buildScopedDetailPath(item.id, returnTo, 'platform', 'adapter', null)}
                 {...(canToggle ? { onToggle: (checked: boolean) => { void toggle(item, checked); } } : {})}
                 {...(canRemove ? { onRemove: () => setRemoving({ identity: item.id, name, kind: 'adapter', scope: 'platform', activeSlots }) } : {})}
               />

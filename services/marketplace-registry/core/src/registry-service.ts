@@ -3,13 +3,14 @@
  * No direct filesystem or DB dependencies — swap adapters in kb.config.json.
  */
 
-import { createHash, randomBytes, sign as cryptoSign } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, sign as cryptoSign, verify as cryptoVerify, type KeyObject } from 'node:crypto';
 import semver from 'semver';
 import type { IStorage, ICache, ILogger } from '@kb-labs/core-platform';
 import {
   validateTriggerTemplates,
   type RegistryEntry,
   type RegistryVersionEntry,
+  type RegistryVersionHistoryView,
   type RegistryChannel,
   type RegistryChannelPointer,
   type PromoteChannelRequest,
@@ -315,6 +316,74 @@ function selectChannelVersion(
   return versions.filter(version => (version.channel ?? 'stable') === channel).at(-1);
 }
 
+/**
+ * Resolve the stable channel version strictly distinct from max SemVer.
+ * When an explicit `channels.stable` pointer exists, only that version counts
+ * (returning `undefined` if inaccessible or yanked). For legacy records without
+ * an explicit pointer, pick the highest non-yanked, non-prerelease `stable` version.
+ */
+function resolveStableVersion(
+  entry: RegistryEntry,
+  accessibleVersions: readonly RegistryVersionEntry[],
+): string | undefined {
+  const pointer = entry.channels?.stable;
+  if (pointer) {
+    const target = accessibleVersions.find(v => v.version === pointer.version);
+    return target && !target.yanked ? target.version : undefined;
+  }
+  const legacyStable = sortVersionsDescSemver(
+    accessibleVersions.filter(v => !v.yanked && (v.channel ?? 'stable') === 'stable' && !semver.prerelease(v.version)),
+  );
+  return legacyStable[0]?.version;
+}
+
+/** Return a new array sorted descending by SemVer without mutating the source array. */
+function sortVersionsDescSemver<T extends { version: string; publishedAt: string }>(versions: readonly T[]): T[] {
+  return [...versions].sort((a, b) => {
+    const aValid = semver.valid(a.version, { loose: false });
+    const bValid = semver.valid(b.version, { loose: false });
+    if (aValid && bValid) {
+      const cmp = semver.rcompare(aValid, bValid);
+      if (cmp !== 0) { return cmp; }
+    } else if (aValid !== bValid) {
+      return aValid ? -1 : 1;
+    }
+    return b.publishedAt.localeCompare(a.publishedAt);
+  });
+}
+
+function verifyVersionSignature(
+  entry: RegistryEntry,
+  version: RegistryVersionEntry,
+  signingPublicKey: KeyObject | null,
+): 'verified' | 'unsigned' | 'invalid' {
+  if (!version.signature) {
+    return 'unsigned';
+  }
+  if (!signingPublicKey || version.signature.algorithm !== 'ed25519' || typeof version.signature.value !== 'string') {
+    return 'invalid';
+  }
+  try {
+    const payload = Buffer.from(JSON.stringify({ integrity: version.integrity, pkg: `${entry.authorHandle}/${entry.name}@${version.version}` }));
+    const sigBytes = Buffer.from(version.signature.value, 'base64');
+    return cryptoVerify(null, payload, signingPublicKey, sigBytes) ? 'verified' : 'invalid';
+  } catch {
+    return 'invalid';
+  }
+}
+
+function projectVersionEntry(
+  entry: RegistryEntry,
+  version: RegistryVersionEntry,
+  signingPublicKey: KeyObject | null,
+): RegistryVersionEntry {
+  return {
+    ...version,
+    channel: version.channel ?? 'stable',
+    signatureStatus: verifyVersionSignature(entry, version, signingPublicKey),
+  };
+}
+
 function shortIdentity(identity: string): string {
   return identity.slice(identity.lastIndexOf('/') + 1);
 }
@@ -483,6 +552,7 @@ export class RegistryService {
   private readonly log: ILogger;
   private readonly baseUrl: string;
   private readonly signingPrivateKey?: string;
+  private readonly signingPublicKey: KeyObject | null;
   private readonly officialHandles: Set<string>;
   private readonly officialScopes: Set<string>;
   private readonly officialPublisherNamespaces: Set<string>;
@@ -499,6 +569,11 @@ export class RegistryService {
     this.log = opts.logger;
     this.baseUrl = opts.baseUrl;
     this.signingPrivateKey = opts.signingPrivateKey;
+    this.signingPublicKey = opts.signingPrivateKey
+      ? (() => {
+        try { return createPublicKey(opts.signingPrivateKey); } catch { return null; }
+      })()
+      : null;
     const official = normalizeOfficialNamespaces(opts.officialNamespaces);
     this.officialHandles = official.handles;
     this.officialScopes = official.scopes;
@@ -1837,7 +1912,9 @@ export class RegistryService {
     callerNamespaceId: string | null,
     shareToken?: { pkg: string } | null,
   ): RegistryEntry | null {
-    const versions = entry.versions.filter(version => this.canAccess(entry, callerNamespaceId, shareToken, version.version));
+    const versions = entry.versions
+      .filter(version => this.canAccess(entry, callerNamespaceId, shareToken, version.version))
+      .map(version => projectVersionEntry(entry, version, this.signingPublicKey));
     const latest = selectChannelVersion(entry, versions, 'stable') ?? versions.at(-1);
     if (!latest) { return null; }
     const isOwner = callerNamespaceId === entry.authorNamespaceId;
@@ -1848,6 +1925,7 @@ export class RegistryService {
         Object.entries(entry.channels).filter(([, pointer]) => pointer && accessibleVersions.has(pointer.version)),
       ) as Partial<Record<RegistryChannel, RegistryChannelPointer>>
       : undefined;
+    const stableVersion = resolveStableVersion(entry, versions);
     const {
       committedPromotions: _committedPromotions,
       _writeFenceToken: _discardWriteFenceToken,
@@ -1865,7 +1943,41 @@ export class RegistryService {
       primaryKind: latest.primaryKind ?? entry.primaryKind,
       meta,
       versions,
+      ...(stableVersion !== undefined ? { stableVersion } : {}),
       ...(channels ? { channels } : {}),
+    };
+  }
+
+  /**
+   * Build a visibility-filtered, non-mutating SemVer-sorted version history view
+   * keeping `stableVersion` strictly distinct from highest SemVer.
+   */
+  getVersionHistoryView(
+    entry: RegistryEntry,
+    callerNamespaceId: string | null,
+    shareToken?: { pkg: string } | null,
+    installedVersion?: string,
+  ): RegistryVersionHistoryView | null {
+    const visible = entry.versions
+      .filter(version => this.canAccess(entry, callerNamespaceId, shareToken, version.version))
+      .map(version => projectVersionEntry(entry, version, this.signingPublicKey));
+    if (visible.length === 0) {
+      return null;
+    }
+    const accessibleVersions = new Set(visible.map(version => version.version));
+    const channels = entry.channels
+      ? Object.fromEntries(
+        Object.entries(entry.channels).filter(([, pointer]) => pointer && accessibleVersions.has(pointer.version)),
+      ) as Partial<Record<RegistryChannel, RegistryChannelPointer>>
+      : {};
+    const stableVersion = resolveStableVersion(entry, visible);
+    return {
+      ...(installedVersion !== undefined ? { installedVersion } : {}),
+      ...(stableVersion !== undefined ? { stableVersion } : {}),
+      channels,
+      versions: sortVersionsDescSemver(visible),
+      deprecated: entry.deprecated,
+      ...(entry.deprecateMessage !== undefined ? { deprecateMessage: entry.deprecateMessage } : {}),
     };
   }
 
@@ -2722,6 +2834,13 @@ export class RegistryService {
       const publicVersions = entry.versions.filter(v => !v.yanked && (v.visibility ?? 'private') === 'public');
       const latest = selectChannelVersion(entry, publicVersions, 'stable');
       if (!latest) { continue; }
+      const publicVersionSet = new Set(publicVersions.map(v => v.version));
+      const stableVersion = resolveStableVersion(entry, publicVersions);
+      const publicChannels = entry.channels
+        ? Object.fromEntries(
+          Object.entries(entry.channels).filter(([, pointer]) => pointer && publicVersionSet.has(pointer.version)),
+        ) as Partial<Record<RegistryChannel, RegistryChannelPointer>>
+        : undefined;
 
       const stats = await this.getStats(entry.authorHandle, entry.name);
       const meta = latest.meta ?? entry.meta;
@@ -2732,6 +2851,10 @@ export class RegistryService {
         fullName: `${entry.authorHandle}/${entry.name}`,
         ...(identity ? { identity } : {}),
         version: latest.version,
+        ...(stableVersion !== undefined ? { stableVersion } : {}),
+        ...(publicChannels && Object.keys(publicChannels).length > 0 ? { channels: publicChannels } : {}),
+        ...(entry.deprecated ? { deprecated: true } : {}),
+        ...(entry.deprecateMessage !== undefined ? { deprecateMessage: entry.deprecateMessage } : {}),
         description: meta.description,
         author: meta.author,
         keywords: meta.keywords,

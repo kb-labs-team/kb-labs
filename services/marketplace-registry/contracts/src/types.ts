@@ -388,8 +388,12 @@ export interface RegistryVersionEntry {
   releaseNotes?: string;
   /** Platform signature (present only for authorized official releases) */
   signature?: EntitySignature;
+  /** Response-boundary derived signature status; never persisted in stored metadata. */
+  signatureStatus?: 'verified' | 'unsigned' | 'invalid';
   yanked?: boolean;
   yankReason?: string;
+  deprecated?: boolean;
+  deprecateMessage?: string;
 }
 
 /** Response-boundary version history view keeping `stableVersion` distinct from highest SemVer. */
@@ -423,6 +427,8 @@ export interface RegistryEntry {
   versions: RegistryVersionEntry[];
   /** Explicit channel pointers mapping each channel to an immutable published version. */
   channels?: Partial<Record<RegistryChannel, RegistryChannelPointer>>;
+  /** Response-boundary stable channel version (strictly distinct from max SemVer). */
+  stableVersion?: string;
   /** Whether the package is archived (deprecated) */
   deprecated: boolean;
   deprecateMessage?: string;
@@ -488,6 +494,12 @@ export interface RegistryPackageSummary {
   fullName: string;
   identity?: string;
   version: string;
+  /** Stable channel pointer version, strictly distinct from highest SemVer. */
+  stableVersion?: string;
+  /** Accessible non-yanked channel pointers. */
+  channels?: Partial<Record<RegistryChannel, RegistryChannelPointer>>;
+  deprecated?: boolean;
+  deprecateMessage?: string;
   description?: string;
   author?: PackageAuthor | string;
   keywords?: string[];

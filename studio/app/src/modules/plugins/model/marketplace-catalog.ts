@@ -35,6 +35,12 @@ export interface CatalogItem {
   identity: string;
   name: string;
   version: string;
+  /** Strictly distinct stable channel pointer version (never inferred from max SemVer). */
+  stableVersion?: string;
+  channels?: Record<string, { version: string; updatedAt: string; revision?: number }>;
+  deprecated?: boolean;
+  deprecateMessage?: string;
+  trust?: string;
   description?: string;
   icon?: string;
   publisher?: string;
@@ -261,14 +267,21 @@ export function registryCatalogItems(entries: MarketplacePackageSummary[]): Cata
     const displayName = entry.name && !isScopedRawName
       ? entry.name
       : packageDisplayName(identity, kind);
+    // Never infer stableVersion from summary version when omitted: backend omits empty filtered channel maps.
+    const stableVersion = entry.stableVersion ?? entry.channels?.stable?.version;
     return [{
       kind,
       source: 'registry' as const,
       identity,
       name: displayName,
       publisher: entry.handle,
-      tags: entry.badges,
+      tags: entry.keywords?.length ? entry.keywords : entry.badges,
       version: entry.version,
+      ...(stableVersion ? { stableVersion } : {}),
+      ...(entry.channels ? { channels: entry.channels } : {}),
+      ...(entry.deprecated !== undefined ? { deprecated: entry.deprecated } : {}),
+      ...(entry.deprecateMessage !== undefined ? { deprecateMessage: entry.deprecateMessage } : {}),
+      ...(entry.trust !== undefined ? { trust: entry.trust } : {}),
       description: entry.description,
       ...(entry.compatibility ? { compatibility: entry.compatibility } : {}),
       detailPath: `/marketplace/registry/${encodeURIComponent(entry.handle)}/${encodeURIComponent(entry.name)}`,
@@ -302,7 +315,7 @@ function parseSemver(raw: string | undefined): ParsedSemver | null {
 }
 
 /** Compare two parsed SemVer values (-1 if a < b, 0 if equal, 1 if a > b). */
-function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
+function compareParsedSemver(a: ParsedSemver, b: ParsedSemver): number {
   if (a.major !== b.major) return a.major > b.major ? 1 : -1;
   if (a.minor !== b.minor) return a.minor > b.minor ? 1 : -1;
   if (a.patch !== b.patch) return a.patch > b.patch ? 1 : -1;
@@ -326,6 +339,14 @@ function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
     }
   }
   return 0;
+}
+
+/** Compare two SemVer strings; returns >0 if a > b, <0 if a < b, 0 if equal, null if invalid. */
+export function compareSemver(aRaw: string | undefined, bRaw: string | undefined): number | null {
+  const a = parseSemver(aRaw);
+  const b = parseSemver(bRaw);
+  if (!a || !b) return null;
+  return compareParsedSemver(a, b);
 }
 
 interface PartialSemver {
@@ -391,7 +412,7 @@ function matchComparator(version: ParsedSemver, token: string): boolean | null {
     } else {
       max = { major: 0, minor: 1, patch: 0, prerelease: [] };
     }
-    return compareSemver(version, min) >= 0 && compareSemver(version, max) < 0;
+    return compareParsedSemver(version, min) >= 0 && compareParsedSemver(version, max) < 0;
   }
 
   if (trimmed.startsWith('~')) {
@@ -401,7 +422,7 @@ function matchComparator(version: ParsedSemver, token: string): boolean | null {
     const max: ParsedSemver = base.minor === undefined
       ? { major: base.major + 1, minor: 0, patch: 0, prerelease: [] }
       : { major: base.major, minor: base.minor + 1, patch: 0, prerelease: [] };
-    return compareSemver(version, min) >= 0 && compareSemver(version, max) < 0;
+    return compareParsedSemver(version, min) >= 0 && compareParsedSemver(version, max) < 0;
   }
 
   const opMatch = /^(>=|<=|>|<|=)(.+)$/.exec(trimmed);
@@ -414,29 +435,29 @@ function matchComparator(version: ParsedSemver, token: string): boolean | null {
     const base = parsePartialSemver(rawTarget);
     if (!base) return null;
     const target = toFullSemver(base);
-    if (op === '>=') return compareSemver(version, target) >= 0;
+    if (op === '>=') return compareParsedSemver(version, target) >= 0;
     if (op === '<=') {
       if (base.minor === undefined) {
-        return compareSemver(version, { major: base.major + 1, minor: 0, patch: 0, prerelease: [] }) < 0;
+        return compareParsedSemver(version, { major: base.major + 1, minor: 0, patch: 0, prerelease: [] }) < 0;
       }
       if (base.patch === undefined) {
-        return compareSemver(version, { major: base.major, minor: base.minor + 1, patch: 0, prerelease: [] }) < 0;
+        return compareParsedSemver(version, { major: base.major, minor: base.minor + 1, patch: 0, prerelease: [] }) < 0;
       }
-      return compareSemver(version, target) <= 0;
+      return compareParsedSemver(version, target) <= 0;
     }
     if (op === '>') {
       if (base.minor === undefined) {
-        return compareSemver(version, { major: base.major + 1, minor: 0, patch: 0, prerelease: [] }) >= 0;
+        return compareParsedSemver(version, { major: base.major + 1, minor: 0, patch: 0, prerelease: [] }) >= 0;
       }
       if (base.patch === undefined) {
-        return compareSemver(version, { major: base.major, minor: base.minor + 1, patch: 0, prerelease: [] }) >= 0;
+        return compareParsedSemver(version, { major: base.major, minor: base.minor + 1, patch: 0, prerelease: [] }) >= 0;
       }
-      return compareSemver(version, target) > 0;
+      return compareParsedSemver(version, target) > 0;
     }
-    if (op === '<') return compareSemver(version, target) < 0;
+    if (op === '<') return compareParsedSemver(version, target) < 0;
     if (base.minor === undefined) return version.major === base.major;
     if (base.patch === undefined) return version.major === base.major && version.minor === base.minor;
-    return compareSemver(version, target) === 0;
+    return compareParsedSemver(version, target) === 0;
   }
 
   // Bare wildcard prefix like `2.*` or `2.1.x` or partial `2.1` or exact `2.1.0`
@@ -444,7 +465,7 @@ function matchComparator(version: ParsedSemver, token: string): boolean | null {
   if (!bare) return null;
   if (bare.minor === undefined) return version.major === bare.major;
   if (bare.patch === undefined) return version.major === bare.major && version.minor === bare.minor;
-  return compareSemver(version, toFullSemver(bare)) === 0;
+  return compareParsedSemver(version, toFullSemver(bare)) === 0;
 }
 
 /**
@@ -506,10 +527,8 @@ export function evaluatePlatformCompatibility(
 
 /** Returns true when availableVersion is strictly higher than installedVersion (SemVer). */
 export function isUpdateAvailable(installedVersion: string | undefined, availableVersion: string | undefined): boolean {
-  const installed = parseSemver(installedVersion);
-  const available = parseSemver(availableVersion);
-  if (!installed || !available) return false;
-  return compareSemver(available, installed) > 0;
+  const cmp = compareSemver(availableVersion, installedVersion);
+  return cmp !== null && cmp > 0;
 }
 
 export function filterCatalogItems(
