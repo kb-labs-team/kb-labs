@@ -10,6 +10,7 @@ import {
   aggregateWorkflowMetrics,
   collectTelemetry,
   computePercentiles,
+  createGitHubClient,
   detectRegressions,
   detectRunnerOs,
   estimateBillableMinutes,
@@ -595,4 +596,93 @@ test('evaluateSlo produces kb.ci-slo-snapshot/v1 with GREEN/WARN/BREACH/NO_DATA 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('createGitHubClient retries transient 5xx/429 responses and fails fast on 404', async () => {
+  // 1. 502 -> 502 -> 200 succeeds after 3 attempts with exponential backoff
+  const sleeps502 = [];
+  let calls502 = 0;
+  const client502 = createGitHubClient(
+    { GITHUB_TOKEN: 'tok' },
+    {
+      maxAttempts: 4,
+      baseDelayMs: 100,
+      sleepImpl: async (ms) => sleeps502.push(ms),
+      fetchImpl: async () => {
+        calls502 += 1;
+        if (calls502 < 3) {
+          return { ok: false, status: 502, headers: new Headers(), text: async () => 'Bad Gateway' };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    },
+  );
+  assert.deepEqual(await client502.json('repos/o/r/actions/runs'), { ok: true });
+  assert.equal(calls502, 3);
+  assert.deepEqual(sleeps502, [100, 200]);
+
+  // 2. 429 with Retry-After: 2 sleeps 2000ms and succeeds
+  const sleeps429 = [];
+  let calls429 = 0;
+  const client429 = createGitHubClient(
+    { GITHUB_TOKEN: 'tok' },
+    {
+      maxAttempts: 3,
+      baseDelayMs: 100,
+      sleepImpl: async (ms) => sleeps429.push(ms),
+      fetchImpl: async () => {
+        calls429 += 1;
+        if (calls429 === 1) {
+          return {
+            ok: false,
+            status: 429,
+            headers: new Headers({ 'retry-after': '2' }),
+            text: async () => 'rate limited',
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: 'retry-after' }) };
+      },
+    },
+  );
+  assert.deepEqual(await client429.json('repos/o/r/actions/runs'), { ok: 'retry-after' });
+  assert.equal(calls429, 2);
+  assert.deepEqual(sleeps429, [2000]);
+
+  // 3. 404 fails immediately on attempt 1 without sleeping
+  const sleeps404 = [];
+  let calls404 = 0;
+  const client404 = createGitHubClient(
+    { GITHUB_TOKEN: 'tok' },
+    {
+      maxAttempts: 4,
+      baseDelayMs: 100,
+      sleepImpl: async (ms) => sleeps404.push(ms),
+      fetchImpl: async () => {
+        calls404 += 1;
+        return { ok: false, status: 404, headers: new Headers(), text: async () => 'Not Found' };
+      },
+    },
+  );
+  await assert.rejects(() => client404.json('repos/o/r/missing'), /HTTP 404/);
+  assert.equal(calls404, 1);
+  assert.deepEqual(sleeps404, []);
+
+  // 4. Persistent 502 exhausts maxAttempts and throws with HTTP 502
+  const sleepsExhaust = [];
+  let callsExhaust = 0;
+  const clientExhaust = createGitHubClient(
+    { GITHUB_TOKEN: 'tok' },
+    {
+      maxAttempts: 3,
+      baseDelayMs: 50,
+      sleepImpl: async (ms) => sleepsExhaust.push(ms),
+      fetchImpl: async () => {
+        callsExhaust += 1;
+        return { ok: false, status: 502, headers: new Headers(), text: async () => 'Server Error' };
+      },
+    },
+  );
+  await assert.rejects(() => clientExhaust.json('repos/o/r/broken'), /HTTP 502/);
+  assert.equal(callsExhaust, 3);
+  assert.deepEqual(sleepsExhaust, [50, 100]);
 });
