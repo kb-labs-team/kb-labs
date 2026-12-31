@@ -73,7 +73,7 @@ vars:
   unavailableVersion: "99.0.0-unavailable"
   installConfigYaml: install-config.yaml
   installRequestJson: install-request.json
-  receiptPath: "${{ env.KB_PLATFORM_ROOT }}/current/.kb/v2/receipt.json"
+  receiptPath: "${{ env.KB_PLATFORM_ROOT }}/.kb/v2/receipt.json"
   receiptBackupPath: "${{ env.KB_PLATFORM_ROOT }}/receipt.json.bak"
   keepFilePath: "${{ env.KB_PLATFORM_ROOT }}/keep.txt"
   siblingDirPath: "${{ env.KB_SIBLING_DIR }}"
@@ -554,7 +554,6 @@ scenarios:
             - install
             - --config
             - "${{ vars.installConfigYaml }}"
-            - --yes
             - --json
         expect:
           exitCode: 0
@@ -571,7 +570,6 @@ scenarios:
             - install
             - --input
             - "${{ vars.installRequestJson }}"
-            - --yes
             - --json
         expect:
           exitCode: 0

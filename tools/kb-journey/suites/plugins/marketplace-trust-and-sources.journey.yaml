@@ -18,7 +18,9 @@ vars:
   studioE2ECwd: e2e/studio
   baseUrl: "http://127.0.0.1:4000"
   reportDir: "${{ env.KB_JOURNEY_REPORT_DIR }}"
-  untrustedPluginDir: untrusted-plugin-fixture
+  untrustedPluginDir: trust-repo/untrusted-plugin-fixture
+  untrustedPluginRelDir: ./untrusted-plugin-fixture
+  trustRepoDir: trust-repo
   untrustedPluginId: "@acme/untrusted-demo"
   corpRegistryUrl: "${{ env.KB_JOURNEY_CORP_REGISTRY_URL }}"
 scenarios:
@@ -35,6 +37,20 @@ scenarios:
       role: local-admin
       mode: local
     steps:
+      - id: init-trust-repo
+        name: Initialize clean Git repository for untrusted plugin trust checks
+        uses: steps/create-foreign-repo
+        with:
+          repoPath: "${{ vars.trustRepoDir }}"
+          branch: main
+          readmeContent: "# Untrusted Plugin Trust Fixture\n"
+          commitMessage: "chore: init trust fixture repo"
+      - id: register-trust-repo
+        name: Register isolated project for untrusted plugin trust checks
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.trustRepoDir }}"
       - id: init-untrusted-package
         name: Write package.json for unsigned local plugin fixture
         cases:
@@ -66,10 +82,11 @@ scenarios:
           args:
             - marketplace
             - install
-            - "./${{ vars.untrustedPluginDir }}"
+            - "${{ vars.untrustedPluginRelDir }}"
             - --scope
             - project
             - --json
+          cwd: "${{ vars.trustRepoDir }}"
         expect:
           exitCode: 0
           contains:
@@ -88,6 +105,7 @@ scenarios:
             - info
             - "@acme/untrusted-demo"
             - --json
+          cwd: "${{ vars.trustRepoDir }}"
         expect:
           contains:
             - "untrusted"
@@ -107,6 +125,7 @@ scenarios:
             - --scope
             - project
             - --json
+          cwd: "${{ vars.trustRepoDir }}"
         expect:
           exitCode: 0
           contains:
@@ -144,11 +163,12 @@ scenarios:
           args:
             - marketplace
             - install
-            - "./${{ vars.untrustedPluginDir }}"
+            - "${{ vars.untrustedPluginRelDir }}"
             - --scope
             - project
             - --replace
             - --json
+          cwd: "${{ vars.trustRepoDir }}"
         expect:
           exitCode: 0
           contains:
@@ -167,6 +187,7 @@ scenarios:
             - info
             - "@acme/untrusted-demo"
             - --json
+          cwd: "${{ vars.trustRepoDir }}"
         expect:
           contains:
             - "untrusted"

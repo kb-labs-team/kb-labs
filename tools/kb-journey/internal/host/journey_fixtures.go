@@ -375,16 +375,20 @@ func CreateLocalFailingPlugin(baseDir string) (pluginDir, pluginID string, err e
         path: 'journey-error throw',
         describe: 'Deliberately fail for correlated log diagnostics',
         handler: './throw.js',
-        flags: {
-          secret: { type: 'string', description: 'Redacted diagnostic sentinel' }
-        }
+        flags: [
+          {
+            name: 'secret',
+            type: 'string',
+            description: 'Redacted diagnostic sentinel'
+          }
+        ]
       }
     ]
   }
 };
 export default manifest;
 `
-	manifestJSON := `{"schema":"kb.plugin/3","id":"@acme/journey-error","version":"1.0.0","permissions":{},"cli":{"commands":[{"path":"journey-error throw","describe":"Deliberately fail for correlated log diagnostics","handler":"./throw.js","flags":{"secret":{"type":"string","description":"Redacted diagnostic sentinel"}}}]}}`
+	manifestJSON := `{"schema":"kb.plugin/3","id":"@acme/journey-error","version":"1.0.0","permissions":{},"cli":{"commands":[{"path":"journey-error throw","describe":"Deliberately fail for correlated log diagnostics","handler":"./throw.js","flags":[{"name":"secret","type":"string","description":"Redacted diagnostic sentinel"}]}]}}`
 	throwJS := `export default {
   async execute(ctx) {
     ctx?.platform?.logger?.error?.('journey-error deliberate plugin failure', { code: 'KB_PLUGIN_COMMAND_FAILED' });

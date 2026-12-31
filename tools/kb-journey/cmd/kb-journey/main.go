@@ -263,6 +263,70 @@ jobs:
         with:
           command: "kill -KILL $$"
 `,
+		"e2e-hello.yml": `name: e2e-hello
+version: 1.0.0
+on:
+  manual: true
+jobs:
+  greet:
+    runsOn: local
+    steps:
+      - name: Say e2e hello
+        id: greet
+        uses: builtin:shell
+        with:
+          command: "echo e2e-hello-ok"
+`,
+		"journey-controls.yml": `name: journey-controls
+version: 1.0.0
+on:
+  manual: true
+jobs:
+  controls:
+    runsOn: local
+    steps:
+      - name: First step
+        id: step-1
+        uses: builtin:shell
+        with:
+          command: "sleep 1 && echo step-1-done"
+      - name: Final step
+        id: step-2
+        uses: builtin:shell
+        with:
+          command: "echo step-2-done"
+`,
+		"journey-control-failure.yml": `name: journey-control-failure
+version: 1.0.0
+on:
+  manual: true
+jobs:
+  fail:
+    runsOn: local
+    steps:
+      - name: Fail safely for retry
+        id: fail
+        uses: builtin:shell
+        with:
+          command: "echo control-retry-failure >&2; exit 1"
+`,
+		"journey-cron.yml": `name: journey-cron
+version: 1.0.0
+on:
+  manual: true
+  schedule:
+    - cron: "0 0 * * *"
+      enabled: false
+jobs:
+  tick:
+    runsOn: local
+    steps:
+      - name: Cron tick
+        id: tick
+        uses: builtin:shell
+        with:
+          command: "echo journey-cron-tick"
+`,
 	}
 	for filename, content := range fixtures {
 		target := filepath.Join(wfDir, filename)
@@ -285,21 +349,27 @@ func generateEphemeralPassword() (string, error) {
 }
 
 func enableSecuredHostConfig(platformRoot string) error {
-	candidates := []string{
-		filepath.Join(platformRoot, "state", "kb.config.json"),
-		filepath.Join(platformRoot, "current", ".kb", "kb.config.json"),
+	installRoot := platformRoot
+	if filepath.Base(platformRoot) == "current" {
+		installRoot = filepath.Dir(platformRoot)
 	}
-	for _, cfgPath := range candidates {
-		raw, err := os.ReadFile(cfgPath)
-		if err != nil {
-			if os.IsNotExist(err) {
+	targets := []string{
+		filepath.Join(installRoot, "state", "kb.config.json"),
+		filepath.Join(installRoot, "current", ".kb", "kb.config.local.jsonc"),
+	}
+	written := 0
+	for _, cfgPath := range targets {
+		if strings.HasSuffix(cfgPath, ".jsonc") {
+			if err := os.MkdirAll(filepath.Dir(cfgPath), 0o750); err != nil {
 				continue
 			}
-			return fmt.Errorf("read %s: %w", cfgPath, err)
 		}
 		var doc map[string]any
-		if err := json.Unmarshal(raw, &doc); err != nil {
-			return fmt.Errorf("decode %s: %w", cfgPath, err)
+		if raw, err := os.ReadFile(cfgPath); err == nil {
+			_ = json.Unmarshal(raw, &doc)
+		}
+		if doc == nil {
+			doc = make(map[string]any)
 		}
 		hostCfg, _ := doc["host"].(map[string]any)
 		if hostCfg == nil {
@@ -307,21 +377,51 @@ func enableSecuredHostConfig(platformRoot string) error {
 		}
 		hostCfg["auth"] = "on"
 		doc["host"] = hostCfg
+
+		gwCfg, _ := doc["gateway"].(map[string]any)
+		if gwCfg == nil {
+			gwCfg = make(map[string]any)
+		}
+		accessCfg, _ := gwCfg["access"].(map[string]any)
+		if accessCfg == nil {
+			accessCfg = make(map[string]any)
+		}
+		accessCfg["mode"] = "secured"
+		gwCfg["access"] = accessCfg
+
+		authCfg, _ := gwCfg["auth"].(map[string]any)
+		if authCfg == nil {
+			authCfg = make(map[string]any)
+		}
+		authCfg["enabled"] = true
+		bootCfg, _ := authCfg["bootstrap"].(map[string]any)
+		if bootCfg == nil {
+			bootCfg = make(map[string]any)
+		}
+		if _, hasEmail := bootCfg["adminEmail"]; !hasEmail {
+			bootCfg["adminEmail"] = "admin@kb-labs.local"
+		}
+		authCfg["bootstrap"] = bootCfg
+		gwCfg["auth"] = authCfg
+		doc["gateway"] = gwCfg
+
 		encoded, err := json.MarshalIndent(doc, "", "  ")
 		if err != nil {
 			return err
 		}
 		encoded = append(encoded, '\n')
+		if err := os.MkdirAll(filepath.Dir(cfgPath), 0o750); err != nil {
+			return fmt.Errorf("mkdir %s: %w", filepath.Dir(cfgPath), err)
+		}
 		if err := os.WriteFile(cfgPath, encoded, 0o600); err != nil {
 			return fmt.Errorf("write %s: %w", cfgPath, err)
 		}
-		return nil
+		written++
 	}
-	stateCfg := filepath.Join(platformRoot, "state", "kb.config.json")
-	if err := os.MkdirAll(filepath.Dir(stateCfg), 0o750); err != nil {
-		return err
+	if written == 0 {
+		return fmt.Errorf("failed to write secured host config under %s", platformRoot)
 	}
-	return os.WriteFile(stateCfg, []byte("{\n  \"host\": {\n    \"auth\": \"on\"\n  }\n}\n"), 0o600)
+	return nil
 }
 
 func specReferencesEnv(sp *spec.JourneySpec, steps map[string]*spec.CompositeStepSpec, envName string) bool {
@@ -965,6 +1065,12 @@ func newRunCommand() *cobra.Command {
 					hostEnv["KB_JOURNEY_PROJECT_DIR"] = projDir
 					hostEnv["KB_PROJECT_ID"] = projID
 				}
+				if lookupSuiteEnv(hostEnv, "KB_JOURNEY_PROJECT_B_DIR") == "" {
+					if projBDir, projBID, projBErr := provisionIsolatedNamedProject(cmd.Context(), managed, hostEnv, "journey-project-b", true); projBErr == nil {
+						hostEnv["KB_JOURNEY_PROJECT_B_DIR"] = projBDir
+						hostEnv["KB_JOURNEY_PROJECT_B_ID"] = projBID
+					}
+				}
 			}
 
 			suites := builtinSuites(resolveBuiltinSuiteConfig(effectiveInstallRoot, workspaceRoot, effectiveBaseURL, managedBaseURL, managed, hostEnv))
@@ -1049,6 +1155,7 @@ func newRunCommand() *cobra.Command {
 
 type specExecOptions struct {
 	WorkspaceRoot      string
+	AllowedRoots       []string
 	BaseURL            string
 	ManagedBaseURL     string
 	InstallRoot        string
@@ -1278,6 +1385,9 @@ func runShardSpecIsolated(
 		}
 		defer func() { _ = llmFx.Close() }()
 		provisionEnv["KB_JOURNEY_LLM_URL"] = llmFx.URL
+		if strings.TrimSpace(provisionEnv["OPENAI_API_KEY"]) == "" {
+			provisionEnv["OPENAI_API_KEY"] = "kb-journey-local-fixture-key"
+		}
 	}
 
 	var securedPasswords map[string]string
@@ -1443,6 +1553,9 @@ func runShardSpecIsolated(
 	}
 	if llmFx != nil {
 		specEnv["KB_JOURNEY_LLM_URL"] = llmFx.URL
+		if strings.TrimSpace(specEnv["OPENAI_API_KEY"]) == "" {
+			specEnv["OPENAI_API_KEY"] = "kb-journey-local-fixture-key"
+		}
 	}
 	if opts.ReportDir != "" {
 		absReportDir := opts.ReportDir
@@ -1672,6 +1785,7 @@ func runShardSpecIsolated(
 		opts.Mode = "secured"
 	}
 	opts.InstallRoot = specManaged.PlatformRoot
+	opts.AllowedRoots = append(append([]string(nil), opts.AllowedRoots...), specManaged.WorkDir, specManaged.PlatformRoot)
 	opts.BaseURL = specBaseURL
 	opts.ManagedBaseURL = specManagedBaseURL
 	opts.Env = specEnv
@@ -1700,6 +1814,7 @@ func executeLoadedSpec(ctx context.Context, loadedSpec *spec.JourneySpec, loaded
 	authMgr := gwClient.NewManager()
 	adapter, err := newPrimitivesAdapter(primitivesAdapterConfig{
 		WorkspaceRoot: opts.WorkspaceRoot,
+		AllowedRoots:  opts.AllowedRoots,
 		BaseURL:       opts.BaseURL,
 		InstallRoot:   opts.InstallRoot,
 		Env:           opts.Env,

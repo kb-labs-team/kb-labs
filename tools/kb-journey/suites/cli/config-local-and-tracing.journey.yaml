@@ -38,6 +38,24 @@ scenarios:
         with:
           kbBin: "${{ vars.kbBin }}"
           projectDir: "${{ vars.repoPath }}"
+      - id: set-platform-base-model
+        name: Seed base platform LLM model value so local config overrides it
+        cases:
+          - S-404.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - platform.adapterOptions.llm.model
+            - journey-platform-base-model
+            - --json
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: write-local-config-override
         name: Write platform local config overriding model and apiKey
         cases:

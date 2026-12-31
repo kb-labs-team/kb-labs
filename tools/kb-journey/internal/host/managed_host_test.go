@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/kb-labs/create/v2/contracts"
+	"github.com/kb-labs/create/v2/versionroot"
 	"github.com/kb-labs/kb-journey/internal/diag"
 )
 
@@ -1365,5 +1366,51 @@ func TestManagedHostRebindsClonedWorkspaceOverrides(t *testing.T) {
 	}
 	if err := rebindClonedWorkspaceOverrides(missingDir, missingDir); err == nil {
 		t.Fatal("expected error when sealed override archive is missing from cloned cache")
+	}
+}
+
+func TestManagedHostRebindsClonedInstallLayout(t *testing.T) {
+	src := t.TempDir()
+	verDir := filepath.Join(src, "versions", "2.124.0")
+	if err := os.MkdirAll(verDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("/stale/build/installed", "versions", "2.124.0"), filepath.Join(src, "current")); err != nil {
+		t.Fatal(err)
+	}
+	layout, err := versionroot.ForPlatformPath(src)
+	if err != nil {
+		t.Fatalf("ForPlatformPath: %v", err)
+	}
+	metaPath := filepath.Join(layout.InstallerStateDir(), "layout.json")
+	if err := os.MkdirAll(filepath.Dir(metaPath), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	metaRaw := `{"schema":"kb.install-layout/v1","installationId":"inst-1","initialTarget":"/stale/build/installed","lastHealthyRoot":"/stale/build/installed/versions/2.124.0","recoveryRoot":"/stale/build/installed/versions/2.124.0"}`
+	if err := os.WriteFile(metaPath, []byte(metaRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := rebindClonedInstallLayout(src, verDir); err != nil {
+		t.Fatalf("rebindClonedInstallLayout: %v", err)
+	}
+
+	linkTarget, err := os.Readlink(filepath.Join(src, "current"))
+	if err != nil {
+		t.Fatalf("Readlink: %v", err)
+	}
+	if linkTarget != filepath.Join("versions", "2.124.0") {
+		t.Fatalf("expected relative current symlink, got %q", linkTarget)
+	}
+	updatedRaw, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatalf("read layout.json: %v", err)
+	}
+	updated := string(updatedRaw)
+	if strings.Contains(updated, "/stale/build/installed") {
+		t.Fatalf("stale build path remained in layout.json:\n%s", updated)
+	}
+	if !strings.Contains(updated, verDir) {
+		t.Fatalf("expected rebound version root %q in layout.json:\n%s", verDir, updated)
 	}
 }

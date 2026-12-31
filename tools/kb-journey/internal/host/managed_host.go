@@ -334,6 +334,10 @@ func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedH
 				return nil, fmt.Errorf("rebind cloned marketplace sources: %w", err)
 			}
 		}
+		if err := rebindClonedInstallLayout(installRoot, activePlatformRoot); err != nil {
+			cleanupOnErr()
+			return nil, fmt.Errorf("rebind cloned install layout: %w", err)
+		}
 		if err := rebindClonedKBShim(installRoot, activePlatformRoot); err != nil {
 			cleanupOnErr()
 			return nil, fmt.Errorf("rebind cloned kb shim: %w", err)
@@ -888,6 +892,85 @@ func rebindClonedGatewayURL(platformRoot, activePlatformRoot, baseURL string, po
 		}
 	}
 	return nil
+}
+
+func rebindClonedInstallLayout(installRoot, _ string) error {
+	// 1. Rebind <installRoot>/current if it is a stale absolute symlink into /versions/.
+	currentLink := filepath.Join(installRoot, "current")
+	if info, err := os.Lstat(currentLink); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if target, readErr := os.Readlink(currentLink); readErr == nil && filepath.IsAbs(target) {
+			norm := filepath.ToSlash(target)
+			if idx := strings.Index(norm, "/versions/"); idx >= 0 {
+				relTarget := strings.TrimPrefix(norm[idx:], "/")
+				if relTarget != "" && !strings.Contains(relTarget, "..") {
+					localCandidate := filepath.Join(installRoot, filepath.FromSlash(relTarget))
+					if _, statErr := os.Stat(localCandidate); statErr == nil {
+						tmpLink := currentLink + ".rebind-tmp"
+						_ = os.Remove(tmpLink)
+						if err := os.Symlink(filepath.FromSlash(relTarget), tmpLink); err != nil {
+							return fmt.Errorf("create relative current symlink: %w", err)
+						}
+						if err := os.Rename(tmpLink, currentLink); err != nil {
+							_ = os.Remove(tmpLink)
+							return fmt.Errorf("replace current symlink: %w", err)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Rebind InstallerStateDir()/layout.json (initialTarget, lastHealthyRoot, recoveryRoot).
+	layout, err := versionroot.ForPlatformPath(installRoot)
+	if err != nil {
+		return nil
+	}
+	metaPath := filepath.Join(layout.InstallerStateDir(), "layout.json")
+	raw, err := os.ReadFile(metaPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", metaPath, err)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return fmt.Errorf("decode %s: %w", metaPath, err)
+	}
+	changed := false
+	for _, field := range []string{"lastHealthyRoot", "recoveryRoot"} {
+		oldVal, _ := meta[field].(string)
+		if oldVal == "" {
+			continue
+		}
+		norm := filepath.ToSlash(oldVal)
+		idx := strings.Index(norm, "/versions/")
+		if idx < 0 {
+			continue
+		}
+		rel := strings.TrimPrefix(norm[idx:], "/")
+		if rel == "" || strings.Contains(rel, "..") {
+			continue
+		}
+		candidate := filepath.Join(layout.InstallRoot(), filepath.FromSlash(rel))
+		if _, statErr := os.Stat(candidate); statErr == nil && candidate != oldVal {
+			meta[field] = candidate
+			changed = true
+		}
+	}
+	if oldInit, _ := meta["initialTarget"].(string); oldInit != "" && filepath.Clean(oldInit) != filepath.Clean(layout.InstallRoot()) {
+		meta["initialTarget"] = layout.InstallRoot()
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	encoded, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", metaPath, err)
+	}
+	encoded = append(encoded, '\n')
+	return writeHostFileAtomic(metaPath, encoded, 0o644)
 }
 
 func rebindClonedKBShim(installRoot, activePlatformRoot string) error {

@@ -31,6 +31,7 @@ var (
 	pemPrivateKeyBlockRe  = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	pemPrivateKeyHeaderRe = regexp.MustCompile(`-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----`)
 	skAPIKeyRe            = regexp.MustCompile(`\bsk-(?:ant-|proj-|svcacct-|live-|test-)[A-Za-z0-9_-]{16,}\b|\bsk-[A-Za-z0-9]{32,}\b`)
+	envPlaceholderRe      = regexp.MustCompile(`\$\{[A-Z][A-Z0-9_]*\}`)
 )
 
 // IsSecretKey reports whether an environment key carries a secret value.
@@ -79,8 +80,17 @@ func RedactText(value string, env map[string]string, extraSecrets ...string) str
 		return ""
 	}
 	secrets := CollectSecrets(env, extraSecrets)
+	// Preserve literal ${ENV_VAR} placeholders (e.g. `Bearer ${KB_MCP_TOKEN}`)
+	// so config-rendering specs remain verifiable while real secret values are
+	// always redacted across all three layers.
+	var placeholders []string
+	out := envPlaceholderRe.ReplaceAllStringFunc(value, func(m string) string {
+		idx := len(placeholders)
+		placeholders = append(placeholders, m)
+		return "\x00KBENVPLACEHOLDER" + string(rune('A'+idx%26)) + "_" + strings.Repeat("X", idx/26+1) + "\x00"
+	})
 	// Layer 1: exact secret values from kb-create diagnostics.
-	out := creatediag.Redact(value, secrets)
+	out = creatediag.Redact(out, secrets)
 	// Layer 2: shared clikit diagnostic redactor (run before query-aware layer
 	// while avoiding swallowing subsequent URL query parameters after '&').
 	out = applyClikitRedact(out)
@@ -92,9 +102,18 @@ func RedactText(value string, env map[string]string, extraSecrets ...string) str
 	out = secretAssignRe.ReplaceAllString(out, "${1}"+Redacted)
 	out = secretJSONValueRe.ReplaceAllString(out, `${1}"`+Redacted+`"`)
 	out = secretArgTextRe.ReplaceAllString(out, "${1}"+Redacted)
-	out = bearerTokenRe.ReplaceAllString(out, "${1}"+Redacted)
+	out = bearerTokenRe.ReplaceAllStringFunc(out, func(match string) string {
+		if strings.Contains(match, "\x00KBENVPLACEHOLDER") {
+			return match
+		}
+		return bearerTokenRe.ReplaceAllString(match, "${1}"+Redacted)
+	})
 	out = oneTimeAuthPathRe.ReplaceAllString(out, "${1}"+Redacted)
 	out = redactURLUserinfo(out)
+	for i, orig := range placeholders {
+		tok := "\x00KBENVPLACEHOLDER" + string(rune('A'+i%26)) + "_" + strings.Repeat("X", i/26+1) + "\x00"
+		out = strings.ReplaceAll(out, tok, orig)
+	}
 	return out
 }
 
@@ -204,14 +223,21 @@ func RedactArgv(argv []string, env map[string]string, extraSecrets ...string) []
 	return out
 }
 
-// RedactJSON recursively replaces values stored under secret-named map keys.
+// RedactJSON recursively replaces secret-carrying string/composite values stored
+// under secret-named map keys. Non-string scalar flags/counters (e.g.
+// `"hasSecret": true`) are preserved intact so boolean assertions work.
 func RedactJSON(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k, item := range v {
 			if secretJSONKeyRe.MatchString(k) {
-				out[k] = Redacted
+				switch item.(type) {
+				case bool, int, int64, int32, uint, uint64, uint32, float64, float32, nil:
+					out[k] = item
+				default:
+					out[k] = Redacted
+				}
 			} else {
 				out[k] = RedactJSON(item)
 			}

@@ -274,6 +274,35 @@ func TestSanitizeSlugAndCopyArtifact(t *testing.T) {
 	}
 }
 
+func TestRedactPreservesBooleansAndEnvPlaceholders(t *testing.T) {
+	input := map[string]any{
+		"hasSecret":   true,
+		"tokenCount":  3,
+		"secretValue": "super-secret-value-12345",
+		"nested": map[string]any{
+			"authHeader": "Bearer ${KB_MCP_TOKEN}",
+			"realBearer": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.real.token",
+		},
+	}
+	redacted := RedactReportValue(input, nil).(map[string]any)
+	if v, ok := redacted["hasSecret"].(bool); !ok || !v {
+		t.Fatalf("expected hasSecret bool true preserved, got %#v (%T)", redacted["hasSecret"], redacted["hasSecret"])
+	}
+	if v, ok := redacted["tokenCount"].(int); !ok || v != 3 {
+		t.Fatalf("expected tokenCount int 3 preserved, got %#v (%T)", redacted["tokenCount"], redacted["tokenCount"])
+	}
+	if redacted["secretValue"] != Redacted {
+		t.Fatalf("expected secretValue redacted, got %#v", redacted["secretValue"])
+	}
+	nested := redacted["nested"].(map[string]any)
+	if nested["authHeader"] != "Bearer ${KB_MCP_TOKEN}" {
+		t.Fatalf("expected env placeholder preserved, got %q", nested["authHeader"])
+	}
+	if strings.Contains(nested["realBearer"].(string), "eyJhbGciOi") {
+		t.Fatalf("expected real bearer token redacted, got %q", nested["realBearer"])
+	}
+}
+
 func jsonTime(ts time.Time) string {
 	b, _ := json.Marshal(ts.UnixMilli())
 	return string(b)

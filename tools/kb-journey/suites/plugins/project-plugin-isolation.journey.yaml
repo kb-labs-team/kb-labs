@@ -56,9 +56,9 @@ scenarios:
           args:
             - project
             - add
-            - "${{ vars.projectAPath }}"
+            - .
             - --json
-          cwd: "${{ vars.workRoot }}"
+          cwd: "${{ vars.projectAPath }}"
         expect:
           exitCode: 0
           jsonPath:
@@ -71,9 +71,9 @@ scenarios:
           args:
             - project
             - add
-            - "${{ vars.projectBPath }}"
+            - .
             - --json
-          cwd: "${{ vars.workRoot }}"
+          cwd: "${{ vars.projectBPath }}"
         expect:
           exitCode: 0
           jsonPath:
@@ -336,7 +336,7 @@ scenarios:
           args:
             - project
             - add
-            - "${{ vars.firstUseProjectPath }}"
+            - .
             - --json
           cwd: "${{ vars.firstUseProjectPath }}"
         expect:
