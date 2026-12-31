@@ -8,6 +8,7 @@ import {
   AdministrationPage,
   HumanOnlyGuard,
   AccountGuard,
+  AuditLogGuard,
   RoleManagementGuard,
   TokenManagementGuard,
   PersonalConnectionsGuard,
@@ -38,6 +39,7 @@ import { AdminUsersPage } from './pages/admin-users-page';
 import { AdminInvitesPage } from './pages/admin-invites-page';
 import { AdminRolesPage } from './pages/admin-roles-page';
 import { AdminPlatformAppsPage } from './pages/admin-platform-apps-page';
+import { AdminAuditPage } from './pages/admin-audit-page';
 import { ProjectAccessPage } from './pages/project-access-page';
 import { RecoverOwnerPage } from './pages/recover-owner-page';
 import { ResetPasswordPage } from './pages/reset-password-page';
@@ -65,7 +67,7 @@ import { PluginContextPanel, usePluginAttention } from './components/plugin-cont
 import { ProjectSwitchLoading } from './providers/project-switch-loading';
 import { MarketplacePanel } from './modules/plugins/components/marketplace-panel';
 import { ProjectContextSelector } from './components/project-context-selector';
-import { ProjectBootstrapGate } from './providers/project-bootstrap-gate';
+import { ProjectBootstrapGate, isOrgScopedStudioPath } from './providers/project-bootstrap-gate';
 import { useProjectContext } from './providers/project-context-provider';
 import { AVAILABLE_ICONS, KBPageLayout, PluginMonogram, type NavigationItem } from '@/components/ui';
 import { ShellBackProvider, useHostBridge, useLocale, useViewport } from '@kb-labs/studio-hooks';
@@ -692,7 +694,7 @@ function Layout() {
     auth.isProjectPermissionsLoading,
   ]);
 
-  if (!projectId) { return null; }
+  if (!projectId && !isOrgScopedStudioPath(location.pathname)) { return null; }
 
   return (
     <RegistryV2Provider projectId={projectId}>
@@ -819,6 +821,11 @@ export const router = createBrowserRouter([
       {
         path: '/account/connections',
         element: <PersonalConnectionsGuard><AccountConnectionsPage /></PersonalConnectionsGuard>,
+        errorElement: <ErrorBoundary />,
+      },
+      {
+        path: '/admin/audit',
+        element: <AuditLogGuard><AdminAuditPage /></AuditLogGuard>,
         errorElement: <ErrorBoundary />,
       },
       {

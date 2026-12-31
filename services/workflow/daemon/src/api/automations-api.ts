@@ -376,6 +376,13 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
             allowedPluginIds: existingGrant.allowedPluginIds,
           }
         : null;
+      const actorLabel =
+        callerPrincipal.kind === 'human'
+          ? await rbac.users
+              .getById(callerPrincipal.userId)
+              .then((u) => u?.displayName || u?.email)
+              .catch(() => undefined)
+          : undefined;
       const grant = await assertIamImpactAllowed({
         callerPrincipal,
         requiredAdminPermission: PERMISSIONS.PROJECT_AUTOMATIONS_MANAGE,
@@ -436,7 +443,7 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
               { httpStatus: 409 },
             );
           }
-          return rbac.automationGrants.upsertGrant(
+          const saved = await rbac.automationGrants.upsertGrant(
             {
               ...(body.grantId ? { grantId: body.grantId } : {}),
               tenantId,
@@ -450,6 +457,34 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
             },
             { tx },
           );
+          const prevItems = new Set([
+            ...(txExisting?.allowedPermissions ?? []),
+            ...(txExisting?.allowedPluginIds ?? []).map((id) => pluginAccessPermissionId(id)),
+          ]);
+          const nextItems = new Set([
+            ...allowedPermissions,
+            ...allowedPluginIds.map((id) => pluginAccessPermissionId(id)),
+          ]);
+          const added = [...nextItems].filter((p) => !prevItems.has(p));
+          const removed = [...prevItems].filter((p) => !nextItems.has(p));
+          await rbac.securityAudit.append(
+            {
+              tenantId,
+              projectId,
+              action: 'automation.grant.updated',
+              actorId: configuredByUserId,
+              actorType: callerPrincipal.kind === 'local' ? 'local' : 'user',
+              ...(actorLabel ? { actorLabel } : {}),
+              targetType: 'automation-grant',
+              targetId: saved.grantId,
+              targetLabel: automationId,
+              outcome: 'allow',
+              requestId: String(request.id),
+              details: { trigger, allowedPluginIds, allowedPermissions, diff: { added, removed } },
+            },
+            { tx },
+          );
+          return saved;
         },
       });
       rbac.pdp.clearCaches();
@@ -508,7 +543,39 @@ export function registerAutomationsAPI(options: AutomationsAPIOptions): void {
         audit: rbac.securityAudit,
         existingAutomationGrant: existingSet,
         removedScopedPermissionSets: [existingSet],
-        mutate: async (tx) => rbac.automationGrants.deleteGrant(tenantId, grantId, { tx }),
+        mutate: async (tx) => {
+          const deleted = await rbac.automationGrants.deleteGrant(tenantId, grantId, { tx });
+          const deleteActorId = callerPrincipal.kind === 'human' ? callerPrincipal.userId : 'local-admin';
+          const deleteActorLabel =
+            callerPrincipal.kind === 'human'
+              ? await rbac.users
+                  .getById(callerPrincipal.userId)
+                  .then((u) => u?.displayName || u?.email)
+                  .catch(() => undefined)
+              : undefined;
+          const deletedItems = [
+            ...existing.allowedPermissions,
+            ...existing.allowedPluginIds.map((id) => pluginAccessPermissionId(id)),
+          ];
+          await rbac.securityAudit.append(
+            {
+              tenantId,
+              projectId,
+              action: 'automation.grant.deleted',
+              actorId: deleteActorId,
+              actorType: callerPrincipal.kind === 'local' ? 'local' : 'user',
+              ...(deleteActorLabel ? { actorLabel: deleteActorLabel } : {}),
+              targetType: 'automation-grant',
+              targetId: grantId,
+              targetLabel: existing.automationId,
+              outcome: 'allow',
+              requestId: String(request.id),
+              details: { diff: { added: [], removed: deletedItems } },
+            },
+            { tx },
+          );
+          return deleted;
+        },
       });
       rbac.pdp.clearCaches();
       return ok({ deleted: true, grantId });

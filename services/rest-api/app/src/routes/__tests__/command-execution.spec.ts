@@ -16,9 +16,16 @@ const { execute, getConfigMock } = vi.hoisted(() => ({
   execute: vi.fn(),
   getConfigMock: vi.fn<(_section: string) => Promise<unknown>>(async () => undefined),
 }));
-vi.mock('@kb-labs/core-runtime', () => ({
-  platform: { config: { getConfig: getConfigMock }, executionBackend: { executionMode: 'worker-pool', execute } },
-}));
+vi.mock('@kb-labs/core-runtime', async () => {
+  const { NoOpLogger } = await import('@kb-labs/core-platform/noop');
+  return {
+    platform: {
+      config: { getConfig: getConfigMock },
+      executionBackend: { executionMode: 'worker-pool', execute },
+      logger: new NoOpLogger(),
+    },
+  };
+});
 
 const roots: string[] = [];
 let app: ReturnType<typeof Fastify>;

@@ -1,0 +1,61 @@
+schema: kb.journey-step/v1
+name: ensure-role
+description: Create a custom RBAC organization or project role via POST /auth/roles with CSRF protection.
+inputs:
+  baseUrl:
+    type: string
+    required: true
+    description: Target secured Gateway HTTP origin URL (without trailing slash).
+  cookieHeader:
+    type: string
+    required: true
+    description: Authenticated admin Cookie header from steps/auth-login.
+  csrfToken:
+    type: string
+    required: true
+    description: Paired CSRF token from steps/auth-login.
+  slug:
+    type: string
+    required: true
+    description: Unique role slug identifier.
+  title:
+    type: string
+    required: true
+    description: Human-readable role title.
+  scope:
+    type: string
+    required: false
+    default: organization
+    description: Role scope ("organization" or "project").
+  permissions:
+    type: list
+    required: true
+    description: List of permission IDs granted to the role.
+outputs:
+  status:
+    value: "${{ steps.create.out.status }}"
+    description: HTTP status code returned by POST /auth/roles.
+  body:
+    value: "${{ steps.create.out.body }}"
+    description: Redacted JSON response body returned by POST /auth/roles.
+steps:
+  - id: create
+    name: Create custom RBAC role
+    http:
+      method: POST
+      url: "${{ inputs.baseUrl }}/auth/roles"
+      useAuth: false
+      headers:
+        Cookie: "${{ inputs.cookieHeader }}"
+        Origin: "${{ inputs.baseUrl }}"
+        Sec-Fetch-Site: same-origin
+        X-CSRF-Token: "${{ inputs.csrfToken }}"
+        Content-Type: application/json
+      json:
+        slug: "${{ inputs.slug }}"
+        title: "${{ inputs.title }}"
+        scope: "${{ inputs.scope }}"
+        permissions: "${{ inputs.permissions }}"
+    expect:
+      status: 201
+      noSecret: true

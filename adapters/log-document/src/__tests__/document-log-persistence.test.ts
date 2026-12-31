@@ -415,6 +415,17 @@ describe('DocumentLogPersistence hardening', () => {
       return origDeleteMany(...args);
     });
 
+    await db.ensureCollection('retention_overlap_test');
+    await db.insertOne('retention_overlap_test', {
+      logId: 'expired-overlap-seed',
+      timestamp: Date.now() - 10_000,
+      expiresAt: Date.now() - 1_000,
+      level: 'info',
+      message: 'expired seed',
+      fields: {},
+      source: 'test',
+    });
+
     const adapter = new DocumentLogPersistence({
       documentDatabase: db,
       collection: 'retention_overlap_test',

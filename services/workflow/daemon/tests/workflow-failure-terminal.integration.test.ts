@@ -527,7 +527,8 @@ describe('live workflow failure terminalization', () => {
       });
       await expect(restartedEngine.listRuns()).resolves.toEqual([expect.objectContaining({ id: run.id, status: 'failed' })]);
       expect(restartedLogger.messages).toContainEqual(expect.objectContaining({
-        msg: 'Workflow run terminal state persisted', meta: { runId: run.id, status: 'failed' },
+        msg: 'Workflow run terminal state persisted',
+        meta: expect.objectContaining({ runId: run.id, status: 'failed' }),
       }));
     } finally {
       vi.useRealTimers();

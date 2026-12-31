@@ -735,15 +735,16 @@ func applyAuthSpecToState(state map[string]string, cfg *AuthSpec) {
 }
 
 var extractedHTTPSecretKeys = map[string]bool{
-	"clientSecret":  true,
-	"accessToken":   true,
-	"refreshToken":  true,
-	"machineToken":  true,
-	"activationUrl": true,
-	"token":         true,
-	"secret":        true,
-	"cookieHeader":  true,
-	"csrfToken":     true,
+	"clientSecret":    true,
+	"accessToken":     true,
+	"refreshToken":    true,
+	"machineToken":    true,
+	"activationUrl":   true,
+	"activationToken": true,
+	"token":           true,
+	"secret":          true,
+	"cookieHeader":    true,
+	"csrfToken":       true,
 }
 
 func lookupStepOutputPath(stepMap map[string]any, keyPath string) (any, bool) {

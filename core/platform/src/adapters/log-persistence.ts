@@ -12,8 +12,8 @@
  * - Low-latency access to recent logs
  */
 
-import type { LogRecord, LogQuery } from "./logger";
-import type { IDocumentDatabase } from "./database.js";
+import type { LogLevel, LogOrigin, LogRecord, LogQuery } from "./logger.js";
+import type { IDocumentDatabase, IDocumentTransaction } from "./database.js";
 
 /** Maximum time a normalized plugin failure waits for durable error-log persistence. */
 export const LOG_PERSISTENCE_ERROR_FLUSH_TIMEOUT_MS = 1_000;
@@ -200,6 +200,29 @@ export interface ILogPersistence {
   ): Promise<number>;
 
   /**
+   * Append a single record directly to durable storage without buffering.
+   * When `tx` is supplied, the write participates in the caller's transaction.
+   */
+  append?(
+    record: LogRecord,
+    options?: { tx?: IDocumentTransaction },
+  ): Promise<void>;
+
+  /**
+   * Execute a single bounded retention cleanup cycle and return the number
+   * of deleted records.
+   */
+  runRetentionOnce?(now?: number): Promise<number>;
+
+  /**
+   * Cursor-paginated query ordered deterministically by `(timestamp DESC, logId DESC)`.
+   */
+  queryCursor?(
+    query: LogQuery,
+    options?: { limit?: number; cursor?: string },
+  ): Promise<{ logs: LogRecord[]; nextCursor?: string; hasMore: boolean }>;
+
+  /**
    * Close persistence adapter and flush pending writes.
    * Should be called during application shutdown.
    *
@@ -267,6 +290,24 @@ export interface ILogIngestor {
   ): Promise<CommittedLogIngestResult>;
 }
 
+/** Match criteria for a declarative retention rule (all specified fields must match). */
+export interface LogRetentionRuleMatch {
+  level?: readonly LogLevel[];
+  /** Exact event name or trailing `*` prefix pattern (e.g. `rbac.*`). */
+  event?: readonly string[];
+  source?: readonly string[];
+  origin?: readonly LogOrigin[];
+}
+
+/** Declarative per-record retention policy resolved at write time (first match wins). */
+export interface LogRetentionRule {
+  match: LogRetentionRuleMatch;
+  /** Retention duration in ms. 0 expires immediately; negative or Infinity keeps indefinitely. */
+  maxAgeMs: number;
+  /** When true, write() flushes immediately instead of waiting for batch/interval. */
+  immediateFlush?: boolean;
+}
+
 /**
  * Log retention policy configuration.
  * Controls automatic cleanup of old logs and database size limits.
@@ -274,6 +315,16 @@ export interface ILogIngestor {
  * Defaults are applied when retention is omitted — logs are never unbounded.
  */
 export interface LogRetentionPolicy {
+  /** Ordered retention rules evaluated first-match-wins at write time to compute `expiresAt`. */
+  rules?: readonly LogRetentionRule[];
+
+  /**
+   * Enable the background retention cleanup timer on this instance.
+   * Set to false on secondary runtimes sharing a single database.
+   * @default true
+   */
+  enableCleanup?: boolean;
+
   /** Max age for fatal records. @default 2592000000 (30 days) */
   maxAgeFatal?: number;
 
@@ -352,4 +403,152 @@ export interface LogPersistenceConfig {
    * Defaults are applied to prevent unbounded database growth.
    */
   retention?: LogRetentionPolicy;
+}
+
+const RETENTION_DAY_MS = 24 * 60 * 60 * 1000;
+const RETENTION_MINUTE_MS = 60 * 1000;
+
+export const DEFAULT_LOG_RETENTION_POLICY: Required<
+  Pick<
+    LogRetentionPolicy,
+    | "maxAgeFatal"
+    | "maxAgeError"
+    | "maxAgeWarn"
+    | "maxAgeDebug"
+    | "maxAgeInfo"
+    | "cleanupIntervalMs"
+  >
+> = {
+  maxAgeFatal: 30 * RETENTION_DAY_MS,
+  maxAgeError: 14 * RETENTION_DAY_MS,
+  maxAgeWarn: 7 * RETENTION_DAY_MS,
+  maxAgeDebug: 30 * RETENTION_MINUTE_MS,
+  maxAgeInfo: 30 * RETENTION_MINUTE_MS,
+  cleanupIntervalMs: 5 * RETENTION_MINUTE_MS,
+};
+
+export const DEFAULT_HIGH_RETENTION_EVENT_PATTERNS = [
+  "auth.*",
+  "rbac.*",
+  "owner.*",
+  "plugin.*",
+  "mcp.*",
+  "workflow.*",
+  "automation.*",
+  "user.*",
+] as const;
+
+export const DEFAULT_HIGH_RETENTION_MAX_AGE_MS = 90 * RETENTION_DAY_MS;
+
+export interface ResolvedLogRetention {
+  maxAgeMs: number;
+  immediateFlush: boolean;
+}
+
+export interface LogRetentionCandidate {
+  level: LogLevel;
+  source: string;
+  fields: Record<string, unknown>;
+}
+
+export function buildDefaultLogRetentionRules(
+  retention: Partial<LogRetentionPolicy> = {},
+): readonly LogRetentionRule[] {
+  const merged = { ...DEFAULT_LOG_RETENTION_POLICY, ...retention };
+  return [
+    {
+      match: { event: DEFAULT_HIGH_RETENTION_EVENT_PATTERNS },
+      maxAgeMs: DEFAULT_HIGH_RETENTION_MAX_AGE_MS,
+      immediateFlush: true,
+    },
+    { match: { level: ["fatal"] }, maxAgeMs: merged.maxAgeFatal, immediateFlush: true },
+    { match: { level: ["error"] }, maxAgeMs: merged.maxAgeError, immediateFlush: true },
+    { match: { level: ["warn"] }, maxAgeMs: merged.maxAgeWarn },
+    { match: { level: ["info"] }, maxAgeMs: merged.maxAgeInfo },
+    { match: { level: ["debug", "trace"] }, maxAgeMs: merged.maxAgeDebug },
+  ];
+}
+
+function matchesRetentionEventPattern(value: string, pattern: string): boolean {
+  if (pattern.endsWith("*")) {
+    return value.startsWith(pattern.slice(0, -1));
+  }
+  return value === pattern;
+}
+
+export function matchesLogRetentionRule(
+  record: LogRetentionCandidate,
+  rule: LogRetentionRule,
+): boolean {
+  const { match } = rule;
+  if (match.level && match.level.length > 0 && !match.level.includes(record.level)) {
+    return false;
+  }
+  if (match.source && match.source.length > 0 && !match.source.includes(record.source)) {
+    return false;
+  }
+  if (match.origin && match.origin.length > 0) {
+    const recOrigin = record.fields.origin as LogOrigin | undefined;
+    if (!recOrigin || !match.origin.includes(recOrigin)) {
+      return false;
+    }
+  }
+  if (match.event && match.event.length > 0) {
+    const recEvent = typeof record.fields.event === "string" ? record.fields.event : "";
+    if (!recEvent || !match.event.some((pat) => matchesRetentionEventPattern(recEvent, pat))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function legacyMaxAgeForLogLevel(
+  level: LogLevel,
+  retention: typeof DEFAULT_LOG_RETENTION_POLICY,
+): number {
+  switch (level) {
+    case "fatal":
+      return retention.maxAgeFatal;
+    case "error":
+      return retention.maxAgeError;
+    case "warn":
+      return retention.maxAgeWarn;
+    case "info":
+      return retention.maxAgeInfo;
+    default:
+      return retention.maxAgeDebug;
+  }
+}
+
+export function resolveLogRetention(
+  record: LogRetentionCandidate,
+  policy?: LogRetentionPolicy,
+): ResolvedLogRetention {
+  const fallback = { ...DEFAULT_LOG_RETENTION_POLICY, ...policy };
+  const rules =
+    policy?.rules && policy.rules.length > 0
+      ? policy.rules
+      : buildDefaultLogRetentionRules(policy);
+  for (const rule of rules) {
+    if (matchesLogRetentionRule(record, rule)) {
+      return {
+        maxAgeMs: rule.maxAgeMs,
+        immediateFlush: Boolean(rule.immediateFlush),
+      };
+    }
+  }
+  return {
+    maxAgeMs: legacyMaxAgeForLogLevel(record.level, fallback),
+    immediateFlush: record.level === "error" || record.level === "fatal",
+  };
+}
+
+export function computeLogExpiresAt(timestamp: number, maxAgeMs: number): number | undefined {
+  if (maxAgeMs < 0 || !Number.isFinite(maxAgeMs)) {
+    return undefined;
+  }
+  if (maxAgeMs === 0) {
+    return timestamp;
+  }
+  return timestamp + maxAgeMs;
 }

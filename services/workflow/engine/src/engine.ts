@@ -16,7 +16,22 @@ import {
   type WorkflowEventName,
   type TerminalRunState,
 } from '@kb-labs/workflow-constants'
-import type { ActivityService, ActivityContext, ActivityStatus, ICache, IDocumentDatabase, IStorage, IEventBus, ILogger, IAnalytics, ISnapshotManager, Unsubscribe } from '@kb-labs/core-platform'
+import {
+  computeLogExpiresAt,
+  resolveLogRetention,
+  type ActivityService,
+  type ActivityContext,
+  type ActivityStatus,
+  type ICache,
+  type IDocumentDatabase,
+  type IStorage,
+  type IEventBus,
+  type ILogger,
+  type IAnalytics,
+  type ISnapshotManager,
+  type LogRetentionPolicy,
+  type Unsubscribe,
+} from '@kb-labs/core-platform'
 import type { ClassifiedFailure, RetryPolicyConfig } from '@kb-labs/core-contracts'
 import { isProcessIdentityAlive } from '@kb-labs/plugin-contracts'
 import { classifyFailure, decideRetry } from '@kb-labs/core-retry'
@@ -81,6 +96,8 @@ export interface WorkflowEngineOptions {
   storage: IStorage
   /** Authoritative workflow run state and retry intent for the project daemon. */
   documentDatabase?: IDocumentDatabase
+  /** Optional log retention policy shared with `logPersistence` for durable workflow audit events. */
+  logRetention?: LogRetentionPolicy
   /** Platform event bus adapter (REQUIRED) */
   events: IEventBus
   /** Platform logger (REQUIRED) */
@@ -241,7 +258,24 @@ export class WorkflowEngine {
     const updated = await this.stateStore.finishRun(runId, status, mutate)
     if (updated) {
       await this.reconcileTerminalActivity(updated)
-      this.logger.info('Workflow run terminal state persisted', { runId, status })
+      const triggerActor = updated.trigger?.actor
+      const tenantId = updated.activityTenantId ?? updated.tenantId
+      const isAutomation = updated.trigger?.type === 'schedule' || updated.trigger?.type === 'webhook' || updated.trigger?.type === 'push' || updated.trigger?.type === 'workflow'
+      const actorType = isAutomation ? 'automation' : triggerActor ? 'user' : 'system'
+      await this.emitWorkflowAudit('Workflow run terminal state persisted', {
+        origin: 'platform',
+        event: 'workflow.completed',
+        outcome: status === 'success' ? 'success' : status === 'cancelled' ? 'cancelled' : 'failure',
+        ...(tenantId ? { tenantId } : {}),
+        actorType,
+        ...(triggerActor ? { actorId: triggerActor } : {}),
+        executorType: 'worker',
+        runId,
+        status,
+        targetType: 'workflow',
+        targetId: updated.name,
+        ...(this.options.projectId ? { projectId: this.options.projectId } : {}),
+      })
     }
     return updated
   }
@@ -325,6 +359,24 @@ export class WorkflowEngine {
     if (run.metadata?.concurrencyGroup) {
       this.activeConcurrencyRuns.set(run.id, run.metadata.concurrencyGroup)
     }
+    const triggerActor = input.trigger?.actor
+    const tenantId = run.activityTenantId ?? run.tenantId
+    const isAutomation = input.trigger?.type === 'schedule' || input.trigger?.type === 'webhook' || input.trigger?.type === 'push' || input.trigger?.type === 'workflow'
+    const actorType = isAutomation ? 'automation' : triggerActor ? 'user' : 'system'
+    await this.emitWorkflowAudit('Workflow run triggered', {
+      origin: 'platform',
+      event: 'workflow.triggered',
+      outcome: 'success',
+      ...(tenantId ? { tenantId } : {}),
+      actorType,
+      ...(triggerActor ? { actorId: triggerActor } : {}),
+      executorType: 'worker',
+      runId: run.id,
+      targetType: 'workflow',
+      targetId: run.name,
+      ...(this.options.projectId ? { projectId: this.options.projectId } : {}),
+      triggerType: input.trigger?.type,
+    })
     await this.scheduler.scheduleRun(run)
 
     return run
@@ -492,6 +544,39 @@ export class WorkflowEngine {
       }
       return
     }
+  }
+
+  private async emitWorkflowAudit(message: string, fields: Record<string, unknown>): Promise<void> {
+    if (this.options.documentDatabase) {
+      try {
+        const ts = Date.now()
+        const logId = randomUUID()
+        const level = fields.outcome === 'failure' ? 'warn' : 'info'
+        const eventFields = { eventId: logId, ...fields }
+        const resolved = resolveLogRetention(
+          { level, source: 'workflow', fields: eventFields },
+          this.options.logRetention,
+        )
+        const expiresAt = computeLogExpiresAt(ts, resolved.maxAgeMs)
+        await this.options.documentDatabase.insertOne('logs', {
+          logId,
+          timestamp: ts,
+          ...(expiresAt !== undefined ? { expiresAt } : {}),
+          level,
+          message,
+          source: 'workflow',
+          fields: expiresAt === undefined ? { ...eventFields, retentionUnlimited: true } : eventFields,
+        })
+        return
+      } catch (err) {
+        this.logger.warn('Failed to durably persist workflow audit event', {
+          event: fields.event,
+          runId: fields.runId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+    this.logger.info(message, fields)
   }
 
   private logActivityFailure(error: unknown): void {

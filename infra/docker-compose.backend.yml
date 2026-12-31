@@ -180,6 +180,8 @@ services:
     environment:
       - NODE_ENV=production
       - GATEWAY_INTERNAL_SECRET=${GATEWAY_INTERNAL_SECRET:?set GATEWAY_INTERNAL_SECRET in the deployment secret configuration}
+    volumes:
+      - gateway_data:/app/.kb/data
     mem_limit: ${KB_REST_API_MEM_LIMIT:-512m}
     cpus: ${KB_REST_API_CPUS:-0.75}
     healthcheck:
@@ -232,6 +234,8 @@ services:
     environment:
       - NODE_ENV=production
       - GATEWAY_JWT_SECRET=${GATEWAY_JWT_SECRET}
+    volumes:
+      - gateway_data:/app/.kb/data
     mem_limit: ${KB_MCP_MEM_LIMIT:-256m}
     cpus: ${KB_MCP_CPUS:-0.5}
     healthcheck:

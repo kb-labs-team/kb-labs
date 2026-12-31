@@ -96,6 +96,23 @@ export function extractCallerActorId(principal: AuthenticatedPrincipal): string 
   }
 }
 
+function extractCallerActorType(principal: AuthenticatedPrincipal): string {
+  switch (principal.kind) {
+    case 'human':
+    case 'proxy-session':
+    case 'pat':
+      return 'user';
+    case 'automation':
+      return 'automation';
+    case 'local':
+      return 'local';
+    case 'platform-app':
+    case 'host-runner':
+    case 'machine':
+      return 'machine';
+  }
+}
+
 /**
  * Enforce the `ADR-0063` §3.1 Normative Assurance Matrix (`S-400.4`).
  * Throws `403 KB_AUTH_FORBIDDEN` when `principal` does not meet `minimumAssurance`.
@@ -145,14 +162,30 @@ export async function assertOwnerMutationAllowed(
 
   const tenantId = targetUser?.tenantId ?? callerPrincipal.tenantId;
   const actorId = extractCallerActorId(callerPrincipal);
+  const actorType = extractCallerActorType(callerPrincipal);
 
   const rejectOwnerProtected = async (reason: string): Promise<never> => {
     if (options.audit) {
+      let actorLabel: string | undefined;
+      let targetLabel: string | undefined = options.targetRoleId;
+      if (options.users) {
+        if (actorId) {
+          const actorRecord = await options.users.getById(actorId).catch(() => null);
+          actorLabel = actorRecord?.displayName || actorRecord?.email || undefined;
+        }
+        if (targetUser?.userId) {
+          const targetRecord = await options.users.getById(targetUser.userId).catch(() => null);
+          targetLabel = targetRecord?.displayName || targetRecord?.email || targetLabel;
+        }
+      }
       await options.audit.append({
         tenantId,
         action: `owner.mutation.blocked:${operation}`,
         actorId,
+        actorType,
+        ...(actorLabel !== undefined ? { actorLabel } : {}),
         ...(targetUser?.userId !== undefined ? { targetId: targetUser.userId } : {}),
+        ...(targetLabel !== undefined ? { targetLabel } : {}),
         outcome: 'conflict',
         code: 'KB_AUTH_OWNER_PROTECTED',
         details: { operation, reason },
@@ -332,6 +365,7 @@ export async function assertIamImpactAllowed<TResult = void>(
   const { callerPrincipal, requiredAdminPermission } = input;
   const tenantId = callerPrincipal.tenantId;
   const actorId = extractCallerActorId(callerPrincipal);
+  const actorType = extractCallerActorType(callerPrincipal);
   const authoritativeScope = input.authoritativeScope ?? {};
 
   const requiredAssurance: HumanAssurance =
@@ -349,6 +383,7 @@ export async function assertIamImpactAllowed<TResult = void>(
         tenantId,
         action: `iam.assurance.denied:${requiredAdminPermission}`,
         actorId,
+        actorType,
         outcome: 'deny',
         code: 'KB_AUTH_FORBIDDEN',
         details: { requiredAssurance, principalKind: callerPrincipal.kind },
@@ -768,6 +803,7 @@ export async function assertIamImpactAllowed<TResult = void>(
         tenantId,
         action: pendingAuditDenial.action,
         actorId,
+        actorType,
         ...(input.targetUser?.userId !== undefined ? { targetId: input.targetUser.userId } : {}),
         outcome: 'deny',
         code: pendingAuditDenial.code,

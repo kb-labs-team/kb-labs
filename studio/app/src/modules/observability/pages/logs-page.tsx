@@ -128,6 +128,7 @@ export function LogsPage() {
   const runIdFilter = searchParams.get('runId');
   const executionIdFilter = searchParams.get('executionId');
   const reasonCodeFilter = searchParams.get('reasonCode');
+  const originFilter = searchParams.get('origin') === 'platform' ? 'platform' : undefined;
   const defaultRange = runIdFilter ? 'all' : '15m';
   const timeRange = searchParams.get('range') ?? defaultRange;
   const urlSearch = searchParams.get('search') ?? '';
@@ -377,10 +378,12 @@ export function LogsPage() {
     runIdFilter,
     executionIdFilter,
     reasonCodeFilter,
+    originFilter,
     timeRange,
     urlFrom,
     urlTo,
     urlSearch,
+    originFilter,
     selectedProjectId,
   ]);
 
@@ -409,6 +412,7 @@ export function LogsPage() {
         if (runIdFilter) query.runId = runIdFilter;
         if (executionIdFilter) query.executionId = executionIdFilter;
         if (reasonCodeFilter) query.reasonCode = reasonCodeFilter;
+        if (originFilter) query.origin = originFilter;
         if (urlSearch.trim()) query.search = urlSearch.trim();
 
         const selectedTimeRange = resolveLogTimeRange(timeRange, customTimeRange);
@@ -471,6 +475,7 @@ export function LogsPage() {
     runIdFilter,
     executionIdFilter,
     reasonCodeFilter,
+    originFilter,
     timeRange,
     customTimeRange,
     urlSearch,
@@ -853,6 +858,16 @@ export function LogsPage() {
         description={t('observability.logs.description', undefined, 'Structured platform logs and live stream')}
         actions={
           <div className={styles.headerActions}>
+            <UISegmented
+              value={originFilter === 'platform' ? 'actions' : 'all'}
+              onChange={(value) => {
+                updateParams({ origin: value === 'actions' ? 'platform' : null });
+              }}
+              options={[
+                { label: t('observability.logs.scopeAll', undefined, 'All logs'), value: 'all' },
+                { label: t('observability.logs.scopeActions', undefined, 'Actions'), value: 'actions' },
+              ]}
+            />
             <UISegmented
               value={viewMode}
               onChange={(value) => {

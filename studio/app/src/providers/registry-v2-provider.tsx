@@ -67,21 +67,26 @@ export function RegistryV2Provider({
 }: {
   children: React.ReactNode;
   apiBaseUrl?: string;
-  projectId: string;
+  projectId: string | null;
 }) {
-  const path = projectServicePath(projectId, 'rest', 'studio/registry');
-  const url = `${apiBaseUrl.replace(/\/$/, '')}${path.slice('/api/v1'.length)}`;
+  const url = projectId
+    ? `${apiBaseUrl.replace(/\/$/, '')}${projectServicePath(projectId, 'rest', 'studio/registry').slice('/api/v1'.length)}`
+    : '';
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['studio-registry-v2', url],
     queryFn: ({ signal }) => fetchRegistryV2(url, signal, studioConfig.gatewayToken),
+    enabled: Boolean(projectId),
     staleTime: 10_000,
     gcTime: 60_000,
     retry: 2,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 10_000),
   });
   const refreshRegistry = React.useCallback(async () => {
+    if (!projectId) {
+      return;
+    }
     await refetch({ throwOnError: true });
-  }, [refetch]);
+  }, [projectId, refetch]);
 
   const [federationReady, setFederationReady] = React.useState(false);
   const [knownRoutes, setKnownRoutes] = React.useState<KnownPluginRoute[]>([]);
@@ -115,7 +120,7 @@ export function RegistryV2Provider({
       registry: data ?? EMPTY_REGISTRY,
       registryUrl: url,
       refreshRegistry,
-      loading: isLoading || Boolean(data?.plugins.length && !federationReady),
+      loading: Boolean(projectId) && (isLoading || Boolean(data?.plugins.length && !federationReady)),
       error: error instanceof Error ? error : null,
       knownRoutes,
     }),

@@ -10,6 +10,7 @@ import {
 import { generateExamples } from "../../../utils/generate-examples";
 import { platform } from "@kb-labs/core-runtime";
 import type { LogQuery, LogRecord, LogLevel } from "@kb-labs/core-platform";
+import { gatewayApiFetch, readGatewaySuccessData } from "@kb-labs/sdk/gateway";
 import { parseRelativeTime, formatLogLine, formatLogJson } from "./logs-utils";
 
 type LogQueryResult = CommandResult & {
@@ -32,6 +33,12 @@ type Flags = {
   "trace-id": { type: "string"; description?: string };
   "execution-id": { type: "string"; description?: string };
   "run-id": { type: "string"; description?: string };
+  "actor-id": { type: "string"; description?: string };
+  event: { type: "string"; description?: string };
+  outcome: { type: "string"; description?: string };
+  "target-id": { type: "string"; description?: string };
+  origin: { type: "string"; description?: string };
+  "gateway-url": { type: "string"; description?: string };
   from: { type: "string"; description?: string };
   to: { type: "string"; description?: string };
   limit: { type: "number"; description?: string };
@@ -78,6 +85,12 @@ export const logsQuery = defineSystemCommand<Flags, LogQueryResult>({
     "trace-id": { type: "string", description: "Filter by trace ID" },
     "execution-id": { type: "string", description: "Filter by execution ID" },
     "run-id": { type: "string", description: "Filter by workflow run ID" },
+    "actor-id": { type: "string", description: "Filter by actor ID" },
+    event: { type: "string", description: "Filter by event name or prefix (e.g. rbac.*, auth.login)" },
+    outcome: { type: "string", description: "Filter by outcome (success, denied, failure, cancelled)" },
+    "target-id": { type: "string", description: "Filter by target resource ID" },
+    origin: { type: "string", description: "Filter by log origin (platform or plugin)" },
+    "gateway-url": { type: "string", description: "Query remote Gateway /api/v1/admin/logs in secured mode" },
     from: {
       type: "string",
       description: "Start time (relative: 1h, 30m, 2d or ISO date)",
@@ -88,6 +101,78 @@ export const logsQuery = defineSystemCommand<Flags, LogQueryResult>({
     json: { type: "boolean", description: "Output in JSON format" },
   },
   async handler(_ctx, _argv, flags) {
+    if (flags["gateway-url"]) {
+      const params = new URLSearchParams();
+      if (flags.level) { params.set("level", flags.level); }
+      if (flags.source) { params.set("service", flags.source); }
+      if (flags["plugin-id"]) { params.set("plugin", flags["plugin-id"]); }
+      if (flags["request-id"]) { params.set("requestId", flags["request-id"]); }
+      if (flags["trace-id"]) { params.set("traceId", flags["trace-id"]); }
+      if (flags["actor-id"]) { params.set("actorId", flags["actor-id"]); }
+      if (flags.event) { params.set("event", flags.event); }
+      if (flags.outcome) { params.set("outcome", flags.outcome); }
+      if (flags["target-id"]) { params.set("targetId", flags["target-id"]); }
+      if (flags.origin) { params.set("origin", flags.origin); }
+      if (flags["project-id"]) { params.set("projectId", flags["project-id"]); }
+      if (flags.from) { params.set("from", String(parseRelativeTime(flags.from))); }
+      if (flags.to) { params.set("to", String(parseRelativeTime(flags.to))); }
+      params.set("limit", String(flags.limit ?? 50));
+
+      const base = flags["gateway-url"].replace(/\/+$/, "");
+      const url = `${base}/api/v1/admin/logs?${params.toString()}`;
+      const res = await gatewayApiFetch(url, { method: "GET" }, { gatewayUrl: base });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throwSystemCommandError(
+          `Gateway logs query failed (HTTP ${res.status})${text ? `: ${text}` : ""}`,
+          "Verify your Gateway authentication (`kb auth status`) and `audit:read` / `logs:read` permission, then retry.",
+        );
+      }
+      const data = await readGatewaySuccessData<{
+        logs?: Array<Record<string, unknown>>;
+        hasMore?: boolean;
+      }>(res, { operation: "logs.query", gatewayUrl: base });
+      const rows = data.logs ?? [];
+      const raw: LogRecord[] = rows.map((row) => ({
+        id:
+          typeof row.id === "string"
+            ? row.id
+            : typeof row.eventId === "string"
+              ? row.eventId
+              : String(row.timestamp ?? ""),
+        timestamp:
+          typeof row.timestamp === "number"
+            ? row.timestamp
+            : typeof row.time === "string"
+              ? Date.parse(row.time)
+              : Date.now(),
+        level: (typeof row.level === "string" ? row.level : "info") as LogLevel,
+        message: typeof row.msg === "string" ? row.msg : typeof row.event === "string" ? row.event : "",
+        source: typeof row.source === "string" ? row.source : "gateway",
+        fields: {
+          ...(row.fields && typeof row.fields === "object" ? (row.fields as Record<string, unknown>) : {}),
+          ...(row.actorId !== undefined ? { actorId: row.actorId } : {}),
+          ...(row.actorType !== undefined ? { actorType: row.actorType } : {}),
+          ...(row.actorLabel !== undefined ? { actorLabel: row.actorLabel } : {}),
+          ...(row.origin !== undefined ? { origin: row.origin } : {}),
+          ...(row.event !== undefined ? { event: row.event } : {}),
+          ...(row.outcome !== undefined ? { outcome: row.outcome } : {}),
+          ...(row.targetId !== undefined ? { targetId: row.targetId } : {}),
+          ...(row.targetLabel !== undefined ? { targetLabel: row.targetLabel } : {}),
+          ...(row.errorCode !== undefined ? { errorCode: row.errorCode } : {}),
+        },
+      }));
+      return {
+        data: {
+          logs: raw.map(formatLogJson),
+          total: raw.length,
+          hasMore: Boolean(data.hasMore),
+          source: "gateway",
+        },
+        _raw: raw,
+      };
+    }
+
     const reader = platform.logs;
     if (!reader) {
       throwSystemCommandError("Log reader not available. Ensure platform is initialized.", "Run `kb logs query --help` to review valid inputs and recovery steps, then retry.");
@@ -135,6 +220,24 @@ export const logsQuery = defineSystemCommand<Flags, LogQueryResult>({
     }
     if (flags["run-id"]) {
       query.runId = flags["run-id"];
+    }
+    if (flags["actor-id"]) {
+      query.actorId = flags["actor-id"];
+    }
+    if (flags.event) {
+      query.event = flags.event;
+    }
+    if (flags.outcome) {
+      query.outcome = flags.outcome;
+    }
+    if (flags["target-id"]) {
+      query.targetId = flags["target-id"];
+    }
+    if (flags.origin === "platform" || flags.origin === "plugin") {
+      query.origin = flags.origin;
+    }
+    if (flags["project-id"]) {
+      query.projectId = flags["project-id"];
     }
     if (flags.from) {
       query.from = parseRelativeTime(flags.from);

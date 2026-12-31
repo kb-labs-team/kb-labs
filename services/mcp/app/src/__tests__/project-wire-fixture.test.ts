@@ -427,18 +427,40 @@ describe('project MCP wire fixture producer', () => {
     expect(error.status).toBe(200);
 
     const records = await docs.find<BaseDocument & Record<string, unknown>>(PLATFORM_AUDIT_COLLECTION, {});
+    expect(PLATFORM_AUDIT_COLLECTION).toBe('logs');
     expect(records).toHaveLength(2);
     expect(records[0]).toMatchObject({
-      kind: 'mcp.tool.call', actorUserId: 'user-audit-1', tokenId: 'token-audit-1',
-      project: projectRoot, tool: 'fixture-audit-plugin__mutate', outcome: 'success',
+      source: 'mcp',
+      message: 'mcp.tool.call',
+      fields: {
+        origin: 'platform',
+        event: 'mcp.tool.call',
+        actorId: 'user-audit-1',
+        actorType: 'user',
+        credentialId: 'token-audit-1',
+        projectId: projectRoot,
+        targetType: 'mcp-tool',
+        targetId: 'fixture-audit-plugin__mutate',
+        targetLabel: 'fixture-audit-plugin__mutate',
+        outcome: 'success',
+      },
     });
     expect(records[0]).toHaveProperty('correlationId');
     expect(records[0]).toHaveProperty('occurredAt');
     expect(JSON.stringify(records)).not.toContain('private argument');
     expect(JSON.stringify(records)).not.toContain('private secret');
     expect(records[1]).toMatchObject({
-      kind: 'mcp.tool.call', actorUserId: 'user-audit-1', tokenId: 'token-audit-1',
-      tool: 'missing-tool', outcome: 'KB_RUNTIME_MCP_UNKNOWN_TOOL',
+      source: 'mcp',
+      message: 'mcp.tool.call',
+      fields: {
+        origin: 'platform',
+        event: 'mcp.tool.call',
+        actorId: 'user-audit-1',
+        credentialId: 'token-audit-1',
+        targetId: 'missing-tool',
+        outcome: 'failure',
+        errorCode: 'KB_RUNTIME_MCP_UNKNOWN_TOOL',
+      },
     });
     expect(track).toHaveBeenCalledWith('mcp.tool.call.completed', expect.objectContaining({
       toolName: 'fixture-audit-plugin__mutate', success: true,

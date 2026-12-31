@@ -9,6 +9,15 @@ import styles from '@/pages/account-pages.module.css';
 import { useDataSources } from './data-sources-provider';
 import { useProjectContext } from './project-context-provider';
 
+export function isOrgScopedStudioPath(pathname: string): boolean {
+  return (
+    pathname === '/admin' ||
+    pathname.startsWith('/admin/') ||
+    pathname === '/account' ||
+    pathname.startsWith('/account/')
+  );
+}
+
 export function ProjectBootstrapGate({ children }: { children: React.ReactNode }) {
   const { t } = useLocale();
   const { projects: source } = useDataSources();
@@ -20,6 +29,7 @@ export function ProjectBootstrapGate({ children }: { children: React.ReactNode }
   const projects = query.data;
   const hasLoadedRegistry = query.isSuccess && Array.isArray(projects);
   const selectedProjectIsValid = Boolean(projects?.some((project) => project.id === projectId));
+  const isOrgScopedRoute = isOrgScopedStudioPath(location.pathname);
 
   React.useEffect(() => {
     if (!hasLoadedRegistry) {
@@ -71,6 +81,9 @@ export function ProjectBootstrapGate({ children }: { children: React.ReactNode }
   }
 
   if (hasLoadedRegistry && projects.length === 0) {
+    if (isOrgScopedRoute) {
+      return <>{children}</>;
+    }
     return (
       <AddProjectModal
         open

@@ -281,6 +281,21 @@ export interface LogRecord {
   serviceId?: string;
   instanceId?: string;
   nodeId?: string;
+  timestamp?: number;
+  origin?: 'platform' | 'plugin';
+  actorId?: string;
+  actorType?: string;
+  actorLabel?: string;
+  event?: string;
+  eventId?: string;
+  outcome?: string;
+  targetId?: string;
+  targetType?: string;
+  targetLabel?: string;
+  executorType?: string;
+  executorId?: string;
+  credentialId?: string;
+  errorCode?: string;
   projectId?: string;
   logOrigin?: string;
   logKind?: string;
@@ -291,7 +306,6 @@ export interface LogRecord {
   operation?: string;
   reasonCode?: string;
   diagnosticDomain?: string;
-  event?: string;
   runId?: string;
   command?: string;
   executionId?: string;
@@ -300,6 +314,8 @@ export interface LogRecord {
   requestId?: string;
   trace?: string; // OpenTelemetry trace ID (legacy alias)
   span?: string; // OpenTelemetry span ID
+  details?: Record<string, unknown>;
+  fields?: Record<string, unknown>;
   err?: LogErrorPayload;
   error?: LogErrorPayload;
   meta?: Record<string, unknown>;
@@ -316,6 +332,13 @@ export interface LogQuery {
   plugin?: string;
   service?: string;
   nodeId?: string;
+  origin?: 'platform' | 'plugin';
+  actorId?: string;
+  actorType?: string;
+  event?: string;
+  outcome?: string;
+  targetId?: string;
+  targetType?: string;
   projectId?: string;
   traceId?: string;
   requestId?: string;
@@ -327,6 +350,52 @@ export interface LogQuery {
   limit?: number; // Max records (default 100, max 1000)
   offset?: number; // Pagination offset
   scanCursor?: number; // Continuation cursor for incomplete filtered scans
+  cursor?: string; // Cursor for deterministic pagination
+}
+
+export interface AdminAuditLogsQuery {
+  origin?: 'platform' | 'plugin';
+  eventId?: string;
+  actorId?: string;
+  actorType?: string;
+  event?: string;
+  outcome?: string;
+  targetId?: string;
+  targetType?: string;
+  projectId?: string;
+  plugin?: string;
+  service?: string;
+  level?: string;
+  requestId?: string;
+  traceId?: string;
+  from?: string;
+  to?: string;
+  search?: string;
+  limit?: number;
+  cursor?: string;
+  maxRecords?: number;
+}
+
+export interface AdminAuditLogsResponse {
+  logs: LogRecord[];
+  hasMore: boolean;
+  nextCursor?: string;
+  mode: 'local' | 'secured';
+  degraded: boolean;
+}
+
+export interface AdminAuditExportResponse {
+  logs: LogRecord[];
+  truncated: boolean;
+  limit: number;
+  exportedAt: string;
+  mode: 'local' | 'secured';
+  degraded: boolean;
+}
+
+export interface AdminAuditRelatedResponse {
+  logs: LogRecord[];
+  total: number;
 }
 
 /**

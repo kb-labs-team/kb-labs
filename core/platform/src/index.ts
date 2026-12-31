@@ -247,11 +247,24 @@ export type {
   LogRecord,
   LogQuery,
   LogLevel,
+  LogOrigin,
+  LogActorType,
+  LogOutcome,
+  LogExecutorType,
   LogContextField,
 } from "./adapters/logger.js";
 export { LOG_CONTEXT_FIELDS } from "./adapters/logger.js";
 
-export { LOG_PERSISTENCE_ERROR_FLUSH_TIMEOUT_MS } from "./adapters/log-persistence.js";
+export {
+  LOG_PERSISTENCE_ERROR_FLUSH_TIMEOUT_MS,
+  DEFAULT_LOG_RETENTION_POLICY,
+  DEFAULT_HIGH_RETENTION_EVENT_PATTERNS,
+  DEFAULT_HIGH_RETENTION_MAX_AGE_MS,
+  buildDefaultLogRetentionRules,
+  matchesLogRetentionRule,
+  resolveLogRetention,
+  computeLogExpiresAt,
+} from "./adapters/log-persistence.js";
 export type {
   ILogPersistence,
   ILogIngestor,
@@ -259,6 +272,10 @@ export type {
   CommittedLogIngestResult,
   LogPersistenceConfig,
   LogRetentionPolicy,
+  LogRetentionRule,
+  LogRetentionRuleMatch,
+  LogRetentionCandidate,
+  ResolvedLogRetention,
 } from "./adapters/log-persistence.js";
 
 // Context-aware logging contract
@@ -294,6 +311,12 @@ export {
   type SanitizeUntrustedLogMetaOptions,
 } from "./logging/sensitive-stream.js";
 export { logUnexpectedCliError } from "./logging/unexpected-error.js";
+export {
+  createScopedLogReader,
+  type LogAccessScope,
+  type LogExportResult,
+  type ScopedLogReader,
+} from "./logging/scoped-log-reader.js";
 export {
   logDiagnosticEvent,
   type DiagnosticLogEvent,

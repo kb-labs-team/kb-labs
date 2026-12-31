@@ -27,7 +27,12 @@ import type {
 } from "@kb-labs/gateway-contracts";
 import type { PluginContextDescriptor, ProjectServiceDeclaration } from "@kb-labs/plugin-contracts";
 import type { IContextLogger } from "@kb-labs/core-platform";
-import type { IDocumentDatabase, IDocumentTransaction, IKVStore } from "@kb-labs/core-platform/adapters";
+import type {
+  IDocumentDatabase,
+  IDocumentTransaction,
+  IKVStore,
+  LogRetentionPolicy,
+} from "@kb-labs/core-platform/adapters";
 import { ExecutionLeaseQueue, ExecutionMeteringJournal, HostStore } from "@kb-labs/gateway-core";
 import {
   AccountResolver,
@@ -291,7 +296,19 @@ export async function startGateway(
       kv,
       eventBus: platform.eventBus,
     });
-    const securityAudit = new SecurityAuditStore(docs);
+    const auditRetention = (
+      runtime.effectiveConfig as {
+        platform?: {
+          adapterOptions?: {
+            logPersistence?: { retention?: LogRetentionPolicy };
+          };
+        };
+      }
+    )?.platform?.adapterOptions?.logPersistence?.retention;
+    const securityAudit = new SecurityAuditStore(
+      docs,
+      auditRetention ? { retention: auditRetention } : undefined,
+    );
     const roles = new RolesStore(docs, { policyRevisions });
     const projectMemberships = new ProjectMembershipsStore(docs, { policyRevisions });
     const roleBindings = new RoleBindingsStore(docs, {

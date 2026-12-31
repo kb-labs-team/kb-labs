@@ -1363,6 +1363,10 @@
               "kind": "type"
             },
             {
+              "name": "computeLogExpiresAt",
+              "kind": "value"
+            },
+            {
               "name": "CreateEnvironmentRequest",
               "kind": "type"
             },
@@ -1372,6 +1376,10 @@
             },
             {
               "name": "decideRetry",
+              "kind": "value"
+            },
+            {
+              "name": "DEFAULT_LOG_RETENTION_POLICY",
               "kind": "value"
             },
             {
@@ -1751,6 +1759,10 @@
               "kind": "type"
             },
             {
+              "name": "LogRetentionRule",
+              "kind": "type"
+            },
+            {
               "name": "LogRingBufferConfig",
               "kind": "type"
             },
@@ -1821,6 +1833,14 @@
             {
               "name": "ReserveEnvironmentRequest",
               "kind": "type"
+            },
+            {
+              "name": "ResolvedLogRetention",
+              "kind": "type"
+            },
+            {
+              "name": "resolveLogRetention",
+              "kind": "value"
             },
             {
               "name": "resolvePlatformDataRoot",

@@ -72,6 +72,23 @@ function matchScalar<V>(value: V, ops: FilterOperators<V> | V): boolean {
   return true;
 }
 
+function resolveFieldPath(source: Record<string, unknown>, path: string): unknown {
+  if (Object.prototype.hasOwnProperty.call(source, path)) {
+    return source[path];
+  }
+  if (!path.includes('.')) {
+    return undefined;
+  }
+  let current: unknown = source;
+  for (const segment of path.split('.')) {
+    if (current === null || current === undefined || typeof current !== 'object') {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
+}
+
 function matchFilter<T extends BaseDocument>(
   doc: T,
   filter: DocumentFilter<T>,
@@ -85,7 +102,7 @@ function matchFilter<T extends BaseDocument>(
   }
   for (const key of Object.keys(filter)) {
     if (key === '$and' || key === '$or') { continue; }
-    const fieldValue = source[key];
+    const fieldValue = resolveFieldPath(source, key);
     const expectation = (filter as Record<string, unknown>)[key];
     if (!matchScalar(fieldValue, expectation as never)) { return false; }
   }
@@ -145,8 +162,8 @@ function sortDocs<T extends BaseDocument>(docs: T[], sort?: Record<string, 1 | -
   const entries = Object.entries(sort);
   return [...docs].sort((a, b) => {
     for (const [field, dir] of entries) {
-      const av = (a as Record<string, unknown>)[field];
-      const bv = (b as Record<string, unknown>)[field];
+      const av = resolveFieldPath(a as unknown as Record<string, unknown>, field);
+      const bv = resolveFieldPath(b as unknown as Record<string, unknown>, field);
       if (av === bv) { continue; }
       const cmp = (av as never) < (bv as never) ? -1 : 1;
       return dir === 1 ? cmp : -cmp;
@@ -163,10 +180,10 @@ function checkUniqueIndexes<T extends BaseDocument>(
   for (const idx of collection.indexes) {
     if (!idx.unique) { continue; }
     const paths = Array.isArray(idx.path) ? idx.path : [idx.path];
-    const newKey = paths.map((p) => JSON.stringify((doc as unknown as Record<string, unknown>)[p])).join('|');
+    const newKey = paths.map((p) => JSON.stringify(resolveFieldPath(doc as unknown as Record<string, unknown>, p))).join('|');
     for (const existing of collection.docs.values()) {
       if (ignoreId !== undefined && existing.id === ignoreId) { continue; }
-      const existingKey = paths.map((p) => JSON.stringify((existing as unknown as Record<string, unknown>)[p])).join('|');
+      const existingKey = paths.map((p) => JSON.stringify(resolveFieldPath(existing as unknown as Record<string, unknown>, p))).join('|');
       if (existingKey === newKey) {
         throw new Error(`unique index violation on [${paths.join(', ')}]`);
       }
