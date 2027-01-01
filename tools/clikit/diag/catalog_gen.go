@@ -344,6 +344,8 @@ var catalogEntries = map[string]CatalogEntry{
 const (
 	KB_API_TOKEN                                  = "KB_API_TOKEN"
 	KB_AUTH_NO_BROWSER                            = "KB_AUTH_NO_BROWSER"
+	KB_CANDIDATE_COMMIT_INTEGRITY                 = "KB_CANDIDATE_COMMIT_INTEGRITY"
+	KB_CANDIDATE_COMMIT_VERSION                   = "KB_CANDIDATE_COMMIT_VERSION"
 	KB_CREATE_BIN                                 = "KB_CREATE_BIN"
 	KB_CREATE_DOWNLOAD_BASE_URL                   = "KB_CREATE_DOWNLOAD_BASE_URL"
 	KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY        = "KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY"
@@ -377,6 +379,7 @@ const (
 	KB_HEADLESS                                   = "KB_HEADLESS"
 	KB_HOME                                       = "KB_HOME"
 	KB_HOST_CONTROL_TOKEN                         = "KB_HOST_CONTROL_TOKEN"
+	KB_HOST_STDOUT_LOG                            = "KB_HOST_STDOUT_LOG"
 	KB_INSTALLATION_ID                            = "KB_INSTALLATION_ID"
 	KB_INSTALL_HOME                               = "KB_INSTALL_HOME"
 	KB_JOURNEY_ADMIN_EMAIL                        = "KB_JOURNEY_ADMIN_EMAIL"
@@ -426,6 +429,8 @@ func CatalogEnvironmentVariableNames() []string {
 	return []string{
 		KB_API_TOKEN,
 		KB_AUTH_NO_BROWSER,
+		KB_CANDIDATE_COMMIT_INTEGRITY,
+		KB_CANDIDATE_COMMIT_VERSION,
 		KB_CREATE_BIN,
 		KB_CREATE_DOWNLOAD_BASE_URL,
 		KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY,
@@ -459,6 +464,7 @@ func CatalogEnvironmentVariableNames() []string {
 		KB_HEADLESS,
 		KB_HOME,
 		KB_HOST_CONTROL_TOKEN,
+		KB_HOST_STDOUT_LOG,
 		KB_INSTALLATION_ID,
 		KB_INSTALL_HOME,
 		KB_JOURNEY_ADMIN_EMAIL,
