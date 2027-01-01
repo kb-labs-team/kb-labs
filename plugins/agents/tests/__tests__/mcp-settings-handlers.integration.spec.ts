@@ -343,9 +343,13 @@ describe('MCP settings REST handlers & HTTP large catalog (S-374.6, S-374.9)', (
       expect(await manager.execute(largeCallTool!, { name: largeNames[7], arguments: [] })).toMatchObject({ success: false });
       expect(await manager.execute(largeCallTool!, { name: 'alpha_read', arguments: {} })).toMatchObject({ success: false });
       expect(large.calls).toHaveLength(1);
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        mcpTarget: { serverId: largeConfig.id, toolName: largeNames[7] },
-      }), undefined);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          mcpTarget: { serverId: largeConfig.id, toolName: largeNames[7] },
+        }),
+        undefined,
+        { allowedDecisions: ['approve', 'decline'] },
+      );
 
       expect((await authorizeTool({ name: largeNames[7]!, readOnly: false, capability: 'mcp', withinGrantedScope: true, input: {} }, 'ask')).allowed).toBe(false);
       expect((await authorizeTool({ name: largeNames[7]!, readOnly: false, capability: 'mcp', withinGrantedScope: true, input: {} }, 'full')).allowed).toBe(true);

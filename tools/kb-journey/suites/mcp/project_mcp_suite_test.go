@@ -86,6 +86,78 @@ func TestInactiveAndRevokedUserMCPAndCleanup(t *testing.T) {
 	}
 }
 
+func TestInactiveAndRevokedUserMCPWithGatewayEnvelope(t *testing.T) {
+	base := t.TempDir()
+	homeDir := filepath.Join(base, "kb-journey-home-env")
+	platformRoot := filepath.Join(homeDir, "kb-platform")
+	if err := os.MkdirAll(platformRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	disabled := false
+	revoked := false
+	memberID := "usr-env-1"
+	memberEmail := ""
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/invites":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			memberEmail, _ = body["email"].(string)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":   true,
+				"data": map[string]any{"activationUrl": "http://127.0.0.1/activate/tok-env-123"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/activate":
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": map[string]any{"activated": true}})
+		case r.Method == http.MethodGet && r.URL.Path == "/auth/users":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":   true,
+				"data": map[string]any{"users": []map[string]any{{"userId": memberID, "email": memberEmail}}},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/login/cli":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":   true,
+				"data": map[string]any{"accessToken": "tok-env-session"},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/users/"+memberID+"/disable":
+			disabled = true
+			revoked = true
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/users/"+memberID+"/enable":
+			disabled = false
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/projects/proj-a/mcp":
+			w.WriteHeader(http.StatusUnauthorized)
+			if disabled {
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "KB_AUTH_USER_INACTIVE"}})
+			} else if revoked {
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "KB_AUTH_SESSION_REVOKED"}})
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := normalizeConfig(Config{
+		BaseURL:      srv.URL,
+		ProjectID:    "proj-a",
+		HomeDir:      homeDir,
+		PlatformRoot: platformRoot,
+		AdminToken:   "admin-tok",
+	})
+	if err := runInactiveAndRevokedUserMCP(&cases.Context{Ctx: context.Background()}, cfg); err != nil {
+		t.Fatalf("expected wrapped envelope MCP flow to pass, got %v", err)
+	}
+}
+
 func TestWorkflowCronParityWithNetproxy502(t *testing.T) {
 	dir := t.TempDir()
 	var mu sync.Mutex

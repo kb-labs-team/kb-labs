@@ -894,8 +894,21 @@ func TestRealRegistryCutoverCrashAndConcurrencyMatrix(t *testing.T) {
 		}()
 		wg.Wait()
 
-		if !strings.Contains(outA, `"status":"ok"`) || !strings.Contains(outB, `"ok":true`) {
-			t.Fatalf("concurrent project mutations failed: A=%s B=%s", outA, outB)
+		var envA struct {
+			Status string  `json:"status"`
+			Op     string  `json:"op"`
+			Code   *string `json:"code"`
+		}
+		var envB struct {
+			OK      bool   `json:"ok"`
+			Version string `json:"version"`
+			Pin     string `json:"pin"`
+		}
+		if err := json.Unmarshal([]byte(outA), &envA); err != nil || envA.Status != "ok" || envA.Op != "replace" || envA.Code != nil {
+			t.Fatalf("concurrent project A replace failed: err=%v raw=%s parsed=%+v", err, outA, envA)
+		}
+		if err := json.Unmarshal([]byte(outB), &envB); err != nil || !envB.OK || envB.Version != "1.0.0" || envB.Pin == "" {
+			t.Fatalf("concurrent project B install-v1 failed: err=%v raw=%s parsed=%+v", err, outB, envB)
 		}
 		sA := readCoherent(t, eA)
 		sB := readCoherent(t, eB)

@@ -51,6 +51,6 @@ it('explains automatic instruction delivery without losing the root rules', asyn
     workingDir: root, responseMode: 'auto', isSubAgent: false, currentTask: 'Update the nested record',
   });
   expect(prompt).toContain('Use the local test runner.');
-  expect(prompt).toContain('pause for new directory rules');
+  expect(prompt).toContain('pause for nearer rules');
   expect(prompt).toContain('compatible parent rules');
 });

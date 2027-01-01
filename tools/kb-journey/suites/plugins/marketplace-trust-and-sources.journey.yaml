@@ -117,6 +117,9 @@ scenarios:
           cwd: "${{ vars.trustRepoDir }}"
         expect:
           contains:
+            - "@acme/untrusted-demo"
+            - '"source":"local"'
+            - '"version":"1.0.0"'
             - '"trustApprovalRequired":true'
           noSecret: true
       - id: grant-pinned-trust-before-drift
@@ -208,6 +211,9 @@ scenarios:
           cwd: "${{ vars.trustRepoDir }}"
         expect:
           contains:
+            - "@acme/untrusted-demo"
+            - '"source":"local"'
+            - '"version":"1.0.1"'
             - '"trustApprovalRequired":true'
           noSecret: true
       - id: verify-studio-trust-gate-and-diff

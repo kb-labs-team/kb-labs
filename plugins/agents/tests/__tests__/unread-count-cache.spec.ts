@@ -200,7 +200,7 @@ describe('agents unread-count caching and visibility-aware Attention polling', (
       const unsubscribe = subscribe({ projectId: 'prj_test' }, (value) => published.push(value));
       await vi.advanceTimersByTimeAsync(10);
       expect(fetchStudioPluginDataMock).toHaveBeenCalledTimes(1);
-      expect(published.at(-1)).toMatchObject({ label: '3 unread agent chats' });
+      expect(published.at(-1)).toMatchObject({ label: '3 agent items need attention' });
 
       // At 15s (old interval) -> must NOT poll.
       await vi.advanceTimersByTimeAsync(15_000);

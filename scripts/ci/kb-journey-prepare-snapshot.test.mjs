@@ -70,20 +70,20 @@ test('buildCrossCompileCommands emits linux/amd64 and darwin/arm64 static Go bui
   assert.throws(() => buildCrossCompileCommands(''), /non-empty/);
 });
 
-test('selectShardsForOS returns all manifest shards for linux, 4 for macos, and throws for unknown OS', () => {
+test('selectShardsForOS returns all manifest shards for linux, 5 for macos, and throws for unknown OS', () => {
   const linux = selectShardsForOS('linux', ALL_SHARDS);
-  assert.equal(linux.length, 16);
+  assert.equal(linux.length, 17);
   assert.ok(linux.includes('plugin-finops'));
   assert.ok(linux.includes('workspace-harnesses'));
   assert.deepEqual(linux, [...ALL_SHARDS]);
   assert.notEqual(linux, ALL_SHARDS, 'should return a copy');
 
   const macos = selectShardsForOS('macos', ALL_SHARDS);
-  assert.equal(macos.length, 4);
+  assert.equal(macos.length, 5);
   assert.deepEqual(macos, [...MACOS_RELEASE1_SHARDS]);
-  assert.deepEqual(macos, ['foundation', 'platform', 'foreign-repo-smoke', 'studio-live']);
+  assert.deepEqual(macos, ['foundation', 'platform', 'foreign-repo-smoke', 'studio-live-agents', 'studio-live-ui']);
 
-  assert.deepEqual(selectShardsForOS('MACOS'), ['foundation', 'platform', 'foreign-repo-smoke', 'studio-live']);
+  assert.deepEqual(selectShardsForOS('MACOS'), ['foundation', 'platform', 'foreign-repo-smoke', 'studio-live-agents', 'studio-live-ui']);
   assert.throws(() => selectShardsForOS('windows', ALL_SHARDS), /Unsupported OS/);
   assert.throws(() => selectShardsForOS('freebsd'), /Unsupported OS/);
   assert.throws(() => selectShardsForOS(''), /Unsupported OS/);
@@ -173,7 +173,7 @@ test('CLI matrix and summarize subcommands work end-to-end on tmp JSON files', (
   const matrix = JSON.parse(matrixRaw);
   assert.equal(matrix.linux.length, ALL_SHARDS.length);
   assert.ok(matrix.linux.includes('plugin-finops'));
-  assert.equal(matrix.macos.length, 4);
+  assert.equal(matrix.macos.length, 5);
 
   const ghOutput = execFileSync(process.execPath, [SCRIPT_PATH, 'matrix', '--github-output'], {
     encoding: 'utf8',
@@ -186,7 +186,7 @@ test('CLI matrix and summarize subcommands work end-to-end on tmp JSON files', (
       encoding: 'utf8',
     }),
   );
-  assert.deepEqual(macOnly, ['foundation', 'platform', 'foreign-repo-smoke', 'studio-live']);
+  assert.deepEqual(macOnly, ['foundation', 'platform', 'foreign-repo-smoke', 'studio-live-agents', 'studio-live-ui']);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-journey-timing-test-'));
   try {
@@ -274,9 +274,9 @@ test('parseShardFilter and normalizeOsFilter handle defaults, CSV whitespace, de
   assert.equal(parseShardFilter('  ALL  '), null);
 
   assert.deepEqual(parseShardFilter('foundation'), ['foundation']);
-  assert.deepEqual(parseShardFilter('  foundation , studio-live , foundation '), [
+  assert.deepEqual(parseShardFilter('  foundation , studio-live-ui , foundation '), [
     'foundation',
-    'studio-live',
+    'studio-live-ui',
   ]);
   assert.throws(() => parseShardFilter(true), /requires a string value/);
 
@@ -311,9 +311,9 @@ test('selectMatrix supports --os-filter and --shard-filter combinations and fail
     macos: [...MACOS_RELEASE1_SHARDS],
   });
 
-  assert.deepEqual(selectMatrix({ osFilter: 'all', shardFilter: '  studio-live, marketplace ' }), {
-    linux: ['marketplace', 'studio-live'],
-    macos: ['studio-live'],
+  assert.deepEqual(selectMatrix({ osFilter: 'all', shardFilter: '  studio-live-ui, marketplace ' }), {
+    linux: ['marketplace', 'studio-live-ui'],
+    macos: ['studio-live-ui'],
   });
 
   // Valid linux-only shard across --os-filter all selects it on linux and leaves macos empty.
@@ -362,10 +362,10 @@ test('CLI matrix enforces --os-filter and --shard-filter end-to-end', () => {
   const singleShard = JSON.parse(runMatrix(['--shard-filter', 'foundation']));
   assert.deepEqual(singleShard, { linux: ['foundation'], macos: ['foundation'] });
 
-  const multiCsv = JSON.parse(runMatrix(['--shard-filter', ' studio-live , auth-secured ']));
+  const multiCsv = JSON.parse(runMatrix(['--shard-filter', ' studio-live-ui , auth-secured ']));
   assert.deepEqual(multiCsv, {
-    linux: ['auth-secured', 'studio-live'],
-    macos: ['studio-live'],
+    linux: ['auth-secured', 'studio-live-ui'],
+    macos: ['studio-live-ui'],
   });
 
   const linuxOnly = JSON.parse(runMatrix(['--os-filter', 'linux']));
@@ -377,8 +377,8 @@ test('CLI matrix enforces --os-filter and --shard-filter end-to-end', () => {
   const ghFiltered = runMatrix(['--os-filter', 'macos', '--shard-filter', 'foundation', '--github-output']);
   assert.equal(ghFiltered, 'linux_shards=[]\nmacos_shards=["foundation"]\n');
 
-  const osPlusShard = JSON.parse(runMatrix(['--os', 'macos', '--shard-filter', 'studio-live, foundation']));
-  assert.deepEqual(osPlusShard, ['foundation', 'studio-live']);
+  const osPlusShard = JSON.parse(runMatrix(['--os', 'macos', '--shard-filter', 'studio-live-ui, foundation']));
+  assert.deepEqual(osPlusShard, ['foundation', 'studio-live-ui']);
 
   const osMatchingFilter = JSON.parse(
     runMatrix(['--os', 'linux', '--os-filter', 'linux', '--shard-filter', 'marketplace']),
@@ -428,7 +428,7 @@ test('CLI matrix enforces --os-filter and --shard-filter end-to-end', () => {
   assert.ok(liveDefault.linux.includes('plugin-mind'));
 
   const coreOnly = JSON.parse(runMatrix(['--tier-filter', 'core']));
-  assert.equal(coreOnly.linux.length, 8);
+  assert.equal(coreOnly.linux.length, 9);
   assert.ok(!coreOnly.linux.includes('plugin-mind'));
   assert.deepEqual(coreOnly.macos, [...MACOS_RELEASE1_SHARDS]);
 

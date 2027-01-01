@@ -293,8 +293,12 @@ scenarios:
           cwd: "${{ vars.projectAPath }}"
         expect:
           contains:
+            - KB_RUNTIME_UNKNOWN_COMMAND
             - "@kb-labs/ops"
             - marketplace install
+          jsonPath:
+            ok: false
+            error.code: KB_RUNTIME_UNKNOWN_COMMAND
           noSecret: true
       - id: reject-commit-in-b
         name: Reject Commit command from Project B with install guidance for @kb-labs/commit
@@ -311,8 +315,12 @@ scenarios:
           cwd: "${{ vars.projectBPath }}"
         expect:
           contains:
+            - KB_RUNTIME_UNKNOWN_COMMAND
             - "@kb-labs/commit"
             - marketplace install
+          jsonPath:
+            ok: false
+            error.code: KB_RUNTIME_UNKNOWN_COMMAND
           noSecret: true
 
   - id: commit-plugin-first-use-lifecycle

@@ -287,6 +287,9 @@ scenarios:
                 version: "1.0.0"
         expect:
           status: 401
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_REQUIRED
           noSecret: true
       - id: mcp-invalid-pat-rejected
         name: Reject invalid PAT on MCP initialize with 401 and no fallback to local-admin
@@ -312,6 +315,9 @@ scenarios:
                 version: "1.0.0"
         expect:
           status: 401
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_REQUIRED
           noSecret: true
       - id: mint-local-mcp-token
         name: Mint local MCP token for foreign-repo smoke verification
@@ -372,6 +378,9 @@ scenarios:
                 version: "1.0.0"
         expect:
           status: 403
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_FORBIDDEN
           noSecret: true
       - id: mcp-init-local
         name: Initialize project A MCP endpoint in local mode with scoped Bearer PAT

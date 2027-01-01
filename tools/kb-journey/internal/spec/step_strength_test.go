@@ -11,7 +11,46 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var healthEndpointPathRE = regexp.MustCompile(`/(health|ready|live|ping)$`)
+var healthEndpointPathRE = regexp.MustCompile(`/(health|healthz|ready|readyz|live|livez|ping|metrics)$`)
+
+var trivialContainsTokens = map[string]bool{
+	"data":     true,
+	"error":    true,
+	"grants":   true,
+	"ok":       true,
+	"packages": true,
+	"slots":    true,
+	"status":   true,
+}
+
+// Narrow exemption for endpoints whose documented 200 contract is literally
+// {"ok":true} with Set-Cookie headers.
+var bareEnvelopePendingAllowlist = map[string]string{
+	"auth/access-and-invites.journey.yaml::invite-activation-flow::activate-with-valid-password": "POST /auth/activate returns {\"ok\":true} with session Set-Cookie headers",
+}
+
+func isTrivialContainsToken(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) < 3 {
+		return true
+	}
+	return trivialContainsTokens[strings.ToLower(trimmed)]
+}
+
+func isBareEnvelopeJSONPath(m map[string]any) bool {
+	if len(m) == 0 {
+		return true
+	}
+	for k, v := range m {
+		if k != "ok" {
+			return false
+		}
+		if _, isBool := v.(bool); !isBool {
+			return false
+		}
+	}
+	return true
+}
 
 type strengthCheckSpec struct {
 	Scenarios []struct {
@@ -50,14 +89,22 @@ func hasBehavioralAssertion(exp map[string]any) bool {
 	if exp == nil {
 		return false
 	}
+	if raw, ok := exp["jsonPath"]; ok && raw != nil {
+		if m, isMap := raw.(map[string]any); isMap && !isBareEnvelopeJSONPath(m) {
+			return true
+		}
+	}
+	if raw, ok := exp["contains"]; ok && raw != nil {
+		if items, isSlice := raw.([]any); isSlice {
+			for _, item := range items {
+				if s, isStr := item.(string); isStr && !isTrivialContainsToken(s) {
+					return true
+				}
+			}
+		}
+	}
 	for _, key := range []string{
-		"jsonPath",
-		"contains",
 		"notContains",
-		"matches",
-		"fileExists",
-		"fileContains",
-		"notExists",
 		"equals",
 	} {
 		val, ok := exp[key]
@@ -133,6 +180,23 @@ func TestJourneySpecsHaveStrongClaimedAssertions(t *testing.T) {
 		}
 		relPath, _ := filepath.Rel(suitesDir, specPath)
 		for _, sc := range sp.Scenarios {
+			// Record case IDs that have at least one strong behavioral assertion
+			// (or negative/FS/Playwright/PTY/Logs assertion) in this scenario, so
+			// bare envelope mutation steps (jsonPath: {ok: true}) are allowed ONLY
+			// when paired with a real follow-up verification step for every case they claim.
+			strongCasesInScenario := make(map[string]bool)
+			for _, st := range sc.Steps {
+				if len(st.Cases) == 0 || st.Uses != "" {
+					continue
+				}
+				strong := st.Playwright != nil || st.PTY != nil || st.FS != nil || st.Logs != nil || st.Git != nil ||
+					isNegativeExpectation(st.Expect) || hasBehavioralAssertion(st.Expect)
+				if strong {
+					for _, cid := range st.Cases {
+						strongCasesInScenario[cid] = true
+					}
+				}
+			}
 			for _, st := range sc.Steps {
 				if len(st.Cases) == 0 || st.Uses != "" {
 					continue
@@ -141,21 +205,67 @@ func TestJourneySpecsHaveStrongClaimedAssertions(t *testing.T) {
 				if st.Playwright != nil || st.PTY != nil || st.FS != nil || st.Logs != nil || st.Git != nil {
 					continue
 				}
-				// Negative exit-code / non-2xx checks (e.g. 401/403/404/409) are intentional assertions.
+				// Non-HEAD HTTP 4xx/5xx and CLI allowNonZero steps must assert concrete
+				// behavioral/error-code signals instead of only status/exitCode.
+				// HTTP 3xx redirects remain exempt until expect.headers is supported.
+				allowNonZero, _ := st.CLI["allowNonZero"].(bool)
 				if isNegativeExpectation(st.Expect) {
+					httpStatus, _ := st.Expect["status"].(int)
+					httpMethod, _ := st.HTTP["method"].(string)
+					isHead := strings.EqualFold(strings.TrimSpace(httpMethod), "HEAD")
+					isHTTP4xx5xx := st.HTTP != nil && httpStatus >= 400 && !isHead
+					if !isHTTP4xx5xx && !allowNonZero {
+						continue
+					}
+					if !hasBehavioralAssertion(st.Expect) {
+						violations = append(violations, relPath+"::"+sc.ID+"::"+st.ID+": claimed negative step lacks behavioral/error-code assertion (cases="+strings.Join(st.Cases, ",")+")")
+					}
 					continue
 				}
-				// Fail if a claimed HTTP step targets a bare health/ready/live/ping endpoint.
+				if allowNonZero {
+					if !hasBehavioralAssertion(st.Expect) {
+						violations = append(violations, relPath+"::"+sc.ID+"::"+st.ID+": claimed CLI allowNonZero step lacks behavioral/error-code assertion (cases="+strings.Join(st.Cases, ",")+")")
+					}
+					continue
+				}
+				// Fail if a claimed HTTP step targets a bare health/ready/live/ping/metrics endpoint.
 				if st.HTTP != nil {
 					if rawURL, ok := st.HTTP["url"].(string); ok && isHealthEndpointURL(rawURL) {
 						violations = append(violations, relPath+"::"+sc.ID+"::"+st.ID+": claimed step hits health/readiness endpoint "+rawURL+" (cases="+strings.Join(st.Cases, ",")+")")
 						continue
 					}
 				}
+				// Fail if any contains token is shorter than 3 chars (e.g. ".").
+				if rawContains, ok := st.Expect["contains"].([]any); ok {
+					for _, item := range rawContains {
+						if s, isStr := item.(string); isStr && len(strings.TrimSpace(s)) < 3 {
+							violations = append(violations, relPath+"::"+sc.ID+"::"+st.ID+": claimed step has trivial contains token "+`"`+s+`"`+" (< 3 chars) (cases="+strings.Join(st.Cases, ",")+")")
+						}
+					}
+				}
 				// Fail if a claimed step only checks exitCode: 0 or status: 200/201/204
-				// with zero behavioral content/JSON/file/regex assertions.
+				// with zero behavioral content/JSON assertions (bare ok:true/ok:false or
+				// bare "error"/"ok"/"status" strings do not count unless it is a bare
+				// jsonPath:{ok:...} mutation step paired with a strong sibling step for
+				// every claimed case ID in the same scenario).
 				if !hasBehavioralAssertion(st.Expect) {
-					violations = append(violations, relPath+"::"+sc.ID+"::"+st.ID+": claimed step lacks behavioral assertion (jsonPath/contains/notContains/equals) (cases="+strings.Join(st.Cases, ",")+")")
+					jp, hasJP := st.Expect["jsonPath"].(map[string]any)
+					allCasesVerifiedElsewhere := hasJP && isBareEnvelopeJSONPath(jp) && len(jp) > 0
+					if allCasesVerifiedElsewhere {
+						for _, cid := range st.Cases {
+							if !strongCasesInScenario[cid] {
+								allCasesVerifiedElsewhere = false
+								break
+							}
+						}
+					}
+					if !allCasesVerifiedElsewhere {
+						stepKey := relPath + "::" + sc.ID + "::" + st.ID
+						if _, allowed := bareEnvelopePendingAllowlist[stepKey]; hasJP && isBareEnvelopeJSONPath(jp) && allowed {
+							continue
+						}
+						violations = append(violations, relPath+"::"+sc.ID+"::"+st.ID+": claimed step lacks strong behavioral assertion (non-trivial jsonPath/contains/notContains/equals) (cases="+strings.Join(st.Cases, ",")+")")
+					}
 				}
 			}
 		}

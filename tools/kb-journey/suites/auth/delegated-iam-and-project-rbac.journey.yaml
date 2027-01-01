@@ -1962,4 +1962,8 @@ scenarios:
           contains:
             - MISSING_ROUTE_AUTH_SCOPE
             - unclassified-demo
+          jsonPath:
+            "issues.0.check": route-auth-scope
+            "issues.0.code": MISSING_ROUTE_AUTH_SCOPE
+            "issues.0.severity": error
           noSecret: true

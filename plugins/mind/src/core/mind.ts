@@ -30,7 +30,7 @@ import type {
 } from '../contracts/index.js';
 import { effectiveIndexConfig, resolveScope } from '../contracts/index.js';
 import { AdapterUnavailableError } from '@kb-labs/sdk';
-import type { MindServices } from './services';
+import { toMindCollection, type MindServices } from './services';
 import type { RankedChunk } from './retrieval/retrieve';
 import { ingest, type IngestProgress } from './ingest/ingest';
 import { syncAdd, syncUpdate, syncDelete, type SyncOptions } from './sync';
@@ -308,8 +308,9 @@ export function createMind(
       const droppedFiles = Object.keys(manifest.files).length;
       // Remove vectors in batches (large indexes have tens of thousands of ids).
       const BATCH = 500;
+      const collection = toMindCollection(indexId);
       for (let i = 0; i < ids.length; i += BATCH) {
-        await services.vectorStore.delete(ids.slice(i, i + BATCH), indexId);
+        await services.vectorStore.delete(ids.slice(i, i + BATCH), collection);
       }
       await deleteManifest(services.storage, indexId);
       services.logger?.info('mind: drop', { indexId, droppedChunks: ids.length, droppedFiles });

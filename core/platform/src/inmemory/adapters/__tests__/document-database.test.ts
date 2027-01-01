@@ -72,6 +72,23 @@ describe('InMemoryDocumentDatabase', () => {
       expect((await db.find<User>('users', { age: { $lte: 30 } })).map((u) => u.name).sort()).toEqual(['alice', 'bob']);
     });
 
+    it('excludes null and undefined values from range comparisons', async () => {
+      interface Task {
+        id: string;
+        createdAt: number;
+        updatedAt: number;
+        name: string;
+        nextRetryAt?: number | null;
+      }
+      await db.insertOne<Task>('tasks', { name: 'scheduled', nextRetryAt: 500 });
+      await db.insertOne<Task>('tasks', { name: 'cancelled', nextRetryAt: null });
+      await db.insertOne<Task>('tasks', { name: 'missing' });
+
+      expect((await db.find<Task>('tasks', { nextRetryAt: { $gte: 0, $lte: 9999 } })).map((t) => t.name)).toEqual(['scheduled']);
+      expect((await db.find<Task>('tasks', { nextRetryAt: { $gt: -1 } })).map((t) => t.name)).toEqual(['scheduled']);
+      expect((await db.find<Task>('tasks', { nextRetryAt: { $lt: 9999 } })).map((t) => t.name)).toEqual(['scheduled']);
+    });
+
     it('$ne / $in / $nin', async () => {
       expect((await db.find<User>('users', { name: { $ne: 'alice' } })).map((u) => u.name).sort()).toEqual(['bob', 'carol']);
       expect((await db.find<User>('users', { name: { $in: ['alice', 'bob'] } })).map((u) => u.name).sort()).toEqual(['alice', 'bob']);

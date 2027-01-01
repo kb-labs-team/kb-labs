@@ -120,7 +120,8 @@ export const MACOS_RELEASE1_SHARDS = Object.freeze([
   'foundation',
   'platform',
   'foreign-repo-smoke',
-  'studio-live',
+  'studio-live-agents',
+  'studio-live-ui',
 ]);
 
 export const DEFAULT_BASELINE_SECONDS = 6000;
@@ -360,7 +361,7 @@ export function selectMatrix({
 /**
  * Selects the journey shards to run for the given OS.
  * - linux: all shards (8 by default)
- * - macos: Release 1 subset (foundation, platform, foreign-repo-smoke, studio-live)
+ * - macos: Release 1 subset (foundation, platform, foreign-repo-smoke, studio-live-agents, studio-live-ui)
  */
 export function selectShardsForOS(os, allShards = ALL_SHARDS) {
   if (!Array.isArray(allShards)) {

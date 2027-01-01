@@ -564,6 +564,9 @@ it.each(['current', 'unwritten', 'failed', 'missing', 'ambiguous'])('settles an 
     {name: 'fs_replace', input: {path, match, replacement: match}},
     {name: 'fs_read', input: {path}},
     {name: 'report', input: {answer: 'Saved', status: 'complete'}},
+    ...(kind === 'failed' || kind === 'missing' || kind === 'ambiguous'
+      ? [{name: 'report', input: {answer: 'Saved', status: 'complete'}}]
+      : []),
   );
   const events: AgentEvent[] = [];
   const result = await new SDKAgentRunner({
@@ -779,7 +782,11 @@ it('passes the pack-resolved operation to native confirmation without trusting t
     workingDir, maxIterations: 2, temperature: 0, toolPolicy: { mode: 'ask', confirm },
     eagerToolNames: ['catalog_call'],
   }, sdk).execute('Check a record.');
-  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mcpTarget: target }), undefined);
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ mcpTarget: target }),
+    undefined,
+    { allowedDecisions: ['approve', 'decline'] },
+  );
   expect(execute).not.toHaveBeenCalled();
 });
 
