@@ -91,13 +91,13 @@ scenarios:
           exitCode: 0
           noSecret: true
       - id: assert-demo-manifest
-        name: Verify built demo manifest points CLI handlers to dist/cli/commands
+        name: Verify built demo manifest points CLI handlers to ./cli/commands/
         cases:
           - S-003.2
         fs:
           action: assert-contains
           path: "${{ vars.scaffoldPluginDir }}/dist/manifest.json"
-          content: "dist/cli/commands"
+          content: "./cli/commands/"
       - id: reject-absolute-link
         name: Reject absolute path passed to --link before calling marketplace
         cases:

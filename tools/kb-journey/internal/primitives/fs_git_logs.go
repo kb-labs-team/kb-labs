@@ -365,6 +365,19 @@ func RunGit(ctx context.Context, p GitParams, state *State) (*GitResult, error) 
 	if runErr != nil {
 		return res, fmt.Errorf("git %s failed (exit %d): %s", action, exitCode, strings.TrimSpace(res.Stderr))
 	}
+	if action == "init" && dir != "" {
+		// Persist repo-local author/committer identity so subsequent CLI subprocesses
+		// (for example `kb commit commit`) can create commits without global gitconfig.
+		for _, kv := range [][2]string{
+			{"user.name", "KB Journey"},
+			{"user.email", "journey@kb-labs.local"},
+		} {
+			cfgCmd := exec.CommandContext(ctx, "git", "config", kv[0], kv[1])
+			cfgCmd.Dir = dir
+			cfgCmd.Env = isolatedGitEnv(state.env())
+			_ = cfgCmd.Run()
+		}
+	}
 	return res, nil
 }
 

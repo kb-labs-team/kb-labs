@@ -342,6 +342,7 @@ node -e '(() => {
       ...(input.choices ? { choices: input.choices } : {}),
       status: "open",
       version: 1,
+      humanOnly: input.humanOnly === true,
     };
     db.records[id] = inter;
     db.eventSeq += 1;
@@ -355,6 +356,9 @@ node -e '(() => {
     if (!rec || rec.recordType !== "interaction") {
       if (input.id === "int-plugin-1") return ok({ answered: true });
       return fail("KB_ACTIVITY_NOT_FOUND", "interaction not found");
+    }
+    if (rec.humanOnly === true) {
+      return fail("KB_AUTH_FORBIDDEN", "A verified human identity is required.");
     }
     if (rec.kind === "text" && (typeof input.answer !== "string" || !input.answer.trim())) {
       return fail("KB_ACTIVITY_INVALID_INPUT", "Text is required.", "Correct the answer and submit it again.");

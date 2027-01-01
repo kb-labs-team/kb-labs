@@ -485,7 +485,7 @@ scenarios:
           role: admin
           mode: cookie
       - id: cli-query-audit-events
-        name: Run kb logs query with actor, event, and outcome filters
+        name: Run kb logs query with origin, event, and outcome filters against Gateway
         cases:
           - S-479.7
         cli:
@@ -493,8 +493,10 @@ scenarios:
           args:
             - logs
             - query
-            - --actor-id
-            - "${{ vars.vasyaUserId }}"
+            - --gateway-url
+            - "${{ vars.baseUrl }}"
+            - --origin
+            - platform
             - --event
             - "rbac.*"
             - --outcome

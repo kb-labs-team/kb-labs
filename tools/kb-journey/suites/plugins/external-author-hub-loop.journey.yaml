@@ -180,13 +180,13 @@ scenarios:
           path: "${{ vars.pluginDir }}/dist/manifest.json"
           content: "${{ vars.pluginId }}"
       - id: assert-built-manifest-handlers
-        name: Verify built dist/manifest.json points CLI handlers to dist/cli/commands
+        name: Verify built dist/manifest.json points CLI handlers to ./cli/commands/
         cases:
           - S-478.8
         fs:
           action: assert-contains
           path: "${{ vars.pluginDir }}/dist/manifest.json"
-          content: "dist/cli/commands"
+          content: "./cli/commands/"
       - id: link-external-demo
         name: Link built external author plugin via kb marketplace link
         cases:

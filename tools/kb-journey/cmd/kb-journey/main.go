@@ -327,6 +327,20 @@ jobs:
         with:
           command: "echo journey-cron-tick"
 `,
+		"journey-cron-target.yml": `name: journey-cron-target
+version: 1.0.0
+on:
+  manual: true
+jobs:
+  run:
+    runsOn: local
+    steps:
+      - name: Emit cron marker
+        id: emit
+        uses: builtin:shell
+        with:
+          command: "echo journey-cron-ok"
+`,
 	}
 	for filename, content := range fixtures {
 		target := filepath.Join(wfDir, filename)
@@ -334,6 +348,17 @@ jobs:
 			continue
 		}
 		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+			return err
+		}
+	}
+	cronsDir := filepath.Join(projectDir, ".kb", "crons")
+	if err := os.MkdirAll(cronsDir, 0o750); err != nil {
+		return err
+	}
+	cronTarget := filepath.Join(cronsDir, "journey-cron.yml")
+	if _, err := os.Stat(cronTarget); os.IsNotExist(err) {
+		cronYAML := "schedule: '0 0 * * *'\nworkflow: journey-cron-target\nenabled: false\n"
+		if err := os.WriteFile(cronTarget, []byte(cronYAML), 0o600); err != nil {
 			return err
 		}
 	}
@@ -1745,6 +1770,9 @@ func runShardSpecIsolated(
 			specEnv["KB_SIBLING_DIR"] = siblingDir
 		}
 		specEnv["KB_SECONDARY_PLATFORM_ROOT"] = filepath.Join(specManaged.WorkDir, "secondary-platform")
+		if secPorts, pErr := host.AllocatePorts(1); pErr == nil && len(secPorts) == 1 {
+			specEnv["KB_SECONDARY_GATEWAY_URL"] = fmt.Sprintf("http://127.0.0.1:%d", secPorts[0])
+		}
 		activeVersionRoot := specManaged.PlatformRoot
 		if cur, evalErr := filepath.EvalSymlinks(filepath.Join(specManaged.PlatformRoot, "current")); evalErr == nil {
 			activeVersionRoot = cur
@@ -1827,17 +1855,21 @@ func runShardSpecIsolated(
 			}
 		}
 
-		// Link a real local failing plugin for diagnostics-and-observability (S-270.2 / S-270.3).
+		// Install a real local failing plugin for diagnostics-and-observability (S-270.2 / S-270.3).
+		// Use `marketplace install` (instead of `link --external`) so artifactSha256 is
+		// recorded and pinned `trust grant` works in both local and secured modes.
 		failPluginCheck := make(map[string]struct{}, 1)
 		failPluginCheck["KB_JOURNEY_FAILING_PLUGIN_ID"] = struct{}{}
 		for k := range failPluginCheck {
 			if specReferencesEnv(loadedSpec, loadedSteps, k) {
 				if failDir, failID, fErr := host.CreateLocalFailingPlugin(specManaged.WorkDir); fErr == nil {
-					if _, lErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "link", "--scope", "platform", "--link", failDir, "--external", "--json"); lErr == nil {
+					if _, lErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "install", failDir, "--scope", "platform", "--json"); lErr == nil {
 						if _, tErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "trust", "grant", failID, "--scope", "platform", "--json"); tErr != nil {
 							writeJourneyWarn(opts.ErrOut, "trust grant %s for %s failed: %v", failID, loadedSpec.Name, tErr)
 						}
 						specEnv["KB_JOURNEY_FAILING_PLUGIN_ID"] = failID
+					} else {
+						writeJourneyWarn(opts.ErrOut, "install failing plugin %s for %s failed: %v", failID, loadedSpec.Name, lErr)
 					}
 				}
 			}
@@ -2540,10 +2572,7 @@ func seedLegacyQueuedWorkflowRun(managed *host.ManagedHost, hostEnv map[string]s
 		kbHome = filepath.Join(managed.PlatformRoot, "state", "kb-home")
 	}
 	projHex := hex.EncodeToString([]byte(projectID))
-	runPath := filepath.Join(kbHome, "state", "workflow", "projects", "project-"+projHex, "runs", "legacy-queued-run.json")
-	if err := os.MkdirAll(filepath.Dir(runPath), 0o750); err != nil {
-		return err
-	}
+	relRunPath := filepath.Join("workflow", "projects", "project-"+projHex, "runs", "legacy-queued-run.json")
 	payload := map[string]any{
 		"id":            "legacy-queued-run",
 		"tenantId":      "default",
@@ -2561,7 +2590,24 @@ func seedLegacyQueuedWorkflowRun(managed *host.ManagedHost, hostEnv map[string]s
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(runPath, append(raw, '\n'), 0o600)
+	raw = append(raw, '\n')
+	targets := []string{
+		filepath.Join(kbHome, "state", relRunPath),
+		filepath.Join(kbHome, "state", projectID, relRunPath),
+		filepath.Join(kbHome, "state", projectID, "storage", relRunPath),
+	}
+	if home := lookupSuiteEnv(hostEnv, "HOME"); home != "" {
+		targets = append(targets, filepath.Join(home, "state", projectID, relRunPath))
+	}
+	for _, runPath := range targets {
+		if err := os.MkdirAll(filepath.Dir(runPath), 0o750); err != nil {
+			return err
+		}
+		if err := os.WriteFile(runPath, raw, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func mintLocalMCPToken(ctx context.Context, baseURL, name string) (string, error) {

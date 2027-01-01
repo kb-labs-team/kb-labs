@@ -454,6 +454,38 @@ scenarios:
           cwd: "${{ vars.firstUseProjectPath }}"
         expect:
           exitCode: 0
+      - id: install-deterministic-llm-for-commit
+        name: Install deterministic LLM fixture adapter at platform scope for Commit preview
+        cases:
+          - S-350.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/e2e-llm-deterministic"
+            - --scope
+            - platform
+            - --json
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: bind-deterministic-llm-for-commit
+        name: Bind llm slot to deterministic fixture adapter for Commit preview
+        cases:
+          - S-350.4
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - bind
+            - llm
+            - "@kb-labs/e2e-llm-deterministic"
+          cwd: "${{ vars.firstUseProjectPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: commit-preview-dry-run
         name: Preview deterministic Commit plan without applying it
         cases:
