@@ -8,7 +8,13 @@ import { PERMISSIONS } from '@kb-labs/core-contracts';
 import { redactSecretsOneWay, type ILogger } from '@kb-labs/core-platform';
 import { GatewayAuthError } from '@kb-labs/gateway-auth';
 import type { WorkflowRerunRequest, WorkflowRestartRequest, WorkflowRun, WorkflowRunRequest } from '@kb-labs/workflow-contracts';
-import { redactSecretsDeep, type WorkflowEngine, type WorkflowEvent, type WorkflowService } from '@kb-labs/workflow-engine';
+import {
+  isSafeWorkflowRunId,
+  redactSecretsDeep,
+  type WorkflowEngine,
+  type WorkflowEvent,
+  type WorkflowService,
+} from '@kb-labs/workflow-engine';
 import type { OperationObserver } from '@kb-labs/shared-http';
 import type { WorkflowHostService } from '../host/workflow-host-service.js';
 import { buildInitiatingPrincipalRef, requireWorkflowPermission } from './auth-guard.js';
@@ -365,6 +371,9 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
     const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     try {
       const { runId } = request.params;
+      if (!isSafeWorkflowRunId(runId)) {
+        return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_INPUT_INVALID', message: 'Invalid workflow run ID.' });
+      }
       const run = await observability.observeOperation('workflow.run.get', () =>
         tenantId !== undefined ? hostService.getRun(runId, tenantId) : hostService.getRun(runId),
       );
@@ -390,6 +399,9 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
       if (!identity) { return; }
       const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
       const { runId } = request.params;
+      if (!isSafeWorkflowRunId(runId)) {
+        return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_INPUT_INVALID', message: 'Invalid workflow run ID.' });
+      }
       const { stepId, level, limit, offset } = request.query;
 
       try {
@@ -425,6 +437,9 @@ export function registerWorkflowsAPI(options: RegisterWorkflowsAPIOptions): void
     if (!identity) { return; }
     const tenantId = identity.kind === 'identity' ? identity.auth.namespaceId : undefined;
     const { runId: rawId } = request.params;
+    if (!isSafeWorkflowRunId(rawId)) {
+      return fail(reply, { code: 'KB_RUNTIME_WORKFLOW_INPUT_INVALID', message: 'Invalid workflow run ID.' });
+    }
     const authorizedRun = tenantId !== undefined
       ? await hostService.getRun(rawId, tenantId)
       : await hostService.getRun(rawId);

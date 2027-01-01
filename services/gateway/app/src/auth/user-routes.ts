@@ -585,7 +585,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     );
 
     if (!decision.allow) {
-      sendAuthError(reply, 403, permission);
+      await sendAuthError(reply, 403, permission);
       return false;
     }
 
@@ -596,7 +596,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
           assertMinimumAssurance(principal, 'browser-operator');
         } catch (err) {
           if (err instanceof GatewayAuthError) {
-            void sendGatewayAuthError(request, reply, err);
+            await sendGatewayAuthError(request, reply, err);
             return false;
           }
           throw err;
@@ -1550,7 +1550,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;
@@ -2154,7 +2154,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;
@@ -2433,7 +2433,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;
@@ -2455,7 +2455,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (!(await requirePermission(request, reply, PERMISSIONS.INVITES_READ))) {
-      return;
+      return reply;
     }
 
     const ctx = request.userAuthContext!;
@@ -2469,7 +2469,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (!(await requirePermission(request, reply, PERMISSIONS.USERS_READ))) {
-      return;
+      return reply;
     }
 
     const ctx = request.userAuthContext!;
@@ -2559,7 +2559,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;
@@ -2638,7 +2638,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;

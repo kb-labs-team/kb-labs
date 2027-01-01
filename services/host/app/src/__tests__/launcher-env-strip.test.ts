@@ -1,7 +1,9 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { createContextLogger } from "@kb-labs/core-platform";
+import { NoOpLogger } from "@kb-labs/core-platform/noop";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createChildProcessLauncher } from "../project-runtime/launcher.js";
 
 const tempDirs: string[] = [];
@@ -66,5 +68,65 @@ process.exit(0);
         KB_SECURED_MODE: "true",
       },
     });
+  });
+
+  it("forwards redacted child error/warn output to host logger without spamming info lines", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "kb-launcher-log-"));
+    tempDirs.push(dir);
+    const entry = path.join(dir, "child-logs.mjs");
+    const fakeApiKey = ["sk", "live", "1234567890abcdef1234567890"].join("-");
+    const fakeToken = ["ghp", "123456789012345678901234567890123456"].join("_");
+    await writeFile(
+      entry,
+      `
+process.stdout.write(JSON.stringify({ level: 'info', msg: 'normal heartbeat' }) + '\\n');
+process.stdout.write('plain stdout noise\\n');
+process.stdout.write(JSON.stringify({
+  level: 'error',
+  msg: 'Request error bearer=' + ${JSON.stringify(fakeApiKey)},
+  errorCode: 'KB_RUNTIME_INTERNAL',
+  statusCode: 500,
+  producerStack: 'Error: boom\\n    at handler (file:///app/index.js:12:3)',
+}) + '\\n');
+process.stderr.write(JSON.stringify({ level: 'warn', msg: 'degraded cache' }) + '\\n');
+process.stderr.write('Uncaught TypeError: bad state token=' + ${JSON.stringify(fakeToken)} + '\\n');
+process.exit(0);
+`,
+    );
+
+    const baseLogger = new NoOpLogger();
+    const errorSpy = vi.spyOn(baseLogger, "error");
+    const warnSpy = vi.spyOn(baseLogger, "warn");
+    const logger = createContextLogger(baseLogger, {
+      applicationId: "host-test",
+      serviceId: "host-test",
+      instanceId: "test",
+      layer: "service",
+    });
+
+    const launcher = createChildProcessLauncher({ entry, logger });
+    const proc = await launcher.launch({ id: "prj_log_test", root: dir });
+    await proc.exited;
+
+    expect(errorSpy).toHaveBeenCalledTimes(2);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    const jsonErrorCall = errorSpy.mock.calls.find(([msg]) => msg.includes("Request error"));
+    expect(jsonErrorCall).toBeDefined();
+    expect(jsonErrorCall?.[0]).not.toContain(fakeApiKey);
+    expect(jsonErrorCall?.[2]).toMatchObject({
+      projectId: "prj_log_test",
+      stream: "stdout",
+      errorCode: "KB_RUNTIME_INTERNAL",
+      statusCode: 500,
+      producerStack: expect.stringContaining("at handler"),
+    });
+
+    const stderrErrorCall = errorSpy.mock.calls.find(([msg]) => msg.includes("Uncaught TypeError"));
+    expect(stderrErrorCall).toBeDefined();
+    expect(stderrErrorCall?.[0]).not.toContain(fakeToken);
+
+    expect(warnSpy.mock.calls[0]?.[0]).toContain("degraded cache");
+    expect(proc.outputTail()).toContain("normal heartbeat");
   });
 });

@@ -1,9 +1,10 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyCookie from '@fastify/cookie';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryDocumentDatabase } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
 import { PlatformAuditStore } from '@kb-labs/core-platform';
+import { registerGatewayUxBoundary } from '../ux-boundary.js';
 import {
   ApiTokensStore,
   CredentialsStore,
@@ -37,7 +38,7 @@ describe('S-041.9 RBAC permission check precedes browser-operator assurance', ()
     app = undefined;
   });
 
-  async function setupGateway() {
+  async function setupGateway(options: { withUxBoundary?: boolean; logger?: NoOpLogger } = {}) {
     const docs = new InMemoryDocumentDatabase();
     const tenantId = 'tenant-s041';
     const users = new UsersStore(docs);
@@ -141,6 +142,9 @@ describe('S-041.9 RBAC permission check precedes browser-operator assurance', ()
 
     app = Fastify({ logger: false });
     await app.register(fastifyCookie);
+    if (options.withUxBoundary) {
+      registerGatewayUxBoundary(app, options.logger ?? new NoOpLogger());
+    }
     app.addHook(
       'onRequest',
       createUserAuthMiddleware({
@@ -205,5 +209,49 @@ describe('S-041.9 RBAC permission check precedes browser-operator assurance', ()
     expect(adminRes.statusCode, adminRes.body).toBe(403);
     expect(adminRes.json().error.code).toBe('KB_AUTH_FORBIDDEN');
     expect(adminRes.json().error.details?.permission).toBe('browser-operator');
+  });
+
+  it('awaits 403 replies under the Fastify 5 UX boundary without ERR_HTTP_HEADERS_SENT', async () => {
+    const logger = new NoOpLogger();
+    const errorSpy = vi.spyOn(logger, 'error');
+    const { app: gateway, memberBearer, adminBearer, targetUserId, host } = await setupGateway({
+      withUxBoundary: true,
+      logger,
+    });
+
+    const memberRes = await gateway.inject({
+      method: 'POST',
+      url: `/auth/users/${targetUserId}/password-reset-link`,
+      headers: {
+        host,
+        authorization: `Bearer ${memberBearer}`,
+      },
+    });
+    expect(memberRes.statusCode, memberRes.body).toBe(403);
+    expect(memberRes.json()).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_AUTH_FORBIDDEN',
+        details: { permission: 'users:write' },
+      },
+    });
+
+    const adminRes = await gateway.inject({
+      method: 'POST',
+      url: `/auth/users/${targetUserId}/password-reset-link`,
+      headers: {
+        host,
+        authorization: `Bearer ${adminBearer}`,
+      },
+    });
+    expect(adminRes.statusCode, adminRes.body).toBe(403);
+    expect(adminRes.json()).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_AUTH_FORBIDDEN',
+        details: { permission: 'browser-operator' },
+      },
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });
