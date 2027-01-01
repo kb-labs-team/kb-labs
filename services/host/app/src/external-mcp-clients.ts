@@ -67,7 +67,7 @@ export class ExternalMcpClientError extends Error {
     public readonly code:
       | "KB_RUNTIME_INPUT_INVALID"
       | "KB_RUNTIME_RESOURCE_NOT_FOUND"
-      | "KB_RUNTIME_EXECUTION_FAILED",
+      | "KB_RUNTIME_COMMAND_FAILED",
     message: string,
   ) {
     super(message);
@@ -811,7 +811,7 @@ export async function installExternalMcpClient(input: {
       : null;
     if (matchedSlot && !previous) {
       throw new ExternalMcpClientError(
-        "KB_RUNTIME_EXECUTION_FAILED",
+        "KB_RUNTIME_COMMAND_FAILED",
         `Existing KB Labs MCP slot "${matchedSlot}" in ${CLIENT_DESCRIPTORS[input.client].label} has no parseable URL and cannot be safely rolled back. Disconnect it explicitly before reconnecting.`,
       );
     }
@@ -819,7 +819,7 @@ export async function installExternalMcpClient(input: {
       const removeResult = await runVendorCli(binaryPath, buildRemoveArgs(input.client, matchedSlot), env, homeDir, timeoutMs);
       if (!removeResult.ok) {
         throw new ExternalMcpClientError(
-          "KB_RUNTIME_EXECUTION_FAILED",
+          "KB_RUNTIME_COMMAND_FAILED",
           `Failed to replace existing KB Labs MCP slot "${matchedSlot}" in ${CLIENT_DESCRIPTORS[input.client].label}: ${removeResult.stderr}`,
         );
       }
@@ -849,7 +849,7 @@ export async function installExternalMcpClient(input: {
           : ` Rollback of previous slot "${previous.slot}" also failed: ${rbResult.stderr}`;
       }
       throw new ExternalMcpClientError(
-        "KB_RUNTIME_EXECUTION_FAILED",
+        "KB_RUNTIME_COMMAND_FAILED",
         `Failed to register KB Labs MCP in ${CLIENT_DESCRIPTORS[input.client].label}: ${result.stderr}.${rollbackNote}`,
       );
     }
@@ -897,7 +897,7 @@ export async function removeExternalMcpClient(input: {
     );
     if (!result.ok) {
       throw new ExternalMcpClientError(
-        "KB_RUNTIME_EXECUTION_FAILED",
+        "KB_RUNTIME_COMMAND_FAILED",
         `Failed to remove KB Labs MCP from ${CLIENT_DESCRIPTORS[input.client].label}: ${result.stderr}`,
       );
     }

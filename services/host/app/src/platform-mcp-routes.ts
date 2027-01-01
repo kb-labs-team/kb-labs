@@ -2591,7 +2591,8 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
       if (!builtin) {
         sendEnvelope(
           reply,
-          createErrorEnvelope("KB_RUNTIME_EXECUTION_FAILED", {
+          createErrorEnvelope("KB_RUNTIME_COMMAND_FAILED", {
+            templateValues: { binary: "kb-host" },
             message: "Gateway origin is unavailable; cannot compute project MCP endpoint.",
           }),
         );
@@ -2603,7 +2604,15 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
 
     function sendExternalMcpClientError(reply: FastifyReply, error: unknown) {
       if (error instanceof ExternalMcpClientError) {
-        return sendEnvelope(reply, createErrorEnvelope(error.code, { message: error.message }));
+        return sendEnvelope(
+          reply,
+          error.code === "KB_RUNTIME_COMMAND_FAILED"
+            ? createErrorEnvelope("KB_RUNTIME_COMMAND_FAILED", {
+                templateValues: { binary: "kb-host" },
+                message: error.message,
+              })
+            : createErrorEnvelope(error.code, { message: error.message }),
+        );
       }
       return sendEnvelope(reply, projectErrorEnvelope(error));
     }

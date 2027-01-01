@@ -161,11 +161,10 @@ async function createTestServer(opts: {
       const principal: AuthenticatedPrincipal =
         opts.source === "api-token"
           ? {
-              kind: "api-token",
+              kind: "pat",
               tenantId: "default",
-              userId: "u-1",
+              ownerUserId: "u-1",
               tokenId: "tok-1",
-              tokenPrefix: "kbl_pat_",
               allowedProjectIds: null,
               allowedPermissions: null,
             }
