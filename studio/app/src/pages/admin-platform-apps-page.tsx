@@ -669,7 +669,7 @@ function PlatformAppsContent() {
                           ? `/projects/${encodeURIComponent(app.projectId)}/access?tab=quotas`
                           : `${PLATFORM_ADMIN_PATHS.QUOTAS}?scope=app&scopeId=${encodeURIComponent(app.appId)}`
                       }
-                      style={{ fontSize: 12, color: 'var(--text-secondary)', textDecoration: 'underline', textUnderlineOffset: 2 }}
+                      className={styles.quotaActionLink}
                     >
                       {t('admin.apps.editQuota', undefined, 'Edit quota')}
                     </Link>

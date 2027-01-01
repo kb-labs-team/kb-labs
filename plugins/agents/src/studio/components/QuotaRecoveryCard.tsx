@@ -12,7 +12,6 @@ import {
   formatParentHealthLabel,
   formatResetTime,
   formatResourceLabel,
-  isRuLocale,
   suggestBoostDeltaCanonical,
   type BoostRequestResponse,
   type QuotaExceededInfo,
@@ -43,7 +42,6 @@ export function QuotaRecoveryCard({
 }: QuotaRecoveryCardProps) {
   const { token } = useUITheme();
   const { t, locale } = usePluginI18n('@kb-labs/agents');
-  const ru = isRuLocale(locale);
 
   const [boostState, setBoostState] = useState<'idle' | 'pending' | 'error'>('idle');
   const [boostError, setBoostError] = useState<string | null>(null);
@@ -57,7 +55,7 @@ export function QuotaRecoveryCard({
     'POST',
   );
 
-  const resourceLabel = formatResourceLabel(info.details.resource, info.details.metric, locale);
+  const resourceLabel = formatResourceLabel(info.details.resource, info.details.metric, t);
   const resetLabel = formatResetTime(info.details.resetsAt, locale);
 
   // SECURITY INVARIANT: Never expose company/ancestor USD figures when the
@@ -83,9 +81,11 @@ export function QuotaRecoveryCard({
       const response = await boostMutation.mutateAsync({
         policyId: resolvedPolicyId,
         requestedDeltaCanonical: suggestBoostDeltaCanonical(info),
-        reason: ru
-          ? `Запрос временного увеличения лимита из чата агента (${resourceLabel})`
-          : `Temporary quota boost requested from Agent Chat (${resourceLabel})`,
+        reason: t(
+          'quota.recovery.boostReason',
+          { resource: resourceLabel },
+          `Temporary quota boost requested from Agent Chat (${resourceLabel})`,
+        ),
       });
       setCoalesced(Boolean(response?.coalesced));
       setBoostState('pending');
@@ -95,11 +95,7 @@ export function QuotaRecoveryCard({
       setBoostError(
         err instanceof Error
           ? err.message
-          : t(
-              'quota.recovery.boostError',
-              undefined,
-              ru ? 'Не удалось отправить запрос на увеличение лимита' : 'Could not request a temporary boost',
-            ),
+          : t('quota.recovery.boostError', undefined, 'Could not request a temporary boost'),
       );
     } finally {
       boostSubmittingRef.current = false;
@@ -110,28 +106,24 @@ export function QuotaRecoveryCard({
     ? t(
         'quota.recovery.parentTitle',
         { resource: resourceLabel },
-        ru ? `Лимит проекта/организации исчерпан · ${resourceLabel}` : `Project/Org limit reached · ${resourceLabel}`,
+        `Project/Org limit reached · ${resourceLabel}`,
       )
     : t(
         'quota.recovery.ownTitle',
         { resource: resourceLabel },
-        ru ? `Ваш лимит исчерпан · ${resourceLabel}` : `Personal quota reached · ${resourceLabel}`,
+        `Personal quota reached · ${resourceLabel}`,
       );
 
   const description = info.isAncestorBottleneck
     ? t(
         'quota.recovery.parentDescription',
         undefined,
-        ru
-          ? 'Выполнение остановлено: общий пул проекта или организации временно исчерпан. Запросите временное увеличение или дождитесь сброса окна.'
-          : 'Execution paused because the shared project or organization pool is exhausted. Request a temporary boost or wait for the quota window to reset.',
+        'Execution paused because the shared project or organization pool is exhausted. Request a temporary boost or wait for the quota window to reset.',
       )
     : t(
         'quota.recovery.ownDescription',
         undefined,
-        ru
-          ? 'Выполнение остановлено по достижении вашего лимита. Запросите временное увеличение или продолжите после сброса окна.'
-          : 'Execution paused because your personal limit has been reached. Request a temporary boost or resume after the window resets.',
+        'Execution paused because your personal limit has been reached. Request a temporary boost or resume after the window resets.',
       );
 
   return (
@@ -168,28 +160,28 @@ export function QuotaRecoveryCard({
         >
           <span className={styles.metricItem}>
             <span style={{ color: token.colorTextSecondary }}>
-              {t('quota.recovery.settled', undefined, ru ? 'Списано' : 'Settled')}
+              {t('quota.recovery.settled', undefined, 'Settled')}
             </span>
             <span className={styles.metricValue}>
-              {formatMetricValue(info.details.metric, info.details.settled, locale)}
+              {formatMetricValue(info.details.metric, info.details.settled, locale, t)}
             </span>
           </span>
           <span aria-hidden="true" style={{ color: token.colorTextTertiary }}>·</span>
           <span className={styles.metricItem}>
             <span style={{ color: token.colorTextSecondary }}>
-              {t('quota.recovery.reserved', undefined, ru ? 'Зарезервировано' : 'Reserved')}
+              {t('quota.recovery.reserved', undefined, 'Reserved')}
             </span>
             <span className={styles.metricValue}>
-              {formatMetricValue(info.details.metric, info.details.held, locale)}
+              {formatMetricValue(info.details.metric, info.details.held, locale, t)}
             </span>
           </span>
           <span aria-hidden="true" style={{ color: token.colorTextTertiary }}>·</span>
           <span className={styles.metricItem}>
             <span style={{ color: token.colorTextSecondary }}>
-              {t('quota.recovery.available', undefined, ru ? 'Доступно' : 'Available')}
+              {t('quota.recovery.available', undefined, 'Available')}
             </span>
             <span className={styles.metricValue}>
-              {formatMetricValue(info.details.metric, info.details.available, locale)}
+              {formatMetricValue(info.details.metric, info.details.available, locale, t)}
             </span>
           </span>
         </div>
@@ -199,10 +191,8 @@ export function QuotaRecoveryCard({
         <div className={styles.resetMeta} style={{ color: token.colorTextSecondary }}>
           {t(
             'quota.recovery.parentHealth',
-            { health: formatParentHealthLabel(info.parentHealth, locale) },
-            ru
-              ? `Состояние пула: ${formatParentHealthLabel(info.parentHealth, locale)}`
-              : `Pool health: ${formatParentHealthLabel(info.parentHealth, locale)}`,
+            { health: formatParentHealthLabel(info.parentHealth, t) },
+            `Pool health: ${formatParentHealthLabel(info.parentHealth, t)}`,
           )}
         </div>
       )}
@@ -212,7 +202,7 @@ export function QuotaRecoveryCard({
           {t(
             'quota.recovery.resetsAt',
             { time: resetLabel },
-            ru ? `Сброс лимита: ${resetLabel}` : `Resets at: ${resetLabel}`,
+            `Resets at: ${resetLabel}`,
           )}
         </div>
       )}
@@ -233,16 +223,12 @@ export function QuotaRecoveryCard({
               ? t(
                   'quota.recovery.boostPendingCoalesced',
                   undefined,
-                  ru
-                    ? 'Запрос на увеличение уже отправлен — ожидает проверки (Activity)'
-                    : 'Boost requested — pending review (merged with existing request in Activity)',
+                  'Boost requested — pending review (merged with existing request in Activity)',
                 )
               : t(
                   'quota.recovery.boostPending',
                   undefined,
-                  ru
-                    ? 'Запрос на увеличение отправлен — ожидает проверки (Activity)'
-                    : 'Boost requested — pending review (tracked in Activity)',
+                  'Boost requested — pending review (tracked in Activity)',
                 )}
           </span>
         </div>
@@ -265,8 +251,8 @@ export function QuotaRecoveryCard({
             onClick={() => void handleRequestBoost()}
           >
             {boostState === 'pending'
-              ? t('quota.recovery.boostPendingButton', undefined, ru ? 'Ожидает проверки' : 'Pending review')
-              : t('quota.recovery.requestBoost', undefined, ru ? 'Запросить временное увеличение' : 'Request temporary boost')}
+              ? t('quota.recovery.boostPendingButton', undefined, 'Pending review')
+              : t('quota.recovery.requestBoost', undefined, 'Request temporary boost')}
           </UIButton>
         )}
 
@@ -277,7 +263,7 @@ export function QuotaRecoveryCard({
             icon={<UIIcon name="play-circle" size="sm" />}
             onClick={onResume}
           >
-            {t('quota.recovery.resume', undefined, ru ? 'Продолжить' : 'Resume')}
+            {t('quota.recovery.resume', undefined, 'Resume')}
           </UIButton>
         )}
 
@@ -288,11 +274,7 @@ export function QuotaRecoveryCard({
             icon={<UIIcon name="folder-open" size="sm" />}
             onClick={() => setCleanupOpen(true)}
           >
-            {t(
-              'quota.recovery.manageFiles',
-              undefined,
-              ru ? 'Управление файлами / освободить место' : 'Manage files / Free space',
-            )}
+            {t('quota.recovery.manageFiles', undefined, 'Manage files / Free space')}
           </UIButton>
         )}
       </div>

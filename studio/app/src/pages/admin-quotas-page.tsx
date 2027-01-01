@@ -395,7 +395,7 @@ export function AdminQuotasPage() {
       mode: 'edit',
       policy,
       scopeType: override ? 'overrides' : (policy.scopeType as ScopeFilter),
-      overrideScopeType: override ? policy.scopeType : 'app',
+      overrideScopeType: isOverrideScopeType(policy.scopeType) ? policy.scopeType : 'app',
       overrideScopeId: override ? policy.scopeId : '',
       metric: policy.metric,
       window: policy.window,

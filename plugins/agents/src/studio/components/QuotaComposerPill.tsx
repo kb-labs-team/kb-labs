@@ -4,7 +4,6 @@ import { UIIcon, usePluginI18n, useUITheme } from '@kb-labs/sdk/studio';
 import {
   formatMetricValue,
   formatResourceLabel,
-  isRuLocale,
   selectApproachingOwnItem,
 } from '../quota-display.js';
 import styles from './QuotaComposerPill.module.css';
@@ -30,18 +29,14 @@ export function QuotaComposerPill({ status }: QuotaComposerPillProps) {
     return null;
   }
 
-  const ru = isRuLocale(locale);
-
   if (ownItem) {
-    const resourceLabel = formatResourceLabel(ownItem.resource, ownItem.metric, locale);
-    const remaining = formatMetricValue(ownItem.metric, ownItem.available, locale);
+    const resourceLabel = formatResourceLabel(ownItem.resource, ownItem.metric, t);
+    const remaining = formatMetricValue(ownItem.metric, ownItem.available, locale, t);
     const pct = Math.min(100, Math.max(0, Math.round(ownItem.percentUsed)));
     const label = t(
       'quota.pill.ownApproaching',
       { resource: resourceLabel, remaining, pct },
-      ru
-        ? `${resourceLabel}: осталось ${remaining} (${pct}%)`
-        : `${resourceLabel}: ${remaining} left (${pct}%)`,
+      `${resourceLabel}: ${remaining} left (${pct}%)`,
     );
 
     return (
@@ -72,16 +67,8 @@ export function QuotaComposerPill({ status }: QuotaComposerPillProps) {
   // Ancestor pool is approaching or exhausted — strictly redacted qualitative copy (zero company USD).
   const isExhausted = parentHealth === 'exhausted';
   const ancestorLabel = isExhausted
-    ? t(
-        'quota.pill.parentExhausted',
-        undefined,
-        ru ? 'Лимит проекта/организации исчерпан' : 'Project/Org limit reached',
-      )
-    : t(
-        'quota.pill.parentApproaching',
-        undefined,
-        ru ? 'Лимит проекта/организации приближается' : 'Project/Org limit approaching',
-      );
+    ? t('quota.pill.parentExhausted', undefined, 'Project/Org limit reached')
+    : t('quota.pill.parentApproaching', undefined, 'Project/Org limit approaching');
 
   return (
     <div className={styles.wrapper}>

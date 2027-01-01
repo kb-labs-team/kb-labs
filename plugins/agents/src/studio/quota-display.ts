@@ -52,19 +52,26 @@ export interface QuotaExceededInfo {
 const ANCESTOR_SCOPES = new Set(['installation', 'tenant', 'project_default', 'project']);
 const OWN_SCOPES = new Set(['user', 'user_default', 'automation', 'app']);
 
-export function isRuLocale(locale: string | undefined): boolean {
-  return typeof locale === 'string' && locale.toLowerCase().startsWith('ru');
-}
+export type QuotaTranslateFn = (
+  key: string,
+  params?: Readonly<Record<string, string | number>>,
+  fallback?: string,
+) => string;
 
-export function formatParentHealthLabel(health: ParentQuotaHealth | undefined, locale: string): string {
-  const ru = isRuLocale(locale);
+const defaultTranslate: QuotaTranslateFn = (_key, _params, fallback) => fallback ?? _key;
+
+export function formatParentHealthLabel(
+  health: ParentQuotaHealth | undefined,
+  t?: QuotaTranslateFn,
+): string {
+  const translate = t ?? defaultTranslate;
   if (health === 'exhausted') {
-    return ru ? 'исчерпан' : 'Exhausted';
+    return translate('quota.health.exhausted', undefined, 'Exhausted');
   }
   if (health === 'approaching') {
-    return ru ? 'приближается к лимиту' : 'Approaching limit';
+    return translate('quota.health.approaching', undefined, 'Approaching limit');
   }
-  return ru ? 'в норме' : 'Healthy';
+  return translate('quota.health.healthy', undefined, 'Healthy');
 }
 
 export function isAncestorScope(scopeType: string | undefined): boolean {
@@ -117,13 +124,23 @@ export function formatNanoUsd(raw: string | undefined, locale: string): string {
   return `$${numFmt.format(whole)}${decSep}${digits}`;
 }
 
-export function formatBytes(raw: string | undefined, locale: string): string {
+export function formatBytes(
+  raw: string | undefined,
+  locale: string,
+  t?: QuotaTranslateFn,
+): string {
   const bytes = parseNonNegativeBigInt(raw);
   if (bytes === null) {
     return '—';
   }
-  const ru = isRuLocale(locale);
-  const units = ru ? ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'] : ['B', 'KB', 'MB', 'GB', 'TB'];
+  const translate = t ?? defaultTranslate;
+  const units = [
+    translate('quota.unit.b', undefined, 'B'),
+    translate('quota.unit.kb', undefined, 'KB'),
+    translate('quota.unit.mb', undefined, 'MB'),
+    translate('quota.unit.gb', undefined, 'GB'),
+    translate('quota.unit.tb', undefined, 'TB'),
+  ];
   if (bytes < 1024n) {
     return `${new Intl.NumberFormat(locale).format(bytes)} ${units[0]}`;
   }
@@ -140,12 +157,17 @@ export function formatBytes(raw: string | undefined, locale: string): string {
   return `${formatted} ${units[unitIdx]}`;
 }
 
-export function formatMetricValue(metric: string | undefined, raw: string | undefined, locale: string): string {
+export function formatMetricValue(
+  metric: string | undefined,
+  raw: string | undefined,
+  locale: string,
+  t?: QuotaTranslateFn,
+): string {
   if (metric === 'ai.cost_nano_usd') {
     return formatNanoUsd(raw, locale);
   }
   if (typeof metric === 'string' && metric.endsWith('_bytes')) {
-    return formatBytes(raw, locale);
+    return formatBytes(raw, locale, t);
   }
   const count = parseNonNegativeBigInt(raw);
   if (count === null) {
@@ -194,35 +216,39 @@ export function selectApproachingOwnItem(
   return highest;
 }
 
-export function formatResourceLabel(resource: string | undefined, metric: string | undefined, locale: string): string {
-  const ru = isRuLocale(locale);
+export function formatResourceLabel(
+  resource: string | undefined,
+  metric: string | undefined,
+  t?: QuotaTranslateFn,
+): string {
+  const translate = t ?? defaultTranslate;
   if (metric === 'ai.cost_nano_usd') {
-    return ru ? 'Бюджет ИИ' : 'AI budget';
+    return translate('quota.resource.aiBudget', undefined, 'AI budget');
   }
   if (isStorageResource(resource, metric)) {
-    return ru ? 'Хранилище' : 'Storage';
+    return translate('quota.resource.storage', undefined, 'Storage');
   }
   switch (resource) {
     case 'llm':
-      return 'LLM';
+      return translate('quota.resource.llm', undefined, 'LLM');
     case 'embeddings':
-      return ru ? 'Эмбеддинги' : 'Embeddings';
+      return translate('quota.resource.embeddings', undefined, 'Embeddings');
     case 'vectorStore':
-      return ru ? 'Векторное хранилище' : 'Vector store';
+      return translate('quota.resource.vectorStore', undefined, 'Vector store');
     case 'runtime.fs':
-      return ru ? 'Файловая система' : 'Filesystem';
+      return translate('quota.resource.filesystem', undefined, 'Filesystem');
     case 'documentDatabase':
-      return ru ? 'База документов' : 'Document database';
+      return translate('quota.resource.documentDatabase', undefined, 'Document database');
     case 'kvStore':
-      return ru ? 'KV-хранилище' : 'KV store';
+      return translate('quota.resource.kvStore', undefined, 'KV store');
     case 'notifier':
-      return ru ? 'Уведомления' : 'Notifications';
+      return translate('quota.resource.notifier', undefined, 'Notifications');
     case 'eventBus':
-      return ru ? 'Шина событий' : 'Event bus';
+      return translate('quota.resource.eventBus', undefined, 'Event bus');
     case 'cache':
-      return ru ? 'Кэш' : 'Cache';
+      return translate('quota.resource.cache', undefined, 'Cache');
     default:
-      return metric ?? resource ?? (ru ? 'Квота' : 'Quota');
+      return metric ?? resource ?? translate('quota.resource.fallback', undefined, 'Quota');
   }
 }
 

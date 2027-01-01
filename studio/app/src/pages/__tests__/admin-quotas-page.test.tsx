@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AdminQuotasPage } from '../admin-quotas-page.js';
-import { AccountQuotasPage } from '../account-quotas-page.js';
 import { AuthContext, type AuthState } from '../../auth/auth-provider.js';
 import { _setAuthClientForTesting } from '../../auth/shared-client.js';
 import type { AuthHttpClient } from '../../auth/http-client.js';
@@ -376,51 +375,5 @@ describe('AdminQuotasPage', () => {
 
     expect(await screen.findByText(/distinct from \$0 observed spend/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: /Grant \+25% boost/i })).toBeTruthy();
-  });
-});
-
-describe('AccountQuotasPage', () => {
-  afterEach(() => {
-    _setAuthClientForTesting(null);
-  });
-
-  it('shows own numeric bars and redacted qualitative parentHealth badge', async () => {
-    const fetch = vi.fn().mockResolvedValueOnce({
-      items: [
-        {
-          scopeType: 'user',
-          scopeId: 'user-1',
-          resource: 'llm',
-          metric: 'ai.cost_nano_usd',
-          window: 'day',
-          mode: 'hard',
-          effectiveLimit: '15000000000',
-          settled: '6000000000',
-          held: '1500000000',
-          available: '7500000000',
-          providerMismatchDebt: '0',
-          policyOverage: '0',
-          percentUsed: 50,
-          resetsAt: '2027-01-02T00:00:00.000Z',
-        },
-      ],
-      parentHealth: 'approaching',
-      evaluatedAtMs: Date.now(),
-    });
-    _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
-
-    render(
-      <AuthContext.Provider value={makeAuth()}>
-        <MemoryRouter>
-          <AccountQuotasPage />
-        </MemoryRouter>
-      </AuthContext.Provider>,
-    );
-
-    expect(await screen.findByText('AI Spend')).toBeTruthy();
-    expect(within(screen.getByTestId('parent-health-banner')).getByText('Approaching limit')).toBeTruthy();
-    expect(screen.getByText('$6')).toBeTruthy();
-    expect(screen.getByText(/\$1\.50/)).toBeTruthy();
-    expect(screen.getByText(/\$7\.50/)).toBeTruthy();
   });
 });

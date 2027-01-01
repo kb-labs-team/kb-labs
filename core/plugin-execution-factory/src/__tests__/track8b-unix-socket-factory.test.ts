@@ -238,7 +238,9 @@ export default {
       // Wait for Request 1's background work to complete and revoke its token.
       const deadline = Date.now() + 5_000;
       while (Date.now() < deadline && !endedTokens.includes(bgToken!)) {
-        await new Promise((r) => setTimeout(r, 25));
+        await new Promise<void>((r) => {
+          setTimeout(r, 25);
+        });
       }
 
       expect(store.get('v1/t:tenant-bg/p:proj-bg/pl:plugin-bg/fg-key')).toBe('fg-ok');

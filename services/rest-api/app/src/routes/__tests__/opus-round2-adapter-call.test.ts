@@ -42,8 +42,8 @@ vi.mock('@kb-labs/core-runtime', () => ({
       return new NoOpLogger();
     },
     getAdapter(name: string) {
-      if (name === 'llm') return mockLlm;
-      if (name === 'embeddings') return mockEmbeddings;
+      if (name === 'llm') { return mockLlm; }
+      if (name === 'embeddings') { return mockEmbeddings; }
       return undefined;
     },
     get llm() {

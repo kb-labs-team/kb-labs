@@ -19,7 +19,6 @@ import {
   type QuotaMetric,
   type QuotaReservationRecord,
   type QuotaResource,
-  type ResolvedLlmFemtoRates,
   type UsagePricingConfig,
 } from '@kb-labs/core-platform';
 import type { IDocumentDatabase, IKVStore } from '@kb-labs/core-platform/adapters';

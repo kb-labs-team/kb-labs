@@ -11,6 +11,7 @@ import { ConversationView } from '../ConversationView.js';
 import { applyRunCompleted, createInitialState, setTurn } from '../../turn-reducer.js';
 import { extractQuotaExceededInfo } from '../../quota-display.js';
 import type { Turn } from '../../../contracts/index.js';
+import { createRealLocaleTranslator } from './quota-i18n-test-helper.js';
 
 const testState = vi.hoisted(() => ({
   locale: 'en-US',
@@ -26,7 +27,7 @@ vi.mock('@kb-labs/sdk/studio', async (importOriginal) => {
     ...actual,
     usePluginI18n: () => ({
       locale: testState.locale,
-      t: (_key: string, _params?: Record<string, unknown>, defaultValue?: string) => defaultValue ?? _key,
+      t: createRealLocaleTranslator(testState.locale),
     }),
     useData: (url: string, options?: { enabled?: boolean }) => {
       if (!url || options?.enabled === false) {

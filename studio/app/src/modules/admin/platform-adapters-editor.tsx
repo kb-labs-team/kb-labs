@@ -686,7 +686,7 @@ export function PlatformAdaptersEditor() {
         extra={
           <Link
             to={selectedSlot ? `${PLATFORM_ADMIN_PATHS.QUOTAS}?resource=${encodeURIComponent(selectedSlot.slot)}` : PLATFORM_ADMIN_PATHS.QUOTAS}
-            style={{ fontSize: 12, color: 'var(--text-secondary)', textDecoration: 'underline', textUnderlineOffset: 2 }}
+            className={styles.drawerExtraLink}
           >
             {t('admin.platform.manageQuotasLink', undefined, 'Manage quotas & limits')}
           </Link>

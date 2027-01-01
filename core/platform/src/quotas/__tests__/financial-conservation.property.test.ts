@@ -45,19 +45,19 @@ function matchValue(value: unknown, expectation: unknown): boolean {
     return value === expectation;
   }
   const ops = expectation as FilterOperators<unknown>;
-  if ('$eq' in ops && value !== ops.$eq) return false;
-  if ('$ne' in ops && value === ops.$ne) return false;
-  if ('$lte' in ops && ops.$lte !== undefined && !((value as number) <= (ops.$lte as number))) return false;
-  if ('$lt' in ops && ops.$lt !== undefined && !((value as number) < (ops.$lt as number))) return false;
-  if ('$gte' in ops && ops.$gte !== undefined && !((value as number) >= (ops.$gte as number))) return false;
-  if ('$gt' in ops && ops.$gt !== undefined && !((value as number) > (ops.$gt as number))) return false;
+  if ('$eq' in ops && value !== ops.$eq) { return false; }
+  if ('$ne' in ops && value === ops.$ne) { return false; }
+  if ('$lte' in ops && ops.$lte !== undefined && !((value as number) <= (ops.$lte as number))) { return false; }
+  if ('$lt' in ops && ops.$lt !== undefined && !((value as number) < (ops.$lt as number))) { return false; }
+  if ('$gte' in ops && ops.$gte !== undefined && !((value as number) >= (ops.$gte as number))) { return false; }
+  if ('$gt' in ops && ops.$gt !== undefined && !((value as number) > (ops.$gt as number))) { return false; }
   return true;
 }
 
 function matchDoc<T extends BaseDocument>(doc: T, filter: DocumentFilter<T>): boolean {
   const rec = doc as unknown as Record<string, unknown>;
   for (const key of Object.keys(filter)) {
-    if (key === '$and' || key === '$or') continue;
+    if (key === '$and' || key === '$or') { continue; }
     if (!matchValue(rec[key], (filter as Record<string, unknown>)[key])) {
       return false;
     }
@@ -115,7 +115,7 @@ class IndexedTransactionalDocDB implements IDocumentDatabase {
 
   private getIdx(name: string): Map<string, string> | undefined {
     const field = this.keyFields[name];
-    if (!field) return undefined;
+    if (!field) { return undefined; }
     let idx = this.keyIndexes.get(name);
     if (!idx) {
       idx = new Map();
@@ -139,9 +139,9 @@ class IndexedTransactionalDocDB implements IDocumentDatabase {
     const f = filter as Record<string, unknown>;
     if (keyField && typeof f[keyField] === 'string') {
       const id = this.getIdx(collection)?.get(f[keyField] as string);
-      if (!id) return [];
+      if (!id) { return []; }
       const doc = col.get(id) as T | undefined;
-      if (!doc || !matchDoc(doc, filter)) return [];
+      if (!doc || !matchDoc(doc, filter)) { return []; }
       return [doc as unknown as P];
     }
     if (this.appendOnly.has(collection) && Object.keys(f).length > 0) {
@@ -150,7 +150,7 @@ class IndexedTransactionalDocDB implements IDocumentDatabase {
       for (const doc of col.values()) {
         if (matchDoc(doc as T, filter)) {
           out.push(doc as unknown as P);
-          if (options?.limit && out.length >= options.limit) break;
+          if (options?.limit && out.length >= options.limit) { break; }
         }
       }
       return out;
@@ -159,7 +159,7 @@ class IndexedTransactionalDocDB implements IDocumentDatabase {
     for (const doc of col.values()) {
       if (matchDoc(doc as T, filter)) {
         out.push(doc as unknown as P);
-        if (options?.limit && out.length >= options.limit) break;
+        if (options?.limit && out.length >= options.limit) { break; }
       }
     }
     return out;
@@ -169,11 +169,11 @@ class IndexedTransactionalDocDB implements IDocumentDatabase {
     collection: string,
     filter: DocumentFilter<T>,
   ): AsyncIterable<P> {
-    const self = this;
+    const loadItems = () => this.find<T, P>(collection, filter);
     return {
       async *[Symbol.asyncIterator]() {
-        const items = await self.find<T, P>(collection, filter);
-        for (const item of items) yield item;
+        const items = await loadItems();
+        for (const item of items) { yield item; }
       },
     };
   }
@@ -195,7 +195,7 @@ class IndexedTransactionalDocDB implements IDocumentDatabase {
     id: string,
     prev: BaseDocument | undefined,
   ): void {
-    if (!undo) return;
+    if (!undo) { return; }
     undo.push(() => {
       const col = this.getCol(collection);
       const idx = this.getIdx(collection);
@@ -252,7 +252,7 @@ class IndexedTransactionalDocDB implements IDocumentDatabase {
       ): Promise<T | null> => {
         const matches = await this.find<T>(collection, filter, { limit: 1 });
         const existing = matches[0];
-        if (!existing) return null;
+        if (!existing) { return null; }
         this.recordUndo(undo, collection, existing.id, existing);
         const next = applyDocUpdate(existing, update);
         this.getCol(collection).set(existing.id, next);
@@ -276,7 +276,7 @@ class IndexedTransactionalDocDB implements IDocumentDatabase {
         update: DocumentUpdate<T>,
       ): Promise<T | null> => {
         const existing = this.getCol(collection).get(id) as T | undefined;
-        if (!existing) return null;
+        if (!existing) { return null; }
         this.recordUndo(undo, collection, id, existing);
         const next = applyDocUpdate(existing, update);
         this.getCol(collection).set(id, next);
@@ -295,7 +295,7 @@ class IndexedTransactionalDocDB implements IDocumentDatabase {
       },
       deleteById: async (collection: string, id: string): Promise<boolean> => {
         const existing = this.getCol(collection).get(id);
-        if (!existing) return false;
+        if (!existing) { return false; }
         this.recordUndo(undo, collection, id, existing);
         this.getCol(collection).delete(id);
         return true;

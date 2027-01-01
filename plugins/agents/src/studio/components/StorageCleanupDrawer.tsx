@@ -16,7 +16,6 @@ import {
 import {
   formatBytes,
   isForbiddenApiError,
-  isRuLocale,
   type StorageBreakdownResponse,
   type StorageDeleteResponse,
 } from '../quota-display.js';
@@ -37,7 +36,6 @@ export function StorageCleanupDrawer({
 }: StorageCleanupDrawerProps) {
   const { token } = useUITheme();
   const { t, locale } = usePluginI18n('@kb-labs/agents');
-  const ru = isRuLocale(locale);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [feedback, setFeedback] = useState<{ variant: 'success' | 'error'; message: string } | null>(null);
 
@@ -96,40 +94,34 @@ export function StorageCleanupDrawer({
       return;
     }
     const targetPrefixes = [...selected];
-    const formattedBytes = formatBytes(selectedBytes, locale);
+    const formattedBytes = formatBytes(selectedBytes, locale, t);
 
     UIModalConfirm({
       title: t(
         'quota.storage.confirmTitle',
         { count: targetPrefixes.length },
-        ru
-          ? `Удалить выбранные префиксы (${targetPrefixes.length})?`
-          : `Delete ${targetPrefixes.length} selected storage prefix${targetPrefixes.length === 1 ? '' : 'es'}?`,
+        `Delete ${targetPrefixes.length} selected storage prefix${targetPrefixes.length === 1 ? '' : 'es'}?`,
       ),
       content: t(
         'quota.storage.confirmBody',
         { size: formattedBytes },
-        ru
-          ? `Это освободит примерно ${formattedBytes} в хранилище проекта. Действие необратимо.`
-          : `This will permanently remove files and free approximately ${formattedBytes} in project storage.`,
+        `This will permanently remove files and free approximately ${formattedBytes} in project storage.`,
       ),
-      okText: t('quota.storage.deleteSelected', undefined, ru ? 'Удалить выбранные' : 'Delete selected'),
+      okText: t('quota.storage.deleteSelected', undefined, 'Delete selected'),
       okButtonProps: { danger: true },
-      cancelText: t('common.cancel', undefined, ru ? 'Отмена' : 'Cancel'),
+      cancelText: t('common.cancel', undefined, 'Cancel'),
       onOk: async () => {
         setFeedback(null);
         try {
           const result = await deleteMutation.mutateAsync({ prefixes: targetPrefixes });
           setSelected(new Set());
-          const reclaimed = formatBytes(result.reclaimedBytes, locale);
+          const reclaimed = formatBytes(result.reclaimedBytes, locale, t);
           setFeedback({
             variant: 'success',
             message: t(
               'quota.storage.deletedSuccess',
               { count: result.deletedPrefixes.length, size: reclaimed },
-              ru
-                ? `Удалено префиксов: ${result.deletedPrefixes.length} · освобождено ${reclaimed}`
-                : `Deleted ${result.deletedPrefixes.length} prefix${result.deletedPrefixes.length === 1 ? '' : 'es'} · reclaimed ${reclaimed}`,
+              `Deleted ${result.deletedPrefixes.length} prefix${result.deletedPrefixes.length === 1 ? '' : 'es'} · reclaimed ${reclaimed}`,
             ),
           });
           await breakdown.refetch();
@@ -140,22 +132,14 @@ export function StorageCleanupDrawer({
             message:
               err instanceof Error
                 ? err.message
-                : t(
-                    'quota.storage.deleteError',
-                    undefined,
-                    ru ? 'Не удалось удалить выбранные файлы' : 'Could not delete selected files',
-                  ),
+                : t('quota.storage.deleteError', undefined, 'Could not delete selected files'),
           });
         }
       },
     });
   };
 
-  const title = t(
-    'quota.storage.drawerTitle',
-    undefined,
-    ru ? 'Очистка хранилища проекта' : 'Manage project storage',
-  );
+  const title = t('quota.storage.drawerTitle', undefined, 'Manage project storage');
 
   return (
     <UIDrawer
@@ -184,7 +168,7 @@ export function StorageCleanupDrawer({
             message={t(
               'quota.storage.noProject',
               undefined,
-              ru ? 'Выберите проект для просмотра использования хранилища.' : 'Select a project to inspect storage usage.',
+              'Select a project to inspect storage usage.',
             )}
           />
         )}
@@ -197,17 +181,11 @@ export function StorageCleanupDrawer({
           <UIAlert
             variant="warning"
             showIcon
-            title={t(
-              'quota.storage.forbiddenTitle',
-              undefined,
-              ru ? 'Недостаточно прав для просмотра' : 'Access denied',
-            )}
+            title={t('quota.storage.forbiddenTitle', undefined, 'Access denied')}
             message={t(
               'quota.storage.forbiddenBody',
               undefined,
-              ru
-                ? 'У вас нет прав projects:read или quotas:read для просмотра разбивки хранилища в этом проекте. Обратитесь к администратору проекта.'
-                : 'You do not have effective projects:read or quotas:read access to inspect storage breakdown for this project. Ask a project administrator for access.',
+              'You do not have effective projects:read or quotas:read access to inspect storage breakdown for this project. Ask a project administrator for access.',
             )}
           />
         )}
@@ -216,19 +194,11 @@ export function StorageCleanupDrawer({
           <UIAlert
             variant="error"
             showIcon
-            title={t(
-              'quota.storage.loadErrorTitle',
-              undefined,
-              ru ? 'Не удалось загрузить данные хранилища' : 'Failed to load storage breakdown',
-            )}
-            message={t(
-              'quota.storage.loadErrorBody',
-              undefined,
-              ru ? 'Проверьте соединение и повторите попытку.' : 'Check your connection and try again.',
-            )}
+            title={t('quota.storage.loadErrorTitle', undefined, 'Failed to load storage breakdown')}
+            message={t('quota.storage.loadErrorBody', undefined, 'Check your connection and try again.')}
             action={
               <UIButton size="small" onClick={() => void breakdown.refetch()}>
-                {t('common.retry', undefined, ru ? 'Повторить' : 'Retry')}
+                {t('common.retry', undefined, 'Retry')}
               </UIButton>
             }
           />
@@ -244,10 +214,10 @@ export function StorageCleanupDrawer({
               }}
             >
               <UITypographyText type="secondary">
-                {t('quota.storage.totalUsed', undefined, ru ? 'Всего занято' : 'Total used')}
+                {t('quota.storage.totalUsed', undefined, 'Total used')}
               </UITypographyText>
               <span className={styles.summaryValue} style={{ color: token.colorText }}>
-                {formatBytes(breakdown.data.totalBytes, locale)}
+                {formatBytes(breakdown.data.totalBytes, locale, t)}
               </span>
             </div>
 
@@ -255,31 +225,21 @@ export function StorageCleanupDrawer({
               <UIAlert
                 variant="info"
                 showIcon
-                title={t(
-                  'quota.storage.readOnlyTitle',
-                  undefined,
-                  ru ? 'Режим только чтения' : 'Read-only view',
-                )}
+                title={t('quota.storage.readOnlyTitle', undefined, 'Read-only view')}
                 message={t(
                   'quota.storage.readOnlyBody',
                   undefined,
-                  ru
-                    ? 'Для удаления файлов и освобождения места требуется право projects:write. Обратитесь к разработчику или администратору проекта.'
-                    : 'Deleting files to free space requires effective projects:write permission in this project. Ask a developer or project administrator to remove unused prefixes.',
+                  'Deleting files to free space requires effective projects:write permission in this project. Ask a developer or project administrator to remove unused prefixes.',
                 )}
               />
             )}
 
             {prefixes.length === 0 ? (
               <div className={styles.emptyState}>
-                <UIIcon name="FolderOpenOutlined" style={{ color: token.colorTextTertiary, fontSize: 22 }} />
+                <UIIcon name="FolderOpenOutlined" size="lg" style={{ color: token.colorTextTertiary }} />
                 <div>
                   <UITypographyText type="secondary">
-                    {t(
-                      'quota.storage.empty',
-                      undefined,
-                      ru ? 'Нет префиксов хранилища для отображения.' : 'No storage prefixes found.',
-                    )}
+                    {t('quota.storage.empty', undefined, 'No storage prefixes found.')}
                   </UITypographyText>
                 </div>
               </div>
@@ -287,11 +247,7 @@ export function StorageCleanupDrawer({
               <div
                 className={styles.prefixList}
                 role="list"
-                aria-label={t(
-                  'quota.storage.prefixListAria',
-                  undefined,
-                  ru ? 'Разбивка хранилища по префиксам' : 'Storage breakdown by prefix',
-                )}
+                aria-label={t('quota.storage.prefixListAria', undefined, 'Storage breakdown by prefix')}
               >
                 {prefixes.map((row) => {
                   const isChecked = selected.has(row.prefix);
@@ -319,15 +275,13 @@ export function StorageCleanupDrawer({
                       </div>
                       <div className={styles.prefixMeta}>
                         <span className={styles.prefixBytes} style={{ color: token.colorText }}>
-                          {formatBytes(row.bytes, locale)}
+                          {formatBytes(row.bytes, locale, t)}
                         </span>
                         <span className={styles.prefixCount} style={{ color: token.colorTextSecondary }}>
                           {t(
                             'quota.storage.objectCount',
                             { count: row.objectCount },
-                            ru
-                              ? `${row.objectCount} obj.`
-                              : `${row.objectCount} ${row.objectCount === 1 ? 'object' : 'objects'}`,
+                            `${row.objectCount} ${row.objectCount === 1 ? 'object' : 'objects'}`,
                           )}
                         </span>
                       </div>
@@ -346,16 +300,10 @@ export function StorageCleanupDrawer({
                   {selected.size > 0
                     ? t(
                         'quota.storage.selectedSummary',
-                        { count: selected.size, size: formatBytes(selectedBytes, locale) },
-                        ru
-                          ? `Выбрано: ${selected.size} · ${formatBytes(selectedBytes, locale)}`
-                          : `${selected.size} selected · ${formatBytes(selectedBytes, locale)}`,
+                        { count: selected.size, size: formatBytes(selectedBytes, locale, t) },
+                        `${selected.size} selected · ${formatBytes(selectedBytes, locale, t)}`,
                       )
-                    : t(
-                        'quota.storage.selectPrompt',
-                        undefined,
-                        ru ? 'Выберите префиксы для удаления' : 'Select prefixes to delete',
-                      )}
+                    : t('quota.storage.selectPrompt', undefined, 'Select prefixes to delete')}
                 </span>
                 <UIButton
                   danger
@@ -366,7 +314,7 @@ export function StorageCleanupDrawer({
                   loading={deleteMutation.isLoading}
                   onClick={handleConfirmDelete}
                 >
-                  {t('quota.storage.deleteSelected', undefined, ru ? 'Удалить выбранные' : 'Delete selected')}
+                  {t('quota.storage.deleteSelected', undefined, 'Delete selected')}
                 </UIButton>
               </div>
             )}

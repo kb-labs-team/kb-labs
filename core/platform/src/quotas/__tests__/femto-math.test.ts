@@ -350,7 +350,7 @@ describe('femto-math exact bigint arithmetic (ADR-0075 §4)', () => {
     const docs = new InMemoryDocumentDatabase();
     const kv = new InMemoryKVStore();
     let dataVersion = 1;
-    let nowMs = Date.UTC(2027, 0, 15, 12, 0, 0);
+    const nowMs = Date.UTC(2027, 0, 15, 12, 0, 0);
     const engine = new QuotaGovernanceEngine({
       docs,
       kv,

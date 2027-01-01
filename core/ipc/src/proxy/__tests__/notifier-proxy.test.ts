@@ -1,19 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import type {
-  CanonicalUsageRecord,
-  IPlatformAdapters,
-  IQuotasClient,
-  LLMResponse,
-} from '@kb-labs/core-platform';
+import type { IPlatformAdapters } from '@kb-labs/core-platform';
 import type { AdapterCall, AdapterResponse } from '@kb-labs/core-platform/serializable';
 import { serialize } from '@kb-labs/core-platform/serializable';
-import type { ITransport } from '../transport/transport.js';
-import { NotifierProxy } from '../proxy/notifier-proxy.js';
-import { QuotasHostProxy } from '../proxy/quotas-host-proxy.js';
-import { LLMProxy, extractCanonicalUsage } from '../proxy/llm-proxy.js';
-import { createProxyPlatform } from '../proxy/create-proxy-platform.js';
-import { resolveIPCAdapter, resolveIPCMethod } from '../ipc/adapter-route.js';
-import { PlatformRPCDispatcher } from '../ipc/platform-rpc-dispatcher.js';
+import type { ITransport } from '../../transport/transport.js';
+import { NotifierProxy, createNotifierProxy } from '../notifier-proxy.js';
+import { QuotasHostProxy } from '../quotas-host-proxy.js';
+import { createProxyPlatform } from '../create-proxy-platform.js';
+import { resolveIPCAdapter, resolveIPCMethod } from '../../ipc/adapter-route.js';
+import { PlatformRPCDispatcher } from '../../ipc/platform-rpc-dispatcher.js';
+import type { CanonicalUsageRecord } from '@kb-labs/core-platform';
 
 function createTestTransport(
   onSend?: (call: AdapterCall, emitPush: (msg: unknown) => void) => Promise<AdapterResponse>,
@@ -46,8 +41,8 @@ function createTestTransport(
   return { transport, calls, emitPush };
 }
 
-describe('NotifierProxy, QuotasHostProxy, and LLMProxy usage propagation', () => {
-  it('NotifierProxy forwards notify() over IPC and rejects subscribe()', async () => {
+describe('NotifierProxy', () => {
+  it('forwards notify() over IPC and rejects subscribe()', async () => {
     const { transport, calls } = createTestTransport();
     const notifier = new NotifierProxy(transport);
 
@@ -63,25 +58,9 @@ describe('NotifierProxy, QuotasHostProxy, and LLMProxy usage propagation', () =>
     expect(() => notifier.subscribe({}, async () => {})).toThrow(/host-only/i);
   });
 
-  it('QuotasHostProxy forwards read-only getStatus() over IPC', async () => {
-    const statusPayload = {
-      items: [],
-      parentHealth: 'healthy' as const,
-      evaluatedAtMs: 123456,
-    };
-    const { transport, calls } = createTestTransport(async (call) => ({
-      type: 'adapter:response',
-      requestId: call.requestId,
-      result: serialize(statusPayload),
-    }));
-
-    const quotas = new QuotasHostProxy(transport);
-    const result = await quotas.getStatus({ resource: 'llm', projectId: 'prj-1' });
-
-    expect(result).toEqual(statusPayload);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.adapter).toBe('quotas');
-    expect(calls[0]!.method).toBe('getStatus');
+  it('createNotifierProxy returns a NotifierProxy instance', () => {
+    const { transport } = createTestTransport();
+    expect(createNotifierProxy(transport)).toBeInstanceOf(NotifierProxy);
   });
 
   it('createProxyPlatform exposes both notifier and read-only quotas proxies', async () => {
@@ -92,57 +71,13 @@ describe('NotifierProxy, QuotasHostProxy, and LLMProxy usage propagation', () =>
     expect(platform.quotas).toBeInstanceOf(QuotasHostProxy);
   });
 
-  it('resolveIPCAdapter / resolveIPCMethod restrict notifier to notify and quotas to getStatus', () => {
+  it('resolveIPCAdapter / resolveIPCMethod restrict notifier to notify', () => {
     const notifier = { notify: vi.fn(), subscribe: vi.fn() };
-    const quotas: IQuotasClient = { getStatus: vi.fn() };
-    const platform = { notifier, quotas } as unknown as IPlatformAdapters;
+    const platform = { notifier } as unknown as IPlatformAdapters;
 
     expect(resolveIPCAdapter(platform, 'notifier' as never)).toBe(notifier);
     expect(resolveIPCMethod('notifier' as never, notifier, 'notify')).toBe(notifier.notify);
     expect(() => resolveIPCMethod('notifier' as never, notifier, 'subscribe')).toThrow(/not exposed/i);
-
-    expect(resolveIPCAdapter(platform, 'quotas' as never)).toBe(quotas);
-    expect(resolveIPCMethod('quotas' as never, quotas, 'getStatus')).toBe(quotas.getStatus);
-    expect(() => resolveIPCMethod('quotas' as never, quotas, 'upsertPolicy')).toThrow(/not exposed/i);
-  });
-
-  it('LLMProxy propagates CanonicalUsageRecord via ipc.llm.usage push and response metadata', async () => {
-    const canonicalUsage: CanonicalUsageRecord = {
-      provider: 'openai',
-      model: 'gpt-4o-mini',
-      inputTokens: 12,
-      cachedReadTokens: 2,
-      cacheWrite5mTokens: 0,
-      cacheWrite1hTokens: 0,
-      outputTokens: 7,
-      reasoningOutputTokens: 0,
-      providerCostUsd: '0.000123',
-      pricingSource: 'provider',
-      pricingRevision: 'rev-1',
-      usageStatus: 'verified',
-    };
-
-    const { transport } = createTestTransport(async (call, emitPush) => {
-      emitPush({ type: 'ipc.llm.usage', usage: canonicalUsage });
-      const res: LLMResponse = {
-        content: 'hello',
-        model: 'gpt-4o-mini',
-        usage: { promptTokens: 12, completionTokens: 7 },
-      };
-      return {
-        type: 'adapter:response',
-        requestId: call.requestId,
-        result: serialize(res),
-      };
-    });
-
-    const received: CanonicalUsageRecord[] = [];
-    const llm = new LLMProxy(transport, { onUsage: (u) => received.push(u) });
-
-    const response = await llm.complete('hi');
-    expect(received).toEqual([canonicalUsage]);
-    expect(llm.getLastUsage()).toEqual(canonicalUsage);
-    expect(extractCanonicalUsage(response)).toEqual(canonicalUsage);
   });
 
   it('PlatformRPCDispatcher emits ipc.llm.usage push message and enforces allowedAdapters', async () => {

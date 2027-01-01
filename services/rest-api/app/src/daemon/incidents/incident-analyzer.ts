@@ -4,7 +4,6 @@
  */
 
 import type { Incident } from './incident-storage';
-import { platform } from '@kb-labs/core-runtime';
 import { runGovernedLlmComplete } from '../../routes/governed-llm.js';
 
 /**
