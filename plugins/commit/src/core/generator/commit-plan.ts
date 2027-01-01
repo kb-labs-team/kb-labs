@@ -100,6 +100,36 @@ function toSafeCommitGroup(
   };
 }
 
+function isNonFallbackAdapterError(error: unknown): boolean {
+  if (
+    (error instanceof AdapterUnavailableError && error.reason === 'not-configured')
+    || error instanceof AdapterCredentialsMissingError
+  ) {
+    return true;
+  }
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const record = error as {
+    code?: unknown;
+    envelope?: { code?: unknown; details?: { reason?: unknown } };
+    details?: { reason?: unknown };
+  };
+  const code = typeof record.code === 'string'
+    ? record.code
+    : typeof record.envelope?.code === 'string'
+      ? record.envelope.code
+      : undefined;
+  if (code === 'KB_ADAPTER_CREDENTIALS_MISSING') {
+    return true;
+  }
+  if (code === 'KB_ADAPTER_UNAVAILABLE') {
+    const reason = record.details?.reason ?? record.envelope?.details?.reason;
+    return reason === 'not-configured';
+  }
+  return false;
+}
+
 /**
  * Generate a commit plan from current git changes
  */
@@ -424,10 +454,7 @@ export async function generateCommitPlan(options: GenerateOptions): Promise<Comm
       // Fallback to heuristics ONLY for LLM errors (parse, timeout, etc.)
       const errMsg = error instanceof Error ? error.message : String(error);
       const errStack = error instanceof Error && error.stack ? error.stack : '';
-      if (
-        (error instanceof AdapterUnavailableError && error.reason === 'not-configured')
-        || error instanceof AdapterCredentialsMissingError
-      ) {
+      if (isNonFallbackAdapterError(error)) {
         throw error;
       } else {
         await logger.warn(`LLM generation failed, falling back to heuristics: ${errMsg}`, {

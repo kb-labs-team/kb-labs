@@ -179,6 +179,22 @@ describe('AdminUsersPage', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('https://gateway.test/reset-password/secret'));
   });
 
+  it('shows the generated reset link without an error alert when clipboard copy fails', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('NotAllowedError'));
+    Object.assign(navigator, { clipboard: { writeText } });
+    const fetch = vi.fn(async (path: string) => {
+      if (path.includes('/password-reset-link')) return { resetUrl: 'https://gateway.test/reset-password/fallback', expiresAt: Date.now() + 86400000 };
+      if (path.includes('/auth/users')) return { users: USERS };
+      return { invites: [] };
+    });
+    _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
+    const { container } = renderPage();
+    await waitFor(() => expect(screen.getByRole('cell', { name: 'alice@test.com' })).toBeDefined());
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: /copy reset link/i })[0]!); });
+    await waitFor(() => expect(screen.getByText(/https:\/\/gateway\.test\/reset-password\/fallback/)).toBeDefined());
+    expect(container.querySelector('.ant-alert-error')).toBeNull();
+  });
+
   // case: S-400.1
   // case: S-399.9
   it('renders non-removable Owner lock badge (disabling Disable/role/reset for non-Owners) and email_collision warning', async () => {

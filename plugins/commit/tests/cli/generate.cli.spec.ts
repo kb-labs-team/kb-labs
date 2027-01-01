@@ -182,4 +182,46 @@ describe('commit:generate', () => {
     });
     expect(result.error?.hint).toContain('No request was sent');
   });
+
+  // case: S-051.5
+  it('rethrows deserialized KB_ADAPTER_CREDENTIALS_MISSING errors across IPC without heuristic fallback', async () => {
+    await writeFile(join(repo, 'service.ts'), 'export const run = () => 1;\n');
+    const llm = mockLLM();
+    const ipcDeserialized = Object.assign(
+      new Error('Adapter "llm" is missing OPENAI_API_KEY. No request was sent.'),
+      {
+        name: 'ErrorEnvelopeError',
+        code: 'KB_ADAPTER_CREDENTIALS_MISSING',
+        envelope: {
+          code: 'KB_ADAPTER_CREDENTIALS_MISSING',
+          area: 'plugin',
+          stage: 'run',
+          severity: 'error',
+          retryable: false,
+          message: 'Adapter "llm" is missing OPENAI_API_KEY. No request was sent.',
+          hint: "Run \"kb config set --scope platform platform.adapterOptions.llm.apiKey '${OPENAI_API_KEY}' --allow-missing-env\" and retry. No request was sent.",
+          details: {
+            service: 'llm',
+            credential: 'OPENAI_API_KEY',
+            path: 'platform.adapterOptions.llm.apiKey',
+          },
+          correlationId: 'ipc-creds-missing-1',
+        },
+      },
+    );
+    vi.mocked(llm.chatWithTools!).mockRejectedValueOnce(ipcDeserialized);
+
+    const { ctx } = makeCtx(repo, llm);
+    const result = await generateCommand.execute(ctx as never, generateInput({ json: true }));
+
+    if (!('ok' in result) || result.ok) throw new Error('Expected generate failure result');
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_ADAPTER_CREDENTIALS_MISSING',
+        message: 'Adapter "llm" is missing OPENAI_API_KEY. No request was sent.',
+        correlationId: 'ipc-creds-missing-1',
+      },
+    });
+  });
 });

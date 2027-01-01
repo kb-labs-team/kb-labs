@@ -1491,4 +1491,95 @@ describe("registerProjectRoutes", () => {
     expect(stripped.Origin).toBeUndefined();
     expect(stripped["content-type"]).toBe("application/json");
   });
+
+  // case: S-479.8
+  it("enforces logs:read or audit:read at the Gateway edge before resolving project REST log routes", async () => {
+    const resolvedProjects: string[] = [];
+    upstream = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, data: { logs: [] } }));
+    });
+    await new Promise<void>((resolve) => {
+      upstream!.listen(0, "127.0.0.1", resolve);
+    });
+    const port = (upstream.address() as { port: number }).port;
+
+    app = Fastify();
+    app.addHook("onRequest", async (request) => {
+      const userId = String(request.headers["x-test-user"] ?? "anon");
+      request.authContext = {
+        type: "user",
+        userId,
+        namespaceId: "tenant-a",
+        tier: "enterprise",
+        permissions: [],
+        source: "browser-session",
+      };
+    });
+    const permsByUser: Record<string, string[]> = {
+      "users-only": [PERMISSIONS.USERS_READ, PERMISSIONS.PROJECTS_READ],
+      "logs-reader": [PERMISSIONS.LOGS_READ],
+      "audit-reader": [PERMISSIONS.AUDIT_READ],
+    };
+    await registerProjectRoutes(
+      app,
+      PROJECT_SERVICES,
+      {
+        resolveProjectService: async (projectId) => {
+          resolvedProjects.push(projectId);
+          return {
+            baseUrl: `http://127.0.0.1:${port}`,
+            headers: {},
+            release: () => {},
+          };
+        },
+      },
+      30_000,
+      { authEnabled: true },
+      undefined,
+      {
+        pdp: {
+          can: async () => false,
+          enumeratePermissions: async ({ userId }: { userId: string }) => permsByUser[userId] ?? [],
+          enumerateScopedPermissions: async (principal: { userId?: string }) => ({
+            permissions: permsByUser[principal.userId ?? ""] ?? [],
+            policyRevision: 1,
+          }),
+          evaluate: async () => ({ allow: false, effect: "deny", reason: "missing", policyRevision: 1 }),
+        } as unknown as import("@kb-labs/gateway-auth").UnifiedPolicyDecisionPoint,
+      },
+    );
+    await app.ready();
+
+    for (const path of [
+      "/api/v1/projects/project-beta/rest/logs",
+      "/api/v1/projects/project-beta/rest/logs/stats",
+      "/api/v1/projects/project-beta/rest/logs/stream",
+      "/api/v1/projects/project-beta/rest/logs/missing-id",
+    ]) {
+      const denied = await app.inject({
+        method: "GET",
+        url: path,
+        headers: { "x-test-user": "users-only" },
+      });
+      expect(denied.statusCode, path).toBe(403);
+      expect(denied.json()).toMatchObject({ ok: false, error: { code: "KB_AUTH_FORBIDDEN" } });
+    }
+    expect(resolvedProjects).toEqual([]);
+
+    const logsOk = await app.inject({
+      method: "GET",
+      url: "/api/v1/projects/prj_a/rest/logs",
+      headers: { "x-test-user": "logs-reader" },
+    });
+    expect(logsOk.statusCode).toBe(200);
+
+    const auditOk = await app.inject({
+      method: "GET",
+      url: "/api/v1/projects/prj_a/rest/logs",
+      headers: { "x-test-user": "audit-reader" },
+    });
+    expect(auditOk.statusCode).toBe(200);
+    expect(resolvedProjects).toEqual(["prj_a", "prj_a"]);
+  });
 });
