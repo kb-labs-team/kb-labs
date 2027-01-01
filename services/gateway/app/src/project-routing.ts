@@ -920,7 +920,8 @@ export async function registerProjectRoutes(
       serviceId: string,
       targetPluginId?: string,
       extraRequiredPermissions: readonly string[] = [],
-    ): Promise<{ ok: true; requiredPermissions: string[] } | { ok: false; permission: string; status?: 401 | 403 | 503 }> => {
+      anyOfRequiredPermissions: readonly string[] = [],
+    ): Promise<{ ok: true; requiredPermissions: string[]; anyOfRequiredPermissions: string[] } | { ok: false; permission: string; status?: 401 | 403 | 503 }> => {
       if (originTrust.authEnabled === false && serviceId === "mcp") {
         const localMcpAuth = rbacOptions?.localMcpAuth ?? "required";
         if (localMcpAuth === "required" && request.authContext?.source !== "api-token") {
@@ -948,7 +949,7 @@ export async function registerProjectRoutes(
             forwardedIdentityHeaders(localAuth, rbacOptions.internalSecret),
           );
         }
-        return { ok: true, requiredPermissions: [] };
+        return { ok: true, requiredPermissions: [], anyOfRequiredPermissions: [] };
       }
       const auth = request.authContext;
       if (!auth) {
@@ -962,7 +963,7 @@ export async function registerProjectRoutes(
             auth.source !== "automation" &&
             (!auth.projectId || auth.projectId === projectId)))
       ) {
-        return { ok: true, requiredPermissions: [] };
+        return { ok: true, requiredPermissions: [], anyOfRequiredPermissions: [] };
       }
 
       const principal = request.principal ?? authContextToPrincipal(auth, {
@@ -996,6 +997,10 @@ export async function registerProjectRoutes(
           return { ok: false, permission: perm };
         }
       }
+      const anyOfList = [...new Set<string>(anyOfRequiredPermissions)];
+      if (anyOfList.length > 0 && !anyOfList.some((perm) => permissionSetAllows(scoped.permissions, perm))) {
+        return { ok: false, permission: anyOfList[0]! };
+      }
 
       const projectAuth: AuthContext = {
         ...auth,
@@ -1018,7 +1023,7 @@ export async function registerProjectRoutes(
           forwardedIdentityHeaders(forwardedAuth, rbacOptions.internalSecret),
         );
       }
-      return { ok: true, requiredPermissions };
+      return { ok: true, requiredPermissions, anyOfRequiredPermissions: anyOfList };
     };
 
     const attachLiveRevocationWatcher = (
@@ -1027,6 +1032,7 @@ export async function registerProjectRoutes(
       targetPluginId: string | undefined,
       requiredPermissions: readonly string[],
       onRevoked: () => void,
+      anyOfRequiredPermissions: readonly string[] = [],
     ): (() => void) | undefined => {
       const isPatCaller =
         request.principal?.kind === "pat" || request.authContext?.source === "api-token";
@@ -1092,6 +1098,14 @@ export async function registerProjectRoutes(
             onRevoked();
             return;
           }
+        }
+        if (
+          anyOfRequiredPermissions.length > 0 &&
+          !anyOfRequiredPermissions.some((reqPerm) => permissionSetAllows(scoped.permissions, reqPerm))
+        ) {
+          terminated = true;
+          onRevoked();
+          return;
         }
       };
 
@@ -1229,6 +1243,11 @@ export async function registerProjectRoutes(
           });
           return reply.code(403).send(createUxFailureResult(error));
         }
+        const isRestLogsRoute =
+          serviceId === "rest" && (suffixForAuth === "logs" || suffixForAuth.startsWith("logs/"));
+        const anyOfSurfacePerms = isRestLogsRoute
+          ? [PERMISSIONS.LOGS_READ, PERMISSIONS.AUDIT_READ]
+          : [];
         const targetPluginId = sseSurfacePerms.pluginId ?? fallbackPluginId;
         const authz = await authorizeAndStampProjectIdentity(
           request,
@@ -1236,6 +1255,7 @@ export async function registerProjectRoutes(
           serviceId,
           targetPluginId,
           sseSurfacePerms.requiredPermissions,
+          anyOfSurfacePerms,
         );
         if (!authz.ok) {
           if (authz.status === 401) {
@@ -1637,6 +1657,7 @@ export async function registerProjectRoutes(
                 reply.raw.end();
               }
             },
+            authz.anyOfRequiredPermissions,
           );
           if (stopWatch) {
             response.once("close", stopWatch);

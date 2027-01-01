@@ -198,18 +198,34 @@ function UsersList() {
     }
     setError(null);
     setResetMessage(null);
+    let result: { resetUrl: string; expiresAt: number };
     try {
-      const result = await authClient.fetch<{ resetUrl: string; expiresAt: number }>(
+      result = await authClient.fetch<{ resetUrl: string; expiresAt: number }>(
         `/auth/users/${user.userId}/password-reset-link`,
         { method: 'POST' },
       );
+    } catch {
+      setError(
+        t('admin.users.resetLinkError', { email: user.email }, 'Could not create a password reset link for {email}.'),
+      );
+      return;
+    }
+
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
       await navigator.clipboard.writeText(result.resetUrl);
       setResetMessage(
         t('admin.users.resetLinkCopied', { email: user.email }, '24-hour password reset link for {email} copied to clipboard.'),
       );
     } catch {
-      setError(
-        t('admin.users.resetLinkError', { email: user.email }, 'Could not create a password reset link for {email}.'),
+      setResetMessage(
+        t(
+          'admin.users.resetLinkCreated',
+          { email: user.email, url: result.resetUrl },
+          '24-hour password reset link for {email}: {url}',
+        ),
       );
     }
   };
