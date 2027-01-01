@@ -425,10 +425,12 @@ test.describe('Studio Shell External MCP Connect', () => {
       const projRes = await request.get(`${gatewayBase}/api/v1/projects`);
       expect(projRes.ok(), 'Listing projects must succeed when KB_STUDIO_PROJECT_ID is unset').toBe(true);
       const projBody = await projRes.json() as {
-        data?: { projects?: Array<{ id: string }> };
+        data?: Array<{ id: string }> | { projects?: Array<{ id: string }> };
         projects?: Array<{ id: string }>;
       };
-      const list = projBody.data?.projects ?? projBody.projects ?? [];
+      const list = Array.isArray(projBody.data)
+        ? projBody.data
+        : (projBody.data?.projects ?? projBody.projects ?? []);
       expect(list.length, 'Expected at least one registered project').toBeGreaterThan(0);
       projectId = list[0]!.id;
     }
