@@ -389,6 +389,50 @@ func TestGrantProjectPluginAccessRoleRefreshesCatalogAndHandlesConflict(t *testi
 	}
 }
 
+func TestGrantProjectPluginAccessRoleReportsPluginIDsWhenMissing(t *testing.T) {
+	fx, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/login":
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/plugins/registry":
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok": true,
+				"data": map[string]any{
+					"manifests": []map[string]any{
+						{"pluginId": "@kb-labs/existing-reg"},
+					},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/admin/rbac/catalog":
+			writeJSON(w, http.StatusOK, map[string]any{
+				"plugins": []map[string]any{
+					{
+						"pluginId":           "@kb-labs/existing-cat",
+						"accessPermissionId": "plugin:@kb-labs/existing-cat:access",
+					},
+				},
+			})
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	gErr := GrantProjectPluginAccessRole(context.Background(), fx.URL, "admin@kb-labs.local", "Owner!1", "proj-a", "vasya-id", "audit-demo-access", "@acme/audit-demo")
+	if gErr == nil {
+		t.Fatal("expected error when plugin permission is absent from catalog")
+	}
+	msg := gErr.Error()
+	for _, want := range []string{"@kb-labs/existing-reg", "@kb-labs/existing-cat", "plugin:@acme/audit-demo:access"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error missing %q; got: %s", want, msg)
+		}
+	}
+}
+
 func TestCreateJourneyWorkflowCommandPluginEnvelopeFields(t *testing.T) {
 	pluginDir, _, err := CreateJourneyWorkflowCommandPlugin(t.TempDir())
 	if err != nil {

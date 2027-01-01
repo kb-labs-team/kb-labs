@@ -222,7 +222,7 @@ jobs:
             (cd tools/kb-journey && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$OUT_DIR/darwin/kb-journey" ./cmd/kb-journey)
           fi
 
-          # Reuse kb-create from candidate_artifact in live mode when available.
+          # Reuse kb-create/kb-dev/checksums from candidate_artifact in live mode when available.
           reused_linux=false
           reused_darwin=false
           if [[ "$MODE" == "live" && -n "$CANDIDATE_ARTIFACT" ]]; then
@@ -235,20 +235,49 @@ jobs:
             else
               dl_args+=(--run "$GITHUB_RUN_ID")
             fi
-            if gh run download "${dl_args[@]}" 2>/dev/null || true; then
-              found_linux="$(find "$cand_dir" -type f -name 'kb-create-linux-amd64' | head -n1 || true)"
-              if [[ -n "$found_linux" && -s "$found_linux" ]]; then
-                cp "$found_linux" "$OUT_DIR/linux/kb-create"
-                reused_linux=true
-                echo "Reused kb-create-linux-amd64 from candidate artifact."
+            gh run download "${dl_args[@]}"
+            found_linux="$(find "$cand_dir" -type f \( -name 'kb-create-linux-amd64' -o -path '*/kb-create_linux_amd64*/kb-create' \) | head -n1 || true)"
+            if [[ -n "$found_linux" && -s "$found_linux" ]]; then
+              cp "$found_linux" "$OUT_DIR/linux/kb-create"
+              chmod +x "$OUT_DIR/linux/kb-create"
+              reused_linux=true
+              echo "Reused linux/amd64 kb-create from candidate artifact: $found_linux"
+            fi
+            found_linux_dev="$(find "$cand_dir" -type f \( -name 'kb-dev-linux-amd64' -o -path '*/kb-dev_linux_amd64*/kb-dev' \) | head -n1 || true)"
+            if [[ -n "$found_linux_dev" && -s "$found_linux_dev" ]]; then
+              cp "$found_linux_dev" "$OUT_DIR/linux/kb-dev"
+              chmod +x "$OUT_DIR/linux/kb-dev"
+              echo "Reused linux/amd64 kb-dev from candidate artifact: $found_linux_dev"
+            fi
+            if [[ -s "$cand_dir/binaries/checksums.txt" ]]; then
+              cp "$cand_dir/binaries/checksums.txt" "$OUT_DIR/linux/checksums.txt"
+            fi
+            if [[ "$reused_linux" != "true" ]]; then
+              echo "::error::Failed to find linux/amd64 kb-create in candidate artifact '$CANDIDATE_ARTIFACT'. Files under binaries/:" >&2
+              find "$cand_dir/binaries" -maxdepth 3 2>/dev/null >&2 || find "$cand_dir" -maxdepth 3 >&2 || true
+              exit 1
+            fi
+            if [[ "$need_darwin" == "true" ]]; then
+              found_darwin="$(find "$cand_dir" -type f \( -name 'kb-create-darwin-arm64' -o -path '*/kb-create_darwin_arm64*/kb-create' \) | head -n1 || true)"
+              if [[ -n "$found_darwin" && -s "$found_darwin" ]]; then
+                cp "$found_darwin" "$OUT_DIR/darwin/kb-create"
+                chmod +x "$OUT_DIR/darwin/kb-create"
+                reused_darwin=true
+                echo "Reused darwin/arm64 kb-create from candidate artifact: $found_darwin"
               fi
-              if [[ "$need_darwin" == "true" ]]; then
-                found_darwin="$(find "$cand_dir" -type f -name 'kb-create-darwin-arm64' | head -n1 || true)"
-                if [[ -n "$found_darwin" && -s "$found_darwin" ]]; then
-                  cp "$found_darwin" "$OUT_DIR/darwin/kb-create"
-                  reused_darwin=true
-                  echo "Reused kb-create-darwin-arm64 from candidate artifact."
-                fi
+              found_darwin_dev="$(find "$cand_dir" -type f \( -name 'kb-dev-darwin-arm64' -o -path '*/kb-dev_darwin_arm64*/kb-dev' \) | head -n1 || true)"
+              if [[ -n "$found_darwin_dev" && -s "$found_darwin_dev" ]]; then
+                cp "$found_darwin_dev" "$OUT_DIR/darwin/kb-dev"
+                chmod +x "$OUT_DIR/darwin/kb-dev"
+                echo "Reused darwin/arm64 kb-dev from candidate artifact: $found_darwin_dev"
+              fi
+              if [[ -s "$cand_dir/binaries/checksums.txt" ]]; then
+                cp "$cand_dir/binaries/checksums.txt" "$OUT_DIR/darwin/checksums.txt"
+              fi
+              if [[ "$reused_darwin" != "true" ]]; then
+                echo "::error::Failed to find darwin/arm64 kb-create in candidate artifact '$CANDIDATE_ARTIFACT'. Files under binaries/:" >&2
+                find "$cand_dir/binaries" -maxdepth 3 2>/dev/null >&2 || find "$cand_dir" -maxdepth 3 >&2 || true
+                exit 1
               fi
             fi
             rm -rf "$cand_dir"
@@ -1100,6 +1129,8 @@ jobs:
           failed_suites=()
           t2=$(now_ms)
           rm -rf "$HOME/.cache/pnpm" "$HOME/Library/Caches/pnpm"
+          PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v 'setup-pnpm' | paste -sd: -)"
+          export PATH
           for suite in "${suites[@]}"; do
             suite_report="$REPORT_DIR/$suite"
             suite_phase="$TIMING_DIR/phase-linux-go-suite-${suite}.json"
@@ -1320,6 +1351,8 @@ jobs:
           failed_suites=()
           t2=$(now_ms)
           rm -rf "$HOME/.cache/pnpm" "$HOME/Library/Caches/pnpm"
+          PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v 'setup-pnpm' | paste -sd: -)"
+          export PATH
           for suite in "${suites[@]}"; do
             suite_report="$REPORT_DIR/$suite"
             suite_phase="$TIMING_DIR/phase-macos-go-suite-${suite}.json"

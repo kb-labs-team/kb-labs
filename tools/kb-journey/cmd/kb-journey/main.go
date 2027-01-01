@@ -1684,6 +1684,11 @@ func runShardSpecIsolated(
 		timing.TeardownMs += time.Since(teardownStart).Milliseconds()
 	}()
 
+	if loadedSpec.Name == "auth-audit-and-actor-logs" && specManaged.CanStart() {
+		if err := installAuditDemoFixture(ctx, specManaged, specManaged.EnvMap(), ""); err != nil {
+			return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install @acme/audit-demo fixture for spec %q (S-479.4..6).", loadedSpec.Name), diag.WithCause(err.Error()))
+		}
+	}
 	if needsSecured {
 		if err := enableSecuredHostConfig(specManaged.PlatformRoot); err != nil {
 			return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to enable secured host config for spec %q.", loadedSpec.Name))
@@ -2004,9 +2009,6 @@ func runShardSpecIsolated(
 					return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to build/stage @kb-labs/e2e-llm-deterministic fixture for spec %q (S-350).", loadedSpec.Name))
 				}
 			case "auth-audit-and-actor-logs":
-				if err := installAuditDemoFixture(ctx, specManaged, specEnv, projADir); err != nil {
-					return nil, diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install @acme/audit-demo fixture for spec %q (S-479.4..6).", loadedSpec.Name))
-				}
 				if vasyaUID := specEnv["KB_JOURNEY_VASYA_USER_ID"]; vasyaUID != "" && specBaseURL != "" {
 					if gErr := host.GrantProjectPluginAccessRole(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, projAID, vasyaUID, "audit-demo-access", "@acme/audit-demo"); gErr != nil {
 						return nil, diag.Wrap(gErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to grant vasya @acme/audit-demo access role on %s: %v", projAID, gErr), diag.WithCause(gErr.Error()))

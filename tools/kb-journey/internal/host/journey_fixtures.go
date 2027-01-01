@@ -647,8 +647,9 @@ func GrantProjectPluginAccessRole(ctx context.Context, baseURL, adminEmail, admi
 	}
 	// Trigger kb-host platform catalog refresh (catalogRefresher.refreshIfChanged -> syncHostPluginRbacCatalog)
 	// so newly installed platform plugins appear in the RBAC catalog before creating roles referencing them.
-	if st, doc, regErr := doJSON(http.MethodGet, "/api/v1/plugins/registry", nil); regErr != nil || st >= 400 {
-		return fmt.Errorf("GET /api/v1/plugins/registry refresh before GrantProjectPluginAccessRole failed (status=%d code=%s err=%v)", st, extractNestedString(doc, "error.code", "error"), regErr)
+	regSt, regDoc, regErr := doJSON(http.MethodGet, "/api/v1/plugins/registry", nil)
+	if regErr != nil || regSt >= 400 {
+		return fmt.Errorf("GET /api/v1/plugins/registry refresh before GrantProjectPluginAccessRole failed (status=%d code=%s err=%v)", regSt, extractNestedString(regDoc, "error.code", "error"), regErr)
 	}
 	perm := "plugin:" + pluginID + ":access"
 	if st, doc, catErr := doJSON(http.MethodGet, "/api/v1/admin/rbac/catalog", nil); catErr != nil || st >= 400 {
@@ -674,7 +675,9 @@ func GrantProjectPluginAccessRole(ctx context.Context, baseURL, adminEmail, admi
 			}
 		}
 		if !foundPerm {
-			return fmt.Errorf("GET /api/v1/admin/rbac/catalog does not list %q after platform registry refresh", perm)
+			regIDs := collectResponsePluginIDs(regDoc)
+			catIDs := collectResponsePluginIDs(doc)
+			return fmt.Errorf("GET /api/v1/admin/rbac/catalog does not list %q after platform registry refresh (registryPlugins=%v catalogPlugins=%v)", perm, regIDs, catIDs)
 		}
 	}
 	if st, doc, rErr := doJSON(http.MethodPost, "/auth/roles", map[string]any{
@@ -694,6 +697,53 @@ func GrantProjectPluginAccessRole(ctx context.Context, baseURL, adminEmail, admi
 		return fmt.Errorf("PUT /api/v1/projects/%s/access failed (status=%d code=%s err=%v)", projectID, st, extractNestedString(doc, "error.code", "error"), pErr)
 	}
 	return nil
+}
+
+func collectResponsePluginIDs(doc map[string]any) []string {
+	if doc == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var ids []string
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	scanList := func(items []any) {
+		for _, item := range items {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if id, _ := m["pluginId"].(string); id != "" {
+				add(id)
+			} else if id, _ := m["id"].(string); id != "" {
+				add(id)
+			}
+		}
+	}
+	scanContainer := func(m map[string]any) {
+		for _, key := range []string{"plugins", "manifests"} {
+			if list, ok := m[key].([]any); ok {
+				scanList(list)
+			} else if kv, ok := m[key].(map[string]any); ok {
+				for k := range kv {
+					add(k)
+				}
+			}
+		}
+	}
+	scanContainer(doc)
+	if data, ok := doc["data"].(map[string]any); ok {
+		scanContainer(data)
+	}
+	return ids
 }
 
 // AuthenticateCLISession signs in via POST /auth/login/cli and writes the

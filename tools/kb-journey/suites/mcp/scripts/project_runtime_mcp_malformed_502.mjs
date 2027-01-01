@@ -112,7 +112,7 @@ const platform = {
 }
 
 const tempCatalogDir = await mkdtemp(join(tmpdir(), 'kb-journey-mcp-502-'))
-const catalog = await openCatalog({ platformRoot, projectRoot: tempCatalogDir })
+const catalog = await openCatalog({ platformRoot, projectRoot: tempCatalogDir }, {})
 let boundPort = 0
 let stop = async () => {}
 
