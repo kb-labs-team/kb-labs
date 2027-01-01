@@ -143,7 +143,7 @@ test('new chat suggestions populate an editable draft without sending @S-364.9',
   await chats(page);
   await page.getByRole('button', { name: 'New chat' }).click();
   await expect(page.getByRole('heading', { name: 'What are we working on?' })).toBeVisible();
-  const prompt = page.getByRole('button', { name: 'Review recent changes' });
+  const prompt = page.getByRole('region', { name: 'Suggested starting prompts' }).getByRole('button', { name: /Review changes/ });
   await prompt.click();
   const composer = page.getByPlaceholder('Message the agent...');
   await expect(composer).toHaveValue(/Review the recent changes/);
@@ -182,22 +182,28 @@ for (const theme of ['light', 'dark']) {
 }
 
 test('chat actions open and close without displacing the transcript @S-364.12', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   const { first } = await chats(page);
   await page.getByPlaceholder('Message the agent...').fill('Keep this draft');
-  const plan = page.getByRole('button', { name: 'Review plan' });
-  await plan.click();
-  const review = page.getByRole('dialog', { name: 'Review plan' });
-  await expect(review).toBeVisible();
+  const toggle = page.getByRole('button', { name: 'Toggle inspector' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  await expect(inspector).toBeVisible();
+  const planTab = inspector.getByRole('tab', { name: 'Plan' });
+  const runsTab = inspector.getByRole('tab', { name: 'Runs' });
+  await expect(planTab).toBeVisible();
+  await expect(runsTab).toBeVisible();
+  await planTab.click();
+  await expect(planTab).toHaveAttribute('aria-selected', 'true');
+  await expect(inspector.getByText('No plan in this session yet.')).toBeVisible();
+  await runsTab.click();
+  await expect(runsTab).toHaveAttribute('aria-selected', 'true');
+  await expect(inspector.getByText('No runs recorded in this session yet.')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(review).toBeHidden();
-  await expect(plan).toBeFocused();
-  const activity = page.getByRole('button', { name: 'Run activity' });
-  await activity.click();
-  const runs = page.getByRole('dialog', { name: 'Run activity' });
-  await expect(runs).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(runs).toBeHidden();
-  await expect(activity).toBeFocused();
+  await expect(inspector).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByPlaceholder('Message the agent...')).toHaveValue('Keep this draft');
   await expect(page.getByRole('heading', { name: first.name })).toBeVisible();
 });
@@ -248,23 +254,23 @@ test('chat header actions remain distinct at narrow widths @S-364.12', async ({ 
   await page.setViewportSize({ width: 760, height: 800 });
   const { first } = await chats(page);
   const title = page.getByRole('heading', { name: first.name, exact: true });
-  const plan = page.getByRole('button', { name: 'Review plan' });
-  const activity = page.getByRole('button', { name: 'Run activity' });
+  const toggle = page.getByRole('button', { name: 'Toggle inspector' });
   await expect(title).toBeVisible();
-  for (const action of [plan, activity]) {
-    await expect(action).toBeVisible();
-    await action.hover();
-    await expect(page.getByRole('tooltip').filter({ hasText: await action.getAttribute('aria-label') ?? '' })).toBeVisible();
-    await action.focus();
-    await expect(action).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('dialog')).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(action).toBeFocused();
-  }
-  const [titleBox, planBox, activityBox] = await Promise.all([title.boundingBox(), plan.boundingBox(), activity.boundingBox()]);
-  expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(planBox!.x);
-  expect(planBox!.x + planBox!.width).toBeLessThanOrEqual(activityBox!.x);
+  await expect(toggle).toBeVisible();
+  await toggle.hover();
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Inspector' })).toBeVisible();
+  const [titleBox, toggleBox] = await Promise.all([title.boundingBox(), toggle.boundingBox()]);
+  expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(toggleBox!.x);
+  await toggle.focus();
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press('Enter');
+  const drawer = page.getByRole('dialog', { name: 'Inspector' });
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole('tab', { name: 'Plan' })).toBeVisible();
+  await expect(drawer.getByRole('tab', { name: 'Runs' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('chat keeps the composer fixed while history scrolls @S-364.28', async ({ page }) => {

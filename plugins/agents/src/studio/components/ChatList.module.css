@@ -213,7 +213,11 @@
 }
 
 .actionsButton {
-  display: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 120ms ease;
   flex: 0 0 26px;
   width: 26px;
   height: 26px;
@@ -222,10 +226,9 @@
 }
 
 .chatRow:hover .actionsButton,
-.chatRow:focus-within .actionsButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.chatRow:focus-within .actionsButton,
+.actionsButton:focus-visible {
+  opacity: 1;
 }
 
 .footer {
@@ -246,6 +249,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    opacity: 1;
     flex: 0 0 36px;
     width: 36px;
     height: 36px;
