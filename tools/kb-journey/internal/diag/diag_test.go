@@ -307,3 +307,133 @@ func jsonTime(ts time.Time) string {
 	b, _ := json.Marshal(ts.UnixMilli())
 	return string(b)
 }
+
+func TestExtractUnexpectedCorrelationID(t *testing.T) {
+	if got := extractUnexpectedCorrelationID("Correlation ID: req-123", nil); got != "" {
+		t.Fatalf("expected empty without KB_RUNTIME_UNEXPECTED, got %q", got)
+	}
+	if got := extractUnexpectedCorrelationID("KB_RUNTIME_UNEXPECTED failed; Correlation ID: corr-abc-1.", nil); got != "corr-abc-1" {
+		t.Fatalf("prose correlation ID = %q, want corr-abc-1", got)
+	}
+	invs := []InvocationRecord{{
+		Stdout: `{"ok":false,"error":{"code":"KB_RUNTIME_UNEXPECTED","correlationId":"json-corr-99"}}`,
+	}}
+	if got := extractUnexpectedCorrelationID("step failed", invs); got != "json-corr-99" {
+		t.Fatalf("json correlation ID = %q, want json-corr-99", got)
+	}
+	if got := extractUnexpectedCorrelationID(`KB_RUNTIME_UNEXPECTED Correlation ID: --evil`, nil); got != "" {
+		t.Fatalf("expected flag-like correlation ID rejected, got %q", got)
+	}
+}
+
+func TestWriteBundleCapturesCorrelationLogsAndWorkerLogs(t *testing.T) {
+	tmp := t.TempDir()
+	hostState := filepath.Join(tmp, "host-state")
+	workerDir := filepath.Join(hostState, "prj_abcdef0123456789", "logs")
+	if err := os.MkdirAll(workerDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workerDir, "runtime.log"), []byte("worker boot --token workertok123\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostState, "kb-project-runtime-1.log"), []byte("pid=1 apiKey=rtsecret456\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeKB := filepath.Join(tmp, "fake-kb")
+	script := `#!/bin/sh
+if [ "$1" = "logs" ] && [ "$2" = "query" ] && [ "$3" = "--correlation-id" ] && [ "$4" = "corr-test-42" ] && [ "$5" = "--json" ]; then
+  printf '{"ok":true,"data":{"correlationId":"corr-test-42","entries":[{"msg":"boom token=corrsecret789"}]}}\n'
+  exit 0
+fi
+printf 'unexpected args: %s\n' "$*" >&2
+exit 2
+`
+	if err := os.WriteFile(fakeKB, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	reportDir := filepath.Join(tmp, "reports")
+	bdir, summary, err := WriteBundle(BundleInput{
+		ReportDir:    reportDir,
+		RunID:        "run-corr",
+		StepName:     "unexpected error step",
+		Status:       "FAIL",
+		ErrorMessage: "step failed with KB_RUNTIME_UNEXPECTED (Correlation ID: corr-test-42)",
+		StartedAt:    t0,
+		FinishedAt:   t0.Add(2 * time.Second),
+		HostStateDir: hostState,
+		KBBin:        fakeKB,
+		Invocations: []InvocationRecord{{
+			Command:    "kb",
+			Argv:       []string{"kb", "workflow", "run"},
+			StartedAt:  t0,
+			FinishedAt: t0.Add(time.Second),
+			ExitCode:   1,
+			Stdout:     `{"ok":false,"error":{"code":"KB_RUNTIME_UNEXPECTED","correlationId":"corr-test-42"}}`,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("WriteBundle: %v", err)
+	}
+
+	corrBytes, err := os.ReadFile(filepath.Join(bdir, "correlation-logs.json"))
+	if err != nil {
+		t.Fatalf("expected correlation-logs.json: %v (artifacts=%v)", err, summary.Artifacts)
+	}
+	if strings.Contains(string(corrBytes), "corrsecret789") {
+		t.Fatalf("secret leaked in correlation-logs.json: %s", corrBytes)
+	}
+	if !strings.Contains(string(corrBytes), "corr-test-42") {
+		t.Fatalf("expected correlation ID in correlation-logs.json: %s", corrBytes)
+	}
+
+	var sawWorkerProj, sawWorkerRT, sawCorr bool
+	for _, art := range summary.Artifacts {
+		if art == "correlation-logs.json" {
+			sawCorr = true
+		}
+		if strings.Contains(art, "prj_abcdef0123456789") && strings.HasSuffix(art, ".log") {
+			sawWorkerProj = true
+			data, err := os.ReadFile(filepath.Join(bdir, art))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), "workertok123") {
+				t.Fatalf("secret leaked in %s: %s", art, data)
+			}
+		}
+		if strings.Contains(art, "kb-project-runtime-1") && strings.HasSuffix(art, ".log") {
+			sawWorkerRT = true
+			data, err := os.ReadFile(filepath.Join(bdir, art))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), "rtsecret456") {
+				t.Fatalf("secret leaked in %s: %s", art, data)
+			}
+		}
+	}
+	if !sawCorr || !sawWorkerProj || !sawWorkerRT {
+		t.Fatalf("missing expected artifacts (corr=%v proj=%v rt=%v): %v", sawCorr, sawWorkerProj, sawWorkerRT, summary.Artifacts)
+	}
+
+	// Non-KB_RUNTIME_UNEXPECTED failures must not create correlation-logs.json.
+	bdir2, _, err := WriteBundle(BundleInput{
+		ReportDir:    reportDir,
+		RunID:        "run-corr",
+		StepName:     "ordinary error step",
+		Status:       "FAIL",
+		ErrorMessage: "failed with KB_AUTH_FORBIDDEN (Correlation ID: corr-skip-1)",
+		StartedAt:    t0,
+		FinishedAt:   t0.Add(time.Second),
+		KBBin:        fakeKB,
+	})
+	if err != nil {
+		t.Fatalf("WriteBundle ordinary: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(bdir2, "correlation-logs.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected no correlation-logs.json for non-KB_RUNTIME_UNEXPECTED error, stat err=%v", err)
+	}
+}

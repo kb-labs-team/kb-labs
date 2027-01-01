@@ -127,6 +127,7 @@ scenarios:
             - config
             - show
             - --json
+          cwd: "${{ vars.registeredProjectDir }}"
         expect:
           exitCode: 0
           notContains:
@@ -143,6 +144,7 @@ scenarios:
             - defs
             - list
             - --json
+          cwd: "${{ vars.registeredProjectDir }}"
         expect:
           notContains:
             - KB_AUTH_REQUIRED
@@ -157,6 +159,7 @@ scenarios:
             - marketplace
             - list
             - --json
+          cwd: "${{ vars.registeredProjectDir }}"
         expect:
           notContains:
             - KB_AUTH_REQUIRED
