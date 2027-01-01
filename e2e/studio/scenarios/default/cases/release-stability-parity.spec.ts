@@ -39,7 +39,7 @@ test('Marketplace installed plugins shows platform-scoped plugins when project h
   await nav.getByRole('link', { name: 'Installed', exact: true }).click();
   await expect(nav.getByRole('link', { name: 'Installed', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.getByText('Plugins', { exact: true }).first().click();
-  await expect(page.getByRole('heading', { name: 'Plugins' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Platform plugins' })).toBeVisible();
   await expect(page.getByText('Platform', { exact: false }).first()).toBeVisible();
 
   expect(pageErrors).toEqual([]);

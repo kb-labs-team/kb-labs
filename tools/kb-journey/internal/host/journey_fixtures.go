@@ -357,9 +357,10 @@ func SeedSecuredAuthFixtures(
 		}
 	}
 
-	// Pending invite for S-106.2 / S-107.
+	// Pending invite for S-106.2 / S-107 (use a distinct email so the spec's
+	// own inviteEmail "invited-user@kb-labs.local" does not collide with 409).
 	if st, inv, iErr := doJSON(http.MethodPost, "/auth/invites", map[string]any{
-		"email": "invited-user@kb-labs.local",
+		"email": "seeded-pending-invite@kb-labs.local",
 		"role":  "member",
 	}); iErr == nil && st < 400 {
 		out.InviteID = extractNestedString(inv, "inviteId", "invite.inviteId", "invite.id", "id", "data.inviteId", "data.invite.id")

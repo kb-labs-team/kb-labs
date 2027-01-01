@@ -1020,7 +1020,7 @@ jobs:
           "$BIN_DIR/kb-journey" snapshot inspect --dir "$SNAP_WORK/root" --json
           t1=$(now_ms)
 
-          mapfile -t suites < <("$BIN_DIR/kb-journey" list-suites --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
+          mapfile -t suites < <("$BIN_DIR/kb-journey" list-suites --exclude-harness --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
           if [[ "${#suites[@]}" -eq 0 ]]; then
             echo "::error::kb-journey list-suites returned 0 suites." >&2
             exit 1
@@ -1206,7 +1206,7 @@ jobs:
             if [[ -n "$suite_name" ]]; then
               suites+=("$suite_name")
             fi
-          done < <("$BIN_DIR/kb-journey" list-suites --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
+          done < <("$BIN_DIR/kb-journey" list-suites --exclude-harness --json | python3 -c 'import json,sys; [print(n) for n in json.load(sys.stdin)["data"]["names"]]')
           if [[ "${#suites[@]}" -eq 0 ]]; then
             echo "::error::kb-journey list-suites returned 0 suites." >&2
             exit 1

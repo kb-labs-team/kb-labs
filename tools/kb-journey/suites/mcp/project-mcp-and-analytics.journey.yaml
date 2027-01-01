@@ -32,7 +32,7 @@ vars:
   markerA: project-alpha-event
   markerB: project-beta-event
   secondPluginId: "${{ env.KB_JOURNEY_SECOND_PLUGIN_ID }}"
-  hostLogPath: host.jsonl
+  hostLogPath: "${{ env.KB_HOST_LOG_PATH }}"
 scenarios:
   - id: project-analytics-logs-and-mcp-isolation
     name: Isolate analytics events, workflow run history, logs, and MCP catalog between Project A and Project B
@@ -50,11 +50,26 @@ scenarios:
         uses: steps/verify-health
         with:
           baseUrl: "${{ vars.baseUrl }}"
+      - id: admin-login-isolation
+        name: Authenticate admin session for MCP token minting and isolation checks
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.adminEmail }}"
+          passwordEnv: "${{ vars.adminPasswordEnv }}"
+          role: admin
+          mode: cookie
       - id: mint-local-mcp-token
         name: Mint local MCP token for project A initialization under default localMcpAuth required
         http:
           method: POST
           url: "${{ vars.baseUrl }}/auth/tokens"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.admin-login-isolation.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.admin-login-isolation.out.csrfToken }}"
           json:
             name: "journey-runtime-mcp-1"
             profile: "all"
@@ -88,6 +103,9 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/rest/analytics/events"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.admin-login-isolation.out.cookieHeader }}"
         expect:
           status: 200
           contains:
@@ -103,6 +121,9 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/workflow/runs/${{ vars.runAId }}"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.admin-login-isolation.out.cookieHeader }}"
         expect:
           status: 200
           contains:
@@ -118,6 +139,9 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectBId }}/rest/analytics/events"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.admin-login-isolation.out.cookieHeader }}"
         expect:
           status: 200
           contains:
@@ -133,6 +157,9 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectBId }}/workflow/runs/${{ vars.runBId }}"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.admin-login-isolation.out.cookieHeader }}"
         expect:
           status: 200
           contains:
@@ -147,6 +174,9 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAId }}/rest/analytics/events"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.admin-login-isolation.out.cookieHeader }}"
         expect:
           status: 200
           contains:
@@ -561,11 +591,26 @@ scenarios:
         uses: steps/verify-health
         with:
           baseUrl: "${{ vars.baseUrl }}"
+      - id: admin-login-conformance
+        name: Authenticate admin session for MCP conformance token minting
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.adminEmail }}"
+          passwordEnv: "${{ vars.adminPasswordEnv }}"
+          role: admin
+          mode: cookie
       - id: mint-local-mcp-token-conformance
         name: Mint local MCP token for Streamable HTTP conformance checks
         http:
           method: POST
           url: "${{ vars.baseUrl }}/auth/tokens"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.admin-login-conformance.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.admin-login-conformance.out.csrfToken }}"
           json:
             name: "journey-runtime-mcp-conformance"
             profile: "all"

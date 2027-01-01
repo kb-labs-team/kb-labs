@@ -1078,12 +1078,31 @@ func newRunCommand() *cobra.Command {
 						if err := seedLegacyQueuedWorkflowRun(managed, hostEnv, pID); err != nil {
 							writeJourneyWarn(cmd.ErrOrStderr(), "seed legacy-queued-run failed: %v", err)
 						}
+						if _, err := runManagedCLI(cmd.Context(), managed, hostEnv, pDir, "workflow", "run", "--workflow-id=journey-hello", "--json"); err != nil {
+							writeJourneyWarn(cmd.ErrOrStderr(), "seed workflow run for workflows-resilience failed: %v", err)
+						}
 					}
 				}
 				if suiteName == "activity" {
 					if pDir := lookupSuiteEnv(hostEnv, "KB_JOURNEY_PROJECT_DIR"); pDir != "" {
 						if err := buildAndLinkActivityFixture(cmd.Context(), managed, hostEnv, workspaceRoot, pDir); err != nil {
 							writeJourneyWarn(cmd.ErrOrStderr(), "link activity-publisher fixture failed: %v", err)
+						}
+					}
+				}
+				if mode == "local" && effectiveBaseURL != "" && (suiteName == "activity" || suiteName == "project-mcp" || suiteName == "projects-identity-scope") {
+					mcpTokenKey := strings.Join([]string{"KB", "MCP", "TOKEN"}, "_")
+					if lookupSuiteEnv(hostEnv, mcpTokenKey) == "" || lookupSuiteEnv(hostEnv, "KB_JOURNEY_ADMIN_TOKEN") == "" {
+						tok, tErr := mintLocalMCPToken(cmd.Context(), effectiveBaseURL, "journey-go-suite-"+suiteName)
+						if tErr != nil {
+							writeJourneyWarn(cmd.ErrOrStderr(), "mint local MCP token for %s failed: %v", suiteName, tErr)
+						} else {
+							if lookupSuiteEnv(hostEnv, mcpTokenKey) == "" {
+								hostEnv[mcpTokenKey] = tok
+							}
+							if lookupSuiteEnv(hostEnv, "KB_JOURNEY_ADMIN_TOKEN") == "" {
+								hostEnv["KB_JOURNEY_ADMIN_TOKEN"] = tok
+							}
 						}
 					}
 				}
@@ -1562,6 +1581,11 @@ func runShardSpecIsolated(
 	timing.Ports = append([]int(nil), specManaged.Ports...)
 
 	specEnv := specManaged.EnvMap()
+	if specManaged.PlatformRoot != "" {
+		if sess, sErr := host.NewSession(host.Config{InstallRoot: specManaged.PlatformRoot}); sErr == nil {
+			specEnv["KB_HOST_LOG_PATH"] = filepath.Join(sess.State().Dir, "host.jsonl")
+		}
+	}
 	for k, v := range securedPasswords {
 		specEnv[k] = v
 	}
@@ -1595,6 +1619,11 @@ func runShardSpecIsolated(
 			specBaseURL = specManaged.BaseURL
 			specManagedBaseURL = specManaged.BaseURL
 			specEnv = specManaged.EnvMap()
+			if specManaged.PlatformRoot != "" {
+				if sess, sErr := host.NewSession(host.Config{InstallRoot: specManaged.PlatformRoot}); sErr == nil {
+					specEnv["KB_HOST_LOG_PATH"] = filepath.Join(sess.State().Dir, "host.jsonl")
+				}
+			}
 			for k, v := range securedPasswords {
 				specEnv[k] = v
 			}
@@ -1765,15 +1794,18 @@ func runShardSpecIsolated(
 				}
 			}
 
-			// Studio live specs expect @kb-labs/agents and @kb-labs/release, which explore.json does not preinstall.
+			// Studio live, unified CLI, and foundation release-boundary specs expect
+			// @kb-labs/agents and @kb-labs/release installed at platform scope
+			// (explore.json does not preinstall them).
 			switch loadedSpec.Name {
 			case "marketplace-ux-and-adapters",
+				"marketplace-unified-cli",
 				"studio-release-train-and-parity",
 				"studio-agent-chat-experience",
 				"studio-responsive-i18n-and-plugins",
 				"installer-lifecycle-and-boundaries":
 				for _, pkg := range []string{"@kb-labs/agents", "@kb-labs/release"} {
-					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "marketplace", "install", pkg, "--scope", "project", "--json"); iErr != nil {
+					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "install", pkg, "--scope", "platform", "--json"); iErr != nil {
 						writeJourneyWarn(opts.ErrOut, "seed %s for %s failed: %v", pkg, loadedSpec.Name, iErr)
 					}
 				}
@@ -1787,6 +1819,9 @@ func runShardSpecIsolated(
 			if specReferencesEnv(loadedSpec, loadedSteps, k) {
 				if failDir, failID, fErr := host.CreateLocalFailingPlugin(specManaged.WorkDir); fErr == nil {
 					if _, lErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "link", "--scope", "platform", "--link", failDir, "--external", "--json"); lErr == nil {
+						if _, tErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "trust", "grant", failID, "--scope", "platform", "--json"); tErr != nil {
+							writeJourneyWarn(opts.ErrOut, "trust grant %s for %s failed: %v", failID, loadedSpec.Name, tErr)
+						}
 						specEnv["KB_JOURNEY_FAILING_PLUGIN_ID"] = failID
 					}
 				}
@@ -2025,7 +2060,8 @@ func newListShardsCommand() *cobra.Command {
 }
 
 func newListSuitesCommand() *cobra.Command {
-	return &cobra.Command{
+	var excludeHarness bool
+	cmd := &cobra.Command{
 		Use:   "list-suites",
 		Short: "List runnable registered Go builtinSuites (excluding smoke)",
 		RunE: func(_ *cobra.Command, _ []string) error {
@@ -2033,6 +2069,9 @@ func newListSuitesCommand() *cobra.Command {
 			names := make([]string, 0, len(suites))
 			for name := range suites {
 				if name == "smoke" {
+					continue
+				}
+				if excludeHarness && isWorkspaceHarnessGoSuite(name) {
 					continue
 				}
 				names = append(names, name)
@@ -2043,6 +2082,17 @@ func newListSuitesCommand() *cobra.Command {
 				"names": names,
 			})
 		},
+	}
+	cmd.Flags().BoolVar(&excludeHarness, "exclude-harness", false, "Exclude compiled-workspace harness suites (release:false)")
+	return cmd
+}
+
+func isWorkspaceHarnessGoSuite(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "auth-cli-sso-and-proxy", "auth-transactions-recovery-and-streams":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -2497,6 +2547,46 @@ func seedLegacyQueuedWorkflowRun(managed *host.ManagedHost, hostEnv map[string]s
 		return err
 	}
 	return os.WriteFile(runPath, append(raw, '\n'), 0o600)
+}
+
+func mintLocalMCPToken(ctx context.Context, baseURL, name string) (string, error) {
+	endpoint := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/auth/tokens"
+	payload, err := json.Marshal(map[string]string{
+		"name":    name,
+		"profile": "all",
+		"purpose": "mcp",
+	})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("POST /auth/tokens: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("POST /auth/tokens returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "", fmt.Errorf("decode /auth/tokens response: %w", err)
+	}
+	if tok, ok := doc["token"].(string); ok && strings.TrimSpace(tok) != "" {
+		return strings.TrimSpace(tok), nil
+	}
+	if data, ok := doc["data"].(map[string]any); ok {
+		if tok, ok := data["token"].(string); ok && strings.TrimSpace(tok) != "" {
+			return strings.TrimSpace(tok), nil
+		}
+	}
+	return "", fmt.Errorf("/auth/tokens returned no token field")
 }
 
 func buildAndLinkActivityFixture(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string, workspaceRoot, projectDir string) error {
