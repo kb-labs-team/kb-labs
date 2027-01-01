@@ -82,26 +82,32 @@ describe('@kb-labs/ops config loading', () => {
   });
 
   // case: S-379.1
-  it('loads ops config from plugins.ops when direct section is absent', async () => {
+  it('queries only the permitted ops config section and never falls back to plugins', async () => {
     mocks.useConfig.mockImplementation(async (section?: string) => {
-      if (section === 'ops') {
-        return undefined;
-      }
       if (section === 'plugins') {
-        return {
-          ops: {
-            hosts: [],
-            buckets: [],
-            endpoints: [{ id: 'health', url: 'https://api.example.test/health' }],
-          },
-        };
+        throw new Error("Config section 'plugins' is not permitted; only 'ops' is allowed");
       }
       return undefined;
     });
 
+    await expect(loadOpsConfig()).rejects.toMatchObject({
+      code: 'OPS_CONFIG_MISSING',
+    });
+    expect(mocks.useConfig).toHaveBeenCalledTimes(1);
+    expect(mocks.useConfig).toHaveBeenCalledWith('ops');
+  });
+
+  // case: S-379.5
+  it('loads an empty ops config section cleanly so unknown host selection returns OPS_HOST_NOT_FOUND', async () => {
+    mocks.useConfig.mockResolvedValue({ hosts: [], buckets: [], endpoints: [] });
     const cfg = await loadOpsConfig();
-    expect(cfg.endpoints).toHaveLength(1);
-    expect(cfg.endpoints[0]?.id).toBe('health');
+    const { selectHosts } = await import('../src/core/config-loader.js');
+    expect(() => selectHosts(cfg, 'nonexistent-journey-host')).toThrow(OpsError);
+    try {
+      selectHosts(cfg, 'nonexistent-journey-host');
+    } catch (err) {
+      expect(err).toMatchObject({ code: 'OPS_HOST_NOT_FOUND' });
+    }
   });
 
   // case: S-379.1

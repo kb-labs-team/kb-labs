@@ -37,7 +37,7 @@ export async function loginAdmin(request: APIRequestContext): Promise<void> {
     const healthRes = await request.get(`${GATEWAY}/health/auth`).catch(() => null)
     if (healthRes?.ok()) {
       const health = await healthRes.json().catch(() => null) as { ok?: unknown; authEnabled?: unknown } | null
-      if (health?.ok === true && health.authEnabled === false) {
+      if (health?.authEnabled === false) {
         return
       }
     }

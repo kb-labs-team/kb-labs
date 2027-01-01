@@ -1,7 +1,7 @@
-import { defineCommand, handleError, type CLIInput, type PluginCommandContextV3 } from '@kb-labs/sdk';
+import { AdapterUnavailableError, defineCommand, handleError, useLLM, type CLIInput, type PluginCommandContextV3 } from '@kb-labs/sdk';
 import type { CommandResult } from '@kb-labs/sdk';
 import { QueryRequestSchema, type AskFlags, type AgentResponse } from '../../contracts/index.js';
-import { buildMind } from '../../platform';
+import { buildMind, loadConfig } from '../../platform';
 
 type AskResult = CommandResult<AgentResponse>;
 
@@ -21,6 +21,11 @@ export default defineCommand<unknown, CLIInput<AskFlags>, AgentResponse>({
           mode: flags.mode,
           snippet: flags.snippet,
         });
+        const config = await loadConfig();
+        const mode = req.mode ?? 'auto';
+        if (config.modes[mode].useLLM && !useLLM()) {
+          throw new AdapterUnavailableError('llm', 'not-configured');
+        }
         const mind = await buildMind(ctx.cwd);
         const res = await mind.ask(req);
 

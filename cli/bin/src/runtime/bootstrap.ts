@@ -104,6 +104,8 @@ export function createUnknownCommandError(
     message: `Unknown command: ${input}`,
     ...(failedPlugins.length > 0 ? {
       hint: `Enabled plugin ${failedPlugins.map(item => `${item.pluginId} (${item.code})`).join(', ')} failed to load. ${nextStep} Then retry; run "${cliBinaryName} --help" to review commands.`,
+    } : suggestions.length > 0 ? {
+      hint: `Did you mean: ${suggestions.map(s => `${cliBinaryName} ${s}`).join(', ')}? Run "${cliBinaryName} --help" to list available commands.`,
     } : {}),
     details: {
       command: input,

@@ -46,19 +46,12 @@ export function assertSafeSince(value: string): string {
 }
 
 export async function loadOpsConfig(): Promise<OpsConfig> {
-  const direct = await useConfig<unknown>('ops');
-  let raw = direct;
-  if (raw === undefined || raw === null) {
-    const pluginsSection = await useConfig<Record<string, unknown>>('plugins');
-    if (pluginsSection && typeof pluginsSection === 'object' && 'ops' in pluginsSection) {
-      raw = pluginsSection['ops'];
-    }
-  }
+  const raw = await useConfig<OpsConfig>('ops');
   if (raw === undefined || raw === null) {
     throw new OpsError(
       'OPS_CONFIG_MISSING',
       'No "ops" configuration section found in kb.config.jsonc.',
-      'Add a "plugins.ops" block with hosts, buckets, and/or endpoints referencing environment variables for secrets.',
+      'Add an "ops" configuration section with hosts, buckets, and/or endpoints referencing environment variables for secrets.',
     );
   }
   const parsed = OpsConfigSchema.safeParse(raw);

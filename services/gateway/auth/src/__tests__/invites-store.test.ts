@@ -103,7 +103,10 @@ describe('createInvite', () => {
         createdBy: 'admin-1',
         ttlMs: HOUR,
       }),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      code: 'KB_UPDATE_CONFLICT',
+      httpStatus: 409,
+    });
   });
 
   it('allows a new invite for the same email in a different tenant', async () => {
