@@ -535,6 +535,15 @@ func exportMapScalars(out map[string]any, doc map[string]any) {
 				}
 			}
 		}
+		if nested, ok := data["data"].(map[string]any); ok {
+			if logs, ok := nested["logs"].([]any); ok && len(logs) > 0 {
+				if firstLog, ok := logs[0].(map[string]any); ok {
+					if execID, ok := firstLog["executionId"].(string); ok && strings.TrimSpace(execID) != "" {
+						setIfAllowed("executionId", strings.TrimSpace(execID))
+					}
+				}
+			}
+		}
 	}
 	if projectID := extractProjectIDFromDoc(doc); projectID != "" {
 		setIfAllowed("projectId", projectID)

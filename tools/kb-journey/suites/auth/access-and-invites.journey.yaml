@@ -102,6 +102,8 @@ scenarios:
         cli:
           allowNonZero: true
           command: "${{ vars.kbBin }}"
+          env:
+            KB_HOME: "${{ env.KB_JOURNEY_MEMBER_KB_HOME }}"
           args:
             - auth
             - reset-link
@@ -320,7 +322,22 @@ scenarios:
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-member-disabled
+        name: Confirm member status is disabled in GET /auth/users
+        cases:
+          - S-106.5
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users"
+          headers:
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
           contains:
+            - "${{ vars.memberEmail }}"
             - disabled
           noSecret: true
       - id: disabled-member-rejected
@@ -349,9 +366,33 @@ scenarios:
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-member-enabled
+        name: Confirm member status is active in GET /auth/users
+        cases:
+          - S-106.5
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users"
+          headers:
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
           contains:
+            - "${{ vars.memberEmail }}"
             - active
           noSecret: true
+      - id: member-login-after-enable
+        name: Acquire fresh member session after re-enable (disabling revoked the prior session)
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.memberEmail }}"
+          passwordEnv: "${{ vars.memberPasswordEnv }}"
+          role: member
+          mode: secured
       - id: promote-member-to-admin
         name: Change active member role to org-admin via canonical PUT /auth/users/:id/roles
         cases:
@@ -382,7 +423,7 @@ scenarios:
           method: GET
           url: "${{ vars.baseUrl }}/auth/permissions"
           headers:
-            Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
+            Authorization: "Bearer ${{ steps.member-login-after-enable.out.token }}"
         expect:
           status: 200
           contains:
@@ -418,7 +459,7 @@ scenarios:
           method: GET
           url: "${{ vars.baseUrl }}/auth/permissions"
           headers:
-            Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
+            Authorization: "Bearer ${{ steps.member-login-after-enable.out.token }}"
         expect:
           status: 200
           notContains:

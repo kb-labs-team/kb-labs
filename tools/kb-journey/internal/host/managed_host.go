@@ -343,6 +343,9 @@ func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedH
 			cleanupOnErr()
 			return nil, fmt.Errorf("rebind cloned kb shim: %w", err)
 		}
+		if err := provisionClonedLauncherShim(installRoot, activePlatformRoot, cfg.Env); err != nil {
+			fmt.Fprintf(os.Stderr, "[kb-journey] warn: provision cloned launcher shim failed: %v\n", err)
+		}
 		if err := rebindClonedWorkspaceOverrides(platformRoot, activePlatformRoot); err != nil {
 			cleanupOnErr()
 			return nil, fmt.Errorf("rebind cloned workspace overrides: %w", err)
@@ -927,10 +930,21 @@ func rebindClonedReceiptHealthURL(activePlatformRoot, baseURL string) error {
 		return nil
 	}
 	wantHealthURL := strings.TrimRight(strings.TrimSpace(baseURL), "/") + "/health"
-	if cur, _ := hostCfg["healthUrl"].(string); cur == wantHealthURL {
+	wantOrigin := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	changed := false
+	if cur, _ := hostCfg["healthUrl"].(string); cur != wantHealthURL {
+		hostCfg["healthUrl"] = wantHealthURL
+		changed = true
+	}
+	if reqCfg, ok := plan["request"].(map[string]any); ok {
+		if curGW, _ := reqCfg["gatewayUrl"].(string); strings.TrimSpace(curGW) != "" && curGW != wantOrigin {
+			reqCfg["gatewayUrl"] = wantOrigin
+			changed = true
+		}
+	}
+	if !changed {
 		return nil
 	}
-	hostCfg["healthUrl"] = wantHealthURL
 	encoded, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", receiptPath, err)
@@ -1041,6 +1055,54 @@ func rebindClonedKBShim(installRoot, activePlatformRoot string) error {
 		return fmt.Errorf("stat cloned kb shim %s: %w", shimPath, err)
 	}
 	return createshim.EnsureVersionTarget(layout.InstallRoot(), versionRoot)
+}
+
+// provisionClonedLauncherShim copies the active kb-create binary into
+// <installRoot>/bin/kb-create and creates an owned sibling `kb` shim inside
+// the disposable clone so `kb-create doctor` validates an owned launcher shim
+// without mutating the shared CI $BIN_DIR.
+func provisionClonedLauncherShim(installRoot, activePlatformRoot string, overlay map[string]string) error {
+	src := firstNonEmpty(overlay["KB_CREATE_BIN"], os.Getenv("KB_CREATE_BIN"))
+	if src == "" {
+		found, err := exec.LookPath("kb-create")
+		if err != nil {
+			return nil
+		}
+		src = found
+	}
+	srcInfo, err := os.Stat(src)
+	if err != nil || !srcInfo.Mode().IsRegular() {
+		return nil
+	}
+	binDir := filepath.Join(installRoot, "bin")
+	if err := os.MkdirAll(binDir, 0o750); err != nil {
+		return err
+	}
+	dst := filepath.Join(binDir, "kb-create")
+	if err := copyFileExact(src, dst, srcInfo.Mode().Perm()); err != nil {
+		return err
+	}
+	if _, err := createshim.Ensure(dst, activePlatformRoot); err != nil {
+		return err
+	}
+	return nil
+}
+
+func copyFileExact(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 var sealedCacheOverrideRe = regexp.MustCompile(`^file:(?:.+/)?(\.kb/v2|state)/cache/(packages|marketplace/packages)/([a-f0-9]{64}\.tgz)$`)
@@ -1492,6 +1554,9 @@ func buildManagedEnvMap(
 		}
 	}
 	pathParts = append(pathParts, filepath.Join(installRoot, "current", ".kb", "v2", "bin"))
+	if _, statErr := os.Stat(filepath.Join(installRoot, "bin", "kb-create")); statErr == nil {
+		pathParts = append(pathParts, filepath.Join(installRoot, "bin"))
+	}
 	if sysPath := os.Getenv("PATH"); sysPath != "" {
 		pathParts = append(pathParts, sysPath)
 	}

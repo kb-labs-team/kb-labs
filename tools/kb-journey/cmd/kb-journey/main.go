@@ -5,7 +5,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -373,7 +375,11 @@ func generateEphemeralPassword() (string, error) {
 	return "Kb!" + hex.EncodeToString(buf), nil
 }
 
-func enableSecuredHostConfig(platformRoot string) error {
+func enableSecuredHostConfig(platformRoot string, adminEmails ...string) error {
+	adminEmail := "admin@kb-labs.local"
+	if len(adminEmails) > 0 && strings.TrimSpace(adminEmails[0]) != "" {
+		adminEmail = strings.TrimSpace(adminEmails[0])
+	}
 	installRoot := platformRoot
 	if filepath.Base(platformRoot) == "current" {
 		installRoot = filepath.Dir(platformRoot)
@@ -423,8 +429,10 @@ func enableSecuredHostConfig(platformRoot string) error {
 		if bootCfg == nil {
 			bootCfg = make(map[string]any)
 		}
-		if _, hasEmail := bootCfg["adminEmail"]; !hasEmail {
-			bootCfg["adminEmail"] = "admin@kb-labs.local"
+		if len(adminEmails) > 0 && strings.TrimSpace(adminEmails[0]) != "" {
+			bootCfg["adminEmail"] = adminEmail
+		} else if _, hasEmail := bootCfg["adminEmail"]; !hasEmail {
+			bootCfg["adminEmail"] = adminEmail
 		}
 		authCfg["bootstrap"] = bootCfg
 		gwCfg["auth"] = authCfg
@@ -1082,6 +1090,9 @@ func newRunCommand() *cobra.Command {
 				if regURL := strings.TrimSpace(os.Getenv("KB_TEST_REGISTRY_URL")); regURL != "" && strings.TrimSpace(hostEnv["KB_TEST_REGISTRY_URL"]) == "" {
 					hostEnv["KB_TEST_REGISTRY_URL"] = regURL
 				}
+				if managed.HostLogPath != "" && lookupSuiteEnv(hostEnv, "KB_HOST_STDOUT_LOG") == "" {
+					hostEnv["KB_HOST_STDOUT_LOG"] = managed.HostLogPath
+				}
 				if lookupSuiteEnv(hostEnv, "KB_JOURNEY_PROJECT_DIR") == "" && lookupSuiteEnv(hostEnv, "KB_PROJECT_ROOT") == "" {
 					projDir, projID, err := provisionIsolatedSuiteProject(cmd.Context(), managed, hostEnv)
 					if err != nil {
@@ -1626,6 +1637,9 @@ func runShardSpecIsolated(
 			specEnv["KB_HOST_LOG_PATH"] = filepath.Join(sess.State().Dir, "host.jsonl")
 		}
 	}
+	if specManaged.HostLogPath != "" {
+		specEnv["KB_HOST_STDOUT_LOG"] = specManaged.HostLogPath
+	}
 	for k, v := range securedPasswords {
 		specEnv[k] = v
 	}
@@ -1663,6 +1677,9 @@ func runShardSpecIsolated(
 				if sess, sErr := host.NewSession(host.Config{InstallRoot: specManaged.PlatformRoot}); sErr == nil {
 					specEnv["KB_HOST_LOG_PATH"] = filepath.Join(sess.State().Dir, "host.jsonl")
 				}
+			}
+			if specManaged.HostLogPath != "" {
+				specEnv["KB_HOST_STDOUT_LOG"] = specManaged.HostLogPath
 			}
 			for k, v := range securedPasswords {
 				specEnv[k] = v
@@ -1723,6 +1740,16 @@ func runShardSpecIsolated(
 		if seedRes.VasyaPATToken != "" {
 			specEnv["KB_JOURNEY_VASYA_PAT_TOKEN"] = seedRes.VasyaPATToken
 		}
+		if specManaged.WorkDir != "" {
+			memberKBHome := filepath.Join(specManaged.WorkDir, "member-kb-home")
+			if mkErr := os.MkdirAll(memberKBHome, 0o750); mkErr == nil {
+				if authErr := host.AuthenticateCLISession(ctx, specBaseURL, memberKBHome, "member@kb-labs.local", memberPass); authErr != nil {
+					writeJourneyWarn(opts.ErrOut, "AuthenticateCLISession(member) for %s: %v", loadedSpec.Name, authErr)
+				} else {
+					specEnv["KB_JOURNEY_MEMBER_KB_HOME"] = memberKBHome
+				}
+			}
+		}
 	}
 
 	// Provision isolated tenant-b CoW ManagedHost when required by audit-and-actor-logs.
@@ -1746,7 +1773,7 @@ func runShardSpecIsolated(
 					_ = tenantB.Close(tc)
 					cancel()
 				}()
-				if err := enableSecuredHostConfig(tenantB.PlatformRoot); err == nil && tenantB.CanStart() {
+				if err := enableSecuredHostConfig(tenantB.PlatformRoot, "admin@tenant-b.local"); err == nil && tenantB.CanStart() {
 					if startErr := tenantB.Start(ctx); startErr == nil {
 						specEnv["KB_JOURNEY_TENANT_B_BASE_URL"] = tenantB.BaseURL
 					}
@@ -1841,8 +1868,13 @@ func runShardSpecIsolated(
 			// @kb-labs/agents and @kb-labs/release installed at platform scope
 			// (explore.json does not preinstall them).
 			switch loadedSpec.Name {
+			case "marketplace-unified-cli":
+				for _, pkg := range []string{"@kb-labs/agents", "@kb-labs/release", "@kb-labs/marketplace-registry"} {
+					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "install", pkg, "--scope", "platform", "--json"); iErr != nil {
+						writeJourneyWarn(opts.ErrOut, "seed %s for %s failed: %v", pkg, loadedSpec.Name, iErr)
+					}
+				}
 			case "marketplace-ux-and-adapters",
-				"marketplace-unified-cli",
 				"studio-release-train-and-parity",
 				"studio-agent-chat-experience",
 				"studio-responsive-i18n-and-plugins",
@@ -2595,6 +2627,9 @@ func seedLegacyQueuedWorkflowRun(managed *host.ManagedHost, hostEnv map[string]s
 		filepath.Join(kbHome, "state", relRunPath),
 		filepath.Join(kbHome, "state", projectID, relRunPath),
 		filepath.Join(kbHome, "state", projectID, "storage", relRunPath),
+		filepath.Join(managed.PlatformRoot, "state", "home", "state", relRunPath),
+		filepath.Join(managed.PlatformRoot, "state", "home", "state", projectID, relRunPath),
+		filepath.Join(managed.PlatformRoot, "state", "home", "state", projectID, "storage", relRunPath),
 	}
 	if home := lookupSuiteEnv(hostEnv, "HOME"); home != "" {
 		targets = append(targets, filepath.Join(home, "state", projectID, relRunPath))
@@ -2742,6 +2777,30 @@ func seedInstallerFixtureFiles(workspaceRoot, workDir string, specEnv map[string
 			raw, _ := json.MarshalIndent(fallback, "", "  ")
 			if wErr := os.WriteFile(indexDst, append(raw, '\n'), 0o600); wErr == nil {
 				cleanups = append(cleanups, func() { _ = os.Remove(indexDst) })
+			}
+		}
+	}
+	// Ensure release-index.json has a valid detached Ed25519 signature when
+	// unsigned candidate artifacts omit release-index.json.sig and no trusted
+	// public key is configured (real signature verification remains enabled).
+	indexSigDst := indexDst + ".sig"
+	if _, sigErr := os.Stat(indexSigDst); os.IsNotExist(sigErr) {
+		if lookupSuiteEnv(specEnv, "KB_CREATE_RELEASE_INDEX_PUBLIC_KEY") == "" {
+			if idxBytes, rErr := os.ReadFile(indexDst); rErr == nil {
+				pub, priv, genErr := ed25519.GenerateKey(rand.Reader)
+				if genErr == nil {
+					sig := ed25519.Sign(priv, idxBytes)
+					encodedSig := base64.StdEncoding.EncodeToString(sig) + "\n"
+					encodedPub := base64.StdEncoding.EncodeToString(pub)
+					if wErr := os.WriteFile(indexSigDst, []byte(encodedSig), 0o600); wErr == nil {
+						cleanups = append(cleanups, func() { _ = os.Remove(indexSigDst) })
+						pubDst := filepath.Join(workspaceRoot, "release-index.pub")
+						if pwErr := os.WriteFile(pubDst, []byte(encodedPub+"\n"), 0o600); pwErr == nil {
+							cleanups = append(cleanups, func() { _ = os.Remove(pubDst) })
+						}
+						specEnv["KB_CREATE_RELEASE_INDEX_PUBLIC_KEY"] = encodedPub
+					}
+				}
 			}
 		}
 	}

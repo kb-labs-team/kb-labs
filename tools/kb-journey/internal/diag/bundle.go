@@ -157,6 +157,11 @@ func WriteBundle(in BundleInput) (string, Summary, error) {
 		}
 
 		residuePath := filepath.Join(in.HostStateDir, "host.log")
+		if _, statErr := os.Stat(residuePath); os.IsNotExist(statErr) && in.Env != nil {
+			if alt := strings.TrimSpace(in.Env["KB_HOST_STDOUT_LOG"]); alt != "" {
+				residuePath = alt
+			}
+		}
 		if data, readErr := readTail(residuePath, tailLimit); readErr == nil && len(data) > 0 {
 			redacted := RedactText(string(data), in.Env, in.ExtraSecrets...)
 			if err := writeFileAtomic(filepath.Join(dir, "host-residue.log"), []byte(redacted), 0o600); err != nil {
