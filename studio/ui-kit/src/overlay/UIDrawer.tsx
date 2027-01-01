@@ -72,6 +72,9 @@ export function UIDrawer({
   onClose,
   title,
   zIndex = UI_OVERLAY_Z_INDEX.drawer,
+  'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledby,
+  drawerRender,
   children,
   ...props
 }: UIDrawerProps) {
@@ -462,9 +465,27 @@ export function UIDrawer({
       : (height ?? 'auto'))
     : height;
 
+  const shouldSuppressAutoLabelledBy = Boolean(ariaLabel) && !ariaLabelledby;
+  const resolvedDrawerRender = React.useMemo<AntDrawerProps['drawerRender']>(() => {
+    if (!shouldSuppressAutoLabelledBy) {
+      return drawerRender;
+    }
+    return (node) => {
+      const stripped = React.isValidElement(node)
+        ? React.cloneElement(node as React.ReactElement<Record<string, unknown>>, {
+          'aria-labelledby': undefined,
+        })
+        : node;
+      return drawerRender ? drawerRender(stripped) : stripped;
+    };
+  }, [shouldSuppressAutoLabelledBy, drawerRender]);
+
   return (
     <AntDrawer
       {...props}
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledby}
+      drawerRender={resolvedDrawerRender}
       open={open}
       onClose={onClose}
       title={renderedTitle}
