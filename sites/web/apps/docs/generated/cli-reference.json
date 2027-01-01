@@ -3,7 +3,7 @@
     "cli/commands/src/commands/system",
     "services/workflow/contracts/src/service-commands.ts"
   ],
-  "totalCommands": 97,
+  "totalCommands": 99,
   "groups": [
     {
       "group": "auth",
@@ -1590,6 +1590,37 @@
           "source": "cli/commands/src/commands/system/quotas/boost.ts"
         },
         {
+          "name": "quotas explain",
+          "description": "Explain effective pricing resolution for a model and provider",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "model",
+              "type": "string",
+              "description": "Concrete model identifier"
+            },
+            {
+              "name": "provider",
+              "type": "string",
+              "description": "Provider key (default: *)"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "description": "Resource: llm or embeddings"
+            }
+          ],
+          "examples": [
+            "kb quotas pricing explain --resource llm --provider openai --model gpt-4o-mini",
+            "kb quotas pricing explain --resource embeddings --model text-embedding-3-small --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/pricing.ts"
+        },
+        {
           "name": "quotas list",
           "description": "List configured quota policies",
           "flags": [
@@ -1649,6 +1680,69 @@
           "source": "cli/commands/src/commands/system/quotas/reconcile.ts"
         },
         {
+          "name": "quotas reset",
+          "description": "Reset or delete pricing override(s)",
+          "flags": [
+            {
+              "name": "all",
+              "type": "boolean",
+              "description": "Reset all operator pricing overrides atomically"
+            },
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Preview reset impact without applying"
+            },
+            {
+              "name": "expected-revision",
+              "type": "string",
+              "description": "Optimistic concurrency catalog revision"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "mode",
+              "type": "string",
+              "description": "remove_override | restore_builtin | delete"
+            },
+            {
+              "name": "model",
+              "type": "string",
+              "description": "Exact model identifier"
+            },
+            {
+              "name": "pattern",
+              "type": "string",
+              "description": "Prefix pattern"
+            },
+            {
+              "name": "provider",
+              "type": "string",
+              "description": "Provider key (default: *)"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "description": "Resource: llm or embeddings"
+            },
+            {
+              "name": "yes",
+              "type": "boolean",
+              "description": "Confirm --all non-interactively"
+            }
+          ],
+          "examples": [
+            "kb quotas pricing reset --resource llm --provider openai --model gpt-4o-mini",
+            "kb quotas pricing reset --resource llm --model gpt-4o --mode restore_builtin",
+            "kb quotas pricing reset --all --dry-run",
+            "kb quotas pricing reset --all --yes"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/pricing.ts"
+        },
+        {
           "name": "quotas reset-window",
           "description": "Reset the active accounting window for a quota policy",
           "flags": [
@@ -1671,70 +1765,95 @@
         },
         {
           "name": "quotas set",
-          "description": "Create or update a quota policy",
+          "description": "Set or override a model or embedding tariff (USD per 1M tokens)",
           "flags": [
+            {
+              "name": "cache-write-1h",
+              "type": "string",
+              "description": "1h cache write rate (USD per 1M)"
+            },
+            {
+              "name": "cache-write-5m",
+              "type": "string",
+              "description": "5m cache write rate (USD per 1M)"
+            },
+            {
+              "name": "cached-input",
+              "type": "string",
+              "description": "Cached input read rate (USD per 1M)"
+            },
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Preview impact without saving"
+            },
+            {
+              "name": "expected-revision",
+              "type": "string",
+              "description": "Optimistic concurrency catalog revision"
+            },
+            {
+              "name": "free",
+              "type": "boolean",
+              "description": "Mark explicitly free ($0 monetary charge; token/RPM limits still apply)"
+            },
+            {
+              "name": "input",
+              "type": "string",
+              "description": "Input token rate (USD per 1M)"
+            },
             {
               "name": "json",
               "type": "boolean",
               "description": "Output in JSON format"
             },
             {
-              "name": "limit",
+              "name": "model",
               "type": "string",
-              "description": "Limit in human units ($25, 10GiB, 250k) or canonical nano/bytes/count"
+              "description": "Exact model identifier (mutually exclusive with --pattern)"
             },
             {
-              "name": "max-fallback-rate",
+              "name": "note",
               "type": "string",
-              "description": "Max fallback rate in USD per 1M tokens when --unpriced=configured_max_rate"
+              "description": "Optional operator note"
             },
             {
-              "name": "metric",
+              "name": "output",
               "type": "string",
-              "description": "Canonical quota metric ID (e.g. ai.cost_nano_usd, storage.stored_bytes)"
+              "description": "Output token rate (USD per 1M, required for paid LLM)"
             },
             {
-              "name": "mode",
+              "name": "pattern",
               "type": "string",
-              "description": "Enforcement mode: hard or warn"
+              "description": "Literal prefix pattern ending in * (mutually exclusive with --model)"
             },
             {
-              "name": "project",
+              "name": "provider",
               "type": "string",
-              "description": "Project ID (routes to /api/v1/projects/:projectId/quotas)"
+              "description": "Provider key (default: *)"
             },
             {
-              "name": "scope",
+              "name": "reasoning-output",
               "type": "string",
-              "description": "Target scope type"
+              "description": "Reasoning output rate (USD per 1M)"
             },
             {
-              "name": "scope-id",
+              "name": "resource",
               "type": "string",
-              "description": "Target scope entity ID (user, automation, app, project, etc.)"
+              "description": "Resource: llm or embeddings"
             },
             {
-              "name": "thresholds",
-              "type": "string",
-              "description": "Comma-separated alert percentages (e.g. 50,80,100)"
-            },
-            {
-              "name": "unpriced",
-              "type": "string",
-              "description": "Unpriced model policy"
-            },
-            {
-              "name": "window",
-              "type": "string",
-              "description": "UTC accounting window"
+              "name": "yes",
+              "type": "boolean",
+              "description": "Confirm broad free prefix rules non-interactively"
             }
           ],
           "examples": [
-            "kb quotas set --metric ai.cost_nano_usd --limit \"$25\" --window day --mode hard",
-            "kb quotas set --metric storage.stored_bytes --limit 10GiB --window gauge --project proj-alpha",
-            "kb quotas set --metric vectorStore.stored_vectors --limit 250k --window gauge --thresholds 50,80,100 --json"
+            "kb quotas pricing set --resource llm --provider openai --model gpt-4o-mini --input 0.15 --output 0.60",
+            "kb quotas pricing set --resource llm --provider ollama --pattern \"ollama/*\" --free --yes",
+            "kb quotas pricing set --resource embeddings --model custom-embed-v1 --input 0.05"
           ],
-          "source": "cli/commands/src/commands/system/quotas/set.ts"
+          "source": "cli/commands/src/commands/system/quotas/pricing.ts"
         },
         {
           "name": "quotas status",

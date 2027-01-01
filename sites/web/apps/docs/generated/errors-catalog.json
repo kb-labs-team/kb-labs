@@ -1,7 +1,7 @@
 {
   "source": "core/platform/src/error-envelope/errors.catalog.json",
   "version": 1,
-  "totalCodes": 340,
+  "totalCodes": 343,
   "environmentVariables": [
     "KB_API_TOKEN",
     "KB_AUTH_NO_BROWSER",
@@ -2530,6 +2530,36 @@
           "httpStatus": 400,
           "message": "The quota receipt correction is invalid and was rejected with zero balance mutation.",
           "hint": "Ensure the signed adjustment keeps the receipt total non-negative and matches the expected correction epoch."
+        },
+        {
+          "code": "KB_QUOTA_INVALID_PRICING_RATE",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The model pricing rule is invalid: {reason}",
+          "hint": "Supply base-10 USD decimal strings per 1M tokens (0 to 10000, up to 9 fractional digits) and a valid model identifier or prefix pattern (at least 2 literal characters before trailing *)."
+        },
+        {
+          "code": "KB_QUOTA_PRICING_PRECONDITION_FAILED",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 412,
+          "message": "Pricing catalog revision mismatch: expected {expectedRevision}, current is {currentRevision}.",
+          "hint": "Reload the pricing catalog and retry the mutation with the latest If-Match or expectedRevision value."
+        },
+        {
+          "code": "KB_QUOTA_PRICING_REVISION_CONFLICT",
+          "stage": "preflight",
+          "severity": "warning",
+          "retryable": true,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "Pricing catalog changed during admission (expected {expectedRevision}, current {currentRevision}).",
+          "hint": "Refresh the compiled pricing snapshot and retry admission."
         },
         {
           "code": "KB_QUOTA_UNPRICED_MODEL",
