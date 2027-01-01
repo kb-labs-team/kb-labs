@@ -33,8 +33,8 @@ vars:
   smokeReaderPassword: "${{ env.KB_JOURNEY_SMOKE_READER_PASSWORD }}"
   secretFlagValue: "audit-secret-flag-sentinel-not-for-logs"
   mcpSecretArg: "audit-mcp-arg-sentinel-not-for-logs"
-  projectAlphaId: project-alpha
-  projectBetaId: project-beta
+  projectAlphaId: "${{ env.KB_JOURNEY_PROJECT_ALPHA_CLI_ID }}"
+  projectBetaId: "${{ env.KB_STUDIO_PROJECT_B_ID }}"
   projectAlphaDir: "${{ env.KB_JOURNEY_PROJECT_ALPHA_DIR }}"
   cliHome: "${{ env.KB_JOURNEY_CLI_HOME }}"
   cliKbHome: "${{ env.KB_HOME }}"

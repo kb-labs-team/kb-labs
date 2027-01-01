@@ -552,3 +552,193 @@ export default manifest;
 	}
 	return pluginDir, pluginID, nil
 }
+
+// CreateJourneyWorkflowCommandPlugin writes a real kb.plugin/3 plugin package
+// `@kb-labs/journey-workflow-command` exposing `journey workflow fail` for
+// S-029.4 and S-270.6 workflow command failure diagnostics checks.
+func CreateJourneyWorkflowCommandPlugin(baseDir string) (pluginDir, pluginID string, err error) {
+	pluginID = "@kb-labs/journey-workflow-command"
+	pluginDir = filepath.Join(baseDir, "journey-workflow-command-plugin")
+	distDir := filepath.Join(pluginDir, "dist")
+	commandsDir := filepath.Join(distDir, "commands")
+	if err := os.MkdirAll(commandsDir, 0o750); err != nil {
+		return "", "", err
+	}
+	pkgJSON := `{
+  "name": "@kb-labs/journey-workflow-command",
+  "version": "1.0.0",
+  "type": "module",
+  "kb": { "manifest": "./dist/manifest.js" }
+}
+`
+	manifestJS := `export const manifest = {
+  schema: 'kb.plugin/3',
+  id: '@kb-labs/journey-workflow-command',
+  version: '1.0.0',
+  permissions: {},
+  cli: {
+    commands: [
+      {
+        path: 'journey workflow fail',
+        describe: 'Emit structured failure diagnostics and partial outputs for workflow tests',
+        handler: './commands/fail.js'
+      }
+    ]
+  }
+};
+export default manifest;
+`
+	manifestJSON := `{"schema":"kb.plugin/3","id":"@kb-labs/journey-workflow-command","version":"1.0.0","permissions":{},"cli":{"commands":[{"path":"journey workflow fail","describe":"Emit structured failure diagnostics and partial outputs for workflow tests","handler":"./commands/fail.js"}]}}`
+	failJS := `export default {
+  async execute(ctx) {
+    ctx?.platform?.logger?.error?.('A reported check failed.', {
+      code: 'JOURNEY_COMMAND_FAILED',
+      path: 'report.txt',
+    });
+    const envelope = {
+      code: 'KB_RUNTIME_COMMAND_FAILED',
+      message: 'A reported check failed.',
+      hint: 'Inspect the journey command output.',
+      retryable: false,
+      diagnostics: [
+        {
+          code: 'JOURNEY_COMMAND_FAILED',
+          severity: 'error',
+          path: 'report.txt',
+          message: 'A reported check failed.',
+        },
+      ],
+    };
+    const err = new Error('A reported check failed.');
+    err.code = 'KB_RUNTIME_COMMAND_FAILED';
+    err.hint = 'Inspect the journey command output.';
+    err.envelope = envelope;
+    err.diagnostics = envelope.diagnostics;
+    err.outputs = {
+      stdout: 'partial workflow report',
+      stderr: 'workflow failure details',
+      exitCode: 23,
+    };
+    process.stdout.write('partial workflow report\n');
+    process.stderr.write('workflow failure details\n');
+    throw err;
+  }
+};
+`
+	if err := os.WriteFile(filepath.Join(pluginDir, "package.json"), []byte(pkgJSON), 0o600); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "manifest.js"), []byte(manifestJS), 0o600); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "manifest.json"), []byte(manifestJSON), 0o600); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(filepath.Join(commandsDir, "fail.js"), []byte(failJS), 0o600); err != nil {
+		return "", "", err
+	}
+	return pluginDir, pluginID, nil
+}
+
+// CreateAuditDemoPlugin writes a real kb.plugin/3 plugin package
+// `@acme/audit-demo` with REST routes (/status, /action, /spoof), CLI command
+// `audit-demo run --api-secret`, and MCP tool `acme-audit-demo__audit-demo_run`
+// for S-479.4..6 attribution and redaction checks.
+func CreateAuditDemoPlugin(baseDir string) (pluginDir, pluginID string, err error) {
+	pluginID = "@acme/audit-demo"
+	pluginDir = filepath.Join(baseDir, "audit-demo-plugin")
+	distDir := filepath.Join(pluginDir, "dist")
+	commandsDir := filepath.Join(distDir, "commands")
+	routesDir := filepath.Join(distDir, "routes")
+	for _, d := range []string{commandsDir, routesDir} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			return "", "", err
+		}
+	}
+	pkgJSON := `{
+  "name": "@acme/audit-demo",
+  "version": "1.0.0",
+  "type": "module",
+  "kb": { "manifest": "./dist/manifest.js" }
+}
+`
+	manifestJS := `export const manifest = {
+  schema: 'kb.plugin/3',
+  id: '@acme/audit-demo',
+  version: '1.0.0',
+  permissions: {},
+  cli: {
+    commands: [
+      {
+        path: 'audit-demo run',
+        describe: 'Run audit demo command with redacted secret flag',
+        handler: './commands/run.js',
+        operationType: 'write',
+        flags: [
+          {
+            name: 'api-secret',
+            type: 'string',
+            description: 'Secret flag sentinel for redaction verification'
+          },
+          {
+            name: 'secretArg',
+            type: 'string',
+            description: 'Secret MCP arg sentinel for redaction verification'
+          }
+        ]
+      }
+    ]
+  },
+  rest: {
+    routes: [
+      { method: 'GET', path: '/status', handler: './routes/status.js' },
+      { method: 'POST', path: '/action', handler: './routes/action.js' },
+      { method: 'POST', path: '/spoof', handler: './routes/spoof.js' }
+    ]
+  }
+};
+export default manifest;
+`
+	manifestJSON := `{"schema":"kb.plugin/3","id":"@acme/audit-demo","version":"1.0.0","permissions":{},"cli":{"commands":[{"path":"audit-demo run","describe":"Run audit demo command with redacted secret flag","handler":"./commands/run.js","operationType":"write","flags":[{"name":"api-secret","type":"string","description":"Secret flag sentinel for redaction verification"},{"name":"secretArg","type":"string","description":"Secret MCP arg sentinel for redaction verification"}]}]},"rest":{"routes":[{"method":"GET","path":"/status","handler":"./routes/status.js"},{"method":"POST","path":"/action","handler":"./routes/action.js"},{"method":"POST","path":"/spoof","handler":"./routes/spoof.js"}]}}`
+	runJS := `export default {
+  async execute(ctx) {
+    ctx?.platform?.logger?.info?.('audit-demo executed');
+    return { exitCode: 0, ok: true, pluginId: '@acme/audit-demo', action: 'run' };
+  }
+};
+`
+	statusJS := `export default {
+  async execute() {
+    return { ok: true, status: 'ready', pluginId: '@acme/audit-demo' };
+  }
+};
+`
+	actionJS := `export default {
+  async execute(ctx) {
+    ctx?.platform?.logger?.info?.('audit-demo mutating action executed');
+    return { ok: true, mutated: true, pluginId: '@acme/audit-demo' };
+  }
+};
+`
+	spoofJS := `export default {
+  async execute() {
+    return { ok: true, spoofIgnored: true, pluginId: '@acme/audit-demo' };
+  }
+};
+`
+	files := map[string]string{
+		filepath.Join(pluginDir, "package.json"):   pkgJSON,
+		filepath.Join(distDir, "manifest.js"):      manifestJS,
+		filepath.Join(distDir, "manifest.json"):    manifestJSON,
+		filepath.Join(commandsDir, "run.js"):       runJS,
+		filepath.Join(routesDir, "status.js"):      statusJS,
+		filepath.Join(routesDir, "action.js"):      actionJS,
+		filepath.Join(routesDir, "spoof.js"):       spoofJS,
+	}
+	for p, content := range files {
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			return "", "", err
+		}
+	}
+	return pluginDir, pluginID, nil
+}

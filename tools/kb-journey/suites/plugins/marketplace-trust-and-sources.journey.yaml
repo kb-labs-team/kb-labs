@@ -221,6 +221,8 @@ scenarios:
           cwd: "${{ vars.studioE2ECwd }}"
           mode: local
           reportDir: "${{ vars.reportDir }}"
+          env:
+            KB_STUDIO_PROJECT_ID: "${{ steps.register-trust-repo.out.projectId }}"
           args:
             - scenarios/default/cases/marketplace-v2.spec.ts
             - --grep

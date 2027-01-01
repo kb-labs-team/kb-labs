@@ -450,6 +450,32 @@ scenarios:
           cwd: "${{ vars.firstUseProjectPath }}"
         expect:
           exitCode: 0
+      - id: install-deterministic-llm
+        name: Install @kb-labs/e2e-llm-deterministic adapter at platform scope
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/e2e-llm-deterministic"
+            - --scope
+            - platform
+            - --json
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: bind-deterministic-llm
+        name: Bind llm adapter slot to @kb-labs/e2e-llm-deterministic
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - bind
+            - llm
+            - "@kb-labs/e2e-llm-deterministic"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: commit-preview-dry-run
         name: Preview deterministic Commit plan without applying it
         cases:

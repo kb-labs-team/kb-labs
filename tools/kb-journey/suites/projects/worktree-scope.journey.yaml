@@ -321,7 +321,7 @@ scenarios:
         fs:
           action: write
           path: "${{ vars.projectAPath }}/.kb/workflows/worktree-probe.yml"
-          content: "name: worktree-probe\nversion: 1.0.0\non:\n  manual: true\njobs:\n  probe:\n    runsOn: local\n    steps:\n      - name: Verify roots and owning project\n        id: roots\n        uses: builtin:shell\n        with:\n          command: test -n \"$KB_PLATFORM_ROOT\" && test \"$KB_WORKSPACE_ROOT\" = \"$PWD\" && kb project show --json && kb config get --scope platform platform.adapters.storage --json\n"
+          content: "name: worktree-probe\nversion: 1.0.0\non:\n  manual: true\njobs:\n  probe:\n    runsOn: local\n    steps:\n      - name: Verify roots and owning project\n        id: roots\n        uses: builtin:shell\n        with:\n          command: test -n \"$KB_PLATFORM_ROOT\" && test -n \"$KB_WORKSPACE_ROOT\" && cd \"$KB_WORKSPACE_ROOT\" && test \"$KB_WORKSPACE_ROOT\" = \"$PWD\" && kb project show --json && kb config get --scope platform platform.adapters.storage --json\n"
       - id: commit-worktree-probe
         name: Commit worktree probe workflow to project A
         git:

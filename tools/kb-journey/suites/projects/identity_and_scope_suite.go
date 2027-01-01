@@ -257,6 +257,23 @@ func runMissingLLMCredentialsPassthrough(ctx *cases.Context, cfg Config) error {
 	}
 
 	env := cloneMap(cfg.Env)
+	regURL := lookupEnv(env, "KB_TEST_REGISTRY_URL")
+	if regURL == "" {
+		regURL = lookupEnv(env, "NPM_CONFIG_REGISTRY")
+	}
+	if regURL != "" {
+		env["KB_TEST_REGISTRY_URL"] = regURL
+		env["NPM_CONFIG_REGISTRY"] = regURL
+	}
+	commitSpec := "@kb-labs/commit"
+	if candVer := lookupEnv(env, "KB_CANDIDATE_COMMIT_VERSION"); candVer != "" {
+		commitSpec = "@kb-labs/commit@" + candVer
+	}
+	if installRes, installErr := runCmd(ctx, cfg.CLIBin, cfg.ProjectDir, env, 300*time.Second, "marketplace", "install", commitSpec, "--scope", "project", "--json"); installErr != nil {
+		return fmt.Errorf("install %s for S-051.5: %w", commitSpec, installErr)
+	} else if installRes.exitCode != 0 {
+		return fmt.Errorf("install %s for S-051.5 exited %d: %s", commitSpec, installRes.exitCode, strings.TrimSpace(installRes.stdout+"\n"+installRes.stderr))
+	}
 	env["OPENAI_API_KEY"] = ""
 	delete(env, "OPENAI_API_KEY")
 	res, err := runCmdWithoutKeys(ctx, cfg.CLIBin, cfg.ProjectDir, env, []string{"OPENAI_API_KEY"}, 300*time.Second, "commit", "plan", "create", "--json")

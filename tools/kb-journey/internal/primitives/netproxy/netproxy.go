@@ -41,17 +41,18 @@ var (
 
 // FaultRule configures a single programmable fault rule evaluated in order.
 type FaultRule struct {
-	Name       string
-	Method     string // empty or "*" matches all HTTP methods
-	PathExact  string
-	PathPrefix string
-	Status     int               // when > 0, responds directly without forwarding upstream
-	Body       string            // optional response body for injected status
-	Headers    map[string]string // optional headers for injected status
-	Delay      time.Duration     // context-aware delay before handling/forwarding
-	Drop       bool              // abruptly closes client connection (hijack or abort)
-	Once       bool              // match at most once
-	Count      int               // match at most Count times when > 0 (0 and !Once = unlimited)
+	Name              string
+	Method            string // empty or "*" matches all HTTP methods
+	PathExact         string
+	PathPrefix        string
+	PathExcludeSuffix string            // when non-empty, skips paths ending with this suffix
+	Status            int               // when > 0, responds directly without forwarding upstream
+	Body              string            // optional response body for injected status
+	Headers           map[string]string // optional headers for injected status
+	Delay             time.Duration     // context-aware delay before handling/forwarding
+	Drop              bool              // abruptly closes client connection (hijack or abort)
+	Once              bool              // match at most once
+	Count             int               // match at most Count times when > 0 (0 and !Once = unlimited)
 
 	hits int
 }
@@ -70,6 +71,9 @@ func (r *FaultRule) matches(method, path string) bool {
 		return false
 	}
 	if r.PathPrefix != "" && !strings.HasPrefix(path, r.PathPrefix) {
+		return false
+	}
+	if r.PathExcludeSuffix != "" && strings.HasSuffix(path, r.PathExcludeSuffix) {
 		return false
 	}
 	return true

@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -155,18 +156,21 @@ type ManagedHost struct {
 	envMap     map[string]string
 	ownWorkDir bool
 
-	mu          sync.Mutex
-	cmd         *exec.Cmd
-	pid         int
-	pgid        int
-	logFile     *os.File
-	waitDone    chan error
-	exited      bool
-	exitErr     error
-	started     bool
-	stopped     bool
-	failed      bool
-	dossierPath string
+	mu             sync.Mutex
+	cmd            *exec.Cmd
+	pid            int
+	pgid           int
+	viaKBCreate    bool
+	kbCreateBin    string
+	supervisorRoot string
+	logFile        *os.File
+	waitDone       chan error
+	exited         bool
+	exitErr        error
+	started        bool
+	stopped        bool
+	failed         bool
+	dossierPath    string
 }
 
 // AllocatePorts allocates count distinct free loopback TCP ports on 127.0.0.1.
@@ -334,6 +338,10 @@ func ProvisionManagedHost(ctx context.Context, cfg ManagedHostConfig) (*ManagedH
 				cleanupOnErr()
 				return nil, fmt.Errorf("rebind cloned marketplace sources: %w", err)
 			}
+			if err := rebindClonedNpmrc(activePlatformRoot, regURL); err != nil {
+				cleanupOnErr()
+				return nil, fmt.Errorf("rebind cloned .npmrc: %w", err)
+			}
 		}
 		if err := rebindClonedInstallLayout(installRoot, activePlatformRoot); err != nil {
 			cleanupOnErr()
@@ -473,6 +481,9 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 	cmdDir := strings.TrimSpace(h.cfg.CmdDir)
 	healthURL := h.HealthURL
 	readyTimeout := h.cfg.ReadyTimeout
+	viaKBCreate := false
+	kbCreateBin := ""
+	supervisorRoot := ""
 
 	if command == "" {
 		layout, layoutErr := versionroot.ForPlatformPath(h.PlatformRoot)
@@ -488,11 +499,6 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 			h.mu.Unlock()
 			_, _ = h.WriteDossier("")
 			return fmt.Errorf("managed host has no command and no active host receipt in %q: %w", h.PlatformRoot, specErr)
-		}
-		command = spec.Command
-		args = append([]string(nil), spec.Args...)
-		if cmdDir == "" {
-			cmdDir = spec.WorkingDir
 		}
 		if h.cfg.HealthURL == "" && spec.HealthURL != "" {
 			healthURL = rewriteHealthURL(h.BaseURL, spec.HealthURL)
@@ -510,6 +516,23 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 			}
 		}
 		syncDerivedURLs(h.envMap, nil)
+
+		if resolvedBin := resolveKBCreateBinary(layout.InstallRoot(), h.envMap); resolvedBin != "" {
+			// Launch via `kb-create start` so the detached supervisor creates
+			// supervisor.pid and control.json required by `kb-create restart`/`stop`.
+			viaKBCreate = true
+			kbCreateBin = resolvedBin
+			supervisorRoot = layout.InstallRoot()
+			command = resolvedBin
+			args = []string{"start", "--json", "--platform-root", supervisorRoot}
+			cmdDir = supervisorRoot
+		} else {
+			command = spec.Command
+			args = append([]string(nil), spec.Args...)
+			if cmdDir == "" {
+				cmdDir = spec.WorkingDir
+			}
+		}
 	}
 
 	if err := os.MkdirAll(filepath.Dir(h.HostLogPath), 0o750); err != nil {
@@ -557,6 +580,9 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 	h.cmd = cmd
 	h.pid = pid
 	h.pgid = pgid
+	h.viaKBCreate = viaKBCreate
+	h.kbCreateBin = kbCreateBin
+	h.supervisorRoot = supervisorRoot
 	h.logFile = logFile
 	h.waitDone = waitDone
 	h.started = true
@@ -572,6 +598,57 @@ func (h *ManagedHost) Start(ctx context.Context) error {
 		waitDone <- err
 		close(waitDone)
 	}()
+
+	if viaKBCreate {
+		startCtx, cancelStart := context.WithTimeout(ctx, readyTimeout+10*time.Second)
+		defer cancelStart()
+		select {
+		case waitErr := <-waitDone:
+			if waitErr != nil {
+				h.markFailed()
+				stopCtx, cancelStop := context.WithTimeout(context.Background(), h.cfg.StopGrace+killWaitTimeout+time.Second)
+				defer cancelStop()
+				stopErr := h.Stop(stopCtx)
+				dossierDir := h.DossierPath()
+				if dossierDir == "" {
+					dossierDir, _ = h.WriteDossier("")
+				}
+				tail := readLogTail(h.HostLogPath, hostLogResidueLimit)
+				if tail != "" {
+					tail = diag.RedactText(tail, h.EnvMap())
+					return errors.Join(fmt.Errorf("kb-create start failed for %s (exit=%v, dossier=%s)\n%s", healthURL, waitErr, dossierDir, tail), stopErr)
+				}
+				return errors.Join(fmt.Errorf("kb-create start failed for %s (exit=%v, dossier=%s)", healthURL, waitErr, dossierDir), stopErr)
+			}
+		case <-startCtx.Done():
+			h.markFailed()
+			stopCtx, cancelStop := context.WithTimeout(context.Background(), h.cfg.StopGrace+killWaitTimeout+time.Second)
+			defer cancelStop()
+			stopErr := h.Stop(stopCtx)
+			dossierDir := h.DossierPath()
+			if dossierDir == "" {
+				dossierDir, _ = h.WriteDossier("")
+			}
+			return errors.Join(fmt.Errorf("kb-create start timed out for %s (dossier=%s): %w", healthURL, dossierDir, startCtx.Err()), stopErr)
+		}
+		if err := WaitHealthy(startCtx, healthURL, readyTimeout, h.cfg.PollInterval, h.cfg.HTTPClient); err != nil {
+			h.markFailed()
+			stopCtx, cancelStop := context.WithTimeout(context.Background(), h.cfg.StopGrace+killWaitTimeout+time.Second)
+			defer cancelStop()
+			stopErr := h.Stop(stopCtx)
+			dossierDir := h.DossierPath()
+			if dossierDir == "" {
+				dossierDir, _ = h.WriteDossier("")
+			}
+			tail := readLogTail(h.HostLogPath, hostLogResidueLimit)
+			if tail != "" {
+				tail = diag.RedactText(tail, h.EnvMap())
+				return errors.Join(fmt.Errorf("supervised host failed readiness at %s (dossier=%s): %w\n%s", healthURL, dossierDir, err, tail), stopErr)
+			}
+			return errors.Join(fmt.Errorf("supervised host failed readiness at %s (dossier=%s): %w", healthURL, dossierDir, err), stopErr)
+		}
+		return nil
+	}
 
 	healthCtx, cancelHealth := context.WithTimeout(ctx, readyTimeout)
 	defer cancelHealth()
@@ -640,6 +717,10 @@ func (h *ManagedHost) Stop(ctx context.Context) error {
 	}
 	cmd := h.cmd
 	pgid := h.pgid
+	viaKBCreate := h.viaKBCreate
+	kbCreateBin := h.kbCreateBin
+	supervisorRoot := h.supervisorRoot
+	envSnapshot := h.isolatedEnvLocked()
 	logFile := h.logFile
 	grace := h.cfg.StopGrace
 	alreadyExited := h.exited
@@ -648,6 +729,14 @@ func (h *ManagedHost) Stop(ctx context.Context) error {
 	h.mu.Unlock()
 
 	var errs []error
+	if viaKBCreate && kbCreateBin != "" && supervisorRoot != "" {
+		stopCmd := exec.CommandContext(ctx, kbCreateBin, "stop", "--json", "--platform-root", supervisorRoot)
+		stopCmd.Dir = supervisorRoot
+		stopCmd.Env = envSnapshot
+		if out, err := stopCmd.CombinedOutput(); err != nil && !strings.Contains(string(out), "not running") {
+			errs = append(errs, fmt.Errorf("kb-create stop --platform-root %s failed: %w (%s)", supervisorRoot, err, strings.TrimSpace(string(out))))
+		}
+	}
 	if err := terminateProcessGroup(cmd, pgid); err != nil {
 		errs = append(errs, fmt.Errorf("send SIGTERM to process group %d: %w", pgid, err))
 	}
@@ -1107,16 +1196,80 @@ func copyFileExact(src, dst string, mode os.FileMode) error {
 
 var sealedCacheOverrideRe = regexp.MustCompile(`^file:(?:.+/)?(\.kb/v2|state)/cache/(packages|marketplace/packages)/([a-f0-9]{64}\.tgz)$`)
 
+var sealedCacheSpecInlineRe = regexp.MustCompile(`file:(?:[^\s'"()\[\]{},]+/)?(\.kb/v2|state)/cache/(packages|marketplace/packages)/([a-f0-9]{64}\.tgz)`)
+
+func makeRealCacheRootResolver(platformRoot, activePlatformRoot string) func(string) (string, bool, error) {
+	realCacheRoots := make(map[string]string, 2)
+	return func(cacheKind string) (string, bool, error) {
+		if cached, ok := realCacheRoots[cacheKind]; ok {
+			return cached, true, nil
+		}
+		var cacheRoot string
+		if cacheKind == "state" {
+			cacheRoot = filepath.Join(platformRoot, "state", "cache")
+		} else {
+			cacheRoot = filepath.Join(activePlatformRoot, ".kb", "v2", "cache")
+		}
+		resolved, evalErr := filepath.EvalSymlinks(cacheRoot)
+		if evalErr != nil {
+			if os.IsNotExist(evalErr) {
+				return "", false, nil
+			}
+			return "", false, fmt.Errorf("resolve cloned cache root %s: %w", cacheRoot, evalErr)
+		}
+		realCacheRoots[cacheKind] = resolved
+		return resolved, true, nil
+	}
+}
+
+func resolveSealedCacheSpec(rawSpec, keyLabel string, resolveRealCacheRoot func(string) (string, bool, error)) (string, bool, error) {
+	match := sealedCacheOverrideRe.FindStringSubmatch(strings.TrimSpace(rawSpec))
+	if match == nil {
+		return rawSpec, false, nil
+	}
+	return resolveSealedCacheMatch(match[1], match[2], match[3], rawSpec, keyLabel, resolveRealCacheRoot)
+}
+
+func resolveSealedCacheMatch(cacheKind, scope, filename, rawSpec, keyLabel string, resolveRealCacheRoot func(string) (string, bool, error)) (string, bool, error) {
+	realCacheRoot, exists, resolveErr := resolveRealCacheRoot(cacheKind)
+	if resolveErr != nil {
+		return "", false, resolveErr
+	}
+	if !exists {
+		return "", false, fmt.Errorf("sealed override %q targets missing cache root for %s/cache/%s/%s", keyLabel, cacheKind, scope, filename)
+	}
+	targetArchive := filepath.Join(realCacheRoot, scope, filename)
+	if info, statErr := os.Stat(targetArchive); statErr != nil || !info.Mode().IsRegular() {
+		return "", false, fmt.Errorf("sealed override %q targets missing archive %s", keyLabel, targetArchive)
+	}
+	rebound := "file:" + filepath.ToSlash(targetArchive)
+	return rebound, rawSpec != rebound, nil
+}
+
 // rebindClonedWorkspaceOverrides updates sealed platform runtime cache file:
-// overrides inside a disposable snapshot clone's pnpm-workspace.yaml so they
-// point to realpath(<cacheRoot>/<scope>/<sha256>.tgz), matching both absolute
-// and relative `.kb/v2/cache/...` and external `state/cache/...` paths while
+// references inside a disposable snapshot clone's pnpm-workspace.yaml
+// (overrides), package.json (dependencies and kbCreatePlatformRuntimeProviders),
+// and pnpm-lock.yaml (if present) so they point to
+// realpath(<cacheRoot>/<scope>/<sha256>.tgz), matching both absolute and
+// relative `.kb/v2/cache/...` and external `state/cache/...` paths while
 // preserving assertSealedPlatformOverrides (S-054.14) without weakening it.
-// Non-sealed overrides are left untouched. Missing target archives fail closed.
+// Non-sealed entries are left untouched. Missing target archives fail closed.
 func rebindClonedWorkspaceOverrides(platformRoot, activePlatformRoot string) error {
 	if strings.TrimSpace(platformRoot) == "" {
 		platformRoot = activePlatformRoot
 	}
+	resolveRealCacheRoot := makeRealCacheRootResolver(platformRoot, activePlatformRoot)
+
+	if err := rebindClonedPnpmWorkspaceYAML(activePlatformRoot, resolveRealCacheRoot); err != nil {
+		return err
+	}
+	if err := rebindClonedPackageJSON(activePlatformRoot, resolveRealCacheRoot); err != nil {
+		return err
+	}
+	return rebindClonedPnpmLock(activePlatformRoot, resolveRealCacheRoot)
+}
+
+func rebindClonedPnpmWorkspaceYAML(activePlatformRoot string, resolveRealCacheRoot func(string) (string, bool, error)) error {
 	workspacePath := filepath.Join(activePlatformRoot, "pnpm-workspace.yaml")
 	raw, err := os.ReadFile(workspacePath)
 	if err != nil {
@@ -1144,28 +1297,6 @@ func rebindClonedWorkspaceOverrides(platformRoot, activePlatformRoot string) err
 		return nil
 	}
 
-	realCacheRoots := make(map[string]string, 2)
-	resolveRealCacheRoot := func(cacheKind string) (string, bool, error) {
-		if cached, ok := realCacheRoots[cacheKind]; ok {
-			return cached, true, nil
-		}
-		var cacheRoot string
-		if cacheKind == "state" {
-			cacheRoot = filepath.Join(platformRoot, "state", "cache")
-		} else {
-			cacheRoot = filepath.Join(activePlatformRoot, ".kb", "v2", "cache")
-		}
-		resolved, evalErr := filepath.EvalSymlinks(cacheRoot)
-		if evalErr != nil {
-			if os.IsNotExist(evalErr) {
-				return "", false, nil
-			}
-			return "", false, fmt.Errorf("resolve cloned cache root %s: %w", cacheRoot, evalErr)
-		}
-		realCacheRoots[cacheKind] = resolved
-		return resolved, true, nil
-	}
-
 	changed := false
 	for i := 0; i+1 < len(overridesNode.Content); i += 2 {
 		keyNode := overridesNode.Content[i]
@@ -1173,24 +1304,11 @@ func rebindClonedWorkspaceOverrides(platformRoot, activePlatformRoot string) err
 		if valNode.Kind != yaml.ScalarNode {
 			continue
 		}
-		match := sealedCacheOverrideRe.FindStringSubmatch(strings.TrimSpace(valNode.Value))
-		if match == nil {
-			continue
-		}
-		cacheKind, scope, filename := match[1], match[2], match[3]
-		realCacheRoot, exists, resolveErr := resolveRealCacheRoot(cacheKind)
+		rebound, updated, resolveErr := resolveSealedCacheSpec(valNode.Value, keyNode.Value, resolveRealCacheRoot)
 		if resolveErr != nil {
 			return resolveErr
 		}
-		if !exists {
-			return fmt.Errorf("sealed override %q targets missing cache root for %s/cache/%s/%s", keyNode.Value, cacheKind, scope, filename)
-		}
-		targetArchive := filepath.Join(realCacheRoot, scope, filename)
-		if info, statErr := os.Stat(targetArchive); statErr != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("sealed override %q targets missing archive %s", keyNode.Value, targetArchive)
-		}
-		rebound := "file:" + filepath.ToSlash(targetArchive)
-		if valNode.Value != rebound {
+		if updated {
 			valNode.Value = rebound
 			changed = true
 		}
@@ -1204,6 +1322,144 @@ func rebindClonedWorkspaceOverrides(platformRoot, activePlatformRoot string) err
 		return fmt.Errorf("encode %s: %w", workspacePath, err)
 	}
 	return writeHostFileAtomic(workspacePath, encoded, 0o644)
+}
+
+func rebindClonedPackageJSON(activePlatformRoot string, resolveRealCacheRoot func(string) (string, bool, error)) error {
+	pkgPath := filepath.Join(activePlatformRoot, "package.json")
+	raw, err := os.ReadFile(pkgPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", pkgPath, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("decode %s: %w", pkgPath, err)
+	}
+	changed := false
+	for _, section := range []string{"dependencies", "kbCreatePlatformRuntimeProviders"} {
+		entries, ok := doc[section].(map[string]any)
+		if !ok {
+			continue
+		}
+		for pkgName, rawVal := range entries {
+			spec, ok := rawVal.(string)
+			if !ok {
+				continue
+			}
+			rebound, updated, resolveErr := resolveSealedCacheSpec(spec, pkgName, resolveRealCacheRoot)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			if updated {
+				entries[pkgName] = rebound
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return nil
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(doc); err != nil {
+		return fmt.Errorf("encode %s: %w", pkgPath, err)
+	}
+	return writeHostFileAtomic(pkgPath, buf.Bytes(), 0o644)
+}
+
+func rebindClonedPnpmLock(activePlatformRoot string, resolveRealCacheRoot func(string) (string, bool, error)) error {
+	lockPath := filepath.Join(activePlatformRoot, "pnpm-lock.yaml")
+	raw, err := os.ReadFile(lockPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", lockPath, err)
+	}
+	content := string(raw)
+	matches := sealedCacheSpecInlineRe.FindAllStringSubmatchIndex(content, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	var out strings.Builder
+	out.Grow(len(content))
+	cursor := 0
+	changed := false
+	for _, idx := range matches {
+		start, end := idx[0], idx[1]
+		cacheKind := content[idx[2]:idx[3]]
+		scope := content[idx[4]:idx[5]]
+		filename := content[idx[6]:idx[7]]
+		rawSpec := content[start:end]
+		rebound, updated, resolveErr := resolveSealedCacheMatch(cacheKind, scope, filename, rawSpec, "pnpm-lock.yaml:"+filename, resolveRealCacheRoot)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		out.WriteString(content[cursor:start])
+		out.WriteString(rebound)
+		cursor = end
+		if updated {
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	out.WriteString(content[cursor:])
+	return writeHostFileAtomic(lockPath, []byte(out.String()), 0o644)
+}
+
+// rebindClonedNpmrc updates loopback registry= and @kb-labs:registry= lines in
+// a disposable snapshot clone's .npmrc so pnpm reaches the shard-local
+// candidate registry instead of a stale ephemeral port baked into the base
+// snapshot. Non-loopback URLs, other scoped registries, comments, and unrelated
+// options are left untouched.
+func rebindClonedNpmrc(activePlatformRoot, registryURL string) error {
+	parsedTarget, err := url.Parse(strings.TrimSpace(registryURL))
+	if err != nil || (parsedTarget.Scheme != "http" && parsedTarget.Scheme != "https") || parsedTarget.Host == "" {
+		return fmt.Errorf("invalid KB_TEST_REGISTRY_URL %q", registryURL)
+	}
+	targetBase := strings.TrimRight(parsedTarget.String(), "/")
+	npmrcPath := filepath.Join(activePlatformRoot, ".npmrc")
+	raw, err := os.ReadFile(npmrcPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", npmrcPath, err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	changed := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+		key, val, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		cleanKey := strings.TrimSpace(key)
+		if cleanKey != "registry" && cleanKey != "@kb-labs:registry" {
+			continue
+		}
+		if !isLoopbackHTTPURL(val) {
+			continue
+		}
+		reboundVal := strings.TrimRight(targetBase, "/")
+		if strings.TrimSpace(val) != reboundVal && strings.TrimRight(strings.TrimSpace(val), "/") != reboundVal {
+			lines[i] = key + "=" + reboundVal
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return writeHostFileAtomic(npmrcPath, []byte(strings.Join(lines, "\n")), 0o600)
 }
 
 func rebindClonedGatewayConfigFile(cfgPath, baseURL string, port int) error {
@@ -1432,6 +1688,26 @@ func isLoopbackHTTPURL(raw string) bool {
 	return host == "127.0.0.1" || host == "localhost"
 }
 
+func resolveKBCreateBinary(installRoot string, envMap map[string]string) string {
+	candidates := []string{
+		strings.TrimSpace(envMap["KB_CREATE_BIN"]),
+		strings.TrimSpace(os.Getenv("KB_CREATE_BIN")),
+		filepath.Join(installRoot, "bin", "kb-create"),
+	}
+	for _, c := range candidates {
+		if c == "" {
+			continue
+		}
+		if info, err := os.Stat(c); err == nil && info.Mode().IsRegular() {
+			return c
+		}
+	}
+	if found, err := exec.LookPath("kb-create"); err == nil {
+		return found
+	}
+	return ""
+}
+
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if trimmed := strings.TrimSpace(v); trimmed != "" {
@@ -1520,7 +1796,7 @@ func buildManagedEnvMap(
 			env[key] = v
 		}
 	}
-	for _, key := range []string{"PLAYWRIGHT_BROWSERS_PATH", "NODE_PATH", "STUDIO_URL", "KB_STUDIO_URL", "STUDIO_PORT", "KB_STUDIO_PORT", "KB_TEST_REGISTRY_URL"} {
+	for _, key := range []string{"PLAYWRIGHT_BROWSERS_PATH", "NODE_PATH", "STUDIO_URL", "KB_STUDIO_URL", "STUDIO_PORT", "KB_STUDIO_PORT", "KB_TEST_REGISTRY_URL", "NPM_CONFIG_REGISTRY", "KB_CANDIDATE_COMMIT_VERSION", "KB_CANDIDATE_COMMIT_INTEGRITY"} {
 		if v, ok := os.LookupEnv(key); ok && strings.TrimSpace(v) != "" {
 			env[key] = v
 		}

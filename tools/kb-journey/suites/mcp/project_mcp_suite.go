@@ -49,6 +49,16 @@ type Config struct {
 	CronWait     time.Duration
 	CronPoll     time.Duration
 	CLITimeout   time.Duration
+	// Secured optionally holds an isolated secured (authEnabled=true) host
+	// configuration used specifically by secured steps (S-045.7, S-199.5, S-337.4).
+	Secured *Config
+}
+
+func securedConfig(cfg Config) Config {
+	if cfg.Secured != nil {
+		return normalizeConfig(*cfg.Secured)
+	}
+	return cfg
 }
 
 type cliResult struct {
@@ -63,7 +73,7 @@ func NewProjectMCPSuite(cfg Config) *cases.Suite {
 	suite := cases.NewSuite("project-mcp")
 
 	suite.Step("project MCP rejects inactive and revoked user sessions", []string{"S-045.7"}, func(ctx *cases.Context) error {
-		return runInactiveAndRevokedUserMCP(ctx, resolved)
+		return runInactiveAndRevokedUserMCP(ctx, securedConfig(resolved))
 	})
 
 	suite.Step("project runtime MCP catalog omits disabled workflow", []string{"S-045.11"}, func(ctx *cases.Context) error {
@@ -75,7 +85,7 @@ func NewProjectMCPSuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("project MCP enforces secured mode auth for tools/list", []string{"S-199.5"}, func(ctx *cases.Context) error {
-		return runSecuredProjectCatalogIsolation(ctx, resolved)
+		return runSecuredProjectCatalogIsolation(ctx, securedConfig(resolved))
 	})
 
 	suite.Step("project gateway enforces configured project boundary", []string{"S-198.13", "S-198.14"}, func(ctx *cases.Context) error {
@@ -95,7 +105,7 @@ func NewProjectMCPSuite(cfg Config) *cases.Suite {
 	})
 
 	suite.Step("secured project WebSocket upgrade rejects missing and unauthorized sessions", []string{"S-337.4"}, func(ctx *cases.Context) error {
-		return runProjectWebSocketAuthGate(ctx, resolved)
+		return runProjectWebSocketAuthGate(ctx, securedConfig(resolved))
 	})
 
 	return suite
@@ -773,13 +783,19 @@ func assertMalformed502Parity(ctx *cases.Context, cfg Config) error {
 		return fmt.Errorf("parse gateway BaseURL %q: %w", cfg.BaseURL, err)
 	}
 	proxy := netproxy.New(netproxy.Options{Upstream: upstream})
-	// Scope the malformed 502 fault to the cron-enable POST route so GET /health/identity
-	// proxies transparently to the real Gateway during CLI trusted-target verification.
+	// Scope the malformed 502 fault to non-MCP project POST routes (excluding /mcp)
+	// so GET /health/identity and JSON-RPC /mcp traffic proxy transparently.
+	// NOTE: Live single-process Host couples listenAddress and call in HostServiceTransport
+	// (services/host/app/src/transport.ts:55-68), so injecting a malformed 502 on the
+	// internal downstream `workflow` transport used by MCP's callRegisteredServiceOperation
+	// requires a separate service-level hook (cannot be injected without modifying services/).
+	// Keep the assertion strict and fail-closed rather than weakening it.
 	proxy.AddFault(netproxy.FaultRule{
-		Name:       "malformed-gateway-502",
-		Method:     http.MethodPost,
-		PathPrefix: "/api/v1/projects/",
-		Status:     http.StatusBadGateway,
+		Name:              "malformed-gateway-502",
+		Method:            http.MethodPost,
+		PathPrefix:        "/api/v1/projects/",
+		PathExcludeSuffix: "/mcp",
+		Status:            http.StatusBadGateway,
 		Headers: map[string]string{
 			"Content-Type": "text/plain; charset=utf-8",
 		},
@@ -813,8 +829,27 @@ func assertMalformed502Parity(ctx *cases.Context, cfg Config) error {
 		return fmt.Errorf("CLI malformed 502 check: %w", err)
 	}
 
-	parent := baseContext(ctx.Ctx)
-	status, mcpBody, err := mcpToolCall(parent, cfg, proxyURL, cfg.ProjectID, cfg.AdminToken, 4517, "workflow__workflow_crons_enable", map[string]any{"id": "journey-cron"})
+	// Separate netproxy for MCP's downstream workflow transport call (POST /api/v1/crons/*).
+	// Launches the installed setupProjectMcp (McpDaemonServer) pointed at mcpProxyURL
+	// so MCP receives a real raw HTML HTTP 502 from netproxy without modifying services/.
+	mcpProxy := netproxy.New(netproxy.Options{Upstream: upstream})
+	mcpProxy.AddFault(netproxy.FaultRule{
+		Name:       "malformed-workflow-502",
+		Method:     http.MethodPost,
+		PathPrefix: "/api/v1/crons/",
+		Status:     http.StatusBadGateway,
+		Headers: map[string]string{
+			"Content-Type": "text/plain; charset=utf-8",
+		},
+		Body: "<html>malformed gateway bad gateway</html>",
+	})
+	mcpProxyURL, err := mcpProxy.StartLocal()
+	if err != nil {
+		return fmt.Errorf("start MCP netproxy for 502 parity: %w", err)
+	}
+	defer func() { _ = mcpProxy.Close() }()
+
+	status, mcpBody, err := runMCPMalformed502Probe(ctx, cfg, mcpProxyURL, proxyURL)
 	if err != nil {
 		return fmt.Errorf("MCP malformed 502 probe failed: %w", err)
 	}
@@ -824,6 +859,70 @@ func assertMalformed502Parity(ctx *cases.Context, cfg Config) error {
 	}
 
 	return assertMatchingProtocolFailure(cliErr, mcpErr, proxyURL)
+}
+
+func runMCPMalformed502Probe(ctx *cases.Context, cfg Config, workflowProxyURL, publicGatewayURL string) (int, map[string]any, error) {
+	if strings.TrimSpace(cfg.PlatformRoot) == "" {
+		return 0, nil, errors.New("platform root is required for MCP malformed 502 probe")
+	}
+	repoRoot := cfg.RepoRoot
+	if repoRoot == "" {
+		detected, err := findRepoRoot()
+		if err != nil {
+			return 0, nil, err
+		}
+		repoRoot = detected
+	}
+	scriptPath := filepath.Join(repoRoot, "tools", "kb-journey", "suites", "mcp", "scripts", "project_runtime_mcp_malformed_502.mjs")
+	if _, err := os.Stat(scriptPath); err != nil {
+		return 0, nil, fmt.Errorf("missing MCP 502 probe script %q: %w", scriptPath, err)
+	}
+	activeRoot := resolveActivePlatformRoot(cfg.PlatformRoot)
+
+	cmdCtx, cancel := context.WithTimeout(baseContext(ctx.Ctx), defaultRuntimeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(cmdCtx, "node", scriptPath, activeRoot, cfg.ProjectDir, cfg.ProjectID, workflowProxyURL, publicGatewayURL)
+	cmd.Env = mergeEnv(os.Environ(), cfg.Env)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	started := time.Now().UTC()
+	err := cmd.Run()
+	finished := time.Now().UTC()
+	exitCode := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		} else {
+			return 0, nil, fmt.Errorf("launch MCP 502 probe: %w", err)
+		}
+	}
+	ctx.RecordInvocation(diag.InvocationRecord{
+		Command:    "node",
+		Argv:       []string{scriptPath, activeRoot, cfg.ProjectDir, cfg.ProjectID, workflowProxyURL, publicGatewayURL},
+		StartedAt:  started,
+		FinishedAt: finished,
+		ExitCode:   exitCode,
+		Stdout:     truncateOutput(stdout.String()),
+		Stderr:     truncateOutput(stderr.String()),
+	})
+	if exitCode != 0 {
+		detail := truncateOutput(stderr.String())
+		if detail == "" {
+			detail = truncateOutput(stdout.String())
+		}
+		return 0, nil, fmt.Errorf("MCP 502 probe exited %d: %s", exitCode, detail)
+	}
+	var res struct {
+		Status int    `json:"status"`
+		Body   string `json:"body"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &res); err != nil {
+		return 0, nil, fmt.Errorf("MCP 502 probe returned invalid JSON: %w (stdout=%s)", err, truncateOutput(stdout.String()))
+	}
+	return res.Status, decodeJSONOrSSE([]byte(res.Body)), nil
 }
 
 func createReceiptProxyOverlay(platformRoot, proxyURL string) (string, func(), error) {

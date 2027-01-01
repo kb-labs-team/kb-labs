@@ -127,6 +127,7 @@ scenarios:
             - config
             - show
             - --json
+          cwd: "${{ vars.registeredProjectDir }}"
         expect:
           exitCode: 0
           notContains:
@@ -143,6 +144,7 @@ scenarios:
             - defs
             - list
             - --json
+          cwd: "${{ vars.registeredProjectDir }}"
         expect:
           notContains:
             - KB_AUTH_REQUIRED
@@ -157,6 +159,7 @@ scenarios:
             - marketplace
             - list
             - --json
+          cwd: "${{ vars.registeredProjectDir }}"
         expect:
           notContains:
             - KB_AUTH_REQUIRED
@@ -422,6 +425,7 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/auth/permissions"
+          useAuth: false
           headers:
             Authorization: "Bearer ${{ steps.member-login-after-enable.out.token }}"
         expect:
@@ -458,6 +462,7 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/auth/permissions"
+          useAuth: false
           headers:
             Authorization: "Bearer ${{ steps.member-login-after-enable.out.token }}"
         expect:
