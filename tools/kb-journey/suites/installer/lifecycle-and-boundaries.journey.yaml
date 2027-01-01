@@ -835,6 +835,23 @@ scenarios:
       - S-375.9
       - S-375.10
     steps:
+      - id: seed-release-platform-flow
+        name: Configure minimal release.flows.platform section at platform scope
+        cases:
+          - S-375.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - plugins.release.flows.platform
+            - '{}'
+            - --json
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: release-plan-platform
         name: Generate platform release plan proving Marketplace roots stay outside platform graph
         cases:
@@ -1028,6 +1045,23 @@ scenarios:
       - S-377.10
       - S-377.11
     steps:
+      - id: seed-rc-release-platform-flow
+        name: Configure minimal release.flows.platform section for isolated RC promotion
+        cases:
+          - S-377.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - plugins.release.flows.platform
+            - '{}'
+            - --json
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: rc-plan
         name: Inspect release plan identity and isolated candidate outputs for final platform version
         cases:

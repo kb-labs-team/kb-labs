@@ -388,6 +388,17 @@ scenarios:
           action: assert-contains
           path: "${{ vars.adapterDir }}/src/manifest.ts"
           content: ILLM
+      - id: allow-adapter-build-scripts
+        name: Allow @kb-labs/devkit and esbuild scripts for standalone adapter install
+        cases:
+          - S-346.2
+        fs:
+          action: write
+          path: "${{ vars.adapterDir }}/pnpm-workspace.yaml"
+          content: |
+            onlyBuiltDependencies:
+              - "@kb-labs/devkit"
+              - esbuild
       - id: install-adapter-deps
         name: Install dependencies for scaffolded adapter
         cases:

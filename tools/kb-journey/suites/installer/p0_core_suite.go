@@ -127,17 +127,17 @@ func NewP0CoreSuite(cfg P0CoreConfig) *cases.Suite {
 		if strings.TrimSpace(resolved.UpdatedIndexPath) == "" {
 			return errors.New("S-023 requires KB_JOURNEY_UPDATED_INDEX_PATH")
 		}
-		res, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "update", "--plan", "--json", "--platform-root", resolved.PlatformRoot, "--index", resolved.UpdatedIndexPath)
+		res, err := runP0CLI(ctx, resolved, resolved.KBCreateBin, resolved.ProjectDir, "plan", "--json", "--platform-root", resolved.PlatformRoot, "--index", resolved.UpdatedIndexPath)
 		if err != nil {
 			return err
 		}
-		env, err := requireP0JSONSuccess(res, "kb-create update --plan --json")
+		env, err := requireP0JSONSuccess(res, "kb-create plan --json")
 		if err != nil {
 			return err
 		}
 		data, ok := env["data"].(map[string]any)
 		if !ok || len(data) == 0 {
-			return fmt.Errorf("kb-create update --plan --json returned empty data: %s", strings.TrimSpace(res.stdout))
+			return fmt.Errorf("kb-create plan --json returned empty data: %s", strings.TrimSpace(res.stdout))
 		}
 		return nil
 	})

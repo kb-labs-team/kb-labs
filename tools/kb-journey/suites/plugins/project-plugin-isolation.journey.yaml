@@ -189,6 +189,8 @@ scenarios:
           - S-197.2
         cli:
           command: "${{ vars.kbBin }}"
+          env:
+            OPENAI_API_KEY: "kb-journey-local-fixture-key"
           args:
             - commit
             - commit

@@ -797,10 +797,14 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		}
 		actID := stringField(act, "id")
 		opened, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "interaction-open", map[string]any{
-			"activityId": actID,
-			"kind":       "choice",
-			"prompt":     "Approve or reject release",
-			"choices":    []string{"approve", "reject"},
+			"activityId":  actID,
+			"kind":        "choice",
+			"prompt":      "Approve or reject release",
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"value": map[string]any{"type": "string"}, "label": map[string]any{"type": "string"}}, "required": []string{"value"}},
+			"choices": []map[string]any{
+				{"value": "approve", "label": "Approve"},
+				{"value": "reject", "label": "Reject"},
+			},
 			"requestKey": randomRequestKey(),
 		})
 		if err != nil {
@@ -812,7 +816,7 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 			intVer = 1
 		}
 		winKey := randomRequestKey()
-		approvePayload, _ := json.Marshal(map[string]any{"id": intID, "expectedVersion": intVer, "answer": "approve", "requestKey": winKey})
+		approvePayload, _ := json.Marshal(map[string]any{"id": intID, "expectedVersion": intVer, "answer": map[string]any{"value": "approve", "label": "Approve"}, "requestKey": winKey})
 		winRes, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity", "interaction-answer", "--input", string(approvePayload), "--json")
 		if err != nil {
 			return err
@@ -820,7 +824,7 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if _, err := requireSuccessData(winRes, "winning approve interaction-answer"); err != nil {
 			return err
 		}
-		losePayload, _ := json.Marshal(map[string]any{"id": intID, "expectedVersion": intVer, "answer": "reject", "requestKey": randomRequestKey()})
+		losePayload, _ := json.Marshal(map[string]any{"id": intID, "expectedVersion": intVer, "answer": map[string]any{"value": "reject", "label": "Reject"}, "requestKey": randomRequestKey()})
 		loseRes, err := runCLI(ctx, resolved, resolved.ProjectDir, "activity", "interaction-answer", "--input", string(losePayload), "--json")
 		if err != nil {
 			return err
@@ -916,9 +920,10 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 
 	suite.Step("retry failed activity idempotently with same requestKey", []string{"S-358.2"}, func(ctx *cases.Context) error {
 		act, err := callActivityCLI(ctx, resolved, resolved.ProjectDir, "create", map[string]any{
-			"source":     "release",
-			"title":      "Retry failed activity check",
-			"requestKey": randomRequestKey(),
+			"source":           "release",
+			"title":            "Retry failed activity check",
+			"supportedActions": []string{"retry"},
+			"requestKey":       randomRequestKey(),
 		})
 		if err != nil {
 			return err
