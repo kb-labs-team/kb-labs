@@ -165,6 +165,54 @@ func StartAutomationWebhookFixture() (*LoopbackFixture, error) {
 	}))
 }
 
+// StartStagedBinaryFixture starts a loopback HTTP server serving checksum-verified
+// release binary assets (such as kb-create-<os>-<arch>) staged under candidateDirs.
+// Requests follow `<base>/<tag>/<asset>` (matching kb-create resolve.go) or `<base>/<asset>`.
+func StartStagedBinaryFixture(candidateDirs ...string) (*LoopbackFixture, error) {
+	assets := make(map[string]string)
+	for _, dir := range candidateDirs {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil || d.IsDir() {
+				return nil
+			}
+			name := d.Name()
+			if !strings.HasPrefix(name, "kb-create") && !strings.HasPrefix(name, "kb-dev") && name != "checksums.txt" {
+				return nil
+			}
+			if _, exists := assets[name]; !exists {
+				assets[name] = p
+			}
+			return nil
+		})
+	}
+	return startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		if len(parts) == 0 || parts[len(parts)-1] == "" {
+			http.NotFound(w, r)
+			return
+		}
+		assetName := parts[len(parts)-1]
+		filePath, ok := assets[assetName]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFile(w, r, filePath)
+	}))
+}
+
 // SecuredAuthSeedResult holds real credentials/IDs created via the Gateway auth API.
 type SecuredAuthSeedResult struct {
 	MemberUserID       string
@@ -474,6 +522,88 @@ func GrantProjectRole(ctx context.Context, baseURL, adminEmail, adminPass, proje
 	return nil
 }
 
+// GrantProjectPluginAccessRole creates (or reuses) a custom project role granting
+// `plugin:<pluginID>:access` and assigns it alongside `developer` to userID on
+// projectID using an authenticated admin cookie+CSRF session.
+func GrantProjectPluginAccessRole(ctx context.Context, baseURL, adminEmail, adminPass, projectID, userID, roleSlug, pluginID string) error {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" || adminEmail == "" || adminPass == "" || projectID == "" || userID == "" || roleSlug == "" || pluginID == "" {
+		return fmt.Errorf("baseURL, admin credentials, projectID, userID, roleSlug, and pluginID are required")
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	parsedBase, err := url.Parse(baseURL)
+	if err != nil {
+		return err
+	}
+	csrfToken := func() string {
+		for _, c := range jar.Cookies(parsedBase) {
+			if strings.Contains(strings.ToLower(c.Name), "csrf") {
+				return c.Value
+			}
+		}
+		return ""
+	}
+	doJSON := func(method, path string, body any) (int, map[string]any, error) {
+		var rdr io.Reader
+		if body != nil {
+			b, mErr := json.Marshal(body)
+			if mErr != nil {
+				return 0, nil, mErr
+			}
+			rdr = bytes.NewReader(b)
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, method, baseURL+path, rdr)
+		if reqErr != nil {
+			return 0, nil, reqErr
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Origin", baseURL)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if tok := csrfToken(); tok != "" {
+			req.Header.Set("X-CSRF-Token", tok)
+		}
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			return 0, nil, doErr
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		var doc map[string]any
+		_ = json.Unmarshal(raw, &doc)
+		return resp.StatusCode, doc, nil
+	}
+	if st, _, lErr := doJSON(http.MethodPost, "/auth/login", map[string]any{
+		"email":    adminEmail,
+		"password": adminPass,
+	}); lErr != nil || st >= 400 {
+		return fmt.Errorf("admin login for GrantProjectPluginAccessRole failed (status=%d err=%v)", st, lErr)
+	}
+	perm := "plugin:" + pluginID + ":access"
+	if st, doc, rErr := doJSON(http.MethodPost, "/auth/roles", map[string]any{
+		"slug":        roleSlug,
+		"title":       "Journey " + pluginID + " access",
+		"scope":       "project",
+		"permissions": []string{perm},
+	}); rErr != nil || (st >= 400 && st != http.StatusConflict) {
+		return fmt.Errorf("POST /auth/roles (%s) failed (status=%d code=%s err=%v)", roleSlug, st, extractNestedString(doc, "error.code", "error"), rErr)
+	}
+	st, doc, pErr := doJSON(http.MethodPut, "/api/v1/projects/"+url.PathEscape(projectID)+"/access", map[string]any{
+		"userId":  userID,
+		"mode":    "explicit",
+		"roleIds": []string{"developer", roleSlug},
+	})
+	if pErr != nil || st >= 400 {
+		return fmt.Errorf("PUT /api/v1/projects/%s/access failed (status=%d code=%s err=%v)", projectID, st, extractNestedString(doc, "error.code", "error"), pErr)
+	}
+	return nil
+}
+
 // AuthenticateCLISession signs in via POST /auth/login/cli and writes the
 // resulting session record to <kbHome>/session.json so subsequent `kb` CLI
 // commands (such as `kb project add` and `kb marketplace install`) run
@@ -669,6 +799,9 @@ export default manifest;
     });
     const envelope = {
       code: 'KB_RUNTIME_COMMAND_FAILED',
+      area: 'runtime',
+      stage: 'run',
+      severity: 'error',
       message: 'A reported check failed.',
       hint: 'Inspect the journey command output.',
       retryable: false,

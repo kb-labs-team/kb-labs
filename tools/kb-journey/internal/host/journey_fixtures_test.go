@@ -246,3 +246,59 @@ func TestAuthenticateCLISessionWritesSessionFile(t *testing.T) {
 		t.Fatalf("unexpected session.json: %+v", doc)
 	}
 }
+
+func TestStartStagedBinaryFixture(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "linux")
+	if err := os.MkdirAll(sub, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	want := []byte("kb-create-binary-bytes")
+	if err := os.WriteFile(filepath.Join(sub, "kb-create-linux-amd64"), want, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fx, err := StartStagedBinaryFixture(dir)
+	if err != nil {
+		t.Fatalf("StartStagedBinaryFixture: %v", err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	resp, err := http.Get(fx.URL + "/v2.124.0-canary.abc-binaries/kb-create-linux-amd64")
+	if err != nil {
+		t.Fatalf("GET binary: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET binary status = %d, want 200", resp.StatusCode)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("GET binary body = %q, want %q", got, want)
+	}
+
+	miss, err := http.Get(fx.URL + "/v2.124.0-canary.abc-binaries/kb-create-missing")
+	if err != nil {
+		t.Fatalf("GET missing: %v", err)
+	}
+	miss.Body.Close()
+	if miss.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET missing status = %d, want 404", miss.StatusCode)
+	}
+}
+
+func TestCreateJourneyWorkflowCommandPluginEnvelopeFields(t *testing.T) {
+	pluginDir, _, err := CreateJourneyWorkflowCommandPlugin(t.TempDir())
+	if err != nil {
+		t.Fatalf("CreateJourneyWorkflowCommandPlugin: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(pluginDir, "dist", "commands", "fail.js"))
+	if err != nil {
+		t.Fatalf("read fail.js: %v", err)
+	}
+	src := string(raw)
+	for _, want := range []string{"area: 'runtime'", "stage: 'run'", "severity: 'error'"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("fail.js envelope missing %q", want)
+		}
+	}
+}

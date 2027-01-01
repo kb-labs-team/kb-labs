@@ -18,13 +18,26 @@ if (!platformRoot || !projectRoot || !projectId || !workflowProxyUrl || !publicG
 const runtimeEntry = await installedProjectRuntimeEntry(platformRoot)
 const runtimeDir = dirname(dirname(await realpath(runtimeEntry)))
 const req = createRequire(runtimeEntry)
+const resolvers = [req]
 const extraRoots = []
-try {
-  const mcpAppPkg = req.resolve('@kb-labs/mcp-app/package.json')
-  const mcpAppDir = dirname(await realpath(mcpAppPkg))
-  extraRoots.push(join(mcpAppDir, 'node_modules'), dirname(dirname(mcpAppDir)))
-} catch {}
+for (const anchor of ['@kb-labs/core-runtime', '@kb-labs/mcp-app']) {
+  try {
+    const anchorPkg = req.resolve(`${anchor}/package.json`)
+    resolvers.push(createRequire(anchorPkg))
+    const anchorDir = dirname(await realpath(anchorPkg))
+    extraRoots.push(join(anchorDir, 'node_modules'), dirname(dirname(anchorDir)))
+  } catch {}
+}
 const dependency = async (name, entry = 'index.js') => {
+  const pkgId = `@kb-labs/${name}/package.json`
+  for (const resolver of resolvers) {
+    try {
+      const pkgPath = await realpath(resolver.resolve(pkgId))
+      const file = join(dirname(pkgPath), 'dist', entry)
+      await access(file)
+      return import(pathToFileURL(file).href)
+    } catch {}
+  }
   const roots = [
     join(runtimeDir, 'node_modules'),
     dirname(dirname(runtimeDir)),

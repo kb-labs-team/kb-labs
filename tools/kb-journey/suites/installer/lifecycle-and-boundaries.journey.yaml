@@ -43,6 +43,7 @@ vars:
   baseUrl: "http://127.0.0.1:4700"
   secondaryBaseUrl: "${{ env.KB_SECONDARY_GATEWAY_URL }}"
   registryUrl: "${{ env.KB_TEST_REGISTRY_URL }}"
+  binarySourceUrl: "${{ env.KB_CREATE_DOWNLOAD_BASE_URL }}"
   releaseIndexPath: release-index.json
   targetPluginPkg: "@kb-labs/ops"
   targetPluginCmd: ops
@@ -88,6 +89,8 @@ scenarios:
             - "${{ vars.secondaryPlatformRoot }}"
             - --gateway-url
             - "${{ vars.secondaryBaseUrl }}"
+            - --binary-source
+            - "${{ vars.binarySourceUrl }}"
         expect:
           noSecret: true
       - id: wizard-expect-banner
@@ -452,6 +455,8 @@ scenarios:
             - "${{ vars.installConfigYaml }}"
             - --index
             - "${{ vars.releaseIndexPath }}"
+            - --binary-source
+            - "${{ vars.binarySourceUrl }}"
             - --json
         expect:
           exitCode: 0
@@ -470,6 +475,8 @@ scenarios:
             - "${{ vars.installRequestJson }}"
             - --index
             - "${{ vars.releaseIndexPath }}"
+            - --binary-source
+            - "${{ vars.binarySourceUrl }}"
             - --json
         expect:
           exitCode: 0
@@ -687,6 +694,7 @@ scenarios:
             - --flow
             - platform
             - --json
+          cwd: "${{ vars.projectRoot }}"
         expect:
           exitCode: 0
           jsonPath:
