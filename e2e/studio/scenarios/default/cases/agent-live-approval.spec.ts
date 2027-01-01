@@ -114,20 +114,47 @@ test('Ask session edits grant reuses across writes and resets cleanly @S-369.22'
   const composer = page.getByPlaceholder('Message the agent...').first();
   const panel = page.getByRole('region', { name: 'Tool approval' });
 
-  const completions: { runId: string; turn?: { steps: {
+  const completions: { runId: string; turn?: { id?: string; steps: {
     type: string; toolName?: string; input?: { path?: string }; success?: boolean;
   }[] } }[] = [];
-  const confirmations: string[] = [];
+  const turnToRun = new Map<string, string>();
+  const confirmationTurnIds: string[] = [];
   page.on('websocket', socket => {
     if (!new URL(socket.url()).pathname.includes('/ws/plugins/agents/session/')) return;
     socket.on('framereceived', ({ payload }) => {
       const message = JSON.parse(payload.toString());
-      if (message.type === 'run:completed') completions.push(message.payload);
-      if (message.type === 'tool:confirmation' && message.payload?.runId) {
-        confirmations.push(String(message.payload.runId));
+      if (message.type === 'run:completed') {
+        const payload = message.payload;
+        completions.push(payload);
+        if (payload?.turn?.id && payload?.runId) {
+          turnToRun.set(String(payload.turn.id), String(payload.runId));
+        }
+      }
+      if (message.type === 'turn:delta') {
+        const delta = message.payload?.delta;
+        if (delta?.kind === 'turn:created' && delta.turn?.id) {
+          const turnId = String(delta.turn.id);
+          if (delta.turn.metadata?.runId) {
+            turnToRun.set(turnId, String(delta.turn.metadata.runId));
+          }
+          if (Array.isArray(delta.turn.metadata?.toolConfirmations) && delta.turn.metadata.toolConfirmations.length > 0) {
+            confirmationTurnIds.push(turnId);
+          }
+        }
+        if (delta?.kind === 'turn:metadata' && delta.turnId) {
+          const turnId = String(delta.turnId);
+          if (delta.patch?.runId) {
+            turnToRun.set(turnId, String(delta.patch.runId));
+          }
+          if (Array.isArray(delta.patch?.toolConfirmations) && delta.patch.toolConfirmations.length > 0) {
+            confirmationTurnIds.push(turnId);
+          }
+        }
       }
     });
   });
+  const confirmationCountForRun = (runId: string) =>
+    confirmationTurnIds.filter(turnId => turnToRun.get(turnId) === runId).length;
 
   const startRun = async (prompt: string) => {
     const started = page.waitForResponse(response => response.request().method() === 'POST'
@@ -147,6 +174,7 @@ test('Ask session edits grant reuses across writes and resets cleanly @S-369.22'
   await expect.poll(() => completions.filter(c => c.runId === run1).length, { timeout: 45000 }).toBe(1);
   const steps1 = completions.find(c => c.runId === run1)?.turn?.steps.filter(s => s.type === 'tool_use' && s.toolName === 'fs_write') ?? [];
   expect(steps1.some(s => s.success === true)).toBe(true);
+  expect(confirmationCountForRun(run1)).toBeGreaterThanOrEqual(1);
   await expect(page.getByRole('button', { name: 'Tool access' })).toContainText('Ask · Edits', { timeout: 20000 });
   await expect(page.getByRole('button', { name: 'Tool access' })).toBeEnabled({ timeout: 30000 });
 
@@ -155,7 +183,7 @@ test('Ask session edits grant reuses across writes and resets cleanly @S-369.22'
   await expect.poll(() => completions.filter(c => c.runId === run2).length, { timeout: 45000 }).toBe(1);
   const steps2 = completions.find(c => c.runId === run2)?.turn?.steps.filter(s => s.type === 'tool_use' && s.toolName === 'fs_write') ?? [];
   expect(steps2.some(s => s.success === true)).toBe(true);
-  expect(confirmations.filter(id => id === run2)).toHaveLength(0);
+  expect(confirmationCountForRun(run2)).toBe(0);
   await expect(page.getByRole('button', { name: 'Tool access' })).toBeEnabled({ timeout: 30000 });
 
   // Resetting for this chat must clear the badge and restore prompting on Run 3.
@@ -172,4 +200,5 @@ test('Ask session edits grant reuses across writes and resets cleanly @S-369.22'
   await expect.poll(() => completions.filter(c => c.runId === run3).length, { timeout: 45000 }).toBe(1);
   const steps3 = completions.find(c => c.runId === run3)?.turn?.steps.filter(s => s.type === 'tool_use' && s.toolName === 'fs_write') ?? [];
   expect(steps3.some(s => s.success === false)).toBe(true);
+  expect(confirmationCountForRun(run3)).toBeGreaterThanOrEqual(1);
 });

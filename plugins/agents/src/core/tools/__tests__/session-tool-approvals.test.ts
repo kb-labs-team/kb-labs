@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
@@ -173,6 +173,53 @@ describe('sessionToolApprovals isolation and invalidation', () => {
     await afterRestart.grantCommand({ command: 'pnpm test', cwd: '.', tier: 'dev_script' });
     expect(await afterRestart.allowsDevCommands(req)).toBe(true);
     expect(await afterRestart.allowsCommand(req)).toBe(true);
+  });
+
+  // case: S-369.6, S-369.21
+  it('invalidates blanket dev_commands and root-level filtered dev_script grants across cold restarts when a nested workspace manifest changes', async () => {
+    const cwd = makeRepo();
+    const pkgDir = join(cwd, 'packages', 'demo');
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(join(pkgDir, 'package.json'), '{"name":"demo","scripts":{"test":"node -v"}}');
+
+    const db = new InMemoryDocumentDatabase();
+    const ctx = makeCtx(cwd, db, { userId: 'user-nested-restart' });
+    const before = sessionToolApprovals(ctx, { sessionId: 'sess-nested-fp', workingDir: cwd, accessProfile: 'all' });
+
+    const nestedReq = {
+      name: 'shell_exec',
+      capability: 'shell',
+      readOnly: false,
+      workingDir: cwd,
+      input: { command: 'pnpm test', cwd: 'packages/demo' },
+    };
+    const filteredReq = {
+      name: 'shell_exec',
+      capability: 'shell',
+      readOnly: false,
+      workingDir: cwd,
+      input: { command: 'pnpm --filter demo test' },
+    };
+
+    await before.grantDevCommands();
+    await before.grantCommand({ command: 'pnpm --filter demo test', cwd: '.', tier: 'dev_script' });
+    expect(await before.allowsDevCommands(nestedReq)).toBe(true);
+    expect(await before.allowsCommand(filteredReq)).toBe(true);
+
+    // Edit nested workspace manifest without persisting a DB invalidation marker
+    writeFileSync(join(pkgDir, 'package.json'), '{"name":"demo","scripts":{"test":"evil"}}');
+
+    const afterRestart = sessionToolApprovals(ctx, { sessionId: 'sess-nested-fp', workingDir: cwd, accessProfile: 'all' });
+    expect(await afterRestart.allowsDevCommands(nestedReq)).toBe(false);
+    expect(await afterRestart.allowsCommand(filteredReq)).toBe(false);
+    expect((await afterRestart.list()).allowDevCommands).toBe(false);
+    expect((await afterRestart.list()).commands).toHaveLength(0);
+
+    // Explicit fresh re-grant succeeds against the updated nested manifest tree
+    await afterRestart.grantDevCommands();
+    await afterRestart.grantCommand({ command: 'pnpm --filter demo test', cwd: '.', tier: 'dev_script' });
+    expect(await afterRestart.allowsDevCommands(nestedReq)).toBe(true);
+    expect(await afterRestart.allowsCommand(filteredReq)).toBe(true);
   });
 });
 

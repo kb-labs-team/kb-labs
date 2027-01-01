@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { readdirSync, readFileSync, realpathSync, type Dirent } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { PluginError, type BaseDocument, type PluginContextV3 } from '@kb-labs/sdk';
 import type { SessionToolApproval, SessionToolApprovalsResponse } from '../../contracts/events.js';
 import { isDelegatedPrincipal, resolveCallerUserId } from '../../rest/handlers/operator-gate.js';
@@ -29,44 +29,107 @@ function manifestTouchCacheKey(scope: string): string {
   return `agent:manifest-touched:${scope}`;
 }
 
+const SKIP_MANIFEST_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  '.kb',
+  '.worktrees',
+  'coverage',
+  'build',
+  '.next',
+  '.turbo',
+  '.cache',
+]);
+const MAX_MANIFEST_SCAN_DEPTH = 16;
+const MAX_MANIFEST_SCAN_DIRS = 5000;
+
+function compareCodePoints(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
- * Deterministic SHA-256 fingerprint of build/test manifests in the workspace root
- * (and target `cwd` when non-root). Guarantees fail-closed invalidation across
- * restarts, separate workers, and total DB/cache outages whenever a manifest changes.
+ * Deterministic SHA-256 fingerprint of build/test manifests across the bounded
+ * workspace tree (plus target `cwd` when non-root, even if inside a skipped
+ * directory). Guarantees fail-closed invalidation for nested workspace
+ * manifests (e.g. `packages/demo/package.json`) across restarts, separate
+ * workers, and total DB/cache outages. Returns `null` if scan bounds are
+ * exceeded so callers fail closed instead of matching a truncated snapshot.
  */
-function computeBuildManifestFingerprint(rootDir: string, cwd?: string): string {
+function computeBuildManifestFingerprint(rootDir: string, cwd?: string): string | null {
   const hash = createHash('sha256');
-  const dirs = new Set<string>();
+  let canonicalRoot: string;
   try {
-    dirs.add(realpathSync(rootDir));
+    canonicalRoot = realpathSync(rootDir);
   } catch {
-    dirs.add(resolve(rootDir));
+    canonicalRoot = resolve(rootDir);
   }
+
+  const visitedDirs = new Set<string>();
+  const scannedFiles = new Set<string>();
+  const queue: Array<{ dir: string; depth: number; recurse: boolean }> = [
+    { dir: canonicalRoot, depth: 0, recurse: true },
+  ];
+
   if (cwd && cwd !== '.') {
+    let canonicalCwd: string;
     try {
-      dirs.add(realpathSync(resolve(rootDir, cwd)));
+      canonicalCwd = realpathSync(resolve(rootDir, cwd));
     } catch {
-      dirs.add(resolve(rootDir, cwd));
+      canonicalCwd = resolve(rootDir, cwd);
+    }
+    if (canonicalCwd !== canonicalRoot) {
+      queue.push({ dir: canonicalCwd, depth: 0, recurse: true });
     }
   }
-  for (const dir of [...dirs].sort()) {
-    hash.update(`dir:${dir}\0`);
-    let entries: string[] = [];
+
+  const manifestEntries: Array<{ key: string; fullPath: string }> = [];
+  const unreadableDirs: string[] = [];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (visitedDirs.has(current.dir)) { continue; }
+    if (visitedDirs.size >= MAX_MANIFEST_SCAN_DIRS || current.depth > MAX_MANIFEST_SCAN_DEPTH) {
+      return null;
+    }
+    visitedDirs.add(current.dir);
+
+    let entries: Dirent[];
     try {
-      entries = readdirSync(dir).filter(isBuildManifestPath).sort();
+      entries = readdirSync(current.dir, { withFileTypes: true }).sort((a, b) => compareCodePoints(a.name, b.name));
     } catch {
-      hash.update('unreadable\0');
+      unreadableDirs.push(relative(canonicalRoot, current.dir) || '.');
       continue;
     }
-    for (const name of entries) {
-      hash.update(`file:${name}\0`);
-      try {
-        hash.update(readFileSync(join(dir, name)));
-      } catch {
-        hash.update('missing\0');
+
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) { continue; }
+      const fullPath = join(current.dir, entry.name);
+      if (entry.isDirectory()) {
+        if (current.recurse && !SKIP_MANIFEST_DIRS.has(entry.name)) {
+          queue.push({ dir: fullPath, depth: current.depth + 1, recurse: true });
+        }
+        continue;
       }
-      hash.update('\0');
+      if (!entry.isFile() || !isBuildManifestPath(entry.name)) { continue; }
+      if (scannedFiles.has(fullPath)) { continue; }
+      scannedFiles.add(fullPath);
+      const rel = relative(canonicalRoot, fullPath).replace(/\\/g, '/');
+      manifestEntries.push({ key: rel || entry.name, fullPath });
     }
+  }
+
+  for (const dirKey of unreadableDirs.sort(compareCodePoints)) {
+    hash.update(`unreadable:${dirKey}\0`);
+  }
+  for (const item of manifestEntries.sort((a, b) => compareCodePoints(a.key, b.key))) {
+    hash.update(`file:${item.key}\0`);
+    try {
+      hash.update(readFileSync(item.fullPath));
+    } catch {
+      hash.update('missing\0');
+    }
+    hash.update('\0');
   }
   return hash.digest('hex');
 }
@@ -178,7 +241,7 @@ export function sessionToolApprovals(
       const manifestTouchedMs = await effectiveManifestTouchedMs(activeScope, records);
       const rootFingerprint = computeBuildManifestFingerprint(sessionScope.workingDir);
       const acceptEdits = records.some(r => r.kind === 'workspace_edits');
-      const allowDevCommands = records.some(r =>
+      const allowDevCommands = Boolean(rootFingerprint) && records.some(r =>
         r.kind === 'dev_commands'
         && Date.parse(r.grantedAt) > manifestTouchedMs
         && Boolean(r.manifestFingerprint)
@@ -192,7 +255,7 @@ export function sessionToolApprovals(
           const currentFp = r.cwd && r.cwd !== '.'
             ? computeBuildManifestFingerprint(sessionScope.workingDir, r.cwd)
             : rootFingerprint;
-          return Boolean(r.manifestFingerprint) && r.manifestFingerprint === currentFp;
+          return Boolean(currentFp) && Boolean(r.manifestFingerprint) && r.manifestFingerprint === currentFp;
         })
         .map(toPublicApproval)
         .filter((item): item is SessionToolApproval => item !== null);
@@ -219,7 +282,7 @@ export function sessionToolApprovals(
         && r.command === parsed.normalizedCommand
         && r.cwd === parsed.canonicalCwd
         && (parsed.tier !== 'dev_script'
-          || (Date.parse(r.grantedAt) > manifestTouchedMs && Boolean(r.manifestFingerprint) && r.manifestFingerprint === currentFp)),
+          || (Boolean(currentFp) && Date.parse(r.grantedAt) > manifestTouchedMs && Boolean(r.manifestFingerprint) && r.manifestFingerprint === currentFp)),
       );
     },
 
@@ -238,10 +301,10 @@ export function sessionToolApprovals(
       return records.some(r => {
         if (Date.parse(r.grantedAt) <= manifestTouchedMs) { return false; }
         if (r.kind === 'dev_commands') {
-          return Boolean(r.manifestFingerprint) && r.manifestFingerprint === rootFp;
+          return Boolean(rootFp) && Boolean(r.manifestFingerprint) && r.manifestFingerprint === rootFp;
         }
         if (r.kind === 'command' && r.command === parsed.normalizedCommand && r.cwd === parsed.canonicalCwd) {
-          return Boolean(r.manifestFingerprint) && r.manifestFingerprint === currentFp;
+          return Boolean(currentFp) && Boolean(r.manifestFingerprint) && r.manifestFingerprint === currentFp;
         }
         return false;
       });
@@ -273,6 +336,9 @@ export function sessionToolApprovals(
       const manifestFingerprint = operation.tier === 'dev_script'
         ? computeBuildManifestFingerprint(sessionScope.workingDir, operation.cwd)
         : undefined;
+      if (operation.tier === 'dev_script' && !manifestFingerprint) {
+        throw new Error('Could not compute a complete build manifest fingerprint for this workspace.');
+      }
       const filter = { scope: activeScope, kind: 'command' as const, command: operation.command, cwd: operation.cwd };
       const saved = await docs.updateOne<SessionApprovalRecord>(
         SESSION_APPROVALS_COLLECTION,
@@ -320,6 +386,9 @@ export function sessionToolApprovals(
       const touchedMs = await effectiveManifestTouchedMs(activeScope, existing);
       const grantedMs = Math.max(Date.now(), touchedMs + 1);
       const manifestFingerprint = computeBuildManifestFingerprint(sessionScope.workingDir);
+      if (!manifestFingerprint) {
+        throw new Error('Could not compute a complete build manifest fingerprint for this workspace.');
+      }
       const filter = { scope: activeScope, kind: 'dev_commands' as const };
       await docs.updateOne<SessionApprovalRecord>(
         SESSION_APPROVALS_COLLECTION,
