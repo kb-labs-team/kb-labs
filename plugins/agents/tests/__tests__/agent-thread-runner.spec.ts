@@ -782,7 +782,11 @@ it('passes the pack-resolved operation to native confirmation without trusting t
     workingDir, maxIterations: 2, temperature: 0, toolPolicy: { mode: 'ask', confirm },
     eagerToolNames: ['catalog_call'],
   }, sdk).execute('Check a record.');
-  expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mcpTarget: target }), undefined);
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ mcpTarget: target }),
+    undefined,
+    { allowedDecisions: ['approve', 'decline'] },
+  );
   expect(execute).not.toHaveBeenCalled();
 });
 

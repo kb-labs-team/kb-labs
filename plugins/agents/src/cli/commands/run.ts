@@ -138,6 +138,16 @@ export default defineCommand({
         };
       }
       if (requestedBackend && requestedBackend !== 'native') {
+        if (requestedBackend === 'codex' && mode !== 'plan' && toolPolicy === 'auto') {
+          return {
+            ok: false,
+            error: {
+              code: 'KB_AUTH_FORBIDDEN',
+              message: 'CLI backend "codex" does not support headless "auto" tool policy because interactive approval is unavailable.',
+              hint: 'Run Codex Auto in Studio or use --backend native.',
+            },
+          };
+        }
         try {
           assertCliBackendPermitted(getBackendCapabilities(requestedBackend), {
             securedMode: isSecuredMode(ctx),

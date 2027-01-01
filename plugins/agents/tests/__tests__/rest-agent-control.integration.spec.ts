@@ -171,11 +171,13 @@ describe('real REST agent control and session stream', () => {
     expect(provider.safety).not.toHaveBeenCalled();
     const command = 'git status --short --branch && git branch --show-current && cat package.json';
     await step(3, 'shell_exec', { command });
-    await step(4, 'shell_exec', { command: 'printf unexpected >> package.json' });
-    expect(provider.safety).toHaveBeenCalledWith('small', expect.stringContaining(command), expect.objectContaining({
+    expect(provider.safety).not.toHaveBeenCalled();
+    const risky = 'printf unexpected >> package.json';
+    await step(4, 'shell_exec', { command: risky });
+    await vi.waitFor(() => expect(provider.safety).toHaveBeenCalledWith('small', expect.stringContaining(risky), expect.objectContaining({
       toolChoice: { type: 'function', function: { name: 'assess_tool_risk' } },
       tools: [expect.objectContaining({ name: 'assess_tool_risk' })],
-    }));
+    })));
     expect(JSON.stringify(provider.calls[4]!.messages)).toContain('?? package.json');
     await vi.waitFor(async () => expect((await service.execute(human, 'activity.snapshot', { view: 'inbox' })).records).toHaveLength(1));
     const request = (await service.execute(human, 'activity.snapshot', { view: 'inbox' })).records[0]!;
@@ -185,7 +187,7 @@ describe('real REST agent control and session stream', () => {
     await step(5, 'report', { answer: 'Checked' });
     // The operator declined the last operation. "Checked" alone is no recovery.
     expect(await pending).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED', message: 'Checked' } });
-    expect(provider.safety).toHaveBeenCalledTimes(2);
+    expect(provider.safety).toHaveBeenCalledTimes(1);
     expect(readFileSync(join(dir, 'package.json'), 'utf8')).not.toContain('unexpected');
   });
 

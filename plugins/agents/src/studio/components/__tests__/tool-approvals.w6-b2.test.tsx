@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectToolApproval, ToolConfirmation } from '../../../contracts/index.js';
 import { CommandPermissions } from '../CommandPermissions.js';
 import { ToolApprovals } from '../ToolApprovals.js';
+import { WorkspaceControls } from '../WorkspaceControls.js';
 
 const approvalsFixture = vi.hoisted(() => ({
   version: 0,
@@ -51,9 +52,11 @@ vi.mock('@kb-labs/sdk/studio', async (importOriginal) => {
         approvalsFixture.mutations.push({ input, endpoint: path });
         if (path === '/v1/plugins/agents/settings/tool-approvals') {
           const item = input as Pick<ProjectToolApproval, 'command' | 'cwd'>;
-          if (item.command.includes('*')) throw new Error('Wildcards are not allowed.');
+          if (item.command.includes('*')) {
+            throw Object.assign(new Error('Wildcards are not allowed.'), { details: { reason: 'invalid_read_only_command' } });
+          }
           if (item.cwd.startsWith('/') || item.cwd === '..' || item.cwd.startsWith('../')) {
-            throw new Error('Working directory must stay inside the project.');
+            throw Object.assign(new Error('Working directory must stay inside the project.'), { details: { reason: 'invalid_working_directory' } });
           }
           if (item.command !== 'git status --short' || item.cwd !== 'tools') {
             throw new Error('Unsupported or risky command.');
@@ -90,7 +93,7 @@ vi.mock('@kb-labs/sdk/studio', async (importOriginal) => {
 
 function request(overrides: Partial<ToolConfirmation> = {}): ToolConfirmation {
   return {
-    id: 'request-1', version: 3, rememberable: true, toolName: 'shell_exec',
+    id: 'request-1', version: 3, allowedDecisions: ['approve', 'approve_session', 'approve_project', 'decline'], toolName: 'shell_exec',
     command: 'git status --short', cwd: 'packages/app',
     prompt: 'Allow a shell command? Review the command in the agent chat.',
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
@@ -109,15 +112,14 @@ function resetFixture() {
 afterEach(() => { cleanup(); resetFixture(); });
 
 describe('tool approvals and project command permissions', () => {
-  // case: S-369.5, S-369.7
-  it('shows the requested command and sends deny, one-time, and remembered decisions', async () => {
+  // case: S-369.5, S-369.7, S-369.21
+  it('shows the requested command and sends deny, one-time, session, and project decisions', async () => {
     const view = render(<ToolApprovals requests={[request()]} />);
     const panel = screen.getByRole('region', { name: 'Tool approval' });
     expect(within(panel).getByText('Allow this command?')).toBeTruthy();
     expect(within(panel).getByText('git status --short')).toBeTruthy();
     expect(within(panel).getByText('packages/app')).toBeTruthy();
     expect(within(panel).getByRole('status').textContent).toContain('Waiting for approval');
-    expect(within(panel).getByRole('checkbox', { name: 'Remember for this project' })).not.toBeChecked();
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Deny' }));
     await waitFor(() => expect(approvalsFixture.answers).toHaveLength(1));
@@ -132,30 +134,51 @@ describe('tool approvals and project command permissions', () => {
 
     view.rerender(<ToolApprovals requests={[request({ id: 'request-3' })]} />);
     const projectPanel = screen.getByRole('region', { name: 'Tool approval' });
-    fireEvent.click(within(projectPanel).getByRole('checkbox', { name: 'Remember for this project' }));
-    fireEvent.click(within(projectPanel).getByRole('button', { name: 'Allow for project' }));
+    fireEvent.click(within(projectPanel).getByRole('button', { name: 'This project' }));
     await waitFor(() => expect(approvalsFixture.answers).toHaveLength(3));
     expect(approvalsFixture.answers[2]?.input).toMatchObject({ id: 'request-3', answer: 'approve_project' });
+
+    view.rerender(<ToolApprovals requests={[request({ id: 'request-4' })]} />);
+    const sessionPanel = screen.getByRole('region', { name: 'Tool approval' });
+    fireEvent.click(within(sessionPanel).getByRole('button', { name: 'This chat' }));
+    await waitFor(() => expect(approvalsFixture.answers).toHaveLength(4));
+    expect(approvalsFixture.answers[3]?.input).toMatchObject({ id: 'request-4', answer: 'approve_session' });
+
+    // Edit acceptance & dev trust variants
+    view.rerender(<ToolApprovals requests={[request({
+      id: 'request-5', command: undefined, allowedDecisions: ['approve', 'approve_session_edits', 'decline'], prompt: 'Allow fs_write?',
+    })]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Accept edits in chat' }));
+    await waitFor(() => expect(approvalsFixture.answers).toHaveLength(5));
+    expect(approvalsFixture.answers[4]?.input).toMatchObject({ id: 'request-5', answer: 'approve_session_edits' });
+
+    view.rerender(<ToolApprovals requests={[request({
+      id: 'request-6', command: 'pnpm test', allowedDecisions: ['approve', 'approve_session_dev_commands', 'decline'], devTrustNote: true,
+    })]} />);
+    expect(screen.getByText(/without network isolation/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow tests & builds in chat' }));
+    await waitFor(() => expect(approvalsFixture.answers).toHaveLength(6));
+    expect(approvalsFixture.answers[5]?.input).toMatchObject({ id: 'request-6', answer: 'approve_session_dev_commands' });
   });
 
   // case: S-369.13
   it('keeps non-command requests readable and omits the project-root directory', () => {
     render(<ToolApprovals requests={[request({
-      command: undefined, cwd: '.', rememberable: false, prompt: 'Approve this operation?',
+      command: undefined, cwd: '.', allowedDecisions: ['approve', 'decline'], prompt: 'Approve this operation?',
     })]} />);
     const panel = screen.getByRole('region', { name: 'Tool approval' });
     expect(within(panel).getByText('Allow this operation?')).toBeTruthy();
     expect(within(panel).getByText('Approve this operation?')).toBeTruthy();
     expect(within(panel).queryByText('Working directory')).toBeNull();
-    expect(within(panel).queryByRole('checkbox', { name: 'Remember for this project' })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'This project' })).toBeNull();
     expect(within(panel).getByRole('status').textContent).toContain('Waiting for approval');
   });
 
   // case: S-369.13
   it('explains uncertain risk without offering a project grant', () => {
-    render(<ToolApprovals requests={[request({ risk: 'uncertain', rememberable: false, cwd: '.' })]} />);
+    render(<ToolApprovals requests={[request({ risk: 'uncertain', allowedDecisions: ['approve', 'decline'], cwd: '.' })]} />);
     expect(screen.getByRole('status')).toHaveTextContent('uncertain risk');
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'This project' })).toBeNull();
     expect(screen.queryByText('Working directory')).toBeNull();
   });
 
@@ -166,11 +189,10 @@ describe('tool approvals and project command permissions', () => {
     approvalsFixture.answerHandler = input => (input as { id: string }).id === 'first' ? firstAnswer : Promise.resolve();
     render(<ToolApprovals requests={[
       request({ id: 'first', command: 'git status', prompt: 'First request' }),
-      request({ id: 'second', command: 'pwd', prompt: 'Second request', rememberable: false }),
+      request({ id: 'second', command: 'pwd', prompt: 'Second request', allowedDecisions: ['approve', 'decline'] }),
     ]} />);
     const panel = screen.getByRole('region', { name: 'Tool approval' });
-    fireEvent.click(within(panel).getByRole('checkbox', { name: 'Remember for this project' }));
-    fireEvent.click(within(panel).getByRole('button', { name: 'Allow for project' }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'This project' }));
     expect(within(panel).queryByText('git status', { exact: true })).toBeNull();
     expect(within(panel).getByText('pwd', { exact: true })).toBeTruthy();
 
@@ -178,10 +200,9 @@ describe('tool approvals and project command permissions', () => {
     await waitFor(() => expect(within(panel).getByText('git status', { exact: true })).toBeTruthy());
     expect(within(panel).getByText(/Could not send the decision/)).toHaveTextContent('Try again.');
     expect(within(panel).queryByText('private server detail')).toBeNull();
-    expect(within(panel).getByRole('checkbox', { name: 'Remember for this project' })).toBeChecked();
 
     approvalsFixture.answerHandler = undefined;
-    fireEvent.click(within(panel).getByRole('button', { name: 'Allow for project' }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'This project' }));
     await waitFor(() => expect(within(panel).queryByText('git status', { exact: true })).toBeNull());
     fireEvent.click(within(panel).getByRole('button', { name: 'Deny' }));
     await waitFor(() => expect(within(panel).queryByText('pwd', { exact: true })).toBeNull());
@@ -209,13 +230,13 @@ describe('tool approvals and project command permissions', () => {
     const directory = screen.getByRole('textbox', { name: 'Working directory' });
     fireEvent.change(command, { target: { value: 'git *' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add permission' }));
-    expect(await screen.findByText('Wildcards are not allowed.')).toBeTruthy();
+    expect(await screen.findByText(/Only exact read-only commands/i)).toBeTruthy();
     expect(approvalsFixture.saved).toHaveLength(0);
 
     fireEvent.change(command, { target: { value: 'git status --short' } });
     fireEvent.change(directory, { target: { value: '../outside' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add permission' }));
-    expect(await screen.findByText('Working directory must stay inside the project.')).toBeTruthy();
+    expect(await screen.findByText(/Choose an existing directory relative to the project root/i)).toBeTruthy();
     expect(approvalsFixture.saved).toHaveLength(0);
 
     fireEvent.change(directory, { target: { value: 'tools' } });
@@ -231,5 +252,33 @@ describe('tool approvals and project command permissions', () => {
     render(<CommandPermissions />);
     expect(screen.getByText('git status --short', { exact: true })).toBeTruthy();
     expect(screen.getByText('tools', { exact: true })).toBeTruthy();
+  });
+
+  // case: S-369.21, S-369.22
+  it('shows Ask · Edits badge, active chat grants, and resets them in one click from Tool access popover', async () => {
+    const onReset = vi.fn();
+    render(
+      <WorkspaceControls
+        access="ask"
+        onAccess={vi.fn()}
+        disabled={false}
+        onPermissions={vi.fn()}
+        accessOpen
+        onAccessOpenChange={vi.fn()}
+        sessionApprovals={{
+          acceptEdits: true,
+          allowDevCommands: true,
+          commands: [{ id: 'c1', kind: 'command', command: 'git diff --stat', cwd: '.', tier: 'read_only', grantedAt: new Date().toISOString() }],
+        }}
+        onResetSessionApprovals={onReset}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Tool access' })).toHaveTextContent('Ask · Edits');
+    expect(screen.getByText('Active in this chat')).toBeTruthy();
+    expect(screen.getByText('File edits')).toBeTruthy();
+    expect(screen.getByText('Tests & builds')).toBeTruthy();
+    expect(screen.getByText('git diff --stat')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset for this chat' }));
+    expect(onReset).toHaveBeenCalledOnce();
   });
 });

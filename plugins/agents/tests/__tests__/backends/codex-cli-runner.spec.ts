@@ -531,3 +531,87 @@ it('attributes cumulative vendor usage to the matching resumed turn only', async
   })));
   expect(summarizeUsage(eventUsage(events)).totals.inputTokens).toBeNull();
 });
+
+// case: S-369.22, S-413.4, S-413.5
+it('runs Codex interactive Auto (Tier 0 auto, Tier 1 session dev trust + manifest invalidation) and fails closed headless', async () => {
+  const dir = makeTempDir('kb-codex-auto-');
+  const binaryPath = makeMockCliScript(dir, `
+    import {createInterface} from 'node:readline';
+    const send = x => console.log(JSON.stringify(x));
+    if (!process.argv.includes('app-server')) process.exit(1);
+    const calls = [
+      { id: 101, tool: 'fs_write', arguments: { path: 'src/ok.ts', content: 'export const a = 1;' } },
+      { id: 102, tool: 'shell_exec', arguments: { command: 'pnpm test' } },
+      { id: 103, tool: 'shell_exec', arguments: { command: 'pnpm test' } },
+      { id: 104, tool: 'fs_write', arguments: { path: 'package.json', content: '{}' } },
+      { id: 105, tool: 'shell_exec', arguments: { command: 'pnpm test' } },
+    ];
+    let idx = 0;
+    const next = () => {
+      const c = calls[idx++];
+      if (c) {
+        send({ id: c.id, method: 'item/tool/call', params: { threadId: 't', turnId: 'a', callId: String(c.id), tool: c.tool, arguments: c.arguments } });
+      } else {
+        send({ method: 'item/completed', params: { threadId: 't', turnId: 'a', item: { type: 'agentMessage', text: 'auto done', phase: 'final_answer' } } });
+        send({ method: 'turn/completed', params: { threadId: 't', turn: { status: 'completed', id: 'a' } } });
+      }
+    };
+    createInterface({ input: process.stdin }).on('line', line => {
+      const { id, method, result } = JSON.parse(line);
+      if (method === 'initialize') send({ id, result: {} });
+      if (method === 'thread/start') send({ id, result: { thread: { id: 't' }, isolatedDynamicTools: true } });
+      if (method === 'turn/start') { send({ id, result: { turn: { id: 'a' } } }); next(); }
+      if (typeof id === 'number' && id >= 101 && result) next();
+    });
+  `);
+
+  // 1. Headless auto without interactive bridge must fail closed before spawn.
+  const headless = new CodexCliRunner({
+    sessionId: 's-headless', runId: 'r-headless', tenantId: 'local', projectId: 'p1', userId: 'op',
+    workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
+    toolPolicyMode: 'auto', accessProfileId: 'all', policyRevision: 1, binaryPath,
+  });
+  await expect(headless.execute('run auto headless')).rejects.toThrow(/requires Studio confirmations/i);
+
+  // 2. Interactive Codex Auto: Tier 0 writes silently, Tier 1 asks once, reuses grant, invalidates on package.json write.
+  let devTrust = false;
+  let manifestInvalidations = 0;
+  const prompts: Array<{ tool: string; command?: string }> = [];
+  const runner = new CodexCliRunner({
+    sessionId: 's-auto', runId: 'r-auto', tenantId: 'local', projectId: 'p1', userId: 'op',
+    workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
+    toolPolicyMode: 'auto', accessProfileId: 'all', policyRevision: 1, binaryPath, timeoutMs: 5000,
+    interactive: {
+      packs: [{
+        id: 'core', namespace: 'core', priority: 100, version: '1', conflictPolicy: 'error',
+        tools: [
+          {
+            definition: { type: 'function', function: { name: 'fs_write', description: 'write', parameters: { type: 'object', properties: {} } } },
+            capability: 'filesystem',
+            execute: async () => ({ success: true, output: 'written' }),
+          },
+          {
+            definition: { type: 'function', function: { name: 'shell_exec', description: 'shell', parameters: { type: 'object', properties: {} } } },
+            capability: 'shell',
+            execute: async () => ({ success: true, output: 'tests ok' }),
+          },
+        ],
+      }],
+      isDevCommandApproved: async () => devTrust,
+      onManifestTouched: async () => { manifestInvalidations += 1; devTrust = false; },
+      confirm: async (req, _assessment, opts) => {
+        prompts.push({ tool: req.name, command: typeof req.input.command === 'string' ? req.input.command : undefined });
+        expect(opts?.allowedDecisions).toContain('approve_session_dev_commands');
+        if (prompts.length === 1) { devTrust = true; }
+        return true;
+      },
+    },
+  });
+  const result = await runner.execute('run auto sequence');
+  expect(result.success).toBe(true);
+  expect(prompts).toEqual([
+    { tool: 'shell_exec', command: 'pnpm test' },
+    { tool: 'shell_exec', command: 'pnpm test' },
+  ]);
+  expect(manifestInvalidations).toBe(1);
+});

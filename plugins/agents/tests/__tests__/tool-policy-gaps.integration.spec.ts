@@ -134,12 +134,12 @@ describe('tool policy integration gaps', () => {
     });
 
     const execute = vi.fn();
-    const observed: Array<{ risk?: string; rememberable?: boolean; pending: boolean }> = [];
-    const result = await authorizeTool(shellRequest('git status --short'), 'auto', {
+    const observed: Array<{ risk?: string; allowedDecisions?: string[]; pending: boolean }> = [];
+    const result = await authorizeTool(shellRequest('pnpm test'), 'auto', {
       classify: req => assessToolRisk(req, { runId: 'run-1', sessionId: 'sess-1' }),
       confirm: createToolConfirmation(activity, async () => root.id, {
         projectId: 'project', runId: 'run-1', projectRoot: dir, approvals: projectToolApprovals(ctx),
-      }, (view, pending) => { observed.push({ risk: view.risk, rememberable: view.rememberable, pending }); }),
+      }, (view, pending) => { observed.push({ risk: view.risk, allowedDecisions: view.allowedDecisions, pending }); }),
     });
     if (result.allowed) { execute(); }
 
@@ -157,7 +157,7 @@ describe('tool policy integration gaps', () => {
       assessment: { risk: 'uncertain', tokens: 15, inputTokens: 11, outputTokens: 4, cachedTokens: 2, costUsd: 0.0025 },
     });
     expect(observed[0]).toMatchObject({ risk: 'uncertain', pending: true });
-    expect(observed[0]?.rememberable).toBeUndefined();
+    expect(observed[0]?.allowedDecisions).toEqual(['approve', 'decline']);
     expect(observed[1]).toMatchObject({ pending: false });
     expect(execute).not.toHaveBeenCalled();
     expect(await listToolApprovals.execute(ctx, {} as RestInput)).toEqual({ approvals: [] });
@@ -165,7 +165,7 @@ describe('tool policy integration gaps', () => {
 
   // case: S-369.4
   it('fails closed when native tool calling is unavailable, returns plain text, multiple calls, invalid risk, or expires', async () => {
-    const request = shellRequest('git status --short');
+    const request = shellRequest('pnpm test');
 
     // (a) Native tool calling unavailable.
     llm.chatWithTools = undefined;

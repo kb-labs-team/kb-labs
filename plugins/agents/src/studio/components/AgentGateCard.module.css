@@ -61,6 +61,16 @@
 .buttons {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
   margin-inline-start: auto;
+}
+
+@media (max-width: 520px) {
+  .buttons {
+    width: 100%;
+    margin-inline-start: 0;
+    justify-content: flex-end;
+  }
 }

@@ -35,26 +35,47 @@ Studio and API use the same execution boundary.
 
 Apply deterministic restrictions at the tool execution boundary, including
 inherited restrictions for child tasks. Ask permits reads and session plans.
-Other permitted writes and shell commands wait for an operator decision.
-Auto handles routine reads and scoped edits directly. For uncertain operations,
-a small model supplies one structured assessment. A low rating permits automatic
-execution only when deterministic checks also allow it. High and uncertain
-ratings require confirmation. Invalid or unavailable classification blocks the
-operation. Record the assessment and usage. Full access removes discretionary
-prompts while retaining hard restrictions.
+Other permitted writes and shell commands wait for an operator decision, with
+explicit session-scoped grants (`approve_session` for exact bounded read-only
+or dev/test commands, `approve_session_edits` for ordinary non-sensitive
+workspace edits) and project-scoped grants (`approve_project` for exact bounded
+read-only inspection commands only).
+
+Auto handles routine reads, scoped non-sensitive edits, and direct-argv
+(`shell: false`) bounded read-only shell commands without a model call.
+On unsandboxed hosts, bounded local dev/test/build commands require an explicit
+one-click session trust decision (`approve_session_dev_commands`) because they
+execute mutable repository code without network isolation; once granted for the
+chat, they run via direct argv (`shell: false`) when the risk classifier returns
+`low` (or when no classifier is configured on Codex Auto), and invalidate
+immediately if the agent modifies a build/test manifest. High risk always
+overrides session grants and requires fresh one-shot confirmation. Uncertain,
+invalid, or unavailable risk assessments escalate to explicit confirmation in
+interactive chats and fail closed in headless mode. Full access removes
+discretionary prompts while retaining hard restrictions.
 
 Use Activity for operator decisions. Bind one-time approval to the operation,
-arguments, project and run. Missing, expired and declined decisions cannot
-authorize execution. Keep raw tool inputs out of public Activity summaries.
+arguments, project and run. Verify `receipt.actorId` matches the initiating
+human operator in secured mode before acknowledging or persisting any grant.
+Missing, expired, mismatched, and declined decisions cannot authorize
+execution. Keep raw tool inputs out of public Activity summaries.
 The local Studio operator can answer an operator request without acquiring
 verified human status. Secured mode requires a verified browser user with
 answer permission.
 
-Only explicitly saved routine shell commands can be reused across chats.
-Match the tenant, project, checkout, canonical directory and full command.
-Recheck eligibility before use. The project document database stores grants
-outside the workspace files. A missing grant or unavailable store leaves
-the selected policy in control.
+Only explicitly saved exact bounded read-only shell commands can be reused
+across chats (`tool_approvals` v2). Match the tenant, project, authenticated
+user (`userId`), checkout, canonical directory and full command; legacy
+ownerless records without `userId` are ignored fail-closed. Session grants
+(`agent_session_approvals`) additionally bind to `sessionId` and
+`accessProfile`, never transfer on `branch`, and never apply to delegated or
+automation principals. Recheck eligibility before use. The project document
+database stores grants outside the workspace files. A missing grant or
+unavailable store leaves the selected policy in control.
+
+Auto-cleared and saved shell commands execute via direct argv (`shell: false`)
+with strict per-command allowlists (including `git` helper disabling flags) and
+canonical `realpathSync` verification of path operands — never via `shell: true`.
 
 ### Context and usage
 

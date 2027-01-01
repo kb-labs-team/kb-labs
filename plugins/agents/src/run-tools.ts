@@ -3,9 +3,10 @@ import { useCache, useMcp } from '@kb-labs/sdk';
 import type { AgentConfig, ToolPack } from './contracts/index.js';
 import { createCoreToolPack, createSessionMemoryBridge } from './core/index.js';
 import { projectToolApprovals } from './core/tools/project-tool-approvals.js';
+import { sessionToolApprovals } from './core/tools/session-tool-approvals.js';
 import { createToolConfirmation } from './core/tools/tool-policy-runtime.js';
 import { ProjectMcpService } from './mcp/project-service.js';
-import { isSecuredMode } from './rest/handlers/operator-gate.js';
+import { isDelegatedPrincipal, isSecuredMode, resolveCallerUserId } from './rest/handlers/operator-gate.js';
 import { createDefaultResponseRequirementsSelector } from './runtime/index.js';
 import { AgentSDK } from './sdk/index.js';
 import { createToolRegistry } from './tools/index.js';
@@ -62,6 +63,9 @@ export async function openRunTools(ctx: Parameters<typeof projectToolApprovals>[
       selector.select({ state: kernel, messages: [], task: current ?? task }),
   });
   const approvals = projectToolApprovals(ctx);
+  const sessionApprovals = sessionToolApprovals(ctx, { sessionId, workingDir, accessProfile: profile });
+  const nonHumanPrincipal = isDelegatedPrincipal(ctx);
+  const expectedActorId = resolveCallerUserId(ctx);
   const packs = mcp ? await mcp.activePacks({
     client: useMcp(),
     securedMode,
@@ -80,14 +84,25 @@ export async function openRunTools(ctx: Parameters<typeof projectToolApprovals>[
     }))];
   }
   return {
-    registry, toolPacks,
+    registry, toolPacks, approvals, sessionApprovals,
     policy(mode: NonNullable<AgentConfig['toolPolicy']>['mode'], activity: Parameters<typeof createToolConfirmation>[0],
       getRootId: Parameters<typeof createToolConfirmation>[1], onChange: Parameters<typeof createToolConfirmation>[3]) {
       return {
-        mode, accessProfile: profile, isApproved: approvals.allows,
+        mode, accessProfile: profile, nonHumanPrincipal,
+        isApproved: approvals.allows,
+        isSessionCommandApproved: sessionApprovals.allowsCommand,
+        isDevCommandApproved: sessionApprovals.allowsDevCommands,
+        isEditApproved: sessionApprovals.allowsWorkspaceEdits,
+        onManifestTouched: () => sessionApprovals.markManifestTouched(),
         canConfirm: async () => Boolean(activity && await getRootId()),
         confirm: createToolConfirmation(activity, getRootId, {
-          projectId: ctx.projectId ?? root, runId, approvals, projectRoot: root,
+          projectId: ctx.projectId ?? root,
+          runId,
+          securedMode,
+          expectedActorId,
+          approvals,
+          sessionApprovals,
+          projectRoot: root,
         }, onChange),
       };
     },

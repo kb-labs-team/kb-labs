@@ -221,6 +221,20 @@ export function assertAgentCapability(ctx: PluginContextV3, capability: string):
 }
 
 /**
+ * Returns true when the current request originates from a delegated / non-human
+ * principal (`api-token`, `platform-app`, `host-runner`, or `machine` auth type).
+ */
+export function isDelegatedPrincipal(ctx: Pick<PluginContextV3, 'hostContext'>): boolean {
+  const hostContext = ctx.hostContext as HostAuthCarrier | undefined;
+  const sourceHeader = extractAuthSource(hostContext);
+  const authTypeHeader = readHeader(hostContext?.headers, 'x-kb-auth-type');
+  if (sourceHeader.ambiguous || authTypeHeader.ambiguous) {
+    return true;
+  }
+  return isDelegatedSource(sourceHeader.value) || authTypeHeader.value?.toLowerCase() === 'machine';
+}
+
+/**
  * Resolves the authenticated caller's user ID strictly from server context.
  * Returns empty string in secured mode when absent (never spoofs `local-admin`).
  */
