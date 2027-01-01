@@ -1,42 +1,69 @@
-.inspector {
+/* Canonical RightInspector styling on top of UIInspectorPanel (desktop) + UIDrawer (< 1280px) */
+
+.inspectorPanel {
+  background: var(--bg-secondary);
+}
+
+.inspectorPanel > div[class*='header'] {
+  height: 48px;
+  min-height: 48px;
+  padding: 0 10px 0 14px;
+  justify-content: center;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  background: var(--bg-secondary);
+}
+
+.inspectorPanel > div[class*='header'] > div[class*='headerRow'] {
+  align-items: center;
+  gap: 8px;
+}
+
+.inspectorPanel > div[class*='header'] div[class*='headerIdentity'],
+.inspectorPanel > div[class*='header'] div[class*='headerText'],
+.inspectorPanel > div[class*='header'] div[class*='title'] {
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: visible;
+}
+
+.inspectorPanel > div[class*='body'] {
+  padding: 0;
   display: flex;
   flex-direction: column;
-  width: clamp(380px, 34vw, 480px);
-  height: 100%;
   min-height: 0;
-  flex-shrink: 0;
-  border-left: 1px solid var(--border-primary);
-  box-sizing: border-box;
-  overflow: hidden;
-  z-index: 20;
+  flex: 1;
 }
 
-.inspectorWide {
-  width: clamp(500px, 46vw, 720px);
+.inspectorDrawer :global(.ant-drawer-header-title) {
+  min-width: 0;
+  flex: 1 1 0;
 }
 
-.grabHandle {
-  display: none;
-  width: 36px;
-  height: 4px;
-  border-radius: 999px;
-  margin: 8px auto 0;
-  background: var(--border-control, var(--border-secondary));
+.inspectorDrawer :global(.ant-drawer-title) {
+  min-width: 0;
+  flex: 1 1 0;
 }
 
-/* Single unified UI Kit UITabs header bar */
-.header {
-  padding: 0 8px 0 12px;
-  border-bottom: 1px solid var(--border-primary);
-  flex-shrink: 0;
+.inspectorDrawer :global(.ant-drawer-close) {
+  margin-inline-end: 0;
+  margin-inline-start: 8px;
+}
+
+@media (max-width: 767px) {
+  .inspectorDrawer :global(.ant-drawer-header) {
+    padding-top: 14px;
+  }
 }
 
 .inspectorTabs {
   width: 100%;
+  min-width: 0;
 }
 
 .inspectorTabs :global(.ant-tabs-nav) {
   margin: 0;
+  height: 47px;
 }
 
 .inspectorTabs :global(.ant-tabs-nav::before) {
@@ -48,7 +75,7 @@
 }
 
 .inspectorTabs :global(.ant-tabs-tab) {
-  padding: 9px 0;
+  padding: 12px 0;
   font-size: 12.5px;
   font-weight: 500;
 }
@@ -63,7 +90,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 152px;
+  max-width: 148px;
   min-width: 0;
 }
 
@@ -74,8 +101,35 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 124px;
+  max-width: 126px;
   min-width: 0;
+}
+
+.tabCountBadge {
+  font-size: 10.5px;
+  line-height: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  padding: 0 5px;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+}
+
+.tabStatusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--text-tertiary);
+}
+
+.tabStatusDot[data-status='failed'] {
+  background: var(--error-text);
+}
+
+.tabStatusDot[data-status='running'] {
+  background: var(--warning-text);
 }
 
 .tabCloseBtn {
@@ -104,14 +158,6 @@
   background: var(--bg-tertiary);
 }
 
-.headerActions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding-inline-start: 8px;
-  flex-shrink: 0;
-}
-
 .attentionDot {
   width: 6px;
   height: 6px;
@@ -125,53 +171,6 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning-text) 24%, transparent);
 }
 
-/* + Add Tab menu */
-.addTabMenu {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 196px;
-  max-width: 260px;
-  padding-bottom: 4px;
-  background: var(--bg-elevated, var(--bg-secondary));
-  border-radius: 8px;
-}
-
-.addTabGroupLabel {
-  padding: 6px 8px 3px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-tertiary);
-}
-
-.addTabMenuItem {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  width: 100%;
-  height: 30px;
-  padding: 0 8px;
-  font-size: 12.5px;
-  color: var(--text-primary);
-  text-align: left;
-  border-radius: 6px;
-}
-
-.addTabMenuLabel {
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.addTabDivider {
-  height: 1px;
-  margin: 4px 6px;
-  background: var(--border-hairline, var(--border-primary));
-}
-
 .surfaceBody {
   flex: 1;
   min-height: 0;
@@ -181,9 +180,9 @@
 }
 
 .surfaceBody :global([data-kb-surface-fallback='true']) {
-  margin: 16px 12px;
+  margin: 16px;
   justify-content: center;
-  padding: 18px 14px;
+  padding: 20px 16px;
   border-style: dashed;
 }
 
@@ -191,13 +190,13 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px;
+  padding: 16px;
 }
 
 .section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .summaryRow {
@@ -229,12 +228,15 @@
 }
 
 .planPhaseCard {
-  padding: 8px 10px;
-  border: 1px solid var(--border-primary);
-  border-radius: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.planPhaseCard:last-child {
+  border-bottom: none;
 }
 
 .planStepList {
@@ -242,7 +244,7 @@
   padding-left: 16px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   font-size: 12.5px;
   color: var(--text-secondary);
 }
@@ -251,7 +253,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-top: 8px;
+  padding-top: 12px;
   border-top: 1px solid var(--border-hairline, var(--border-primary));
 }
 
@@ -268,7 +270,7 @@
   background: color-mix(in srgb, var(--success-text) 12%, transparent);
 }
 
-/* Dedicated Agent tab */
+/* Dedicated Agent drill-down inside Runs */
 .agentTitleGroup {
   display: inline-flex;
   align-items: center;
@@ -306,7 +308,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  padding: 10px;
+  padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--error-text) 35%, var(--border-primary));
   background: color-mix(in srgb, var(--error-text) 8%, transparent);
@@ -320,57 +322,92 @@
   word-break: break-word;
 }
 
-/* Swarm / Orchestration tree inside Runs tab */
+/* Flat hairline Runs list (zero card-in-a-card) */
 .runTreeList {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  margin-inline: -16px;
+}
+
+.runTreeBranch {
+  display: flex;
+  flex-direction: column;
 }
 
 .runTreeChildren {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-left: 11px;
-  padding-left: 10px;
-  border-left: 1px solid var(--border-primary);
+  margin-left: 24px;
+  border-left: 1px solid var(--border-hairline, var(--border-primary));
 }
 
-.runNodeCard {
+.runNodeRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  padding: 10px 16px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border-hairline, var(--border-primary));
+  text-align: left;
+  white-space: normal;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.runNodeRow:hover {
+  background: var(--bg-hover, var(--bg-tertiary));
+}
+
+.runNodeIcon {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.runNodeBody {
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 6px 8px;
-  border: 1px solid var(--border-primary);
-  border-radius: 8px;
-  background: var(--bg-primary);
+  gap: 3px;
 }
 
 .runNodeHeader {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
   min-width: 0;
 }
 
-.runNodeButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  padding: 0;
-  height: auto;
-  min-width: 0;
+.runNodeTitle {
   flex: 1 1 0;
-  text-align: left;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+
+.runNodeDuration {
+  font-size: 11.5px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .runNodeStatus {
   font-size: 11px;
   line-height: 16px;
-  padding: 0 6px;
+  padding: 1px 6px;
   border-radius: 4px;
   font-weight: 500;
   white-space: nowrap;
@@ -391,9 +428,9 @@
 }
 
 .runNodeMeta {
-  font-size: 11.5px;
+  font-size: 12px;
+  line-height: 17px;
   color: var(--text-tertiary);
-  padding-left: 20px;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -403,8 +440,10 @@
 .detailNav {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 6px;
-  padding-bottom: 6px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--border-hairline, var(--border-primary));
 }
 
@@ -412,7 +451,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--border-hairline, var(--border-primary));
 }
 
@@ -430,7 +469,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--border-hairline, var(--border-primary));
 }
 
@@ -442,13 +481,13 @@
 }
 
 .fileCard {
-  border: 1px solid var(--border-primary);
+  border: 1px solid var(--border-hairline, var(--border-primary));
   border-radius: 8px;
   overflow: hidden;
 }
 
 .fileCardPadded {
-  padding: 10px;
+  padding: 10px 12px;
 }
 
 .fileHeader {
@@ -481,7 +520,7 @@
   justify-content: center;
   text-align: center;
   gap: 8px;
-  padding: 36px 16px;
+  padding: 40px 16px;
 }
 
 .emptyTabText {
@@ -499,55 +538,5 @@
 
 .runnerManagedNote {
   padding-top: 10px;
-  border-top: 1px solid var(--border-primary);
-}
-
-@media (max-width: 1279px) {
-  .inspector,
-  .inspectorWide {
-    position: fixed;
-    top: var(--shell-topbar-height, 44px);
-    right: 0;
-    bottom: 0;
-    z-index: 60;
-    width: min(460px, 92vw);
-    height: auto;
-    box-shadow: -8px 0 28px rgba(0, 0, 0, 0.24);
-  }
-
-  .widthToggleBtn {
-    display: none;
-  }
-}
-
-@media (max-width: 767px) {
-  .inspector {
-    top: auto;
-    left: 0;
-    right: 0;
-    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
-    width: 100%;
-    height: min(68dvh, 560px);
-    z-index: 40;
-    border-left: none;
-    border-top: 1px solid var(--border-primary);
-    border-radius: 20px 20px 0 0;
-    box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.32);
-  }
-
-  .inspectorWide {
-    width: 100%;
-  }
-
-  .grabHandle {
-    display: block;
-  }
-
-  .header {
-    padding-top: 4px;
-  }
-
-  .inspectorTabs :global(.ant-tabs-tab) {
-    padding: 6px 10px;
-  }
+  border-top: 1px solid var(--border-hairline, var(--border-primary));
 }

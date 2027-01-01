@@ -134,7 +134,9 @@ it('drills down from a parent run to its failed child and returns to the chat', 
   expect(screen.getByText('Review files')).toBeVisible();
   await user.click(button('Inspect Check types'));
   expect(await screen.findByText('Type check failed')).toBeVisible();
-  expect(screen.getByRole('tab', { name: 'Check types' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('tab', { name: 'Runs' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('button', { name: /Back to runs/ })).toBeVisible();
+  expect(within(screen.getByRole('complementary', { name: 'Inspector' })).getByText('Check types')).toBeVisible();
   await user.click(button('Return to conversation'));
   await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull(), { timeout: 5000 });
   expect(composer()).toBeVisible();
@@ -429,8 +431,7 @@ it('invalidates approval on revision changes and executes only the approved revi
   mutate.mockResolvedValue({ runId });
   const { user } = openChat();
   await user.click(button('Toggle inspector'));
-  await user.click(button('Open tab'));
-  await user.click(await screen.findByRole('menuitem', { name: 'Plan' }));
+  await user.click(await screen.findByRole('tab', { name: 'Plan' }));
   await waitFor(() => expect(screen.getByText('Change src/value.ts exactly.')).toBeVisible(), { timeout: 5000 });
   expect(screen.getByText('Review changes')).toBeVisible();
   expect(button('Execute approved plan')).toBeDisabled();
@@ -804,9 +805,8 @@ it('docks multiple plugin surfaces as tabs inside RightInspector and switches cl
   expect(widgetTabB).toHaveAttribute('aria-selected', 'true');
   expect(widgetTabA).toHaveAttribute('aria-selected', 'false');
 
-  // Open core Changes tab via +, then switch back to Stand Desktop widget tab
-  await user.click(screen.getByRole('button', { name: 'Open tab' }));
-  await user.click(await screen.findByRole('menuitem', { name: 'Changes' }));
+  // Switch to always-visible core Changes tab in 1 click, then back to Stand Desktop widget tab
+  await user.click(screen.getByRole('tab', { name: 'Changes' }));
   expect(screen.queryByTestId('inspector-surface')).toBeNull();
   await user.click(widgetTabA);
   expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_1 (inspector)');
@@ -849,9 +849,11 @@ it('supports Tab completion in the floating command palette and opens an agent t
   await user.keyboard('{Tab}');
   expect(composer()).toHaveValue('/compact ');
 
-  // ComposerDock: click priority failing worker opens dedicated browser tab
+  // ComposerDock: click priority failing worker opens drill-down directly inside Runs tab
   await user.click(screen.getByRole('button', { name: 'Bundle Verifier' }));
-  expect(await screen.findByRole('tab', { name: 'Bundle Verifier' })).toHaveAttribute('aria-selected', 'true');
+  expect(await screen.findByRole('tab', { name: 'Runs' })).toHaveAttribute('aria-selected', 'true');
+  const inspectorEl = screen.getByRole('complementary', { name: 'Inspector' });
+  expect(within(inspectorEl).getByText('Bundle Verifier')).toBeVisible();
   expect(screen.getByRole('alert')).toHaveTextContent('Hex fallback found');
 });
 

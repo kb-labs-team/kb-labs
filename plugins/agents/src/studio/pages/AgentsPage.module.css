@@ -150,8 +150,9 @@
 .chatHeader {
   width: 100%;
   max-width: 840px;
+  height: 48px;
   margin: 0 auto;
-  padding: 12px 20px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -223,6 +224,7 @@
   max-width: 840px;
   margin: 0 auto;
   width: 100%;
+  padding-bottom: 64px;
   box-sizing: border-box;
 }
 

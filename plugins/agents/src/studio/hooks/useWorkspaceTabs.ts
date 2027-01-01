@@ -210,11 +210,11 @@ export function useWorkspaceTabs(sessionId: string | null) {
       const updated = removeTab(current, tabId);
       const next = new Map(prev);
       next.set(sid, updated);
-      if (updated.tabs.length === 0) {
-        queueMicrotask(() => inspector.close());
-      } else if (updated.activeTabId && isCoreTabId(updated.activeTabId) && updated.activeTabId !== inspector.activeTab) {
+      if (updated.activeTabId && isCoreTabId(updated.activeTabId) && updated.activeTabId !== inspector.activeTab) {
         const nextCore = updated.activeTabId;
         queueMicrotask(() => inspector.openTab(nextCore));
+      } else if (!updated.activeTabId && !inspector.activeTab) {
+        queueMicrotask(() => inspector.openTab('changes'));
       }
       return next;
     });

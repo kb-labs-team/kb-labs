@@ -1186,7 +1186,7 @@ function AgentsPage() {
               {t('handoff.continueInChat', undefined, 'Continue in chat')}
             </UIButton>
           )}
-          <UITooltip title={t('inspector.title', undefined, 'Inspector')}>
+          <UITooltip title={workspaceTabs.isOpen ? t('inspector.closeAria', undefined, 'Close inspector') : t('inspector.title', undefined, 'Inspector')}>
             <UIButton
               size="small"
               variant="text"
@@ -1196,20 +1196,14 @@ function AgentsPage() {
               onClick={() => workspaceTabs.togglePane(defaultInspectorTab)}
               style={workspaceTabs.isOpen ? { background: token.colorFillSecondary, color: token.colorText } : undefined}
             >
-              <span className={styles.surfaceBadgeInner}>
-                <span className={styles.inspectorLabelText}>{t('inspector.title', undefined, 'Inspector')}</span>
-                {!workspaceTabs.isOpen && workspaceTabs.tabs.length > 0 && (
-                  <span className={styles.tabCountBadge}>{workspaceTabs.tabs.length}</span>
-                )}
-                {!workspaceTabs.isOpen && (aggregateSurfaceAttention !== 'idle' || swarmWave.failed > 0 || swarmWave.running > 0) && (
-                  <span
-                    className={styles.surfaceAttentionDot}
-                    data-tone={swarmWave.failed > 0 ? 'failed' : undefined}
-                    data-attention={aggregateSurfaceAttention !== 'idle' ? aggregateSurfaceAttention : undefined}
-                    aria-hidden="true"
-                  />
-                )}
-              </span>
+              {!workspaceTabs.isOpen && (aggregateSurfaceAttention !== 'idle' || swarmWave.failed > 0 || swarmWave.running > 0) ? (
+                <span
+                  className={styles.surfaceAttentionDot}
+                  data-tone={swarmWave.failed > 0 ? 'failed' : undefined}
+                  data-attention={aggregateSurfaceAttention !== 'idle' ? aggregateSurfaceAttention : undefined}
+                  aria-hidden="true"
+                />
+              ) : null}
             </UIButton>
           </UITooltip>
         </div>
@@ -1845,7 +1839,7 @@ function AgentsPage() {
           onOpenCoreTab={workspaceTabs.openCoreTab}
           onOpenAgentTab={(agent) => {
             setSelectedInspectorRunId(agent.runId);
-            workspaceTabs.openAgentTab(agent);
+            workspaceTabs.openCoreTab('runs');
           }}
           onOpenSurfaceTab={workspaceTabs.openSurfaceTab}
           availableAgents={availableAgents}

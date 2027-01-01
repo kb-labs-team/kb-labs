@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { shellFailure } from '../../contracts/shell-diagnostics.js';
 import { BranchTurn } from './ContextInspector';
-import { mcpPresentation, mcpPreview } from '../mcp-presentation.js';
+import { mcpInlineSummary, mcpPresentation, mcpPreview } from '../mcp-presentation.js';
 import {
   AdapterSetupCard,
   LogSummaryCard,
@@ -46,7 +46,7 @@ import {
   UITag,
   UITypographyText,
   UIFlex,
-  UIStack, UIAccordion, UIJsonViewer, UIBadge,
+  UIStack, UIJsonViewer, UIBadge,
   UIList,
   UIListItem,
   UIIcon,
@@ -65,6 +65,13 @@ function localizeMcpLabel(t: TranslateFn, text: string): string {
     case 'Tool Search': return t('conversation.mcpToolSearch', undefined, 'Tool Search');
     case 'Search tools': return t('conversation.mcpSearchTools', undefined, 'Search tools');
     case 'Call tool': return t('conversation.mcpCallTool', undefined, 'Call tool');
+    case 'Create draft': return t('conversation.mcpCreateDraft', undefined, 'Workflow draft');
+    case 'Inspect run': return t('conversation.mcpInspectRun', undefined, 'Inspect run');
+    case 'Logs summary': return t('conversation.mcpLogsSummary', undefined, 'Logs summary');
+    case 'Stage': return t('conversation.mcpStage', undefined, 'Stage adapter');
+    case 'List workflow runs': return t('conversation.mcpListWorkflowRuns', undefined, 'List workflow runs');
+    case 'List files': return t('conversation.mcpListFiles', undefined, 'List files');
+    case 'List documents': return t('conversation.mcpListDocuments', undefined, 'List documents');
     case 'Operation failed': return t('conversation.mcpOperationFailed', undefined, 'Operation failed');
     case 'No results': return t('conversation.mcpNoResults', undefined, 'No results');
     case 'No matching tools': return t('conversation.mcpNoMatchingTools', undefined, 'No matching tools');
@@ -76,7 +83,7 @@ function formatDurationMs(ms: number, t: TranslateFn): string {
   if (ms >= 1000) {
     return t('conversation.durationSeconds', { seconds: (ms / 1000).toFixed(1) }, `${(ms / 1000).toFixed(1)}s`);
   }
-  return `${ms}ms`;
+  return t('conversation.durationMs', { ms }, `${ms}ms`);
 }
 
 interface ConversationViewProps {
@@ -1004,6 +1011,7 @@ function StepRow({ step, isStreaming, token, t }: { step: TurnStep; isLast: bool
 
 function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreaming: boolean; token: Token; t: TranslateFn }) {
   const [open, setOpen] = useState(false);
+  const [showRawDetails, setShowRawDetails] = useState(false);
   const mcp = mcpPresentation(step);
 
   const isPending = step.status === 'pending';
@@ -1014,13 +1022,14 @@ function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreami
 
   const failure = isFailed && !mcp ? shellFailure(step.toolName, step.output, step.metadata) : undefined;
   const preview = mcp && (open || isFailed) ? mcpPreview(step, mcp) : undefined;
-  const meta: ToolMeta = mcp ? {} : getToolMeta(step, t);
+  const mcpSummary = mcp && isDone && !isFailed ? mcpInlineSummary(step, mcp) : undefined;
+  const meta: ToolMeta = mcp ? (mcpSummary ? { summary: mcpSummary } : {}) : getToolMeta(step, t);
   const hasDiff = isDone && !!step.metadata?.diff;
   const hasOutput = isDone && (step.output != null || !!failure);
   const input = step.input as Record<string, unknown> | null | undefined;
   const isWriteTool = isWriteLikeTool(step.toolName);
   const hasWriteInput = isWriteTool && isDone && !!(input?.content ?? input?.new_content);
-  const canExpand = (!!mcp && !isPending) || hasOutput || hasDiff || hasWriteInput || isError;
+  const canExpand = (!!mcp && !isPending && (hasOutput || isError || Boolean(mcp.query))) || hasOutput || hasDiff || hasWriteInput || isError;
 
   const iconColor = isPending
     ? (isStreaming ? token.colorTextTertiary : 'var(--warning-text)')
@@ -1055,7 +1064,9 @@ function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreami
           style={{ color: token.colorText }}
         >
           <span className={styles.stepName}>{mcp ? localizeMcpLabel(t, mcp.action) : formatToolName(step.toolName, t)}</span>
-          {mcp?.server && <UITag>{mcp.server}</UITag>}
+          {mcp?.server && (
+            <span className={styles.mcpServerMuted}>{mcp.server}</span>
+          )}
         </UIButton>
 
         {meta.summary && (
@@ -1116,7 +1127,7 @@ function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreami
             </span>
           )}
           {!isPending && typeof step.durationMs === 'number' && (
-            <span className={styles.toolMetaText} style={{ color: token.colorTextTertiary }}>{step.durationMs}ms</span>
+            <span className={styles.toolMetaText} style={{ color: token.colorTextTertiary }}>{formatDurationMs(step.durationMs, t)}</span>
           )}
           {canExpand && (
             <span
@@ -1145,27 +1156,72 @@ function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreami
           </p>
         )}
 
-        {open && preview ? (
-          <UIStack spacing={1} className={styles.mcpPreviewStack}>
-            {mcp?.query && preview.rows[0]?.name !== mcp.query &&
-              <UITypographyText type="secondary">{mcp.query}</UITypographyText>}
-            {!isFailed && preview.text && <UITypographyText>{localizeMcpLabel(t, preview.text)}</UITypographyText>}
-            {!isFailed && !!preview.rows.length && <UIList size="small" split={false} dataSource={preview.rows} renderItem={item => (
-              <UIListItem className={styles.mcpPreviewItem}>
-                <UIStack spacing={0}>
-                  <UIFlex gap={2} wrap="wrap" align="center">
-                    <UITypographyText>{item.name}</UITypographyText>
-                    {item.status && <UIBadge variant={item.status === 'failed' ? 'error' : item.status === 'success' ? 'success' : 'default'}>{item.status}</UIBadge>}
-                  </UIFlex>
-                  {item.description && <UITypographyText type="secondary">{item.description}</UITypographyText>}
-                </UIStack>
-              </UIListItem>
-            )} />}
-            {preview.more > 0 && <UITypographyText type="secondary">{t('conversation.moreResults', { count: preview.more }, '{count, plural, one {+# more result} other {+# more results}}')}</UITypographyText>}
-            <UIAccordion size="small" ghost items={[{ key: 'details', label: t('conversation.technicalDetails', undefined, 'Technical details'),
-              children: <UIJsonViewer data={preview.details} wrapLines className={styles.jsonPreview} /> }]} />
-          </UIStack>
-        ) : open && (
+        {open && preview ? (() => {
+          const hasQueryLine = Boolean(mcp?.query && preview.rows[0]?.name !== mcp.query && mcp.query !== meta.summary);
+          const hasHumanPreview = Boolean(
+            hasQueryLine
+            || (!isFailed && preview.text)
+            || (!isFailed && preview.rows.length > 0)
+            || (!isFailed && preview.fields.length > 0),
+          );
+          return (
+            <div className={styles.mcpExpandedPanel}>
+              {hasQueryLine && (
+                <UITypographyText type="secondary" className={styles.mcpQueryLine}>{mcp!.query}</UITypographyText>
+              )}
+              {!isFailed && preview.text && (
+                <UITypographyText className={styles.mcpTextLine}>{localizeMcpLabel(t, preview.text)}</UITypographyText>
+              )}
+              {!isFailed && preview.rows.length > 0 && (
+                <UIList size="small" split={false} dataSource={preview.rows} renderItem={item => (
+                  <UIListItem className={styles.mcpPreviewItem}>
+                    <UIStack spacing={0}>
+                      <UIFlex gap={2} wrap="wrap" align="center">
+                        <UITypographyText>{item.name}</UITypographyText>
+                        {item.status && <UIBadge variant={item.status === 'failed' ? 'error' : item.status === 'success' ? 'success' : 'default'}>{item.status}</UIBadge>}
+                      </UIFlex>
+                      {item.description && <UITypographyText type="secondary">{item.description}</UITypographyText>}
+                    </UIStack>
+                  </UIListItem>
+                )} />
+              )}
+              {!isFailed && preview.rows.length === 0 && preview.fields.length > 0 && (
+                <dl className={styles.mcpFieldGrid}>
+                  {preview.fields.map((field) => (
+                    <React.Fragment key={field.label}>
+                      <dt className={styles.mcpFieldLabel}>{field.label}</dt>
+                      <dd className={styles.mcpFieldValue}>{field.value}</dd>
+                    </React.Fragment>
+                  ))}
+                </dl>
+              )}
+              {preview.more > 0 && (
+                <UITypographyText type="secondary" className={styles.mcpMoreLine}>
+                  {t('conversation.moreResults', { count: preview.more }, '{count, plural, one {+# more result} other {+# more results}}')}
+                </UITypographyText>
+              )}
+              {hasHumanPreview ? (
+                <>
+                  <UIButton
+                    size="small"
+                    variant="text"
+                    className={styles.rawDetailsToggle}
+                    aria-expanded={showRawDetails}
+                    onClick={() => setShowRawDetails((v) => !v)}
+                  >
+                    <UIIcon name={showRawDetails ? 'chevron-up' : 'code'} size="xs" color="tertiary" />
+                    <span>{t('conversation.technicalDetails', undefined, 'Technical details')}</span>
+                  </UIButton>
+                  {showRawDetails && (
+                    <UIJsonViewer data={preview.details} wrapLines className={styles.jsonPreview} />
+                  )}
+                </>
+              ) : (
+                <UIJsonViewer data={preview.details} wrapLines className={styles.jsonPreview} />
+              )}
+            </div>
+          );
+        })() : open && (
           <div className={styles.toolDetailsWrap}>
             <ToolDetails step={failure ? { ...step, output: failure.details } : step} hasDiff={hasDiff} hasOutput={hasOutput} token={token} t={t} />
           </div>

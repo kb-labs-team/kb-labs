@@ -695,6 +695,73 @@
   cursor: pointer;
 }
 
+.mcpServerMuted {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.mcpExpandedPanel {
+  margin: 6px 0 4px;
+  padding: 8px 10px;
+  flex-basis: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline, var(--border-primary));
+  background: var(--bg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.mcpQueryLine,
+.mcpTextLine,
+.mcpMoreLine {
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.mcpFieldGrid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(88px, auto) minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 4px;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.mcpFieldLabel {
+  color: var(--text-tertiary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.mcpFieldValue {
+  margin: 0;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rawDetailsToggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 4px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.rawDetailsToggle:hover {
+  color: var(--text-primary);
+}
+
 .mcpPreviewStack {
   margin-top: 4px;
   flex-basis: 100%;

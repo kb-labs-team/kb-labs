@@ -205,7 +205,8 @@ describe('RightInspector', () => {
       </MemoryRouter>,
     );
     expect(screen.getByText('Fix bug')).toBeInTheDocument();
-    expect(screen.getByText('Completed')).toBeInTheDocument();
+    // Normal completed runs stay calm without a heavy "Completed" badge in the flat list.
+    expect(screen.queryByText('Completed')).toBeNull();
     expect(screen.getByText('All green')).toBeInTheDocument();
   });
 
@@ -326,7 +327,7 @@ describe('RightInspector', () => {
     expect(onSurfaceAttentionChange).toHaveBeenCalledWith('inst-1', 'idle');
   });
 
-  it('supports unified browser tabs with + open menu, dedicated agent tab fallback, width toggle, and close', async () => {
+  it('always shows all 4 core tabs on UIInspectorPanel with resize handle, drills down into Runs, and docks dynamic surfaces', async () => {
     const surface: StudioSurfaceDescriptor = {
       schema: 'kb.studio-surface/1',
       provider: 'plugin',
@@ -360,11 +361,10 @@ describe('RightInspector', () => {
           onSelectTab={vi.fn()}
           onClose={vi.fn()}
           tabs={[
-            { id: 'changes', kind: 'changes' },
-            { id: 'agent:worker-42', kind: 'agent', agent },
             { id: 'surface:desk-1', kind: 'surface', instanceId: 'desk-1', descriptor: surface },
           ]}
-          activeTabId="agent:worker-42"
+          activeTabId="runs"
+          selectedRunId="worker-42"
           onSelectTabId={onSelectTabId}
           onCloseTabId={onCloseTabId}
           onOpenCoreTab={onOpenCoreTab}
@@ -377,27 +377,32 @@ describe('RightInspector', () => {
       </MemoryRouter>,
     );
 
+    // All 4 core tabs are always visible without any + menu; subagent is NOT a header tab.
     expect(screen.getByRole('tab', { name: 'Changes' })).toHaveAttribute('aria-selected', 'false');
-    expect(screen.getByRole('tab', { name: 'Bundle Verifier' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: 'Agent Desk' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tab', { name: 'Plan' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tab', { name: 'Runs' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Context' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tab', { name: /Agent Desk/ })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.queryByRole('tab', { name: 'Bundle Verifier' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open tab' })).toBeNull();
+
+    // Canonical UIInspectorPanel drag-resize handle is rendered on desktop.
+    expect(screen.getByRole('separator', { name: 'Resize inspector' })).toBeInTheDocument();
+
+    // Subagent details render cleanly via drill-down inside Runs with Back to runs.
     expect(screen.getByText('Build Rspack remote')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('ERROR: missing token');
+    expect(screen.getByRole('button', { name: /Back to runs/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Mention in chat' }));
     expect(onInsertDraft).toHaveBeenCalledWith('@Bundle Verifier ');
 
-    const closeBtn = screen.getByRole('button', { name: 'Close Bundle Verifier' });
-    fireEvent.click(closeBtn);
-    expect(onCloseTabId).toHaveBeenCalledWith('agent:worker-42');
+    // Dynamic surface tab can be closed directly.
+    fireEvent.click(screen.getByRole('button', { name: 'Close Agent Desk' }));
+    expect(onCloseTabId).toHaveBeenCalledWith('surface:desk-1');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open tab' }));
-    const expandItem = await screen.findByRole('menuitem', { name: 'Expand panel' });
-    fireEvent.click(expandItem);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open tab' }));
-    expect(await screen.findByRole('menuitem', { name: 'Compact panel' })).toBeInTheDocument();
-    const planMenuItem = await screen.findByRole('menuitem', { name: 'Plan' });
-    fireEvent.click(planMenuItem);
+    // Switching core tab works in 1 click.
+    fireEvent.click(screen.getByRole('tab', { name: 'Plan' }));
     expect(onOpenCoreTab).toHaveBeenCalledWith('plan');
   });
 });

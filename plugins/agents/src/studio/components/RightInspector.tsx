@@ -2,16 +2,16 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   UIButton,
   UIDiffViewer,
+  UIDrawer,
   UIIcon,
   UIInput,
-  UIPopover,
+  UIInspectorPanel,
   UISegmented,
   UISkeleton,
   UISkeletonDetail,
   UISurfaceSlot,
   UITabs,
   UITag,
-  UITooltip,
   UITypographyLink,
   UITypographyParagraph,
   UITypographyText,
@@ -212,13 +212,32 @@ function RunEvidence({ events }: { events: SessionRunDetailResponse['events'] })
   );
 }
 
+function useIsDesktopInspector(): boolean {
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') { return true; }
+    // Use max-width query so unconfigured jsdom matchMedia mocks (always returning false) default to desktop split pane.
+    return !window.matchMedia('(max-width: 1279px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') { return; }
+    const mql = window.matchMedia('(max-width: 1279px)');
+    const onChange = (event: MediaQueryListEvent) => setIsDesktop(!event.matches);
+    setIsDesktop(!mql.matches);
+    mql.addEventListener?.('change', onChange);
+    return () => mql.removeEventListener?.('change', onChange);
+  }, []);
+
+  return isDesktop;
+}
+
 /**
- * Unified browser-style tabbed Right Inspector (`S-364.4`, `S-368.3–4`, `S-484.2`, `S-494.1–3`, `S-495.2`).
- * - Single top tab strip combining core inspector tabs, per-agent worker tabs, and plugin widget tabs.
- * - Right utility controls: `+` open-tab menu, `↔` desktop width toggle, `×` collapse pane.
- * - `>= 1280px`: docked split pane beside transcript.
- * - `768–1279px`: opaque L3 overlay drawer.
- * - `< 768px`: bottom sheet with grab handle.
+ * Canonical Studio session inspector built on `UIInspectorPanel` (desktop drag-resize split pane)
+ * and `UIDrawer` (`< 1280px` slide-over / mobile bottom sheet with detents and gestures).
+ *
+ * - Always keeps the 4 core session tabs (`Changes`, `Plan`, `Runs`, `Context`) visible in 1 click.
+ * - Subagents open via clean drill-down inside `Runs` (`← Runs`) instead of flooding the tab strip.
+ * - Live plugin surfaces (e.g. Agent Desk) appear as closeable dynamic tabs alongside the core tabs.
  */
 export function RightInspector({
   sessionId,
@@ -231,7 +250,6 @@ export function RightInspector({
   onCloseTabId,
   onOpenCoreTab,
   onOpenAgentTab,
-  onOpenSurfaceTab,
   availableAgents = [],
   availableSurfaces = [],
   isWorktree,
@@ -258,10 +276,9 @@ export function RightInspector({
   const { t, locale } = usePluginI18n('@kb-labs/agents');
   const { token } = useUITheme();
   const [messageApi, holder] = useUIMessage();
+  const isDesktop = useIsDesktopInspector();
 
   const browserTabMode = Array.isArray(controlledTabs);
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [widthOverride, setWidthOverride] = useState<'wide' | 'compact' | null>(null);
 
   const [internalRunId, setInternalRunId] = useState<string | null>(selectedRunId);
   const effectiveSelectedRunId = onSelectRunId ? selectedRunId : internalRunId;
@@ -283,48 +300,67 @@ export function RightInspector({
     context: t('inspector.tabContext', undefined, 'Context'),
   };
 
-  // Synthesize tabs in legacy standalone mode so existing tests work seamlessly.
+  // Always show the 4 pinned core tabs + open dynamic live surface tabs (never subagents).
   const effectiveTabs: WorkspaceTab[] = useMemo(() => {
-    if (browserTabMode) { return controlledTabs!; }
     const core: WorkspaceTab[] = [
       { id: 'changes', kind: 'changes' },
       { id: 'plan', kind: 'plan' },
       { id: 'runs', kind: 'runs' },
       { id: 'context', kind: 'context' },
     ];
-    const surfaceTabs: WorkspaceTab[] = surfaces.map((s) => ({
-      id: surfaceTabId(s.instanceId),
-      kind: 'surface' as const,
-      instanceId: s.instanceId,
-      descriptor: s,
-    }));
-    return [...core, ...surfaceTabs];
+    const sourceTabs = browserTabMode
+      ? controlledTabs!.filter((tab): tab is Extract<WorkspaceTab, { kind: 'surface' }> => tab.kind === 'surface')
+      : surfaces.map((s) => ({
+          id: surfaceTabId(s.instanceId),
+          kind: 'surface' as const,
+          instanceId: s.instanceId,
+          descriptor: s,
+        }));
+    const seen = new Set<string>();
+    const uniqueSurfaces = sourceTabs.filter((tab) => {
+      if (seen.has(tab.id)) { return false; }
+      seen.add(tab.id);
+      return true;
+    });
+    return [...core, ...uniqueSurfaces];
   }, [browserTabMode, controlledTabs, surfaces]);
 
   const effectiveActiveTabId = useMemo(() => {
-    if (browserTabMode) {
-      return controlledActiveTabId ?? effectiveTabs[0]?.id ?? null;
-    }
-    if (activeSurfaceId) {
+    if (activeSurfaceId && effectiveTabs.some((tab) => tab.id === surfaceTabId(activeSurfaceId))) {
       return surfaceTabId(activeSurfaceId);
+    }
+    if (browserTabMode) {
+      if (controlledActiveTabId && controlledActiveTabId.startsWith('surface:') && effectiveTabs.some((tab) => tab.id === controlledActiveTabId)) {
+        return controlledActiveTabId;
+      }
+      if (controlledActiveTabId && isCoreTabId(controlledActiveTabId)) {
+        return controlledActiveTabId;
+      }
+      if (controlledActiveTabId && controlledActiveTabId.startsWith('agent:')) {
+        return 'runs';
+      }
+      return activeTab;
     }
     return activeTab;
   }, [browserTabMode, controlledActiveTabId, effectiveTabs, activeSurfaceId, activeTab]);
 
   const activeTabObj = useMemo(
-    () => effectiveTabs.find((tab) => tab.id === effectiveActiveTabId) ?? null,
+    () => effectiveTabs.find((tab) => tab.id === effectiveActiveTabId) ?? effectiveTabs[0] ?? null,
     [effectiveTabs, effectiveActiveTabId],
   );
 
   const activeCoreTab: CoreInspectorTabId | null =
     activeTabObj && isCoreTabId(activeTabObj.id) ? activeTabObj.id : null;
-  const activeAgentTab = activeTabObj?.kind === 'agent' ? activeTabObj.agent : null;
+  const activeAgentFromSelection = useMemo(
+    () => (activeCoreTab === 'runs' && effectiveSelectedRunId
+      ? availableAgents.find((a) => a.runId === effectiveSelectedRunId) ?? null
+      : null),
+    [activeCoreTab, effectiveSelectedRunId, availableAgents],
+  );
   const activeSurface = activeTabObj?.kind === 'surface' ? activeTabObj.descriptor : null;
   const showingSurface = activeSurface !== null;
   const activeSurfaceKey = activeSurface?.instanceId ?? null;
-  const queriedRunId = activeAgentTab ? activeAgentTab.runId : effectiveSelectedRunId;
-
-  const isWide = widthOverride !== null ? widthOverride === 'wide' : showingSurface;
+  const queriedRunId = activeCoreTab === 'runs' ? effectiveSelectedRunId : null;
 
   const netDiff = useData<SessionNetDiffResponse>(
     `/v1/plugins/agents/sessions/${sessionId}/net-diff`,
@@ -340,12 +376,12 @@ export function RightInspector({
   );
   const runDetailQuery = useData<SessionRunDetailResponse>(
     `/v1/plugins/agents/sessions/${sessionId}/runs/${queriedRunId ?? ''}`,
-    { enabled: (activeCoreTab === 'runs' && !!effectiveSelectedRunId) || Boolean(activeAgentTab?.runId) },
+    { enabled: activeCoreTab === 'runs' && !!queriedRunId },
   );
-  const runDiffTargetId = runDetailQuery.data?.run.runId ?? activeAgentTab?.runId ?? '';
+  const runDiffTargetId = runDetailQuery.data?.run.runId ?? activeAgentFromSelection?.runId ?? queriedRunId ?? '';
   const runDiffQuery = useData<{ workspaceId: string; baseCommit: string; changedFiles: string[]; diff: string }>(
     `/v1/plugins/agents/run/${runDiffTargetId}/diff`,
-    { enabled: (activeCoreTab === 'runs' || Boolean(activeAgentTab)) && runDiffOpen && !!runDiffTargetId },
+    { enabled: activeCoreTab === 'runs' && runDiffOpen && !!runDiffTargetId },
   );
   const contextQuery = useData<ContextReportDto>(
     `/v1/plugins/agents/sessions/${sessionId}/context`,
@@ -412,8 +448,6 @@ export function RightInspector({
     setRunDiffOpen(false);
     setCacheOpen(false);
     setUsageOpen(false);
-    setAddMenuOpen(false);
-    setWidthOverride(null);
   }, [sessionId]);
 
   useEffect(() => {
@@ -473,38 +507,57 @@ export function RightInspector({
 
   const totalRunNodes = useMemo(() => countTreeNodes(allRuns), [allRuns]);
   const filteredRuns = useMemo(() => filterRunTree(allRuns, swarmFilter), [allRuns, swarmFilter]);
-
-  const openTabIds = useMemo(() => new Set(effectiveTabs.map((item) => item.id)), [effectiveTabs]);
-  const menuSurfaces = availableSurfaces.length > 0 ? availableSurfaces : surfaces;
+  const changedFilesCount = netDiff.data?.diffStats.files ?? 0;
+  const runsTabStatus: 'failed' | 'running' | undefined = useMemo(() => {
+    const check = (nodes: RunTreeNode[]): 'failed' | 'running' | undefined => {
+      let running = false;
+      for (const n of nodes) {
+        if (n.status === 'failed' || n.status === 'interrupted') { return 'failed'; }
+        if (n.status === 'running') { running = true; }
+        const child = check(n.children ?? []);
+        if (child === 'failed') { return 'failed'; }
+        if (child === 'running') { running = true; }
+      }
+      return running ? 'running' : undefined;
+    };
+    return check(allRuns);
+  }, [allRuns]);
 
   const handleTabClick = (tab: WorkspaceTab) => {
     if (browserTabMode) {
+      if (isCoreTabId(tab.id)) {
+        if (tab.id !== 'runs') { setSelectedRun(null); }
+        if (onOpenCoreTab) { onOpenCoreTab(tab.id); return; }
+        onSelectTab(tab.id);
+        return;
+      }
       onSelectTabId?.(tab.id);
       return;
     }
     if (tab.kind === 'surface') {
       onSelectSurface?.(tab.instanceId);
     } else if (isCoreTabId(tab.id)) {
+      if (tab.id !== 'runs') { setSelectedRun(null); }
       onSelectTab(tab.id);
     }
   };
 
   const handleTabClose = (tab: WorkspaceTab) => {
+    if (tab.kind !== 'surface') { return; }
     if (browserTabMode) {
       onCloseTabId?.(tab.id);
       return;
     }
-    if (tab.kind === 'surface') {
-      onCloseSurface?.(tab.instanceId);
-    }
+    onCloseSurface?.(tab.instanceId);
   };
 
   const canCloseTab = (tab: WorkspaceTab) => {
-    if (browserTabMode) { return Boolean(onCloseTabId); }
-    return tab.kind === 'surface' && Boolean(onCloseSurface);
+    if (tab.kind !== 'surface') { return false; }
+    return browserTabMode ? Boolean(onCloseTabId) : Boolean(onCloseSurface);
   };
 
   const handleInspectTreeNode = (node: RunTreeNode) => {
+    setSelectedRun(node.id);
     if (onOpenAgentTab) {
       const fromAvailable = availableAgents.find((a) => a.runId === node.id);
       onOpenAgentTab(fromAvailable ?? {
@@ -516,9 +569,7 @@ export function RightInspector({
         error: node.status === 'failed' ? node.summary : undefined,
         durationMs: parseDurationMs(node.startedAt, node.completedAt),
       });
-      return;
     }
-    setSelectedRun(node.id);
   };
 
   const handleCopyError = async (text: string) => {
@@ -684,28 +735,33 @@ export function RightInspector({
   const renderRunNode = (node: RunTreeNode) => {
     const info = statusIconInfo(node.status);
     const dur = formatDockDuration(parseDurationMs(node.startedAt, node.completedAt), locale);
+    const showStatusTag = node.status !== 'completed';
+    const metaParts = [dur, node.summary && node.summary !== node.task ? node.summary : undefined].filter(Boolean);
     return (
-      <div key={node.id} className={styles.runTreeList}>
-        <article className={styles.runNodeCard}>
-          <div className={styles.runNodeHeader}>
-            <UIIcon name={info.name} size="xs" color={info.color} spin={info.spin} />
-            <UIButton
-              size="small"
-              variant="text"
-              className={styles.runNodeButton}
-              aria-label={t('runActivity.inspectAria', { task: node.task }, `Inspect ${node.task}`)}
-              onClick={() => handleInspectTreeNode(node)}
-            >
-              {node.task}
-            </UIButton>
-            <span className={styles.runNodeStatus} data-status={node.status}>{statusText(node.status)}</span>
-          </div>
-          {(dur || node.summary) && (
-            <div className={styles.runNodeMeta}>
-              {[dur, node.summary].filter(Boolean).join(' · ')}
+      <div key={node.id} className={styles.runTreeBranch}>
+        <UIButton
+          variant="text"
+          className={styles.runNodeRow}
+          aria-label={t('runActivity.inspectAria', { task: node.task }, `Inspect ${node.task}`)}
+          onClick={() => handleInspectTreeNode(node)}
+        >
+          <UIIcon name={info.name} size="xs" color={info.color} spin={info.spin} className={styles.runNodeIcon} />
+          <div className={styles.runNodeBody}>
+            <div className={styles.runNodeHeader}>
+              <span className={styles.runNodeTitle}>{node.task}</span>
+              {showStatusTag ? (
+                <span className={styles.runNodeStatus} data-status={node.status}>{statusText(node.status)}</span>
+              ) : dur ? (
+                <span className={styles.runNodeDuration}>{dur}</span>
+              ) : null}
             </div>
-          )}
-        </article>
+            {(showStatusTag ? metaParts.length > 0 : Boolean(node.summary && node.summary !== node.task)) && (
+              <div className={styles.runNodeMeta}>
+                {showStatusTag ? metaParts.join(' · ') : node.summary}
+              </div>
+            )}
+          </div>
+        </UIButton>
         {(node.children?.length ?? 0) > 0 && (
           <div className={styles.runTreeChildren}>
             {node.children.map(renderRunNode)}
@@ -843,258 +899,105 @@ export function RightInspector({
     );
   };
 
-  const addTabMenuContent = (
-    <div className={styles.addTabMenu} role="menu" aria-label={t('inspector.openTabAria', undefined, 'Open tab')}>
-      <div className={styles.addTabGroupLabel}>{t('inspector.addTabGroupInspector', undefined, 'Inspector')}</div>
-      {(['changes', 'plan', 'runs', 'context'] as CoreInspectorTabId[]).map((coreId) => {
-        const isOpen = openTabIds.has(coreId);
-        const iconName = coreId === 'changes'
-          ? 'BranchesOutlined'
-          : coreId === 'plan'
-            ? 'FileTextOutlined'
-            : coreId === 'runs'
-              ? 'git-fork'
-              : 'InfoCircleOutlined';
-        return (
-          <UIButton
-            key={coreId}
-            size="small"
-            variant="text"
-            role="menuitem"
-            className={styles.addTabMenuItem}
-            onClick={() => {
-              setAddMenuOpen(false);
-              onOpenCoreTab?.(coreId);
-            }}
-          >
-            <UIIcon name={iconName} size="xs" color="secondary" />
-            <span className={styles.addTabMenuLabel}>{coreLabels[coreId]}</span>
-            {isOpen && <UIIcon name="CheckOutlined" size="xs" color="tertiary" />}
-          </UIButton>
-        );
-      })}
-
-      {availableAgents.length > 0 && (
-        <>
-          <div className={styles.addTabGroupLabel}>{t('inspector.addTabGroupAgents', undefined, 'Agents')}</div>
-          {availableAgents.map((agent) => {
-            const id = agentTabId(agent.runId);
-            const isOpen = openTabIds.has(id);
-            const info = statusIconInfo(agent.status);
-            return (
-              <UIButton
-                key={id}
-                size="small"
-                variant="text"
-                role="menuitem"
-                className={styles.addTabMenuItem}
-                onClick={() => {
-                  setAddMenuOpen(false);
-                  onOpenAgentTab?.(agent);
-                }}
-              >
-                <UIIcon name={info.name} size="xs" color={info.color} spin={info.spin} />
-                <span className={styles.addTabMenuLabel}>{agent.title}</span>
-                {isOpen && <UIIcon name="CheckOutlined" size="xs" color="tertiary" />}
-              </UIButton>
-            );
-          })}
-        </>
-      )}
-
-      {menuSurfaces.length > 0 && (
-        <>
-          <div className={styles.addTabGroupLabel}>{t('inspector.addTabGroupWidgets', undefined, 'Widgets')}</div>
-          {menuSurfaces.map((surface) => {
-            const id = surfaceTabId(surface.instanceId);
-            const isOpen = openTabIds.has(id);
-            const title = surface.fallback?.title || surface.surfaceId;
-            const attention = surfaceAttention[surface.instanceId] ?? 'idle';
-            return (
-              <UIButton
-                key={id}
-                size="small"
-                variant="text"
-                role="menuitem"
-                className={styles.addTabMenuItem}
-                onClick={() => {
-                  setAddMenuOpen(false);
-                  onOpenSurfaceTab?.(surface);
-                }}
-              >
-                <UIIcon name="AppstoreOutlined" size="xs" color="secondary" />
-                <span className={styles.addTabMenuLabel}>{title}</span>
-                {attention !== 'idle' && (
-                  <span className={styles.attentionDot} data-attention={attention} aria-hidden="true" />
-                )}
-                {isOpen && <UIIcon name="CheckOutlined" size="xs" color="tertiary" />}
-              </UIButton>
-            );
-          })}
-        </>
-      )}
-      <div className={styles.addTabDivider} />
-      <UIButton
-        size="small"
-        variant="text"
-        role="menuitem"
-        className={`${styles.addTabMenuItem} ${styles.widthToggleBtn}`}
-        onClick={() => {
-          setAddMenuOpen(false);
-          setWidthOverride(isWide ? 'compact' : 'wide');
-        }}
-      >
-        <UIIcon name={isWide ? 'minimize-2' : 'maximize-2'} size="xs" color="secondary" />
-        <span className={styles.addTabMenuLabel}>
-          {isWide
-            ? t('inspector.compactPanelAria', undefined, 'Compact panel')
-            : t('inspector.expandPanelAria', undefined, 'Expand panel')}
-        </span>
-      </UIButton>
-    </div>
-  );
-
-  return (
-    <aside
-      key={sessionId}
-      aria-label={t('inspector.title', undefined, 'Inspector')}
-      className={`${styles.inspector} ${isWide ? styles.inspectorWide : ''}`}
-      style={{
-        background: token.colorBgElevated,
-        borderColor: token.colorBorderSecondary,
+  const tabsStrip = (
+    <UITabs
+      variant="underline"
+      size="sm"
+      activeKey={effectiveActiveTabId ?? undefined}
+      tabBarGutter={14}
+      tabBarStyle={{ margin: 0 }}
+      className={styles.inspectorTabs}
+      onChange={(key) => {
+        const found = effectiveTabs.find((tab) => tab.id === key);
+        if (found) { handleTabClick(found); }
       }}
-    >
-      {holder}
-      <div className={styles.grabHandle} aria-hidden="true" />
-      <header className={styles.header} style={{ borderBottomColor: token.colorBorderSecondary }}>
-        <UITabs
-          variant="underline"
-          size="sm"
-          activeKey={effectiveActiveTabId ?? undefined}
-          tabBarGutter={14}
-          tabBarStyle={{ margin: 0 }}
-          className={styles.inspectorTabs}
-          onChange={(key) => {
-            const found = effectiveTabs.find((tab) => tab.id === key);
-            if (found) { handleTabClick(found); }
-          }}
-          tabBarExtraContent={(
-            <div className={styles.headerActions}>
-              {browserTabMode && (
-                <UIPopover
-                  trigger="click"
-                  placement="bottomRight"
-                  open={addMenuOpen}
-                  onOpenChange={setAddMenuOpen}
-                  content={addTabMenuContent}
-                >
-                  <UITooltip title={addMenuOpen ? undefined : t('inspector.openTabAria', undefined, 'Open tab')}>
-                    <UIButton
-                      size="small"
-                      variant="text"
-                      aria-label={t('inspector.openTabAria', undefined, 'Open tab')}
-                      aria-expanded={addMenuOpen}
-                      icon={<UIIcon name="PlusOutlined" size="xs" />}
-                    />
-                  </UITooltip>
-                </UIPopover>
-              )}
-              <UITooltip title={t('inspector.closeAria', undefined, 'Close inspector')}>
-                <UIButton
-                  size="small"
-                  variant="text"
-                  aria-label={t('inspector.closeAria', undefined, 'Close inspector')}
-                  icon={<UIIcon name="CloseOutlined" size="sm" />}
-                  onClick={onClose}
-                />
-              </UITooltip>
-            </div>
-          )}
-          items={effectiveTabs.map((tab) => {
-            const selected = tab.id === effectiveActiveTabId;
-            const meta = getTabMeta(tab);
-            const closeable = canCloseTab(tab);
-            const attentionLabel = meta.attention === 'needs_approval'
-              ? t('inspector.attentionApproval', undefined, 'Approval needed')
-              : meta.attention === 'needs_input'
-                ? t('inspector.attentionInput', undefined, 'Input needed')
-                : undefined;
-            return {
-              key: tab.id,
-              icon: (
-                <UIIcon
-                  name={meta.icon}
-                  size="xs"
-                  color={selected && meta.color === 'secondary' ? 'primary' : meta.color}
-                  spin={meta.spin}
-                />
-              ),
-              label: (
+      items={effectiveTabs.map((tab) => {
+        const meta = getTabMeta(tab);
+        const closeable = canCloseTab(tab);
+        const attentionLabel = meta.attention === 'needs_approval'
+          ? t('inspector.attentionApproval', undefined, 'Approval needed')
+          : meta.attention === 'needs_input'
+            ? t('inspector.attentionInput', undefined, 'Input needed')
+            : undefined;
+        const badgeCount = tab.kind === 'changes' && changedFilesCount > 0 ? changedFilesCount : undefined;
+        const showRunsDot = tab.kind === 'runs' && runsTabStatus !== undefined;
+        return {
+          key: tab.id,
+          label: (
+            <span
+              className={styles.browserTabWrap}
+              title={attentionLabel ? `${meta.title} · ${attentionLabel}` : meta.title}
+              onAuxClick={(event) => {
+                if (event.button === 1 && closeable) {
+                  event.preventDefault();
+                  handleTabClose(tab);
+                }
+              }}
+            >
+              <span className={styles.browserTabLabel}>
+                {tab.kind === 'surface' && (
+                  <UIIcon name={meta.icon} size="xs" color="secondary" />
+                )}
+                <span>{meta.title}</span>
+                {badgeCount !== undefined && (
+                  <span className={styles.tabCountBadge}>{badgeCount}</span>
+                )}
+                {showRunsDot && (
+                  <span
+                    className={styles.tabStatusDot}
+                    data-status={runsTabStatus}
+                    aria-hidden="true"
+                  />
+                )}
+                {meta.attention && (
+                  <span
+                    className={styles.attentionDot}
+                    data-attention={meta.attention}
+                    role="status"
+                    aria-label={attentionLabel}
+                  />
+                )}
+              </span>
+              {closeable && (
                 <span
-                  className={styles.browserTabWrap}
-                  title={attentionLabel ? `${meta.title} · ${attentionLabel}` : meta.title}
-                  onAuxClick={(event) => {
-                    if (event.button === 1 && closeable) {
+                  role="button"
+                  tabIndex={-1}
+                  className={styles.tabCloseBtn}
+                  aria-label={t('inspector.closeTabAria', { title: meta.title }, `Close ${meta.title}`)}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    handleTabClose(tab);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault();
+                      event.stopPropagation();
                       handleTabClose(tab);
                     }
                   }}
                 >
-                  <span className={styles.browserTabLabel}>
-                    {meta.title}
-                    {meta.attention && (
-                      <span
-                        className={styles.attentionDot}
-                        data-attention={meta.attention}
-                        role="status"
-                        aria-label={attentionLabel}
-                      />
-                    )}
-                  </span>
-                  {closeable && (
-                    <span
-                      role="button"
-                      tabIndex={-1}
-                      className={styles.tabCloseBtn}
-                      aria-label={t('inspector.closeTabAria', { title: meta.title }, `Close ${meta.title}`)}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        handleTabClose(tab);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          handleTabClose(tab);
-                        }
-                      }}
-                    >
-                      <UIIcon name="CloseOutlined" size="xs" />
-                    </span>
-                  )}
+                  <UIIcon name="CloseOutlined" size="xs" />
                 </span>
-              ),
-            };
-          })}
-        />
-      </header>
+              )}
+            </span>
+          ),
+        };
+      })}
+    />
+  );
 
-      {showingSurface ? (
-        <div className={styles.surfaceBody}>
-          <UISurfaceSlot
-            key={activeSurface.instanceId}
-            descriptor={activeSurface}
-            placement="inspector"
-            bridge={{ insertDraft: onInsertDraft, onAttentionChange: handleActiveAttentionChange }}
-          />
-        </div>
-      ) : activeAgentTab ? (
-        <div className={styles.body}>
-          {renderRunDetail(activeAgentTab, false)}
-        </div>
-      ) : (
-        <div className={styles.body}>
-          {activeCoreTab === 'changes' && (
+  const panelBodyContent = showingSurface ? (
+    <div className={styles.surfaceBody}>
+      <UISurfaceSlot
+        key={activeSurface.instanceId}
+        descriptor={activeSurface}
+        placement="inspector"
+        bridge={{ insertDraft: onInsertDraft, onAttentionChange: handleActiveAttentionChange }}
+      />
+    </div>
+  ) : (
+    <div className={styles.body}>
+      {activeCoreTab === 'changes' && (
             <div className={styles.section}>
               {netDiff.isLoading && <UISkeleton active lines={4} />}
               {netDiff.isError && (
@@ -1459,8 +1362,55 @@ export function RightInspector({
               </div>
             </div>
           )}
-        </div>
-      )}
-    </aside>
+    </div>
+  );
+
+  if (!isDesktop) {
+    return (
+      <>
+        {holder}
+        <UIDrawer
+          open
+          placement="right"
+          width={460}
+          mobileBottomSheet
+          snapPoints={[0.62, 0.92]}
+          onClose={onClose}
+          title={tabsStrip}
+          closeIcon={<UIIcon name="CloseOutlined" size="sm" />}
+          rootClassName={styles.inspectorDrawer}
+          aria-label={t('inspector.title', undefined, 'Inspector')}
+          styles={{
+            header: { padding: '0 12px', minHeight: 48, borderBottom: `1px solid ${token.colorBorderSecondary}` },
+            body: { padding: 0, display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 },
+          }}
+        >
+          {panelBodyContent}
+        </UIDrawer>
+      </>
+    );
+  }
+
+  return (
+    <>
+      {holder}
+      <UIInspectorPanel
+        key={sessionId}
+        open
+        side="right"
+        defaultWidth={440}
+        minWidth={360}
+        maxWidth={720}
+        storageKey="kb-agents-inspector-width"
+        ariaLabel={t('inspector.title', undefined, 'Inspector')}
+        closeLabel={t('inspector.closeAria', undefined, 'Close inspector')}
+        resizeHandleLabel={t('inspector.resizeAria', undefined, 'Resize inspector')}
+        onClose={onClose}
+        title={tabsStrip}
+        className={styles.inspectorPanel}
+      >
+        {panelBodyContent}
+      </UIInspectorPanel>
+    </>
   );
 }
