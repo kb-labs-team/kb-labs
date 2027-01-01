@@ -62,7 +62,7 @@ export function buildServices(): MindServices {
 
 /** Resolve the plugin config from the `mind` config section. */
 export async function loadConfig() {
-  const raw = await useConfig<MindConfigInput>();
+  const raw = await useConfig<MindConfigInput>('mind');
   return resolveMindConfig(raw ?? {});
 }
 

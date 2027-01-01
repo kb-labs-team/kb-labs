@@ -350,12 +350,22 @@ export function decodeErrorEnvelope(envelope: unknown, options: DecodeEnvelopeOp
   const details = envelope.details ?? {};
 
   try {
+    const entry = getCatalogEntry(envelope.code);
+    const templateValues: Record<string, string> = {};
+    if (
+      entry.runtimeTemplateParameters?.sourceName
+      && typeof details.source === 'string'
+      && details.source.trim() !== ''
+    ) {
+      templateValues.sourceName = details.source;
+    }
     const reconstructed = createUntrustedErrorEnvelope(envelope.code, {
       ...envelopeOptions,
       ...(envelope.correlationId ? { correlationId: envelope.correlationId } : {}),
       ...(envelope.cause ? { cause: envelope.cause } : {}),
       ...(presentation === 'handler' ? { message: envelope.message, hint: envelope.hint } : {}),
       ...(Object.keys(details).length > 0 ? { details } : {}),
+      ...(Object.keys(templateValues).length > 0 ? { templateValues } : {}),
       ...(envelope.diagnostics ? { diagnostics: envelope.diagnostics } : {}),
     });
     if (reconstructed.code === 'KB_RUNTIME_DIAGNOSTIC_CONTRACT_VIOLATION' && envelope.code !== reconstructed.code) {

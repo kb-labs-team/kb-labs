@@ -172,6 +172,27 @@ describe('received catalog envelope reconstruction', () => {
     expect(withSafeDetail).not.toMatchObject({ message: 'remote message', hint: 'remote hint' });
   });
 
+  it('interpolates sourceName from details.source when reconstructing KB_MARKETPLACE_INSTALL_FAILED', () => {
+    const received = createErrorEnvelope('KB_MARKETPLACE_INSTALL_FAILED', {
+      details: {
+        package: '@kb-labs/adapters-vibeproxy@2.124.1-canary.cf73bf935',
+        scope: 'platform',
+        source: 'npm',
+        packageManagerDiagnostic: 'No recognized pnpm error code',
+        packageManagerStage: 'pnpm-add',
+      },
+      templateValues: { sourceName: 'npm' },
+    });
+
+    const reconstructed = decodeErrorEnvelope(received);
+
+    expect(reconstructed.code).toBe('KB_MARKETPLACE_INSTALL_FAILED');
+    expect(reconstructed.message).toBe(
+      'Marketplace could not install @kb-labs/adapters-vibeproxy@2.124.1-canary.cf73bf935 through npm.',
+    );
+    expect(reconstructed.message).not.toContain('{sourceName}');
+  });
+
   it('preserves validated diagnostic findings while rebuilding the received envelope', () => {
     const received = {
       ...createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
