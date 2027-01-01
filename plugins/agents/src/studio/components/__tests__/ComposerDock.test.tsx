@@ -155,7 +155,7 @@ describe('ComposerDock', () => {
     );
 
     expect(screen.getByText('DOM Thrash Probe')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Failed' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Failed' }));
     expect(screen.getByText('ERROR: hardcoded hex fallback')).toBeInTheDocument();
     expect(screen.queryByText('UX Auditor')).toBeNull();
   });

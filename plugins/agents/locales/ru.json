@@ -143,6 +143,7 @@
     "settings.copiedCommand": "Скопировано",
     "settings.defaultModelLabel": "Модель по умолчанию",
     "settings.defaultEffortLabel": "Глубина рассуждений",
+    "settings.defaultsForRunner": "Модель и рассуждения · {runner}",
     "settings.effortMinimal": "Минимальная",
     "settings.effortLow": "Низкая",
     "settings.effortMedium": "Средняя",

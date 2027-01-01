@@ -648,7 +648,8 @@ it('renders flat model options with context windows for Codex CLI without a nest
   await user.click(screen.getByText('Codex'));
   expect(screen.queryByRole('combobox')).toBeNull();
   const solOption = await screen.findByRole('option', { name: /GPT-6\.2-Sol.*500K/ });
-  expect(screen.getByRole('radio', { name: 'persistent' })).toBeVisible();
+  expect(screen.getByRole('radio', { name: 'persistent' })).toBeInTheDocument();
+  expect(screen.getByText('persistent')).toBeVisible();
   await user.click(solOption);
   expect(solOption).toHaveAttribute('aria-selected', 'true');
   expect(screen.queryByRole('radio', { name: 'persistent' })).toBeNull();
@@ -808,7 +809,10 @@ it('docks multiple plugin surfaces as tabs inside RightInspector and switches cl
   expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_1 (inspector)');
 
   // Close Stand Desktop tab — automatically falls back to Stand Mobile
-  await user.click(screen.getByRole('button', { name: 'Close Stand Desktop' }));
+  const standDesktopTabNode = widgetTabA.closest('.ant-tabs-tab') as HTMLElement;
+  const closeStandDesktopBtn = standDesktopTabNode.querySelector('.ant-tabs-tab-remove') as HTMLButtonElement;
+  expect(closeStandDesktopBtn).toBeTruthy();
+  await user.click(closeStandDesktopBtn);
   expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_2 (inspector)');
   expect(screen.queryByRole('tab', { name: 'Stand Desktop' })).toBeNull();
 });

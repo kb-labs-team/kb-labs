@@ -293,6 +293,7 @@ describe('RightInspector', () => {
     const onCloseSurface = vi.fn();
     const onSurfaceAttentionChange = vi.fn();
 
+    const onSelectTab = vi.fn();
     const { unmount } = render(
       <RightInspector
         sessionId="s1"
@@ -300,7 +301,7 @@ describe('RightInspector', () => {
         surfaces={[surface]}
         activeSurfaceId="inst-1"
         surfaceAttention={{ 'inst-1': 'needs_input' }}
-        onSelectTab={vi.fn()}
+        onSelectTab={onSelectTab}
         onClose={vi.fn()}
         onSelectSurface={onSelectSurface}
         onCloseSurface={onCloseSurface}
@@ -314,10 +315,13 @@ describe('RightInspector', () => {
     mockStore.lastSurfaceBridge?.onAttentionChange?.('needs_approval');
     expect(onSurfaceAttentionChange).toHaveBeenCalledWith('inst-1', 'needs_approval');
 
-    fireEvent.click(screen.getByRole('tab', { name: /Desk Panel/ }));
-    expect(onSelectSurface).toHaveBeenCalledWith('inst-1');
+    fireEvent.click(screen.getByRole('tab', { name: /Changes/ }));
+    expect(onSelectTab).toHaveBeenCalledWith('changes');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close Desk Panel' }));
+    const deskTabNode = screen.getByRole('tab', { name: /Desk Panel/ }).closest('.ant-tabs-tab') as HTMLElement;
+    const closeDeskBtn = deskTabNode.querySelector('.ant-tabs-tab-remove') as HTMLButtonElement;
+    expect(closeDeskBtn).toBeTruthy();
+    fireEvent.click(closeDeskBtn);
     expect(onCloseSurface).toHaveBeenCalledWith('inst-1');
 
     unmount();
@@ -384,7 +388,10 @@ describe('RightInspector', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mention in chat' }));
     expect(onInsertDraft).toHaveBeenCalledWith('@Bundle Verifier ');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close Bundle Verifier' }));
+    const bundleTabNode = screen.getByRole('tab', { name: 'Bundle Verifier' }).closest('.ant-tabs-tab') as HTMLElement;
+    const closeBtn = bundleTabNode.querySelector('.ant-tabs-tab-remove') as HTMLButtonElement;
+    expect(closeBtn).toBeTruthy();
+    fireEvent.click(closeBtn);
     expect(onCloseTabId).toHaveBeenCalledWith('agent:worker-42');
 
     const expandBtn = screen.getByRole('button', { name: 'Expand panel' });

@@ -2,7 +2,11 @@ import React from 'react';
 import {
   UIButton,
   UIIcon,
+  UIProgress,
+  UITag,
+  UITypographyText,
   usePluginI18n,
+  useUITheme,
 } from '@kb-labs/sdk/studio';
 import { formatResetRelative, type AgentLimitsResponse, type UsageLimitSnapshot } from '../hooks/useAgentLimits';
 import styles from './LimitsSummary.module.css';
@@ -10,7 +14,7 @@ import styles from './LimitsSummary.module.css';
 interface LimitsSummaryProps {
   limits: AgentLimitsResponse | null | undefined;
   title?: string;
-  variant?: 'compact' | 'card';
+  variant?: 'compact' | 'section' | 'card';
   isRefreshing?: boolean;
   refreshError?: string | null;
   onRefresh?: () => void;
@@ -41,7 +45,7 @@ function windowLabel(
 }
 
 /**
- * Unified 3-level usage limits display (`S-492.14`).
+ * Unified 3-level usage limits display (`S-492.14`) using UI Kit `UIProgress` and `UITag`.
  * - Monochrome graphite bars when healthy (`> 20%`).
  * - Semantic amber at `<= 20%`, red at `0%`.
  * - Honest `unknown` / `stale` / `not checked` states (never fakes `0%`).
@@ -56,6 +60,7 @@ export function LimitsSummary({
   showWhenUnsupported = true,
 }: LimitsSummaryProps) {
   const { t, locale } = usePluginI18n('@kb-labs/agents');
+  const { token } = useUITheme();
   const snapshots = limits?.snapshots ?? [];
 
   const withWindows = snapshots.filter((s) => s.windows.length > 0);
@@ -68,27 +73,35 @@ export function LimitsSummary({
   }
   if (onlyUnsupported && !onRefresh && !refreshError) {
     return (
-      <div className={styles.unsupportedInline}>
+      <UITypographyText type="secondary" className={styles.unsupportedInline}>
         {t('limits.unsupported', undefined, 'Provider does not report remaining quota.')}
-      </div>
+      </UITypographyText>
     );
   }
   if (snapshots.length === 0 && !onRefresh && !refreshError) {
     return null;
   }
 
+  const rootVariantClass = variant === 'card'
+    ? styles.rootCard
+    : variant === 'section'
+      ? styles.rootSection
+      : styles.rootCompact;
+
   return (
     <section
-      className={`${styles.root} ${variant === 'card' ? styles.rootCard : styles.rootCompact}`}
+      className={`${styles.root} ${rootVariantClass}`}
       aria-label={title ?? t('limits.title', undefined, 'Usage limits')}
     >
       <header className={styles.header}>
         <div className={styles.titleRow}>
-          <span className={styles.title}>{title ?? t('limits.title', undefined, 'Usage limits')}</span>
+          <span className={variant === 'section' ? styles.titleSection : styles.title}>
+            {title ?? t('limits.title', undefined, 'Usage limits')}
+          </span>
           {anyStale && (
-            <span className={styles.stalePill}>
+            <UITag variant="warning" className={styles.staleTag}>
               {t('limits.stale', undefined, 'Stale')}
-            </span>
+            </UITag>
           )}
         </div>
         {onRefresh && (
@@ -101,7 +114,7 @@ export function LimitsSummary({
             onClick={onRefresh}
             icon={<UIIcon name="ReloadOutlined" size="xs" />}
           >
-            {variant === 'card' ? t('limits.refresh', undefined, 'Refresh') : undefined}
+            {variant !== 'compact' ? t('limits.refresh', undefined, 'Refresh') : undefined}
           </UIButton>
         )}
       </header>
@@ -113,7 +126,7 @@ export function LimitsSummary({
       )}
 
       {withWindows.length > 0 ? (
-        <div className={styles.groups}>
+        <div className={`${styles.groups} ${variant === 'section' ? styles.groupsGrid : ''}`}>
           {withWindows.map((snap, idx) => (
             <div key={`${snap.source}-${snap.scope}-${snap.modelGroup ?? idx}`} className={styles.group}>
               <div className={styles.groupName}>{groupLabel(snap, t)}</div>
@@ -135,15 +148,23 @@ export function LimitsSummary({
                   const valueText = win.balance.kind === 'percentage'
                     ? `${Math.round(win.balance.remainingPercent)}%`
                     : `${win.balance.remaining.toLocaleString(locale)} / ${win.balance.limit.toLocaleString(locale)}`;
+                  const strokeColor = tone === 'exhausted'
+                    ? token.colorError
+                    : tone === 'low'
+                      ? token.colorWarning
+                      : token.colorTextSecondary;
                   return (
                     <div key={win.id} className={styles.windowRow}>
                       <span className={styles.windowLabel}>{windowLabel(win.id, t)}</span>
-                      <div className={styles.barTrack} aria-hidden="true">
+                      <div className={styles.progressSlot} aria-hidden="true">
                         {pct !== null && (
-                          <div
-                            className={styles.barFill}
-                            data-tone={tone}
-                            style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
+                          <UIProgress
+                            percent={Math.max(0, Math.min(100, pct))}
+                            size="small"
+                            showInfo={false}
+                            strokeColor={strokeColor}
+                            trailColor={token.colorFillTertiary}
+                            className={styles.progressBar}
                           />
                         )}
                       </div>
@@ -157,17 +178,17 @@ export function LimitsSummary({
           ))}
         </div>
       ) : onlyUnsupported ? (
-        <div className={styles.note}>
+        <UITypographyText type="secondary" className={styles.note}>
           {t('limits.unsupported', undefined, 'Provider does not report remaining quota.')}
-        </div>
+        </UITypographyText>
       ) : onlyNotChecked ? (
-        <div className={styles.note}>
+        <UITypographyText type="secondary" className={styles.note}>
           {t('limits.notChecked', undefined, 'Limits have not been checked yet.')}
-        </div>
+        </UITypographyText>
       ) : (
-        <div className={styles.note}>
+        <UITypographyText type="secondary" className={styles.note}>
           {t('limits.unavailable', undefined, 'Usage limits are temporarily unavailable.')}
-        </div>
+        </UITypographyText>
       )}
     </section>
   );

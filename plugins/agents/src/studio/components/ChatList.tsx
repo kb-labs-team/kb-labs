@@ -5,6 +5,7 @@ import {
   UIIcon,
   UIInput,
   UIModal,
+  UISegmented,
   UISkeleton,
   UITypographyText,
   useData,
@@ -219,23 +220,15 @@ export function ChatList({ selected, settingsSelected, onSelect, onNew, onSettin
           allowClear
         />
         {!archived && (
-          <div role="tablist" aria-label={t('chatList.filtersAria', undefined, 'Session filters')} className={styles.filterPills}>
-            {filterItems.map((item) => {
-              const active = filter === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setFilter(item.id)}
-                  className={`${styles.filterPill} ${active ? styles.filterPillActive : ''}`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
+          <UISegmented
+            block
+            size="sm"
+            className={styles.filterSegmented}
+            aria-label={t('chatList.filtersAria', undefined, 'Session filters')}
+            value={filter}
+            onChange={(next) => setFilter(String(next) as HubFilter)}
+            options={filterItems.map((item) => ({ value: item.id, label: item.label }))}
+          />
         )}
       </div>
 

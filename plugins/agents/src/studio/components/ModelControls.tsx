@@ -1,5 +1,5 @@
 import React, { useEffect, useState, type ReactNode } from 'react';
-import { UIButton, UIIcon, UIPopover, UITypographyText, useData, useMutateData, usePluginI18n, useUIMessage } from '@kb-labs/sdk/studio';
+import { UIButton, UIIcon, UIPopover, UISegmented, UITypographyText, useData, useMutateData, usePluginI18n, useUIMessage } from '@kb-labs/sdk/studio';
 
 import type { ModelCapabilities, ModelSettings } from '../../contracts/index.js';
 import type { BackendDescriptorDto } from '../hooks/useAgentHarness';
@@ -10,6 +10,20 @@ import { getTightestRemainingPercent, type AgentLimitsResponse } from '../hooks/
 import styles from './ModelControls.module.css';
 export type { ModelSettings } from '../../contracts/index.js';
 export type ModelTier = ModelSettings['tier'];
+
+function formatExternalEffortLabel(
+  level: string,
+  t: ReturnType<typeof usePluginI18n>['t'],
+): string {
+  switch (level.toLowerCase()) {
+    case 'minimal': return t('settings.effortMinimal', undefined, 'Minimal');
+    case 'low': return t('model.effortLow', undefined, 'Low');
+    case 'medium': return t('model.effortMedium', undefined, 'Medium');
+    case 'high': return t('model.effortHigh', undefined, 'High');
+    case 'xhigh': return t('settings.effortXhigh', undefined, 'Extra high');
+    default: return level;
+  }
+}
 
 function formatWindowTokens(tokens: number | undefined): string | null {
   if (!tokens || !Number.isFinite(tokens) || tokens <= 0) { return null; }
@@ -197,24 +211,16 @@ export function ModelControls({
                 <UITypographyText type="secondary" className={styles.defaultLabel}>
                   {t('model.effortLabel', undefined, 'Effort')}
                 </UITypographyText>
-                <div role="radiogroup" aria-label={t('model.effortLabel', undefined, 'Effort')} className={styles.effortPills}>
-                  {externalEfforts.map((lvl) => {
-                    const selected = activeEffort === lvl;
-                    return (
-                      <button
-                        key={lvl}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        disabled={disabled}
-                        onClick={() => onExternalEffort?.(lvl)}
-                        className={`${styles.effortPill} ${selected ? styles.effortPillActive : ''}`}
-                      >
-                        {lvl}
-                      </button>
-                    );
-                  })}
-                </div>
+                <UISegmented
+                  block
+                  size="sm"
+                  name={t('model.effortLabel', undefined, 'Effort')}
+                  aria-label={t('model.effortLabel', undefined, 'Effort')}
+                  value={activeEffort}
+                  disabled={disabled}
+                  onChange={(next) => onExternalEffort?.(String(next))}
+                  options={externalEfforts.map((lvl) => ({ value: lvl, label: formatExternalEffortLabel(lvl, t) }))}
+                />
               </div>
             )}
 

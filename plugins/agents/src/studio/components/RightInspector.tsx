@@ -5,9 +5,11 @@ import {
   UIIcon,
   UIInput,
   UIPopover,
+  UISegmented,
   UISkeleton,
   UISkeletonDetail,
   UISurfaceSlot,
+  UITabs,
   UITag,
   UITypographyLink,
   UITypographyParagraph,
@@ -259,7 +261,6 @@ export function RightInspector({
   const browserTabMode = Array.isArray(controlledTabs);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [widthOverride, setWidthOverride] = useState<'wide' | 'compact' | null>(null);
-  const tabStripRef = useRef<HTMLDivElement>(null);
 
   const [internalRunId, setInternalRunId] = useState<string | null>(selectedRunId);
   const effectiveSelectedRunId = onSelectRunId ? selectedRunId : internalRunId;
@@ -323,15 +324,6 @@ export function RightInspector({
   const queriedRunId = activeAgentTab ? activeAgentTab.runId : effectiveSelectedRunId;
 
   const isWide = widthOverride !== null ? widthOverride === 'wide' : showingSurface;
-
-  useEffect(() => {
-    const strip = tabStripRef.current;
-    if (!strip || !effectiveActiveTabId) { return; }
-    const activeEl = strip.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
-      activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    }
-  }, [effectiveActiveTabId, effectiveTabs.length]);
 
   const netDiff = useData<SessionNetDiffResponse>(
     `/v1/plugins/agents/sessions/${sessionId}/net-diff`,
@@ -956,15 +948,67 @@ export function RightInspector({
       {holder}
       <div className={styles.grabHandle} aria-hidden="true" />
       <header className={styles.header} style={{ borderBottomColor: token.colorBorderSecondary }}>
-        <div
-          ref={tabStripRef}
-          role="tablist"
-          aria-label={browserTabMode
-            ? t('inspector.tabsAria', undefined, 'Workspace tabs')
-            : t('inspector.title', undefined, 'Inspector')}
-          className={styles.browserTabStrip}
-        >
-          {effectiveTabs.map((tab) => {
+        <UITabs
+          variant="card"
+          size="sm"
+          hideAdd
+          activeKey={effectiveActiveTabId ?? undefined}
+          tabBarGutter={4}
+          tabBarStyle={{ margin: 0 }}
+          className={styles.inspectorTabs}
+          onChange={(key) => {
+            const found = effectiveTabs.find((tab) => tab.id === key);
+            if (found) { handleTabClick(found); }
+          }}
+          onEdit={
+            browserTabMode || Boolean(onCloseSurface)
+              ? (key, action) => {
+                  if (action === 'remove') {
+                    const found = effectiveTabs.find((tab) => tab.id === key);
+                    if (found) { handleTabClose(found); }
+                  }
+                }
+              : undefined
+          }
+          tabBarExtraContent={(
+            <div className={styles.headerActions}>
+              {browserTabMode && (
+                <UIPopover
+                  trigger="click"
+                  placement="bottomRight"
+                  open={addMenuOpen}
+                  onOpenChange={setAddMenuOpen}
+                  content={addTabMenuContent}
+                >
+                  <UIButton
+                    size="small"
+                    variant="text"
+                    aria-label={t('inspector.openTabAria', undefined, 'Open tab')}
+                    aria-expanded={addMenuOpen}
+                    icon={<UIIcon name="PlusOutlined" size="xs" />}
+                  />
+                </UIPopover>
+              )}
+              <UIButton
+                size="small"
+                variant="text"
+                className={styles.widthToggleBtn}
+                aria-label={isWide
+                  ? t('inspector.compactPanelAria', undefined, 'Compact panel')
+                  : t('inspector.expandPanelAria', undefined, 'Expand panel')}
+                icon={<UIIcon name={isWide ? 'minimize-2' : 'maximize-2'} size="xs" />}
+                onClick={() => setWidthOverride(isWide ? 'compact' : 'wide')}
+              />
+              <UIButton
+                size="small"
+                variant="text"
+                aria-label={t('inspector.closeAria', undefined, 'Close inspector')}
+                icon={<UIIcon name="CloseOutlined" size="sm" />}
+                onClick={onClose}
+              />
+            </div>
+          )}
+          items={effectiveTabs.map((tab) => {
             const selected = tab.id === effectiveActiveTabId;
             const meta = getTabMeta(tab);
             const closeable = canCloseTab(tab);
@@ -973,33 +1017,29 @@ export function RightInspector({
               : meta.attention === 'needs_input'
                 ? t('inspector.attentionInput', undefined, 'Input needed')
                 : undefined;
-            return (
-              <div
-                key={tab.id}
-                className={`${styles.browserTabItem} ${selected ? styles.browserTabItemActive : ''}`}
-                onAuxClick={(event) => {
-                  if (event.button === 1 && closeable) {
-                    event.preventDefault();
-                    handleTabClose(tab);
-                  }
-                }}
-              >
-                <UIButton
-                  size="small"
-                  variant="text"
-                  role="tab"
-                  aria-selected={selected}
-                  className={styles.browserTabButton}
+            return {
+              key: tab.id,
+              closable: closeable,
+              icon: (
+                <UIIcon
+                  name={meta.icon}
+                  size="xs"
+                  color={selected && meta.color === 'secondary' ? 'primary' : meta.color}
+                  spin={meta.spin}
+                />
+              ),
+              label: (
+                <span
+                  className={styles.browserTabLabel}
                   title={attentionLabel ? `${meta.title} · ${attentionLabel}` : meta.title}
-                  onClick={() => handleTabClick(tab)}
+                  onAuxClick={(event) => {
+                    if (event.button === 1 && closeable) {
+                      event.preventDefault();
+                      handleTabClose(tab);
+                    }
+                  }}
                 >
-                  <UIIcon
-                    name={meta.icon}
-                    size="xs"
-                    color={selected && meta.color === 'secondary' ? 'primary' : meta.color}
-                    spin={meta.spin}
-                  />
-                  <span className={styles.browserTabLabel}>{meta.title}</span>
+                  {meta.title}
                   {meta.attention && (
                     <span
                       className={styles.attentionDot}
@@ -1008,58 +1048,11 @@ export function RightInspector({
                       aria-label={attentionLabel}
                     />
                   )}
-                </UIButton>
-                {closeable && (
-                  <UIButton
-                    size="small"
-                    variant="text"
-                    className={styles.browserTabClose}
-                    aria-label={t('inspector.closeWidgetAria', { title: meta.title }, `Close ${meta.title}`)}
-                    icon={<UIIcon name="CloseOutlined" size="xs" color="tertiary" />}
-                    onClick={() => handleTabClose(tab)}
-                  />
-                )}
-              </div>
-            );
+                </span>
+              ),
+            };
           })}
-        </div>
-
-        <div className={styles.headerActions}>
-          {browserTabMode && (
-            <UIPopover
-              trigger="click"
-              placement="bottomRight"
-              open={addMenuOpen}
-              onOpenChange={setAddMenuOpen}
-              content={addTabMenuContent}
-            >
-              <UIButton
-                size="small"
-                variant="text"
-                aria-label={t('inspector.openTabAria', undefined, 'Open tab')}
-                aria-expanded={addMenuOpen}
-                icon={<UIIcon name="PlusOutlined" size="xs" />}
-              />
-            </UIPopover>
-          )}
-          <UIButton
-            size="small"
-            variant="text"
-            className={styles.widthToggleBtn}
-            aria-label={isWide
-              ? t('inspector.compactPanelAria', undefined, 'Compact panel')
-              : t('inspector.expandPanelAria', undefined, 'Expand panel')}
-            icon={<UIIcon name={isWide ? 'minimize-2' : 'maximize-2'} size="xs" />}
-            onClick={() => setWidthOverride(isWide ? 'compact' : 'wide')}
-          />
-          <UIButton
-            size="small"
-            variant="text"
-            aria-label={t('inspector.closeAria', undefined, 'Close inspector')}
-            icon={<UIIcon name="CloseOutlined" size="sm" />}
-            onClick={onClose}
-          />
-        </div>
+        />
       </header>
 
       {showingSurface ? (
@@ -1255,28 +1248,18 @@ export function RightInspector({
                     </div>
                   )}
                   {totalRunNodes >= 3 && (
-                    <div role="tablist" aria-label={t('inspector.tabRuns', undefined, 'Runs')} className={styles.filterRow}>
-                      {([
-                        { id: 'all', label: t('inspector.swarmFilterAll', undefined, 'All') },
-                        { id: 'running', label: t('inspector.swarmFilterRunning', undefined, 'Running') },
-                        { id: 'failed', label: t('inspector.swarmFilterFailed', undefined, 'Failed') },
-                      ] as const).map((item) => {
-                        const active = swarmFilter === item.id;
-                        return (
-                          <UIButton
-                            key={item.id}
-                            size="small"
-                            variant="text"
-                            role="tab"
-                            aria-selected={active}
-                            onClick={() => setSwarmFilter(item.id)}
-                            className={`${styles.filterPill} ${active ? styles.filterPillActive : ''}`}
-                          >
-                            {item.label}
-                          </UIButton>
-                        );
-                      })}
-                    </div>
+                    <UISegmented
+                      block
+                      size="sm"
+                      aria-label={t('inspector.tabRuns', undefined, 'Runs')}
+                      value={swarmFilter}
+                      onChange={(next) => setSwarmFilter(String(next) as SwarmFilter)}
+                      options={[
+                        { value: 'all', label: t('inspector.swarmFilterAll', undefined, 'All') },
+                        { value: 'running', label: t('inspector.swarmFilterRunning', undefined, 'Running') },
+                        { value: 'failed', label: t('inspector.swarmFilterFailed', undefined, 'Failed') },
+                      ]}
+                    />
                   )}
                   {filteredRuns.length > 0 && (
                     <div className={styles.runTreeList}>

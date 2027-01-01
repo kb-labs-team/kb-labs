@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   UIButton,
   UIIcon,
+  UISegmented,
   usePluginI18n,
 } from '@kb-labs/sdk/studio';
 import type { RunTreeNode, SubAgentStep, Turn } from '../../contracts/index.js';
@@ -322,24 +323,19 @@ export function ComposerDock({
           </header>
 
           {showFilters && (
-            <div className={styles.rosterFilters} role="tablist" aria-label={t('dock.swarmAria', undefined, 'Swarm status')}>
-              {([
-                { id: 'all', label: t('dock.filterAll', undefined, 'All') },
-                { id: 'active', label: t('dock.filterActive', undefined, 'Active') },
-                { id: 'failed', label: t('dock.filterFailed', undefined, 'Failed') },
-              ] as const).map((entry) => (
-                <UIButton
-                  key={entry.id}
-                  size="small"
-                  variant="text"
-                  role="tab"
-                  aria-selected={filter === entry.id}
-                  className={`${styles.rosterFilterBtn} ${filter === entry.id ? styles.rosterFilterBtnActive : ''}`}
-                  onClick={() => setFilter(entry.id)}
-                >
-                  {entry.label}
-                </UIButton>
-              ))}
+            <div className={styles.rosterFilters}>
+              <UISegmented
+                block
+                size="sm"
+                aria-label={t('dock.swarmAria', undefined, 'Swarm status')}
+                value={filter}
+                onChange={(next) => setFilter(String(next) as RosterFilter)}
+                options={[
+                  { value: 'all', label: t('dock.filterAll', undefined, 'All') },
+                  { value: 'active', label: t('dock.filterActive', undefined, 'Active') },
+                  { value: 'failed', label: t('dock.filterFailed', undefined, 'Failed') },
+                ]}
+              />
             </div>
           )}
 

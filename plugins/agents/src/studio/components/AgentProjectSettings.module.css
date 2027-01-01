@@ -52,7 +52,7 @@
 
 .runnerRow {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
@@ -65,13 +65,17 @@
 }
 
 .runnerRow[data-default='true'] {
-  background: color-mix(in srgb, var(--bg-tertiary) 45%, var(--bg-primary));
+  background: color-mix(in srgb, var(--bg-tertiary) 35%, transparent);
+}
+
+.runnerRow[data-unavailable='true'] .runnerName {
+  color: var(--text-tertiary);
 }
 
 .runnerMain {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
   flex: 1 1 220px;
 }
@@ -80,78 +84,37 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
 }
 
 .runnerName {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--text-primary);
 }
 
-.quietPill {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border-radius: 999px;
+.defaultTag {
+  margin-inline-end: 0;
   font-size: 11px;
   line-height: 16px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  background: var(--bg-tertiary);
-}
-
-.defaultPill {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 500;
-  color: var(--text-primary);
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-secondary);
 }
 
 .runnerMetaRow {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.statusDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  flex-shrink: 0;
-  background: var(--text-tertiary);
-}
-
-.statusDot[data-tone='success'] {
-  background: var(--success-text);
-}
-
-.statusDot[data-tone='warning'] {
-  background: var(--warning-text);
-}
-
-.statusDot[data-tone='danger'] {
-  background: var(--error-text);
-}
-
-.statusLabel {
   font-size: 12px;
   line-height: 17px;
   color: var(--text-secondary);
 }
 
-.statusLabel[data-tone='warning'] {
-  color: var(--warning-text);
+.metaSep {
+  color: var(--text-tertiary);
 }
 
-.statusLabel[data-tone='danger'] {
-  color: var(--error-text);
+.runnerKindText {
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
 
 .runnerActions {
@@ -209,23 +172,21 @@
   font-size: 13px;
 }
 
+.defaultsSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.defaultsHeading {
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .defaultsGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-}
-
-.defaultField {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.fieldLabel {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-secondary);
 }
 
 .onboardingResetRow {

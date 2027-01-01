@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  UIButton, UICopyButton, UIFlex, UIInput, UISelect, UISwitch, UITypographyText, UITabs, UIList, UIListItem,
+  UIButton, UICopyButton, UIField, UIFlex, UIInput, UISelect, UIStatusMark, UISwitch, UITag, UITypographyText, UITabs, UIList, UIListItem,
   UIListItemMeta, UIStack, UIForm, UIFormItem, UIAlert, UIEmptyState, UISkeleton, UISkeletonDetail, UISkeletonList, UIPage, UIPageHeader, UIModal,
   UIMarkdownEditor, useData, useMutateData, usePluginI18n, useProjectScope, useShellBack,
 } from '@kb-labs/sdk/studio';
@@ -137,24 +137,22 @@ function formatEffortLabel(
   return effort.charAt(0).toUpperCase() + effort.slice(1);
 }
 
-function RunnerLimitsCard({ runner, modelId }: { runner: BackendDescriptorDto; modelId?: string }) {
+function RunnerLimitsSection({ runner, modelId }: { runner: BackendDescriptorDto; modelId?: string }) {
   const { t } = usePluginI18n('@kb-labs/agents');
   const limits = useAgentLimits({
     backendId: runner.id,
     modelId,
     enabled: runner.available && runner.enabled,
   });
-  const canRefresh = runner.id === 'agy';
-  if (!limits.data && !canRefresh) { return null; }
   return (
     <LimitsSummary
       limits={limits.data}
       title={t('limits.titleForRunner', { runner: runner.label }, `Limits · ${runner.label}`)}
-      variant="card"
+      variant="section"
       isRefreshing={limits.isRefreshing}
       refreshError={limits.refreshError}
-      onRefresh={canRefresh ? () => void limits.refresh(runner.id, modelId) : undefined}
-      showWhenUnsupported={runner.kind === 'cli'}
+      onRefresh={() => void limits.refresh(runner.id, modelId)}
+      showWhenUnsupported={false}
     />
   );
 }
@@ -190,6 +188,9 @@ function RunnersSettings({
   );
   const mcpServers = workspaceContext.data?.mcpServers ?? [];
   const enabledMcpCount = mcpServers.filter((s) => s.enabled).length;
+  const quotaRunners = !harness.securedMode
+    ? visibleRunners.filter((r) => r.id === 'agy' && r.available && r.enabled)
+    : [];
 
   return (
     <UIStack spacing={4}>
@@ -252,27 +253,39 @@ function RunnersSettings({
                 const isDefault = runner.id === harness.effectiveDefaultBackend;
                 const verify = harness.verifyByBackend[runner.id];
                 const badge = verifyBadgeLabel(verify, runner, t);
+                const statusTone = badge.tone === 'danger'
+                  ? 'error'
+                  : badge.tone === 'warning'
+                    ? 'warning'
+                    : badge.tone === 'success'
+                      ? 'success'
+                      : 'default';
                 const isCheckingThis = harness.verifyingBackendId === runner.id;
                 const canMakeDefault = !isDefault && runner.available && runner.enabled;
+                const kindLabel = runner.kind === 'cli'
+                  ? t('settings.runnerKindCli', undefined, 'Local CLI')
+                  : t('settings.runnerKindPlatform', undefined, 'Platform');
                 return (
-                  <div key={runner.id} role="listitem" className={styles.runnerRow} data-default={isDefault || undefined}>
+                  <div
+                    key={runner.id}
+                    role="listitem"
+                    className={styles.runnerRow}
+                    data-default={isDefault || undefined}
+                    data-unavailable={!runner.available || undefined}
+                  >
                     <div className={styles.runnerMain}>
                       <div className={styles.runnerTitleRow}>
                         <span className={styles.runnerName}>{runner.label}</span>
-                        <span className={styles.quietPill}>
-                          {runner.kind === 'cli'
-                            ? t('settings.runnerKindCli', undefined, 'Local CLI')
-                            : t('settings.runnerKindPlatform', undefined, 'Platform')}
-                        </span>
                         {isDefault && (
-                          <span className={styles.defaultPill}>
+                          <UITag variant="default" className={styles.defaultTag}>
                             {t('settings.runnerDefaultBadge', undefined, 'Default')}
-                          </span>
+                          </UITag>
                         )}
                       </div>
                       <div className={styles.runnerMetaRow}>
-                        <span className={styles.statusDot} data-tone={badge.tone} aria-hidden="true" />
-                        <span className={styles.statusLabel} data-tone={badge.tone}>{badge.text}</span>
+                        <UIStatusMark tone={statusTone} label={badge.text} muted={!runner.available} />
+                        <span className={styles.metaSep} aria-hidden="true">·</span>
+                        <span className={styles.runnerKindText}>{kindLabel}</span>
                       </div>
                       {verify?.status === 'needs_login' && verify.loginCommand && (
                         <div className={styles.loginHintBox}>
@@ -293,12 +306,6 @@ function RunnersSettings({
                         <UITypographyText type="secondary" className={styles.verifyErrorText}>
                           {verify.message}
                         </UITypographyText>
-                      )}
-                      {runner.kind === 'cli' && runner.available && !harness.securedMode && (
-                        <RunnerLimitsCard
-                          runner={runner}
-                          modelId={isDefault ? selectedModelId : runner.defaultModel}
-                        />
                       )}
                     </div>
                     <div className={styles.runnerActions}>
@@ -331,14 +338,18 @@ function RunnersSettings({
           )}
 
           {!harness.securedMode && supportsModel && activeRunner?.models && (
-            <div style={settingsPanelDividerStyle}>
+            <div style={settingsPanelDividerStyle} className={styles.defaultsSection}>
+              <UITypographyText type="secondary" className={styles.defaultsHeading}>
+                {t('settings.defaultsForRunner', { runner: activeRunner.label }, `Model & reasoning · ${activeRunner.label}`)}
+              </UITypographyText>
               <div className={styles.defaultsGrid}>
-                <div className={styles.defaultField}>
-                  <label htmlFor="agent-default-model" className={styles.fieldLabel}>
-                    {t('settings.defaultModelLabel', undefined, 'Default model')}
-                  </label>
+                <UIField
+                  htmlFor="agent-default-model"
+                  label={t('settings.defaultModelLabel', undefined, 'Default model')}
+                >
                   <UISelect
                     id="agent-default-model"
+                    style={{ width: '100%' }}
                     value={selectedModelId}
                     options={activeRunner.models.map((m) => ({ value: m.id, label: m.label }))}
                     onChange={(value) => {
@@ -350,14 +361,15 @@ function RunnersSettings({
                       });
                     }}
                   />
-                </div>
+                </UIField>
                 {supportsEffort && selectedModel?.supportedEfforts && (
-                  <div className={styles.defaultField}>
-                    <label htmlFor="agent-default-effort" className={styles.fieldLabel}>
-                      {t('settings.defaultEffortLabel', undefined, 'Reasoning effort')}
-                    </label>
+                  <UIField
+                    htmlFor="agent-default-effort"
+                    label={t('settings.defaultEffortLabel', undefined, 'Reasoning effort')}
+                  >
                     <UISelect
                       id="agent-default-effort"
+                      style={{ width: '100%' }}
                       value={harness.persistedDefaultEffort ?? selectedModel.defaultEffort ?? selectedModel.supportedEfforts[0]}
                       options={selectedModel.supportedEfforts.map((effort) => ({
                         value: effort,
@@ -367,7 +379,7 @@ function RunnersSettings({
                         void harness.chooseBackendPreferences({ defaultEffort: String(value) });
                       }}
                     />
-                  </div>
+                  </UIField>
                 )}
               </div>
             </div>
@@ -389,6 +401,20 @@ function RunnersSettings({
           )}
         </UIStack>
       </SettingsPanel>
+
+      {quotaRunners.length > 0 && (
+        <SettingsPanel>
+          <UIStack spacing={4}>
+            {quotaRunners.map((runner) => (
+              <RunnerLimitsSection
+                key={runner.id}
+                runner={runner}
+                modelId={runner.id === harness.effectiveDefaultBackend ? selectedModelId : runner.defaultModel}
+              />
+            ))}
+          </UIStack>
+        </SettingsPanel>
+      )}
 
       <SettingsPanel>
         <UIStack spacing={3}>
@@ -426,8 +452,11 @@ function RunnersSettings({
               <div className={styles.mcpItems}>
                 {mcpServers.map((server) => (
                   <div key={server.id} className={styles.mcpItem}>
-                    <span className={styles.statusDot} data-tone={server.enabled ? 'success' : 'muted'} aria-hidden="true" />
-                    <span className={styles.mcpName}>{server.name || server.id}</span>
+                    <UIStatusMark
+                      tone={server.enabled ? 'success' : 'default'}
+                      label={server.name || server.id}
+                      muted={!server.enabled}
+                    />
                   </div>
                 ))}
               </div>

@@ -71,7 +71,7 @@ test('session ownership, origin filters, rename, search, archive, delete, and at
   expect(attentionRes.ok()).toBe(true);
 
   await openInstalledStudio(page, `/p/agent?session=${encodeURIComponent(created.id)}`);
-  await expect(page.getByRole('tablist', { name: /filters|фильтры/i })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('radiogroup', { name: /filters|фильтры/i })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: new RegExp(`Chat actions for ${created.name}|Действия для чата ${created.name}`) }).click();
   await page.getByRole('menuitem', { name: /Delete chat|Удалить чат/i }).click();
   await page.getByRole('dialog').getByRole('button', { name: /Delete|Удалить/i }).click();

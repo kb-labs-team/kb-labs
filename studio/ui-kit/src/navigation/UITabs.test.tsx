@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { UITabs } from './UITabs';
 
 function CurrentLocation() {
@@ -36,5 +36,30 @@ describe('UITabs URL search synchronization', () => {
     expect(location.searchParams.get('source')).toBe('studio');
     expect(location.searchParams.get('keep')).toBe('yes');
     expect(location.searchParams.get('tab')).toBe('files');
+  });
+
+  it('supports editable-card tabs with hideAdd and extra content without a Router', () => {
+    const onEdit = vi.fn();
+    render(
+      <UITabs
+        variant="card"
+        size="sm"
+        hideAdd
+        activeKey="a"
+        onEdit={onEdit}
+        tabBarExtraContent={<span data-testid="extra">+</span>}
+        items={[
+          { key: 'a', label: 'Changes', closable: true },
+          { key: 'b', label: 'Plan', closable: false },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('extra')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /add/i })).toBeNull();
+    const removeBtn = document.querySelector('.ant-tabs-tab-remove') as HTMLButtonElement | null;
+    expect(removeBtn).toBeTruthy();
+    fireEvent.click(removeBtn!);
+    expect(onEdit).toHaveBeenCalledWith('a', 'remove');
   });
 });

@@ -24,105 +24,56 @@
   background: var(--border-control, var(--border-secondary));
 }
 
-/* Single unified browser-style tab strip */
+/* Single unified UI Kit UITabs header bar */
 .header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  height: 38px;
-  padding: 0 6px 0 8px;
+  padding: 6px 6px 0 8px;
   border-bottom: 1px solid var(--border-primary);
   flex-shrink: 0;
 }
 
-.browserTabStrip {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+.inspectorTabs {
+  width: 100%;
 }
 
-.browserTabStrip::-webkit-scrollbar {
+.inspectorTabs :global(.ant-tabs-nav) {
+  margin: 0;
+}
+
+.inspectorTabs :global(.ant-tabs-nav::before) {
+  border-bottom: none;
+}
+
+.inspectorTabs :global(.ant-tabs-content-holder) {
   display: none;
 }
 
-.browserTabItem {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  max-width: 176px;
-  height: 28px;
-  border-radius: 7px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
-}
-
-.browserTabItem:hover {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-.browserTabItemActive {
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  border-color: var(--border-primary);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-}
-
-.browserTabButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 5px;
-  height: 26px;
-  padding: 0 6px 0 8px;
+.inspectorTabs :global(.ant-tabs-tab) {
+  padding: 4px 8px;
   font-size: 12px;
-  line-height: 16px;
-  font-weight: 500;
-  color: inherit;
-  min-width: 0;
-  border-radius: 6px;
+  max-width: 184px;
+}
+
+.inspectorTabs :global(.ant-tabs-tab-remove) {
+  margin-inline-start: 4px;
+  padding: 0 2px;
 }
 
 .browserTabLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 128px;
-}
-
-.browserTabClose {
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  margin-right: 2px;
-  flex-shrink: 0;
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-
-.browserTabItemActive .browserTabClose,
-.browserTabItem:hover .browserTabClose,
-.browserTabItem:focus-within .browserTabClose {
-  opacity: 0.72;
-}
-
-.browserTabClose:hover {
-  opacity: 1;
+  max-width: 132px;
 }
 
 .headerActions {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  padding-inline-start: 6px;
+  padding-bottom: 4px;
   flex-shrink: 0;
 }
 
@@ -324,34 +275,6 @@
 }
 
 /* Swarm / Orchestration tree inside Runs tab */
-.filterRow {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: rgba(128, 128, 128, 0.12);
-}
-
-.filterPill {
-  flex: 1 1 0;
-  height: 24px;
-  border-radius: 6px;
-  padding: 0 6px;
-  font-size: 11.5px;
-  line-height: 16px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.filterPillActive {
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14), inset 0 0 0 1px var(--border-primary);
-}
-
 .runTreeList {
   display: flex;
   flex-direction: column;
@@ -575,20 +498,10 @@
   }
 
   .header {
-    height: 44px;
+    padding-top: 4px;
   }
 
-  .browserTabItem {
-    height: 32px;
-  }
-
-  .browserTabClose {
-    opacity: 0.72;
-  }
-}
-
-@media (pointer: coarse) {
-  .browserTabClose {
-    opacity: 0.72;
+  .inspectorTabs :global(.ant-tabs-tab) {
+    padding: 6px 10px;
   }
 }

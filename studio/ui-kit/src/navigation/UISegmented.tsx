@@ -31,6 +31,7 @@ export function UISegmented({ size, style, ...props }: UISegmentedProps) {
     >
       <AntSegmented
         {...props}
+        role={props.role ?? (props['aria-label'] ? 'radiogroup' : undefined)}
         size={toAntSize(size)}
         style={isBlock ? { width: '100%', ...style } : style}
       />

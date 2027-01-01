@@ -143,6 +143,7 @@
     "settings.copiedCommand": "Copied",
     "settings.defaultModelLabel": "Default model",
     "settings.defaultEffortLabel": "Reasoning effort",
+    "settings.defaultsForRunner": "Model & reasoning · {runner}",
     "settings.effortMinimal": "Minimal",
     "settings.effortLow": "Low",
     "settings.effortMedium": "Medium",

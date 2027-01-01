@@ -28,36 +28,9 @@
   padding-bottom: 10px;
 }
 
-.filterPills {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: rgba(128, 128, 128, 0.12);
-}
-
-.filterPill {
-  flex: 1 1 auto;
-  min-width: 0;
-  border: none;
-  border-radius: 6px;
-  padding: 4px 6px;
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 500;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
-}
-
-.filterPillActive {
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), inset 0 0 0 1px var(--border-primary);
+.filterSegmented :global(.ant-segmented-item-label) {
+  padding-inline: 6px;
+  font-size: 12px;
 }
 
 .listScroll {
@@ -226,10 +199,5 @@
     flex: 0 0 36px;
     width: 36px;
     height: 36px;
-  }
-
-  .filterPill {
-    padding: 5px 10px;
-    font-size: 12px;
   }
 }
