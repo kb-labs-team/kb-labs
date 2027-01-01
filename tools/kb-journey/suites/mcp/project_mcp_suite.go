@@ -819,7 +819,17 @@ func createReceiptProxyOverlay(platformRoot, proxyURL string) (string, func(), e
 	if strings.TrimSpace(platformRoot) == "" {
 		return "", func() {}, nil
 	}
-	receiptPath := filepath.Join(platformRoot, ".kb", "v2", "receipt.json")
+	// Accept either the active platform root or an install root containing a
+	// `current` symlink (tools/kb-journey/cmd/kb-journey/main.go passes installRoot).
+	activeRoot := platformRoot
+	receiptPath := filepath.Join(activeRoot, ".kb", "v2", "receipt.json")
+	if _, err := os.Stat(receiptPath); err != nil {
+		candidate := filepath.Join(platformRoot, "current")
+		if _, cErr := os.Stat(filepath.Join(candidate, ".kb", "v2", "receipt.json")); cErr == nil {
+			activeRoot = candidate
+			receiptPath = filepath.Join(activeRoot, ".kb", "v2", "receipt.json")
+		}
+	}
 	raw, err := os.ReadFile(receiptPath)
 	if err != nil {
 		return "", func() {}, err
@@ -843,7 +853,7 @@ func createReceiptProxyOverlay(platformRoot, proxyURL string) (string, func(), e
 		return "", func() {}, err
 	}
 	cleanup := func() { _ = os.RemoveAll(tmpRoot) }
-	entries, err := os.ReadDir(platformRoot)
+	entries, err := os.ReadDir(activeRoot)
 	if err != nil {
 		cleanup()
 		return "", func() {}, err
@@ -852,7 +862,7 @@ func createReceiptProxyOverlay(platformRoot, proxyURL string) (string, func(), e
 		if entry.Name() == ".kb" {
 			continue
 		}
-		if err := os.Symlink(filepath.Join(platformRoot, entry.Name()), filepath.Join(tmpRoot, entry.Name())); err != nil {
+		if err := os.Symlink(filepath.Join(activeRoot, entry.Name()), filepath.Join(tmpRoot, entry.Name())); err != nil {
 			cleanup()
 			return "", func() {}, err
 		}
@@ -862,20 +872,20 @@ func createReceiptProxyOverlay(platformRoot, proxyURL string) (string, func(), e
 		cleanup()
 		return "", func() {}, err
 	}
-	if kbEntries, err := os.ReadDir(filepath.Join(platformRoot, ".kb")); err == nil {
+	if kbEntries, err := os.ReadDir(filepath.Join(activeRoot, ".kb")); err == nil {
 		for _, entry := range kbEntries {
 			if entry.Name() == "v2" {
 				continue
 			}
-			_ = os.Symlink(filepath.Join(platformRoot, ".kb", entry.Name()), filepath.Join(kbDir, entry.Name()))
+			_ = os.Symlink(filepath.Join(activeRoot, ".kb", entry.Name()), filepath.Join(kbDir, entry.Name()))
 		}
 	}
-	if v2Entries, err := os.ReadDir(filepath.Join(platformRoot, ".kb", "v2")); err == nil {
+	if v2Entries, err := os.ReadDir(filepath.Join(activeRoot, ".kb", "v2")); err == nil {
 		for _, entry := range v2Entries {
 			if entry.Name() == "receipt.json" {
 				continue
 			}
-			_ = os.Symlink(filepath.Join(platformRoot, ".kb", "v2", entry.Name()), filepath.Join(kbDir, "v2", entry.Name()))
+			_ = os.Symlink(filepath.Join(activeRoot, ".kb", "v2", entry.Name()), filepath.Join(kbDir, "v2", entry.Name()))
 		}
 	}
 	if err := os.WriteFile(filepath.Join(kbDir, "v2", "receipt.json"), rewritten, 0o600); err != nil {
