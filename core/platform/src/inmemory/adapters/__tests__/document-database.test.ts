@@ -73,13 +73,20 @@ describe('InMemoryDocumentDatabase', () => {
     });
 
     it('excludes null and undefined values from range comparisons', async () => {
-      await db.insertOne('tasks', { name: 'scheduled', nextRetryAt: 500 });
-      await db.insertOne('tasks', { name: 'cancelled', nextRetryAt: null });
-      await db.insertOne('tasks', { name: 'missing' });
+      interface Task {
+        id: string;
+        createdAt: number;
+        updatedAt: number;
+        name: string;
+        nextRetryAt?: number | null;
+      }
+      await db.insertOne<Task>('tasks', { name: 'scheduled', nextRetryAt: 500 });
+      await db.insertOne<Task>('tasks', { name: 'cancelled', nextRetryAt: null });
+      await db.insertOne<Task>('tasks', { name: 'missing' });
 
-      expect((await db.find<{ name: string }>('tasks', { nextRetryAt: { $gte: 0, $lte: 9999 } })).map((t) => t.name)).toEqual(['scheduled']);
-      expect((await db.find<{ name: string }>('tasks', { nextRetryAt: { $gt: -1 } })).map((t) => t.name)).toEqual(['scheduled']);
-      expect((await db.find<{ name: string }>('tasks', { nextRetryAt: { $lt: 9999 } })).map((t) => t.name)).toEqual(['scheduled']);
+      expect((await db.find<Task>('tasks', { nextRetryAt: { $gte: 0, $lte: 9999 } })).map((t) => t.name)).toEqual(['scheduled']);
+      expect((await db.find<Task>('tasks', { nextRetryAt: { $gt: -1 } })).map((t) => t.name)).toEqual(['scheduled']);
+      expect((await db.find<Task>('tasks', { nextRetryAt: { $lt: 9999 } })).map((t) => t.name)).toEqual(['scheduled']);
     });
 
     it('$ne / $in / $nin', async () => {
