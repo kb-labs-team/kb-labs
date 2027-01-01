@@ -54,7 +54,7 @@ function hasPotentialSecretTail(text: string): boolean {
   if (PARTIAL_SECRET_TAIL_RE.test(text) || BEARER_TAIL_RE.test(text)) {
     return true;
   }
-  const tailMatch = /(?:^|[^A-Za-z0-9_])([A-Za-z0-9._~+/=-]+)$/.exec(text);
+  const tailMatch = /(?:^|[^A-Za-z0-9_])([A-Za-z0-9_]+)$/.exec(text);
   if (!tailMatch) { return false; }
   const tail = tailMatch[1]!;
   if (tail.length < 2) { return false; }

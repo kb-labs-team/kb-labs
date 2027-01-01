@@ -452,14 +452,22 @@ rl.on('close', () => {
     expect(streamed).not.toContain('abcdefgh12345678');
     expect(streamed).toContain('[REDACTED]');
 
-    // Verify intermediate KB Labs prefixes (`kbl_`, `kbl_pa`) and ordinary word endings (`task`)
+    // Verify intermediate KB Labs prefixes (`kbl_`, `kbl_pa`), delimiter-prefixed tokens, and ordinary word endings (`task`)
     const { StreamingSecretRedactor } = await import('../../src/backends/redactor.js');
-    for (const [a, b] of [['kbl_', 'pat_abcdefgh12345678 done'], ['kbl_pa', 't_abcdefgh12345678 done'], ['kbl_pat_', 'abcdefgh12345678 done']] as const) {
+    for (const [a, b, expected] of [
+      ['kbl_', 'pat_abcdefgh12345678 done', '[REDACTED] done'],
+      ['kbl_pa', 't_abcdefgh12345678 done', '[REDACTED] done'],
+      ['kbl_pat_', 'abcdefgh12345678 done', '[REDACTED] done'],
+      ['token=kbl', '_pat_abcdefgh12345678 done', 'token=[REDACTED] done'],
+      ['token=kbl_pa', 't_abcdefgh12345678 done', 'token=[REDACTED] done'],
+      ['url/kbr', 't_abcdefgh12345678 done', 'url/[REDACTED] done'],
+      ['auth=sk', '-1234567890abcdef done', 'auth=[REDACTED] done'],
+    ] as const) {
       const r = new StreamingSecretRedactor();
       const first = r.push(a) + r.flushIfSafe();
       const second = r.push(b) + r.flush();
       expect(first).toBe('');
-      expect(second).toBe('[REDACTED] done');
+      expect(second).toBe(expected);
     }
     const prose = new StreamingSecretRedactor();
     expect(prose.push('Finish task') + prose.flushIfSafe()).toBe('Finish task');
