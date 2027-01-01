@@ -109,9 +109,9 @@ scenarios:
         expect:
           status: 200
           contains:
-            - "${{ vars.markerA }}"
+            - "${{ vars.runAId }}"
           notContains:
-            - "${{ vars.markerB }}"
+            - "${{ vars.runBId }}"
           noSecret: true
       - id: workflow-run-a
         name: Inspect Project A workflow run history via project-scoped endpoint
@@ -145,9 +145,9 @@ scenarios:
         expect:
           status: 200
           contains:
-            - "${{ vars.markerB }}"
+            - "${{ vars.runBId }}"
           notContains:
-            - "${{ vars.markerA }}"
+            - "${{ vars.runAId }}"
           noSecret: true
       - id: workflow-run-b
         name: Inspect Project B workflow run history and confirm A run ID is absent
@@ -180,9 +180,9 @@ scenarios:
         expect:
           status: 200
           contains:
-            - "${{ vars.markerA }}"
+            - "${{ vars.runAId }}"
           notContains:
-            - "${{ vars.markerB }}"
+            - "${{ vars.runBId }}"
           noSecret: true
 
   - id: project-plugin-settings-precedence
@@ -208,8 +208,6 @@ scenarios:
           mode: secured
       - id: set-platform-commit-scopes
         name: Set platform-scoped Commit plugin scopes
-        cases:
-          - S-204.1
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -261,8 +259,6 @@ scenarios:
           noSecret: true
       - id: set-project-a-commit-scopes
         name: Override Commit scopes inside Project A only
-        cases:
-          - S-204.2
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -380,6 +376,8 @@ scenarios:
           cwd: "${{ vars.unregisteredDir }}"
         expect:
           exitCode: 0
+          jsonPath:
+            ok: true
           noSecret: true
       - id: config-set-platform-unregistered
         name: Confirm platform-scoped config set succeeds outside registered projects
@@ -398,6 +396,8 @@ scenarios:
           cwd: "${{ vars.unregisteredDir }}"
         expect:
           exitCode: 0
+          jsonPath:
+            ok: true
           noSecret: true
       - id: config-get-project-unregistered
         name: Confirm unscoped config get fails with KB_PROJECT_UNKNOWN outside registered projects
@@ -455,8 +455,6 @@ scenarios:
           noSecret: true
       - id: config-layer-platform
         name: Set platform override for Commit maxTokens
-        cases:
-          - S-204.11
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -490,8 +488,6 @@ scenarios:
           noSecret: true
       - id: config-layer-project
         name: Set project override for Commit maxTokens in Project A
-        cases:
-          - S-204.11
         cli:
           command: "${{ vars.kbBin }}"
           args:

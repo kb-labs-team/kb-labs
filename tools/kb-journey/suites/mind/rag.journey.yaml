@@ -63,6 +63,21 @@ scenarios:
           pluginRef: "${{ vars.pluginRef }}"
           expectedPluginId: "${{ vars.pluginRef }}"
           cwd: "${{ vars.repoPath }}"
+      - id: bind-fixture-embeddings-config
+        name: Bind loopback OpenAI-compatible fixture embeddings endpoint for S-016.1
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - platform.adapterOptions.embeddings.baseURL
+            - "${{ env.KB_JOURNEY_LLM_URL }}/v1"
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: index-update
         name: Update Mind index on the foreign repository
         cases:
@@ -76,6 +91,10 @@ scenarios:
           cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 0
+          contains:
+            - "Indexed "
+            - "file(s)"
+            - "chunk(s)"
           noSecret: true
       - id: status
         name: Inspect Mind index status
@@ -89,6 +108,10 @@ scenarios:
           cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 0
+          contains:
+            - "doc(s)"
+            - "chunk(s)"
+            - "updated "
           noSecret: true
       - id: search-text
         name: Search Mind index in human-readable mode
@@ -131,6 +154,20 @@ scenarios:
     cases:
       - S-016.6
     steps:
+      - id: unbind-llm-adapter
+        name: Explicitly unbind platform.adapters.llm to verify typed missing LLM error
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - unset
+            - --scope
+            - platform
+            - platform.adapters.llm
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: ask-without-llm
         name: Run kb mind ask when no LLM adapter is bound
         cli:
@@ -154,6 +191,21 @@ scenarios:
     cases:
       - S-016.5
     steps:
+      - id: restore-llm-adapter
+        name: Restore platform.adapters.llm binding to @kb-labs/adapters-openai for S-016.5
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - config
+            - set
+            - --scope
+            - platform
+            - platform.adapters.llm
+            - "@kb-labs/adapters-openai"
+          cwd: "${{ vars.repoPath }}"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: bind-fixture-llm-config
         name: Bind loopback OpenAI-compatible fixture LLM endpoint for S-016.5
         cli:
@@ -163,7 +215,7 @@ scenarios:
             - set
             - --scope
             - platform
-            - platform.adapterOptions.llm.baseUrl
+            - platform.adapterOptions.llm.baseURL
             - "${{ env.KB_JOURNEY_LLM_URL }}/v1"
           cwd: "${{ vars.repoPath }}"
         expect:

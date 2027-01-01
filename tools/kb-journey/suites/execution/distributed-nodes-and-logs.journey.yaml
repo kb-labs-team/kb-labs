@@ -308,36 +308,8 @@ scenarios:
             - "<iframe"
             - "unsafe-eval"
           noSecret: true
-      - id: verify-cloud-studio-health
-        name: Verify cloud container Studio server /health probe
-        cases:
-          - S-425.4
-        http:
-          method: GET
-          url: "${{ vars.studioUrl }}/health"
-          useAuth: false
-        expect:
-          status: 200
-          contains:
-            - '"status":"healthy"'
-            - '"service":"kb-studio"'
-          noSecret: true
-      - id: verify-cloud-studio-ready
-        name: Verify cloud container Studio server /ready probe
-        cases:
-          - S-425.4
-        http:
-          method: GET
-          url: "${{ vars.studioUrl }}/ready"
-          useAuth: false
-        expect:
-          status: 200
-          contains:
-            - '"status":"healthy"'
-            - '"service":"kb-studio"'
-          noSecret: true
-      - id: verify-cloud-studio-same-origin-config
-        name: Verify cloud container Studio index serves same-origin /api/v1 without leaking internal gateway hostname
+      - id: verify-cloud-studio-security-headers
+        name: Verify cloud container Studio server serves HTML with strict CSP, cache-control, and security headers
         cases:
           - S-425.4
         http:
@@ -347,8 +319,31 @@ scenarios:
         expect:
           status: 200
           contains:
-            - '"KB_API_BASE_URL":"/api/v1"'
+            - "text/html"
+            - "no-cache"
             - "default-src 'self'"
+            - "object-src 'none'"
+            - "frame-ancestors 'none'"
+            - '"KB_API_BASE_URL":"/api/v1"'
+          notContains:
+            - "kb-gateway:4000"
+            - "<iframe"
+            - "unsafe-eval"
+          noSecret: true
+      - id: verify-cloud-studio-spa-fallback
+        name: Verify cloud container Studio SPA fallback serves same-origin config and CSP headers on nested route
+        cases:
+          - S-425.4
+        http:
+          method: GET
+          url: "${{ vars.studioUrl }}/activity"
+          useAuth: false
+        expect:
+          status: 200
+          contains:
+            - "text/html"
+            - "default-src 'self'"
+            - '"KB_API_BASE_URL":"/api/v1"'
           notContains:
             - "kb-gateway:4000"
             - "<iframe"

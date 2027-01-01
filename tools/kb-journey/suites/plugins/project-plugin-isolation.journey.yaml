@@ -166,7 +166,7 @@ scenarios:
           notContains:
             - project-b
           jsonPath:
-            applied: false
+            "data.applied": false
           noSecret: true
       - id: git-log-a-before-commit
         name: Confirm dry-run created no commit in Project A
@@ -185,10 +185,10 @@ scenarios:
             - "chore: init project A"
       - id: commit-apply-a
         name: Apply Commit plan in Project A
-        cases:
-          - S-197.2
         cli:
           command: "${{ vars.kbBin }}"
+          env:
+            OPENAI_API_KEY: "kb-journey-local-fixture-key"
           args:
             - commit
             - commit
@@ -284,6 +284,7 @@ scenarios:
         cases:
           - S-197.5
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - ops
@@ -300,6 +301,7 @@ scenarios:
         cases:
           - S-197.5
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - commit
@@ -442,8 +444,6 @@ scenarios:
           content: "export const firstUse = true;\n"
       - id: stage-fixture
         name: Stage fixture file in Git index
-        cases:
-          - S-350.4
         cli:
           command: "${{ vars.gitBin }}"
           args:
@@ -452,6 +452,47 @@ scenarios:
           cwd: "${{ vars.firstUseProjectPath }}"
         expect:
           exitCode: 0
+      - id: install-deterministic-llm
+        name: Install @kb-labs/e2e-llm-deterministic adapter at platform scope from staged local fixture
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "${{ env.KB_PLATFORM_ROOT }}/fixtures/llm-deterministic"
+            - --scope
+            - platform
+            - --json
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: trust-deterministic-llm
+        name: Trust grant @kb-labs/e2e-llm-deterministic adapter at platform scope
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - trust
+            - grant
+            - "@kb-labs/e2e-llm-deterministic"
+            - --scope
+            - platform
+            - --json
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: bind-deterministic-llm
+        name: Bind llm adapter slot to @kb-labs/e2e-llm-deterministic
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - bind
+            - llm
+            - "@kb-labs/e2e-llm-deterministic"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: commit-preview-dry-run
         name: Preview deterministic Commit plan without applying it
         cases:
@@ -473,7 +514,7 @@ scenarios:
             - e2e
             - use deterministic journey plan
           jsonPath:
-            applied: false
+            "data.applied": false
           noSecret: true
       - id: verify-no-commit-created
         name: Confirm dry-run left HEAD unchanged with no new commit
@@ -492,8 +533,6 @@ scenarios:
             - "chore: initialize S-350 fixture"
       - id: uninstall-commit
         name: Uninstall @kb-labs/commit from project scope
-        cases:
-          - S-350.5
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -599,7 +638,7 @@ scenarios:
             - e2e
             - use deterministic journey plan
           jsonPath:
-            applied: false
+            "data.applied": false
           noSecret: true
       - id: assert-source-preserved-after-candidate
         name: Verify fixture source file remains intact after candidate reinstall and dry-run

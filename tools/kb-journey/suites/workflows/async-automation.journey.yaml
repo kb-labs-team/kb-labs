@@ -125,8 +125,6 @@ scenarios:
           noSecret: true
       - id: list-connection-deliveries
         name: Inspect connection deliveries endpoint before ingress
-        cases:
-          - S-446.2
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/connections/${{ steps.create-connection.out.json.data.connection.connectionId }}/deliveries"

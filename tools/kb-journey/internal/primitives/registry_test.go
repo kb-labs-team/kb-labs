@@ -499,6 +499,8 @@ func TestRunPlaywrightForwardsGatewayAndStudioURLFromStateEnv(t *testing.T) {
 	t.Setenv("KB_STUDIO_URL", "")
 	t.Setenv("GATEWAY_URL", "")
 	t.Setenv("KB_GATEWAY_URL", "")
+	t.Setenv("REST_URL", "")
+	t.Setenv("WORKFLOW_URL", "")
 
 	if _, err := RunPlaywright(context.Background(), PlaywrightParams{Args: []string{"smoke.spec.ts"}}, state); err != nil {
 		t.Fatalf("RunPlaywright: %v", err)
@@ -508,6 +510,24 @@ func TestRunPlaywrightForwardsGatewayAndStudioURLFromStateEnv(t *testing.T) {
 	}
 	if gotEnv["STUDIO_URL"] != "http://127.0.0.1:45123" {
 		t.Fatalf("expected STUDIO_URL defaulted to GATEWAY_URL, got %q", gotEnv["STUDIO_URL"])
+	}
+	if gotEnv["REST_URL"] != "http://127.0.0.1:45123/api/v1" {
+		t.Fatalf("expected REST_URL defaulted to GATEWAY_URL/api/v1, got %q", gotEnv["REST_URL"])
+	}
+	if gotEnv["WORKFLOW_URL"] != "http://127.0.0.1:45123/api/v1" {
+		t.Fatalf("expected WORKFLOW_URL defaulted to GATEWAY_URL/api/v1, got %q", gotEnv["WORKFLOW_URL"])
+	}
+
+	// When KB_STUDIO_PROJECT_ID is set, REST_URL/WORKFLOW_URL target the project gateway prefix.
+	state.Env["KB_STUDIO_PROJECT_ID"] = "prj_abc"
+	if _, err := RunPlaywright(context.Background(), PlaywrightParams{Args: []string{"smoke.spec.ts"}}, state); err != nil {
+		t.Fatalf("RunPlaywright (project): %v", err)
+	}
+	if gotEnv["REST_URL"] != "http://127.0.0.1:45123/api/v1/projects/prj_abc/rest" {
+		t.Fatalf("expected project REST_URL, got %q", gotEnv["REST_URL"])
+	}
+	if gotEnv["WORKFLOW_URL"] != "http://127.0.0.1:45123/api/v1/projects/prj_abc/workflow" {
+		t.Fatalf("expected project WORKFLOW_URL, got %q", gotEnv["WORKFLOW_URL"])
 	}
 }
 

@@ -98,8 +98,10 @@ case "$1 $2 ${3:-}" in
       *'"action":"retry"'*) echo '{"ok":true,"data":{"id":"rcpt-retry"}}' ;;
     esac
     ;;
-  "activity control-receipt --input")
-    echo '{"ok":true,"data":{"status":"applied","attemptId":"act-retry-1"}}'
+  "activity control-pull --input")
+    payload="$4"
+    id=$(node -e 'console.log(JSON.parse(process.argv[1]).id || "")' "$payload")
+    echo "{\"ok\":true,\"data\":{\"records\":[{\"id\":\"$id\",\"status\":\"applied\",\"attemptId\":\"act-retry-1\"}]}}"
     ;;
   "activity read --input")
     echo '{"ok":true,"data":{"record":{"id":"act-fail","version":2}}}'

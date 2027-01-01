@@ -367,7 +367,21 @@ jobs:
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot.tar
           CANDIDATE_REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry.tar
-        run: bash scripts/ci/kb-journey-create-base-snapshot.sh
+        run: |
+          bash scripts/ci/kb-journey-create-base-snapshot.sh
+          if [[ -f "$CANDIDATE_REG_TAR" && -f "$CANDIDATE_DIR/release-index.json.sig" ]]; then
+            sig_stage="$SNAP_WORK/sig-stage"
+            rm -rf "$sig_stage"
+            mkdir -p "$sig_stage/.journey/release/journey-candidate"
+            tar -C "$sig_stage" -xf "$CANDIDATE_REG_TAR"
+            for companion in release-index.json.sig release-index.pub checksums.txt; do
+              if [[ -f "$CANDIDATE_DIR/$companion" ]]; then
+                cp "$CANDIDATE_DIR/$companion" "$sig_stage/.journey/release/journey-candidate/$companion"
+              fi
+            done
+            tar -C "$sig_stage" -cf "$CANDIDATE_REG_TAR" .
+            rm -rf "$sig_stage"
+          fi
 
       - name: Upload reusable base snapshot artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -455,7 +469,21 @@ jobs:
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-macos.tar
           CANDIDATE_REG_TAR: ${{ runner.temp }}/kb-journey-candidate-registry-macos.tar
-        run: bash scripts/ci/kb-journey-create-base-snapshot.sh
+        run: |
+          bash scripts/ci/kb-journey-create-base-snapshot.sh
+          if [[ -f "$CANDIDATE_REG_TAR" && -f "$CANDIDATE_DIR/release-index.json.sig" ]]; then
+            sig_stage="$SNAP_WORK/sig-stage"
+            rm -rf "$sig_stage"
+            mkdir -p "$sig_stage/.journey/release/journey-candidate"
+            tar -C "$sig_stage" -xf "$CANDIDATE_REG_TAR"
+            for companion in release-index.json.sig release-index.pub checksums.txt; do
+              if [[ -f "$CANDIDATE_DIR/$companion" ]]; then
+                cp "$CANDIDATE_DIR/$companion" "$sig_stage/.journey/release/journey-candidate/$companion"
+              fi
+            done
+            tar -C "$sig_stage" -cf "$CANDIDATE_REG_TAR" .
+            rm -rf "$sig_stage"
+          fi
 
       - name: Upload reusable macOS base snapshot artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -528,7 +556,7 @@ jobs:
       - name: Install e2e/studio dependencies (studio-live and auth-secured live mode only)
         if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: |
-          pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+          pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio... --filter @kb-labs/marketplace-registry...
           pnpm --filter @kb-labs/plugin-contracts... build
 
       - name: Resolve Playwright version for browser cache key (studio-live and auth-secured live mode only)
@@ -580,6 +608,10 @@ jobs:
           KB_STUDIO_ADMIN_LOCAL_JOURNEY: '1'
           KB_STUDIO_ADMIN_SECURED_JOURNEY: '1'
           KB_STUDIO_S393_JOURNEY: '1'
+          # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
+          # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
+          OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_PROXY_URL: ${{ github.event_name != 'pull_request' && secrets.OPENAI_PROXY_URL || '' }}
           KB_CANDIDATE_ID: ${{ inputs.candidate_artifact }}
           KB_SOURCE_RUN_ID: ${{ inputs.candidate_run_id || github.run_id }}
           KB_SOURCE_COMMIT: ${{ github.sha }}
@@ -775,7 +807,7 @@ jobs:
       - name: Install e2e/studio dependencies (studio-live and auth-secured live mode only)
         if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: |
-          pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+          pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio... --filter @kb-labs/marketplace-registry...
           pnpm --filter @kb-labs/plugin-contracts... build
 
       - name: Resolve Playwright version for browser cache key (studio-live and auth-secured live mode only)
@@ -821,6 +853,10 @@ jobs:
           KB_STUDIO_ADMIN_LOCAL_JOURNEY: '1'
           KB_STUDIO_ADMIN_SECURED_JOURNEY: '1'
           KB_STUDIO_S393_JOURNEY: '1'
+          # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
+          # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
+          OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_PROXY_URL: ${{ github.event_name != 'pull_request' && secrets.OPENAI_PROXY_URL || '' }}
           KB_CANDIDATE_ID: ${{ inputs.candidate_artifact }}
           KB_SOURCE_RUN_ID: ${{ inputs.candidate_run_id || github.run_id }}
           KB_SOURCE_COMMIT: ${{ github.sha }}
@@ -999,15 +1035,30 @@ jobs:
       - name: Run registered Go suites and emit timing report
         env:
           BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          REG_WORK: ${{ runner.temp }}/kb-journey-candidate-registry
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-archive/kb-journey-base-snapshot.tar
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
           TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
+          # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
+          # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
+          OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_PROXY_URL: ${{ github.event_name != 'pull_request' && secrets.OPENAI_PROXY_URL || '' }}
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
           chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
           export PATH="$BIN_DIR:$PATH"
+          if [[ -z "${KB_TEST_REGISTRY_URL:-}" && -s "$REG_WORK/candidate-registry.url" ]]; then
+            KB_TEST_REGISTRY_URL="$(head -n1 "$REG_WORK/candidate-registry.url" | tr -d '[:space:]')"
+            export KB_TEST_REGISTRY_URL
+          fi
+          if [[ -n "${KB_TEST_REGISTRY_URL:-}" ]]; then
+            export NPM_CONFIG_REGISTRY="$KB_TEST_REGISTRY_URL"
+          fi
+          if [[ -n "${KB_CANDIDATE_COMMIT_VERSION:-}" ]]; then
+            export KB_CANDIDATE_COMMIT_VERSION
+          fi
 
           now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 
@@ -1180,15 +1231,30 @@ jobs:
       - name: Run registered Go suites on macOS and emit timing report
         env:
           BIN_DIR: ${{ runner.temp }}/kb-journey-bins
+          REG_WORK: ${{ runner.temp }}/kb-journey-candidate-registry
           SNAP_TAR: ${{ runner.temp }}/kb-journey-base-snapshot-archive/kb-journey-base-snapshot-macos.tar
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
           TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
+          # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
+          # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
+          OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_PROXY_URL: ${{ github.event_name != 'pull_request' && secrets.OPENAI_PROXY_URL || '' }}
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
           chmod +x "$BIN_DIR/kb-journey" "$BIN_DIR/kb-create"
           export PATH="$BIN_DIR:$PATH"
+          if [[ -z "${KB_TEST_REGISTRY_URL:-}" && -s "$REG_WORK/candidate-registry.url" ]]; then
+            KB_TEST_REGISTRY_URL="$(head -n1 "$REG_WORK/candidate-registry.url" | tr -d '[:space:]')"
+            export KB_TEST_REGISTRY_URL
+          fi
+          if [[ -n "${KB_TEST_REGISTRY_URL:-}" ]]; then
+            export NPM_CONFIG_REGISTRY="$KB_TEST_REGISTRY_URL"
+          fi
+          if [[ -n "${KB_CANDIDATE_COMMIT_VERSION:-}" ]]; then
+            export KB_CANDIDATE_COMMIT_VERSION
+          fi
 
           now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 

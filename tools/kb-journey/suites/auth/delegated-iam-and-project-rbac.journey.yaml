@@ -940,6 +940,8 @@ scenarios:
               - developer
         expect:
           status: 200
+          contains:
+            - developer
           noSecret: true
       - id: dev-login
         name: Authenticate regular developer lacking project:members:manage
@@ -1028,6 +1030,7 @@ scenarios:
       - id: verify-alpha-members-unchanged
         name: Confirm project-alpha viewer role stayed developer after rejected ceiling mutations
         cases:
+          - S-400.2
           - S-400.3
         http:
           method: GET
@@ -1358,8 +1361,6 @@ scenarios:
           noSecret: true
       - id: set-alice-additive-open-a
         name: Set dev-alice explicit additive roles developer and release-duty on project-open-a
-        cases:
-          - S-401.3
         http:
           method: PUT
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenAId }}/access/members"
@@ -1379,8 +1380,6 @@ scenarios:
           noSecret: true
       - id: set-alice-narrow-open-b
         name: Set dev-alice explicit narrowed role qa-observer on project-open-b
-        cases:
-          - S-401.3
         http:
           method: PUT
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenBId }}/access/members"
@@ -1562,6 +1561,8 @@ scenarios:
             Authorization: "Bearer ${{ steps.mint-pat-a.out.token }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
           noSecret: true
       - id: pat-a-deny-write-open-a
         name: Deny PAT_A POST workflow run on project-open-a lacking workflows:write
@@ -1617,8 +1618,6 @@ scenarios:
           noSecret: true
       - id: exclude-alice-from-open-a
         name: Explicitly exclude dev-alice from organization-visible project-open-a overriding IdP sync
-        cases:
-          - S-401.7
         http:
           method: POST
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenAId }}/access/members/${{ vars.devAliceUserId }}/exclude"
@@ -1675,8 +1674,6 @@ scenarios:
           noSecret: true
       - id: restore-alice-inheritance
         name: Restore inheritance for dev-alice on project-open-a
-        cases:
-          - S-401.7
         http:
           method: POST
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectOpenAId }}/access/members/${{ vars.devAliceUserId }}/restore-inheritance"

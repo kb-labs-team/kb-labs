@@ -216,7 +216,7 @@ export async function initializePlatform(
 export async function resolveProjectConfig(
   cwd: string,
   moduleUrl?: string,
-  options: { projectId?: string; env?: NodeJS.ProcessEnv } = {},
+  options: { projectId?: string; env?: NodeJS.ProcessEnv; persistCatalogSnapshot?: boolean } = {},
 ): Promise<LoadPlatformConfigResult> {
   return loadPlatformConfiguration(cwd, moduleUrl, 'required', options);
 }

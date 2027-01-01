@@ -213,5 +213,8 @@ describe('scaffold template resolution', () => {
     expect(tsupConfig).not.toContain('createNodeConfig');
     expect(tsupConfig).not.toContain('@kb-labs/devkit/tsup/plugin');
     expect(tsupConfig).not.toContain('external:');
+
+    const pkgJson = JSON.parse(result.files.find((f) => f.path === 'package.json')!.contents);
+    expect(pkgJson.devDependencies['@types/node']).toBe('^24.0.0');
   });
 });

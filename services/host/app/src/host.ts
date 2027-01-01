@@ -660,6 +660,7 @@ export async function createHostConfig(
         overrides.launcher ??
         createChildProcessLauncher({
           entry: overrides.entry ?? defaultRuntimeEntry(),
+          logger,
           // One platform per machine: every project runtime runs on the host's.
           env: {
             KB_HOME: registry.root,

@@ -10,7 +10,9 @@ cases:
   - S-198.7
 vars:
   kbBin: kb
+  kbCreateBin: kb-create
   gitBin: git
+  platformRoot: "${{ env.KB_PLATFORM_ROOT }}"
   baseUrl: "http://127.0.0.1:4000"
   workRoot: worktree-scope-fixture
   projectAPath: worktree-scope-fixture/project-a
@@ -321,7 +323,7 @@ scenarios:
         fs:
           action: write
           path: "${{ vars.projectAPath }}/.kb/workflows/worktree-probe.yml"
-          content: "name: worktree-probe\nversion: 1.0.0\non:\n  manual: true\njobs:\n  probe:\n    runsOn: local\n    steps:\n      - name: Verify roots and owning project\n        id: roots\n        uses: builtin:shell\n        with:\n          command: test -n \"$KB_PLATFORM_ROOT\" && test \"$KB_WORKSPACE_ROOT\" = \"$PWD\" && kb project show --json && kb config get --scope platform platform.adapters.storage --json\n"
+          content: "name: worktree-probe\nversion: 1.0.0\non:\n  manual: true\njobs:\n  probe:\n    runsOn: local\n    steps:\n      - name: Verify roots and owning project\n        id: roots\n        uses: builtin:shell\n        with:\n          command: test -n \"$KB_PLATFORM_ROOT\" && test -n \"$KB_WORKSPACE_ROOT\" && cd \"$KB_WORKSPACE_ROOT\" && test \"$KB_WORKSPACE_ROOT\" = \"$PWD\" && kb project show --json && kb config get --scope platform platform.adapters.storage --json\n"
       - id: commit-worktree-probe
         name: Commit worktree probe workflow to project A
         git:
@@ -350,8 +352,6 @@ scenarios:
           exitCode: 0
       - id: install-commit-a
         name: Install @kb-labs/commit in project A for worktree plugin invocation
-        cases:
-          - S-198.5
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -388,8 +388,6 @@ scenarios:
           noSecret: true
       - id: lint-workflow-in-worktree
         name: Run built-in workflow lint from project A worktree with conflicting KB_PROJECT_ID
-        cases:
-          - S-198.5
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -399,6 +397,47 @@ scenarios:
           cwd: "${{ vars.worktreeAPath }}"
           env:
             KB_PROJECT_ID: "${{ steps.lookup-b.out.projectId }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: install-worktree-adapter
+        name: Install @kb-labs/adapters-workspace-worktree at platform scope for worktree probe
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - install
+            - "@kb-labs/adapters-workspace-worktree"
+            - --scope
+            - platform
+            - --json
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: bind-worktree-adapter
+        name: Bind platform.adapters.workspace to @kb-labs/adapters-workspace-worktree
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - marketplace
+            - bind
+            - workspace
+            - "@kb-labs/adapters-workspace-worktree"
+          cwd: "${{ vars.platformRoot }}"
+        expect:
+          exitCode: 0
+          noSecret: true
+      - id: restart-platform-for-worktree
+        name: Restart platform host to activate worktree workspace adapter
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - restart
+            - --platform-root
+            - "${{ vars.platformRoot }}"
+            - --json
+          cwd: "${{ vars.platformRoot }}"
         expect:
           exitCode: 0
           noSecret: true
@@ -620,8 +659,6 @@ scenarios:
           noSecret: true
       - id: run-plugin-inside-nested-worktree
         name: Confirm plugin command runs inside the registered nested worktree subdirectory
-        cases:
-          - S-198.7
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -640,6 +677,9 @@ scenarios:
         cli:
           allowNonZero: true
           command: "${{ vars.kbBin }}"
+          env:
+            KB_PROJECT_ID: ""
+            KB_PROJECT_ROOT: ""
           args:
             - commit
             - commit
@@ -670,6 +710,9 @@ scenarios:
         cli:
           allowNonZero: true
           command: "${{ vars.kbBin }}"
+          env:
+            KB_PROJECT_ID: ""
+            KB_PROJECT_ROOT: ""
           args:
             - commit
             - commit

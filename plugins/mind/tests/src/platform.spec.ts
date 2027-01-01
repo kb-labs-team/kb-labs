@@ -26,7 +26,7 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => {
   };
 });
 
-import { buildServices } from '../../src/platform';
+import { buildServices, loadConfig } from '../../src/platform';
 import askCommand from '../../src/cli/commands/ask';
 
 describe('mind buildServices', () => {
@@ -94,6 +94,14 @@ describe('mind buildServices', () => {
         },
       });
     }
+  });
+
+  // case: S-016.1
+  it('loads config explicitly from the mind configSection', async () => {
+    mockHooks.useConfig.mockResolvedValue({ defaultIndex: 'docs' });
+    const cfg = await loadConfig();
+    expect(mockHooks.useConfig).toHaveBeenCalledWith('mind');
+    expect(cfg.defaultIndex).toBe('docs');
   });
 
   // case: S-016.6

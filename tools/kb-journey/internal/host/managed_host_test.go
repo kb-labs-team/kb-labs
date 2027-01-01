@@ -1517,3 +1517,322 @@ func TestManagedHostRebindsClonedInstallLayout(t *testing.T) {
 		t.Fatalf("expected rebound version root %q in layout.json:\n%s", verDir, updated)
 	}
 }
+
+func TestManagedHostRebindsAllWorkspaceFilesAndNpmrc(t *testing.T) {
+	snap := t.TempDir()
+	active := filepath.Join(snap, "versions", "2.130.0")
+	coreCache := filepath.Join(active, ".kb", "v2", "cache", "packages")
+	mktCache := filepath.Join(active, ".kb", "v2", "cache", "marketplace", "packages")
+	extStateCache := filepath.Join(snap, "state", "cache", "packages")
+	for _, dir := range []string{coreCache, mktCache, extStateCache, filepath.Join(active, ".kb", "v2")} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join("versions", "2.130.0"), filepath.Join(snap, "current")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(active, ".kb", "v2", "receipt.json"), []byte(`{
+		"schema":"kb.install-receipt/v2",
+		"installationId":"inst-rebind-4files",
+		"plan":{"host":{"healthUrl":"http://127.0.0.1:4999/health"},"request":{"gatewayUrl":"http://127.0.0.1:4999"}}
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	shaCore := strings.Repeat("1", 64)
+	shaMkt := strings.Repeat("2", 64)
+	shaExt := strings.Repeat("3", 64)
+	if err := os.WriteFile(filepath.Join(coreCache, shaCore+".tgz"), []byte("core"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mktCache, shaMkt+".tgz"), []byte("mkt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extStateCache, shaExt+".tgz"), []byte("ext"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	wsOrig := strings.Join([]string{
+		"overrides:",
+		"  '@kb-labs/core': file:/old/runner/.kb/v2/cache/packages/" + shaCore + ".tgz",
+		"  '@kb-labs/custom': file:/custom/local/pkg.tgz",
+		"",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(active, "pnpm-workspace.yaml"), []byte(wsOrig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pkgOrig := `{
+  "name": "kb-platform-runtime",
+  "dependencies": {
+    "@kb-labs/core": "file:/old/runner/.kb/v2/cache/packages/` + shaCore + `.tgz",
+    "@vendor/keep": ">=1.0.0 <2.0.0",
+    "@vendor/local": "file:/custom/local/helper.tgz"
+  },
+  "kbCreatePlatformRuntimeProviders": {
+    "@kb-labs/mkt-provider": "file:/old/runner/.kb/v2/cache/marketplace/packages/` + shaMkt + `.tgz",
+    "@kb-labs/state-provider": "file:../../state/cache/packages/` + shaExt + `.tgz",
+    "@vendor/unchanged": "2.0.0"
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(active, "package.json"), []byte(pkgOrig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	lockOrig := strings.Join([]string{
+		"lockfileVersion: '9.0'",
+		"overrides:",
+		"  '@kb-labs/core': file:/old/runner/.kb/v2/cache/packages/" + shaCore + ".tgz",
+		"  '@vendor/keep': 1.2.3",
+		"importers:",
+		"  .:",
+		"    dependencies:",
+		"      '@kb-labs/mkt-provider':",
+		"        specifier: file:/old/runner/.kb/v2/cache/marketplace/packages/" + shaMkt + ".tgz",
+		"        version: file:/old/runner/.kb/v2/cache/marketplace/packages/" + shaMkt + ".tgz(peer@1.0.0)",
+		"      '@vendor/local':",
+		"        specifier: file:/custom/local/helper.tgz",
+		"        version: file:/custom/local/helper.tgz",
+		"",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(active, "pnpm-lock.yaml"), []byte(lockOrig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	npmrcOrig := strings.Join([]string{
+		"# comment preserved",
+		"registry=http://127.0.0.1:4873",
+		"@kb-labs:registry=http://localhost:4873/",
+		"@other:registry=https://other.example.test",
+		"shamefully-hoist=true",
+		"",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(active, ".npmrc"), []byte(npmrcOrig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	newRegURL := "http://127.0.0.1:59123"
+	mh, err := ProvisionManagedHost(context.Background(), ManagedHostConfig{
+		SnapshotDir: snap,
+		Env: map[string]string{
+			"KB_TEST_REGISTRY_URL": newRegURL,
+		},
+	})
+	if err != nil {
+		t.Fatalf("ProvisionManagedHost: %v", err)
+	}
+	defer func() { _ = mh.Close(context.Background()) }()
+
+	clonedActive := filepath.Join(mh.PlatformRoot, "versions", "2.130.0")
+	realCoreCache, err := filepath.EvalSymlinks(filepath.Join(clonedActive, ".kb", "v2", "cache"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	realStateCache, err := filepath.EvalSymlinks(filepath.Join(mh.PlatformRoot, "state", "cache"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCore := "file:" + filepath.ToSlash(filepath.Join(realCoreCache, "packages", shaCore+".tgz"))
+	wantMkt := "file:" + filepath.ToSlash(filepath.Join(realCoreCache, "marketplace", "packages", shaMkt+".tgz"))
+	wantExt := "file:" + filepath.ToSlash(filepath.Join(realStateCache, "packages", shaExt+".tgz"))
+
+	// 1. pnpm-workspace.yaml
+	gotWS, err := os.ReadFile(filepath.Join(clonedActive, "pnpm-workspace.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(gotWS), wantCore) || !strings.Contains(string(gotWS), "file:/custom/local/pkg.tgz") || strings.Contains(string(gotWS), "/old/runner/") {
+		t.Fatalf("unexpected cloned pnpm-workspace.yaml:\n%s", gotWS)
+	}
+
+	// 2. package.json
+	gotPkgRaw, err := os.ReadFile(filepath.Join(clonedActive, "package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPkgStr := string(gotPkgRaw)
+	if strings.Contains(gotPkgStr, "/old/runner/") || strings.Contains(gotPkgStr, `\u003e`) {
+		t.Fatalf("stale path or escaped HTML in cloned package.json:\n%s", gotPkgStr)
+	}
+	var gotPkg struct {
+		Dependencies map[string]string `json:"dependencies"`
+		Providers    map[string]string `json:"kbCreatePlatformRuntimeProviders"`
+	}
+	if err := json.Unmarshal(gotPkgRaw, &gotPkg); err != nil {
+		t.Fatalf("unmarshal cloned package.json: %v", err)
+	}
+	if gotPkg.Dependencies["@kb-labs/core"] != wantCore {
+		t.Fatalf("dependencies[@kb-labs/core]=%q want %q", gotPkg.Dependencies["@kb-labs/core"], wantCore)
+	}
+	if gotPkg.Dependencies["@vendor/keep"] != ">=1.0.0 <2.0.0" || gotPkg.Dependencies["@vendor/local"] != "file:/custom/local/helper.tgz" {
+		t.Fatalf("unrelated dependencies altered: %#v", gotPkg.Dependencies)
+	}
+	if gotPkg.Providers["@kb-labs/mkt-provider"] != wantMkt {
+		t.Fatalf("providers[@kb-labs/mkt-provider]=%q want %q", gotPkg.Providers["@kb-labs/mkt-provider"], wantMkt)
+	}
+	if gotPkg.Providers["@kb-labs/state-provider"] != wantExt {
+		t.Fatalf("providers[@kb-labs/state-provider]=%q want %q", gotPkg.Providers["@kb-labs/state-provider"], wantExt)
+	}
+	if gotPkg.Providers["@vendor/unchanged"] != "2.0.0" {
+		t.Fatalf("unrelated provider altered: %#v", gotPkg.Providers)
+	}
+
+	// 3. pnpm-lock.yaml
+	gotLock, err := os.ReadFile(filepath.Join(clonedActive, "pnpm-lock.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotLockStr := string(gotLock)
+	if strings.Contains(gotLockStr, "/old/runner/") {
+		t.Fatalf("stale path leaked into cloned pnpm-lock.yaml:\n%s", gotLockStr)
+	}
+	if !strings.Contains(gotLockStr, wantCore) || !strings.Contains(gotLockStr, wantMkt+"(peer@1.0.0)") {
+		t.Fatalf("expected rebound lockfile entries in:\n%s", gotLockStr)
+	}
+	if !strings.Contains(gotLockStr, "file:/custom/local/helper.tgz") || !strings.Contains(gotLockStr, "'@vendor/keep': 1.2.3") {
+		t.Fatalf("unrelated lockfile entries altered:\n%s", gotLockStr)
+	}
+
+	// 4. .npmrc
+	gotNpmrc, err := os.ReadFile(filepath.Join(clonedActive, ".npmrc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNpmrc := strings.Join([]string{
+		"# comment preserved",
+		"registry=" + newRegURL,
+		"@kb-labs:registry=" + newRegURL,
+		"@other:registry=https://other.example.test",
+		"shamefully-hoist=true",
+		"",
+	}, "\n")
+	if string(gotNpmrc) != wantNpmrc {
+		t.Fatalf("cloned .npmrc =\n%q\nwant:\n%q", string(gotNpmrc), wantNpmrc)
+	}
+
+	// Non-loopback registry= in .npmrc must remain untouched.
+	pubNpmrc := "registry=https://registry.npmjs.org/\n@kb-labs:registry=http://127.0.0.1:4873\n"
+	if err := os.WriteFile(filepath.Join(clonedActive, ".npmrc"), []byte(pubNpmrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebindClonedNpmrc(clonedActive, newRegURL); err != nil {
+		t.Fatalf("rebindClonedNpmrc public registry: %v", err)
+	}
+	gotPubNpmrc, err := os.ReadFile(filepath.Join(clonedActive, ".npmrc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wantPub := "registry=https://registry.npmjs.org/\n@kb-labs:registry=" + newRegURL + "\n"; string(gotPubNpmrc) != wantPub {
+		t.Fatalf("public .npmrc = %q want %q", string(gotPubNpmrc), wantPub)
+	}
+
+	// Missing archive referenced in package.json or pnpm-lock.yaml must fail closed.
+	missingPkg := filepath.Join(t.TempDir())
+	if err := os.MkdirAll(filepath.Join(missingPkg, ".kb", "v2", "cache", "packages"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(missingPkg, "package.json"), []byte(`{"dependencies":{"@kb-labs/miss":"file:/old/.kb/v2/cache/packages/`+strings.Repeat("a", 64)+`.tgz"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebindClonedWorkspaceOverrides(missingPkg, missingPkg); err == nil {
+		t.Fatal("expected error for missing archive referenced in package.json")
+	}
+
+	missingLock := filepath.Join(t.TempDir())
+	if err := os.MkdirAll(filepath.Join(missingLock, ".kb", "v2", "cache", "packages"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(missingLock, "pnpm-lock.yaml"), []byte("overrides:\n  '@kb-labs/miss': file:/old/.kb/v2/cache/packages/"+strings.Repeat("b", 64)+".tgz\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebindClonedWorkspaceOverrides(missingLock, missingLock); err == nil {
+		t.Fatal("expected error for missing archive referenced in pnpm-lock.yaml")
+	}
+
+	// Source snapshot must remain untouched.
+	srcPkgAfter, _ := os.ReadFile(filepath.Join(active, "package.json"))
+	if string(srcPkgAfter) != pkgOrig {
+		t.Fatalf("source snapshot package.json was mutated")
+	}
+	srcLockAfter, _ := os.ReadFile(filepath.Join(active, "pnpm-lock.yaml"))
+	if string(srcLockAfter) != lockOrig {
+		t.Fatalf("source snapshot pnpm-lock.yaml was mutated")
+	}
+	srcNpmrcAfter, _ := os.ReadFile(filepath.Join(active, ".npmrc"))
+	if string(srcNpmrcAfter) != npmrcOrig {
+		t.Fatalf("source snapshot .npmrc was mutated")
+	}
+}
+
+func TestManagedHostRebindsClonedNodeModulesYAML(t *testing.T) {
+	snap := t.TempDir()
+	active := filepath.Join(snap, "versions", "2.130.0")
+	storeDir := filepath.Join(snap, "state", "package-manager", "pnpm-store")
+	coreCache := filepath.Join(active, ".kb", "v2", "cache", "packages")
+	nmDir := filepath.Join(active, "node_modules")
+	for _, dir := range []string{storeDir, coreCache, nmDir} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shaCore := strings.Repeat("c", 64)
+	if err := os.WriteFile(filepath.Join(coreCache, shaCore+".tgz"), []byte("core"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	modulesOrig := strings.Join([]string{
+		"storeDir: /old/runner/platform/state/package-manager/pnpm-store/v10",
+		"included:",
+		"  dependencies: true",
+		"virtualStoreDir: .pnpm",
+		"overrides:",
+		"  '@kb-labs/core': file:/old/runner/.kb/v2/cache/packages/" + shaCore + ".tgz",
+		"",
+	}, "\n")
+	modulesPath := filepath.Join(nmDir, ".modules.yaml")
+	if err := os.WriteFile(modulesPath, []byte(modulesOrig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebindClonedWorkspaceOverrides(snap, active); err != nil {
+		t.Fatalf("rebindClonedWorkspaceOverrides: %v", err)
+	}
+	got, err := os.ReadFile(modulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realStore, err := filepath.EvalSymlinks(storeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realCache, err := filepath.EvalSymlinks(coreCache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStoreLine := "storeDir: " + filepath.ToSlash(realStore) + "/v10"
+	if !strings.Contains(string(got), wantStoreLine) {
+		t.Fatalf("expected %q in .modules.yaml, got:\n%s", wantStoreLine, string(got))
+	}
+	wantCache := "file:" + filepath.ToSlash(filepath.Join(realCache, shaCore+".tgz"))
+	if !strings.Contains(string(got), wantCache) {
+		t.Fatalf("expected %q in .modules.yaml, got:\n%s", wantCache, string(got))
+	}
+}
+
+func TestBuildManagedEnvMapPrefersInstallBinBeforeCurrentBin(t *testing.T) {
+	installRoot := t.TempDir()
+	binDir := filepath.Join(installRoot, "bin")
+	if err := os.MkdirAll(binDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "kb-create"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := buildManagedEnvMap(installRoot, installRoot, filepath.Join(installRoot, "kb-home"), filepath.Join(installRoot, "xdg"), []int{4301, 4302}, "http://127.0.0.1:4301", "http://127.0.0.1:4302", nil, nil)
+	parts := strings.Split(env["PATH"], string(os.PathListSeparator))
+	wantFirst := filepath.Join(installRoot, "bin")
+	wantSecond := filepath.Join(installRoot, "current", ".kb", "v2", "bin")
+	if len(parts) < 2 || parts[0] != wantFirst || parts[1] != wantSecond {
+		t.Fatalf("PATH order = %v, want [%q, %q, ...]", parts, wantFirst, wantSecond)
+	}
+}

@@ -60,6 +60,7 @@ scenarios:
           args:
             - "${{ vars.unknownCommand }}"
             - --json
+          cwd: "${{ env.KB_JOURNEY_EMPTY_HOME }}"
         expect:
           contains:
             - KB_RUNTIME_UNKNOWN_COMMAND
@@ -140,8 +141,6 @@ scenarios:
           path: "${{ vars.repoPath }}/docs"
       - id: generate-cli-ref-in-project
         name: Generate CLI reference inside registered project workspace
-        cases:
-          - S-003.7
         cli:
           command: "${{ vars.kbBin }}"
           args:

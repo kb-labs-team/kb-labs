@@ -55,7 +55,7 @@ scenarios:
         expect:
           exitCode: 0
           jsonPath:
-            "data.sessions[0].authenticated": false
+            "data.sessions.0.authenticated": false
           noSecret: true
       - id: allowlist-login-help
         name: Confirm kb auth login --help succeeds with empty HOME and no session
@@ -89,7 +89,7 @@ scenarios:
         expect:
           exitCode: 0
           jsonPath:
-            "data.sessions[0].authenticated": false
+            "data.sessions.0.authenticated": false
           noSecret: true
       - id: allowlist-version
         name: Confirm kb version succeeds without a session
@@ -103,6 +103,8 @@ scenarios:
             HOME: "${{ vars.emptyHomeDir }}"
         expect:
           exitCode: 0
+          contains:
+            - "."
           noSecret: true
       - id: allowlist-health
         name: Confirm kb health succeeds without a session
@@ -116,6 +118,8 @@ scenarios:
             HOME: "${{ vars.emptyHomeDir }}"
         expect:
           exitCode: 0
+          contains:
+            - healthy
           noSecret: true
       - id: local-project-list
         name: List registered projects in local mode without a session
@@ -162,6 +166,8 @@ scenarios:
           cwd: "${{ vars.registeredProjectDir }}"
         expect:
           exitCode: 0
+          jsonPath:
+            ok: true
           noSecret: true
       - id: local-marketplace-list
         name: List marketplace plugins in local mode without a session
@@ -176,6 +182,8 @@ scenarios:
           cwd: "${{ vars.registeredProjectDir }}"
         expect:
           exitCode: 0
+          jsonPath:
+            ok: true
           noSecret: true
 
   - id: local-rbac-and-scoped-pats

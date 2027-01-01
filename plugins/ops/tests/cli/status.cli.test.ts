@@ -66,6 +66,7 @@ const REMOTE_JSON = JSON.stringify({
 
 function makeCtx() {
   const exec = vi.fn().mockResolvedValue({ code: 0, stdout: REMOTE_JSON, stderr: '', ok: true });
+  const track = vi.fn().mockResolvedValue(undefined);
   const ctx = {
     host: 'cli',
     api: { shell: { exec } },
@@ -73,9 +74,10 @@ function makeCtx() {
     platform: {
       logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
       notifier: { notify: vi.fn().mockResolvedValue(undefined) },
+      analytics: { track },
     },
   } as unknown as PluginContextV3;
-  return { ctx, exec };
+  return { ctx, exec, track };
 }
 
 describe('ops.status CLI', () => {
@@ -89,10 +91,12 @@ describe('ops.status CLI', () => {
   });
 
   // audit: ops-status-cached-summary
+  // case: S-197.4
   it('returns cached triage summary without re-running SSH when --fresh is false', async () => {
-    const { ctx, exec } = makeCtx();
+    const { ctx, exec, track } = makeCtx();
     await collectCmd.execute(ctx, { flags: { mode: 'fast', json: true } });
     exec.mockClear();
+    track.mockClear();
 
     const res = (await statusCmd.execute(ctx, { flags: { json: true } })) as {
       exitCode: number;
@@ -110,6 +114,12 @@ describe('ops.status CLI', () => {
     expect(res.result.hosts[0]).toMatchObject({ id: 'prod', status: 'ok', containersTotal: 1, containersHealthy: 1 });
     expect(res.result.endpoints[0]).toMatchObject({ id: 'api', ok: true });
     expect(res.result.activeIncidentCount).toBe(0);
+    expect(track).toHaveBeenCalledWith('ops.status.checked', {
+      overall: 'ok',
+      anomalyCount: 0,
+      hostCount: 1,
+      fresh: false,
+    });
   });
 
   // audit: ops-status-fresh

@@ -26,7 +26,7 @@ interface StudioRegistryPlugin {
   pluginId: string
   remoteEntryUrl: string
   pages?: Array<{ path?: string; route?: string }>
-  navigation?: Array<{ path?: string }>
+  navigation?: { section?: string }
 }
 
 interface HostLogRecord {
@@ -93,13 +93,8 @@ function extractPluginRoutes(plugins: StudioRegistryPlugin[]): string[] {
   for (const plugin of plugins) {
     for (const entry of plugin.pages ?? []) {
       const candidate = entry.path ?? entry.route
-      if (candidate && candidate.startsWith('/')) {
+      if (candidate && candidate.startsWith('/') && !/\/:[^/]+/.test(candidate)) {
         routes.add(candidate)
-      }
-    }
-    for (const nav of plugin.navigation ?? []) {
-      if (nav.path && nav.path.startsWith('/')) {
-        routes.add(nav.path)
       }
     }
   }
@@ -176,7 +171,9 @@ test('core Studio routes and enabled plugin widgets load cleanly at desktop and 
     await page.setViewportSize({ width: viewport.width, height: viewport.height })
 
     for (const route of routesToVisit) {
-      await page.goto(`${gatewayBase}${route}`, { waitUntil: 'networkidle' })
+      await page.goto(`${gatewayBase}${route}`, { waitUntil: 'domcontentloaded' })
+      // Allow non-streaming pages to settle without hanging on persistent SSE connections.
+      await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {})
       await expect(page.locator('body'), `${viewport.name} ${route} should render a body`).toBeVisible()
 
       const unavailableCount = await page.getByText('Plugin unavailable', { exact: false }).count()

@@ -151,7 +151,16 @@ describe('secured project WebSocket authentication and Origin guard', () => {
       projectDispatcher,
     );
     await app.ready();
-    attachGatewayWs(app.server, cache, JWT_CONFIG, logger, undefined, [], projectDispatcher);
+    attachGatewayWs(app.server, cache, JWT_CONFIG, logger, undefined, [], projectDispatcher, {
+      authEnabled: true,
+      userAuth: {
+        users,
+        sessions,
+        pdp: createStubPDP({ memberships }),
+        tenantResolver: createTenantResolver({ pattern: '{tenant}.example.com' }),
+        bootstrapTenantId: 'tenant-1',
+      },
+    });
     await app.listen({ host: '127.0.0.1', port: 0 });
     const address = app.server.address();
     if (!address || typeof address === 'string') {
@@ -221,5 +230,24 @@ describe('secured project WebSocket authentication and Origin guard', () => {
     allowed.close(1000);
     await new Promise<void>((resolve) => { allowed.once('close', () => resolve()); });
     await vi.waitFor(() => expect(released.get('prj_a')).toBe(1));
+  });
+
+  // case: S-337.4
+  it('rejects unauthenticated and unauthorized upgrades to /api/v1/projects/:id/ws before HTTP 101', async () => {
+    const { wsUrl, origin, resolveProjectService } = await setupSecuredGateway();
+    const path = `${wsUrl}/api/v1/projects/prj_a/ws`;
+
+    const unauth = new WebSocket(path, { origin });
+    unauth.on('error', () => undefined);
+    expect(await waitForUpgradeRejection(unauth)).toBe(401);
+    expect(resolveProjectService).not.toHaveBeenCalled();
+
+    const invalidBearer = new WebSocket(path, {
+      origin,
+      headers: { authorization: 'Bearer unauthorized-readonly-token' },
+    });
+    invalidBearer.on('error', () => undefined);
+    expect([401, 403]).toContain(await waitForUpgradeRejection(invalidBearer));
+    expect(resolveProjectService).not.toHaveBeenCalled();
   });
 });

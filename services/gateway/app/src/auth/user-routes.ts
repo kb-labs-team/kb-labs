@@ -586,6 +586,16 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       return false;
     }
 
+    const decision = await pdp.check(
+      { userId: ctx.userId, tenantId: ctx.tenantId, type: 'user' },
+      permission,
+    );
+
+    if (!decision.allow) {
+      await sendAuthError(reply, 403, permission);
+      return false;
+    }
+
     if (options.requireBrowserOperator && isUnifiedPdp(pdp)) {
       const principal = await resolveRequestPrincipal(request);
       if (principal) {
@@ -593,7 +603,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
           assertMinimumAssurance(principal, 'browser-operator');
         } catch (err) {
           if (err instanceof GatewayAuthError) {
-            void sendGatewayAuthError(request, reply, err);
+            await sendGatewayAuthError(request, reply, err);
             return false;
           }
           throw err;
@@ -601,15 +611,6 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       }
     }
 
-    const decision = await pdp.check(
-      { userId: ctx.userId, tenantId: ctx.tenantId, type: 'user' },
-      permission,
-    );
-
-    if (!decision.allow) {
-      sendAuthError(reply, 403, permission);
-      return false;
-    }
     return true;
   }
 
@@ -1556,7 +1557,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;
@@ -2252,7 +2253,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;
@@ -2531,7 +2532,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;
@@ -2553,7 +2554,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (!(await requirePermission(request, reply, PERMISSIONS.INVITES_READ))) {
-      return;
+      return reply;
     }
 
     const ctx = request.userAuthContext!;
@@ -2567,7 +2568,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (!(await requirePermission(request, reply, PERMISSIONS.USERS_READ))) {
-      return;
+      return reply;
     }
 
     const ctx = request.userAuthContext!;
@@ -2657,7 +2658,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;
@@ -2736,7 +2737,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;

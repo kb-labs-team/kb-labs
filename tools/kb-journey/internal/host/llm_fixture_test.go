@@ -86,4 +86,35 @@ func TestLLMFixtureServesModelsChatStreamAndEmbeddings(t *testing.T) {
 	if len(emb.Data) != 2 || len(emb.Data[0].Embedding) != 32 {
 		t.Fatalf("unexpected embeddings payload: %+v", emb)
 	}
+
+	// POST /v1/embeddings (encoding_format: base64)
+	embB64Resp, err := http.Post(fx.URL+"/v1/embeddings", "application/json",
+		bytes.NewBufferString(`{"encoding_format":"base64","input":["alpha beta"]}`))
+	if err != nil {
+		t.Fatalf("POST /v1/embeddings base64: %v", err)
+	}
+	defer embB64Resp.Body.Close()
+	var embB64 struct {
+		Data []struct {
+			Embedding string `json:"embedding"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(embB64Resp.Body).Decode(&embB64); err != nil {
+		t.Fatalf("decode base64 embeddings: %v", err)
+	}
+	if len(embB64.Data) != 1 || embB64.Data[0].Embedding == "" {
+		t.Fatalf("unexpected base64 embeddings payload: %+v", embB64)
+	}
+
+	// POST /v1/chat/completions with journey marker
+	markerResp, err := http.Post(fx.URL+"/v1/chat/completions", "application/json",
+		bytes.NewBufferString(`{"messages":[{"role":"user","content":"please echo journey marker"}]}`))
+	if err != nil {
+		t.Fatalf("POST marker chat: %v", err)
+	}
+	defer markerResp.Body.Close()
+	markerBody, _ := io.ReadAll(markerResp.Body)
+	if !strings.Contains(string(markerBody), "OPENAI_MOCK_RESPONSE") {
+		t.Fatalf("expected OPENAI_MOCK_RESPONSE for journey marker, got: %s", string(markerBody))
+	}
 }

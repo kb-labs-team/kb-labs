@@ -432,6 +432,8 @@ describe('Marketplace API error boundary', () => {
         hint: expect.stringContaining('kb marketplace install @kb-labs/test-adapter@1.0.0 --scope platform'),
       },
     });
+    expect(result.error?.message).not.toContain('{sourceName}');
+    expect(result.error?.message).toContain('through npm.');
     expect(result.error?.cause).toBe('Package manager operation failed (INSTALL_FAILED).');
     expect(response.body).not.toContain('ERR_PNPM_NO_MATURE_MATCHING_VERSION');
     expect(errors).toHaveLength(1);

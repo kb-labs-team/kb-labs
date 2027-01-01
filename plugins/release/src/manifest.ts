@@ -1627,6 +1627,314 @@ export const manifest = {
   // Auto-detects kb.config.json section for useConfig()
   // maps to profiles[].products.release in kb.config.json
   configSection: 'release',
+  settings: {
+    schema: {
+      type: 'object',
+      properties: {
+        repository: { type: 'string', minLength: 1 },
+        branding: {
+          type: 'object',
+          properties: {
+            productName: { type: 'string' },
+            toolName: { type: 'string' },
+            toolUrl: { type: 'string' },
+            licenseLine: { type: 'string' },
+          },
+          additionalProperties: false,
+        },
+        controlPlane: {
+          type: 'object',
+          properties: {
+            repository: { type: 'string' },
+            platformPackage: { type: 'string' },
+            workflowFiles: { type: 'array', items: { type: 'string' } },
+            candidateWorkflow: { type: 'string' },
+            promoteWorkflow: { type: 'string' },
+            smokeWorkflow: { type: 'string' },
+          },
+          additionalProperties: false,
+        },
+        reliability: {
+          type: 'object',
+          properties: {
+            repository: { type: 'string' },
+            workflowMappings: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  workflow: { type: 'string', minLength: 1 },
+                  operation: {
+                    type: 'string',
+                    enum: ['plan', 'build', 'verify', 'stage', 'publish', 'promote', 'smoke', 'rollback', 'train', 'unknown'],
+                  },
+                  track: {
+                    type: 'string',
+                    enum: ['npm', 'images', 'binaries', 'native', 'marketplace', 'platform', 'other'],
+                  },
+                  channel: {
+                    type: 'string',
+                    enum: ['stable', 'canary', 'rc', 'candidate', 'unknown'],
+                  },
+                },
+                required: ['workflow', 'operation', 'track'],
+                additionalProperties: false,
+              },
+            },
+            minSampleSize: { type: 'integer', minimum: 1 },
+            staleAfterHours: { type: 'integer', minimum: 1 },
+            maxSyncRuns: { type: 'integer', minimum: 1 },
+            maxJobDetailFetches: { type: 'integer', minimum: 0 },
+            cfrScope: { type: 'string', enum: ['production', 'all'] },
+            eligibleRerunJobs: { type: 'array', items: { type: 'string' } },
+          },
+          additionalProperties: false,
+        },
+        targets: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', minLength: 1 },
+              kind: { type: 'string', enum: ['platform', 'plugin', 'adapter', 'image', 'native'] },
+              package: { type: 'string' },
+              registry: { type: 'string' },
+              configPath: { type: 'string' },
+              description: { type: 'string' },
+            },
+            required: ['id', 'kind'],
+            additionalProperties: false,
+          },
+        },
+        registry: { type: 'string', minLength: 1 },
+        strategy: { type: 'string', enum: ['semver'] },
+        bump: { type: 'string', enum: ['patch', 'minor', 'major', 'auto', 'none'] },
+        channel: { type: 'string', enum: ['stable', 'canary'] },
+        versioningStrategy: { type: 'string', enum: ['lockstep', 'independent', 'adaptive'] },
+        strict: { type: 'boolean' },
+        verify: { type: 'array', items: { type: 'string' } },
+        checks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', minLength: 1 },
+              name: { type: 'string' },
+              command: { type: 'string' },
+              args: { type: 'array', items: { type: 'string' } },
+              parser: { type: 'string', enum: ['json', 'exitcode'] },
+              timeoutMs: { type: 'integer', minimum: 1 },
+              optional: { type: 'boolean' },
+              blocking: { type: 'boolean' },
+              dependsOn: { type: 'array', items: { type: 'string' } },
+              runIn: { type: 'string', enum: ['repoRoot', 'scopePath', 'perPackage'] },
+              skipPackages: { type: 'array', items: { type: 'string' } },
+              builtin: { type: 'string', enum: ['pack-static', 'pack-install'] },
+              packInstall: {
+                type: 'object',
+                properties: {
+                  isolatedPackages: { type: 'array', items: { type: 'string' } },
+                  isolateChanged: { type: 'boolean' },
+                  maxIsolatedChanged: { type: 'integer', minimum: 0 },
+                  appPackages: { type: 'array', items: { type: 'string' } },
+                  detectApps: { type: 'boolean' },
+                  importTimeoutMs: { type: 'integer', minimum: 1 },
+                  isolatedConcurrency: { type: 'integer', minimum: 1 },
+                  maxBisectInstalls: { type: 'integer', minimum: 0 },
+                },
+                additionalProperties: false,
+              },
+              undeclaredImportAllowlist: { type: 'array', items: { type: 'string' } },
+              disabled: { type: 'boolean' },
+            },
+            required: ['id'],
+            additionalProperties: false,
+          },
+        },
+        publish: {
+          type: 'object',
+          properties: {
+            npm: { type: 'boolean' },
+            github: { type: 'boolean' },
+            access: { type: 'string', enum: ['public', 'restricted'] },
+            packageManager: { type: 'string', enum: ['pnpm', 'npm', 'yarn'] },
+            canaryTag: { type: 'string', minLength: 1 },
+            stableTag: { type: 'string', minLength: 1 },
+            npmRegistry: { type: 'string', minLength: 1 },
+            verifyRegistryTimeoutMs: { type: 'integer', minimum: 1 },
+          },
+          additionalProperties: false,
+        },
+        workspace: {
+          type: 'object',
+          properties: {
+            type: { type: 'string', enum: ['pnpm', 'npm', 'yarn'] },
+            root: { type: 'string', minLength: 1 },
+          },
+          additionalProperties: false,
+        },
+        build: {
+          type: 'object',
+          properties: {
+            script: { type: 'string', minLength: 1 },
+          },
+          additionalProperties: false,
+        },
+        packages: {
+          type: 'object',
+          properties: {
+            paths: { type: 'array', items: { type: 'string' } },
+            include: { type: 'array', items: { type: 'string' } },
+            exclude: { type: 'array', items: { type: 'string' } },
+          },
+          additionalProperties: false,
+        },
+        scopes: {
+          type: 'object',
+          additionalProperties: {
+            type: 'object',
+            properties: {
+              packages: {
+                type: 'object',
+                properties: {
+                  paths: { type: 'array', items: { type: 'string' } },
+                  include: { type: 'array', items: { type: 'string' } },
+                  exclude: { type: 'array', items: { type: 'string' } },
+                },
+                additionalProperties: false,
+              },
+              checks: { type: 'array', items: { type: 'object', additionalProperties: true } },
+              versioningStrategy: { type: 'string', enum: ['lockstep', 'independent', 'adaptive'] },
+            },
+            additionalProperties: false,
+          },
+        },
+        flows: {
+          type: 'object',
+          additionalProperties: {
+            type: 'object',
+            properties: {
+              packages: {
+                type: 'object',
+                properties: {
+                  paths: { type: 'array', items: { type: 'string' } },
+                  include: { type: 'array', items: { type: 'string' } },
+                  exclude: { type: 'array', items: { type: 'string' } },
+                },
+                additionalProperties: false,
+              },
+              versioningStrategy: { type: 'string', enum: ['lockstep', 'independent', 'adaptive'] },
+              platformRequires: { type: 'array', items: { type: 'string', minLength: 1 } },
+              platformMembers: { type: 'array', items: { type: 'string', minLength: 1 } },
+              checks: { type: 'array', items: { type: 'object', additionalProperties: true } },
+              tagPattern: { type: 'string', minLength: 1 },
+              build: {
+                type: 'object',
+                properties: {
+                  script: { type: 'string', minLength: 1 },
+                },
+                additionalProperties: false,
+              },
+              deliveryTargets: {
+                type: 'object',
+                additionalProperties: {
+                  type: 'object',
+                  properties: {
+                    registry: { type: 'string', minLength: 1 },
+                    kind: { type: 'string', enum: ['test', 'public'] },
+                  },
+                  required: ['registry', 'kind'],
+                  additionalProperties: false,
+                },
+              },
+            },
+            additionalProperties: false,
+          },
+        },
+        rollback: {
+          type: 'object',
+          properties: {
+            enabled: { type: 'boolean' },
+            maxHistory: { type: 'integer', minimum: 0 },
+          },
+          additionalProperties: false,
+        },
+        output: {
+          type: 'object',
+          properties: {
+            json: { type: 'boolean' },
+            md: { type: 'boolean' },
+            text: { type: 'boolean' },
+          },
+          additionalProperties: false,
+        },
+        changelog: {
+          type: 'object',
+          properties: {
+            enabled: { type: 'boolean' },
+            outputPath: { type: 'string', minLength: 1 },
+            includeTypes: { type: 'array', items: { type: 'string' } },
+            excludeTypes: { type: 'array', items: { type: 'string' } },
+            ignoreAuthors: { type: 'array', items: { type: 'string' } },
+            scopeMap: { type: 'object', additionalProperties: { type: 'string' } },
+            groups: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string', minLength: 1 },
+                  emoji: { type: 'string' },
+                  scopes: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['title', 'scopes'],
+                additionalProperties: false,
+              },
+            },
+            collapseMerges: { type: 'boolean' },
+            collapseReverts: { type: 'boolean' },
+            preferMergeSummary: { type: 'boolean' },
+            bumpStrategy: { type: 'string', enum: ['independent', 'ripple', 'lockstep'] },
+            workspace: { type: 'boolean' },
+            perPackage: { type: 'boolean' },
+            format: { type: 'string', enum: ['json', 'md', 'both'] },
+            level: { type: 'string', enum: ['compact', 'standard', 'detailed'] },
+            template: { type: ['string', 'null'] },
+            locale: { type: 'string', enum: ['en', 'ru'] },
+            cache: { type: 'boolean' },
+            requireAudit: { type: 'boolean' },
+            requireSignedTags: { type: 'boolean' },
+            redactPatterns: { type: 'array', items: { type: 'string' } },
+            maxBodyLength: { type: 'integer', minimum: 1 },
+            stabilityGuards: {
+              type: 'object',
+              properties: {
+                experimental: {
+                  type: 'object',
+                  properties: { allowMajor: { type: 'boolean' } },
+                  additionalProperties: false,
+                },
+              },
+              additionalProperties: false,
+            },
+            ignoreSubmodules: { type: 'boolean' },
+            metadata: { type: 'object', additionalProperties: true },
+          },
+          additionalProperties: false,
+        },
+        git: {
+          type: 'object',
+          properties: {
+            provider: { type: 'string', enum: ['auto', 'github', 'gitlab', 'generic'] },
+            baseUrl: { type: ['string', 'null'] },
+            autoUnshallow: { type: 'boolean' },
+            requireSignedTags: { type: 'boolean' },
+          },
+          additionalProperties: false,
+        },
+      },
+      additionalProperties: false,
+    },
+  },
 
   capabilities: ['fs:read', 'fs:write'],
 

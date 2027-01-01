@@ -202,8 +202,6 @@ scenarios:
           noSecret: true
       - id: restart-for-openai
         name: Restart platform host to activate platform OpenAI adapter settings
-        cases:
-          - S-017.5
         cli:
           command: "${{ vars.kbCreateBin }}"
           args:
@@ -388,22 +386,30 @@ scenarios:
           action: assert-contains
           path: "${{ vars.adapterDir }}/src/manifest.ts"
           content: ILLM
-      - id: install-adapter-deps
-        name: Install dependencies for scaffolded adapter
+      - id: allow-adapter-build-scripts
+        name: Allow @kb-labs/devkit and esbuild scripts for standalone adapter install
         cases:
           - S-346.2
+        fs:
+          action: write
+          path: "${{ vars.adapterDir }}/pnpm-workspace.yaml"
+          content: |
+            allowBuilds:
+              "@kb-labs/devkit": true
+              esbuild: true
+      - id: install-adapter-deps
+        name: Install dependencies for scaffolded adapter
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
             - install
+            - --no-frozen-lockfile
           cwd: "${{ vars.adapterDir }}"
         expect:
           exitCode: 0
           noSecret: true
       - id: build-adapter-initial
         name: Build scaffolded adapter before modifying src/llm.ts
-        cases:
-          - S-346.2
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
@@ -487,8 +493,6 @@ scenarios:
             }
       - id: rebuild-adapter
         name: Rebuild adapter after implementing deterministic ILLM response
-        cases:
-          - S-346.4
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
@@ -509,7 +513,7 @@ scenarios:
             - --scope
             - platform
             - --link
-            - "${{ vars.adapterDir }}"
+            - "adapters/demo-adapter"
             - --json
           cwd: "${{ vars.platformRoot }}"
         expect:
@@ -532,8 +536,6 @@ scenarios:
           cwd: "${{ vars.platformRoot }}"
       - id: restart-platform-for-adapter
         name: Restart platform host to resolve linked local llm adapter
-        cases:
-          - S-346.4
         cli:
           command: "${{ vars.kbCreateBin }}"
           args:

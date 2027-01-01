@@ -536,11 +536,66 @@ export function attachGatewayWs(
     const rawPath = (req.url ?? '/').split('?', 1)[0] ?? '/';
 
     if (rawPath === '/api/v1/projects' || rawPath.startsWith('/api/v1/projects/')) {
-      if (projectWsDispatcher) {
-        projectWsDispatcher.emit('upgrade', req, socket, head);
-      } else {
-        socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      const dispatchProjectWs = (): void => {
+        if (projectWsDispatcher) {
+          projectWsDispatcher.emit('upgrade', req, socket, head);
+        } else {
+          socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        }
+      };
+
+      // audit: S-337.4 — enforce pre-101 upgrade auth on all project WS paths in secured mode
+      // before delegating to @fastify/websocket (routes like /api/v1/projects/:id/ws have no
+      // wsHandler preHandler and would otherwise accept the HTTP 101 handshake unauthenticated).
+      if (options?.authEnabled === true) {
+        if (hasDuplicateAuthorizationHeader(req.rawHeaders)) {
+          socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+          return;
+        }
+        if (req.headers.origin !== undefined) {
+          const trustedOrigin = isTrustedGatewayOrigin(
+            {
+              origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+              host: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+              peerAddress: req.socket?.remoteAddress,
+              localPort: req.socket?.localPort,
+            },
+            { authEnabled: true, publicUrl: options.publicUrl },
+          );
+          if (!trustedOrigin) {
+            socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+            return;
+          }
+        }
+        authenticateWsUpgrade(req, cache, jwtConfig, options, hostRegistry)
+          .then((result) => {
+            if (socket.destroyed) {
+              return;
+            }
+            if (result.kind === 'forbidden') {
+              socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+              return;
+            }
+            if (result.kind !== 'ok') {
+              socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+              return;
+            }
+            dispatchProjectWs();
+          })
+          .catch((err) => {
+            logger.error(
+              'Project WS upgrade auth error',
+              err instanceof Error ? err : new Error(String(err)),
+              { rawPath },
+            );
+            if (!socket.destroyed) {
+              socket.end('HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+            }
+          });
+        return;
       }
+
+      dispatchProjectWs();
       return;
     }
     if (rawPath.startsWith('/api/v1/ws/plugins/')) {

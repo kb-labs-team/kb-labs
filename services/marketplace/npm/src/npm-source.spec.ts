@@ -1302,6 +1302,26 @@ describe('NpmPackageSource', () => {
     expect(warningOnly).not.toHaveProperty('pathCategory');
   });
 
+  it('recognizes safe structural pnpm error codes without retaining surrounding text', async () => {
+    const source = new NpmPackageSource({ registryUrl: 'https://registry.test/' });
+    const diagnostics = (source as unknown as {
+      packageManagerDiagnostics(operation: 'pnpm.add', error: unknown): Array<{ output: string }>;
+    }).packageManagerDiagnostics.bind(source);
+
+    for (const code of [
+      'ERR_PNPM_OUTDATED_LOCKFILE',
+      'ERR_PNPM_UNEXPECTED_STORE',
+      'ERR_PNPM_NO_OFFLINE_TARBALL',
+      'ERR_PNPM_PEER_DEP_ISSUES',
+    ]) {
+      const result = diagnostics('pnpm.add', {
+        stderr: `${code}: failed with secret=do-not-retain`,
+      });
+      expect(result).toEqual([{ operation: 'pnpm.add', stream: 'stderr', output: code }]);
+      expect(JSON.stringify(result)).not.toContain('do-not-retain');
+    }
+  });
+
   // case: S-054.26
   it('carries safe ENOENT classification from pnpm add while omitting the reported path', async () => {
     const { root } = await createInstallRoot();

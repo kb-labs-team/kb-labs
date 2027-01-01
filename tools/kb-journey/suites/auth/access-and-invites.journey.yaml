@@ -102,6 +102,8 @@ scenarios:
         cli:
           allowNonZero: true
           command: "${{ vars.kbBin }}"
+          env:
+            KB_HOME: "${{ env.KB_JOURNEY_MEMBER_KB_HOME }}"
           args:
             - auth
             - reset-link
@@ -125,6 +127,7 @@ scenarios:
             - config
             - show
             - --json
+          cwd: "${{ vars.registeredProjectDir }}"
         expect:
           exitCode: 0
           notContains:
@@ -141,6 +144,7 @@ scenarios:
             - defs
             - list
             - --json
+          cwd: "${{ vars.registeredProjectDir }}"
         expect:
           notContains:
             - KB_AUTH_REQUIRED
@@ -155,6 +159,7 @@ scenarios:
             - marketplace
             - list
             - --json
+          cwd: "${{ vars.registeredProjectDir }}"
         expect:
           notContains:
             - KB_AUTH_REQUIRED
@@ -216,8 +221,8 @@ scenarios:
         expect:
           status: 201
           contains:
-            - "${{ vars.inviteEmail }}"
-            - member
+            - '"inviteId"'
+            - '"activationUrl"'
           noSecret: true
       - id: list-invites
         name: Verify newly created pending invite appears in GET /auth/invites
@@ -239,7 +244,7 @@ scenarios:
           - S-106.3
         http:
           method: POST
-          url: "${{ vars.baseUrl }}/auth/invites/${{ vars.inviteId }}/revoke"
+          url: "${{ vars.baseUrl }}/auth/invites/${{ steps.create-invite.out.json.data.inviteId }}/revoke"
           headers:
             Cookie: "${{ steps.admin-login.out.cookieHeader }}"
             Origin: "${{ vars.baseUrl }}"
@@ -247,7 +252,22 @@ scenarios:
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-invite-revoked
+        name: Confirm revoked invite is marked revoked in GET /auth/invites
+        cases:
+          - S-106.3
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/invites"
+          headers:
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
           contains:
+            - "${{ steps.create-invite.out.json.data.inviteId }}"
             - revoked
           noSecret: true
       - id: activate-revoked-invite
@@ -263,7 +283,7 @@ scenarios:
         expect:
           status: 422
           contains:
-            - invalid_invite
+            - KB_AUTH_INVALID_INVITE
           noSecret: true
       - id: password-reset-link
         name: Generate 24-hour password reset link for an active user
@@ -278,7 +298,7 @@ scenarios:
             Sec-Fetch-Site: same-origin
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
-          status: 200
+          status: 201
           contains:
             - url
           noSecret: true
@@ -305,7 +325,22 @@ scenarios:
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-member-disabled
+        name: Confirm member status is disabled in GET /auth/users
+        cases:
+          - S-106.5
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users"
+          headers:
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
           contains:
+            - "${{ vars.memberEmail }}"
             - disabled
           noSecret: true
       - id: disabled-member-rejected
@@ -334,9 +369,33 @@ scenarios:
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-member-enabled
+        name: Confirm member status is active in GET /auth/users
+        cases:
+          - S-106.5
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users"
+          headers:
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
           contains:
+            - "${{ vars.memberEmail }}"
             - active
           noSecret: true
+      - id: member-login-after-enable
+        name: Acquire fresh member session after re-enable (disabling revoked the prior session)
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.memberEmail }}"
+          passwordEnv: "${{ vars.memberPasswordEnv }}"
+          role: member
+          mode: secured
       - id: promote-member-to-admin
         name: Change active member role to org-admin via canonical PUT /auth/users/:id/roles
         cases:
@@ -366,8 +425,9 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/auth/permissions"
+          useAuth: false
           headers:
-            Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
+            Authorization: "Bearer ${{ steps.member-login-after-enable.out.token }}"
         expect:
           status: 200
           contains:
@@ -402,8 +462,9 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/auth/permissions"
+          useAuth: false
           headers:
-            Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
+            Authorization: "Bearer ${{ steps.member-login-after-enable.out.token }}"
         expect:
           status: 200
           notContains:
@@ -427,6 +488,8 @@ scenarios:
           url: "${{ vars.baseUrl }}/activate/${{ vars.inviteToken }}"
         expect:
           status: 200
+          contains:
+            - "text/html"
           noSecret: true
       - id: reject-weak-password
         name: Reject password violating server password policy without consuming invite
@@ -457,6 +520,8 @@ scenarios:
             password: "${{ vars.strongPassword }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
           noSecret: true
       - id: reject-consumed-invite
         name: Reject already-consumed activation URL without establishing a session
@@ -471,5 +536,5 @@ scenarios:
         expect:
           status: 422
           contains:
-            - invalid_invite
+            - KB_AUTH_INVALID_INVITE
           noSecret: true
