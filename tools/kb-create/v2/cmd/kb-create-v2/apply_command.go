@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -719,9 +720,27 @@ func applyDossier(root, correlationID, logPath string, plan contracts.ResolvedIn
 	if err != nil {
 		return diagnosticUnavailable(redactions, err)
 	}
-	failure.Meta = ensureMeta(failure.Meta)
-	failure.Meta["logPath"], failure.Meta["diagnosticPath"] = logPath, path
+	attachDossierMeta(failure, logPath, path)
 	return failure
+}
+
+func attachDossierMeta(failure *diag.Diag, logPath, diagnosticPath string) {
+	if failure == nil {
+		return
+	}
+	entry, ok := diag.LookupCatalog(failure.Code)
+	if !ok {
+		return
+	}
+	attach := func(key, value string) {
+		if value == "" || !slices.Contains(entry.StructuredDetailFields, key) {
+			return
+		}
+		failure.Meta = ensureMeta(failure.Meta)
+		failure.Meta[key] = value
+	}
+	attach("logPath", logPath)
+	attach("diagnosticPath", diagnosticPath)
 }
 
 func diagnosticUnavailable(redactions []string, cause error) *diag.Diag {
