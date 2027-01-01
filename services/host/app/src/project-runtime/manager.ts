@@ -1413,6 +1413,7 @@ export class ProjectRuntimeManager {
             );
           }
           if (entry.healthFailures >= threshold) {
+            this.clearHealthMonitor(entry);
             this.options.logger.warn(
               "Project runtime failed its health checks; killing it",
               diagnostics,

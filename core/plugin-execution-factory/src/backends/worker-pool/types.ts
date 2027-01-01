@@ -145,6 +145,7 @@ export interface WorkerInfo {
  */
 export type WorkerMessageType =
   | 'execute'         // Pool -> Worker: execute request
+  | 'accepted'        // Worker -> Pool: REST response ready, execution still active
   | 'result'          // Worker -> Pool: execution result
   | 'error'           // Worker -> Pool: execution error
   | 'log'             // Worker -> Pool: ui/shell log entry (log.line events)
@@ -182,7 +183,7 @@ export interface ExecuteMessage extends BaseWorkerMessage {
  * Result message (Worker -> Pool).
  */
 export interface ResultMessage extends BaseWorkerMessage {
-  type: 'result';
+  type: 'result' | 'accepted';
   requestId: string;
   result: ExecutionResult;
 }

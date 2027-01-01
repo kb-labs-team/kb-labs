@@ -1,3 +1,4 @@
+import { pluginSourceBatch } from '../../tools/tools/filesystem/plugin-source-batch.js';
 import { redactToolSecrets } from '../guards/secret-redaction-guard.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
@@ -16,7 +17,7 @@ function isProjectRootDirectory(cwd: string, projectRoot?: string): boolean {
 
 function sanitizeOperationValue(value: string): string {
   const safe = redactToolSecrets(value)
-    .replace(/(?:\b[\w-]*(?:token|password|passwd|secret|api[_-]?key|authorization|bearer)\b|--user\b|-u\s|:\/\/[^/\s]+@|\b\w+=)[\s\S]*/i, '[REDACTED]')
+    .replace(/(?:\b[\w-]*(?:token|password|passwd|secret|api[_-]?key|authorization|bearer)\b|--user\b|-u\s|:\/\/[^/\s]+@|\b(?!(?<=--input-)type=module(?=\s|$))(?!(?<=--)(?:maxWorkers=\d+|reporter=(?:verbose|default|dot|json))(?=\s|$))\w+=)[\s\S]*/i, '[REDACTED]')
     .replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
   return safe.length > 500 ? safe.slice(0, 500) + '… [truncated]' : safe;
 }
@@ -24,6 +25,17 @@ function sanitizeOperationValue(value: string): string {
 // Only describe the operation itself. Never include file contents, replacement
 // text, memory values or opaque tool payloads in a prompt.
 function describeOperation(request: ToolAuthorityRequest): string {
+  if (request.name === 'fs_write') {
+    const batch = pluginSourceBatch(request.workingDir, request.input);
+    if (batch) {
+      if ('error' in batch) { throw new ConfirmationError('no longer valid'); }
+      const paths = batch.files.map(file => file.path);
+      if (paths.some(path => sanitizeOperationValue(path) !== path)) {
+        throw new ConfirmationError('no longer valid');
+      }
+      return paths.length + ' files:\n' + paths.join('\n');
+    }
+  }
   const fields = request.capability === 'shell' ? ['command', 'cwd'] : ['path', 'directory', 'target', 'scope'];
   const parts: string[] = [];
   for (const key of fields) {
@@ -87,9 +99,16 @@ export function createToolConfirmation(
     const activityId = await getActivityId();
     if (!activity || !activityId || request.signal?.aborted) { throw new ConfirmationError('unavailable for this run'); }
     const fingerprint = () => createHash('sha256').update(JSON.stringify([
-      scope.projectId, scope.runId, request.name, request.input,
+      scope.projectId, scope.runId, request.name, request.mcpTarget, request.input,
     ])).digest('hex');
     const digest = fingerprint();
+    const target = request.mcpTarget;
+    if (target && ![target.serverId, target.toolName].every(value =>
+      /^[A-Za-z0-9._-]{1,128}$/.test(value) && sanitizeOperationValue(value) === value)) {
+      throw new ConfirmationError('no longer valid');
+    }
+    const question = target ? `Allow MCP ${target.serverId} / ${target.toolName}?` : `Allow ${request.name}?`;
+    const details = request.isMcp ? '' : describeOperation(request);
     const expires = Date.now() + 60_000;
     const risk = assessment ? `Risk: ${assessment.risk}.` : '';
     const choices = operation ? ['approve', 'approve_project', 'decline'] : ['approve', 'decline'];
@@ -111,7 +130,6 @@ export function createToolConfirmation(
     }
     // A host predating operator-only requests must never authorize execution.
     if (!interaction.operatorOnly) { throw new ConfirmationError('requires an updated Activity host'); }
-    const details = describeOperation(request);
     const view = {
       id: interaction.id, version: interaction.version, expiresAt: interaction.expiresAt,
       toolName: sanitizeOperationValue(request.name),
@@ -122,13 +140,27 @@ export function createToolConfirmation(
         ? { cwd: sanitizeOperationValue(request.input.cwd) } : {}),
       ...(assessment ? { risk: assessment.risk } : {}),
       ...(operation ? { rememberable: true } : {}),
-      prompt: [`Allow ${request.name}?`, details, risk]
+      prompt: [question, details, risk]
         .filter(Boolean).join(' '),
     };
     try {
       onChange?.(view, true);
+      let retried = false;
       while (Date.now() < expires && !request.signal?.aborted) {
-        const receipt = (await activity.pullAnswers({ id: interaction.id })).records[0];
+        let answers: Awaited<ReturnType<Activity['pullAnswers']>>;
+        try {
+          answers = await activity.pullAnswers({ id: interaction.id });
+        } catch {
+          // A worker can lose the transport code. Only retry reading the
+          // same receipt, never acknowledgement, approval or execution.
+          if (retried) {
+            throw new ConfirmationError('could not read the answer. Retry the operation.');
+          }
+          retried = true;
+          await new Promise(resolve => setTimeout(resolve, 750));
+          continue;
+        }
+        const receipt = answers.records[0];
         if (receipt) {
           const remember = receipt.answer === 'approve_project' && operation !== undefined && scope.approvals !== undefined;
           const approved = receipt.interactionId === interaction.id && (receipt.answer === 'approve' || Boolean(remember)) &&

@@ -325,7 +325,10 @@ export function PackageDetailPage() {
   useMarketplaceVisit(displayName || undefined, targetIdentity ? `${packageKind}:${targetIdentity}` : undefined, visitedIcon);
 
   const [computedPermFp, setComputedPermFp] = useState<string | null>(null);
-  const rawPermsKey = manifest ? (manifest.permissions === undefined ? '__undefined__' : JSON.stringify(manifest.permissions)) : '';
+  const reviewPermissions = installedEntry?.source === 'local'
+    ? installedEntry.permissions
+    : manifest ? (manifest.permissions ?? {}) : undefined;
+  const rawPermsKey = JSON.stringify(reviewPermissions) ?? '';
 
   useEffect(() => {
     let active = true;
@@ -944,8 +947,8 @@ export function PackageDetailPage() {
               {...(trustState.resolvedPath ? { resolvedPath: trustState.resolvedPath } : {})}
               isLinked={trustState.isLinked}
               isLocalTopology={trustQuery.data?.topology === 'local'}
-              permissions={manifest?.permissions ? permissionLabels(manifest.permissions) : []}
-              rawPermissions={manifest?.permissions}
+              permissions={permissionLabels(reviewPermissions)}
+              rawPermissions={reviewPermissions}
               canManageTrust={getStudioAccess(auth).canManageMarketplaceTrust}
               onChanged={() => {
                 void queryClient.invalidateQueries({ queryKey: ['marketplace'] });

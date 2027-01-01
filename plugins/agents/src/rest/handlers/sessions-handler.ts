@@ -105,9 +105,20 @@ export const createSessionHandler = defineHandler({
         name: body.name,
       });
 
+      // Stamp authoritative server-derived ownership & origin (never client-supplied).
+      const caller = ctx.caller as { userId?: string; id?: string; subject?: string } | undefined;
+      const hostSource = (ctx.hostContext as { authContext?: { source?: string } } | undefined)?.authContext?.source;
+      const originKind = hostSource === 'api-token' ? 'cli' : 'studio';
+      const ownerUserId = caller?.userId ?? caller?.id ?? caller?.subject ?? 'local-admin';
+      const { SessionControls } = await import('../session-controls.js');
+      await SessionControls.saveProvenance(ctx.cwd, session.id, {
+        ownerUserId,
+        origin: { kind: originKind },
+      });
+
       ctx.platform.logger.info(`[sessions-handler] Created session ${session.id} for agent ${body.agentId}`);
 
-      return { session };
+      return { session: { ...session, ownerUserId, origin: { kind: originKind } } };
     } catch (err) {
       rethrowForRest(err);
     }

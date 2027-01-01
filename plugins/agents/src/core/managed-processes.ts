@@ -11,10 +11,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { BaseDocument, IDocumentDatabase, PluginContextV3 } from '@kb-labs/sdk';
+import { DEFAULT_PROJECT_KEY, projectStorageKey, registeredProjectId } from './project-storage-key.js';
 
 export const MANAGED_PROCESSES_COLLECTION = 'agent_managed_processes';
 const DEFAULT_LEASE_DURATION_MS = 5 * 60 * 1000;
-const DEFAULT_PROJECT_KEY = '_default';
 
 export type ManagedProcessStatus = 'running' | 'exited' | 'failed' | 'expired';
 
@@ -182,8 +182,8 @@ export class ManagedProcessStore {
   constructor(workingDir: string, options?: ManagedProcessStoreOptions) {
     this.workingDir = workingDir;
     this.tenantKey = options?.tenantId ?? 'local';
-    this.projectId = options?.projectId;
-    this.projectKey = options?.projectId ?? DEFAULT_PROJECT_KEY;
+    this.projectId = registeredProjectId(options?.projectId);
+    this.projectKey = projectStorageKey(workingDir, this.projectId);
     this.defaultLeaseDurationMs = options?.defaultLeaseDurationMs ?? DEFAULT_LEASE_DURATION_MS;
     this.documentDatabase = options?.documentDatabase;
   }
@@ -410,7 +410,6 @@ export class ManagedProcessStore {
           startedAt: doc.startedAt,
           leaseExpiresAt: doc.leaseExpiresAt,
           ...(doc.exitCode !== undefined ? { exitCode: doc.exitCode } : {}),
-          ...(doc.projectId && doc.projectId !== DEFAULT_PROJECT_KEY ? { projectId: doc.projectId } : {}),
         }));
     }
 
@@ -423,7 +422,8 @@ export class ManagedProcessStore {
         try {
           const content = await fs.readFile(path.join(dir, file), 'utf-8');
           const parsed = JSON.parse(content) as ManagedProcessRecord;
-          if (this.projectKey !== DEFAULT_PROJECT_KEY && parsed.projectId !== undefined && parsed.projectId !== this.projectKey) {
+          const owner = registeredProjectId(parsed.projectId);
+          if (owner && owner !== this.projectId) {
             continue;
           }
           if (!sessionId || parsed.sessionId === sessionId) {

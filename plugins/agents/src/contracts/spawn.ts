@@ -39,6 +39,8 @@ export interface SpawnAgentRequest {
    * Core layer passes this to child's ToolContext.allowedTools.
    */
   allowedTools?: string[];
+  /** Files that must be created or modified for an implementation task to succeed. */
+  requiredArtifacts?: string[];
   /** Max iterations for the child. Default: from preset. */
   maxIterations?: number;
   /** Working directory relative to project root. */

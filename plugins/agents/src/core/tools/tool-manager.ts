@@ -1,3 +1,6 @@
+import { isToolPermittedByAccessProfile } from './access-profile.js';
+import { capabilityFilter, CORE_CAPABILITIES, type ToolLimits } from '../../tools/capabilities.js';
+import type { McpTarget, ToolRunScope } from '../../contracts/tool-pack.js';
 /**
  * ToolManager — single enforcement layer for tool registration and execution.
  *
@@ -69,7 +72,7 @@ export interface ToolManagerOptions {
   /** Called before each tool execution when pack has auditTrail: true */
   onAudit?: (toolName: string, packId: string, input: Record<string, unknown>) => void;
   /** Enforce execution authority after pack restrictions and before the tool runs. */
-  authorize?: (tool: ResolvedTool, input: Record<string, unknown>) => Promise<{ allowed: boolean; reason: string }>;
+  authorize?: (tool: ResolvedTool, input: Record<string, unknown>, mcpTarget?: McpTarget) => Promise<{ allowed: boolean; reason: string }>;
   /**
    * Active caller RBAC permission context (`ManifestV3.rbac`).
    * When provided, privileged tools require the matching declared Tier-2 permission
@@ -204,14 +207,18 @@ export class ToolManager {
       ...(pack.source === 'mcp' && pack.mcpServerId ? {
         mcpServerId: pack.mcpServerId,
         mcpOperation: tool.mcpOperation,
+        resolveMcpTarget: tool.resolveMcpTarget,
       } : {}),
       namespace: pack.namespace,
       definition,
       readOnly: tool.readOnly ?? false,
       concurrencySafe: tool.concurrencySafe ?? false,
+      requiresNetwork: tool.requiresNetwork,
       capability: tool.capability,
+      verification: tool.verification,
+      readOnlyHint: tool.readOnlyHint,
       deferredTools: tool.deferredTools,
-      execute: (input) => tool.execute(input),
+      execute: (input, scope) => scope ? tool.execute(input, scope) : tool.execute(input),
     };
   }
 
@@ -271,6 +278,22 @@ export class ToolManager {
     return [...this.packs.keys()];
   }
 
+  /** Only the registered pack can identify a direct and a catalog route
+   * as the same operation. Arguments supplied to an unrelated tool carry
+   * no authority, even when they have the shape of an MCP request. */
+  operationIdentity(name: string, input: Record<string, unknown>): readonly unknown[] {
+    const tool = this.resolvedTools.get(name);
+    if (tool?.source === 'mcp' && tool.mcpServerId) {
+      const server = ['mcp', tool.packId, tool.mcpServerId];
+      if (tool.mcpOperation === 'direct') { return [...server, tool.shortName, input]; }
+      if (tool.mcpOperation === 'call' && typeof input.name === 'string' &&
+          input.arguments && typeof input.arguments === 'object' && !Array.isArray(input.arguments)) {
+        return [...server, input.name, input.arguments];
+      }
+    }
+    return ['tool', name, input];
+  }
+
   // ── Execution ──────────────────────────────────────────────────
 
   /**
@@ -280,7 +303,7 @@ export class ToolManager {
    * 3. Audit trail (if enabled)
    * 4. Delegate to pack executor
    */
-  async execute(name: string, input: Record<string, unknown>): Promise<ToolResult> {
+  async execute(name: string, input: Record<string, unknown>, scope?: ToolRunScope): Promise<ToolResult> {
     const tool = this.resolvedTools.get(name);
     if (!tool) {
       return {
@@ -298,9 +321,9 @@ export class ToolManager {
     }
 
     // Permission check
-    const permissionError = this.checkPermissions(pack, name, input);
+    const permissionError = this.checkPermissions(pack, tool, input);
     if (permissionError) {
-      return permissionError;
+      return { ...permissionError, metadata: { policyDenied: true } };
     }
 
     // audit: F-PL-02 — enforce declared Tier-2 RBAC permissions when RBAC context is active.
@@ -310,10 +333,16 @@ export class ToolManager {
     }
 
     if (this.options.authorize) {
-      const decision = await this.options.authorize(tool, input);
-      if (!decision.allowed) { return { success: false, error: 'Tool policy: ' + decision.reason }; }
-      const recheck = this.checkPermissions(pack, name, input);
-      if (recheck) { return recheck; }
+      const target = await tool.resolveMcpTarget?.(input);
+      if (target && 'error' in target) {
+        return { success: false, error: target.error, metadata: { policyDenied: true } };
+      }
+      const decision = await this.options.authorize(tool, input, target);
+      if (!decision.allowed) {
+        return { success: false, error: 'Tool policy: ' + decision.reason, metadata: { policyDenied: true } };
+      }
+      const recheck = this.checkPermissions(pack, tool, input);
+      if (recheck) { return { ...recheck, metadata: { policyDenied: true } }; }
       const rbacRecheck = this.checkRbacPermissions(tool);
       if (rbacRecheck) { return rbacRecheck; }
     }
@@ -324,7 +353,22 @@ export class ToolManager {
     }
 
     // Delegate
-    return tool.execute(input);
+    const result = scope && tool.packId === 'core' && tool.source !== 'mcp'
+      ? await tool.execute(input, scope)
+      : await tool.execute(input);
+    if (!result.success && tool.source === 'mcp' && tool.mcpOperation !== 'search') {
+      return { ...result, metadata: { ...result.metadata, mcpFailed: true } };
+    }
+    return tool.mcpOperation === 'search'
+      ? { ...result, metadata: { ...result.metadata, discoveryOnly: true } }
+      : result;
+  }
+
+  /** Use the same caller policy before advertising a schema and at dispatch. */
+  discoveryDenial(tool: ResolvedTool): string | undefined {
+    const pack = this.packs.get(tool.packId);
+    if (!pack) { return 'Tool pack unavailable'; }
+    return this.checkPermissions(pack, tool, {})?.error ?? this.checkRbacPermissions(tool)?.error;
   }
 
   private checkRbacPermissions(tool: ResolvedTool): ToolResult | null {
@@ -354,7 +398,7 @@ export class ToolManager {
 
   private checkPermissions(
     pack: ToolPack,
-    toolName: string,
+    tool: ResolvedTool,
     input: Record<string, unknown>,
   ): ToolResult | null {
     const perms = pack.permissions;
@@ -399,20 +443,16 @@ export class ToolManager {
       }
     }
 
-    // Check network access
-    if (perms.networkAllowed === false) {
-      const isNetworkTool = toolName.includes('http') || toolName.includes('fetch') || toolName.includes('request');
-      if (isNetworkTool) {
-        return {
-          success: false,
-          error: `Permission denied: network access is disabled for pack "${pack.id}"`,
-          errorDetails: {
-            code: 'NETWORK_DENIED',
-            message: 'Network access is not allowed',
-            retryable: false,
-          },
-        };
-      }
+    if (perms.networkAllowed === false && tool.requiresNetwork !== false) {
+      return {
+        success: false,
+        error: `Permission denied: pack "${pack.id}" permits only declared local operations`,
+        errorDetails: {
+          code: 'NETWORK_DENIED',
+          message: 'Network access is not allowed',
+          retryable: false,
+        },
+      };
     }
 
     return null;
@@ -420,14 +460,17 @@ export class ToolManager {
 
   // ── Filtering ─────────────────────────────────────────────────
 
-  /**
-   * Remove all resolved tools whose short name is NOT in the allowlist.
-   * Used by sub-agents with preset-based tool restrictions.
-   */
-  applyAllowlist(allowedTools: string[]): void {
-    const allowed = new Set(allowedTools);
+  /** Filter actual registrations, including late packs and qualified names. */
+  applyAllowlist(allowedTools?: string[], policy?: ToolLimits): void {
+    const names = allowedTools && new Set(allowedTools);
+    const permits = capabilityFilter(policy);
     for (const [name, tool] of this.resolvedTools) {
-      if (!allowed.has(tool.shortName)) {
+      const capability = tool.source === 'mcp' ? 'mcp' : tool.packId === 'core'
+        ? CORE_CAPABILITIES[tool.shortName] ?? tool.capability : tool.capability;
+      const readOnlyDenied = policy?.access === 'read-only' && !isToolPermittedByAccessProfile('read-only', {
+        name: tool.shortName, capability: tool.capability, readOnly: tool.readOnly, isMcp: tool.source === 'mcp',
+      }).allowed;
+      if (readOnlyDenied || (names && !names.has(tool.shortName)) || !permits(capability)) {
         this.resolvedTools.delete(name);
       }
     }

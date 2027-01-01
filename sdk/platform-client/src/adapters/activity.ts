@@ -39,6 +39,8 @@ export interface ActivityOpenInput {
   humanOnly?: boolean;
   /** Requires a verified human session or the local Studio operator. */
   operatorOnly?: boolean;
+  /** Optional bounded Studio surface descriptor owned by the publishing plugin. */
+  surface?: Record<string, unknown>;
   requestKey: string;
 }
 export interface ActivityPageInput { pageSize?: number; pageToken?: string }

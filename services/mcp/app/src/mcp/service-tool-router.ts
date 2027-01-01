@@ -4,6 +4,7 @@ import { forwardedIdentityHeaders, type AuthContext } from '@kb-labs/gateway-con
 import type { RegisteredServiceCommandOperation } from '@kb-labs/plugin-contracts';
 import { unexpectedMcpResult, mcpToolErrorEnvelope, mcpToolSuccess, mcpToolSuccessValue } from './request-handler.js';
 import type { McpServiceTool } from './tool-builder.js';
+import { projectWorkflowPage, workflowRunPage } from './workflow-run-projection.js';
 
 /** Invoke an enabled service command through the platform's topology-aware transport. */
 export async function callServiceTool(
@@ -18,6 +19,8 @@ export async function callServiceTool(
     const route = tool.route.path.replace(/\{([^}]+)\}/g, (_match, key: string) => encodeURIComponent(String(args[key])));
     const basePath = `${tool.route.mount === 'project-api' ? '/api/v1' : ''}${route}`;
     const inputNames = new Set(Object.keys(tool.inputSchema.properties));
+    const page = workflowRunPage(tool);
+    if (page) {inputNames.delete('full');}
     const query = new URLSearchParams();
     const payload: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(args)) {
@@ -45,7 +48,8 @@ export async function callServiceTool(
     if (!response.ok) {
       return unexpectedMcpResult(new Error(`Service ${tool.serviceId} returned HTTP ${response.statusCode}.`), logger);
     }
-    return mcpToolSuccess(JSON.stringify(response.payload ?? null));
+    const output = page && args.full !== true ? projectWorkflowPage(page, response.payload) : response.payload;
+    return mcpToolSuccess(JSON.stringify(output ?? null));
   } catch (error) {
     return unexpectedMcpResult(error, logger);
   }

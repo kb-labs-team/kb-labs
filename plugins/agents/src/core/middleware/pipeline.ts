@@ -49,13 +49,14 @@ export class MiddlewarePipeline {
     fallback: T,
   ): Promise<{ value: T; failed: boolean }> {
     const timeoutMs = middleware.config?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     try {
       const result = timeoutMs > 0
         ? await Promise.race([
             Promise.resolve(fn()),
             new Promise<never>((_, reject) => {
-              setTimeout(
+              timer = setTimeout(
                 () => reject(new Error(`Middleware "${middleware.name}.${hookName}" timed out after ${timeoutMs}ms`)),
                 timeoutMs,
               );
@@ -68,6 +69,8 @@ export class MiddlewarePipeline {
       this.options.onError?.(middleware.name, hookName, error);
       if (middleware.config?.failPolicy === 'fail-closed') {throw error;}
       return { value: fallback, failed: true };
+    } finally {
+      if (timer !== undefined) { clearTimeout(timer); }
     }
   }
 
@@ -108,12 +111,18 @@ export class MiddlewarePipeline {
     }
   }
 
-  /** Merges patches from all middlewares in order (last wins per field) */
+  /** Applies patches in order so each middleware sees the current call context. */
   async beforeLLMCall(ctx: LLMCtx): Promise<LLMCallPatch> {
     let patch: LLMCallPatch = {};
     for (const m of this.getActive(this.asc)) {
       if (!m.beforeLLMCall) {continue;}
-      const { value } = await this.runHook(m, 'beforeLLMCall', () => m.beforeLLMCall!(ctx), undefined);
+      const current: LLMCtx = {
+        ...ctx,
+        messages: patch.messages ?? ctx.messages,
+        tools: patch.tools ?? ctx.tools,
+        temperature: patch.temperature ?? ctx.temperature,
+      };
+      const { value } = await this.runHook(m, 'beforeLLMCall', () => m.beforeLLMCall!(current), undefined);
       if (value) {patch = { ...patch, ...value };}
     }
     return patch;

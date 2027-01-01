@@ -1,3 +1,4 @@
+import type { ToolRunScope } from '../contracts/tool-pack.js';
 /**
  * Tool types and interfaces
  */
@@ -21,7 +22,13 @@ import type { IWorkspaceProvider } from './workspace-provider.js';
 /**
  * Tool executor function
  */
-export type ToolExecutor = (input: Record<string, unknown>) => Promise<ToolResult> | ToolResult;
+export type ToolExecutor = (input: Record<string, unknown>, scope?: ToolRunScope) => Promise<ToolResult> | ToolResult;
+
+/**
+ * Visibility tier for Studio transcript presentation.
+ * Internal bookkeeping tools are folded behind a quiet toggle by default.
+ */
+export type ToolVisibilityTier = 'primary' | 'internal';
 
 /**
  * Tool registration
@@ -29,6 +36,8 @@ export type ToolExecutor = (input: Record<string, unknown>) => Promise<ToolResul
 export interface Tool {
   definition: ToolDefinition;
   executor: ToolExecutor;
+  /** Optional UI presentation hint (`primary` by default). */
+  visibility?: ToolVisibilityTier;
 }
 
 export interface ToolPolicy {
@@ -75,6 +84,7 @@ export interface IArchiveMemory {
  * Tool context (working directory, etc.)
  */
 export interface ToolContext {
+  sessionRootDir?: string;
   workingDir: string;
   securedMode?: boolean;
   tenantId?: string;
@@ -102,6 +112,10 @@ export interface ToolContext {
   filesRead?: Set<string>;
   /** File content hashes from when files were read (for change detection) */
   filesReadHash?: Map<string, string>;
+  /** Only file reads establish evidence. Writes must not refresh these revisions. */
+  readRevisions?: Map<string, string>;
+  /** Only local writes in this run can substantiate declared output paths. */
+  writeRevisions?: Map<string, string>;
   /** Agent ID for attribution */
   agentId?: string;
   /** Archive memory for cold storage recall (Tier 2) */
@@ -114,11 +128,8 @@ export interface ToolContext {
   allowedTools?: Set<string>;
   /** Async task manager for sub-agent delegation (submit/status/collect). */
   taskManager?: ITaskManager;
-  /**
-   * Set to true by plan_validate tool when the plan passes the quality gate.
-   * Checked by report tool in plan mode — report is blocked until this is set.
-   */
-  planValidationPassed?: boolean;
+  /** Run-local revision shared only by the plan writer, evaluator and reporting tool. */
+  planReview?: { draft?: { markdown: string; passed: boolean } };
   /**
    * Workspace provider for remote fs/search/shell operations (Cursor-model).
    * When set, workspace tools proxy through this provider instead of native fs.

@@ -140,7 +140,9 @@
   },
   "connections": {
     "title": "Personal MCP servers",
-    "description": "Manage your personal MCP servers for the active project. Personal connections are private to your account and never override shared platform or project servers.",
+    "description": "Manage your personal MCP servers for the active project or connect external CLI agents to KB Labs MCP.",
+    "tabServers": "My MCP servers",
+    "tabConnect": "Connect external agent",
     "addServer": "Add personal server",
     "policyDisabledTitle": "Personal MCP connections are disabled",
     "policyDisabledDescription": "Your platform administrator has disabled user-scoped MCP servers in platform policy. Shared platform and project servers remain available.",

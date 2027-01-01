@@ -28,6 +28,8 @@ const assistant = {
 type Input = { id: string; text: string };
 const data = new Map<string, unknown>();
 const queries = new Set<string>();
+const refetchBackends = vi.fn();
+let backendFailed = false;
 const mutate = vi.fn<(method: string, url: string, input: Input) => Promise<unknown>>();
 let receive: (event: unknown) => void;
 
@@ -38,7 +40,9 @@ vi.mock('@kb-labs/sdk/studio', async importOriginal => ({
   useNotification: () => ({ info: vi.fn() }),
   useData: (url: string, options?: { enabled?: boolean }) => {
     if (options?.enabled !== false) queries.add(url);
-    return { data: data.get(url), refetch: async () => ({ data: data.get(url) }) };
+    return { data: data.get(url),
+      isError: url === '/v1/plugins/agents/backends' && backendFailed,
+      refetch: url === '/v1/plugins/agents/backends' ? refetchBackends : async () => ({ data: data.get(url) }) };
   },
   useMutateData: (path: string | ((input: Input) => string), options: string | { method: string }) => ({
     mutateAsync: (input: Input) => mutate(typeof options === 'string' ? options : options.method,
@@ -65,6 +69,8 @@ beforeEach(() => {
   writeDraft(draftKey('project-a', sessionId), { text: '', attachments: [] });
   data.clear();
   queries.clear();
+  backendFailed = false;
+  refetchBackends.mockReset();
   mutate.mockReset().mockRejectedValue(new Error('Unexpected mutation'));
   data.set(base + '/turns', { turns: [], total: 0 });
   data.set('/v1/plugins/agents/sessions?limit=1000', { sessions: [{ id: sessionId, name: 'First chat' }] });
@@ -123,13 +129,16 @@ it('drills down from a parent run to its failed child and returns to the chat', 
     children: [child, { id: 'other', task: 'Review files', status: 'completed', children: [] }] }] });
   data.set(base + '/runs/child', { run: { ...child, summary: 'Type check failed' }, events: [] });
   const { user } = openChat();
-  await user.click(button('Run activity'));
+  await user.click(button('Toggle inspector'));
   await waitFor(() => expect(screen.getByText('Parent task')).toBeVisible(), { timeout: 5000 });
   expect(screen.getByText('Review files')).toBeVisible();
   await user.click(button('Inspect Check types'));
-  expect(screen.getByText('Type check failed')).toBeVisible();
+  expect(await screen.findByText('Type check failed')).toBeVisible();
+  expect(screen.getByRole('tab', { name: 'Runs' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('button', { name: /Back to runs/ })).toBeVisible();
+  expect(within(screen.getByRole('complementary', { name: 'Inspector' })).getByText('Check types')).toBeVisible();
   await user.click(button('Return to conversation'));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull(), { timeout: 5000 });
   expect(composer()).toBeVisible();
 });
 
@@ -421,14 +430,15 @@ it('invalidates approval on revision changes and executes only the approved revi
   data.set(base + '/plan', plan);
   mutate.mockResolvedValue({ runId });
   const { user } = openChat();
-  await user.click(button('Review plan'));
+  await user.click(button('Toggle inspector'));
+  await user.click(await screen.findByRole('tab', { name: 'Plan' }));
   await waitFor(() => expect(screen.getByText('Change src/value.ts exactly.')).toBeVisible(), { timeout: 5000 });
   expect(screen.getByText('Review changes')).toBeVisible();
   expect(button('Execute approved plan')).toBeDisabled();
   await user.click(button('Decline plan'));
   expect(mutate.mock.calls).toEqual([['POST', base + '/plan/decline', { revision: 'rev-1' }]]);
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
-  await user.click(button('Review plan'));
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull(), { timeout: 5000 });
+  await user.click(button('Toggle inspector'));
   await waitFor(() => expect(button('Approve plan')).toBeVisible(), { timeout: 5000 });
   await user.click(button('Approve plan'));
   expect(button('Execute approved plan')).toBeEnabled();
@@ -438,7 +448,7 @@ it('invalidates approval on revision changes and executes only the approved revi
   await user.click(button('Approve plan'));
   await user.click(button('Execute approved plan'));
   expect(mutate).toHaveBeenLastCalledWith('POST', base + '/plan/execute', expect.objectContaining({ revision: 'rev-2' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull(), { timeout: 5000 });
   expect(button('Stop')).toBeVisible();
 });
 
@@ -571,3 +581,550 @@ for (const [finalStatus, explanation] of [
     expect(mutate.mock.calls).toEqual([['POST', '/v1/plugins/agents/run/run-a/stop', { reason: 'Stopped by user' }]]);
   });
 }
+
+// case: S-488.1
+it('retries the runner list after a failure and allows Codex with Ask', async () => {
+  backendFailed = true;
+  const page = () => <MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>;
+  const view = render(page());
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Model settings'));
+  await user.click(button('Retry loading runners'));
+  expect(refetchBackends).toHaveBeenCalledOnce();
+  backendFailed = false;
+  data.set('/v1/plugins/agents/backends', { securedMode: false, backends: [
+    { id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true },
+    { id: 'codex', label: 'Codex CLI', kind: 'cli', implemented: true, available: true, enabled: true },
+  ] });
+  view.rerender(page());
+  expect(screen.queryByRole('button', { name: 'Retry loading runners' })).toBeNull();
+  await user.click(screen.getByText('Codex'));
+  await waitFor(() => expect(screen.getByText('Codex uses the selected KB Labs tool permissions.')).toBeVisible());
+  expect(button('Tool access')).toHaveTextContent('Ask');
+});
+
+// case: S-413.3
+it('unifies Read-only inside Tool access, hides command permissions and Open Activity, and sends read-only profile', async () => {
+  const page = () => <MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>;
+  render(page());
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Tool access'));
+  expect(screen.queryByRole('link', { name: 'Open Activity' })).toBeNull();
+  expect(await screen.findByRole('button', { name: 'Manage command permissions' })).toBeInTheDocument();
+  const readOnlyRadio = await screen.findByRole('radio', { name: 'Read-only' });
+  await user.click(readOnlyRadio.closest('label') ?? readOnlyRadio);
+  expect(button('Tool access')).toHaveTextContent('Read-only');
+  expect(screen.queryByRole('button', { name: 'Manage command permissions' })).toBeNull();
+  mutate.mockResolvedValueOnce({ sessionId, runId, userTurn });
+  enter('Inspect repo safely');
+  expect(await screen.findByRole('heading', { name: 'First chat' })).toBeVisible();
+  expect(mutate.mock.calls.at(-1)?.[2]).toMatchObject({ accessProfileId: 'read-only' });
+});
+
+// case: S-413.3
+it('sends accessProfileId read-only when narrowing an existing chat', async () => {
+  const { user } = openChat();
+  snapshot({ activeRunId: null, activeTurns: [], runStatus: 'idle' });
+  await user.click(button('Tool access'));
+  const readOnlyRadio = await screen.findByRole('radio', { name: 'Read-only' });
+  await user.click(readOnlyRadio.closest('label') ?? readOnlyRadio);
+  expect(button('Tool access')).toHaveTextContent('Read-only');
+  mutate.mockResolvedValueOnce({ sessionId, runId: 'run-b', userTurn });
+  enter('Inspect safely without edits');
+  await waitFor(() => expect(mutate).toHaveBeenCalled());
+  expect(mutate.mock.calls.at(-1)?.[2]).toMatchObject({
+    sessionId,
+    accessProfileId: 'read-only',
+  });
+});
+
+// case: S-413.3
+it('locks Tool access to Read-only when the opened session has accessProfileId read-only', async () => {
+  data.set('/v1/plugins/agents/sessions?limit=1000', {
+    sessions: [{ id: sessionId, name: 'Read-only chat', accessProfileId: 'read-only' }],
+  });
+  const { user } = openChat();
+  snapshot({ activeRunId: null, activeTurns: [], runStatus: 'idle' });
+  await waitFor(() => expect(button('Tool access')).toHaveTextContent('Read-only'));
+  await user.click(button('Tool access'));
+  expect(screen.queryByRole('radio', { name: 'Ask' })).toBeNull();
+  expect(screen.queryByRole('radio', { name: 'Auto' })).toBeNull();
+  expect(screen.queryByRole('radio', { name: 'Full access' })).toBeNull();
+  expect(screen.getByText(/started in Read-only mode/i)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Manage command permissions' })).toBeNull();
+});
+
+// case: S-492.13
+it('hides Read-only in Tool access when active runner has controlledReadOnly false', async () => {
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        controlledReadOnly: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'agy', label: 'Antigravity (AGY)', kind: 'cli', implemented: true, available: true, enabled: true,
+        controlledReadOnly: false, supportsExecuteWithPolicy: ['full'],
+      },
+    ],
+  });
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('AGY'));
+  await user.click(button('Tool access'));
+  expect(screen.queryByRole('radio', { name: 'Read-only' })).toBeNull();
+  expect(screen.getByRole('radio', { name: 'Full access' })).toBeInTheDocument();
+});
+
+// case: S-492.11
+it('renders UISelect model picker with context windows for Codex CLI and updates efforts', async () => {
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        supportsTierRouting: true, supportsAutoEscalation: true, supportsResponseMode: true, supportsCompaction: true,
+        supportsModelSelection: false, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'codex', label: 'Codex CLI', kind: 'cli', implemented: true, available: true, enabled: true,
+        supportsTierRouting: false, supportsAutoEscalation: false, supportsResponseMode: false, supportsCompaction: false,
+        supportsModelSelection: true, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'full'],
+        defaultModel: 'gpt-6.3-astra', defaultEffort: 'medium',
+        models: [
+          { id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', defaultEffort: 'low', supportedEfforts: ['low', 'medium', 'high', 'persistent'], contextWindow: 272000 },
+          { id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', defaultEffort: 'low', supportedEfforts: ['low', 'medium', 'high'], contextWindow: 500000 },
+        ],
+      },
+    ],
+  });
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('Codex'));
+  expect(screen.getByRole('combobox', { name: 'Model' })).toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: 'Persistent' })).toBeInTheDocument();
+  expect(screen.getByText('Persistent')).toBeInTheDocument();
+  const selector = document.querySelector('.ant-popover .ant-select-selector') as HTMLElement;
+  expect(selector).toBeTruthy();
+  fireEvent.mouseDown(selector);
+  const solOption = await screen.findByText('GPT-6.2-Sol');
+  expect(await screen.findByText('500K')).toBeInTheDocument();
+  await user.click(solOption);
+  expect(screen.queryByRole('radio', { name: 'Persistent' })).toBeNull();
+  expect(button('Model settings')).toHaveTextContent('GPT-6.2-Sol · Medium');
+});
+
+// case: S-492.11
+it('renders UISelect instead of UISegmented when an external model exposes more than 4 effort levels', async () => {
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        supportsTierRouting: true, supportsAutoEscalation: true, supportsResponseMode: true, supportsCompaction: true,
+        supportsModelSelection: false, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'codex', label: 'Codex CLI', kind: 'cli', implemented: true, available: true, enabled: true,
+        supportsTierRouting: false, supportsAutoEscalation: false, supportsResponseMode: false, supportsCompaction: false,
+        supportsModelSelection: true, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'full'],
+        defaultModel: 'gpt-6.3-astra', defaultEffort: 'medium',
+        models: [
+          {
+            id: 'gpt-6.3-astra',
+            label: 'GPT-6.3-Astra',
+            defaultEffort: 'medium',
+            supportedEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
+            contextWindow: 272000,
+          },
+        ],
+      },
+    ],
+  });
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('Codex'));
+  expect(screen.getByRole('combobox', { name: 'Reasoning effort' })).toBeInTheDocument();
+  expect(screen.queryByRole('radio', { name: 'Persistent' })).toBeNull();
+  expect(button('Model settings')).toHaveTextContent('GPT-6.3-Astra · Medium');
+  const effortSelector = document.querySelectorAll('.ant-popover .ant-select-selector')[1] as HTMLElement;
+  expect(effortSelector).toBeTruthy();
+  fireEvent.mouseDown(effortSelector);
+  expect(await screen.findByText('Extra high')).toBeInTheDocument();
+  expect(screen.getByText('Max')).toBeInTheDocument();
+  const ultraOption = screen.getByText('Ultra');
+  expect(screen.getByText('Persistent')).toBeInTheDocument();
+  await user.click(ultraOption);
+  expect(button('Model settings')).toHaveTextContent('GPT-6.3-Astra · Ultra');
+});
+
+// case: S-492.14
+it('never leaks an in-flight AGY limits refresh into Codex when switching runners', async () => {
+  let resolveAgyRefresh!: (value: unknown) => void;
+  mutate.mockImplementation((_method, url) => {
+    if (url.includes('/backends/agy/limits/refresh')) {
+      return new Promise((resolve) => { resolveAgyRefresh = resolve; });
+    }
+    return Promise.reject(new Error(`Unexpected mutation: ${url}`));
+  });
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        supportsTierRouting: true, supportsAutoEscalation: true, supportsResponseMode: true, supportsCompaction: true,
+        supportsModelSelection: false, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'codex', label: 'Codex CLI', kind: 'cli', implemented: true, available: true, enabled: true,
+        supportsTierRouting: false, supportsAutoEscalation: false, supportsResponseMode: false, supportsCompaction: false,
+        supportsModelSelection: true, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'full'],
+        defaultModel: 'gpt-6.3-astra', defaultEffort: 'medium',
+        models: [
+          { id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', defaultEffort: 'medium', supportedEfforts: ['low', 'medium', 'high'], contextWindow: 272000 },
+        ],
+      },
+      {
+        id: 'agy', label: 'Antigravity (AGY)', kind: 'cli', implemented: true, available: true, enabled: true,
+        supportsTierRouting: false, supportsAutoEscalation: false, supportsResponseMode: false, supportsCompaction: false,
+        supportsModelSelection: true, supportsEffortSelection: false, supportsExecuteWithPolicy: ['full'],
+        defaultModel: 'gemini-3-flash',
+        models: [
+          { id: 'gemini-3-flash', label: 'Gemini 3 Flash', contextWindow: 1000000 },
+        ],
+      },
+    ],
+  });
+  data.set('/v1/plugins/agents/limits?backendId=agy&modelId=gemini-3-flash', {
+    schemaVersion: 1,
+    snapshots: [{
+      schemaVersion: 1, source: 'agy', scope: 'runner', enforcement: 'advisory', backendId: 'agy',
+      status: 'unavailable', stale: false, windows: [], code: 'limits_not_checked',
+    }],
+    effective: { state: 'unknown', bottlenecks: [] },
+  });
+  data.set('/v1/plugins/agents/limits?backendId=codex&modelId=gpt-6.3-astra', {
+    schemaVersion: 1,
+    snapshots: [{
+      schemaVersion: 1, source: 'codex', scope: 'runner', enforcement: 'advisory', backendId: 'codex',
+      status: 'unsupported', stale: false, windows: [], code: 'limits_unsupported',
+    }],
+    effective: { state: 'unknown', bottlenecks: [] },
+  });
+
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('AGY'));
+  await waitFor(() => expect(resolveAgyRefresh).toBeTypeOf('function'));
+
+  await user.click(screen.getByText('Codex'));
+  await act(async () => {
+    resolveAgyRefresh({
+      schemaVersion: 1,
+      snapshots: [
+        {
+          schemaVersion: 1, source: 'agy', scope: 'runner', enforcement: 'advisory', backendId: 'agy', modelGroup: 'gemini',
+          status: 'ok', stale: false,
+          windows: [{ id: 'weekly', metric: 'provider-capacity', period: 'unknown', balance: { kind: 'percentage', remainingPercent: 34 } }],
+        },
+        {
+          schemaVersion: 1, source: 'agy', scope: 'runner', enforcement: 'advisory', backendId: 'agy', modelGroup: 'claude-gpt',
+          status: 'ok', stale: false,
+          windows: [{ id: 'weekly', metric: 'provider-capacity', period: 'unknown', balance: { kind: 'percentage', remainingPercent: 90 } }],
+        },
+      ],
+      effective: { state: 'available', bottlenecks: [{ source: 'agy', scope: 'runner', windowId: 'weekly', modelGroup: 'gemini', remainingPercent: 34 }] },
+    });
+  });
+
+  expect(screen.getByText('Provider does not report remaining quota.')).toBeInTheDocument();
+  expect(screen.queryByText('Limits · Antigravity (AGY)')).toBeNull();
+  expect(screen.queryByText('Gemini')).toBeNull();
+  expect(screen.queryByText('Claude & GPT')).toBeNull();
+  expect(screen.queryByText('34%')).toBeNull();
+});
+
+// case: S-495.2, S-495.8
+it('renders inline plugin surfaces via UISurfaceSlot and inserts draft text without auto-sending', async () => {
+  const { StudioSurfaceHostProvider } = await import('@kb-labs/sdk/studio');
+  const surface = {
+    schema: 'kb.studio-surface/1' as const,
+    instanceId: 'agent-desk:br_1',
+    provider: 'plugin' as const,
+    ownerId: '@kb-labs/agent-desk',
+    surfaceId: 'agent-desk.session-card',
+    propsVersion: 1,
+    placement: 'inline' as const,
+    props: { sessionId: 'br_1', url: 'http://localhost:3040/p/agent' },
+    fallback: { title: 'Agent Desk', summary: 'http://localhost:3040/p/agent' },
+  };
+  data.set(base + '/turns', {
+    turns: [{
+      id: 'assistant-surface',
+      type: 'assistant',
+      sequence: 2,
+      startedAt: stamp,
+      completedAt: stamp,
+      status: 'completed',
+      metadata: { agentId: 'orchestrator', runId },
+      steps: [
+        {
+          id: 'tool-1',
+          type: 'tool_use',
+          timestamp: stamp,
+          toolName: 'agent-desk:open',
+          input: { url: 'http://localhost:3040/p/agent' },
+          status: 'done',
+          success: true,
+          metadata: { surfaces: [surface] },
+        },
+        { id: 'txt-1', type: 'text', timestamp: stamp, role: 'assistant', content: 'Opened browser session.' },
+      ],
+    }],
+    total: 1,
+  });
+  const user = userEvent.setup({ delay: null });
+  render(
+    <StudioSurfaceHostProvider renderSurface={({ descriptor, bridge }) => (
+      <div data-testid="mounted-surface">
+        <span>{descriptor.surfaceId}</span>
+        <button type="button" onClick={() => bridge?.insertDraft?.('Checked ' + String(descriptor.props.url))}>
+          Insert draft
+        </button>
+      </div>
+    )}>
+      <MemoryRouter initialEntries={['/p/agent?session=' + sessionId]}>
+        <AgentsPage />
+      </MemoryRouter>
+    </StudioSurfaceHostProvider>,
+  );
+  expect(await screen.findByTestId('mounted-surface')).toHaveTextContent('agent-desk.session-card');
+  await user.click(screen.getByRole('button', { name: 'Insert draft' }));
+  expect(composer()).toHaveValue('Checked http://localhost:3040/p/agent');
+  expect(mutate).not.toHaveBeenCalled();
+});
+
+// case: S-495.2
+it('docks multiple plugin surfaces as tabs inside RightInspector and switches cleanly', async () => {
+  const { StudioSurfaceHostProvider } = await import('@kb-labs/sdk/studio');
+  const surfaceA = {
+    schema: 'kb.studio-surface/1' as const,
+    instanceId: 'agent-desk:br_1',
+    provider: 'plugin' as const,
+    ownerId: '@kb-labs/agent-desk',
+    surfaceId: 'agent-desk.session-card',
+    propsVersion: 1,
+    placement: 'inline' as const,
+    props: { sessionId: 'br_1' },
+    fallback: { title: 'Stand Desktop' },
+  };
+  const surfaceB = {
+    schema: 'kb.studio-surface/1' as const,
+    instanceId: 'agent-desk:br_2',
+    provider: 'plugin' as const,
+    ownerId: '@kb-labs/agent-desk',
+    surfaceId: 'agent-desk.session-card',
+    propsVersion: 1,
+    placement: 'inline' as const,
+    props: { sessionId: 'br_2' },
+    fallback: { title: 'Stand Mobile' },
+  };
+  data.set(base + '/turns', {
+    turns: [{
+      id: 'assistant-multi-surface',
+      type: 'assistant',
+      sequence: 2,
+      startedAt: stamp,
+      completedAt: stamp,
+      status: 'completed',
+      metadata: { agentId: 'orchestrator', runId },
+      steps: [
+        {
+          id: 'tool-1',
+          type: 'tool_use',
+          timestamp: stamp,
+          toolName: 'agent-desk:open',
+          input: {},
+          status: 'done',
+          success: true,
+          metadata: { surfaces: [surfaceA, surfaceB] },
+        },
+        { id: 'txt-1', type: 'text', timestamp: stamp, role: 'assistant', content: 'Opened two sessions.' },
+      ],
+    }],
+    total: 1,
+  });
+  const user = userEvent.setup({ delay: null });
+  render(
+    <StudioSurfaceHostProvider renderSurface={({ descriptor, placement, bridge }) => {
+      const effectivePlacement = placement ?? descriptor.placement;
+      if (effectivePlacement === 'inspector') {
+        return (
+          <div data-testid="inspector-surface">
+            {descriptor.instanceId} ({effectivePlacement})
+          </div>
+        );
+      }
+      return (
+        <button type="button" onClick={() => bridge?.openInspector?.(descriptor)}>
+          Dock {descriptor.fallback?.title ?? descriptor.instanceId}
+        </button>
+      );
+    }}>
+      <MemoryRouter initialEntries={['/p/agent?session=' + sessionId]}>
+        <AgentsPage />
+      </MemoryRouter>
+    </StudioSurfaceHostProvider>,
+  );
+
+  await user.click(await screen.findByRole('button', { name: 'Dock Stand Desktop' }));
+  expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_1 (inspector)');
+
+  await user.click(screen.getByRole('button', { name: 'Dock Stand Mobile' }));
+  expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_2 (inspector)');
+
+  // Both widget tabs coexist in the unified browser tab strip
+  const widgetTabA = screen.getByRole('tab', { name: 'Stand Desktop' });
+  const widgetTabB = screen.getByRole('tab', { name: 'Stand Mobile' });
+  expect(widgetTabB).toHaveAttribute('aria-selected', 'true');
+  expect(widgetTabA).toHaveAttribute('aria-selected', 'false');
+
+  // Switch to always-visible core Changes tab in 1 click, then back to Stand Desktop widget tab
+  await user.click(screen.getByRole('tab', { name: 'Changes' }));
+  expect(screen.queryByTestId('inspector-surface')).toBeNull();
+  await user.click(widgetTabA);
+  expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_1 (inspector)');
+
+  // Close Stand Desktop tab — automatically falls back to Stand Mobile
+  const closeStandDesktopBtn = screen.getByRole('button', { name: 'Close Stand Desktop' });
+  await user.click(closeStandDesktopBtn);
+  expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_2 (inspector)');
+  expect(screen.queryByRole('tab', { name: 'Stand Desktop' })).toBeNull();
+});
+
+// case: S-484.11, S-484.12
+it('supports Tab completion in the floating command palette and opens an agent tab from ComposerDock', async () => {
+  data.set('/v1/plugins/agents/commands', { commands: createSlashCommandRegistry() });
+  data.set(base + '/turns', {
+    turns: [{
+      id: 'assistant-swarm',
+      type: 'assistant',
+      sequence: 2,
+      startedAt: stamp,
+      completedAt: null,
+      status: 'streaming',
+      metadata: { agentId: 'orchestrator', runId },
+      steps: [
+        { type: 'subagent', id: 's1', turnId: 's1', timestamp: stamp, agentName: 'Perf Scanner', task: 'Profile renders', status: 'running' },
+        { type: 'subagent', id: 's2', turnId: 's2', timestamp: stamp, agentName: 'Bundle Verifier', task: 'Build remote', status: 'failed', summary: 'Hex fallback found' },
+      ],
+    }],
+    total: 1,
+  });
+  const { user } = openChat();
+
+  // Floating command palette: Tab selects highlighted command; Escape dismisses without clearing draft
+  await user.type(composer(), '/comp');
+  expect(screen.getByRole('listbox', { name: 'Composer suggestions' })).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('listbox', { name: 'Composer suggestions' })).toBeNull();
+  expect(composer()).toHaveValue('/comp');
+  await user.type(composer(), 'a');
+  await user.keyboard('{Tab}');
+  expect(composer()).toHaveValue('/compact ');
+
+  // ComposerDock: click priority failing worker opens drill-down directly inside Runs tab
+  await user.click(screen.getByRole('button', { name: 'Bundle Verifier' }));
+  expect(await screen.findByRole('tab', { name: 'Runs' })).toHaveAttribute('aria-selected', 'true');
+  const inspectorEl = screen.getByRole('complementary', { name: 'Inspector' });
+  expect(within(inspectorEl).getByText('Bundle Verifier')).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('Hex fallback found');
+});
+
+// case: S-492.13
+it('never silently escalates Ask to Full access when selecting AGY and preserves unsent draft', async () => {
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        controlledReadOnly: true, supportsTierRouting: true, supportsAutoEscalation: true,
+        supportsResponseMode: true, supportsCompaction: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'agy', label: 'Antigravity (AGY)', kind: 'cli', implemented: true, available: true, enabled: true,
+        controlledReadOnly: false, supportsTierRouting: false, supportsAutoEscalation: false,
+        supportsResponseMode: false, supportsCompaction: false, supportsModelSelection: true,
+        supportsEffortSelection: false, supportsExecuteWithPolicy: ['full'],
+        models: [{ id: 'gemini-4-neon-medium', label: 'Gemini Neon (Medium)' }],
+      },
+    ],
+  });
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+
+  await user.type(composer(), 'Draft stays safe');
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('AGY'));
+
+  // P0 invariant: Tool access MUST stay on Ask, never silently escalate to Full.
+  expect(button('Tool access')).toHaveTextContent('Ask');
+  expect(button('Send')).toBeDisabled();
+  expect(composer()).toHaveValue('Draft stays safe');
+  expect(screen.getByText(/was kept unchanged/)).toBeVisible();
+  expect(button('Switch to Full access')).toBeVisible();
+  expect(button('Use KB Labs Native')).toBeVisible();
+});
+
+it('remembers explicit Full access choice for AGY across remounts without escalating Native', async () => {
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        controlledReadOnly: true, supportsTierRouting: true, supportsAutoEscalation: true,
+        supportsResponseMode: true, supportsCompaction: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'agy', label: 'Antigravity (AGY)', kind: 'cli', implemented: true, available: true, enabled: true,
+        controlledReadOnly: false, supportsTierRouting: false, supportsAutoEscalation: false,
+        supportsResponseMode: false, supportsCompaction: false, supportsModelSelection: true,
+        supportsEffortSelection: false, supportsExecuteWithPolicy: ['full'],
+        models: [{ id: 'gemini-4-neon-medium', label: 'Gemini Neon (Medium)' }],
+      },
+    ],
+  });
+  const first = render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('AGY'));
+  expect(button('Tool access')).toHaveTextContent('Ask');
+  expect(button('Switch to Full access')).toBeVisible();
+  await user.click(button('Switch to Full access'));
+  expect(button('Tool access')).toHaveTextContent('Full access');
+  expect(screen.queryByRole('button', { name: 'Switch to Full access' })).toBeNull();
+  first.unmount();
+
+  data.set('/v1/plugins/agents/sessions?limit=1000', {
+    sessions: [{ id: sessionId, name: 'AGY chat', backendId: 'agy' }],
+  });
+  const second = render(<MemoryRouter initialEntries={[`/p/agent?session=${sessionId}`]}><AgentsPage /></MemoryRouter>);
+  await waitFor(() => expect(button('Tool access')).toHaveTextContent('Full access'));
+  expect(screen.queryByRole('button', { name: 'Switch to Full access' })).toBeNull();
+  second.unmount();
+
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('AGY'));
+  expect(button('Tool access')).toHaveTextContent('Full access');
+
+  // Switching back to Native resets safely to Ask instead of leaking AGY's Full access.
+  await user.click(screen.getByText('Native'));
+  expect(button('Tool access')).toHaveTextContent('Ask');
+});

@@ -64,8 +64,14 @@ export function CommandPermissions() {
               <code style={inlineCodeStyle}>.</code>
               {t('commands.hintAfter', undefined, ' for the project root. Wildcards and risky commands cannot be saved.')}
             </UITypographyText>
-            <UIButton variant="primary" disabled={!command.trim() || busy || list.isError || list.isLoading}
-              onClick={() => void update()}>{t('commands.add', undefined, 'Add permission')}</UIButton>
+            <UIButton
+              variant="primary"
+              className={styles.primaryAction}
+              disabled={!command.trim() || busy || list.isError || list.isLoading}
+              onClick={() => void update()}
+            >
+              {t('commands.add', undefined, 'Add permission')}
+            </UIButton>
           </UIForm>
           {error && <UIAlert variant="error" showIcon message={error} />}
         </UIStack>

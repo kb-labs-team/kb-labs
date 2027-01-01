@@ -14,89 +14,58 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { z } from 'zod';
+import { toolError } from '../shared/tool-error.js';
 import type { Tool, ToolContext } from '../../types.js';
 import type { MemoryEntry, SessionEntry } from '../../../contracts/index.js';
 
-/**
- * Shared memory structure (persistent)
- */
-interface SharedMemory {
-  preferences: MemoryEntry[];
-  constraints: MemoryEntry[];
-  sessions: SessionEntry[];
-  projectContext: {
-    name: string;
-    description: string;
-    technologies: string[];
-    structure: string;
-  };
-}
+// Validate fields consumed by these tools. Preserve additional data written
+// by previous versions rather than silently dropping it when saving.
+const entry = z.looseObject({ content: z.string(), type: z.string().optional() });
+const sharedStore = z.looseObject({
+  preferences: z.array(entry).optional(),
+  constraints: z.array(entry).optional(),
+  facts: z.array(entry).optional(),
+  sessions: z.array(z.looseObject({
+    sessionId: z.string(), tasks: z.array(z.string()), learnings: z.string(),
+  })).default([]),
+  projectContext: z.looseObject({
+    name: z.string().default(''), description: z.string().default(''),
+    technologies: z.array(z.string()).default([]), structure: z.string().default(''),
+  }).prefault({}),
+}).transform(store => ({
+  ...store,
+  preferences: store.preferences ?? store.facts?.filter(f => f.type === 'user_preference') ?? [],
+  constraints: store.constraints ?? store.facts?.filter(f => f.type === 'constraint') ?? [],
+}));
 
-/**
- * Get memory file path
- * Uses .kb/memory/shared/ for cross-session persistent memory
- */
+type SharedMemory = z.output<typeof sharedStore>;
+
 function getMemoryPath(context: ToolContext): string {
-  // Use .kb/memory/shared/ for persistent memory across sessions
-  const memoryDir = path.join(context.workingDir, '.kb', 'memory', 'shared');
-  if (!fs.existsSync(memoryDir)) {
-    fs.mkdirSync(memoryDir, { recursive: true });
-  }
-  return path.join(memoryDir, 'memory.json');
+  return path.join(context.workingDir, '.kb', 'memory', 'shared', 'memory.json');
 }
 
-/**
- * Load shared memory from disk
- */
-function loadSharedMemory(context: ToolContext): SharedMemory {
-  const memoryPath = getMemoryPath(context);
-
-  const defaultMemory: SharedMemory = {
-    preferences: [],
-    constraints: [],
-    sessions: [],
-    projectContext: {
-      name: '',
-      description: '',
-      technologies: [],
-      structure: '',
-    },
-  };
-
-  if (!fs.existsSync(memoryPath)) {
-    return defaultMemory;
-  }
-
+function loadSharedMemory(context: ToolContext): SharedMemory | undefined {
   try {
-    const content = fs.readFileSync(memoryPath, 'utf-8');
-    const parsed = JSON.parse(content);
-
-    // Migration: convert old format (facts array) to new format
-    if (parsed.facts && Array.isArray(parsed.facts)) {
-      const preferences = parsed.facts.filter((f: MemoryEntry) => f.type === 'user_preference');
-      const constraints = parsed.facts.filter((f: MemoryEntry) => f.type === 'constraint');
-      return {
-        preferences,
-        constraints,
-        sessions: parsed.sessions || [],
-        projectContext: parsed.projectContext || defaultMemory.projectContext,
-      };
-    }
-
-    return {
-      ...defaultMemory,
-      ...parsed,
-    };
-  } catch {
-    return defaultMemory;
+    return sharedStore.parse(JSON.parse(fs.readFileSync(getMemoryPath(context), 'utf-8')));
+  } catch (error) {
+    // Only absence means an empty store. Never replace unreadable data.
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') { return sharedStore.parse({}); }
+    return undefined;
   }
 }
 
-/**
- * Save shared memory to disk
- */
+function unavailableMemory() {
+  return toolError({
+    code: 'SHARED_MEMORY_UNAVAILABLE', retryable: false,
+    message: 'Cannot read shared memory. The existing store was left untouched.',
+    hint: 'Check read permissions and the JSON structure of .kb/memory/shared/memory.json before retrying.',
+  });
+}
+
 function saveSharedMemory(context: ToolContext, memory: SharedMemory): void {
   const memoryPath = getMemoryPath(context);
+  fs.mkdirSync(path.dirname(memoryPath), { recursive: true });
   fs.writeFileSync(memoryPath, JSON.stringify(memory, null, 2), 'utf-8');
 }
 
@@ -144,6 +113,7 @@ export function createMemoryGetTool(context: ToolContext): Tool {
     executor: async (input: Record<string, unknown>) => {
       const sessionId = input.sessionId as string | undefined;
       const memory = loadSharedMemory(context);
+      if (!memory) { return unavailableMemory(); }
       const canonicalSession = await loadCanonicalSessionMemory(context);
 
       // Format preferences
@@ -248,8 +218,9 @@ export function createMemoryPreferenceTool(context: ToolContext): Tool {
       const tags = input.tags as string[] | undefined;
 
       const memory = loadSharedMemory(context);
+      if (!memory) { return unavailableMemory(); }
 
-      const preference: MemoryEntry = {
+      const preference = {
         content,
         category: 'user_input',
         timestamp: new Date().toISOString(),
@@ -260,7 +231,7 @@ export function createMemoryPreferenceTool(context: ToolContext): Tool {
           scope: 'project',
           tags,
         },
-      };
+      } satisfies MemoryEntry;
 
       memory.preferences.push(preference);
 
@@ -306,12 +277,14 @@ export function createMemoryConstraintTool(context: ToolContext): Tool {
       const content = input.content as string;
 
       if (context.sessionMemory) {
+        if (!loadSharedMemory(context)) { return unavailableMemory(); }
         await context.sessionMemory.recordConstraint(content);
       }
-
+      // Load again after the asynchronous session update to preserve intervening writes.
       const memory = loadSharedMemory(context);
+      if (!memory) { return unavailableMemory(); }
 
-      const constraint: MemoryEntry = {
+      const constraint = {
         content,
         category: 'project_rules',
         timestamp: new Date().toISOString(),
@@ -321,7 +294,7 @@ export function createMemoryConstraintTool(context: ToolContext): Tool {
           source: 'user',
           scope: 'project',
         },
-      };
+      } satisfies MemoryEntry;
 
       memory.constraints.push(constraint);
 
@@ -618,13 +591,14 @@ export function createSessionSaveTool(context: ToolContext): Tool {
       const learnings = input.learnings as string;
 
       const memory = loadSharedMemory(context);
+      if (!memory) { return unavailableMemory(); }
 
-      const session: SessionEntry = {
+      const session = {
         sessionId,
         timestamp: new Date().toISOString(),
         tasks,
         learnings,
-      };
+      } satisfies SessionEntry;
 
       memory.sessions.push(session);
 

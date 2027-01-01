@@ -112,8 +112,10 @@ describe('engine e2e: plugin/base block', () => {
     )!;
     // The generated plugin is one package and depends on the public SDK.
     const packageJson = JSON.parse(entryPkg.contents);
-    expect(packageJson.dependencies['@kb-labs/sdk']).toBe('^2.18.0');
-    expect(Object.values(packageJson.dependencies)).not.toContain('workspace:*');
+    expect(packageJson.peerDependencies['@kb-labs/sdk']).toBe('^2.18.0');
+    expect(packageJson.devDependencies['@kb-labs/sdk']).toBe('^2.18.0');
+    expect(Object.values(packageJson.dependencies ?? {})).not.toContain('workspace:*');
+    expect(Object.keys(packageJson.dependencies ?? {}).filter((k) => k.startsWith('@kb-labs/'))).toEqual([]);
   });
 
   it('composes blocks: base + cli + rest + contracts', async () => {

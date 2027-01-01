@@ -26,9 +26,64 @@
   padding-top: 8px;
 }
 
+.moreToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.moreToggleLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.moreDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--text-primary);
+}
+
+.moreBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.runnerLockedRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.runnerLockedTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.runnerLockedValue {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.runnerLockedHint {
+  font-size: 11.5px;
+}
+
 .composerSettingsLabel {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .composerSegmented {
@@ -43,6 +98,13 @@
 
 .switchLabel {
   font-size: 13px;
+}
+
+.switchLabelWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: help;
 }
 
 .modalGrid {
@@ -81,6 +143,10 @@
   overflow-y: auto;
 }
 
+.mainSession {
+  overflow: hidden;
+}
+
 .mainCentered {
   justify-content: safe center;
 }
@@ -88,8 +154,9 @@
 .chatHeader {
   width: 100%;
   max-width: 840px;
+  height: 48px;
   margin: 0 auto;
-  padding: 12px 20px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -99,10 +166,18 @@
   border-bottom: 1px solid var(--border-hairline, var(--border-primary));
 }
 
+.chatTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
 .chatTitle {
   margin: 0;
   min-width: 0;
-  flex: 1 1 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -111,6 +186,24 @@
   line-height: 22px;
   font-weight: 600;
   letter-spacing: -0.015em;
+}
+
+.chatScopeBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chatHeaderActions {
@@ -124,6 +217,7 @@
   flex: 1;
   min-height: 0;
   position: relative;
+  overflow: hidden;
 }
 
 .transcriptScroll {
@@ -132,58 +226,54 @@
 }
 
 .transcriptInner {
-  max-width: 860px;
+  max-width: 840px;
   margin: 0 auto;
   width: 100%;
+  padding-bottom: 64px;
+  box-sizing: border-box;
 }
 
 .jumpWrap {
   position: absolute;
-  bottom: 12px;
-  right: 20px;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  pointer-events: auto;
+}
+
+.jumpButton {
+  background: var(--bg-elevated, var(--bg-secondary));
+  border: 1px solid var(--border-control, var(--border-primary));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
 }
 
 .heroSection {
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-  padding: 24px 20px 16px;
+  padding: 20px 20px 24px;
   box-sizing: border-box;
   flex-shrink: 0;
-}
-
-.heroEyebrow {
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 14px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-tertiary);
-  margin-bottom: 8px;
+  text-align: center;
 }
 
 .heroTitle {
   margin: 0;
   color: var(--text-primary);
-  font-size: 24px;
-  line-height: 30px;
+  font-size: 26px;
+  line-height: 32px;
   font-weight: 600;
   letter-spacing: -0.025em;
   font-family: var(--font-heading);
 }
 
-.heroSubtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
-  line-height: 19px;
-  color: var(--text-secondary);
-}
-
 .queueSection {
-  max-width: 860px;
+  max-width: 840px;
   margin: 0 auto;
   width: 100%;
   padding: 8px 20px;
+  box-sizing: border-box;
 }
 
 .queueItem {
@@ -198,10 +288,11 @@
 }
 
 .statusBar {
-  max-width: 860px;
+  max-width: 840px;
   margin: 0 auto;
   width: 100%;
   padding: 0 20px;
+  box-sizing: border-box;
 }
 
 .composerOuter {
@@ -209,11 +300,11 @@
 }
 
 .composerOuterSession {
-  padding: 0 clamp(12px, 2vw, 20px) 18px;
+  padding: 0 clamp(12px, 2vw, 20px) calc(16px + env(safe-area-inset-bottom, 0px));
 }
 
 .composerOuterCompact {
-  padding: 0 clamp(12px, 2vw, 20px) 52px;
+  padding: 0 clamp(12px, 2vw, 20px) calc(16px + env(safe-area-inset-bottom, 0px));
 }
 
 .composerOuterNew {
@@ -233,11 +324,23 @@
   max-width: 720px;
 }
 
+.composerStage {
+  position: relative;
+}
+
 .composerShell {
-  border-radius: 12px;
+  border-radius: 16px;
+  border: 1px solid var(--border-hairline-strong, var(--border-primary));
   background: var(--bg-secondary);
   transition: border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
   overflow: hidden;
+  position: relative;
+  z-index: 20;
+}
+
+.composerShellWithDock {
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
 }
 
 .attachmentsRow {
@@ -261,23 +364,38 @@
 
 .composerInput {
   resize: none;
-  padding: 14px 16px 6px;
+  padding: 16px 18px 8px;
   border: none;
   box-shadow: none;
   outline: none;
   font-size: 14px;
+  line-height: 1.5;
 }
 
-.suggestionsBox {
-  margin: 0 10px 8px;
-  max-height: min(240px, 35dvh);
+/* Floating L3 command palette anchored above composer */
+.suggestionsFloat {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: min(100%, 540px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--bg-elevated, var(--bg-secondary));
+  backdrop-filter: none;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2), 0 2px 8px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.suggestionsList {
+  max-height: min(280px, 38dvh);
   overflow-y: auto;
-  border-radius: 8px;
-  padding: 4px;
+  padding: 5px;
 }
 
 .suggestionsGroupLabel {
-  padding: 5px 8px;
+  padding: 5px 8px 3px;
   font-size: 11px;
   font-weight: 600;
 }
@@ -288,17 +406,39 @@
   align-items: baseline;
   cursor: pointer;
   padding: 6px 8px;
-  border-radius: 5px;
+  border-radius: 6px;
 }
 
 .suggestionName {
+  font-family: var(--font-mono, monospace);
+  font-size: 12.5px;
   font-weight: 600;
+  flex-shrink: 0;
+}
+
+.suggestionHint {
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
   flex-shrink: 0;
 }
 
 .suggestionDesc {
   font-size: 12px;
-  overflow-wrap: anywhere;
+  margin-inline-start: auto;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.suggestionsFooter {
+  padding: 5px 10px;
+  border-top: 1px solid var(--border-primary);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  background: var(--bg-primary);
 }
 
 .composerToolbar {
@@ -306,8 +446,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 8px 10px;
-  border-top: 1px solid var(--border-hairline, var(--border-primary));
+  padding: 4px 10px 10px;
 }
 
 .toolbarLeft {
@@ -334,6 +473,11 @@
 .runnerSection {
   width: 100%;
   padding-top: 8px;
+}
+
+.runnerSectionTop {
+  width: 100%;
+  padding-bottom: 10px;
 }
 
 .cliRunnerHint {
@@ -376,45 +520,269 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 12px;
+  gap: 6px 8px;
+  padding: 8px 0 0;
 }
 
 .newChatControls {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
 }
 
-.composerHint {
-  font-size: 11.5px;
+.contextChipButton {
+  border: none;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
+}
+
+.contextChipButton:hover {
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+}
+
+.contextChipButton:focus-visible {
+  outline: 2px solid var(--border-control, var(--border-secondary));
+  outline-offset: 1px;
 }
 
 .starterSection {
   width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 14px 20px 24px;
+  padding: 20px clamp(12px, 2vw, 20px) 0;
   box-sizing: border-box;
 }
 
-.starterList {
-  display: flex;
-  flex-wrap: wrap;
+.starterGrid {
+  max-width: 720px;
+  margin: 0 auto;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
-.starterButton {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
+.starterCard {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 12px;
   border: 1px solid var(--border-hairline-strong, var(--border-primary));
-  background: var(--bg-secondary);
-  color: var(--text-secondary);
-  font-size: 12.5px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.surfaceBadgeInner {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+}
+
+.surfaceAttentionDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--warning-text);
+  flex-shrink: 0;
+}
+
+.surfaceAttentionDot[data-tone='failed'] {
+  background: var(--error-text);
+}
+
+.tabCountBadge {
+  font-size: 11px;
+  line-height: 15px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.swarmHeaderButton {
+  font-variant-numeric: tabular-nums;
+}
+
+.inspectorLabelText {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.starterCard:hover {
+  background: var(--bg-secondary);
+  border-color: var(--border-control, var(--border-secondary));
+}
+
+.starterCard:focus-visible {
+  outline: 2px solid var(--border-control, var(--border-secondary));
+  outline-offset: 1px;
+}
+
+.starterIcon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.starterText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.starterTitle {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.starterDesc {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.onboardingOuter {
+  width: 100%;
+  padding: 16px clamp(12px, 2vw, 20px) 24px;
+  box-sizing: border-box;
+}
+
+.onboardingInner {
+  max-width: 720px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.preflightBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+}
+
+.bannerText {
+  font-size: 12px;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.bannerCode {
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+.emptyHeroWrap {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 0 20px;
+  box-sizing: border-box;
+}
+
+.suggestionsBox {
+  background: var(--bg-elevated, var(--bg-secondary));
+  backdrop-filter: none;
+}
+
+@media (max-width: 639px) {
+  .starterGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .starterCard {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 767px) {
+  .suggestionsFloat {
+    width: 100%;
+  }
+
+  .suggestionsFooter {
+    display: none;
+  }
+
+  .suggestionDesc {
+    text-align: left;
+    margin-inline-start: 0;
+  }
+
+  .composerInput {
+    font-size: 16px;
+    padding: 12px 14px 6px;
+  }
+
+  .composerOuterSession,
+  .composerOuterCompact {
+    padding: 0 10px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .jumpWrap {
+    bottom: 12px;
+    right: 12px;
+  }
+
+  .heroTitle {
+    font-size: 22px;
+    line-height: 28px;
+  }
+
+  .chatHeader {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    padding: 8px 12px;
+    background: var(--bg-primary);
+  }
+
+  .inspectorLabelText {
+    display: none;
+  }
+}
+
+@media (max-width: 559px) {
+  .chatScopeBranch {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .enterHint {
+    display: none;
+  }
 }

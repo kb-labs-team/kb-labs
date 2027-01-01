@@ -44,3 +44,16 @@
   font-family: var(--font-mono, monospace);
   font-size: 12px;
 }
+
+.primaryAction {
+  background: var(--text-primary);
+  color: var(--bg-primary);
+  border-color: var(--text-primary);
+}
+
+.primaryAction:hover:not(:disabled) {
+  opacity: 0.9;
+  background: var(--text-primary);
+  color: var(--bg-primary);
+  border-color: var(--text-primary);
+}

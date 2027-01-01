@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthContext, type AuthState } from '@/auth/auth-provider';
+import { authClient } from '@/auth/shared-client';
 import { DataSourcesContext } from '@/providers/data-sources-provider';
 import type { DataSources, PlatformMcpProposal, PlatformMcpServerConfig } from '@kb-labs/studio-data-client';
 import { PlatformMcpPage } from '../platform-mcp-page';
@@ -45,6 +46,7 @@ function makeAuth(permissions: string[] = ['*']): AuthState {
 
 function renderPage(opts: {
   initialEntry?: string;
+  securedMode?: boolean;
   permissions?: string[];
   platformServers?: PlatformMcpServerConfig[];
   projectServers?: PlatformMcpServerConfig[];
@@ -122,7 +124,7 @@ function renderPage(opts: {
             url: `http://127.0.0.1:4020/api/v1/projects/${projectId ?? 'prj_demo'}/mcp`,
           }
         : undefined,
-    securedMode: false,
+    securedMode: opts.securedMode ?? false,
     mcpAuthRequired: true,
     canMintTokens: true,
     mcpPolicy: {
@@ -207,6 +209,54 @@ describe('PlatformMcpPage (ADR-0067 / S-374.3 / S-374.9 / S-413.2)', () => {
         },
       }),
     );
+  });
+
+  // case: S-374.19
+  it('requires explicit project permissions before binding the local built-in server', async () => {
+    const fetch = vi.spyOn(authClient, 'fetch').mockImplementation(async <T,>(path: string): Promise<T> => {
+      if (path === '/auth/token-profiles') { return { roles: [] } as T; }
+      if (path === '/v1/admin/rbac/catalog') { return { platformPermissions: ['workflow:read', '*'] } as T; }
+      if (path === '/auth/tokens') { return { bound: true, tokenRecord: {} } as T; }
+      throw new Error('Unexpected request');
+    });
+    try {
+      renderPage({
+        initialEntry: '/admin/platform/mcp?scope=project',
+        projectServers: [{
+          id: 'kb-labs', name: 'KB Labs', transport: 'http',
+          url: 'http://127.0.0.1:4020/api/v1/projects/prj_demo/mcp',
+          enabled: true, allowedTools: [],
+        }],
+      });
+      const open = await screen.findByRole('button', { name: 'Authorize built-in MCP' });
+      fireEvent.click(open);
+      expect((screen.getByRole('button', { name: 'Authorize' }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(fetch.mock.calls.some(([path]) => path === '/auth/tokens')).toBe(false);
+      fireEvent.click(open);
+      const permission = await screen.findByRole('checkbox', { name: /Workflow.*Read/i });
+      fireEvent.click(permission);
+      fireEvent.click(screen.getByRole('button', { name: 'Authorize' }));
+      await waitFor(() => expect(fetch).toHaveBeenCalledWith('/auth/tokens', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'KB Labs built-in MCP', purpose: 'mcp', allowedProjectIds: ['prj_demo'],
+          allowedPermissions: ['workflow:read'], expiresInDays: 30, delivery: 'builtin-mcp',
+        }),
+      }));
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  // case: S-374.19
+  it('does not offer local authorization on a secured host', async () => {
+    renderPage({
+      initialEntry: '/admin/platform/mcp?scope=project', securedMode: true,
+      projectServers: [{ id: 'kb-labs', name: 'KB Labs', transport: 'http', url: 'https://example.com/mcp', enabled: true, allowedTools: [] }],
+    });
+    await screen.findByText('KB Labs');
+    expect(screen.queryByRole('button', { name: 'Authorize built-in MCP' })).toBeNull();
   });
 
   // case: S-374.3

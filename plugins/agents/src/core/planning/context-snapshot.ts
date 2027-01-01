@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
+import { sessionDirectory } from './session-directory.js';
 import { randomUUID } from 'node:crypto';
 import type { LLMMessage, LLMTool } from '@kb-labs/sdk';
 import { ContextHistory, DEFAULT_CONTEXT_SETTINGS } from './context-history.js';
@@ -49,7 +50,10 @@ export function estimateRequestContext(input: RequestContextInput): ContextEstim
   let attributed = false;
   for (const message of input.messages) {
     if (message.role === 'system') {
-      if (!attributed && sections?.length && assembled && (message.content === assembled || message.content.startsWith(assembled + '\n\n'))) {
+      const instructionPath = message.metadata?.projectInstructionPath;
+      if (typeof instructionPath === 'string') {
+        add('instructions', instructionPath, message.content);
+      } else if (!attributed && sections?.length && assembled && (message.content === assembled || message.content.startsWith(assembled + '\n\n'))) {
         attributed = true;
         sections.forEach((section, index) => add(section.kind, section.name,
           section.text + (index < sections.length - 1 ? '\n\n' : '')));
@@ -98,8 +102,7 @@ export function estimateRequestContext(input: RequestContextInput): ContextEstim
 }
 
 function snapshotPath(root: string, sessionId: string): string {
-  if (!/^[a-zA-Z0-9_-]{1,200}$/.test(sessionId)) { throw new Error('Invalid session ID'); }
-  return join(resolve(root), '.kb', 'agents', 'sessions', sessionId, 'context-snapshots.json');
+  return join(sessionDirectory(root, sessionId), 'context-snapshots.json');
 }
 function locks(): Map<string, Promise<void>> {
   const global = globalThis as Record<string, unknown>;

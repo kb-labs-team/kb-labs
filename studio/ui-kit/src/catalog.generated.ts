@@ -3944,6 +3944,38 @@ export const uiKitCatalog: UIComponentManifest[] = [
         ]
       },
       {
+        "name": "hideAdd",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Hide the default add (+) button when variant=\"card\" with onEdit",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "tabBarExtraContent",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Extra content rendered in the tab bar (e.g. actions)",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "tabBarStyle",
+        "type": "CSSProperties | undefined",
+        "required": false,
+        "description": "Inline style overrides for the tab bar",
+        "kind": "json",
+        "options": []
+      },
+      {
+        "name": "tabBarGutter",
+        "type": "number | undefined",
+        "required": false,
+        "description": "Gap between tabs in pixels",
+        "kind": "number",
+        "options": []
+      },
+      {
         "name": "onChange",
         "type": "((activeKey: string) => void) | undefined",
         "required": false,
@@ -4457,6 +4489,22 @@ export const uiKitCatalog: UIComponentManifest[] = [
     "source": "overlay/UIPopover.tsx",
     "props": [
       {
+        "name": "scrollable",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Clamp popover height to available viewport space and scroll body when overflowing. Defaults to true.",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "maxHeight",
+        "type": "string | number | undefined",
+        "required": false,
+        "description": "Optional explicit max height cap (still clamped to the visible viewport).",
+        "kind": "number",
+        "options": []
+      },
+      {
         "name": "title",
         "type": "ReactNode | RenderFunction",
         "required": false,
@@ -4549,7 +4597,7 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "name": "arrow",
         "type": "boolean | undefined",
         "required": false,
-        "description": "Show arrow",
+        "description": "Show arrow. Default: false",
         "kind": "boolean",
         "options": []
       },
@@ -4574,10 +4622,18 @@ export const uiKitCatalog: UIComponentManifest[] = [
         "options": []
       },
       {
+        "name": "onlyWhenTruncated",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Only show tooltip when the wrapped trigger element overflows its box (scrollWidth > clientWidth or scrollHeight > clientHeight)",
+        "kind": "boolean",
+        "options": []
+      },
+      {
         "name": "mouseEnterDelay",
         "type": "number | undefined",
         "required": false,
-        "description": "Delay before showing tooltip on hover (seconds). Default: 0.3",
+        "description": "Delay before showing tooltip on hover (seconds). Default: 0.45",
         "kind": "number",
         "options": []
       },

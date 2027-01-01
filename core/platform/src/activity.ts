@@ -68,6 +68,12 @@ export interface ActivityInteraction {
   humanOnly?: boolean;
   /** Requires a verified human session or the local Studio operator. */
   operatorOnly?: boolean;
+  /**
+   * Optional bounded Studio surface descriptor owned strictly by the publishing
+   * plugin (`surface.ownerId === owner`, machine actor). Redacted from listings
+   * and change streams; returned from `activity.read` only while open and enabled.
+   */
+  surface?: Record<string, unknown>;
   status: 'open' | 'accepted' | 'expired';
   version: number;
 }
@@ -201,6 +207,121 @@ function stable(v: unknown): string {
   if (object(v)) { return '{' + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}'; }
   return JSON.stringify(v) ?? 'null';
 }
+const MAX_SURFACE_BYTES = 65_536;
+const MAX_SURFACE_DEPTH = 8;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const SURFACE_PLACEMENTS = new Set(['inline', 'inspector', 'both']);
+
+function isPlainObject(v: unknown): v is Obj {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) { return false; }
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function assertSafeBoundedJson(value: unknown, depth: number, seen: Set<object>): void {
+  if (depth > MAX_SURFACE_DEPTH) {
+    invalid('Surface descriptor exceeds maximum nesting depth.');
+  }
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') { return; }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) { invalid('Surface descriptor contains a non-finite number.'); }
+    return;
+  }
+  if (value === null || typeof value !== 'object') {
+    return invalid('Surface descriptor must contain only JSON-serializable values.');
+  }
+  if (seen.has(value)) {
+    return invalid('Surface descriptor contains a cyclic reference.');
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        assertSafeBoundedJson(item, depth + 1, seen);
+      }
+    } else if (isPlainObject(value)) {
+      for (const key of Object.keys(value)) {
+        if (FORBIDDEN_KEYS.has(key)) {
+          return invalid('Surface descriptor contains a forbidden property key.');
+        }
+        assertSafeBoundedJson(value[key], depth + 1, seen);
+      }
+    } else {
+      return invalid('Surface descriptor must contain only plain objects and arrays.');
+    }
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function surfaceString(value: unknown, name: string): string {
+  if (typeof value !== 'string' || value.trim().length === 0 || value.length > 256) {
+    return invalid(`surface.${name} must be a non-empty string (<= 256 chars).`);
+  }
+  return value.trim();
+}
+
+/**
+ * Validate an opaque bounded `kb.studio-surface/1` descriptor without importing
+ * `@kb-labs/plugin-contracts`. Runs BEFORE idempotency hashing to prevent cycles,
+ * deep recursion, prototype pollution, oversized payloads, and cross-producer spoofing.
+ */
+function validateActivitySurface(
+  value: unknown,
+  actor: { actorId: string; actorType: ActivityContext['actorType'] },
+): Record<string, unknown> {
+  if (!isPlainObject(value)) {
+    return invalid('surface must be a plain object.');
+  }
+  assertSafeBoundedJson(value, 0, new Set());
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    return invalid('surface must be JSON-serializable.');
+  }
+  if (Buffer.byteLength(serialized, 'utf8') > MAX_SURFACE_BYTES) {
+    return invalid('surface descriptor exceeds maximum size (64 KB).');
+  }
+  if (value.schema !== 'kb.studio-surface/1') {
+    return invalid('surface.schema must be "kb.studio-surface/1".');
+  }
+  if (value.provider !== 'plugin') {
+    return invalid('surface.provider must be "plugin".');
+  }
+  const ownerId = surfaceString(value.ownerId, 'ownerId');
+  const surfaceId = surfaceString(value.surfaceId, 'surfaceId');
+  const instanceId = surfaceString(value.instanceId, 'instanceId');
+  if (typeof value.propsVersion !== 'number' || !Number.isSafeInteger(value.propsVersion) || value.propsVersion <= 0) {
+    return invalid('surface.propsVersion must be a positive integer.');
+  }
+  if (typeof value.placement !== 'string' || !SURFACE_PLACEMENTS.has(value.placement)) {
+    return invalid('surface.placement must be "inline", "inspector", or "both".');
+  }
+  if (!isPlainObject(value.props)) {
+    return invalid('surface.props must be a plain object.');
+  }
+  if (!isPlainObject(value.fallback) || typeof value.fallback.title !== 'string' || !value.fallback.title.trim()) {
+    return invalid('surface.fallback.title must be a non-empty string.');
+  }
+  if (actor.actorType !== 'machine' || ownerId !== actor.actorId) {
+    return fail('FORBIDDEN', 'Surface owner must match the authenticated publishing plugin.', 'Publish interactions with a surface owned by your own plugin.');
+  }
+  const cloned = JSON.parse(serialized) as Record<string, unknown>;
+  cloned.ownerId = ownerId;
+  cloned.surfaceId = surfaceId;
+  cloned.instanceId = instanceId;
+  return cloned;
+}
+
+function redactRecordForListing(record: ActivityVisibleRecord): ActivityVisibleRecord {
+  if (record.recordType === 'interaction' && record.surface !== undefined) {
+    const { surface: _omitted, ...rest } = record;
+    return rest;
+  }
+  return record;
+}
+
 const prefix = (kind: string) => kind + '-' + randomUUID();
 const iso = (n: number) => new Date(n).toISOString();
 const canAction = (s: ActivityStatus, a: ActivityAction): boolean =>
@@ -225,6 +346,9 @@ export class ActivityService {
     }
     const permission = activityPermissionForOperation(operation);
     await this.authorize(ctx, permission);
+    if (operation === 'activity.interaction.open' && input.surface !== undefined) {
+      validateActivitySurface(input.surface, ctx);
+    }
     if (!this.ready) {
       this.ready = this.docs.ensureCollection(COLLECTION, { indexes: [
         { path: ['scope', 'key'], unique: true }, { path: ['scope', 'category'] }, { path: ['scope', 'sequence'] },
@@ -329,9 +453,10 @@ export class ActivityService {
     };
     if (existing) { await tx.updateById<Row>(COLLECTION, existing.id, { $set: fields }); }
     else { await tx.insertOne<Row>(COLLECTION, { scope, key, category: 'record', createdSequence: meta.sequence, ...fields }); }
+    const transitionRecord = redactRecordForListing(record);
     const transition: ActivityTransition = {
       sequence: meta.sequence, recordType: record.recordType, recordId: record.id,
-      ...('version' in record ? { version: record.version } : {}), type, timestamp: iso(this.now()), data: record,
+      ...('version' in record ? { version: record.version } : {}), type, timestamp: iso(this.now()), data: transitionRecord,
     };
     await tx.insertOne<Row>(COLLECTION, {
       scope, key: 'transition:' + meta.sequence + ':' + record.id, category: 'transition',
@@ -463,13 +588,16 @@ export class ActivityService {
         if (input.choices !== undefined && (!Array.isArray(input.choices) || !input.choices.length || input.choices.length > 100)) { return invalid('Invalid choices.'); }
         if (input.kind === 'choice' && !Array.isArray(input.choices)) { return invalid('Choice requests require choices.'); }
         if (input.expiresAt !== undefined && (typeof input.expiresAt !== 'string' || !Number.isFinite(Date.parse(input.expiresAt)) || Date.parse(input.expiresAt) <= this.now())) { return invalid('Expiry must be a future timestamp.'); }
+        const surface = input.surface === undefined ? undefined : validateActivitySurface(input.surface, ctx);
         const request: ActivityInteraction = {
           recordType: 'interaction', id: prefix('req'), schemaVersion: 1, activityId: parent.id, owner: ctx.actorId,
           kind: input.kind as ActivityInteractionKind, prompt: text(input.prompt, 'prompt'), inputSchema: input.inputSchema,
           ...(Array.isArray(input.choices) ? { choices: input.choices } : {}),
           ...(typeof input.expiresAt === 'string' ? { expiresAt: iso(Date.parse(input.expiresAt)) } : {}),
           ...(input.operatorOnly === true ? { operatorOnly: true } : {}),
-          ...(input.humanOnly === true ? { humanOnly: true } : {}), status: 'open', version: 1,
+          ...(input.humanOnly === true ? { humanOnly: true } : {}),
+          ...(surface ? { surface } : {}),
+          status: 'open', version: 1,
         };
         await this.saveRecord(tx, scope, meta, request, 'interaction.opened');
         await this.notify(tx, scope, parent, 'interaction.opened', request.id);
@@ -742,7 +870,8 @@ export class ActivityService {
             : record.humanOnly && ctx.actorType !== 'human' ? 'A verified human identity is required.'
             : record.operatorOnly && ctx.actorType !== 'human' && !ctx.localOperator ? 'An operator decision is required.'
             : !permitted ? 'Permission required.' : !available ? 'Owner is unavailable.' : undefined;
-          return { record, actions: [], interactionAction: reason ? { enabled: false, reason } : { enabled: true } };
+          const visibleRecord = reason ? redactRecordForListing(record) : record;
+          return { record: visibleRecord, actions: [], interactionAction: reason ? { enabled: false, reason } : { enabled: true } };
         }
         if (record.recordType === 'activity') {
           const rows = await tx.find<Row>(COLLECTION, { scope, category: 'receipt', parentId: record.id });
@@ -787,7 +916,7 @@ export class ActivityService {
             if (!record || !this.matches(record, filter) || !await this.accessible(ctx, tx, scope, record)) { continue; }
             count++;
             if (skipped < offset) { skipped++; continue; }
-            if (records.length < pageSize) { records.push(this.present(record)); }
+            if (records.length < pageSize) { records.push(redactRecordForListing(this.present(record))); }
             else { hasMore = true; if (!child) { break; } }
           }
           if ((!child && hasMore) || rows.length < 200) { break; }
@@ -822,7 +951,7 @@ export class ActivityService {
           if (!record || !await this.accessible(ctx, tx, scope, record)) { continue; }
           const was = !!old && this.matches(old, token.filter);
           const is = !('removed' in transition.data) && this.matches(transition.data, token.filter);
-          if (is) { transitions.push({ ...transition, data: this.present(transition.data as ActivityVisibleRecord) }); }
+          if (is) { transitions.push({ ...transition, data: redactRecordForListing(this.present(transition.data as ActivityVisibleRecord)) }); }
           else if (was) { transitions.push({ ...transition, data: { id: transition.recordId, removed: true } }); }
         }
         const boundary = more ? batch[batch.length - 1]!.sequence : meta.sequence;

@@ -21,6 +21,23 @@ const write: ToolAuthorityRequest = {
 };
 describe('tool authority', () => {
   afterEach(() => { vi.restoreAllMocks(); });
+  // case: S-369.19
+  it('does not use a model to decide MCP execution when confirmation is missing or forbidden', async () => {
+    const remote = { name: 'record_lookup', capability: 'mcp', isMcp: true, readOnly: false, input: {} };
+    const classify = vi.fn(async () => ({ risk: 'low' as const, tokens: 1 }));
+    const confirm = vi.fn(async () => true);
+    expect(await authorizeTool(remote, 'auto', { classify })).toMatchObject({
+      allowed: false, reason: 'Confirmation unavailable',
+    });
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      expect((await authorizeTool({ ...remote, accessProfile: 'read-only' }, mode, { classify, confirm })).allowed).toBe(false);
+    }
+    expect((await authorizeTool({ ...remote, readOnly: true }, 'auto', { classify, confirm })).allowed).toBe(true);
+    expect((await authorizeTool(remote, 'full', { classify, confirm })).allowed).toBe(true);
+    expect(classify).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
   // case: S-369.12
   it('distinguishes failed delivery from a decline and hides transport details', async () => {
     const confirm = async () => { throw new Error('sensitive detail'); };
@@ -215,7 +232,8 @@ describe('tool authority', () => {
 
   // case: S-369.3
   // case: S-369.4
-  it.each(['approve', 'decline', 'expire'] as const)('executes only after a live human approval (%s)', async decision => {
+  // case: S-369.16
+  it.each(['approve', 'decline', 'expire', 'transient', 'interrupted', 'offline'] as const)('executes only after a live human approval (%s)', async decision => {
     let now = Date.now();
     vi.spyOn(Date, 'now').mockImplementation(() => now);
     const docs = new InMemoryDocumentDatabase();
@@ -238,30 +256,76 @@ describe('tool authority', () => {
         })).rejects.toMatchObject({ code: 'EXPIRED' });
       } else {
         await service.execute(human, 'activity.interaction.answer', {
-          id: request.id, expectedVersion: 1, answer: decision, requestKey: 'answer',
+          id: request.id, expectedVersion: 1, answer: decision === 'decline' ? 'decline' : 'approve', requestKey: 'answer',
         });
       }
       return request;
     });
+    const pull = vi.spyOn(activity, 'pullAnswers');
+    const timeout = Object.assign(new Error('IPC timeout'), { code: 'ETIMEDOUT' });
+    if (decision === 'interrupted') { pull.mockRejectedValueOnce(new Error('Read interrupted')); }
+    if (decision === 'transient') { pull.mockRejectedValueOnce(timeout); }
+    if (decision === 'offline') { pull.mockRejectedValue(timeout); }
     const execute = vi.fn();
     const onChange = vi.fn();
     const cwd = decision === 'decline' ? join(process.cwd(), 'src') : process.cwd();
-    const result = await authorizeTool({ name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: process.cwd(), input: { command: 'git status --short && echo --token private', cwd, value: 'private' } }, 'auto', {
+    const result = await authorizeTool({ name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: process.cwd(), input: { command: 'vitest run --maxWorkers=1 --reporter=verbose && node --input-type=module --token private', cwd, value: 'private' } }, 'auto', {
       classify: async () => ({ risk: 'uncertain', tokens: 4 }),
       confirm: createToolConfirmation(activity, async () => root.id, { projectId: 'project', runId: 'run', projectRoot: process.cwd() }, onChange),
     });
     expect(onChange.mock.calls.map(call => call[1])).toEqual([true, false]);
-    expect(onChange.mock.calls[0]![0].prompt).toContain('git status --short');
+    expect(onChange.mock.calls[0]![0].prompt).toContain('vitest run --maxWorkers=1 --reporter=verbose');
     expect(onChange.mock.calls[0]![0]).toMatchObject({
-      toolName: 'shell_exec', command: 'git status --short && echo --[REDACTED]', risk: 'uncertain',
+      toolName: 'shell_exec', command: 'vitest run --maxWorkers=1 --reporter=verbose && node --input-type=module --[REDACTED]', risk: 'uncertain',
     });
     expect(onChange.mock.calls[0]![0].cwd).toBe(decision === 'decline' ? cwd : undefined);
     expect(JSON.stringify(onChange.mock.calls)).not.toContain('private');
     expect(vi.mocked(activity.openInteraction).mock.calls[0]![0].prompt)
       .toBe('Allow a shell command? Review the command in the agent chat. Risk: uncertain.');
     if (result.allowed) { execute(); }
-    expect(execute).toHaveBeenCalledTimes(decision === 'approve' ? 1 : 0);
-    expect(result.allowed).toBe(decision === 'approve');
+    const accepted = decision === 'approve' || decision === 'transient' || decision === 'interrupted';
+    expect(execute).toHaveBeenCalledTimes(accepted ? 1 : 0);
+    expect(result.allowed).toBe(accepted);
+    expect(activity.openInteraction).toHaveBeenCalledTimes(1);
+    if (decision === 'transient' || decision === 'interrupted' || decision === 'offline') {
+      expect(pull).toHaveBeenCalledTimes(2);
+      expect(pull.mock.calls[0]).toEqual(pull.mock.calls[1]);
+    }
+    if (decision === 'offline') { expect(result.reason).toContain('could not read the answer'); }
     if (decision === 'expire') { expect(result.reason).toBe('Confirmation expired'); }
   });
+});
+
+// case: S-491.14
+it('explains unavailable shell confirmation without leaking input or changing the decision', async () => {
+  const { ConfirmationError } = await import('../../src/core/tools/tool-authority.js');
+  const shell = { name: 'shell_exec', readOnly: false, capability: 'shell', input: {command: 'private-input'} };
+  const denial = await authorizeTool(shell, 'ask', {
+    confirm: async () => { throw new ConfirmationError('unavailable for this run'); },
+  });
+  expect(denial.allowed).toBe(false);
+  expect(denial.reason).toContain('shell_exec did not run');
+  expect(denial.reason).toContain('permitted');
+  expect(denial.reason).not.toContain('private-input');
+  expect((await authorizeTool(shell, 'ask', {confirm: async () => false})).reason).toBe('Confirmation declined');
+});
+
+// case: S-491.15
+it('limits offline test permission to the scoped verifier and respects ask and hard denials', async () => {
+  const request = { name: 'verify_go', capability: 'verification', input: {}, readOnly: false, scopedVerification: true };
+  expect((await authorizeTool(request, 'auto')).allowed).toBe(true);
+  expect((await authorizeTool({ ...request, scopedVerification: false }, 'auto')).allowed).toBe(false);
+  expect((await authorizeTool({ ...request, hardDenied: true }, 'full')).allowed).toBe(false);
+  expect((await authorizeTool(request, 'ask', { confirm: async () => false })).allowed).toBe(false);
+  expect((await authorizeTool({ ...request, name: 'shell_exec', capability: 'shell' }, 'auto')).allowed).toBe(false);
+});
+
+// case: S-473.32
+it('uses the trusted scope of a fixed offline check and never a model-selected name or argument', async () => {
+  const request = { name: 'inspect_output', capability: 'verification', input: {}, readOnly: false, scopedVerification: true };
+  expect((await authorizeTool(request, 'auto')).allowed).toBe(true);
+  expect((await authorizeTool({...request, input: {target: 'other'}}, 'auto')).allowed).toBe(false);
+  expect((await authorizeTool({...request, isMcp: true}, 'auto')).allowed).toBe(false);
+  expect((await authorizeTool({...request, scopedVerification: false}, 'auto')).allowed).toBe(false);
+  expect((await authorizeTool(request, 'ask', {confirm: async () => false})).allowed).toBe(false);
 });

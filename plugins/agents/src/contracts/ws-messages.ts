@@ -112,6 +112,8 @@ export interface ConversationSnapshotMessage {
     activeRunId?: string;
     runStatus?: 'running' | 'stopping';
     recoveryStatus?: 'interrupted';
+    /** Persisted owner for matching late completions only. Does not grant control. */
+    interruptedRunId?: string;
     pendingMessages: PendingMessage[];
     queueRevision: number;
     /** Total turns in session */
@@ -240,6 +242,10 @@ export interface RunRequest {
   accessProfileId?: import('../core/tools/access-profile.js').ThreadAccessProfileId;
   /** Execution backend ID (`native` default; CLI vendors are local-mode only). */
   backendId?: import('../backends/types.js').AgentBackendId;
+  /** Optional explicit model ID for external CLI backends (e.g. `gpt-6.3-astra`). */
+  model?: string;
+  /** Optional explicit reasoning effort for external CLI backends (e.g. `medium`, `high`). */
+  backendEffort?: string;
   /** Verbose output */
   verbose?: boolean;
   /** LLM tier (small/medium/large) */

@@ -15,8 +15,10 @@ func Validate(value string) error {
 		return fmt.Errorf("Marketplace install spec is empty")
 	}
 	if index := strings.LastIndex(value, "@"); index > 0 {
-		if _, err := semrange.ParseVersion(value[index+1:]); err != nil {
-			return fmt.Errorf("Marketplace install spec must use an exact version: %w", err)
+		if selector := value[index+1:]; selector != "canary" {
+			if _, err := semrange.ParseVersion(selector); err != nil {
+				return fmt.Errorf("Marketplace install spec must use an exact version: %w", err)
+			}
 		}
 		value = value[:index]
 	}

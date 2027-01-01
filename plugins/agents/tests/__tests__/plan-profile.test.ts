@@ -15,6 +15,16 @@ describe('createPlanRuntimeProfile', () => {
     );
   });
 
+  // case: S-473.26
+  it('requires plan review only when producing a final plan', () => {
+    const research = createPlanRuntimeProfile();
+    expect(research.outputValidators).toHaveLength(0);
+    expect(research.completionPolicy?.requireValidatorsToPass).toBeFalsy();
+    const final = createPlanRuntimeProfile({ task: 'Review the migration plan' });
+    expect(final.outputValidators).toHaveLength(1);
+    expect(final.completionPolicy?.requireValidatorsToPass).toBe(true);
+  });
+
   it('provides a blocking validator for incomplete plans', async () => {
     const profile = createPlanRuntimeProfile({ task: 'Verify runtime profile architecture' });
     const validator = profile.outputValidators?.[0];
@@ -32,6 +42,31 @@ describe('createPlanRuntimeProfile', () => {
 
     expect(result?.verdict).toBe('block');
     expect(result?.rationale.length).toBeGreaterThan(0);
+  });
+
+  // case: S-473.38
+  it.each(['## Steps', '## Steps\n### Setup', '## Phase 1'])('maps only listed actions from %s', async heading => {
+    const task = 'Prepare the release';
+    const profile = createPlanRuntimeProfile({ task });
+    const actions = Array.from({ length: 22 }, (_, i) => 'Change src/file-' + i + '.ts');
+    const answer = [
+      '# Plan', '## Task', '- A goal', heading, ...actions.map((action, i) => (i + 1) + '. ' + action),
+      '~~~', '1. Just an example', '~~~', '## Risks', '### Mitigation', '- A risk',
+      '## Verification', '- Check only', '## Approval', '- Await approval',
+    ].join('\n');
+    const mapped = await profile.resultMappers![0]!.map({
+      state: null, answer, mode: 'assistant', task, workingDir: '/tmp/plan-profile-test', sessionId: 'draft',
+    });
+    expect(mapped?.taskResult?.plan?.phases.flatMap(p => p.steps.map(step => step.action))).toEqual(actions);
+  });
+
+  // case: S-473.38
+  it('does not turn caveats and checks into a plan when Steps is empty', async () => {
+    const profile = createPlanRuntimeProfile({ task: 'Review' });
+    const answer = '# Plan\n## Task\n- Read `src/file.ts`\n## Steps\n## Risks\n- Changes to `src/file.ts`\n## Verification\n- `npm test`';
+    expect(await profile.outputValidators![0]!.validate({
+      state: createKernelState('/tmp/plan-profile-test', 'plan', 'Review'), mode: 'assistant', answer,
+    })).toMatchObject({ verdict: 'block' });
   });
 
   it('maps final markdown into TaskResult.plan through the profile result mapper', async () => {
@@ -136,6 +171,23 @@ describe('createPlanRuntimeProfile', () => {
     expect(savedPlan.task).toBe(plan.task);
     expect(savedDoc).toContain('## Table of Contents');
     expect(savedDoc).toContain('Проверить архитектуру RuntimeProfile.');
+  });
+
+  // case: S-473.35
+  it('uses the explicit planning scope regardless of task language, examples or names', async () => {
+    const project = async (task: string) => {
+      const profile = createPlanRuntimeProfile({ task, complexity: 'medium' });
+      const state = createKernelState('/tmp/plan-profile-test', 'planning', task);
+      const prompt = await profile.promptProjectors![0]!.project({ state, messages: [] });
+      return { prompt, names: profile.toolPolicy?.allowedToolNames };
+    };
+    const local = await project('Проверь только текущий каталог.');
+    const quoted = await project('Do not scan all packages. A note quotes kb-labs-tools and agent-core runtime profile architecture.');
+    expect(quoted).toEqual(local);
+    expect(local.names).toEqual(expect.arrayContaining(['skill_read', 'plan_write', 'plan_validate']));
+    expect(local.names).not.toContain('task_submit');
+    const complex = createPlanRuntimeProfile({ task: 'План проверки', complexity: 'complex' });
+    expect(complex.toolPolicy?.allowedToolNames).toContain('task_submit');
   });
 
   it('uses a scoped tool policy for narrow planning tasks', () => {

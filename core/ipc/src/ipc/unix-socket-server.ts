@@ -25,7 +25,7 @@ import * as net from 'net';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
-import { withTransientEventBus } from '@kb-labs/core-platform';
+import { isTransientEventTopic, withTransientEventBus } from '@kb-labs/core-platform';
 import type { IPlatformAdapters } from '@kb-labs/core-platform';
 import type { AdapterCall, AdapterResponse, SerializableError } from '@kb-labs/core-platform/serializable';
 import { serialize, deserialize, IPC_PROTOCOL_VERSION, isEventBusSubscribe, isEventBusUnsubscribe } from '@kb-labs/core-platform/serializable';
@@ -37,6 +37,8 @@ import { createLLMCallOptions } from './llm-delta-options.js';
 export interface UnixSocketExecutionSession {
   platform: IPlatformAdapters;
   allowedAdapters: readonly string[];
+  /** Transient events are host-local and do not pass through the persistent adapter. */
+  allowTransientEvent?: (operation: 'publish' | 'subscribe', topic: string) => boolean;
 }
 
 export interface UnixSocketServerConfig {
@@ -96,6 +98,7 @@ export class UnixSocketServer {
   private clients = new Set<net.Socket>();
   private readonly subscriptions = new Map<net.Socket, Map<string, () => void>>();
   private readonly inFlight = new Map<net.Socket, Map<string, AbortController>>();
+  private readonly sessionSubscriptions = new WeakMap<UnixSocketExecutionSession, Set<() => void>>();
   private readonly executionSessions = new Map<string, UnixSocketExecutionSession>();
   private socketPath: string;
   private authToken?: string;
@@ -128,7 +131,12 @@ export class UnixSocketServer {
   }
 
   unregisterExecutionSession(token: string): void {
+    const session = this.executionSessions.get(token);
     this.executionSessions.delete(token);
+    if (session) {
+      for (const release of this.sessionSubscriptions.get(session) ?? []) { release(); }
+      this.sessionSubscriptions.delete(session);
+    }
   }
 
   /**
@@ -212,7 +220,8 @@ export class UnixSocketServer {
               if (!session) {
                 continue;
               }
-              if (isEventBusSubscribe(message) && !session.allowedAdapters.includes('eventBus')) {
+              if (isEventBusSubscribe(message) && (!session.allowedAdapters.includes('eventBus')
+                || (isTransientEventTopic(message.topic) && session.allowTransientEvent?.('subscribe', message.topic) === false))) {
                 continue;
               }
               const subscriptions = this.subscriptions.get(socket) ?? new Map<string, () => void>();
@@ -226,7 +235,15 @@ export class UnixSocketServer {
                     socket.write(JSON.stringify({ type: 'eventbus:push', subscriptionId, topic, payload: serialize(payload) }) + '\n', 'utf8');
                   }
                 });
-                subscriptions.set(subscriptionId, unsubscribe);
+                const releases = this.sessionSubscriptions.get(session) ?? new Set<() => void>();
+                this.sessionSubscriptions.set(session, releases);
+                const release = () => {
+                  releases.delete(release);
+                  subscriptions.delete(subscriptionId);
+                  unsubscribe();
+                };
+                releases.add(release);
+                subscriptions.set(subscriptionId, release);
               }
             } else if (this.isAuthorized(context)) {
               if (isEventBusSubscribe(message) && this.checkAdapterPermission('eventBus', context)) {
@@ -323,6 +340,7 @@ export class UnixSocketServer {
   private async handleCall(socket: net.Socket, call: AdapterCall): Promise<void> {
     const callContext = call.context as { authToken?: unknown; permissions?: { adapters?: readonly string[] } } | undefined;
     let targetPlatform = this.platform;
+    let allowTransientEvent: UnixSocketExecutionSession['allowTransientEvent'];
     if (this.requireExecutionSession) {
       const session = this.resolveExecutionSession(callContext);
       if (!session) {
@@ -355,6 +373,7 @@ export class UnixSocketServer {
         return;
       }
       targetPlatform = session.platform;
+      allowTransientEvent = session.allowTransientEvent;
     } else {
       if (!this.isAuthorized(callContext)) {
         const response: AdapterResponse = {
@@ -433,6 +452,10 @@ export class UnixSocketServer {
         })
       );
 
+      if (call.adapter === 'eventBus' && call.method === 'publish' && isTransientEventTopic(args[0])
+        && allowTransientEvent?.('publish', args[0]) === false) {
+        throw new Error('Transient event topic not allowed by execution session');
+      }
       if (call.adapter === 'llm' && (call.method === 'complete' || call.method === 'chatWithTools')) {
         args[1] = createLLMCallOptions(args[1], controller.signal, (delta) => {
           if (!socket.destroyed) { socket.write(JSON.stringify(delta) + '\n', 'utf8'); }

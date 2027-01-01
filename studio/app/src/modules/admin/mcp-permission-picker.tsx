@@ -217,6 +217,30 @@ export function normalizeCatalogPermissions(
   return out;
 }
 
+/** Check whether a caller permission set covers a specific candidate permission ID. */
+export function permissionSetCovers(granted: ReadonlySet<string>, candidate: string): boolean {
+  if (granted.has('*') || granted.has(candidate)) {
+    return true;
+  }
+  for (const perm of granted) {
+    if (perm.endsWith(':*') && candidate.startsWith(perm.slice(0, -1))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Narrow normalized catalog options to permissions the caller can legally delegate. */
+export function filterGrantablePermissions(
+  options: readonly NormalizedPermissionOption[],
+  granted: ReadonlySet<string> | null | undefined,
+): NormalizedPermissionOption[] {
+  if (!granted) {
+    return [...options];
+  }
+  return options.filter((opt) => permissionSetCovers(granted, opt.value));
+}
+
 export interface McpPermissionPickerProps {
   options: readonly NormalizedPermissionOption[];
   selected: readonly string[];

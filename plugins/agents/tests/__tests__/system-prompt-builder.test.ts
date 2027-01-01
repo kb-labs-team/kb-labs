@@ -20,21 +20,81 @@ describe('SystemPromptBuilder', () => {
   // Clear cache between tests to avoid stale static prompt
   beforeEach(() => clearSystemPromptCache());
 
+  // case: S-370.114
+  it('guides targeted exploration and grouped edits without assuming a project or specific grant', async () => {
+    const sections = await builder.buildWithSources(makeInput());
+    const core = sections.find(s => s.name === 'Core instructions')!.text;
+    expect(core).toContain('specific question');
+    expect(core).toContain('additionalFiles');
+    expect(core).toContain('additionalReplacements');
+    expect(core).toContain('within the tool');
+    expect(core).not.toMatch(/\.kb\/plugins|npm install|scaffold|review-queue/);
+  });
+
+  // case: S-370.115
+  it('distinguishes replacing whole files from retrying a failed check', async () => {
+    const core = (await builder.buildWithSources(makeInput()))[0]!.text;
+    expect(core).toContain('companion tests');
+    expect(core).toContain('reported location');
+    expect(core).toContain('unchanged inputs');
+  });
+
+  // case: S-370.101
+  it('distinguishes independent reads from dependent checks and approvals', async () => {
+    const prompt = await builder.build(makeInput());
+    expect(prompt).toContain('matching project skill before broad exploration');
+    expect(prompt).toContain('independent reads with known inputs together');
+    expect(prompt).toContain('use their results to choose any dependent checks');
+    expect(prompt).toContain('Do not mix reads with writes or approvals');
+  });
+
+  // case: S-374.14
+  it('only recommends active project tools and keeps the static prefix independent of selection', async () => {
+    const sections = await builder.buildWithSources(makeInput({
+      projectReadTools: ['project_preview'],
+    }));
+    const plain = await builder.buildWithSources(makeInput());
+    expect(sections[0]).toEqual(plain[0]);
+    expect(sections.map(s => s.text).join(' ')).toContain('project_preview');
+    expect(sections.map(s => s.text).join(' ')).not.toContain('Preview the requested project output.');
+    expect(plain.map(s => s.text).join(' ')).not.toContain('project_preview');
+  });
+
+  // case: S-370.92
   it('builds a prompt containing core rules', async () => {
     const prompt = await builder.build(makeInput());
     expect(prompt).toContain('Core rules');
-    expect(prompt).toContain('NEVER answer from memory');
+    expect(prompt).not.toContain('NEVER answer from memory');
+    expect(prompt).toContain('use its history, corrections and summaries');
+    expect(prompt).toContain('For claims about project state, check files or tools');
   });
 
+  // case: S-472.1
   it('includes delegation section for main agents', async () => {
     const prompt = await builder.build(makeInput({ isSubAgent: false }));
-    expect(prompt).toContain('tool_search for delegation');
+    expect(prompt).toContain('Delegate only when');
     expect(prompt).toContain('Delegation');
+  });
+
+  // case: S-472.2
+  it('encourages efficient evidence gathering while retaining verification', async () => {
+    const prompt = await builder.build(makeInput());
+    expect(prompt).toContain('independent reads with known inputs together');
+    expect(prompt).toContain('Reuse current evidence');
+    expect(prompt).toContain('Verify relevant changes');
+  });
+
+  // case: S-472.10
+  it('distinguishes defaults from observed project state', async () => {
+    const prompt = await builder.build(makeInput());
+    expect(prompt).toContain('For general advice, a relevant guide can suffice');
+    expect(prompt).toContain('For claims about project state, check files or tools');
   });
 
   it('excludes delegation section for sub-agents', async () => {
     const prompt = await builder.build(makeInput({ isSubAgent: true }));
     expect(prompt).not.toContain('# Delegation');
+    expect(prompt).toContain('completed, blocked, or failed');
   });
 
   it('includes session continuity note when session present', async () => {

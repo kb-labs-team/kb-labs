@@ -92,6 +92,18 @@ describe('RegistryPackageSource', () => {
     }
   });
 
+  // case: S-409.8
+  it('resolves an explicit canary selector using the Registry channel', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ status: 'not-found-unowned' })));
+    vi.stubGlobal('fetch', fetchMock);
+    await new RegistryPackageSource({ registryUrl: 'https://registry.test', signingPublicKey: 'key' })
+      .resolveIdentity('@kb-labs/agents@canary');
+    const url = new URL(String(fetchMock.mock.calls[0]?.[0]));
+    expect(url.searchParams.get('identity')).toBe('@kb-labs/agents');
+    expect(url.searchParams.get('channel')).toBe('canary');
+    expect(url.searchParams.has('version')).toBe(false);
+  });
+
   it('passes an exact requested version and preserves canonical Registry identity', async () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({
       status: 'found',

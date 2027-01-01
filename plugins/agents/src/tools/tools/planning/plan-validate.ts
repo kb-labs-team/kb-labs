@@ -21,6 +21,7 @@
 
 import type { Tool, ToolContext } from '../../types.js';
 import { useLLM } from '@kb-labs/sdk';
+import { PlanOutputValidator } from '../../../core/modes/plan-output-validator.js';
 
 const EVAL_SYSTEM_PROMPT = `You are a plan quality evaluator. Evaluate implementation plans written by AI agents.
 
@@ -71,60 +72,25 @@ ${task}
 ${planMarkdown}`;
 }
 
-/**
- * Parse the LLM response into a structured result string for the agent.
- * If parsing fails, returns the raw response — the agent can still read it.
- */
 const PASS_THRESHOLD = 0.55;
 
-function formatResult(raw: string, tier: string): string {
+function parseReview(raw: string) {
   const lines = raw.split('\n');
-  const get = (key: string): string => {
-    const line = lines.find(l => l.toUpperCase().startsWith(key.toUpperCase() + ':'));
-    return line?.slice(line.indexOf(':') + 1).trim() ?? '';
+  const feedback = lines.findIndex(line => line.trim().toUpperCase().startsWith('FEEDBACK:'));
+  const scores = feedback < 0 ? lines : lines.slice(0, feedback);
+  const dimensions = ['SPECIFICITY', 'ACTIONABILITY', 'COMPLETENESS', 'VERIFICATION'];
+  const values = dimensions.map(key => {
+    const matches = scores.filter(line => line.trimStart().toUpperCase().startsWith(key + ':'));
+    const value = matches[0]?.split(':').slice(1).join(':').trim();
+    return matches.length === 1 && value ? Number(value) : NaN;
+  });
+  if (!values.every(value => Number.isFinite(value) && value >= 0 && value <= 1)) { return undefined; }
+  const weights = [0.30, 0.35, 0.15, 0.20];
+  const score = values.reduce((sum, value, i) => sum + value * weights[i]!, 0);
+  return {
+    score, passed: score >= PASS_THRESHOLD,
+    feedback: feedback < 0 ? '' : lines.slice(feedback).join('\n').trim(),
   };
-
-  const specificity = parseFloat(get('SPECIFICITY') || '0');
-  const actionability = parseFloat(get('ACTIONABILITY') || '0');
-  const completeness = parseFloat(get('COMPLETENESS') || '0');
-  const verification = parseFloat(get('VERIFICATION') || '0');
-
-  // Compute composite score ourselves — don't trust LLM's SCORE or PASSED fields
-  const composite = specificity * 0.30 + actionability * 0.35 + completeness * 0.15 + verification * 0.20;
-  const passed = composite >= PASS_THRESHOLD;
-
-  // If all dimensions parsed as 0, the LLM likely hallucinated (wrong format)
-  if (specificity === 0 && actionability === 0 && completeness === 0 && verification === 0) {
-    return [
-      `⚠️ EVAL_ERROR — LLM returned unparseable response (${tier} tier)`,
-      '',
-      'Raw response (first 300 chars):',
-      raw.slice(0, 300),
-      '',
-      'ACTION: Try again with a different tier, or call report() if you believe the plan is ready.',
-    ].join('\n');
-  }
-
-  const feedbackIdx = raw.toUpperCase().indexOf('FEEDBACK:');
-  const feedback = feedbackIdx >= 0 ? raw.slice(feedbackIdx + 'FEEDBACK:'.length).trim() : '';
-
-  const status = passed ? '✅ PASSED' : '❌ FAILED';
-  const scoreBar = Math.round(composite * 10);
-  const bar = '█'.repeat(scoreBar) + '░'.repeat(10 - scoreBar);
-
-  return [
-    `${status} — score: ${composite.toFixed(2)} [${bar}] (threshold ${PASS_THRESHOLD}, ${tier} tier)`,
-    '',
-    `  specificity:   ${specificity.toFixed(2)}  (weight 0.30)`,
-    `  actionability: ${actionability.toFixed(2)}  (weight 0.35)`,
-    `  completeness:  ${completeness.toFixed(2)}  (weight 0.15)`,
-    `  verification:  ${verification.toFixed(2)}  (weight 0.20)`,
-    '',
-    ...(feedback ? ['─── Feedback ───', feedback, ''] : []),
-    passed
-      ? 'ACTION: Call report() with the plan — it is ready for user approval.'
-      : 'ACTION: Revise the plan addressing the feedback above, then call plan_validate again.\n        After 3 failed validations, call ask_user() with the plan and this feedback.',
-  ].join('\n');
 }
 
 export function createPlanValidateTool(context: ToolContext): Tool {
@@ -133,12 +99,14 @@ export function createPlanValidateTool(context: ToolContext): Tool {
       type: 'function' as const,
       function: {
         name: 'plan_validate',
-        description: `Evaluate a plan draft against quality criteria using an LLM judge.
+        description: context.planReview
+          ? 'Review the latest plan_write draft against the original request. Call without arguments. On success report a short handoff.'
+          : `Evaluate a plan draft against quality criteria using an LLM judge.
 Returns pass/fail, per-dimension scores, and concrete actionable feedback on what to fix.
 Call this after writing a plan draft, before calling report().
 If it fails, revise the plan based on the feedback and call plan_validate again.
 After 3 consecutive failures, call ask_user() with the plan and the feedback to escalate to the human.`,
-        parameters: {
+        parameters: context.planReview ? { type: 'object' as const, properties: {} } : {
           type: 'object' as const,
           properties: {
             task: {
@@ -160,9 +128,14 @@ After 3 consecutive failures, call ask_user() with the plan and the feedback to 
       },
     },
     executor: async (input: Record<string, unknown>) => {
-      const task = input.task as string;
-      const planMarkdown = input.plan_markdown as string;
-      const tier = (input.tier as string | undefined) ?? 'small';
+      const draft = context.planReview?.draft;
+      if (context.planReview && !draft) {
+        return { success: false, output: 'Save a draft with plan_write before requesting review.' };
+      }
+      if (draft) { draft.passed = false; }
+      const task = draft ? context.currentTask : typeof input.task === 'string' ? input.task : undefined;
+      const planMarkdown = draft ? draft.markdown : typeof input.plan_markdown === 'string' ? input.plan_markdown : undefined;
+      const tier = !draft && (input.tier === 'medium' || input.tier === 'large') ? input.tier : 'small';
 
       if (!task?.trim()) {
         return { success: false, output: 'ERROR: task is required — provide the original user request so the evaluator can judge plan relevance.' };
@@ -171,7 +144,13 @@ After 3 consecutive failures, call ask_user() with the plan and the feedback to 
         return { success: false, output: 'ERROR: plan_markdown is required — provide the full plan markdown to evaluate.' };
       }
 
-      const llm = useLLM({ tier: tier as 'small' | 'medium' | 'large' });
+      if (draft) {
+        const structural = new PlanOutputValidator().validate(planMarkdown);
+        if (!structural.passed) {
+          return { success: false, output: structural.summary, metadata: { passed: false } };
+        }
+      }
+      const llm = useLLM({ tier });
       if (!llm) {
         return { success: false, output: `ERROR: LLM tier "${tier}" is not available. Try a different tier or check platform configuration.` };
       }
@@ -182,14 +161,23 @@ After 3 consecutive failures, call ask_user() with the plan and the feedback to 
           maxTokens: 1500,
         });
 
-        const formatted = formatResult(response.content, tier);
-
-        // If plan passed, signal to report tool that validation is complete
-        if (formatted.startsWith('✅ PASSED') || formatted.startsWith('⚠️ EVAL_ERROR')) {
-          (context as unknown as Record<string, unknown>).planValidationPassed = true;
+        if (draft && context.planReview?.draft !== draft) {
+          return { success: false, output: 'Draft changed during review. Run plan_validate again.' };
         }
-
-        return { success: true, output: formatted };
+        const result = parseReview(response.content);
+        if (!result) {
+          return { success: false, output: 'Invalid plan review. Retry plan_validate before submitting.' };
+        }
+        if (draft) { draft.passed = result.passed; }
+        return {
+          success: result.passed,
+          output: [
+            (result.passed ? '✅ PASSED' : '❌ FAILED') + ' — score ' + result.score.toFixed(2),
+            result.feedback,
+            result.passed && draft ? 'Report a short handoff. The reviewed draft will be used.' : '',
+          ].filter(Boolean).join('\n'),
+          metadata: { passed: result.passed, score: result.score },
+        };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         return { success: false, output: `ERROR: LLM evaluation failed: ${message}` };

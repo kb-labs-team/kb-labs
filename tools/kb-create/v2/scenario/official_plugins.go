@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kb-labs/create/v2/contracts"
+
 	marketplaceinstallspec "github.com/kb-labs/create/v2/marketplace/install_spec"
 )
 
@@ -113,6 +115,26 @@ func ResolveOfficialPlugins(selection []string) ([]string, error) {
 		return nil, nil
 	}
 	return result, nil
+}
+
+// OfficialMarketplaceSpecsForChannel selects the matching release channel for
+// official plugin names produced by the scenario and wizard. Explicit versions
+// and non-official specs are preserved.
+func OfficialMarketplaceSpecsForChannel(specs []string, channel contracts.Channel) []string {
+	if channel != contracts.ChannelCanary {
+		return specs
+	}
+	official := make(map[string]bool, len(officialPlugins))
+	for _, plugin := range officialPlugins {
+		official[plugin.Spec] = true
+	}
+	result := append([]string(nil), specs...)
+	for i, spec := range result {
+		if official[spec] {
+			result[i] = spec + "@canary"
+		}
+	}
+	return result
 }
 
 // AppendUniqueMarketplaceSpecs returns a new slice combining base and extra

@@ -92,6 +92,7 @@ import {
   registerUserAuthRoutes,
   createUserRefreshFn,
   type UserAuthServiceForRoutes,
+  type UserAuthRouteDeps,
 } from "./auth/user-routes.js";
 import type { RegistryAuthorRateLimitConfig } from "./auth/registry-author-routes.js";
 import { registerExecuteRoutes } from "./execute/routes.js";
@@ -181,6 +182,7 @@ import type { HostRoutes } from "./host-routes.js";
  * the server can start without a documentDatabase adapter (degraded mode).
  */
 export interface UserAuthServerDeps {
+  bindBuiltinMcp?: UserAuthRouteDeps['bindBuiltinMcp'];
   userAuthService: UserAuthServiceForRoutes;
   users: UsersStore;
   memberships: MembershipsStore;
@@ -840,6 +842,7 @@ export async function createServer(
           securityAudit: userAuth.securityAudit,
           catalog: userAuth.catalog,
           projectExists: userAuth.projectExists,
+          bindBuiltinMcp: userAuth.bindBuiltinMcp,
         },
       );
     }

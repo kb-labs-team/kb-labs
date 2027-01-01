@@ -104,6 +104,7 @@ describe('VibeProxy provider errors', () => {
     await expect(stream.next()).rejects.toThrow('The mock provider is temporarily unavailable.');
   });
   // case: S-364.18
+  // case: S-370.15
   it('streams report answer deltas from a single tool request and retains the complete tool call', async () => {
     let source!: ReadableStreamDefaultController<Uint8Array>;
     const encoder = new TextEncoder();
@@ -116,7 +117,7 @@ describe('VibeProxy provider errors', () => {
       onTextDelta: (chunk: string) => chunks.push(chunk), streamToolText: { toolName: 'report', field: 'answer' } };
     const pending = adapter.chatWithTools([{ role: 'user', content: 'hello' }], options);
     const send = (payload: unknown) => source.enqueue(encoder.encode('data: ' + JSON.stringify(payload) + '\n\n'));
-    send({ type: 'message_start', message: { model: 'fixture-model', usage: { input_tokens: 3 } } });
+    send({ type: 'message_start', message: { model: 'fixture-model', usage: { input_tokens: 3, cache_read_input_tokens: 17, cache_creation_input_tokens: 2 } } });
     send({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'tool-1', name: 'report', input: {} } });
     send({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"answer":"Hello' } });
     await vi.waitFor(() => expect(chunks.join('')).toBe('Hello'));
@@ -127,7 +128,7 @@ describe('VibeProxy provider errors', () => {
     const response = await pending;
     expect(chunks.join('')).toBe('Hello world');
     expect(response.toolCalls?.[0]).toMatchObject({ id: 'tool-1', name: 'report', input: { answer: 'Hello world', confidence: 0.9 } });
-    expect(response.usage).toMatchObject({ promptTokens: 3, completionTokens: 5 });
+    expect(response.usage).toMatchObject({ promptTokens: 22, cacheReadTokens: 17, cacheWriteTokens: 2, completionTokens: 5 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
   // case: S-364.18
@@ -173,6 +174,7 @@ describe('VibeProxy provider errors', () => {
     expect(elapsedMs).toBeLessThan(100);
   });
 
+  // case: S-491.5
   it('combines options.systemPrompt with multiple system messages and merges consecutive tool results', async () => {
     const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({
       id: 'msg_2', type: 'message', role: 'assistant', model: 'fixture-model',
@@ -188,7 +190,7 @@ describe('VibeProxy provider errors', () => {
         { role: 'system', content: 'sys-2' },
         { role: 'user', content: 'run tools' },
         { role: 'assistant', content: '', toolCalls: [{ id: 't1', name: 'a', input: {} }, { id: 't2', name: 'b', input: {} }] },
-        { role: 'tool', toolCallId: 't1', content: 'res-1' },
+        { role: 'tool', toolCallId: 't1', content: 'Missing path', metadata: { isError: true } },
         { role: 'tool', toolCallId: 't2', content: 'res-2' },
       ],
       { tools: [], systemPrompt: 'opt-sys' },
@@ -200,7 +202,7 @@ describe('VibeProxy provider errors', () => {
     expect(payload.messages[2]).toEqual({
       role: 'user',
       content: [
-        { type: 'tool_result', tool_use_id: 't1', content: 'res-1' },
+        { type: 'tool_result', tool_use_id: 't1', content: 'Missing path', is_error: true },
         { type: 'tool_result', tool_use_id: 't2', content: 'res-2' },
       ],
     });
@@ -263,5 +265,60 @@ describe('VibeProxy provider errors', () => {
         { tools: [], streamToolText: { toolName: 'noop', field: 'answer' }, onTextDelta: () => {} },
       ),
     ).rejects.toThrow(/accumulated size/i);
+  });
+});
+
+describe('Messages input accounting', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // case: S-370.15
+  it.each([
+    [{ cache_read_input_tokens: 4084 }, 4087, 4084],
+    [{ cache_read_input_tokens: 21, cache_creation_input_tokens: 15 }, 39, 21],
+    [{}, 3, undefined],
+  ] as const)('counts each input component once for %j', async (extra, total, cached) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      model: 'fixture', content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn',
+      usage: { input_tokens: 3, output_tokens: 5, ...extra },
+    }))));
+    const adapter = new VibeProxyLLM({ model: 'fixture' });
+    const results = [await adapter.complete('test'),
+      await adapter.chatWithTools([{role: 'user', content: 'test'}], {tools: []})];
+    for (const result of results) {
+      expect(result.usage).toMatchObject({ promptTokens: total, cacheReadTokens: cached, completionTokens: 5 });
+    }
+  });
+});
+
+describe('Messages model selection', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // case: S-293.6
+  it('uses the selected effort for models routed through this adapter only', async () => {
+    const send = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify({
+      model: 'routed', content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn',
+      usage: { input_tokens: 3, output_tokens: 5 },
+    })));
+    vi.stubGlobal('fetch', send);
+    const config = { model: 'default', tierMapping: {
+      small: [{ model: 'compact' }],
+      medium: [{ model: 'balanced', adapter: manifest.id }],
+      large: [{ model: 'other', adapter: 'external' }, { model: 'deep' }],
+      extra: [{ model: 'unknown' }],
+    }};
+    const enabled = new VibeProxyLLM({ ...config, reasoningEffortSupported: true });
+    const disabled = new VibeProxyLLM(config);
+    for (const model of ['default', 'compact', 'balanced', 'deep']) {
+      expect(disabled.getProtocolCapabilities({ model }).reasoningEfforts).toEqual([]);
+      expect(enabled.getProtocolCapabilities({ model }).reasoningEfforts).toContain('high');
+      await enabled.chatWithTools([{role: 'user', content: 'hello'}], { model, tools: [], reasoningEffort: 'high' });
+      expect(JSON.parse(String(send.mock.lastCall?.[1]?.body))).toMatchObject({
+        model, output_config: { effort: 'high' },
+      });
+    }
+    for (const model of ['other', 'unknown', 'absent']) {
+      await expect(enabled.complete('hello', { model, reasoningEffort: 'medium' })).rejects.toThrow('reasoning effort');
+    }
+    expect(send).toHaveBeenCalledTimes(4);
   });
 });

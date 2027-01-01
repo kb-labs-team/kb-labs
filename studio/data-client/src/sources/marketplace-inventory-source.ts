@@ -46,6 +46,7 @@ export interface MarketplaceInstalledPackage {
   primaryKind?: string;
   provides?: string[];
   enabled: boolean;
+  permissions?: unknown;
   scope: 'platform' | 'project';
   displayName?: string;
   description?: string;

@@ -33,6 +33,41 @@ describe('RuntimeEngine', () => {
     await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
   });
 
+  // case: S-473.11
+  it('retains bounded observations across acknowledgement-only turns and replaces superseded reads', async () => {
+    const workingDir = await createTempDir();
+    const store = new SessionArtifactStore(workingDir);
+    const sessionId = 'note-session';
+    const start = async () => {
+      const runtime = new RuntimeEngine(new AgentSDK(), store);
+      await runtime.loadOrCreateKernel({sessionId, workingDir, mode: 'execute', task: 'Recall the observation'});
+      return runtime;
+    };
+    const rt = await start();
+    let count = 0;
+    const read = async (file: string, value: string, success = true) => {
+      const base = {runId: 'run', timestamp: new Date().toISOString(), toolCallId: 'read-' + (++count)};
+      await rt.recordEvent({...base, type: 'tool:start', data: {toolName: 'fs_read', input: {path:file}}} as AgentEvent);
+      await rt.recordEvent({...base, type: 'tool:end', data: {
+        toolName: 'fs_read', success, durationMs: 1, output: 'File: ' + file + '\nLines: 1-1 of 1\nend of file\n    1→' + value,
+        metadata: {filePath:file, readFrom:1, readTo:1, totalLines:1, contentHash: 'revision' + count},
+      }} as AgentEvent);
+    };
+    await read('notes.txt', 'first observation');
+    expect(await (await start()).projectPrompt([])).toContain('first observation');
+    await read('notes.txt', 'replacement observation');
+    await read('large.txt', 'line start ' + 'x'.repeat(5000) + 'unseen tail');
+    await read('.env', 'PRIVATE_DATA');
+    await read('settings.json', '{"password":"PRIVATE_DATA"}');
+    await read('other.txt', 'sk-' + 'Y'.repeat(42));
+    await read('failure.txt', 'failed observation', false);
+    const prompt = await (await start()).projectPrompt([]);
+    expect(prompt).toContain('replacement observation');
+    expect(prompt).toContain('line start');
+    expect(prompt).not.toMatch(/PRIVATE_DATA|first observation|unseen tail|failed observation|YYYYYYY|x{241}/);
+    expect(await new SessionArtifactStore(workingDir).loadKernelState('other-session')).toBeNull();
+  });
+
   it('persists kernel, turns, tool evidence and run handoff in canonical session artifacts', async () => {
     const workingDir = await createTempDir();
     const sdk = new AgentSDK();
@@ -279,7 +314,8 @@ describe('RuntimeEngine', () => {
     expect(prompt).toContain('shell_exec');
   });
 
-  it('can resolve direct file recall from persisted tool evidence without rereading files', async () => {
+  // case: S-370.104
+  it('makes file evidence available for recall without generating a terminal answer from tool history', async () => {
     const workingDir = await createTempDir();
     const sdk = new AgentSDK();
     sdk.registerTurnInterpreter({
@@ -347,9 +383,12 @@ describe('RuntimeEngine', () => {
       task: 'Which files did you inspect, exactly?',
     });
 
-    const directAnswer = await runtime.tryResolveDirectAnswer([]);
-    expect(directAnswer?.answer).toContain('plugins/kb-labs-agents/packages/agent-runtime/src/index.ts');
-    expect(directAnswer?.filesRead).toEqual(['plugins/kb-labs-agents/packages/agent-runtime/src/index.ts']);
+    const messages = [{ role: 'user' as const, content: 'Which files did you inspect, exactly?' }];
+    expect(await runtime.tryResolveDirectAnswer(messages)).toBeNull();
+    expect(await runtime.projectPrompt(messages)).toContain('plugins/kb-labs-agents/packages/agent-runtime/src/index.ts');
+    for (const content of ['Какие файлы ты читал и что нужно исправить?', 'What commands should we run next?']) {
+      expect(await runtime.tryResolveDirectAnswer([{role: 'user', content}])).toBeNull();
+    }
   });
 
   it('supports custom session recall resolvers via the SDK extension surface', async () => {
@@ -456,6 +495,44 @@ describe('RuntimeEngine', () => {
     expect(prompt).toContain('Primary ecosystem: php-ecosystem');
     expect(prompt).not.toContain('# Constraints');
     expect(runtime.getActiveProfile()?.runEvaluators?.[0]?.id).toBe('profile-evaluator');
+  });
+
+  // case: S-473.39
+  it('projects no available capabilities after disjoint profile constraints', async () => {
+    const workingDir = await createTempDir();
+    const sdk = new AgentSDK();
+    for (const name of ['filesystem', 'search'] as const) {
+      sdk.registerRuntimeProfile({
+        id: name, mode: 'autonomous', toolPolicy: { access: 'restricted', allowedCapabilities: [name] },
+      });
+    }
+    const runtime = new RuntimeEngine(sdk, new SessionArtifactStore(workingDir));
+    await runtime.loadOrCreateKernel({ sessionId: 'limits', workingDir, mode: 'execute', task: 'Review' });
+    expect(runtime.getActiveToolCapabilities()).toEqual([]);
+  });
+
+  // case: S-473.26
+  it.each(['missing', 'before', 'after'])('never persists a draft without required approval (%s)', async order => {
+    const workingDir = await createTempDir();
+    const sdk = new AgentSDK();
+    const requireApproval = () => sdk.registerRuntimeProfile({
+      id: 'required', mode: 'autonomous', completionPolicy: { requireValidatorsToPass: true },
+    });
+    if (order === 'before') { requireApproval(); }
+    sdk.registerRuntimeProfile({
+      id: 'delivery', mode: 'autonomous', completionPolicy: { requireReportTool: true },
+      outputValidators: order === 'missing' ? [] : [{
+        id: 'review', validate: () => ({ verdict: 'block', rationale: 'rejected' }),
+      }],
+    });
+    if (order !== 'before') { requireApproval(); }
+    const store = new SessionArtifactStore(workingDir);
+    const runtime = new RuntimeEngine(sdk, store);
+    const sessionId = 'combined-profile';
+    await runtime.loadOrCreateKernel({ sessionId, workingDir, mode: 'execute', task: 'Review' });
+    const result = await runtime.completeRun({ sessionId, mode: 'execute', summary: 'rejected draft' });
+    expect(result).toMatchObject({ blockedByPolicy: true, persisted: false });
+    expect(JSON.stringify(await store.loadKernelState(sessionId))).not.toContain('rejected draft');
   });
 
   it('runs profile-scoped completion validators and artifact writers in completeRun', async () => {

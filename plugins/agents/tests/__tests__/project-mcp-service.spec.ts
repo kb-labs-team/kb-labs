@@ -113,7 +113,7 @@ describe('project MCP settings', () => {
             data: {
               proposal: {
                 proposalId: p.id,
-                operation: p.action,
+                operation: p.operation,
                 serverId: p.serverId,
                 status: p.status,
                 createdAt: p.createdAt,
@@ -269,7 +269,7 @@ describe('project MCP settings', () => {
               data: {
                 proposal: {
                   proposalId: p.id,
-                  operation: p.action,
+                  operation: p.operation,
                   serverId: p.serverId,
                   status: p.status,
                   createdAt: p.createdAt,

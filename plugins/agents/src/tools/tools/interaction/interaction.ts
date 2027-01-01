@@ -5,6 +5,10 @@
 import * as readline from 'node:readline';
 import type { Tool, ToolContext } from '../../types.js';
 
+export function hasInteractiveTerminal(): boolean {
+  return Boolean(process.stdin.isTTY && process.stdout.isTTY && !process.env.CI);
+}
+
 /**
  * Ask user a question (interactive mode only)
  */
@@ -14,7 +18,7 @@ export function createAskUserTool(_context: ToolContext): Tool {
       type: 'function',
       function: {
         name: 'ask_user',
-        description: 'Ask the user a question and wait for their response. Use when you need clarification or additional information. In non-interactive mode, returns a default answer.',
+        description: 'Ask the user a question and wait for their response. Use when you need clarification or additional information.',
         parameters: {
           type: 'object',
           properties: {
@@ -30,15 +34,10 @@ export function createAskUserTool(_context: ToolContext): Tool {
     executor: async (input: Record<string, unknown>) => {
       const question = input.question as string;
 
-      // Check if running in interactive mode
-      const isInteractive =
-        process.stdin.isTTY && process.stdout.isTTY && !process.env.CI;
-
-      if (!isInteractive) {
-        // Non-interactive mode: return default answer
+      if (!hasInteractiveTerminal()) {
         return {
-          success: true,
-          output: `[Auto-answer] Question was: "${question}". Proceeding with default behavior.`,
+          success: false,
+          error: 'No interactive terminal. Ask in the final response and wait for an explicit user decision.',
         };
       }
 

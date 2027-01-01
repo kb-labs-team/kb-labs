@@ -39,6 +39,20 @@ const MAX_MCP_HTTP_BYTES = 2 * 1024 * 1024;
 const MAX_MCP_SSE_FRAME_BYTES = 512 * 1024;
 const MAX_MCP_SSE_FRAMES = 2_000;
 
+/** An upstream MCP server rejected authentication or authorization. */
+export class McpUpstreamAuthError extends Error {
+  constructor(readonly status: 401 | 403) {
+    super(`MCP server rejected access (HTTP ${status}).`);
+    this.name = "McpUpstreamAuthError";
+  }
+}
+
+function mcpHttpError(status: number, message: string): Error {
+  return status === 401 || status === 403
+    ? new McpUpstreamAuthError(status)
+    : new Error(message);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -331,7 +345,7 @@ async function discoverHttpMcp(
       }
       if (res.status < 200 || res.status >= 300) {
         res.body.destroy();
-        throw new Error(`MCP server responded with HTTP ${res.status}.`);
+        throw mcpHttpError(res.status, `MCP server responded with HTTP ${res.status}.`);
       }
       const text = await readStreamText(res.body);
       const parsed = parseJsonRpcResponseBody(text, headerValue(res.headers, "content-type") ?? "");
@@ -386,7 +400,7 @@ async function discoverSseMcp(
     });
     if (res.status < 200 || res.status >= 300) {
       res.body.destroy();
-      throw new Error(`SSE MCP server responded with HTTP ${res.status}.`);
+      throw mcpHttpError(res.status, `SSE MCP server responded with HTTP ${res.status}.`);
     }
 
     let buffer = "";
@@ -523,7 +537,7 @@ async function discoverSseMcp(
         if (id !== null) {
           pending.delete(id);
         }
-        throw new Error(`SSE MCP POST failed with HTTP ${postRes.status}.`);
+        throw mcpHttpError(postRes.status, `SSE MCP POST failed with HTTP ${postRes.status}.`);
       }
       return responsePromise;
     };
@@ -734,7 +748,7 @@ export async function executeHostMcpRpc(
       });
       if (sseRes.status < 200 || sseRes.status >= 300) {
         sseRes.body.destroy();
-        throw new Error(`SSE MCP server responded with HTTP ${sseRes.status}.`);
+        throw mcpHttpError(sseRes.status, `SSE MCP server responded with HTTP ${sseRes.status}.`);
       }
       const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
       let rawEndpointData: string | undefined;
@@ -859,7 +873,7 @@ export async function executeHostMcpRpc(
           if (id !== null) {
             pending.delete(id);
           }
-          throw new Error(`SSE MCP POST failed with HTTP ${postRes.status}.`);
+          throw mcpHttpError(postRes.status, `SSE MCP POST failed with HTTP ${postRes.status}.`);
         }
         return promise;
       };
@@ -904,7 +918,7 @@ export async function executeHostMcpRpc(
       }
       if (res.status < 200 || res.status >= 300) {
         res.body.destroy();
-        throw new Error(`MCP server responded with HTTP ${res.status}.`);
+        throw mcpHttpError(res.status, `MCP server responded with HTTP ${res.status}.`);
       }
       const text = await readStreamText(res.body);
       const parsed = parseJsonRpcResponseBody(text, headerValue(res.headers, "content-type") ?? "");

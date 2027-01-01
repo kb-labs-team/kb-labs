@@ -60,4 +60,35 @@ describe('session run recovery', () => {
     state = reduceRunRecovery(state, { type: 'snapshot', sessionId: 'session-a', activeRunId: 'run-b' });
     expect(state).toMatchObject({ runId: null, status: 'failed' });
   });
+
+  // case: S-488.11
+  it.each([
+    [true, false, 'completed'], [false, false, 'failed'], [false, true, 'stopped'],
+  ] as const)('settles only the interrupted owner (success=%s, stopped=%s)', (success, stopped, status) => {
+    const sessionId = 'session-a';
+    const snapshot = { type: 'snapshot', sessionId, recoveryStatus: 'interrupted', interruptedRunId: 'b' } as const;
+    const state = reduceRunRecovery(initialRunRecovery(sessionId), snapshot);
+    const finish = { type: 'finished', sessionId, runId: 'b', success, stopped } as const;
+    expect(state.runId).toBeNull();
+    expect(reduceRunRecovery(state, { ...finish, runId: 'a' })).toBe(state);
+    expect(reduceRunRecovery(state, { ...finish, sessionId: 'other' })).toBe(state);
+    const done = reduceRunRecovery(state, finish);
+    expect(done).toMatchObject({ status, terminalRunId: 'b', runId: null });
+    expect(reduceRunRecovery(done, snapshot)).toBe(done);
+    expect(reduceRunRecovery(done, finish)).toBe(done);
+    const newer = reduceRunRecovery(state, { type: 'started', sessionId, runId: 'c' });
+    expect(reduceRunRecovery(newer, finish)).toBe(newer);
+  });
+
+  // case: S-488.11
+  it('retains a known owner across legacy snapshots without guessing on cold connect', () => {
+    const sessionId = 'a';
+    const initial = initialRunRecovery(sessionId);
+    const started = reduceRunRecovery(initial, { type: 'started', sessionId, runId: 'r' });
+    const snapshot = { type: 'snapshot', sessionId, recoveryStatus: 'interrupted' } as const;
+    const finish = { type: 'finished', sessionId, runId: 'r', success: true } as const;
+    const interrupted = reduceRunRecovery(started, snapshot);
+    expect(reduceRunRecovery(reduceRunRecovery(interrupted, snapshot), finish).status).toBe('completed');
+    expect(reduceRunRecovery(reduceRunRecovery(initial, snapshot), finish).status).toBe('interrupted');
+  });
 });

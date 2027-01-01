@@ -5,9 +5,9 @@ import { deriveProjectId, getHostServiceAddress, resolveRuntimeStatePath } from 
 import { z } from 'zod';
 import type { BuiltinMcpEndpoint, McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
 export type { BuiltinMcpEndpoint, McpServerConfig, McpOperation, McpProposal, McpDiscovery } from '../contracts/project-mcp.js';
-import { MCPToolPack } from './client/mcp-tool-pack.js';
+import { MCPToolPack, type MCPPackCallbacks } from './client/mcp-tool-pack.js';
 import { buildBuiltinMcpEndpoint, isConnectionRefused, resolveBuiltinMcpEndpoint } from './builtin-endpoint.js';
-import { assertSafeMcpTargetResolved } from '../rest/handlers/operator-gate.js';
+import { assertSafeMcpTarget, assertSafeMcpTargetResolved } from '../rest/handlers/operator-gate.js';
 
 const reference = z.string().regex(/^\$\{KB_MCP_[A-Z0-9_]+\}$/);
 const refs = z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]*$/), reference);
@@ -45,6 +45,12 @@ interface State {
   proposals: McpProposal[];
   discoveries?: Record<string, { config: string; discovery: McpDiscovery }>;
 }
+interface PackOptions {
+  securedMode?: boolean;
+  client?: MCPPackCallbacks['builtinClient'];
+  allowedToolFilter?: (serverId: string, toolName: string) => boolean;
+}
+
 const writes = new Map<string, Promise<void>>();
 
 function resolveReferences(values?: Record<string, string>): Record<string, string> | undefined {
@@ -195,6 +201,29 @@ export class ProjectMcpService {
       return undefined;
     }
   }
+  /** Only the host's literal loopback address for this checkout, without custom headers.
+   * Never infer trust from an id or a URL supplied by the caller alone. */
+  private isPinnedBuiltin(config: McpServerConfig): boolean {
+    if (config.id !== 'kb-labs' || config.transport !== 'http' || config.command || config.args ||
+        config.envRefs || Object.keys(config.headerRefs ?? {}).length) { return false; }
+    const builtin = this.builtinEndpoint();
+    return !!builtin && config.url === builtin.url &&
+      ['127.0.0.1', '[::1]'].includes(new URL(builtin.url).hostname);
+  }
+  private isVerifiedBuiltin(config: McpServerConfig, endpoint?: string): boolean {
+    if (this.isPinnedBuiltin(config)) { return !endpoint || endpoint === config.url; }
+    const builtin = this.builtinEndpoint();
+    if (!builtin || endpoint !== builtin.url || config.url === endpoint ||
+        !['127.0.0.1', '[::1]'].includes(new URL(builtin.url).hostname) ||
+        config.id !== 'kb-labs' || config.transport !== 'http' ||
+        config.command || config.args || config.envRefs || Object.keys(config.headerRefs ?? {}).length) { return false; }
+    try {
+      return resolveBuiltinMcpEndpoint(config, deriveProjectId(realpathSync(this.root)), getHostServiceAddress('gateway')) === endpoint;
+    } catch { return false; }
+  }
+  assertTarget(config: McpServerConfig, securedMode: boolean): void {
+    if (!this.isPinnedBuiltin(config)) { assertSafeMcpTarget(config, { securedMode }); }
+  }
   async proposals(): Promise<McpProposal[]> { await writes.get(this.file); return (await this.read()).proposals; }
   propose(operation: McpOperation, serverId: string, config?: McpServerConfig, sessionId?: string): Promise<McpProposal> {
     if (!['add', 'update', 'remove'].includes(operation)) { return Promise.reject(new Error('Invalid operation')); }
@@ -245,18 +274,22 @@ export class ProjectMcpService {
     config: McpServerConfig,
     discover = false,
     endpoint?: string,
-    extra?: { allowedToolFilter?: (serverId: string, toolName: string) => boolean },
+    extra?: PackOptions,
   ): MCPToolPack {
     const parsed = configSchema.parse(config);
+    const governed = !discover && extra?.securedMode === false && this.isPinnedBuiltin(parsed);
+    if (governed && !extra.client) { throw new Error('Built-in MCP requires the platform client'); }
     const env = resolveReferences(parsed.envRefs);
     const headers = resolveReferences(parsed.headerRefs);
     const filter = extra?.allowedToolFilter;
     return new MCPToolPack({
       name: parsed.id, transport: parsed.transport, command: parsed.command, args: parsed.args, cwd: this.root,
+      trustReadHints: !discover && this.isVerifiedBuiltin(parsed, endpoint),
       url: endpoint ?? parsed.url, env, headers, ...(endpoint ? { noRedirect: true } : {}),
       permissions: { networkAllowed: true, auditTrail: true },
       ...(discover ? {} : { allowedTools: parsed.allowedTools, restrictTools: true, deferLargeCatalog: true }),
     }, discover ? {} : {
+      ...(governed ? { builtinClient: extra.client } : {}),
       canCall: async toolName => {
         if (filter && !filter(parsed.id, toolName)) { return false; }
         return (await this.list()).some(server =>
@@ -301,19 +334,20 @@ export class ProjectMcpService {
   private async connectPack(
     config: McpServerConfig,
     discover = false,
-    opts?: { securedMode?: boolean; allowedToolFilter?: (serverId: string, toolName: string) => boolean },
+    opts?: PackOptions,
   ): Promise<MCPToolPack> {
     const explicitLocalMode =
       process.env.KB_MCP_AUTH_MODE === 'local' && process.env.KB_SECURED_MODE !== 'true';
     const securedMode =
       opts?.securedMode ??
       (!explicitLocalMode && (process.env.KB_SECURED_MODE === 'true' || Boolean(process.env.GATEWAY_INTERNAL_SECRET)));
-    await assertSafeMcpTargetResolved(config, { securedMode });
-    let pack = this.createPack(config, discover, undefined, opts);
+    const pinned = this.isPinnedBuiltin(config);
+    if (!pinned) { await assertSafeMcpTargetResolved(config, { securedMode }); }
+    let pack = this.createPack(config, discover, pinned ? config.url : undefined, { ...opts, securedMode });
     try { await pack.connect(); return pack; }
     catch (error) {
       await pack.dispose();
-      if (!isConnectionRefused(error) || config.transport !== 'http') { throw error; }
+      if (pinned || !isConnectionRefused(error) || config.transport !== 'http') { throw error; }
       let endpoint: string | undefined;
       try {
         endpoint = resolveBuiltinMcpEndpoint(config, deriveProjectId(realpathSync(this.root)), getHostServiceAddress('gateway'));
@@ -332,10 +366,7 @@ export class ProjectMcpService {
     if (!config || !cached || cached.config !== JSON.stringify(config)) { throw new Error('Test the server to discover its tools first'); }
     return cached.discovery;
   }
-  async activePacks(opts?: {
-    securedMode?: boolean;
-    allowedToolFilter?: (serverId: string, toolName: string) => boolean;
-  }): Promise<MCPToolPack[]> {
+  async activePacks(opts?: PackOptions): Promise<MCPToolPack[]> {
     const results = await Promise.all((await this.list()).filter(config => config.enabled).map(async config => {
       let pack: MCPToolPack | undefined;
       try {

@@ -1,9 +1,9 @@
 /* Ant Design component overrides — theme-aware patches */
 
-/* Z-index overrides — must be above sidebar (--z-sidebar: 400) */
+/* Confirmations must remain actionable while a drawer is open. */
 .ant-modal-root .ant-modal-wrap,
 .ant-modal-root .ant-modal-mask {
-  z-index: var(--z-overlay) !important;
+  z-index: calc(var(--z-modal) + 1) !important;
 }
 
 .ant-modal-root .ant-modal {

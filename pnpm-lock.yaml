@@ -4720,6 +4720,9 @@ importers:
       '@kb-labs/plugin-runtime':
         specifier: workspace:*
         version: link:../../../core/plugin-runtime
+      '@kb-labs/scaffold':
+        specifier: workspace:*
+        version: link:../../../cli/scaffold/entry
       '@kb-labs/shared-daemon':
         specifier: workspace:*
         version: link:../../../shared/daemon
@@ -4736,9 +4739,15 @@ importers:
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../../infra/devkit
+      '@kb-labs/shared-testing':
+        specifier: workspace:*
+        version: link:../../../shared/testing
       '@kb-labs/shared-testing-e2e':
         specifier: workspace:*
         version: link:../../../shared/testing-e2e
+      '@kb-labs/workflow-contracts':
+        specifier: workspace:*
+        version: link:../../workflow/contracts
       '@kb-labs/workflow-runtime':
         specifier: workspace:*
         version: link:../../workflow/runtime
@@ -7937,6 +7946,7 @@ packages:
 
   '@fontsource/geist-sans@5.3.0':
     resolution: {integrity: sha512-AmG7cE1AvE4NHROPaOl1sN+a02cB5xy6pA/ZV76HXqWTCsJTV2SCBc9DTFHfJqnVOODm7HhXIYtUIb75NP5QXQ==}
+    deprecated: This family will no longer receive updates. Use @fontsource-variable/geist instead. https://fontsource.org/fonts/geist-sans
 
   '@formatjs/fast-memoize@3.1.5':
     resolution: {integrity: sha512-KLi3fan6WnCHmigd9pmEEN8Hid0v4wiFBW576M/d07KMWYecf1CvyMI3n34vCmHT4AoVqG2n702kiHbXjzZX2A==}

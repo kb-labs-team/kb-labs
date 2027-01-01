@@ -14,7 +14,7 @@ describe('createDefaultPromptContextSelector', () => {
     complete.mockReset();
   });
 
-  it('prefers evidence/tool usage over working summary for recall-like follow-ups', async () => {
+  it('preserves working context alongside historical evidence without explicit restrictions', async () => {
     complete.mockRejectedValue(new Error('provider unavailable'));
 
     const selector = createDefaultPromptContextSelector();
@@ -56,7 +56,7 @@ describe('createDefaultPromptContextSelector', () => {
 
     expect(selection.includeEvidence).toBe(true);
     expect(selection.includePreviousRunToolUsage).toBe(true);
-    expect(selection.includeWorkingSummary).toBe(false);
+    expect(selection.includeWorkingSummary).toBe(true);
     expect(selection.includeSessionRollup).toBe(false);
   });
 

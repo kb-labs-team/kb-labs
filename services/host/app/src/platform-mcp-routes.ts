@@ -68,7 +68,7 @@ import {
 import type { AuthContext } from "@kb-labs/gateway-contracts";
 import { invalidBody, sendData, sendEnvelope } from "./envelope.js";
 import { McpCatalogService } from "./mcp-catalog-service.js";
-import { discoverMcpTools, executeHostMcpRpc, sanitizeMcpValue } from "./mcp-discovery-client.js";
+import { discoverMcpTools, executeHostMcpRpc, McpUpstreamAuthError, sanitizeMcpValue } from "./mcp-discovery-client.js";
 import {
   McpOAuthError,
   McpOAuthService,
@@ -221,6 +221,7 @@ export interface PluginMcpCapabilityManifestEntry {
 }
 
 export interface PlatformMcpRoutesOptions {
+  readonly localBuiltin?: import("./local-builtin-access.js").LocalBuiltinAccess;
   readonly platformRoot: string;
   readonly registry: IProjectRegistry;
   readonly authEnabled: boolean;
@@ -901,9 +902,10 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
                 allowUserMcpServers: mcpPolicy.allowUserMcpServers,
                 allowSharedOAuthGrants: mcpPolicy.allowSharedOAuthGrants,
               },
+              ...(builtin ? { builtin } : {}),
               securedMode: options.authEnabled,
-              mcpAuthRequired: true,
-              canMintTokens: false,
+              mcpAuthRequired,
+              canMintTokens,
             });
           }
 
@@ -1036,6 +1038,9 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
                   serverId,
                 )
               : await removeMcpServerFromFile(filePath, serverId);
+          }
+          if (removed && scope === "project" && projectId && serverId === "kb-labs") {
+            await options.localBuiltin?.disconnect(projectId);
           }
           return sendData(reply, { scope, ...(projectId ? { projectId } : {}), id: serverId, removed });
         } catch (error) {
@@ -1184,6 +1189,12 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             }
             extraHeaders = { Authorization: `Bearer ${bearer}` };
           }
+          if (!options.authEnabled && (!targetConfig.auth || targetConfig.auth.type === "none") && scope === "project" && projectId
+            && targetConfig.id === "kb-labs" && options.localBuiltin
+            && !isDelegatedOrNonHumanSource(requestAuthContext(request)?.source)) {
+            const grant = await options.localBuiltin.token(authorized.principal, projectId, targetConfig);
+            if (grant) { extraHeaders = { Authorization: `Bearer ${grant}` }; }
+          }
           const discovery = await discoverMcpTools(targetConfig, {
             securedMode: options.authEnabled,
             env,
@@ -1205,6 +1216,16 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
               createErrorEnvelope("KB_AUTH_FORBIDDEN", {
                 details: { permission: "external MCP target" },
                 message: error.message,
+              }),
+            );
+          }
+          if (error instanceof McpUpstreamAuthError) {
+            return sendEnvelope(
+              reply,
+              createErrorEnvelope("KB_SERVICE_UNAVAILABLE", {
+                message: error.status === 401
+                  ? "MCP server requires authorization. Authorize the MCP connection and test again."
+                  : "MCP server denied access. Check the MCP connection credentials and permissions, then test again.",
               }),
             );
           }
@@ -1987,20 +2008,22 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
             }),
           );
         }
-        // Host-side execute RPC is strictly for OAuth-backed servers (Astra P1-2).
-        if (server.auth?.type !== "oauth") {
+        const builtin = !options.authEnabled && options.localBuiltin && !isDelegated
+          && server.source === "project" && server.id === "kb-labs" && (!server.auth || server.auth.type === "none")
+          && server.url === trustedBuiltinUrlFor("project", projectId);
+        if (!builtin && server.auth?.type !== "oauth") {
           return sendEnvelope(
             reply,
             createErrorEnvelope("KB_AUTH_FORBIDDEN", {
               details: { permission: "mcp.oauth" },
-              message: "Host-side MCP execution is restricted to OAuth-backed servers.",
+              message: "Host-side MCP execution requires an authorized project endpoint.",
             }),
           );
         }
         // Enforce authenticated project-runtime delegation in secured mode (and whenever wired).
         const runtimeToken = headerString(request, "x-kb-project-runtime-token");
         const pluginId = headerString(request, "x-kb-mcp-plugin-id");
-        const requireRuntimeDelegation = Boolean(options.verifyProjectRuntimeToken || options.authEnabled);
+        const requireRuntimeDelegation = Boolean(builtin || options.verifyProjectRuntimeToken || options.authEnabled);
         let verifiedRuntimeDelegation = false;
         if (requireRuntimeDelegation) {
           if (
@@ -2026,7 +2049,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
         }
         // Independently verify originating plugin MCP capability at Host (P1-3).
         let effectiveAllowedTools: readonly string[] = server.allowedTools;
-        const requirePluginCapability = Boolean(options.getPluginManifests || options.authEnabled);
+        const requirePluginCapability = Boolean(builtin || options.getPluginManifests || options.authEnabled);
         if (requirePluginCapability) {
           const pluginEntry = pluginId
             ? options.getPluginManifests?.().find((entry) => entry.pluginId === pluginId)
@@ -2092,7 +2115,15 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
         const grantProjectId = grantScope === "platform" ? undefined : projectId;
         const expectedFingerprint = computeMcpServerFingerprint(server);
         let token: string | null = null;
-        if (!isDelegated && userId) {
+        if (builtin) {
+          token = await options.localBuiltin!.token(principal, projectId, server);
+          if (!token) {
+            return sendEnvelope(reply, createErrorEnvelope("KB_AUTH_FORBIDDEN", {
+              details: { permission: "mcp.builtin" },
+              message: "Authorize built-in MCP for this project in Platform settings.",
+            }));
+          }
+        } else if (!isDelegated && userId) {
           token = await oauth
             .getValidAccessToken(
               {
@@ -2110,7 +2141,7 @@ export function createPlatformMcpRoutes(options: PlatformMcpRoutesOptions): Host
         const sharedAllowed =
           grantScope !== "user"
           && mcpPolicy.allowSharedOAuthGrants
-          && server.auth.credentialMode === "shared-optional";
+          && server.auth?.credentialMode === "shared-optional";
         if (!token && sharedAllowed) {
           token = await oauth
             .getValidAccessToken(

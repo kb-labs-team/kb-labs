@@ -1,5 +1,6 @@
+import { platformSkills } from './platform-skills.js';
 import { skillOverrides } from '../../workspace/skill-state.js';
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export interface ProjectInstruction { path: string; content: string }
@@ -47,14 +48,17 @@ export function readProjectSkill(root: string, name: string, includeDisabled = f
   if (!includeDisabled && skillOverrides(stateRoot)[name] === false) { return null; }
   const path = join('.agents', 'skills', name, 'SKILL.md');
   const file = safeFile(root, path);
-  if (!file) { return null; }
+  if (!file) {
+    const content = platformSkills.get(name);
+    return content ? { path: `platform/${name}/SKILL.md`, content } : null;
+  }
   try { return { path, content: readFileSync(file, 'utf8') }; } catch { return null; }
 }
 
 export function listProjectSkills(root: string, includeDisabled = false, stateRoot = root): string[] {
+  const names = new Set(platformSkills.keys());
   try {
-    const dir = join(root, '.agents', 'skills');
-    if (!existsSync(dir)) { return []; }
-    return readdirSync(dir).filter(name => readProjectSkill(root, name, includeDisabled, stateRoot) !== null).sort();
-  } catch { return []; }
+    for (const name of readdirSync(join(root, '.agents', 'skills'))) { names.add(name); }
+  } catch { /* Projects do not need a local skill directory. */ }
+  return [...names].filter(name => readProjectSkill(root, name, includeDisabled, stateRoot) !== null).sort();
 }

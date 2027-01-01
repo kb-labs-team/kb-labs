@@ -31,7 +31,7 @@ describe('agent:diff CLI command', () => {
     const res = await diffCmd.execute(createMockContext({ ui: createCapturedUI().ui }), {} as never);
     expect(res).toMatchObject({
       ok: false,
-      error: { code: 'KB_RUNTIME_INPUT_INVALID', message: 'Missing required --change-id flag' },
+      error: { code: 'KB_RUNTIME_INPUT_INVALID', message: 'Missing required --change-id or --session-id flag' },
     });
   });
 

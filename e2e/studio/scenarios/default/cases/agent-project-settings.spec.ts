@@ -16,11 +16,12 @@ test('live project settings preserve the chat draft and expose project tabs @S-3
   await composer.fill('Draft kept while inspecting settings');
   await page.getByRole('button', { name: 'Agent settings' }).click();
   await expect(page.getByRole('heading', { name: 'Agent settings' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Runners' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Skills' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Instructions' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Command permissions' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'MCP servers' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Connect external agent' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Commands' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Personal MCP servers/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Platform MCP/i })).toBeVisible();
   await page.getByRole('button', { name: 'Back to chat' }).click();
   await expect(composer).toHaveValue('Draft kept while inspecting settings');
 });
@@ -137,6 +138,39 @@ test('live MCP settings keep the full form reachable at a short viewport @S-374.
   await expect(save).toBeInViewport();
 });
 
+test('MCP connection confirmation is actionable above the editor and explains required access @S-374.17 @S-374.18', async ({ page }) => {
+  const projectId = process.env.KB_STUDIO_PROJECT_ID ?? process.env.KB_PROJECT_ID;
+  test.skip(!projectId || process.env.KB_ACCESS_MODE === 'secured', 'Requires an installed local project with default MCP authentication');
+  await openInstalledStudio(page, '/admin/platform/mcp?scope=project');
+  const endpoint = new URL('/api/v1/projects/' + encodeURIComponent(projectId!) + '/mcp', page.url()).href;
+  await page.getByRole('button', { name: 'Add server' }).click();
+  const editor = page.getByRole('dialog').filter({ hasText: 'Add MCP server' });
+  await editor.getByPlaceholder('Linear', { exact: true }).fill('Connection test');
+  await editor.getByPlaceholder('linear', { exact: true }).fill('connection-test');
+  await editor.getByText('Stdio (local)', { exact: true }).click();
+  await page.getByText('Streamable HTTP', { exact: true }).filter({ visible: true }).click();
+  await editor.getByLabel('Endpoint URL').fill(endpoint);
+  await editor.getByRole('button', { name: 'Test connection' }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Test this MCP connection?' });
+  await expect(confirmation).toBeVisible();
+  const testRequests: string[] = [];
+  page.on('request', req => {
+    if (new URL(req.url()).pathname === '/api/v1/platform/mcp/test' && req.method() === 'POST') testRequests.push(req.url());
+  });
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  await expect(confirmation).toBeHidden();
+  expect(testRequests).toHaveLength(0);
+  await expect(editor.getByLabel('Endpoint URL')).toHaveValue(endpoint);
+  await editor.getByRole('button', { name: 'Test connection' }).click();
+  const response = page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/platform/mcp/test' && res.request().method() === 'POST');
+  await confirmation.getByRole('button', { name: 'Confirm connection' }).click();
+  expect((await response).status()).toBe(503);
+  expect(testRequests).toHaveLength(1);
+  await expect(editor).toContainText('MCP server requires authorization');
+  await expect(editor.getByLabel('Endpoint URL')).toHaveValue(endpoint);
+  await expect(page.getByRole('button', { name: /Active project:/ })).toBeVisible();
+});
+
 test('live MCP discovery filters a large catalog before saving @S-374.3', async ({ page }) => {
   const endpoint = process.env.KB_LIVE_LARGE_MCP_URL;
   test.skip(!endpoint, 'Requires a disposable large-catalog MCP endpoint');
@@ -178,4 +212,44 @@ test('built-in MCP search exposes the workflow schema without executing the tool
   await expect(page.getByText('List workflow runs', { exact: true }).first()).toBeVisible();
   await page.getByText('Technical details', { exact: true }).first().click();
   await expect(page.getByText(/inputSchema/).first()).toBeVisible();
+});
+
+test('bind scoped built-in access without disclosing a token @S-374.19 @S-374.11', async ({ page }) => {
+  test.skip(process.env.KB_TEST_BUILTIN_BINDING !== '1' || process.env.KB_ACCESS_MODE !== 'local',
+    'Requires a disposable authenticated local installation with built-in MCP');
+  await openInstalledStudio(page, '/admin/platform/mcp?scope=project');
+  const projectName = process.env.KB_TEST_BUILTIN_PROJECT_NAME;
+  if (projectName) {
+    await page.getByRole('button', { name: /Active project:/ }).click();
+    await page.getByRole('menuitem', { name: projectName, exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Active project: ' + projectName })).toBeVisible();
+  }
+  await page.getByRole('button', { name: 'Connect built-in KB Labs MCP' }).click();
+  await page.getByRole('button', { name: 'Enable server', exact: true }).click();
+  const open = page.getByRole('button', { name: 'Authorize built-in MCP' });
+  const drawer = page.getByRole('dialog').filter({ hasText: 'Authorize built-in MCP' });
+  let issued = 0;
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/auth/tokens' && request.method() === 'POST') issued++;
+  });
+  await open.click();
+  const authorize = drawer.getByRole('button', { name: 'Authorize', exact: true });
+  await expect(authorize).toBeDisabled();
+  await drawer.getByRole('button', { name: 'Cancel' }).click();
+  await expect(drawer).toBeHidden();
+  expect(issued).toBe(0);
+  await open.click();
+  await drawer.getByPlaceholder('Search plugins or permissions…').fill('projects:read');
+  await drawer.locator('label').filter({ hasText: 'projects:read' }).first().click();
+  const receipt = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/tokens' && r.request().method() === 'POST');
+  await authorize.click();
+  const response = await receipt;
+  expect(response.status()).toBe(201);
+  const result = await response.json();
+  expect(result.data.bound).toBe(true);
+  expect(result.data.tokenRecord.allowedProjectIds).toEqual([process.env.KB_STUDIO_PROJECT_ID ?? process.env.KB_PROJECT_ID]);
+  expect(Object.hasOwn(result.data, 'token')).toBe(false);
+  expect(Object.hasOwn(result, 'token')).toBe(false);
+  expect(issued).toBe(1);
+  await expect(drawer).toBeHidden();
 });

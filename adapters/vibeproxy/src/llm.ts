@@ -19,7 +19,7 @@ import type {
 } from "@kb-labs/sdk/adapters";
 import { createErrorEnvelope } from "@kb-labs/sdk/errors";
 import { partialToolText } from './tool-text-stream.js';
-import { VIBEPROXY_MODEL_CONFIG_KEY } from './manifest.js';
+import { manifest, VIBEPROXY_MODEL_CONFIG_KEY } from './manifest.js';
 
 /**
  * Configuration for VibeProxy LLM adapter.
@@ -37,6 +37,8 @@ export interface VibeProxyLLMConfig {
   defaultMaxTokens?: number;
   /** Enable only when the proxy and all models routed through it support Messages output_config.effort. */
   reasoningEffortSupported?: boolean;
+  /** Raw model routing options passed by the platform adapter loader. */
+  tierMapping?: unknown;
 }
 
 /** Default max output tokens — avoids hitting the 4096 hardcoded limit mid-response. */
@@ -58,7 +60,7 @@ interface VibeProxyMessagesRequest {
       | Array<
           | { type: "text"; text: string }
           | { type: "tool_use"; id: string; name: string; input: unknown }
-          | { type: "tool_result"; tool_use_id: string; content: string }
+          | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }
         >;
   }>;
   system?: string;
@@ -105,6 +107,20 @@ interface VibeProxyMessagesResponse {
   };
 }
 
+// Messages separates fresh input, cache creation and cache reads.
+// The platform uses total prompt size and a separate cache breakdown.
+function messagesUsage({ usage, stop_reason }: VibeProxyMessagesResponse) {
+  const writes = usage.cache_creation_input_tokens ?? 0;
+  const reads = usage.cache_read_input_tokens ?? undefined;
+  return {
+    promptTokens: usage.input_tokens + writes + (reads ?? 0),
+    completionTokens: usage.output_tokens,
+    cacheReadTokens: reads,
+    cacheWriteTokens: writes,
+    providerUsage: { stopReason: stop_reason },
+  };
+}
+
 /**
  * VibeProxy implementation of ILLM interface.
  * Supports multiple model providers through local VibeProxy server.
@@ -115,7 +131,7 @@ export class VibeProxyLLM implements ILLM {
   private configuredModel: string;
   private timeout: number;
   private defaultMaxTokens: number;
-  private reasoningEffortSupported: boolean;
+  private readonly effortModels = new Set<string>();
 
   constructor(config: VibeProxyLLMConfig = {}) {
     this.baseURL =
@@ -136,7 +152,22 @@ export class VibeProxyLLM implements ILLM {
     this.configuredModel = config.model;
     this.timeout = config.timeout ?? 120000;
     this.defaultMaxTokens = config.defaultMaxTokens ?? DEFAULT_MAX_TOKENS;
-    this.reasoningEffortSupported = config.reasoningEffortSupported === true;
+    if (config.reasoningEffortSupported === true) {
+      this.effortModels.add(this.configuredModel);
+      const routes = config.tierMapping;
+      if (routes && typeof routes === 'object') {
+        for (const tier of ['small', 'medium', 'large']) {
+          const entries: unknown = Object.getOwnPropertyDescriptor(routes, tier)?.value;
+          if (!Array.isArray(entries)) { continue; }
+          for (const entry of entries) {
+            if (typeof entry?.model !== 'string' || !entry.model.trim()) { continue; }
+            if (entry.adapter === undefined || entry.adapter === manifest.id) {
+              this.effortModels.add(entry.model);
+            }
+          }
+        }
+      }
+    }
   }
 
   getProtocolCapabilities(options?: LLMCapabilityOptions): LLMProtocolCapabilities {
@@ -147,7 +178,7 @@ export class VibeProxyLLM implements ILLM {
         scopes: ["prefix", "segments", "full_request"],
       },
       stream: { supported: true },
-      reasoningEfforts: this.reasoningEffortSupported && (!options?.model || options.model === this.configuredModel) ? ['low', 'medium', 'high'] : [],
+      reasoningEfforts: this.effortModels.has(options?.model ?? this.configuredModel) ? ['low', 'medium', 'high'] : [],
     };
   }
 
@@ -272,6 +303,7 @@ export class VibeProxyLLM implements ILLM {
           type: "tool_result" as const,
           tool_use_id: msg.toolCallId || "",
           content: msg.content,
+          ...(msg.metadata?.isError === true ? { is_error: true } : {}),
         };
         const previous = vibeProxyMessages[vibeProxyMessages.length - 1];
         if (
@@ -403,15 +435,7 @@ export class VibeProxyLLM implements ILLM {
 
     return {
       content: this.extractTextContent(response),
-      usage: {
-        promptTokens: response.usage.input_tokens,
-        completionTokens: response.usage.output_tokens,
-        cacheReadTokens: response.usage.cache_read_input_tokens ?? undefined,
-        cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
-        providerUsage: {
-          stopReason: response.stop_reason,
-        },
-      },
+      usage: messagesUsage(response),
       model: response.model,
     };
   }
@@ -713,15 +737,7 @@ export class VibeProxyLLM implements ILLM {
 
     return {
       content: textContent,
-      usage: {
-        promptTokens: response.usage.input_tokens,
-        completionTokens: response.usage.output_tokens,
-        cacheReadTokens: response.usage.cache_read_input_tokens ?? undefined,
-        cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
-        providerUsage: {
-          stopReason: response.stop_reason,
-        },
-      },
+      usage: messagesUsage(response),
       model: response.model,
       toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
       stopReason: response.stop_reason,

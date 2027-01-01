@@ -85,3 +85,11 @@ describe('per-run tool catalog', () => {
     expect(catalog.search('tool_search').tools).toEqual([]);
   });
 });
+
+// case: S-491.4
+it('discovers permitted tool names inside a descriptive query', () => {
+  const catalog = new ToolCatalog([tool('fs_replace'), tool('fs_write'), tool('memory_get')]);
+  const result = catalog.search('filesystem edit replace file contents fs_replace fs_write fs_delete');
+  expect(result.tools.map(item => item.name)).toEqual(['fs_replace', 'fs_write']);
+  expect(catalog.getVisibleTools().map(item => item.shortName)).toEqual(['fs_replace', 'fs_write']);
+});

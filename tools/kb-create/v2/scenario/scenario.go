@@ -529,7 +529,7 @@ func Compile(value Scenario, state State, base contracts.InstallRequest) (contra
 	}
 	base.Schema = contracts.RequestSchema
 	base.ScenarioID = value.ID
-	base.MarketplaceInstallSpecs = AppendUniqueMarketplaceSpecs(base.MarketplaceInstallSpecs, value.Plugins)
+	base.MarketplaceInstallSpecs = AppendUniqueMarketplaceSpecs(base.MarketplaceInstallSpecs, OfficialMarketplaceSpecsForChannel(value.Plugins, base.Platform.Channel))
 	base.Adapters = append(base.Adapters, components(value.Adapters)...)
 	if base.Values == nil {
 		base.Values = map[string]string{}

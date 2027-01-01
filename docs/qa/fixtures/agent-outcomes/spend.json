@@ -1,0 +1,27 @@
+[
+  {
+    "service": "Search",
+    "budget": 1000,
+    "actual": 1230
+  },
+  {
+    "service": "Auth",
+    "budget": 900,
+    "actual": 900
+  },
+  {
+    "service": "Export",
+    "budget": 0,
+    "actual": 70
+  },
+  {
+    "service": "Billing",
+    "budget": 500,
+    "actual": 450
+  },
+  {
+    "service": "Sync",
+    "budget": 300,
+    "actual": 330
+  }
+]

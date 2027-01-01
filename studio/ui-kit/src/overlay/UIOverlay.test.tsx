@@ -56,6 +56,7 @@ describe('shared overlay surfaces', () => {
     );
     const popover = document.querySelector('.ant-popover') as HTMLElement;
     expect(popover).toHaveClass(overlayStyles.popover!);
+    expect(popover).toHaveClass(overlayStyles.popoverScrollable!);
     expect(popover).toHaveClass('caller-popover');
     expect(document.querySelector('.ant-popover-inner')).toHaveClass('caller-popover-body');
 
@@ -256,6 +257,54 @@ describe('shared overlay surfaces', () => {
       expect(afterLeave === null || afterLeave.classList.contains('ant-tooltip-hidden')).toBe(true);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('clamps UIPopover height to available viewport space and respects scrollable and maxHeight props', () => {
+    const originalInnerHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 420 });
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      top: 200,
+      bottom: 232,
+      left: 100,
+      right: 220,
+      width: 120,
+      height: 32,
+      x: 100,
+      y: 200,
+      toJSON: () => ({}),
+    });
+
+    try {
+      const { rerender } = render(
+        <UIPopover open placement="topLeft" content={<div>Long content</div>}>
+          <button type="button">Anchor</button>
+        </UIPopover>,
+      );
+
+      let popover = document.querySelector('.ant-popover') as HTMLElement;
+      expect(popover).toHaveClass(overlayStyles.popoverScrollable!);
+      expect(popover.style.getPropertyValue('--kb-popover-max-height')).toBe('184px');
+
+      rerender(
+        <UIPopover open placement="topLeft" maxHeight={240} content={<div>Long content</div>}>
+          <button type="button">Anchor</button>
+        </UIPopover>,
+      );
+      popover = document.querySelector('.ant-popover') as HTMLElement;
+      expect(popover.style.getPropertyValue('--kb-popover-max-height')).toBe('min(240px, 184px)');
+
+      rerender(
+        <UIPopover open placement="topLeft" scrollable={false} content={<div>Compact</div>}>
+          <button type="button">Anchor</button>
+        </UIPopover>,
+      );
+      popover = document.querySelector('.ant-popover') as HTMLElement;
+      expect(popover).not.toHaveClass(overlayStyles.popoverScrollable!);
+      expect(popover.style.getPropertyValue('--kb-popover-max-height')).toBe('');
+    } finally {
+      rectSpy.mockRestore();
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight });
     }
   });
 });

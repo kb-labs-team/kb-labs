@@ -219,3 +219,44 @@ func TestCompilePresetResolvesAllPresets(t *testing.T) {
 		t.Fatalf("expected missing admin.email error for team-gateway without extra answers, got %v", err)
 	}
 }
+
+// case: S-409.8
+func TestPresetCanarySelectsMarketplaceChannel(t *testing.T) {
+	preset, _ := LookupPreset("custom-plugins")
+	base := contracts.InstallRequest{Schema: contracts.RequestSchema, PlatformRoot: t.TempDir(), Platform: contracts.VersionSelector{Channel: contracts.ChannelCanary}}
+	req, err := CompilePreset(preset, base, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"@kb-labs/agents@canary", "@kb-labs/mind@canary", "@kb-labs/workflow-studio@canary"}
+	if !reflect.DeepEqual(req.MarketplaceInstallSpecs, want) {
+		t.Fatalf("specs = %v, want %v", req.MarketplaceInstallSpecs, want)
+	}
+	stable := base
+	stable.Platform.Channel = contracts.ChannelStable
+	stableReq, err := CompilePreset(preset, stable, nil)
+	if err != nil || !reflect.DeepEqual(stableReq.MarketplaceInstallSpecs, []string{"@kb-labs/agents", "@kb-labs/mind", "@kb-labs/workflow-studio"}) {
+		t.Fatalf("stable specs: %v, %v", stableReq.MarketplaceInstallSpecs, err)
+	}
+	base.MarketplaceInstallSpecs = []string{"@kb-labs/agents@2.124.1-canary.1"}
+	req, err = CompilePreset(preset, base, nil)
+	if err != nil || !reflect.DeepEqual(req.MarketplaceInstallSpecs, base.MarketplaceInstallSpecs) {
+		t.Fatalf("explicit specs: %v, %v", req.MarketplaceInstallSpecs, err)
+	}
+}
+
+// case: S-409.8
+func TestOfficialMarketplaceSpecsForChannelPreservesExplicitSpecs(t *testing.T) {
+	input := []string{"@kb-labs/agents", "@kb-labs/mind@2.124.1-canary.1", "@other/plugin", "@kb-labs/commit@canary"}
+	want := []string{"@kb-labs/agents@canary", "@kb-labs/mind@2.124.1-canary.1", "@other/plugin", "@kb-labs/commit@canary"}
+	got := OfficialMarketplaceSpecsForChannel(input, contracts.ChannelCanary)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("specs = %v, want %v", got, want)
+	}
+	if !reflect.DeepEqual(OfficialMarketplaceSpecsForChannel(got, contracts.ChannelCanary), want) {
+		t.Fatal("channel selection must be idempotent")
+	}
+	if input[0] != "@kb-labs/agents" {
+		t.Fatal("channel selection mutated input")
+	}
+}
