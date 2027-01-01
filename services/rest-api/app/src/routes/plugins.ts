@@ -10,6 +10,7 @@ import type { FastifyInstance } from "fastify";
 import { expandActivityReferenceHref, verifyActivityReferenceRequest } from "@kb-labs/shared-daemon";
 import { resolveRestPluginCallerFromPlatform } from "./activity-identity.js";
 import { isSecuredRestMode, requireRestIdentityWhenSecured, requireRestOperatorWhenSecured } from "./operator-authorization.js";
+import { runGovernedLlmComplete } from "./governed-llm.js";
 import type { RestApiConfig } from "@kb-labs/rest-api-core";
 import type { IEntityRegistry, RegistrySnapshot } from '@kb-labs/plugin-contracts';
 import type { ManifestV3 } from "@kb-labs/plugin-contracts";
@@ -24,11 +25,18 @@ import {
 import { platform } from "@kb-labs/core-runtime";
 import { registerPluginRegistryRoutes, type PluginRegistryCallerContext } from "@kb-labs/shared-http";
 import {
+  ErrorEnvelopeError,
   createErrorEnvelope,
+  createQuotaExceededEnvelope,
+  getCatalogEntry,
+  isErrorCode,
   isPluginExecutionApprovedForRoots,
+  isQuotaExceededError,
   logDiagnosticEvent,
+  redactQuotaDetailsForCaller,
   type DiagnosticLogLevel,
 } from "@kb-labs/core-platform";
+import { readForwardedIdentity } from "@kb-labs/gateway-contracts";
 import {
   permissionSetAllows,
   pluginAccessPermissionId,
@@ -1357,14 +1365,19 @@ User Question: ${question}
 
 Please answer the question based on the plugin manifest above.`;
 
-      // Call LLM
+      // Call LLM via QuotaGovernanceEngine (enforces llm.tokens + ai.cost_nano_usd -> 429 KB_QUOTA_EXCEEDED)
       const response = await restDomainOperationMetrics.observeOperation(
         "plugin.assistant.ask",
         () =>
-          platform.llm.complete(userPrompt, {
-            systemPrompt,
-            temperature: 0.3,
-            maxTokens: 1000,
+          runGovernedLlmComplete({
+            prompt: userPrompt,
+            operation: "plugin.assistant.ask",
+            headers: request.headers,
+            options: {
+              systemPrompt,
+              temperature: 0.3,
+              maxTokens: 1000,
+            },
           }),
       );
 
@@ -1374,6 +1387,59 @@ Please answer the question based on the plugin manifest above.`;
         usage: response.usage,
       };
     } catch (error) {
+      if (isQuotaExceededError(error)) {
+        const rawEnvelope = error instanceof ErrorEnvelopeError ? error.envelope : error;
+        const identity = readForwardedIdentity(request.headers, process.env.GATEWAY_INTERNAL_SECRET);
+        const callerId =
+          identity.kind === 'identity'
+            ? (identity.auth.appId ?? identity.auth.userId)
+            : undefined;
+        const isOwnScope =
+          Boolean(callerId) &&
+          rawEnvelope.details.scopeId !== undefined &&
+          (rawEnvelope.details.scopeType === 'user' ||
+            rawEnvelope.details.scopeType === 'automation' ||
+            rawEnvelope.details.scopeType === 'app') &&
+          rawEnvelope.details.scopeId === callerId;
+        const redactedDetails = redactQuotaDetailsForCaller(rawEnvelope.details, isOwnScope);
+        const envelope = createQuotaExceededEnvelope(redactedDetails, {
+          correlationId: String(request.id),
+          message: rawEnvelope.message,
+          hint: rawEnvelope.hint,
+          cause: rawEnvelope.cause,
+        });
+        platform.logger.warn("Plugin ask denied by quota", {
+          pluginId: (request.params as { pluginId?: string }).pluginId,
+          code: envelope.code,
+          correlationId: envelope.correlationId,
+        });
+        return reply.code(429).send({ ok: false, error: envelope });
+      }
+      if (error instanceof ErrorEnvelopeError && error.envelope.code.startsWith('KB_QUOTA_')) {
+        platform.logger.warn("Plugin ask denied by quota error", {
+          pluginId: (request.params as { pluginId?: string }).pluginId,
+          code: error.envelope.code,
+          correlationId: String(request.id),
+        });
+        const status = isErrorCode(error.envelope.code)
+          ? (getCatalogEntry(error.envelope.code).httpStatus ?? 429)
+          : 429;
+        return reply.code(status === 400 || status === 401 || status === 403 || status === 404 || status === 409 || status === 422 || status === 429 || status === 500 || status === 501 || status === 503 ? status : 429).send({ ok: false, error: error.envelope });
+      }
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        typeof (error as { code?: unknown }).code === 'string' &&
+        (error as { code: string }).code.startsWith('KB_QUOTA_')
+      ) {
+        const quotaErr = error as { code: string };
+        const rawStatus = isErrorCode(quotaErr.code)
+          ? (getCatalogEntry(quotaErr.code).httpStatus ?? 429)
+          : 429;
+        const safeStatus = rawStatus === 400 || rawStatus === 401 || rawStatus === 403 || rawStatus === 404 || rawStatus === 409 || rawStatus === 422 || rawStatus === 429 || rawStatus === 500 || rawStatus === 501 || rawStatus === 503 ? rawStatus : 429;
+        return reply.code(safeStatus).send({ ok: false, error });
+      }
       platform.logger.error(
         "Failed to get AI answer about plugin",
         error instanceof Error ? error : new Error(String(error)),

@@ -1,7 +1,14 @@
+import type {
+  BillingContext,
+  IQuotasClient,
+  QuotaGovernanceEngine,
+  UsagePricingConfig,
+} from '@kb-labs/core-platform';
 import type { PermissionSpec, AnalyticsAdapter as IAnalytics } from '@kb-labs/plugin-contracts';
 import type { ITransport } from '@kb-labs/core-ipc';
 import type { ExecutionScope } from './execution-scope.js';
 import type { McpAutomationContext } from './mcp-governance.js';
+import type { QuotaExecutionHandle, QuotaLLMOptions } from './quota-binding.js';
 
 // ─── Middleware contract ────────────────────────────────────────────────────
 
@@ -13,6 +20,40 @@ export interface MiddlewareContext {
   readonly pluginId: string;
   readonly lifecycle: AdapterLifecycle;
   readonly scope?: ExecutionScope;
+  readonly billing?: BillingContext;
+  readonly quotaEngine?: QuotaGovernanceEngine;
+  readonly quotas?: IQuotasClient;
+  readonly quotaExecutionHandle?: QuotaExecutionHandle;
+  readonly eventBusLimits?: {
+    readonly maxPayloadBytes?: bigint;
+    readonly publishesPerMin?: number;
+  };
+  readonly cacheLimits?: {
+    readonly maxValueBytes?: bigint;
+  };
+  readonly embeddingsLimits?: {
+    readonly maxBatchItems?: number;
+    readonly rpm?: number;
+    readonly costFemtoPerToken?: bigint;
+    readonly model?: string;
+  };
+  readonly vectorStoreLimits?: {
+    readonly maxUpsertBatch?: number;
+    readonly writeOpsPerMin?: number;
+  };
+  readonly storageLimits?: {
+    readonly maxObjectBytes?: bigint;
+  };
+  readonly documentDatabaseLimits?: {
+    readonly maxDocBytes?: bigint;
+    readonly writeOpsPerMin?: number;
+  };
+  readonly kvStoreLimits?: {
+    readonly maxValueBytes?: bigint;
+    readonly writeOpsPerMin?: number;
+  };
+  readonly llmQuotaOptions?: Omit<QuotaLLMOptions, 'engine' | 'billing' | 'permissions' | 'pluginId'>;
+  readonly usagePricing?: UsagePricingConfig;
   readonly allowPersonalMcp?: boolean;
   readonly isAutomation?: boolean;
   readonly mcpAutomationContext?: McpAutomationContext;

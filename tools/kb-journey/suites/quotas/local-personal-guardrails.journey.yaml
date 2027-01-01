@@ -1,0 +1,229 @@
+schema: kb.journey-spec/v1
+name: quotas-local-personal-guardrails
+description: Linear single-mode local Journey verifying opt-in personal daily AI spend guardrail creation with audit record, mode switch from hard to warn preserving policy state, and removal back to unlimited fast path (S-482.2, S-482.7, S-482.9).
+cases:
+  - S-482.2
+  - S-482.7
+  - S-482.9
+vars:
+  kbBin: kb
+  baseUrl: "http://127.0.0.1:4000"
+  cliHome: "${{ env.KB_JOURNEY_CLI_HOME }}"
+  cliKbHome: "${{ env.KB_HOME }}"
+  cliPlatformRoot: "${{ env.KB_PLATFORM_ROOT }}"
+  workDir: "${{ env.KB_JOURNEY_PROJECT_DIR }}"
+scenarios:
+  - id: local-personal-guardrail-lifecycle
+    name: Create personal $15/day hard guardrail, switch to warn mode without losing state, and unset back to unlimited
+    cases:
+      - S-482.2
+      - S-482.7
+      - S-482.9
+    auth:
+      role: local-admin
+      mode: local
+    steps:
+      - id: verify-local-gateway-health
+        name: Confirm local gateway health before personal guardrail checks
+        uses: steps/verify-health
+        with:
+          baseUrl: "${{ vars.baseUrl }}"
+      - id: baseline-status-unlimited
+        name: Confirm local installation starts with unlimited defaults
+        cases:
+          - S-482.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - status
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"items"'
+          noSecret: true
+      - id: set-personal-hard-guardrail
+        name: Create opt-in $15/day hard AI spend guardrail with 80 and 100 percent thresholds
+        cases:
+          - S-482.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - set
+            - --scope
+            - tenant
+            - --metric
+            - ai.cost_nano_usd
+            - --window
+            - day
+            - --limit
+            - "$15"
+            - --mode
+            - hard
+            - --thresholds
+            - "80,100"
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"policy"'
+            - '"ai.cost_nano_usd"'
+            - '"hard"'
+          jsonPath:
+            policy.metric: ai.cost_nano_usd
+            policy.window: day
+            policy.mode: hard
+          noSecret: true
+      - id: verify-policy-created-list
+        name: Confirm created policy appears in kb quotas list and policy revision advanced
+        cases:
+          - S-482.2
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - list
+            - --scope
+            - tenant
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"ai.cost_nano_usd"'
+            - '"15000000000"'
+            - '"policyRevision"'
+          noSecret: true
+      - id: verify-policy-created-audit
+        name: Confirm quota.policy.created audit record emitted with origin platform
+        cases:
+          - S-482.2
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/api/v1/admin/logs?origin=platform&event=quota.policy.created&limit=20"
+          useAuth: false
+        expect:
+          status: 200
+          contains:
+            - '"origin":"platform"'
+            - '"quota.policy.created"'
+          noSecret: true
+      - id: switch-guardrail-to-warn
+        name: Switch existing $15/day policy from hard mode to warn mode
+        cases:
+          - S-482.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - set
+            - --scope
+            - tenant
+            - --metric
+            - ai.cost_nano_usd
+            - --window
+            - day
+            - --limit
+            - "$15"
+            - --mode
+            - warn
+            - --thresholds
+            - "80,100"
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"warn"'
+            - '"ai.cost_nano_usd"'
+          jsonPath:
+            policy.mode: warn
+          noSecret: true
+      - id: verify-warn-mode-status-parity
+        name: Verify human-readable kb quotas status renders active warn policy
+        cases:
+          - S-482.7
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - status
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - ai.cost_nano_usd
+            - warn
+          noSecret: true
+      - id: unset-personal-guardrail
+        name: Remove personal guardrail policy to return to unlimited fast path
+        cases:
+          - S-482.9
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - unset
+            - "${{ steps.switch-guardrail-to-warn.out.json.policy.policyId }}"
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          jsonPath:
+            deleted: true
+          noSecret: true
+      - id: confirm-returned-unlimited
+        name: Confirm zero active tenant quota policies after unset
+        cases:
+          - S-482.9
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - quotas
+            - status
+            - --json
+          cwd: "${{ vars.workDir }}"
+          env:
+            HOME: "${{ vars.cliHome }}"
+            KB_HOME: "${{ vars.cliKbHome }}"
+            KB_PLATFORM_ROOT: "${{ vars.cliPlatformRoot }}"
+            KB_GATEWAY_URL: "${{ vars.baseUrl }}"
+        expect:
+          exitCode: 0
+          contains:
+            - '"items":[]'
+          noSecret: true

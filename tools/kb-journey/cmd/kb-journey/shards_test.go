@@ -180,7 +180,7 @@ func TestCLIShardsCommands(t *testing.T) {
 			Count int    `json:"count"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &valShardEnv); err != nil || !valShardEnv.Ok || valShardEnv.Data.Shard != "platform" || valShardEnv.Data.Count != 6 {
+	if err := json.Unmarshal(stdout.Bytes(), &valShardEnv); err != nil || !valShardEnv.Ok || valShardEnv.Data.Shard != "platform" || valShardEnv.Data.Count != 7 {
 		t.Fatalf("unexpected validate --shard platform payload: %s (err=%v)", stdout.String(), err)
 	}
 

@@ -51,8 +51,13 @@ interface SharedEntry {
 
 const cache = new Map<string, SharedEntry>();
 
+const isMemoryFilename = (filename: string): boolean => {
+  const trimmed = filename.trim();
+  return trimmed === '' || trimmed === ':memory:' || trimmed.startsWith(':memory:');
+};
+
 const resolveKey = (filename: string): string => {
-  if (filename === ':memory:') { return ''; }
+  if (isMemoryFilename(filename)) { return ''; }
   return resolve(filename);
 };
 
@@ -67,9 +72,46 @@ export interface SharedHandle {
   mutex: Mutex;
   txContext: AsyncLocalStorage<symbol>;
   readonly: boolean;
+  /** Resolved physical file path, or `null` for ephemeral `:memory:` handles. */
+  readonly resolvedFilename: string | null;
   runWithTxLock: <T>(fn: () => Promise<T>) => Promise<T>;
   runTransaction: <T>(fn: () => Promise<T>) => Promise<T>;
   release: () => void;
+}
+
+/**
+ * Return the resolved physical SQLite file path for a handle or raw filename,
+ * or `null` for `:memory:` / empty filenames.
+ */
+export function getResolvedFilename(
+  handleOrFilename: SharedHandle | string | null | undefined,
+): string | null {
+  if (!handleOrFilename) { return null; }
+  if (typeof handleOrFilename === 'string') {
+    const key = resolveKey(handleOrFilename);
+    return key === '' ? null : key;
+  }
+  return handleOrFilename.resolvedFilename;
+}
+
+/**
+ * Return `true` ONLY when both document and KV filenames/handles resolve to
+ * the exact same non-`:memory:` physical file path.
+ *
+ * Distinct files or `:memory:` handles return `false`, requiring callers to
+ * treat `kvStore.stored_bytes` as `monitored_reconciled` and reject `hard`
+ * enforcement with `400 KB_QUOTA_CAPABILITY_UNSUPPORTED`.
+ */
+export function areHandlesColocated(
+  docFilename: SharedHandle | string | null | undefined,
+  kvFilename: SharedHandle | string | null | undefined,
+): boolean {
+  const resolvedDoc = getResolvedFilename(docFilename);
+  const resolvedKv = getResolvedFilename(kvFilename);
+  if (resolvedDoc === null || resolvedKv === null) {
+    return false;
+  }
+  return resolvedDoc === resolvedKv;
 }
 
 const DEFAULT_BUSY_TIMEOUT_MS = 5000;
@@ -77,7 +119,7 @@ const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 export function acquireHandle(opts: AcquireOpts): SharedHandle {
   const requestedReadonly = opts.readonly ?? false;
 
-  if (opts.filename === ':memory:') {
+  if (isMemoryFilename(opts.filename)) {
     const handle = new Database(':memory:', { readonly: requestedReadonly });
     handle.pragma(`busy_timeout = ${DEFAULT_BUSY_TIMEOUT_MS}`);
     handle.pragma('foreign_keys = ON');
@@ -167,6 +209,7 @@ const wrapMemory = (entry: SharedEntry): SharedHandle => {
     mutex: entry.mutex,
     txContext: entry.txContext,
     readonly: entry.readonly,
+    resolvedFilename: null,
     runWithTxLock: makeRunWithTxLock(entry),
     runTransaction: makeRunTransaction(entry),
     release: () => {
@@ -185,6 +228,7 @@ const wrap = (key: string, entry: SharedEntry): SharedHandle => {
     mutex: entry.mutex,
     txContext: entry.txContext,
     readonly: entry.readonly,
+    resolvedFilename: key,
     runWithTxLock: makeRunWithTxLock(entry),
     runTransaction: makeRunTransaction(entry),
     release: () => {

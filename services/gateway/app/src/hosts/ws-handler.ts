@@ -541,6 +541,14 @@ export function createWsHandler(
     // 3. Forward to REST API
     const restApiUrl = process.env.REST_API_URL ?? 'http://localhost:5050';
     const internalSecret = process.env.GATEWAY_INTERNAL_SECRET ?? '';
+    const execReqId = call.context?.executionRequestId?.trim();
+    const activeExec = execReqId ? executionRegistry.get(execReqId) : undefined;
+    const verifiedBilling =
+      activeExec?.billing &&
+      activeExec.namespaceId === namespaceId &&
+      (activeExec.hostId === hostId || activeExec.allowLeasedHost === true)
+        ? activeExec.billing
+        : undefined;
 
     try {
       const response = await fetch(`${restApiUrl}/api/v1/internal/adapter-call`, {
@@ -559,6 +567,7 @@ export function createWsHandler(
             namespaceId,
             hostId,
           },
+          ...(verifiedBilling ? { verifiedBilling } : {}),
         }),
       });
 

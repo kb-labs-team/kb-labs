@@ -136,6 +136,8 @@ export interface AgentEndEvent extends AgentEventBase {
     filesCreated: string[];
     filesModified: string[];
     stopReason?: string;
+    errorEnvelope?: import('@kb-labs/sdk').ErrorEnvelope;
+    resumable?: boolean;
     answer?: string;
   };
 }

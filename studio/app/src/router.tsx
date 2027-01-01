@@ -39,6 +39,8 @@ import { AdminUsersPage } from './pages/admin-users-page';
 import { AdminInvitesPage } from './pages/admin-invites-page';
 import { AdminRolesPage } from './pages/admin-roles-page';
 import { AdminPlatformAppsPage } from './pages/admin-platform-apps-page';
+import { AdminQuotasPage } from './pages/admin-quotas-page';
+import { AccountQuotasPage } from './pages/account-quotas-page';
 import { AdminAuditPage } from './pages/admin-audit-page';
 import { ProjectAccessPage } from './pages/project-access-page';
 import { RecoverOwnerPage } from './pages/recover-owner-page';
@@ -770,6 +772,15 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: PLATFORM_ADMIN_PATHS.QUOTAS,
+        element: (
+          <RequireAccess check={(access) => Boolean(access.canViewQuotas)}>
+            <AdminQuotasPage />
+          </RequireAccess>
+        ),
+        errorElement: <ErrorBoundary />,
+      },
+      {
         path: PLATFORM_ADMIN_PATHS.CONNECTIONS,
         element: (
           <RequirePermission permission="platform-settings:read">
@@ -821,6 +832,11 @@ export const router = createBrowserRouter([
       {
         path: '/account/connections',
         element: <PersonalConnectionsGuard><AccountConnectionsPage /></PersonalConnectionsGuard>,
+        errorElement: <ErrorBoundary />,
+      },
+      {
+        path: '/account/quotas',
+        element: <AccountGuard><AccountQuotasPage /></AccountGuard>,
         errorElement: <ErrorBoundary />,
       },
       {

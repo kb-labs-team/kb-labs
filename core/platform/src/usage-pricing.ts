@@ -1,3 +1,5 @@
+import { ratePer1MToFemtoPerToken } from './quotas/femto-math.js';
+
 /** USD rates per million tokens. */
 export interface LLMTokenRates {
   input: number;
@@ -96,4 +98,107 @@ export function priceEmbeddingUsage(input: {
   }
   return { pricedCount: 1, pricedCostUsd: input.totalTokens * rate.input / 1_000_000,
     pricingSource: configured ? 'config' : 'builtin' };
+}
+
+export type ResolvedLlmFemtoRates =
+  | {
+      isPriced: true;
+      pricingSource: 'config' | 'builtin';
+      uncachedInputFemtoPerToken: bigint;
+      visibleOutputFemtoPerToken: bigint;
+      cacheReadFemtoPerToken?: bigint;
+    }
+  | {
+      isPriced: false;
+      pricingSource: 'unknown';
+    };
+
+export type ResolvedEmbeddingFemtoRate =
+  | {
+      isPriced: true;
+      pricingSource: 'config' | 'builtin';
+      costFemtoPerToken: bigint;
+    }
+  | {
+      isPriced: false;
+      pricingSource: 'unknown';
+    };
+
+function tryParsePer1MRateToFemto(value: number | undefined): bigint | undefined {
+  if (!validAmount(value)) {
+    return undefined;
+  }
+  try {
+    return ratePer1MToFemtoPerToken(String(value));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Resolve exact `bigint` `femto_usd`-per-token LLM rates for a model.
+ * Looks up `config?.llm` first, then built-in `llmRates`.
+ * Returns `{ isPriced: false, pricingSource: 'unknown' }` whenever the model
+ * is missing, unknown, or any rate cannot be converted exactly to `femto_usd`.
+ */
+export function resolveLlmFemtoRates(
+  model: string | undefined,
+  config?: UsagePricingConfig,
+): ResolvedLlmFemtoRates {
+  if (!model) {
+    return { isPriced: false, pricingSource: 'unknown' };
+  }
+  const configured = findRate(model, config?.llm);
+  const rate = configured ?? findRate(model, llmRates);
+  if (!rate) {
+    return { isPriced: false, pricingSource: 'unknown' };
+  }
+  const uncachedInputFemtoPerToken = tryParsePer1MRateToFemto(rate.input);
+  const visibleOutputFemtoPerToken = tryParsePer1MRateToFemto(rate.output);
+  if (uncachedInputFemtoPerToken === undefined || visibleOutputFemtoPerToken === undefined) {
+    return { isPriced: false, pricingSource: 'unknown' };
+  }
+  let cacheReadFemtoPerToken: bigint | undefined;
+  if (rate.cachedInput !== undefined) {
+    cacheReadFemtoPerToken = tryParsePer1MRateToFemto(rate.cachedInput);
+    if (cacheReadFemtoPerToken === undefined) {
+      return { isPriced: false, pricingSource: 'unknown' };
+    }
+  }
+  return {
+    isPriced: true,
+    pricingSource: configured ? 'config' : 'builtin',
+    uncachedInputFemtoPerToken,
+    visibleOutputFemtoPerToken,
+    ...(cacheReadFemtoPerToken !== undefined ? { cacheReadFemtoPerToken } : {}),
+  };
+}
+
+/**
+ * Resolve exact `bigint` `femto_usd`-per-token embedding rate for a model.
+ * Looks up `config?.embeddings` first, then built-in `embeddingRates`.
+ * Returns `{ isPriced: false, pricingSource: 'unknown' }` whenever the model
+ * is missing, unknown, or the rate cannot be converted exactly to `femto_usd`.
+ */
+export function resolveEmbeddingFemtoRate(
+  model: string | undefined,
+  config?: UsagePricingConfig,
+): ResolvedEmbeddingFemtoRate {
+  if (!model) {
+    return { isPriced: false, pricingSource: 'unknown' };
+  }
+  const configured = findRate(model, config?.embeddings);
+  const rate = configured ?? findRate(model, embeddingRates);
+  if (!rate) {
+    return { isPriced: false, pricingSource: 'unknown' };
+  }
+  const costFemtoPerToken = tryParsePer1MRateToFemto(rate.input);
+  if (costFemtoPerToken === undefined) {
+    return { isPriced: false, pricingSource: 'unknown' };
+  }
+  return {
+    isPriced: true,
+    pricingSource: configured ? 'config' : 'builtin',
+    costFemtoPerToken,
+  };
 }

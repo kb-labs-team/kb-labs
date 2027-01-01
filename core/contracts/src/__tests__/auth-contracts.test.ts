@@ -75,6 +75,8 @@ describe('PERMISSIONS enum', () => {
     expect(PERMISSIONS.PROJECT_AUTOMATIONS_MANAGE).toBe('project:automations:manage');
     expect(PERMISSIONS.AUTH_PROVIDERS_MANAGE).toBe('auth:providers:manage');
     expect(PERMISSIONS.REGISTRY_ADMIN).toBe('registry:admin');
+    expect(PERMISSIONS.QUOTAS_READ).toBe('quotas:read');
+    expect(PERMISSIONS.QUOTAS_WRITE).toBe('quotas:write');
     expect(WILDCARD_PERMISSION).toBe('*');
   });
 

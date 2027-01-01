@@ -3,7 +3,7 @@
     "cli/commands/src/commands/system",
     "services/workflow/contracts/src/service-commands.ts"
   ],
-  "totalCommands": 89,
+  "totalCommands": 97,
   "groups": [
     {
       "group": "auth",
@@ -1524,6 +1524,260 @@
           ],
           "examples": [],
           "source": "cli/commands/src/commands/system/project/show.ts"
+        }
+      ]
+    },
+    {
+      "group": "quotas",
+      "commands": [
+        {
+          "name": "quotas apply",
+          "description": "Preview or apply a quota preset",
+          "flags": [
+            {
+              "name": "dry-run",
+              "type": "boolean",
+              "description": "Preview preset changes without applying"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            }
+          ],
+          "examples": [
+            "kb quotas preset apply balanced-team --dry-run",
+            "kb quotas preset apply balanced-team",
+            "kb quotas preset apply strict-sandbox --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/preset.ts"
+        },
+        {
+          "name": "quotas boost",
+          "description": "Grant a temporary boost for the current window",
+          "flags": [
+            {
+              "name": "amount",
+              "type": "string",
+              "description": "Absolute boost amount ($10, 5GiB, 50k, or canonical integer)"
+            },
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "percent",
+              "type": "string",
+              "description": "Percentage boost for the current window (e.g. 25)"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "Project ID (routes to /api/v1/projects/:projectId/quotas)"
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "description": "Audit reason for granting the boost"
+            }
+          ],
+          "examples": [
+            "kb quotas boost pol-123 --percent 25 --reason \"release burst\"",
+            "kb quotas boost pol-123 --amount \"$10\" --reason \"incident recovery\"",
+            "kb quotas boost pol-123 --percent 25 --project proj-alpha --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/boost.ts"
+        },
+        {
+          "name": "quotas list",
+          "description": "List configured quota policies",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "List policies for this project ID"
+            },
+            {
+              "name": "scope",
+              "type": "string",
+              "description": "Filter policies by scope type"
+            }
+          ],
+          "examples": [
+            "kb quotas list",
+            "kb quotas list --scope tenant",
+            "kb quotas list --project proj-alpha --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/list.ts"
+        },
+        {
+          "name": "quotas reconcile",
+          "description": "Reconcile quota balances against durable receipts and live gauges",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "Project ID (routes to /api/v1/projects/:projectId/quotas/reconcile)"
+            },
+            {
+              "name": "resource",
+              "type": "string",
+              "description": "Limit reconciliation to a specific adapter resource"
+            },
+            {
+              "name": "scope",
+              "type": "string",
+              "description": "Limit reconciliation to a scope type"
+            }
+          ],
+          "examples": [
+            "kb quotas reconcile",
+            "kb quotas reconcile --scope project --project proj-alpha --resource storage",
+            "kb quotas reconcile --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/reconcile.ts"
+        },
+        {
+          "name": "quotas reset-window",
+          "description": "Reset the active accounting window for a quota policy",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "Project ID (routes to /api/v1/projects/:projectId/quotas)"
+            }
+          ],
+          "examples": [
+            "kb quotas reset-window pol-123",
+            "kb quotas reset-window pol-123 --project proj-alpha --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/reset-window.ts"
+        },
+        {
+          "name": "quotas set",
+          "description": "Create or update a quota policy",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "limit",
+              "type": "string",
+              "description": "Limit in human units ($25, 10GiB, 250k) or canonical nano/bytes/count"
+            },
+            {
+              "name": "max-fallback-rate",
+              "type": "string",
+              "description": "Max fallback rate in USD per 1M tokens when --unpriced=configured_max_rate"
+            },
+            {
+              "name": "metric",
+              "type": "string",
+              "description": "Canonical quota metric ID (e.g. ai.cost_nano_usd, storage.stored_bytes)"
+            },
+            {
+              "name": "mode",
+              "type": "string",
+              "description": "Enforcement mode: hard or warn"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "Project ID (routes to /api/v1/projects/:projectId/quotas)"
+            },
+            {
+              "name": "scope",
+              "type": "string",
+              "description": "Target scope type"
+            },
+            {
+              "name": "scope-id",
+              "type": "string",
+              "description": "Target scope entity ID (user, automation, app, project, etc.)"
+            },
+            {
+              "name": "thresholds",
+              "type": "string",
+              "description": "Comma-separated alert percentages (e.g. 50,80,100)"
+            },
+            {
+              "name": "unpriced",
+              "type": "string",
+              "description": "Unpriced model policy"
+            },
+            {
+              "name": "window",
+              "type": "string",
+              "description": "UTC accounting window"
+            }
+          ],
+          "examples": [
+            "kb quotas set --metric ai.cost_nano_usd --limit \"$25\" --window day --mode hard",
+            "kb quotas set --metric storage.stored_bytes --limit 10GiB --window gauge --project proj-alpha",
+            "kb quotas set --metric vectorStore.stored_vectors --limit 250k --window gauge --thresholds 50,80,100 --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/set.ts"
+        },
+        {
+          "name": "quotas status",
+          "description": "Show current quota usage and available headroom",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "Optional project ID to include project-scoped quota status"
+            }
+          ],
+          "examples": [
+            "kb quotas status",
+            "kb quotas status --project proj-alpha",
+            "kb quotas status --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/status.ts"
+        },
+        {
+          "name": "quotas unset",
+          "description": "Remove a quota policy",
+          "flags": [
+            {
+              "name": "json",
+              "type": "boolean",
+              "description": "Output in JSON format"
+            },
+            {
+              "name": "project",
+              "type": "string",
+              "description": "Project ID (routes to /api/v1/projects/:projectId/quotas)"
+            }
+          ],
+          "examples": [
+            "kb quotas unset pol-123",
+            "kb quotas unset pol-123 --project proj-alpha --json"
+          ],
+          "source": "cli/commands/src/commands/system/quotas/unset.ts"
         }
       ]
     },

@@ -15,13 +15,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { ICache, ILLM, LLMResponse, LLMToolCallResponse } from '@kb-labs/core-platform';
-import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { InMemoryCache, InMemoryDocumentDatabase, InMemoryKVStore } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
-import type { JwtConfig } from '@kb-labs/gateway-auth';
+import { QuotaGovernanceEngine, QUOTA_COLLECTIONS, type QuotaReservationRecord } from '@kb-labs/core-platform';
+import type { JwtConfig, PlatformAppRecord, PlatformAppsStore } from '@kb-labs/gateway-auth';
 import { hashHostToken } from '@kb-labs/gateway-core';
-import { createAuthMiddleware } from '../auth/middleware.js';
+import { createAuthMiddleware, isPlatformAppAllowedRoute } from '../auth/middleware.js';
 import { registerLLMGatewayRoutes } from '../llm/routes.js';
-import type { LlmBudgetGuard } from '../llm/budget-guard.js';
 
 // ── Mocks ─────────────────────────────────────────────────────────────────
 
@@ -349,20 +349,33 @@ describe('POST /api/v1/llm/chat/completions', () => {
     }
   });
 
-  it('commits budget reservation on mid-stream error, counts tools/tool_calls, and returns generic stream error message', async () => {
-    const commit = vi.fn(async () => {});
-    const release = vi.fn(async () => {});
-    const reserve = vi.fn(async () => ({
-      allowed: true as const,
-      reservation: { estimatedTokens: 100, estimatedMicroUsd: 100, commit, release },
-    }));
-    const budgetGuard: LlmBudgetGuard = { reserve };
+  it('settles quota reservation on mid-stream error after headers sent and rejects kbl_pat_* with 403 KB_AUTH_FORBIDDEN', async () => {
+    const docs = new InMemoryDocumentDatabase();
+    const kv = new InMemoryKVStore();
+    const quotaEngine = new QuotaGovernanceEngine({ docs, kv });
+    await quotaEngine.upsertPolicy({
+      installationId: 'inst-test',
+      tenantId: 'ns-test',
+      projectId: '_org',
+      scopeType: 'tenant',
+      scopeId: 'ns-test',
+      resource: 'llm',
+      metric: 'llm.tokens',
+      window: 'day',
+      mode: 'hard',
+      limitCanonical: '10000',
+    });
+
     const cache = makeCache();
     await cache.set(`host:token:${hashHostToken(TEST_TOKEN)}`, { hostId: 'host-test', namespaceId: 'ns-test' });
     const meteredApp = Fastify({ logger: false });
     await meteredApp.register(async (s) => {
       s.addHook('onRequest', createAuthMiddleware(cache, stubJwtConfig));
-      registerLLMGatewayRoutes(s as any, noopLogger, { authEnabled: true, budgetGuard });
+      registerLLMGatewayRoutes(s as any, noopLogger, {
+        authEnabled: true,
+        quotaEngine,
+        installationId: 'inst-test',
+      });
     });
     await meteredApp.ready();
 
@@ -392,12 +405,189 @@ describe('POST /api/v1/llm/chat/completions', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain('Upstream LLM stream error');
     expect(res.body).not.toContain('secret upstream stack detail');
-    expect(reserve).toHaveBeenCalledTimes(1);
-    const reserveInput = (reserve.mock.calls[0] as unknown as [{ estimatedInputTokens: number }])[0];
-    expect(reserveInput.estimatedInputTokens).toBeGreaterThan(20);
-    expect(commit).toHaveBeenCalledTimes(1);
-    expect(release).not.toHaveBeenCalled();
+    const reservations = await docs.find<QuotaReservationRecord>(QUOTA_COLLECTIONS.reservations, {});
+    expect(reservations).toHaveLength(1);
+    // P1-4: mid-stream errors after headers sent MUST enter pending_reconciliation (never release/guess settled).
+    expect(reservations[0]?.state).toBe('pending_reconciliation');
 
+    // PAT denial check
+    const patApp = Fastify({ logger: false });
+    await patApp.register(async (s) => {
+      s.addHook('onRequest', async (req) => {
+        req.authContext = {
+          type: 'user',
+          source: 'api-token',
+          userId: 'u-pat',
+          namespaceId: 'ns-test',
+          tier: 'free',
+          permissions: ['*'],
+        };
+      });
+      registerLLMGatewayRoutes(s as any, noopLogger, {
+        authEnabled: true,
+        quotaEngine,
+        installationId: 'inst-test',
+      });
+    });
+    await patApp.ready();
+    const patRes = await patApp.inject({
+      method: 'POST',
+      url: '/api/v1/llm/chat/completions',
+      payload: makeCompletionPayload(),
+    });
+    expect(patRes.statusCode).toBe(403);
+    expect(patRes.json().error.code).toBe('KB_AUTH_FORBIDDEN');
+
+    await patApp.close();
     await meteredApp.close();
+  });
+
+  it('returns OpenAI-compatible 429 insufficient_quota with kbErrorEnvelope when quota exceeded', async () => {
+    const docs = new InMemoryDocumentDatabase();
+    const kv = new InMemoryKVStore();
+    const quotaEngine = new QuotaGovernanceEngine({ docs, kv });
+    await quotaEngine.upsertPolicy({
+      installationId: 'inst-test',
+      tenantId: 'ns-test',
+      projectId: '_org',
+      scopeType: 'tenant',
+      scopeId: 'ns-test',
+      resource: 'llm',
+      metric: 'llm.tokens',
+      window: 'day',
+      mode: 'hard',
+      limitCanonical: '10',
+    });
+
+    const cache = makeCache();
+    await cache.set(`host:token:${hashHostToken(TEST_TOKEN)}`, { hostId: 'host-test', namespaceId: 'ns-test' });
+    const app429 = Fastify({ logger: false });
+    await app429.register(async (s) => {
+      s.addHook('onRequest', createAuthMiddleware(cache, stubJwtConfig));
+      registerLLMGatewayRoutes(s as any, noopLogger, {
+        authEnabled: true,
+        quotaEngine,
+        installationId: 'inst-test',
+      });
+    });
+    await app429.ready();
+
+    const res = await app429.inject({
+      method: 'POST',
+      url: '/api/v1/llm/chat/completions',
+      headers: { authorization: TEST_AUTH_HEADER },
+      payload: makeCompletionPayload({ stream: true, max_tokens: 50 }),
+    });
+    expect(res.statusCode).toBe(429);
+    expect(res.headers['content-type']).toContain('application/json');
+    const body = res.json();
+    expect(body.error.type).toBe('insufficient_quota');
+    expect(body.error.code).toBe('KB_QUOTA_EXCEEDED');
+    expect(body.kbErrorEnvelope.code).toBe('KB_QUOTA_EXCEEDED');
+    expect(mockLLM.stream).not.toHaveBeenCalled();
+
+    await app429.close();
+  });
+
+  it('enforces PlatformApp active revocation in tx_dispatch (reserved -> released, 401, 0 upstream) and model grants', async () => {
+    const docs = new InMemoryDocumentDatabase();
+    const kv = new InMemoryKVStore();
+    const quotaEngine = new QuotaGovernanceEngine({ docs, kv });
+    await quotaEngine.upsertPolicy({
+      installationId: 'inst-app',
+      tenantId: 'ten-1',
+      projectId: 'prj-1',
+      scopeType: 'app',
+      scopeId: 'app-1',
+      resource: 'llm',
+      metric: 'llm.tokens',
+      window: 'day',
+      mode: 'hard',
+      limitCanonical: '10000',
+    });
+
+    // Expose concrete model on mockLLM
+    (mockLLM as unknown as { model?: string }).model = 'gpt-4o-mini';
+
+    let callCount = 0;
+    const baseAppRecord: PlatformAppRecord = {
+      appId: 'app-1',
+      name: 'test-app',
+      tenantId: 'ten-1',
+      projectId: 'prj-1',
+      manifestPermissions: { platform: { llm: { models: ['gpt-4o-mini'] } } },
+      createdBy: 'u-1',
+      issuedAt: 1000,
+    };
+    const mockStore = {
+      findActiveById: vi.fn(async () => {
+        callCount += 1;
+        // First lookup in route passes; second lookup inside tx_dispatch sees revoked!
+        return callCount === 1 ? baseAppRecord : null;
+      }),
+    } as unknown as PlatformAppsStore;
+
+    const appWithApp = Fastify({ logger: false });
+    await appWithApp.register(async (s) => {
+      s.addHook('onRequest', async (req) => {
+        req.authContext = {
+          type: 'machine',
+          source: 'platform-app',
+          userId: 'app-1',
+          appId: 'app-1',
+          namespaceId: 'ten-1',
+          projectId: 'prj-1',
+          tier: 'free',
+          permissions: [],
+        };
+      });
+      registerLLMGatewayRoutes(s as any, noopLogger, {
+        authEnabled: true,
+        quotaEngine,
+        platformApps: mockStore,
+        installationId: 'inst-app',
+      });
+    });
+    await appWithApp.ready();
+
+    const revokedRes = await appWithApp.inject({
+      method: 'POST',
+      url: '/api/v1/llm/chat/completions',
+      payload: makeCompletionPayload({ stream: true, max_tokens: 50 }),
+    });
+    expect(revokedRes.statusCode).toBe(401);
+    expect(mockLLM.stream).not.toHaveBeenCalled();
+    const reservations = await docs.find<QuotaReservationRecord>(QUOTA_COLLECTIONS.reservations, {});
+    expect(reservations).toHaveLength(1);
+    expect(reservations[0]?.state).toBe('released');
+
+    // Model grant mismatch -> 403, 0 upstream
+    (mockLLM as unknown as { model?: string }).model = 'gpt-4o';
+    callCount = 0;
+    const deniedModelRes = await appWithApp.inject({
+      method: 'POST',
+      url: '/api/v1/llm/chat/completions',
+      payload: makeCompletionPayload({ max_tokens: 50 }),
+    });
+    expect(deniedModelRes.statusCode).toBe(403);
+    expect(deniedModelRes.json().error.code).toBe('KB_AUTH_FORBIDDEN');
+    expect(mockLLM.complete).not.toHaveBeenCalled();
+
+    delete (mockLLM as unknown as { model?: string }).model;
+    await appWithApp.close();
+  });
+
+  it('matches PlatformApp allowed routes with exact HTTP method + path', () => {
+    expect(isPlatformAppAllowedRoute('POST', '/api/v1/llm/chat/completions')).toBe(true);
+    expect(isPlatformAppAllowedRoute('GET', '/api/v1/llm/chat/completions')).toBe(false);
+    expect(isPlatformAppAllowedRoute('GET', '/platform/v1/quotas/self')).toBe(true);
+    expect(isPlatformAppAllowedRoute('POST', '/platform/v1/quotas/self')).toBe(false);
+    expect(isPlatformAppAllowedRoute('GET', '/platform/v1/quotas/admin')).toBe(false);
+    expect(isPlatformAppAllowedRoute('POST', '/platform/v1/llm/complete')).toBe(true);
+    expect(isPlatformAppAllowedRoute('POST', '/telemetry/v1/events')).toBe(true);
+    expect(isPlatformAppAllowedRoute('GET', '/api/v1/admin/users')).toBe(false);
+    expect(isPlatformAppAllowedRoute('GET', '/api/v1/projects/p1')).toBe(false);
+    expect(isPlatformAppAllowedRoute('POST', '/auth/tokens')).toBe(false);
+    expect(isPlatformAppAllowedRoute('POST', '/api/v1/execute')).toBe(false);
   });
 });

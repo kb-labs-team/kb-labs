@@ -35,6 +35,23 @@ export {
 
 export { manifest } from './manifest.js';
 export { SqliteVectorStore, createSqliteVectorStore, type SqliteVectorStoreConfig } from './vector-store.js';
+export {
+  getResolvedFilename,
+  areHandlesColocated,
+  type SharedHandle,
+} from './shared-handle.js';
+export {
+  isExemptDocumentCollection,
+  isExemptKVKey,
+  utf8ByteLength,
+  getDocumentAccountingCapabilities,
+  getKVAccountingCapabilities,
+  createCapabilityUnsupportedError,
+  type QuotaTxInfo,
+  type QuotaBeforeCommitHook,
+  type QuotaBytesFreedEvent,
+  type QuotaOnBytesFreedHook,
+} from './quota-enforcer.js';
 
 /**
  * Platform factory — called by the adapter loader when this module is

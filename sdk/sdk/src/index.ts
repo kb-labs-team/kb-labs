@@ -68,8 +68,20 @@ export {
   requireProjectContext,
   resolveRuntimeStatePath,
 } from "@kb-labs/core-project-registry";
-export { createErrorEnvelope } from "@kb-labs/core-platform";
+export {
+  createErrorEnvelope,
+  ErrorEnvelopeError,
+  isQuotaExceededError,
+  createQuotaExceededEnvelope,
+} from "@kb-labs/core-platform";
 export type {
+  ErrorEnvelope,
+  QuotaResource,
+  QuotaExceededDetails,
+  CallerQuotaStatus,
+  CallerQuotaStatusItem,
+  ParentQuotaHealth,
+  IQuotasClient,
   IMcpClient,
   McpClientScope,
   McpServerSummary,
@@ -145,6 +157,7 @@ export {
   useStorage,
   useActivity,
   useMcp,
+  useQuotas,
   useCache,
   isCacheAvailable,
   useDocumentDatabase,
@@ -155,6 +168,7 @@ export {
   // LLM types (for tier-based selection)
   type LLMTier,
   type UseLLMOptions,
+  type UseQuotasClient,
 } from "./hooks/index.js";
 
 // Re-export helpers from shared-command-kit (for convenience)

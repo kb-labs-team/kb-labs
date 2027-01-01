@@ -48,4 +48,11 @@ export interface RunResult<T> {
 
   /** Execution metadata */
   executionMeta: ExecutionMeta;
+
+  /**
+   * Resolves once any `ctx.api.lifecycle.waitUntil(...)` background promises
+   * and deferred cleanups have settled. Present only when the handler
+   * registered background work before returning.
+   */
+  backgroundCompletion?: Promise<void>;
 }

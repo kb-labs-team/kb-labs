@@ -365,6 +365,12 @@ export interface TaskResult {
   iterations: number;
   tokensUsed: number;
   error?: string;
+  /** Machine-readable stop reason code (e.g. 'quota_exceeded') */
+  stopReasonCode?: string;
+  /** Canonical error envelope when stopped due to a typed platform error */
+  errorEnvelope?: import('@kb-labs/sdk').ErrorEnvelope;
+  /** Whether the run can be resumed (e.g. after a quota boost) */
+  resumable?: boolean;
   trace?: TraceEntry[];
   /** Enhanced summary from SummaryEnhancerProcessor */
   enhancedSummary?: string;

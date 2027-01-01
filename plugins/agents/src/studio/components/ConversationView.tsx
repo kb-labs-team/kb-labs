@@ -25,6 +25,8 @@ import {
   UIShimmerText,
 } from '@kb-labs/sdk/studio';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
+import { QuotaRecoveryCard } from './QuotaRecoveryCard';
+import { extractQuotaExceededInfo } from '../quota-display.js';
 import styles from './ConversationView.module.css';
 
 type Token = ReturnType<typeof useUITheme>['token'];
@@ -48,10 +50,23 @@ interface ConversationViewProps {
   isError?: boolean;
   onRetry?: () => void;
   sessionId?: string | null;
+  projectId?: string | null;
   onBranch?: (id: string) => void;
+  onResumeQuota?: () => void;
+  onQuotaRefresh?: () => void;
 }
 
-export function ConversationView({ turns, isLoading, isError, onRetry, sessionId, onBranch }: ConversationViewProps) {
+export function ConversationView({
+  turns,
+  isLoading,
+  isError,
+  onRetry,
+  sessionId,
+  projectId,
+  onBranch,
+  onResumeQuota,
+  onQuotaRefresh,
+}: ConversationViewProps) {
   const { token } = useUITheme();
   const { t, locale } = usePluginI18n('@kb-labs/agents');
 
@@ -80,7 +95,18 @@ export function ConversationView({ turns, isLoading, isError, onRetry, sessionId
   return (
     <div className={styles.turnsList}>
       {turns.map((turn) => (
-        <TurnView key={turn.id} turn={turn} sessionId={sessionId} token={token} t={t} locale={locale} onBranch={onBranch} />
+        <TurnView
+          key={turn.id}
+          turn={turn}
+          sessionId={sessionId}
+          projectId={projectId}
+          token={token}
+          t={t}
+          locale={locale}
+          onBranch={onBranch}
+          onResumeQuota={onResumeQuota}
+          onQuotaRefresh={onQuotaRefresh}
+        />
       ))}
     </div>
   );
@@ -88,8 +114,26 @@ export function ConversationView({ turns, isLoading, isError, onRetry, sessionId
 
 // ---------- TurnView ----------
 
-const TurnView = React.memo(function TurnView({ turn, sessionId, token, t, locale, onBranch }: {
-  turn: Turn; sessionId?: string | null; token: Token; t: TranslateFn; locale: string; onBranch?: (id: string) => void;
+const TurnView = React.memo(function TurnView({
+  turn,
+  sessionId,
+  projectId,
+  token,
+  t,
+  locale,
+  onBranch,
+  onResumeQuota,
+  onQuotaRefresh,
+}: {
+  turn: Turn;
+  sessionId?: string | null;
+  projectId?: string | null;
+  token: Token;
+  t: TranslateFn;
+  locale: string;
+  onBranch?: (id: string) => void;
+  onResumeQuota?: () => void;
+  onQuotaRefresh?: () => void;
 }) {
   const isUser = turn.type === 'user';
   const isStreaming = turn.status === 'streaming';
@@ -100,9 +144,10 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, t, local
   const answer = !isUser ? unstreamedReportAnswer(turn, visibleTextSteps.map(s => s.content.trim())) : undefined;
   const message = [...visibleTextSteps.map(s => s.content), ...(answer ? [answer] : [])].join('\n\n');
   const copyMessage = isUser ? message : publicAssistantText(turn);
+  const quotaInfo = !isUser ? extractQuotaExceededInfo(turn) : null;
   const errorSteps = turn.steps.filter(s => s.type === 'error');
   const failureMessage = turn.error?.message ?? errorSteps[0]?.message;
-  const showFailure = turn.status === 'failed' || !!turn.error;
+  const showFailure = !quotaInfo && (turn.status === 'failed' || !!turn.error);
   const actionSteps = turn.steps.filter(
     (s) => s.type !== 'text' && s.type !== 'thinking' && !(s.type === 'tool_use' && s.toolName === 'report')
       && !(showFailure && s.type === 'error' && s.message === failureMessage)
@@ -141,6 +186,14 @@ const TurnView = React.memo(function TurnView({ turn, sessionId, token, t, local
       ) : (
         <>
           {actionSteps.length > 0 && <ToolGroup steps={actionSteps} isStreaming={isStreaming} token={token} t={t} />}
+          {quotaInfo && (
+            <QuotaRecoveryCard
+              projectId={projectId}
+              info={quotaInfo}
+              onResume={onResumeQuota}
+              onQuotaRefresh={onQuotaRefresh}
+            />
+          )}
           {showFailure && <div
             role="alert"
             className={styles.failureAlert}

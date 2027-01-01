@@ -6,11 +6,22 @@
  *   2. applyPluginGovernance()  — per-plugin: adapter middlewares → governance (per context)
  */
 
+import {
+  QuotaGovernanceEngine,
+  type BillingContext,
+  type IQuotasClient,
+  type UsagePricingConfig,
+} from '@kb-labs/core-platform';
 import type { PlatformServices, PluginServices, PermissionSpec } from '@kb-labs/plugin-contracts';
 import type { IResourceBroker } from '@kb-labs/core-resource-broker';
 import { ADAPTER_REGISTRY } from './adapter-registry.js';
 import type { AdapterLifecycle, AdapterMiddlewareFn } from './middleware.js';
 import type { ExecutionScope } from './execution-scope.js';
+import {
+  registerEngineDocs,
+  type QuotaExecutionHandle,
+  type QuotaLLMOptions,
+} from './quota-binding.js';
 import type { AdapterMiddlewareDecl } from './pipeline-slots.js';
 import { SLOT_ORDER } from './pipeline-slots.js';
 
@@ -41,6 +52,97 @@ export interface LoadedMiddleware {
   /** Resolved wrap function. */
    
   readonly fn: AdapterMiddlewareFn<any>;
+}
+
+// ─── Shared platform QuotaGovernanceEngine registry ──────────────────────────
+
+const platformQuotaEngines = new WeakMap<object, QuotaGovernanceEngine>();
+
+/**
+ * Authoritative quota metadata attached to an assembled `PlatformServices` instance.
+ */
+export interface PlatformQuotaMetadata {
+  readonly installationId?: string;
+  readonly usagePricing?: UsagePricingConfig;
+  readonly usesQueuedLlm?: boolean;
+  readonly llmModel?: string;
+  readonly embeddingsModel?: string;
+}
+
+const platformQuotaMetadata = new WeakMap<object, PlatformQuotaMetadata>();
+
+/**
+ * Attach authoritative quota metadata to an assembled `PlatformServices` instance.
+ */
+export function setPlatformQuotaMetadata(
+  platform: object,
+  meta: PlatformQuotaMetadata,
+): void {
+  platformQuotaMetadata.set(platform, meta);
+}
+
+/**
+ * Retrieve authoritative quota metadata attached to a `PlatformServices`
+ * instance (walks the prototype chain to handle `Object.create(platform)` scopes).
+ */
+export function getPlatformQuotaMetadata(
+  platform: object | undefined,
+): PlatformQuotaMetadata | undefined {
+  let current: object | null | undefined = platform;
+  while (current && current !== Object.prototype) {
+    const meta = platformQuotaMetadata.get(current);
+    if (meta) {
+      return meta;
+    }
+    current = Object.getPrototypeOf(current) as object | null;
+  }
+  return undefined;
+}
+
+interface TtlBytesFreedEvent {
+  readonly store: 'document' | 'kv';
+  readonly collection?: string;
+  readonly bytesFreed: number;
+  readonly objectKey?: string;
+  readonly installationId?: string;
+  readonly tenantId?: string;
+  readonly projectId?: string;
+}
+
+interface BytesFreedSetterTarget {
+  setOnBytesFreed?: (handler: (event: TtlBytesFreedEvent) => void) => void;
+}
+
+/**
+ * Attach a shared `QuotaGovernanceEngine` to an assembled `PlatformServices` instance.
+ */
+export function setPlatformQuotaEngine(
+  platform: object,
+  engine: QuotaGovernanceEngine,
+  docs?: object,
+): void {
+  platformQuotaEngines.set(platform, engine);
+  if (docs) {
+    registerEngineDocs(engine, docs);
+  }
+}
+
+/**
+ * Retrieve the shared `QuotaGovernanceEngine` attached to a `PlatformServices`
+ * instance (walks the prototype chain to handle `Object.create(platform)` scopes).
+ */
+export function getPlatformQuotaEngine(
+  platform: object | undefined,
+): QuotaGovernanceEngine | undefined {
+  let current: object | null | undefined = platform;
+  while (current && current !== Object.prototype) {
+    const engine = platformQuotaEngines.get(current);
+    if (engine) {
+      return engine;
+    }
+    current = Object.getPrototypeOf(current) as object | null;
+  }
+  return undefined;
 }
 
 // ─── No-op lifecycle (used when no lifecycle hooks are needed) ────────────────
@@ -121,11 +223,112 @@ export function assemblePlatform(
     if (af) { adapter = af(adapter, analytics, config[key]); }
     if (diagLogger) { trace.push({ adapter: adapterKey, stage: 'analyticsFactory', applied: af !== undefined }); }
     // Stage 3: router (e.g. LLMRouter injects tier/provider metadata seen by analytics)
-    applyStage('routerFactory', rf, config[key]);
+    const stageConfig =
+      key === 'llm' && config[key] && typeof config[key] === 'object'
+        ? { ...(config[key] as Record<string, unknown>), _broker: broker, _analytics: analytics }
+        : config[key];
+    applyStage('routerFactory', rf, stageConfig);
     // Stage 4: outermost wrap (e.g. PII redaction)
     applyStage('postAssemblyFactory', paf, config[key]);
 
     (result as unknown as Record<string, unknown>)[key] = adapter;
+  }
+
+  const llmCfg = config.llm as { _pricing?: UsagePricingConfig; pricing?: UsagePricingConfig; model?: string } | undefined;
+  const embCfg = config.embeddings as { _pricing?: UsagePricingConfig; pricing?: UsagePricingConfig; model?: string } | undefined;
+  const rootCfg = config as {
+    _pricing?: UsagePricingConfig;
+    usagePricing?: UsagePricingConfig;
+    installationId?: string;
+    _installationId?: string;
+  };
+  const usagePricing =
+    llmCfg?._pricing ??
+    llmCfg?.pricing ??
+    embCfg?._pricing ??
+    embCfg?.pricing ??
+    rootCfg.usagePricing ??
+    rootCfg._pricing;
+  const installationId =
+    rootCfg.installationId?.trim() ||
+    rootCfg._installationId?.trim() ||
+    process.env.KB_INSTALLATION_ID?.trim() ||
+    undefined;
+  const llmModel =
+    (typeof llmCfg?.model === 'string' && llmCfg.model.trim() ? llmCfg.model.trim() : undefined) ??
+    (raw.llm &&
+    'model' in raw.llm &&
+    typeof (raw.llm as { model?: unknown }).model === 'string'
+      ? ((raw.llm as { model?: string }).model?.trim() || undefined)
+      : undefined);
+  const embeddingsModel =
+    (typeof embCfg?.model === 'string' && embCfg.model.trim() ? embCfg.model.trim() : undefined) ??
+    (raw.embeddings &&
+    'model' in raw.embeddings &&
+    typeof (raw.embeddings as { model?: unknown }).model === 'string'
+      ? ((raw.embeddings as { model?: string }).model?.trim() || undefined)
+      : undefined);
+  const usesQueuedLlm = Boolean(raw.llm && 'resourceBrokerFactory' in ADAPTER_REGISTRY.llm);
+  setPlatformQuotaMetadata(result, {
+    ...(installationId !== undefined ? { installationId } : {}),
+    ...(usagePricing !== undefined ? { usagePricing } : {}),
+    ...(llmModel !== undefined ? { llmModel } : {}),
+    ...(embeddingsModel !== undefined ? { embeddingsModel } : {}),
+    usesQueuedLlm,
+  });
+
+  const rawDocs = raw.documentDatabase;
+  if (
+    rawDocs &&
+    typeof rawDocs.transaction === 'function' &&
+    !rawDocs.constructor?.name?.includes('NoOp')
+  ) {
+    const rawKv =
+      raw.kvStore && !raw.kvStore.constructor?.name?.includes('NoOp')
+        ? raw.kvStore
+        : undefined;
+    const engine = new QuotaGovernanceEngine({
+      docs: rawDocs,
+      ...(rawKv ? { kv: rawKv } : {}),
+      ...(raw.logger ? { logger: raw.logger } : {}),
+    });
+    setPlatformQuotaEngine(result, engine, rawDocs);
+
+    const wireBytesFreedHook = (target: object | undefined): void => {
+      const hookTarget = target as BytesFreedSetterTarget | undefined;
+      if (typeof hookTarget?.setOnBytesFreed !== 'function') {
+        return;
+      }
+      hookTarget.setOnBytesFreed((event) => {
+        if (event.objectKey && event.installationId && event.tenantId && event.projectId) {
+          const metric = event.store === 'kv' ? 'kvStore.stored_bytes' : 'documentDatabase.stored_bytes';
+          const resource = event.store === 'kv' ? 'kvStore' : 'documentDatabase';
+          void engine.creditGaugeObjectDelete({
+            installationId: event.installationId,
+            tenantId: event.tenantId,
+            projectId: event.projectId,
+            resource,
+            metric,
+            objectKey: event.objectKey,
+            reason: 'sqlite_ttl_sweep',
+          }).catch((err: unknown) => {
+            raw.logger?.warn?.('Failed to credit TTL-swept gauge object', {
+              store: event.store,
+              objectKey: event.objectKey,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          });
+        } else if (event.bytesFreed > 0) {
+          raw.logger?.debug?.('SQLite TTL sweep reclaimed bytes', {
+            store: event.store,
+            ...(event.collection ? { collection: event.collection } : {}),
+            bytesFreed: event.bytesFreed,
+          });
+        }
+      });
+    };
+    wireBytesFreedHook(rawDocs);
+    wireBytesFreedHook(rawKv);
   }
 
   if (process.env.KB_DEBUG === 'true' && diagLogger !== undefined) {
@@ -162,6 +365,42 @@ export interface ApplyPluginGovernanceMcpOptions {
   readonly mcpAuthHeaders?: Readonly<Record<string, string>>;
 }
 
+export interface ApplyPluginGovernanceQuotaOptions {
+  readonly billing?: BillingContext;
+  readonly quotaEngine?: QuotaGovernanceEngine;
+  readonly quotas?: IQuotasClient;
+  readonly quotaExecutionHandle?: QuotaExecutionHandle;
+  readonly eventBusLimits?: {
+    readonly maxPayloadBytes?: bigint;
+    readonly publishesPerMin?: number;
+  };
+  readonly cacheLimits?: {
+    readonly maxValueBytes?: bigint;
+  };
+  readonly embeddingsLimits?: {
+    readonly maxBatchItems?: number;
+    readonly rpm?: number;
+    readonly costFemtoPerToken?: bigint;
+  };
+  readonly vectorStoreLimits?: {
+    readonly maxUpsertBatch?: number;
+    readonly writeOpsPerMin?: number;
+  };
+  readonly storageLimits?: {
+    readonly maxObjectBytes?: bigint;
+  };
+  readonly documentDatabaseLimits?: {
+    readonly maxDocBytes?: bigint;
+    readonly writeOpsPerMin?: number;
+  };
+  readonly kvStoreLimits?: {
+    readonly maxValueBytes?: bigint;
+    readonly writeOpsPerMin?: number;
+  };
+  readonly llmQuotaOptions?: Omit<QuotaLLMOptions, 'engine' | 'billing' | 'permissions' | 'pluginId'>;
+  readonly usagePricing?: UsagePricingConfig;
+}
+
 export function applyPluginGovernance(
   platform: PlatformServices,
   permissions: PermissionSpec,
@@ -172,12 +411,46 @@ export function applyPluginGovernance(
   scope?: ExecutionScope,
   alreadyGoverned = false,
   mcpOptions?: ApplyPluginGovernanceMcpOptions,
+  quotaOptions?: ApplyPluginGovernanceQuotaOptions,
 ): PluginServices {
+  const resolvedQuotaEngine =
+    quotaOptions?.quotaEngine ?? getPlatformQuotaEngine(platform);
+  const platformMeta = getPlatformQuotaMetadata(platform);
+  const resolvedUsagePricing = quotaOptions?.usagePricing ?? platformMeta?.usagePricing;
+  const mergedLlmQuotaOptions =
+    resolvedUsagePricing || platformMeta?.usesQueuedLlm || platformMeta?.llmModel || quotaOptions?.llmQuotaOptions
+      ? {
+          ...(platformMeta?.llmModel ? { pinnedModel: platformMeta.llmModel } : {}),
+          ...(resolvedUsagePricing ? { analyticsPricing: resolvedUsagePricing } : {}),
+          ...(platformMeta?.usesQueuedLlm ? { usesQueuedLlm: true } : {}),
+          ...(quotaOptions?.llmQuotaOptions ?? {}),
+        }
+      : undefined;
+  const resolvedEmbeddingsLimits =
+    quotaOptions?.embeddingsLimits || platformMeta?.embeddingsModel
+      ? {
+          ...(platformMeta?.embeddingsModel ? { model: platformMeta.embeddingsModel } : {}),
+          ...(quotaOptions?.embeddingsLimits ?? {}),
+        }
+      : undefined;
   const ctx = {
     permissions,
     pluginId,
     lifecycle,
     ...(scope ? { scope } : {}),
+    ...(quotaOptions?.billing ? { billing: quotaOptions.billing } : {}),
+    ...(resolvedQuotaEngine ? { quotaEngine: resolvedQuotaEngine } : {}),
+    ...(quotaOptions?.quotas ? { quotas: quotaOptions.quotas } : {}),
+    ...(quotaOptions?.quotaExecutionHandle ? { quotaExecutionHandle: quotaOptions.quotaExecutionHandle } : {}),
+    ...(quotaOptions?.eventBusLimits ? { eventBusLimits: quotaOptions.eventBusLimits } : {}),
+    ...(quotaOptions?.cacheLimits ? { cacheLimits: quotaOptions.cacheLimits } : {}),
+    ...(resolvedEmbeddingsLimits ? { embeddingsLimits: resolvedEmbeddingsLimits } : {}),
+    ...(quotaOptions?.vectorStoreLimits ? { vectorStoreLimits: quotaOptions.vectorStoreLimits } : {}),
+    ...(quotaOptions?.storageLimits ? { storageLimits: quotaOptions.storageLimits } : {}),
+    ...(quotaOptions?.documentDatabaseLimits ? { documentDatabaseLimits: quotaOptions.documentDatabaseLimits } : {}),
+    ...(quotaOptions?.kvStoreLimits ? { kvStoreLimits: quotaOptions.kvStoreLimits } : {}),
+    ...(mergedLlmQuotaOptions ? { llmQuotaOptions: mergedLlmQuotaOptions } : {}),
+    ...(resolvedUsagePricing ? { usagePricing: resolvedUsagePricing } : {}),
     ...(mcpOptions?.allowPersonalMcp !== undefined ? { allowPersonalMcp: mcpOptions.allowPersonalMcp } : {}),
     ...(mcpOptions?.isAutomation !== undefined ? { isAutomation: mcpOptions.isAutomation } : {}),
     ...(mcpOptions?.automationContext ? { mcpAutomationContext: mcpOptions.automationContext } : {}),

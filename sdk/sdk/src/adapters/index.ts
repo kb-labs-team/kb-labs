@@ -249,6 +249,25 @@ export type {
   SnapshotProviderCapabilities,
 } from '@kb-labs/core-platform/adapters';
 
+// Quota accounting & error-envelope helpers (ADR-0075)
+export {
+  ErrorEnvelopeError,
+  createErrorEnvelope,
+  getCatalogEntry,
+  createQuotaExceededEnvelope,
+  isQuotaExceededError,
+} from '@kb-labs/core-platform';
+export type {
+  AdapterAccountingCapabilities,
+  QuotaMetric,
+  QuotaResource,
+  QuotaScopeType,
+  QuotaWindow,
+  QuotaExceededDetails,
+  ParentQuotaHealth,
+  QuotaStorageIntentPhase,
+} from '@kb-labs/core-platform';
+
 // In-memory implementations (useful for tests and zero-config bootstrap)
 export { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 /** @deprecated Use `InMemoryCache` instead. Kept for backwards compatibility. */

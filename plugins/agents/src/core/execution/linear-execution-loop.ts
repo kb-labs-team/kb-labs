@@ -26,6 +26,7 @@
 
 import type { IterationSnapshot } from '../../contracts/index.js';
 import type { ExecutionLoop, LoopContext, LoopResult, LoopOutput, LLMCallResult, ToolCallInput } from '../../sdk/index.js';
+import { extractQuotaExceededPayload } from './quota-helpers.js';
 
 // ─── Canonical JSON serialization ────────────────────────────────────────────
 // JSON.stringify has non-deterministic key order across JS engines.
@@ -151,6 +152,22 @@ export class LinearExecutionLoop implements ExecutionLoop {
         if (run.abortSignal.aborted || run.aborted) {
           return complete({ priority: PRIORITY.ABORT, reasonCode: 'abort_signal', reason: 'Execution aborted' });
         }
+        const quotaPayload = extractQuotaExceededPayload(err);
+        if (quotaPayload) {
+          run.meta.set('quota', 'exceeded', quotaPayload);
+          run.meta.set('quota', 'errorEnvelope', quotaPayload.envelope);
+          return complete({
+            priority: PRIORITY.HARD_BUDGET,
+            reasonCode: 'quota_exceeded',
+            reason: quotaPayload.envelope.message,
+            answer: quotaPayload.envelope.message,
+            metadata: {
+              errorEnvelope: quotaPayload.envelope,
+              resumable: true,
+              quota: quotaPayload,
+            },
+          });
+        }
         const msg = err instanceof Error ? err.message : String(err);
         return failure(`LLM call failed: ${msg}`);
       }
@@ -249,6 +266,23 @@ export class LinearExecutionLoop implements ExecutionLoop {
             }
             metadata = report.metadata;
           } catch (err) {
+            const quotaPayload = extractQuotaExceededPayload(err);
+            if (quotaPayload) {
+              run.meta.set('quota', 'exceeded', quotaPayload);
+              run.meta.set('quota', 'errorEnvelope', quotaPayload.envelope);
+              await ctx.afterIteration();
+              return complete({
+                priority: PRIORITY.HARD_BUDGET,
+                reasonCode: 'quota_exceeded',
+                reason: quotaPayload.envelope.message,
+                answer: quotaPayload.envelope.message,
+                metadata: {
+                  errorEnvelope: quotaPayload.envelope,
+                  resumable: true,
+                  quota: quotaPayload,
+                },
+              });
+            }
             return failure(`Report validation failed: ${err instanceof Error ? err.message : String(err)}`);
           }
         }
@@ -275,6 +309,23 @@ export class LinearExecutionLoop implements ExecutionLoop {
           if (input.name === 'grep_search') { successfulSearches++; }
         }
       } catch (err) {
+        const quotaPayload = extractQuotaExceededPayload(err);
+        if (quotaPayload) {
+          run.meta.set('quota', 'exceeded', quotaPayload);
+          run.meta.set('quota', 'errorEnvelope', quotaPayload.envelope);
+          await ctx.afterIteration();
+          return complete({
+            priority: PRIORITY.HARD_BUDGET,
+            reasonCode: 'quota_exceeded',
+            reason: quotaPayload.envelope.message,
+            answer: quotaPayload.envelope.message,
+            metadata: {
+              errorEnvelope: quotaPayload.envelope,
+              resumable: true,
+              quota: quotaPayload,
+            },
+          });
+        }
         const msg = err instanceof Error ? err.message : String(err);
         await ctx.afterIteration();
         if (run.abortSignal.aborted || run.aborted) {

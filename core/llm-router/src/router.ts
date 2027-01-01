@@ -486,6 +486,23 @@ export class LLMRouter implements ILLM, ILLMRouter {
     };
   }
 
+  private async ensureBeforeUpstreamAttemptIfUnqueued(
+    adapter: ILLM,
+    options?: LLMOptions | LLMToolCallOptions,
+  ): Promise<void> {
+    if ((adapter as { hasQueuedBroker?: boolean }).hasQueuedBroker === true) {
+      return;
+    }
+    const candidate =
+      (options as { beforeUpstreamAttempt?: unknown } | undefined)?.beforeUpstreamAttempt ??
+      (options?.metadata && typeof options.metadata === 'object'
+        ? (options.metadata as { beforeUpstreamAttempt?: unknown }).beforeUpstreamAttempt
+        : undefined);
+    if (typeof candidate === 'function') {
+      await (candidate as (attempt: number) => Promise<void>)(1);
+    }
+  }
+
   /**
    * Generate a completion.
    */
@@ -493,6 +510,7 @@ export class LLMRouter implements ILLM, ILLMRouter {
     const adapter = await this.ensureAdapter();
     const resolved = this.withModelAndMetadata(options);
     await assertLLMReasoningEffort(adapter, resolved);
+    await this.ensureBeforeUpstreamAttemptIfUnqueued(adapter, resolved);
     return adapter.complete(prompt, resolved);
   }
 
@@ -503,6 +521,7 @@ export class LLMRouter implements ILLM, ILLMRouter {
     const adapter = await this.ensureAdapter();
     const resolved = this.withModelAndMetadata(options);
     await assertLLMReasoningEffort(adapter, resolved);
+    await this.ensureBeforeUpstreamAttemptIfUnqueued(adapter, resolved);
     yield* adapter.stream(prompt, resolved);
   }
 
@@ -533,6 +552,7 @@ export class LLMRouter implements ILLM, ILLMRouter {
     }
     const resolved = this.withModelAndMetadata(options) as LLMToolCallOptions;
     await assertLLMReasoningEffort(adapter, resolved);
+    await this.ensureBeforeUpstreamAttemptIfUnqueued(adapter, resolved);
     return adapter.chatWithTools(messages, resolved);
   }
 

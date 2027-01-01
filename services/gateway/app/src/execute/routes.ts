@@ -55,6 +55,7 @@ import {
   mintLogExportPermit,
 } from '../hosts/log-ingest-routes.js';
 import { uxErrorResponses } from '../route-schema.js';
+import { buildGatewayBillingContext } from '../llm/budget-guard.js';
 import { CancelledError } from './errors.js';
 import { executionRegistry } from './execution-registry.js';
 import { executeWithRetry } from './retry-executor.js';
@@ -951,6 +952,11 @@ export function registerExecuteRoutes(
           handlerRef: effectiveHandlerRef,
           initiatorUserId: auth.userId,
           ...(auth.tokenId ? { initiatorTokenId: auth.tokenId } : {}),
+          billing: buildGatewayBillingContext(auth, {
+            mode: options.authEnabled ? 'secured' : 'local',
+            executionId,
+            operationId: requestId,
+          }),
         });
 
         reply.raw.on('close', () => {
@@ -1194,6 +1200,12 @@ export function registerExecuteRoutes(
         handlerRef: effectiveHandlerRef,
         initiatorUserId: auth.userId,
         ...(auth.tokenId ? { initiatorTokenId: auth.tokenId } : {}),
+        billing: buildGatewayBillingContext(auth, {
+          mode: options.authEnabled ? 'secured' : 'local',
+          executionId,
+          operationId: requestId,
+        }),
+        allowLeasedHost: Boolean(options.leaseQueue),
       });
 
       reply.raw.on('close', () => {

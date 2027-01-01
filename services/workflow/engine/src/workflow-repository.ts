@@ -23,6 +23,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { WorkflowSpecSchema } from '@kb-labs/workflow-contracts';
 import type { WorkflowSpec } from '@kb-labs/workflow-contracts';
 import type { PlatformServices } from '@kb-labs/plugin-contracts';
+import type { QuotaGovernanceEngine } from '@kb-labs/core-platform';
 import type {
   WorkflowRuntime,
   WorkflowTrigger,
@@ -63,6 +64,14 @@ export interface WorkflowRepositoryOptions {
 
   /** Workspace root directory (default: process.cwd()) */
   workspaceRoot?: string;
+
+  /** Optional quota engine for crediting `storage.stored_bytes` on deletes. */
+  quotaEngine?: QuotaGovernanceEngine;
+
+  /** Installation/tenant/project coordinates for gauge delete credits. */
+  installationId?: string;
+  tenantId?: string;
+  projectId?: string;
 }
 
 /**
@@ -76,12 +85,20 @@ export class WorkflowRepository {
   private readonly storageDir: string;
   private readonly workspaceRoot: string;
   private readonly absoluteStorageDir: string;
+  private readonly quotaEngine?: QuotaGovernanceEngine;
+  private readonly installationId: string;
+  private readonly tenantId: string;
+  private readonly projectId: string;
 
   constructor(options: WorkflowRepositoryOptions) {
     this.platform = options.platform;
     this.storageDir = options.storageDir ?? '.kb/workflows';
     this.workspaceRoot = options.workspaceRoot ?? process.cwd();
     this.absoluteStorageDir = resolve(this.workspaceRoot, this.storageDir);
+    this.quotaEngine = options.quotaEngine;
+    this.installationId = options.installationId ?? process.env.KB_INSTALLATION_ID ?? 'default';
+    this.tenantId = options.tenantId ?? 'local';
+    this.projectId = options.projectId ?? '_org';
   }
 
   /**
@@ -193,6 +210,16 @@ export class WorkflowRepository {
 
     try {
       await this.platform.storage.delete(path);
+      if (this.quotaEngine) {
+        await this.quotaEngine.creditGaugeObjectDelete({
+          installationId: this.installationId,
+          tenantId: this.tenantId,
+          projectId: this.projectId,
+          resource: 'storage',
+          metric: 'storage.stored_bytes',
+          objectKey: path,
+        });
+      }
       this.platform.logger?.info('WorkflowRepository: Deleted workflow', { id });
     } catch (error) {
       this.platform.logger?.error(

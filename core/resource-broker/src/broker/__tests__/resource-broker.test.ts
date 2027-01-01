@@ -673,4 +673,217 @@ describe('ResourceBroker — hardening regressions', () => {
     expect(peak).toBe(1);
     expect(active).toBe(0);
   });
+
+  it('invokes beforeUpstreamAttempt after permit acquisition and before executor on attempt 1 and retries', async () => {
+    const events: string[] = [];
+    let acquires = 0;
+    let releases = 0;
+    const backend: RateLimitBackend = {
+      acquire: async () => {
+        acquires++;
+        events.push(`acquire:${acquires}`);
+        return { allowed: true };
+      },
+      release: async () => {
+        releases++;
+        events.push(`release:${releases}`);
+      },
+      getStats: async (resource: string) => makeStats(resource),
+      reset: async () => {},
+    };
+
+    const broker = new ResourceBroker(backend);
+    let execCount = 0;
+    broker.register('llm', {
+      maxRetries: 2,
+      baseDelay: 5,
+      maxDelay: 10,
+      executor: async () => {
+        execCount++;
+        events.push(`exec:${execCount}`);
+        if (execCount === 1) {
+          throw Object.assign(new Error('upstream unavailable'), { status: 503 });
+        }
+        return 'ok';
+      },
+    });
+
+    const res = await broker.enqueue<string>({
+      resource: 'llm',
+      operation: 'complete',
+      args: [],
+      priority: 'normal',
+      requireZeroLiabilityForRetry: true,
+      beforeUpstreamAttempt: async (attempt) => {
+        events.push(`fence:${attempt}`);
+      },
+    });
+
+    expect(res.success).toBe(true);
+    expect(res.data).toBe('ok');
+    expect(res.retries).toBe(1);
+    expect(events).toEqual([
+      'acquire:1',
+      'fence:1',
+      'exec:1',
+      'release:1',
+      'acquire:2',
+      'fence:2',
+      'exec:2',
+      'release:2',
+    ]);
+  });
+
+  it('aborts immediately without calling executor or retrying when beforeUpstreamAttempt throws', async () => {
+    let releases = 0;
+    const backend: RateLimitBackend = {
+      acquire: async () => ({ allowed: true }),
+      release: async () => { releases++; },
+      getStats: async (resource: string) => makeStats(resource),
+      reset: async () => {},
+    };
+
+    const executor = vi.fn(async () => 'should-not-run');
+    const broker = new ResourceBroker(backend);
+    broker.register('llm', {
+      maxRetries: 3,
+      baseDelay: 5,
+      executor,
+    });
+
+    const fenceError = Object.assign(new Error('quota exceeded'), {
+      code: 'KB_QUOTA_EXCEEDED',
+      status: 429,
+    });
+
+    const res = await broker.enqueue<string>({
+      resource: 'llm',
+      operation: 'complete',
+      args: [],
+      priority: 'normal',
+      beforeUpstreamAttempt: async () => {
+        throw fenceError;
+      },
+    });
+
+    expect(res.success).toBe(false);
+    expect(res.error).toBe(fenceError);
+    expect(res.retries).toBe(0);
+    expect(executor).not.toHaveBeenCalled();
+    expect(releases).toBe(1);
+  });
+
+  it('stops retrying when beforeUpstreamAttempt throws on a retry attempt', async () => {
+    let releases = 0;
+    const backend: RateLimitBackend = {
+      acquire: async () => ({ allowed: true }),
+      release: async () => { releases++; },
+      getStats: async (resource: string) => makeStats(resource),
+      reset: async () => {},
+    };
+
+    const executor = vi.fn(async () => {
+      throw Object.assign(new Error('rate limited'), { status: 429 });
+    });
+    const hookAttempts: number[] = [];
+    const broker = new ResourceBroker(backend);
+    broker.register('llm', {
+      maxRetries: 3,
+      baseDelay: 5,
+      maxDelay: 10,
+      executor,
+    });
+
+    const retryFenceError = Object.assign(new Error('quota exhausted on retry'), {
+      code: 'KB_QUOTA_EXCEEDED',
+      status: 429,
+    });
+
+    const res = await broker.enqueue<string>({
+      resource: 'llm',
+      operation: 'complete',
+      args: [],
+      priority: 'normal',
+      requireZeroLiabilityForRetry: true,
+      beforeUpstreamAttempt: async (attempt) => {
+        hookAttempts.push(attempt);
+        if (attempt === 2) {
+          throw retryFenceError;
+        }
+      },
+    });
+
+    expect(res.success).toBe(false);
+    expect(res.error).toBe(retryFenceError);
+    expect(res.retries).toBe(1);
+    expect(hookAttempts).toEqual([1, 2]);
+    expect(executor).toHaveBeenCalledTimes(1);
+    expect(releases).toBe(2);
+  });
+
+  it('blocks retries under requireZeroLiabilityForRetry for unconfirmed errors and never retries KB_QUOTA_*', async () => {
+    const broker = makeBroker();
+
+    let server500Attempts = 0;
+    broker.register('server-500', {
+      maxRetries: 2,
+      baseDelay: 5,
+      maxDelay: 10,
+      executor: async () => {
+        server500Attempts++;
+        throw Object.assign(new Error('internal error'), { status: 500 });
+      },
+    });
+
+    const r500 = await broker.enqueue({
+      resource: 'server-500',
+      operation: 'complete',
+      args: [],
+      priority: 'normal',
+      requireZeroLiabilityForRetry: true,
+    });
+    expect(r500.success).toBe(false);
+    expect(server500Attempts).toBe(1);
+
+    let postWriteAttempts = 0;
+    broker.register('post-write', {
+      maxRetries: 2,
+      baseDelay: 5,
+      maxDelay: 10,
+      executor: async () => {
+        postWriteAttempts++;
+        throw Object.assign(new Error('stream dropped'), { status: 503, postWrite: true });
+      },
+    });
+
+    const rPostWrite = await broker.enqueue({
+      resource: 'post-write',
+      operation: 'complete',
+      args: [],
+      priority: 'normal',
+      requireZeroLiabilityForRetry: true,
+    });
+    expect(rPostWrite.success).toBe(false);
+    expect(postWriteAttempts).toBe(1);
+
+    let quotaAttempts = 0;
+    broker.register('quota-err', {
+      maxRetries: 3,
+      baseDelay: 5,
+      maxDelay: 10,
+      executor: async () => {
+        quotaAttempts++;
+        throw Object.assign(new Error('429 quota exceeded'), { code: 'KB_QUOTA_EXCEEDED', status: 429 });
+      },
+    });
+
+    const rQuota = await broker.enqueue({
+      resource: 'quota-err',
+      operation: 'complete',
+      args: [],
+      priority: 'normal',
+    });
+    expect(rQuota.success).toBe(false);
+    expect(quotaAttempts).toBe(1);
+  });
 });

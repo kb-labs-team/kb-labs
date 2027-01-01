@@ -1,7 +1,7 @@
 {
   "source": "core/platform/src/error-envelope/errors.catalog.json",
   "version": 1,
-  "totalCodes": 334,
+  "totalCodes": 340,
   "environmentVariables": [
     "KB_API_TOKEN",
     "KB_AUTH_NO_BROWSER",
@@ -2480,6 +2480,66 @@
           "httpStatus": 500,
           "message": "Node.js {actualVersion} is unsupported; KB Labs requires major {requiredMajor}.",
           "hint": "Switch to Node.js {requiredMajor}: run `nvm install {requiredMajor} && nvm use {requiredMajor}`, then rerun your command."
+        },
+        {
+          "code": "KB_QUOTA_BOOST_REQUEST_STALE",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 409,
+          "message": "The quota boost request is stale or has already been resolved.",
+          "hint": "Refresh the boost requests list and verify the current status before retrying."
+        },
+        {
+          "code": "KB_QUOTA_CAPABILITY_UNSUPPORTED",
+          "stage": "apply",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The configured adapter does not support hard enforcement for quota metric {metric}.",
+          "hint": "Switch the policy mode to warn or bind an adapter that supports authoritative pre-commit accounting for {metric}."
+        },
+        {
+          "code": "KB_QUOTA_EXCEEDED",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 429,
+          "message": "Quota exceeded for {resource} ({metric}).",
+          "hint": "Wait until {resetsAt} when the quota window resets, reduce usage, or request a temporary boost."
+        },
+        {
+          "code": "KB_QUOTA_INPUT_BOUND_UNAVAILABLE",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 429,
+          "message": "Cannot compute a conservative input token upper bound for {model} under a hard quota policy.",
+          "hint": "Provide a preflight token count, switch to a model with deterministic bounding, or change the policy mode to warn."
+        },
+        {
+          "code": "KB_QUOTA_INVALID_CORRECTION",
+          "stage": "run",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "input-refusal",
+          "httpStatus": 400,
+          "message": "The quota receipt correction is invalid and was rejected with zero balance mutation.",
+          "hint": "Ensure the signed adjustment keeps the receipt total non-negative and matches the expected correction epoch."
+        },
+        {
+          "code": "KB_QUOTA_UNPRICED_MODEL",
+          "stage": "preflight",
+          "severity": "error",
+          "retryable": false,
+          "processExitClass": "operation-failure",
+          "httpStatus": 429,
+          "message": "Model {model} has no configured pricing rate and is denied under the hard quota policy.",
+          "hint": "Add a pricing rate for {model}, set unpricedModelPolicy to configured_max_rate with maxFallbackRatePer1MUsd, or switch the policy mode to warn."
         },
         {
           "code": "KB_RESTART_UNAVAILABLE",

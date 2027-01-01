@@ -22,6 +22,7 @@ import {
 import { readForwardedIdentity } from "@kb-labs/gateway-contracts";
 import { createSseStream } from "@kb-labs/shared-http";
 import { isSecuredRestMode, requireRestLogPermission } from "./operator-authorization.js";
+import { runGovernedLlmComplete } from "./governed-llm.js";
 
 interface LogAccessScope {
   readonly tenantId?: string;
@@ -1497,11 +1498,16 @@ export async function registerLogRoutes(
               context,
             );
 
-            const response = await platform.llm.complete(prompt, {
-              temperature: 0.7,
-              maxTokens: 1000,
-              systemPrompt:
-                "You are a technical log analysis assistant. Provide clear, actionable insights based on application logs.",
+            const response = await runGovernedLlmComplete({
+              prompt,
+              operation: "logs.summarize",
+              headers: request.headers,
+              options: {
+                temperature: 0.7,
+                maxTokens: 1000,
+                systemPrompt:
+                  "You are a technical log analysis assistant. Provide clear, actionable insights based on application logs.",
+              },
             });
 
             aiSummary = redactSecretsOneWay(response.content.trim());

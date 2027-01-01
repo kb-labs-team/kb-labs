@@ -214,6 +214,12 @@ export type CatalogErrorCode =
   | "KB_PROJECT_RUNTIME_START_FAILED"
   | "KB_PROJECT_SERVICE_NOT_FOUND"
   | "KB_PROJECT_UNKNOWN"
+  | "KB_QUOTA_BOOST_REQUEST_STALE"
+  | "KB_QUOTA_CAPABILITY_UNSUPPORTED"
+  | "KB_QUOTA_EXCEEDED"
+  | "KB_QUOTA_INPUT_BOUND_UNAVAILABLE"
+  | "KB_QUOTA_INVALID_CORRECTION"
+  | "KB_QUOTA_UNPRICED_MODEL"
   | "KB_RELEASE_BASELINE_DRIFT"
   | "KB_RELEASE_BRANCH_NOT_MASTER"
   | "KB_RELEASE_BUILD_FAILED"
@@ -551,6 +557,12 @@ export interface CatalogTemplateParameters {
   "KB_PROJECT_RUNTIME_START_FAILED": { "projectId": string; "serviceId": string };
   "KB_PROJECT_SERVICE_NOT_FOUND": { "projectId": string; "serviceId": string };
   "KB_PROJECT_UNKNOWN": { "path": string };
+  "KB_QUOTA_BOOST_REQUEST_STALE": Record<never, never>;
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": { "metric": string };
+  "KB_QUOTA_EXCEEDED": { "metric": string; "resetsAt": string; "resource": string };
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": { "model": string };
+  "KB_QUOTA_INVALID_CORRECTION": Record<never, never>;
+  "KB_QUOTA_UNPRICED_MODEL": { "model": string };
   "KB_RELEASE_BASELINE_DRIFT": Record<never, never>;
   "KB_RELEASE_BRANCH_NOT_MASTER": Record<never, never>;
   "KB_RELEASE_BUILD_FAILED": Record<never, never>;
@@ -888,6 +900,12 @@ export interface CatalogProducerInputFor {
   "KB_PROJECT_RUNTIME_START_FAILED": CatalogProducerCommon & ({ details: { "projectId": string; "serviceId": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "projectId": string; "serviceId": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "projectId"?: string; "serviceId": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "projectId"?: string; "serviceId"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PROJECT_SERVICE_NOT_FOUND": CatalogProducerCommon & ({ details: { "projectId": string; "serviceId": string; "path"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "projectId": string; "serviceId": string; "path"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "projectId": string; "serviceId"?: string; "path"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "projectId"?: string; "serviceId"?: string; "path"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_PROJECT_UNKNOWN": CatalogProducerCommon & ({ details: { "path": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "path": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "path": string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "path"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_QUOTA_BOOST_REQUEST_STALE": CatalogProducerCommon & ({ details?: { "requestId"?: string; "status"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "requestId"?: string; "status"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "requestId"?: string; "status"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "requestId"?: string; "status"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": CatalogProducerCommon & ({ details: { "metric": string; "adapter"?: string; "capability"?: string; "resource"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "metric": string; "adapter"?: string; "capability"?: string; "resource"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "metric": string; "adapter"?: string; "capability"?: string; "resource"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "metric"?: string; "adapter"?: string; "capability"?: string; "resource"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_QUOTA_EXCEEDED": CatalogProducerCommon & ({ details: { "metric": string; "resetsAt": string; "resource": string; "scopeType"?: string; "scopeId"?: string; "window"?: string; "effectiveLimit"?: string; "settled"?: string; "held"?: string; "available"?: string; "parentHealth"?: string; "retryable"?: boolean; "recoveryActions"?: readonly string[] }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "metric": string; "resetsAt"?: string; "resource": string; "scopeType"?: string; "scopeId"?: string; "window"?: string; "effectiveLimit"?: string; "settled"?: string; "held"?: string; "available"?: string; "parentHealth"?: string; "retryable"?: boolean; "recoveryActions"?: readonly string[] }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "metric"?: string; "resetsAt": string; "resource"?: string; "scopeType"?: string; "scopeId"?: string; "window"?: string; "effectiveLimit"?: string; "settled"?: string; "held"?: string; "available"?: string; "parentHealth"?: string; "retryable"?: boolean; "recoveryActions"?: readonly string[] }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "metric"?: string; "resetsAt"?: string; "resource"?: string; "scopeType"?: string; "scopeId"?: string; "window"?: string; "effectiveLimit"?: string; "settled"?: string; "held"?: string; "available"?: string; "parentHealth"?: string; "retryable"?: boolean; "recoveryActions"?: readonly string[] }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": CatalogProducerCommon & ({ details: { "model": string; "provider"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "model": string; "provider"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "model"?: string; "provider"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "model"?: string; "provider"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_QUOTA_INVALID_CORRECTION": CatalogProducerCommon & ({ details?: { "receiptId"?: string; "correctionId"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "receiptId"?: string; "correctionId"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "receiptId"?: string; "correctionId"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "receiptId"?: string; "correctionId"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_QUOTA_UNPRICED_MODEL": CatalogProducerCommon & ({ details: { "model": string; "provider"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "model": string; "provider"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "model": string; "provider"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "model"?: string; "provider"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RELEASE_BASELINE_DRIFT": CatalogProducerCommon & ({ details?: { "check"?: string; "classification"?: string; "distTag"?: string; "gitVersion"?: string; "npmVersion"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "check"?: string; "classification"?: string; "distTag"?: string; "gitVersion"?: string; "npmVersion"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "check"?: string; "classification"?: string; "distTag"?: string; "gitVersion"?: string; "npmVersion"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "check"?: string; "classification"?: string; "distTag"?: string; "gitVersion"?: string; "npmVersion"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RELEASE_BRANCH_NOT_MASTER": CatalogProducerCommon & ({ details?: { "check"?: string; "classification"?: string; "branch"?: string; "expected"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "check"?: string; "classification"?: string; "branch"?: string; "expected"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "check"?: string; "classification"?: string; "branch"?: string; "expected"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "check"?: string; "classification"?: string; "branch"?: string; "expected"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RELEASE_BUILD_FAILED": CatalogProducerCommon & ({ details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: Record<string, never>; templateValues?: Record<string, never>; message: string; hint: string });
@@ -1227,6 +1245,12 @@ export interface CatalogDetailsFor {
   "KB_PROJECT_RUNTIME_START_FAILED": { "projectId": string; "serviceId": string };
   "KB_PROJECT_SERVICE_NOT_FOUND": { "projectId": string; "serviceId": string; "path"?: string };
   "KB_PROJECT_UNKNOWN": { "path": string };
+  "KB_QUOTA_BOOST_REQUEST_STALE": { "requestId"?: string; "status"?: string };
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": { "metric": string; "adapter"?: string; "capability"?: string; "resource"?: string };
+  "KB_QUOTA_EXCEEDED": { "metric": string; "resetsAt": string; "resource": string; "scopeType"?: string; "scopeId"?: string; "window"?: string; "effectiveLimit"?: string; "settled"?: string; "held"?: string; "available"?: string; "parentHealth"?: string; "retryable"?: boolean; "recoveryActions"?: readonly string[] };
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": { "model": string; "provider"?: string; "reason"?: string };
+  "KB_QUOTA_INVALID_CORRECTION": { "receiptId"?: string; "correctionId"?: string; "reason"?: string };
+  "KB_QUOTA_UNPRICED_MODEL": { "model": string; "provider"?: string };
   "KB_RELEASE_BASELINE_DRIFT": { "check"?: string; "classification"?: string; "distTag"?: string; "gitVersion"?: string; "npmVersion"?: string };
   "KB_RELEASE_BRANCH_NOT_MASTER": { "check"?: string; "classification"?: string; "branch"?: string; "expected"?: string };
   "KB_RELEASE_BUILD_FAILED": Record<string, never>;
@@ -1645,6 +1669,12 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_PROJECT_RUNTIME_START_FAILED": ["projectId","serviceId"],
   "KB_PROJECT_SERVICE_NOT_FOUND": ["projectId","serviceId"],
   "KB_PROJECT_UNKNOWN": ["path"],
+  "KB_QUOTA_BOOST_REQUEST_STALE": [],
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": ["metric"],
+  "KB_QUOTA_EXCEEDED": ["metric","resetsAt","resource"],
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": ["model"],
+  "KB_QUOTA_INVALID_CORRECTION": [],
+  "KB_QUOTA_UNPRICED_MODEL": ["model"],
   "KB_RELEASE_BASELINE_DRIFT": [],
   "KB_RELEASE_BRANCH_NOT_MASTER": [],
   "KB_RELEASE_BUILD_FAILED": [],
@@ -1982,6 +2012,12 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_PROJECT_RUNTIME_START_FAILED": ["projectId","serviceId"],
   "KB_PROJECT_SERVICE_NOT_FOUND": ["projectId","serviceId"],
   "KB_PROJECT_UNKNOWN": ["path"],
+  "KB_QUOTA_BOOST_REQUEST_STALE": [],
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": ["metric"],
+  "KB_QUOTA_EXCEEDED": ["metric","resource"],
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": ["model"],
+  "KB_QUOTA_INVALID_CORRECTION": [],
+  "KB_QUOTA_UNPRICED_MODEL": ["model"],
   "KB_RELEASE_BASELINE_DRIFT": [],
   "KB_RELEASE_BRANCH_NOT_MASTER": [],
   "KB_RELEASE_BUILD_FAILED": [],
@@ -2319,6 +2355,12 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_PROJECT_RUNTIME_START_FAILED": ["serviceId"],
   "KB_PROJECT_SERVICE_NOT_FOUND": ["projectId"],
   "KB_PROJECT_UNKNOWN": ["path"],
+  "KB_QUOTA_BOOST_REQUEST_STALE": [],
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": ["metric"],
+  "KB_QUOTA_EXCEEDED": ["resetsAt"],
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": [],
+  "KB_QUOTA_INVALID_CORRECTION": [],
+  "KB_QUOTA_UNPRICED_MODEL": ["model"],
   "KB_RELEASE_BASELINE_DRIFT": [],
   "KB_RELEASE_BRANCH_NOT_MASTER": [],
   "KB_RELEASE_BUILD_FAILED": [],
@@ -2656,6 +2698,12 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_PROJECT_RUNTIME_START_FAILED": ["projectId","serviceId"],
   "KB_PROJECT_SERVICE_NOT_FOUND": ["projectId","serviceId"],
   "KB_PROJECT_UNKNOWN": ["path"],
+  "KB_QUOTA_BOOST_REQUEST_STALE": [],
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": ["metric"],
+  "KB_QUOTA_EXCEEDED": ["metric","resetsAt","resource"],
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": ["model"],
+  "KB_QUOTA_INVALID_CORRECTION": [],
+  "KB_QUOTA_UNPRICED_MODEL": ["model"],
   "KB_RELEASE_BASELINE_DRIFT": [],
   "KB_RELEASE_BRANCH_NOT_MASTER": [],
   "KB_RELEASE_BUILD_FAILED": [],
@@ -2993,6 +3041,12 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_PROJECT_RUNTIME_START_FAILED": ["projectId","serviceId"],
   "KB_PROJECT_SERVICE_NOT_FOUND": ["projectId","serviceId"],
   "KB_PROJECT_UNKNOWN": ["path"],
+  "KB_QUOTA_BOOST_REQUEST_STALE": [],
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": ["metric"],
+  "KB_QUOTA_EXCEEDED": ["metric","resource"],
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": ["model"],
+  "KB_QUOTA_INVALID_CORRECTION": [],
+  "KB_QUOTA_UNPRICED_MODEL": ["model"],
   "KB_RELEASE_BASELINE_DRIFT": [],
   "KB_RELEASE_BRANCH_NOT_MASTER": [],
   "KB_RELEASE_BUILD_FAILED": [],
@@ -3330,6 +3384,12 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_PROJECT_RUNTIME_START_FAILED": ["serviceId"],
   "KB_PROJECT_SERVICE_NOT_FOUND": ["projectId"],
   "KB_PROJECT_UNKNOWN": ["path"],
+  "KB_QUOTA_BOOST_REQUEST_STALE": [],
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": ["metric"],
+  "KB_QUOTA_EXCEEDED": ["resetsAt"],
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": [],
+  "KB_QUOTA_INVALID_CORRECTION": [],
+  "KB_QUOTA_UNPRICED_MODEL": ["model"],
   "KB_RELEASE_BASELINE_DRIFT": [],
   "KB_RELEASE_BRANCH_NOT_MASTER": [],
   "KB_RELEASE_BUILD_FAILED": [],
@@ -3667,6 +3727,12 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_PROJECT_RUNTIME_START_FAILED": [],
   "KB_PROJECT_SERVICE_NOT_FOUND": ["path"],
   "KB_PROJECT_UNKNOWN": [],
+  "KB_QUOTA_BOOST_REQUEST_STALE": ["requestId","status"],
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": ["adapter","capability","metric","resource"],
+  "KB_QUOTA_EXCEEDED": ["scopeType","scopeId","resource","metric","window","effectiveLimit","settled","held","available","resetsAt","parentHealth","retryable","recoveryActions"],
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": ["model","provider","reason"],
+  "KB_QUOTA_INVALID_CORRECTION": ["receiptId","correctionId","reason"],
+  "KB_QUOTA_UNPRICED_MODEL": ["model","provider"],
   "KB_RELEASE_BASELINE_DRIFT": ["check","classification","distTag","gitVersion","npmVersion"],
   "KB_RELEASE_BRANCH_NOT_MASTER": ["check","classification","branch","expected"],
   "KB_RELEASE_BUILD_FAILED": [],
@@ -4004,6 +4070,12 @@ export interface CatalogMessageTemplateParameters {
   "KB_PROJECT_RUNTIME_START_FAILED": { "projectId": string; "serviceId": string };
   "KB_PROJECT_SERVICE_NOT_FOUND": { "projectId": string; "serviceId": string };
   "KB_PROJECT_UNKNOWN": { "path": string };
+  "KB_QUOTA_BOOST_REQUEST_STALE": Record<never, never>;
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": { "metric": string };
+  "KB_QUOTA_EXCEEDED": { "metric": string; "resource": string };
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": { "model": string };
+  "KB_QUOTA_INVALID_CORRECTION": Record<never, never>;
+  "KB_QUOTA_UNPRICED_MODEL": { "model": string };
   "KB_RELEASE_BASELINE_DRIFT": Record<never, never>;
   "KB_RELEASE_BRANCH_NOT_MASTER": Record<never, never>;
   "KB_RELEASE_BUILD_FAILED": Record<never, never>;
@@ -4341,6 +4413,12 @@ export interface CatalogHintTemplateParameters {
   "KB_PROJECT_RUNTIME_START_FAILED": { "serviceId": string };
   "KB_PROJECT_SERVICE_NOT_FOUND": { "projectId": string };
   "KB_PROJECT_UNKNOWN": { "path": string };
+  "KB_QUOTA_BOOST_REQUEST_STALE": Record<never, never>;
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": { "metric": string };
+  "KB_QUOTA_EXCEEDED": { "resetsAt": string };
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": Record<never, never>;
+  "KB_QUOTA_INVALID_CORRECTION": Record<never, never>;
+  "KB_QUOTA_UNPRICED_MODEL": { "model": string };
   "KB_RELEASE_BASELINE_DRIFT": Record<never, never>;
   "KB_RELEASE_BRANCH_NOT_MASTER": Record<never, never>;
   "KB_RELEASE_BUILD_FAILED": Record<never, never>;
@@ -4678,6 +4756,12 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_PROJECT_RUNTIME_START_FAILED": Record<never, never>;
   "KB_PROJECT_SERVICE_NOT_FOUND": Record<never, never>;
   "KB_PROJECT_UNKNOWN": Record<never, never>;
+  "KB_QUOTA_BOOST_REQUEST_STALE": Record<never, never>;
+  "KB_QUOTA_CAPABILITY_UNSUPPORTED": Record<never, never>;
+  "KB_QUOTA_EXCEEDED": Record<never, never>;
+  "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": Record<never, never>;
+  "KB_QUOTA_INVALID_CORRECTION": Record<never, never>;
+  "KB_QUOTA_UNPRICED_MODEL": Record<never, never>;
   "KB_RELEASE_BASELINE_DRIFT": Record<never, never>;
   "KB_RELEASE_BRANCH_NOT_MASTER": Record<never, never>;
   "KB_RELEASE_BUILD_FAILED": Record<never, never>;

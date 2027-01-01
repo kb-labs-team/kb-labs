@@ -112,7 +112,13 @@ export { createWSSender, rehydrateWSInput } from './ws/sender.js';
 export { resolveAdapterMiddlewares } from './platform/middleware-loader.js';
 export type { RawMiddlewareDecl } from './platform/middleware-loader.js';
 export type { LoadedMiddleware, PlatformConfig } from './platform/pipeline.js';
-export { assemblePlatform, makeAssemblyHook } from './platform/index.js';
+export {
+  assemblePlatform,
+  makeAssemblyHook,
+  getPlatformQuotaMetadata,
+  setPlatformQuotaMetadata,
+  type PlatformQuotaMetadata,
+} from './platform/index.js';
 export { ADAPTER_REGISTRY_KEYS } from './platform/index.js';
 export {
   wrapDocumentDatabase,
@@ -137,6 +143,33 @@ export {
   encodeSqlIdentifierToken,
 } from './platform/execution-scope.js';
 export type { ExecutionScope, ExecutionScopeInput } from './platform/execution-scope.js';
+export {
+  resolveBillingContext,
+  deriveChildBillingContext,
+  type ResolveBillingContextInput,
+  type DeriveChildBillingContextOverrides,
+} from './platform/billing-context.js';
+export {
+  DEFAULT_EVENT_BUS_MAX_PAYLOAD_BYTES,
+  DEFAULT_EVENT_BUS_PUBLISHES_PER_MIN,
+  DEFAULT_CACHE_MAX_VALUE_BYTES,
+  DEFAULT_FS_MAX_SINGLE_WRITE_BYTES,
+  DEFAULT_FS_RUN_WRITE_BYTES,
+  QUOTAS_IPC_DESCRIPTOR,
+  measureCanonicalJsonBytes,
+  createHostQuotasClient,
+  createQuotaExecutionHandle,
+  enforceByteLimit,
+  enforceBurstLimit,
+  runWithNotifierQuota,
+  inspectLlmModelAllowlist,
+  assertAllowedModel,
+  wrapLlmWithQuota,
+  type QuotaExecutionHandle,
+  type QuotaLLMOptions,
+  type ImmutableLLMExecutionBinding,
+} from './platform/quota-binding.js';
+export { readBillingContextFromInvokeOptions, type InvokeOptionsWithBilling } from './api/invoke.js';
 
 // Host Wrappers
 export {

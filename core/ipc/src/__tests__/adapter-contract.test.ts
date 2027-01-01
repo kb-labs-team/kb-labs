@@ -95,6 +95,7 @@ describe('IPC adapter routes', () => {
       kvStore: adapters['database.kv'],
       websocket: adapters.websocket,
       mcp: adapters.mcp,
+      notifier: (adapters as Record<string, { adapterType: string }>).notifier,
     } as unknown as IPlatformAdapters;
 
     for (const adapterType of Object.keys(IPC_ADAPTER_ROUTES) as AdapterType[]) {

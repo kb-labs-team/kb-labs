@@ -45,6 +45,8 @@ export enum StopPriority {
   LOOP_DETECTED = 4,
   /** Agent produced no tool calls — implicit completion */
   NO_TOOL_CALLS = 5,
+  /** Platform quota exceeded (KB_QUOTA_EXCEEDED) */
+  QUOTA_EXCEEDED = 6,
 }
 
 /**
@@ -59,6 +61,8 @@ export interface StopConditionResult {
   reasonCode: string;
   /** Additional metadata (e.g., report answer, loop count) */
   metadata?: Record<string, unknown>;
+  /** Canonical error envelope when stopped due to a typed platform error */
+  errorEnvelope?: import('@kb-labs/sdk').ErrorEnvelope;
 }
 
 // ═══════════════════════════════════════════════════════════════════════

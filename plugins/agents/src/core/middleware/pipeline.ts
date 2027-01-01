@@ -7,6 +7,7 @@
  * - Per-hook timeout enforcement (0 = no timeout)
  */
 
+import type { CallerQuotaStatus, ErrorEnvelope, QuotaExceededDetails } from '@kb-labs/sdk';
 import type { FeatureFlags } from '../../contracts/index.js';
 import type {
   AgentMiddleware,
@@ -78,10 +79,46 @@ export class MiddlewarePipeline {
     }
   }
 
-  async onStop(ctx: RunContext, reason: string): Promise<void> {
+  async onStop(
+    ctx: RunContext,
+    reason: string,
+    meta?: { reasonCode?: string; errorEnvelope?: ErrorEnvelope },
+  ): Promise<void> {
     for (const m of this.getActive(this.desc)) {
       if (!m.onStop) {continue;}
-      await this.runHook(m, 'onStop', () => m.onStop!(ctx, reason), undefined);
+      await this.runHook(
+        m,
+        'onStop',
+        () => (meta !== undefined ? m.onStop!(ctx, reason, meta) : m.onStop!(ctx, reason)),
+        undefined,
+      );
+    }
+  }
+
+  async onApproachingQuota(ctx: RunContext, status: CallerQuotaStatus): Promise<void> {
+    for (const m of this.getActive(this.asc)) {
+      if (!m.onApproachingQuota) {continue;}
+      await this.runHook(
+        m,
+        'onApproachingQuota',
+        () => m.onApproachingQuota!(ctx, status),
+        undefined,
+      );
+    }
+  }
+
+  async onQuotaExceeded(
+    ctx: RunContext,
+    quota: QuotaExceededDetails & { envelope: ErrorEnvelope },
+  ): Promise<void> {
+    for (const m of this.getActive(this.desc)) {
+      if (!m.onQuotaExceeded) {continue;}
+      await this.runHook(
+        m,
+        'onQuotaExceeded',
+        () => m.onQuotaExceeded!(ctx, quota),
+        undefined,
+      );
     }
   }
 

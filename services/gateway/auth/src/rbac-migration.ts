@@ -13,6 +13,7 @@
  * security audit diagnostic requiring offline `--select-owner <userId>`.
  */
 
+import { PERMISSIONS } from '@kb-labs/core-contracts';
 import type { BaseDocument, IDocumentDatabase } from '@kb-labs/core-platform/adapters';
 import type { AuthProviderInstancesStore } from './auth-provider-instances-store.js';
 import type { CredentialsStore } from './credentials-store.js';
@@ -78,6 +79,11 @@ export interface RbacStartupMigrationOptions {
   readonly now?: () => number;
 }
 
+const ADR_0075_QUOTA_PERMISSIONS: readonly string[] = Object.freeze([
+  PERMISSIONS.QUOTAS_READ,
+  PERMISSIONS.QUOTAS_WRITE,
+]);
+
 export interface RbacStartupMigrationReport {
   readonly tenants: readonly TenantRbacMigrationResult[];
 }
@@ -129,6 +135,7 @@ export async function runRbacStartupMigration(
       }
     }
 
+    let bumpedRevisionToPublish: number | undefined;
     const tenantResult = await runInDocumentTransaction(
       opts.docs,
       ensureSchemas,
@@ -136,6 +143,27 @@ export async function runRbacStartupMigration(
         // 1. Seed built-in roles and authoritative policyRevision >= 1
         await opts.roles.ensureBuiltInRoles(tenantId, tx);
         await opts.policyRevisions.ensureRevision(tenantId, tx);
+
+        // 1b. Idempotently add ADR-0075 quota permissions onto pre-existing built-in
+        //     `org-admin` and `project-admin` roles without touching custom roles or `system:owner`.
+        const addedOrgAdminQuotas = await opts.roles.addPermissionsToRoleIfMissing(
+          tenantId,
+          BUILTIN_ROLE_IDS.ORG_ADMIN,
+          ADR_0075_QUOTA_PERMISSIONS,
+          tx,
+        );
+        const addedProjectAdminQuotas = await opts.roles.addPermissionsToRoleIfMissing(
+          tenantId,
+          BUILTIN_ROLE_IDS.PROJECT_ADMIN,
+          ADR_0075_QUOTA_PERMISSIONS,
+          tx,
+        );
+        if (addedOrgAdminQuotas || addedProjectAdminQuotas) {
+          bumpedRevisionToPublish = await opts.policyRevisions.bumpRevision(tenantId, {
+            tx,
+            deferPublish: true,
+          });
+        }
 
         const tenantUsers = await opts.users.listByTenant(tenantId, tx);
         const usersById = new Map(tenantUsers.map((u) => [u.userId, u]));
@@ -392,6 +420,10 @@ export async function runRbacStartupMigration(
         };
       },
     );
+
+    if (bumpedRevisionToPublish !== undefined) {
+      await opts.policyRevisions.publishRevisionUpdate(tenantId, bumpedRevisionToPublish);
+    }
 
     results.push(tenantResult);
   }

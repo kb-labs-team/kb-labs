@@ -49,6 +49,7 @@ import {
   isPlainObject,
   smartNumberStep,
 } from './humanize-config';
+import { PLATFORM_ADMIN_PATHS } from './platform-paths';
 import styles from './platform-adapters-editor.module.css';
 
 const DISABLED_BINDING = '__disabled__';
@@ -682,6 +683,14 @@ export function PlatformAdaptersEditor() {
       <UIDrawer
         open={Boolean(selectedSlot && draft)}
         title={selectedSlot ? slotTitle(selectedSlot.slot) : ''}
+        extra={
+          <Link
+            to={selectedSlot ? `${PLATFORM_ADMIN_PATHS.QUOTAS}?resource=${encodeURIComponent(selectedSlot.slot)}` : PLATFORM_ADMIN_PATHS.QUOTAS}
+            style={{ fontSize: 12, color: 'var(--text-secondary)', textDecoration: 'underline', textUnderlineOffset: 2 }}
+          >
+            {t('admin.platform.manageQuotasLink', undefined, 'Manage quotas & limits')}
+          </Link>
+        }
         width={500}
         mobileBottomSheet
         onClose={closeDrawer}

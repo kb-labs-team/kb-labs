@@ -36,6 +36,7 @@ import (
 	"github.com/kb-labs/kb-journey/suites/installer"
 	"github.com/kb-labs/kb-journey/suites/mcp"
 	"github.com/kb-labs/kb-journey/suites/projects"
+	quotassuites "github.com/kb-labs/kb-journey/suites/quotas"
 	"github.com/kb-labs/kb-journey/suites/workflows"
 )
 
@@ -621,6 +622,22 @@ func builtinSuites(cfg builtinSuiteConfig) map[string]*cases.Suite {
 		CLIScript: cfg.CLIBin,
 		Env:       cfg.Env,
 	})
+	quotasFinancialAndFaultSuite := quotassuites.NewFinancialAndFaultSuite(quotassuites.Config{
+		CLIBin:      cfg.CLIBin,
+		BaseURL:     cfg.BaseURL,
+		InstallRoot: installRoot,
+		ProjectDir:  cfg.ProjectDir,
+		ProjectID:   cfg.ProjectID,
+		Env:         cfg.Env,
+	})
+	quotasSecuredHierarchySuite := quotassuites.NewSecuredHierarchyAndSurfacesSuite(quotassuites.Config{
+		CLIBin:      cfg.CLIBin,
+		BaseURL:     cfg.BaseURL,
+		InstallRoot: installRoot,
+		ProjectDir:  cfg.ProjectDir,
+		ProjectID:   cfg.ProjectID,
+		Env:         cfg.Env,
+	})
 
 	return map[string]*cases.Suite{
 		smoke.Name:                         smoke,
@@ -634,6 +651,8 @@ func builtinSuites(cfg builtinSuiteConfig) map[string]*cases.Suite {
 		p0CoreSuite.Name:                   p0CoreSuite,
 		authCLISSOAndProxySuite.Name:       authCLISSOAndProxySuite,
 		authTxRecoveryAndStreamsSuite.Name: authTxRecoveryAndStreamsSuite,
+		quotasFinancialAndFaultSuite.Name:  quotasFinancialAndFaultSuite,
+		quotasSecuredHierarchySuite.Name:   quotasSecuredHierarchySuite,
 	}
 }
 
@@ -1771,10 +1790,36 @@ func runShardSpecIsolated(
 				"studio-release-train-and-parity",
 				"studio-agent-chat-experience",
 				"studio-responsive-i18n-and-plugins",
-				"installer-lifecycle-and-boundaries":
+				"installer-lifecycle-and-boundaries",
+				"quotas-hub-and-spokes-secured":
+				if needsSecured {
+					if adminPass := lookupSuiteEnv(specEnv, "GATEWAY_BOOTSTRAP_ADMIN_PASSWORD"); adminPass != "" {
+						cliBin := strings.TrimSpace(specManaged.KBBin)
+						if cliBin == "" {
+							cliBin = "kb"
+						}
+						loginCmd := exec.CommandContext(ctx, cliBin, "auth", "login", "--gateway-url", specBaseURL, "--email", "admin@kb-labs.local", "--password-stdin")
+						loginCmd.Dir = projADir
+						loginCmd.Stdin = strings.NewReader(adminPass + "\n")
+						merged := os.Environ()
+						for k, v := range specEnv {
+							merged = append(merged, k+"="+v)
+						}
+						loginCmd.Env = merged
+						if out, lErr := loginCmd.CombinedOutput(); lErr != nil {
+							writeJourneyWarn(opts.ErrOut, "secured CLI login for %s failed: %v (%s)", loadedSpec.Name, lErr, strings.TrimSpace(string(out)))
+						}
+					}
+				}
 				for _, pkg := range []string{"@kb-labs/agents", "@kb-labs/release"} {
 					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "marketplace", "install", pkg, "--scope", "project", "--json"); iErr != nil {
 						writeJourneyWarn(opts.ErrOut, "seed %s for %s failed: %v", pkg, loadedSpec.Name, iErr)
+						continue
+					}
+					if needsSecured {
+						if _, tErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "marketplace", "trust", "grant", pkg, "--scope", "project", "--project-id", projAID, "--json"); tErr != nil {
+							writeJourneyWarn(opts.ErrOut, "trust grant %s for %s failed: %v", pkg, loadedSpec.Name, tErr)
+						}
 					}
 				}
 			}

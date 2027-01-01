@@ -1,0 +1,663 @@
+/* Shared styles for Quotas & Limits Hub, Project Quotas Tab, and Account Quotas */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+.scopeDesktop {
+  display: block;
+}
+
+.scopeMobile {
+  display: none;
+}
+
+.toolbarMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.presetRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.revisionText {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* L1 Inset hairline grouped surface */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.groupHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.groupList {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.policyRow {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.4fr) minmax(220px, 1.6fr) auto;
+  align-items: center;
+  gap: 16px;
+  min-height: 68px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-primary);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
+  min-width: 0;
+}
+
+.policyRow:last-child {
+  border-bottom: none;
+}
+
+.policyRow:hover {
+  background: var(--bg-hover);
+}
+
+.policyRow:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: -2px;
+}
+
+.policyRowReadonly {
+  cursor: default;
+}
+
+.policyRowReadonly:hover {
+  background: transparent;
+}
+
+.rowMain {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rowTitleLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rowTitle {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.rowSubline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.rowTechKey {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.rowMeter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.barTrack {
+  display: flex;
+  width: 100%;
+  height: 8px;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-primary);
+}
+
+.barSettled {
+  height: 100%;
+  background: var(--info);
+  transition: width var(--motion-fast) var(--ease-out);
+}
+
+.barSettledWarning {
+  background: var(--warning);
+}
+
+.barSettledError {
+  background: var(--error);
+}
+
+.barHeld {
+  height: 100%;
+  background: var(--warning);
+  opacity: 0.72;
+  transition: width var(--motion-fast) var(--ease-out);
+}
+
+.barLegend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.barLegendPrimary {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.barDot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.dotSettled {
+  background: var(--info);
+}
+
+.dotHeld {
+  background: var(--warning);
+}
+
+.dotAvailable {
+  background: var(--border-secondary);
+}
+
+.rowMetaRight {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.rowPct {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rowReset {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+/* Calm local empty state */
+.calmEmptyCard {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-primary);
+  border-radius: 12px;
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.calmEmptyHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 560px;
+}
+
+.calmEmptyTitle {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.calmEmptyDesc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+
+.observedGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 560px;
+}
+
+.observedItem {
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: var(--bg-tertiary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.observedLabel {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.observedValue {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.observedSub {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.calmActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Effective bottleneck summary */
+.bottleneckLine {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.bottleneckText {
+  min-width: 0;
+  flex: 1;
+}
+
+.bottleneckStrong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+/* Drawer editor */
+.drawerBody {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.drawerSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-primary);
+}
+
+.drawerSectionFirst {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.drawerSectionTitle {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.unitRow {
+  display: grid;
+  grid-template-columns: 1fr 110px;
+  gap: 8px;
+}
+
+.backtestPanel {
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  background: var(--bg-tertiary);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.backtestGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.backtestStat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.backtestLabel {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.backtestVal {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.drawerActionsGrid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.drawerFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+/* Preset diff preview modal */
+.diffList {
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-secondary);
+}
+
+.diffRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-primary);
+  font-size: 13px;
+}
+
+.diffRow:last-child {
+  border-bottom: none;
+}
+
+.diffInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.diffValues {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.diffBefore {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+  margin-right: 6px;
+}
+
+/* Parent health card on /account/quotas */
+.healthBanner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-primary);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+}
+
+.healthBanner > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.healthTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.healthDesc {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Boost request row */
+.boostRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.boostRow:last-child {
+  border-bottom: none;
+}
+
+.boostActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Tablet & Mobile responsiveness */
+@media (max-width: 834px) {
+  .policyRow {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .rowMetaRight {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .observedGrid,
+  .backtestGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .scopeDesktop {
+    display: none;
+  }
+
+  .scopeMobile {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    width: 100%;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--border-primary);
+    background: var(--bg-tertiary);
+  }
+
+  .scopeMobile::-webkit-scrollbar {
+    display: none;
+  }
+
+  .scopeMobileBtn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    min-height: 38px;
+    padding: 6px 12px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.2;
+    text-align: center;
+    cursor: pointer;
+  }
+
+  .scopeMobileBtnActive {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    border-color: var(--border-primary);
+  }
+
+  .policyRow {
+    padding: 14px;
+  }
+
+  .presetRow {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    align-items: center;
+    width: 100%;
+    gap: 8px;
+    padding-bottom: 2px;
+  }
+
+  .presetRow::-webkit-scrollbar {
+    display: none;
+  }
+
+  .presetRow > span {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .presetRow button {
+    flex: 0 0 auto;
+    min-height: 36px;
+    height: auto;
+    padding: 6px 12px;
+    font-size: 13px;
+    white-space: nowrap;
+    line-height: 1.25;
+  }
+
+  .toolbarMeta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .toolbarMeta .revisionText {
+    width: 100%;
+  }
+
+  .toolbarMeta button {
+    min-height: 40px;
+  }
+
+  .calmActions button,
+  .boostActions button {
+    min-height: 44px;
+  }
+
+  .diffRow {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .diffValues {
+    justify-content: flex-start;
+    text-align: left;
+    white-space: normal;
+  }
+}

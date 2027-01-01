@@ -63,6 +63,7 @@ export class LoopContextImpl implements LoopContext {
     },
     private readonly contextCapture?: ContextCapture,
     private readonly toolLoading?: RunToolLoading,
+    private readonly onQuotaCheck?: () => Promise<void>,
   ) {
     this.run = run;
   }
@@ -75,11 +76,13 @@ export class LoopContextImpl implements LoopContext {
 
   async beforeIteration(): Promise<ControlAction> {
     this.beforeBoundary?.();
+    await this.onQuotaCheck?.();
     return this.pipeline.beforeIteration(this.run);
   }
 
   async afterIteration(): Promise<void> {
     await this.pipeline.afterIteration(this.run);
+    await this.onQuotaCheck?.();
   }
 
   async callLLM(): Promise<LLMCallResult> {

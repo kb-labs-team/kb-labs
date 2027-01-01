@@ -5,6 +5,7 @@
  * break-glass recovery, scoped PATs, and ADR-0063 RBAC administration.
  */
 
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   PERMISSIONS,
@@ -13,8 +14,17 @@ import {
   type AuthenticatedPrincipal,
   type IdentityProviderDeps,
 } from '@kb-labs/core-contracts';
-import { createErrorEnvelope, type PlatformAuditStore } from '@kb-labs/core-platform';
-import type { IDocumentDatabase, IDocumentTransaction, IKVStore } from '@kb-labs/core-platform/adapters';
+import {
+  QUOTA_COLLECTIONS,
+  buildScopeKey,
+  createErrorEnvelope,
+  normalizeScopeCoordinate,
+  type PlatformAuditStore,
+  type QuotaGovernanceEngine,
+  type QuotaPolicyRecord,
+  type QuotaPolicyRevisionRecord,
+} from '@kb-labs/core-platform';
+import type { BaseDocument, IDocumentDatabase, IDocumentTransaction, IKVStore } from '@kb-labs/core-platform/adapters';
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
 import {
   validateDatabaseGrants,
@@ -87,6 +97,12 @@ import { isVerifiedLocalOperatorRequest } from './health-route.js';
 import { registerOAuthRoutes } from './oauth-routes.js';
 import { registerRbacAdminRoutes } from './rbac-admin-routes.js';
 import { authContextToPrincipal, sendGatewayAuthError } from './session-assurance.js';
+import {
+  computeAppQuotaSummaries,
+  parseQuotaEntryInput,
+  writeQuotaAuditEvent,
+  type ParsedQuotaEntry,
+} from '../quotas/routes.js';
 import { authRejectionEnvelope, gatewayRequestUrl, resolveAuthBaseOrigin } from './tokens.js';
 import type { UserAuthContext } from './user-auth-middleware.js';
 import {
@@ -208,6 +224,8 @@ export interface UserAuthRouteDeps {
   registryAuthorRateLimit?: RegistryAuthorRateLimitConfig;
   securityAudit?: SecurityAuditStore;
   catalog?: IEntityRegistry;
+  quotaEngine?: QuotaGovernanceEngine;
+  installationId?: string;
   projectExists?: (
     tenantId: string,
     projectId: string,
@@ -520,6 +538,8 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     registryAuthorRateLimit,
     securityAudit,
     catalog,
+    quotaEngine,
+    installationId,
     projectExists,
   } = deps;
 
@@ -1946,6 +1966,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
             projectId?: string;
             permissions: Record<string, unknown>;
             ttlMs?: number;
+            initialQuotas?: ParsedQuotaEntry[];
           };
         }
       | { ok: false; message: string } => {
@@ -1987,6 +2008,20 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         }
         ttlMs = record.ttlMs;
       }
+      let initialQuotas: ParsedQuotaEntry[] | undefined;
+      if (record.initialQuotas !== undefined) {
+        if (!Array.isArray(record.initialQuotas)) {
+          return { ok: false, message: 'initialQuotas must be an array.' };
+        }
+        initialQuotas = [];
+        for (let i = 0; i < record.initialQuotas.length; i += 1) {
+          const parsedQuota = parseQuotaEntryInput(record.initialQuotas[i]);
+          if (!parsedQuota.ok) {
+            return { ok: false, message: `initialQuotas[${i}]: ${parsedQuota.message}` };
+          }
+          initialQuotas.push(parsedQuota.value);
+        }
+      }
       return {
         ok: true,
         data: {
@@ -1994,6 +2029,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
           ...(projectId === undefined ? {} : { projectId }),
           permissions: record.permissions as Record<string, unknown>,
           ...(ttlMs === undefined ? {} : { ttlMs }),
+          ...(initialQuotas === undefined ? {} : { initialQuotas }),
         },
       };
     };
@@ -2018,6 +2054,9 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       return ctx;
     };
 
+    const effectiveInstallationId =
+      installationId ?? process.env.KB_INSTALLATION_ID ?? 'default';
+
     app.get('/auth/apps', {
       schema: { tags: ['Auth'], summary: 'List registered Platform Apps for the tenant' },
       config: { authScope: 'organization' },
@@ -2027,7 +2066,20 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         return;
       }
       const apps = await platformApps.listByTenant(ctx.tenantId);
-      return reply.send({ ok: true, data: { apps } });
+      if (!docs || apps.length === 0) {
+        return reply.send({ ok: true, data: { apps } });
+      }
+      const summaries = await computeAppQuotaSummaries(
+        docs,
+        effectiveInstallationId,
+        ctx.tenantId,
+        apps,
+      );
+      const enriched = apps.map((appRecord) => {
+        const quotaSummary = summaries.get(appRecord.appId);
+        return quotaSummary ? { ...appRecord, quotaSummary } : appRecord;
+      });
+      return reply.send({ ok: true, data: { apps: enriched } });
     });
 
     app.post('/auth/apps', {
@@ -2044,6 +2096,29 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       }
       if (!checkCsrf(request, reply)) {
         return;
+      }
+
+      // Check quotas:write whenever initialQuotas is supplied in the body
+      // (before returning any validation hints, and recording durable denied audit).
+      const rawBody =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : undefined;
+      if (rawBody?.initialQuotas !== undefined) {
+        const quotaDecision = await pdp.check(
+          { userId: ctx.userId, tenantId: ctx.tenantId, type: 'user' },
+          PERMISSIONS.QUOTAS_WRITE,
+        );
+        if (!quotaDecision.allow) {
+          await writeQuotaAuditEvent(docs, {
+            event: 'platform_app.create_with_quotas',
+            outcome: 'denied',
+            tenantId: ctx.tenantId,
+            actorId: ctx.userId,
+            details: { reason: 'missing_quotas_write', permission: PERMISSIONS.QUOTAS_WRITE },
+          });
+          return sendAuthError(reply, 403, PERMISSIONS.QUOTAS_WRITE);
+        }
       }
 
       const parsed = parseCreatePlatformAppBody(request.body);
@@ -2067,6 +2142,152 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
           error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
             message: `Invalid database grants: ${grantCheck.errors.join('; ')}`,
           }),
+        });
+      }
+
+      if (parsed.data.initialQuotas !== undefined) {
+        if (!docs) {
+          return reply.code(503).send({
+            ok: false,
+            error: createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+              message: 'Document database is required to persist Platform App with initialQuotas atomically.',
+            }),
+          });
+        }
+        // Ensure schemas exist before entering transaction (some adapters disallow DDL inside tx).
+        await docs.ensureCollection('platform_apps', {
+          indexes: [
+            { path: 'appId', unique: true },
+            { path: 'tokenHash', unique: true },
+            { path: 'tenantId' },
+            { path: 'expiresAt', ttl: 0 },
+          ],
+        });
+        if (quotaEngine) {
+          await quotaEngine.ensureCollections();
+        } else {
+          await docs.ensureCollection(QUOTA_COLLECTIONS.policies, {
+            indexes: [
+              { path: 'policyId', unique: true },
+              { path: ['scopeKey', 'metric'] },
+              { path: ['tenantId', 'metric'] },
+            ],
+          });
+          await docs.ensureCollection(QUOTA_COLLECTIONS.policyRevisions, {
+            indexes: [{ path: 'revisionKey', unique: true }],
+          });
+        }
+
+        const nowMs = Date.now();
+        const rawProjectId = parsed.data.projectId ?? '_platform';
+        const quotaProjectId =
+          rawProjectId === '_platform' || rawProjectId === '_org' ? '_org' : rawProjectId;
+        const token = `kbl_app_${randomBytes(32).toString('base64url')}`;
+        const tokenHash = createHash('sha256').update(token).digest('hex');
+        const appRecord = {
+          appId: `app_${randomUUID().replace(/-/g, '').slice(0, 24)}`,
+          name: parsed.data.name,
+          tenantId: ctx.tenantId,
+          projectId: rawProjectId,
+          manifestPermissions: parsed.data.permissions as PlatformAppPermissions,
+          createdBy: ctx.userId,
+          issuedAt: nowMs,
+          ...(parsed.data.ttlMs === undefined ? {} : { expiresAt: nowMs + parsed.data.ttlMs }),
+        };
+
+        const txResult = await docs.transaction(async (tx) => {
+          await tx.insertOne<BaseDocument & typeof appRecord & { tokenHash: string }>(
+            'platform_apps',
+            { ...appRecord, tokenHash },
+          );
+
+          let policyRevision = 0;
+          const policies: QuotaPolicyRecord[] = [];
+          if (parsed.data.initialQuotas!.length > 0) {
+            const revKey = `ten:${ctx.tenantId}`;
+            const revRow = (
+              await tx.find<QuotaPolicyRevisionRecord>(QUOTA_COLLECTIONS.policyRevisions, {
+                revisionKey: revKey,
+              })
+            )[0];
+            if (!revRow) {
+              policyRevision = 1;
+              await tx.insertOne<QuotaPolicyRevisionRecord>(QUOTA_COLLECTIONS.policyRevisions, {
+                revisionKey: revKey,
+                policyRevision,
+                updatedAtMs: nowMs,
+              });
+            } else {
+              policyRevision = revRow.policyRevision + 1;
+              await tx.updateById<QuotaPolicyRevisionRecord>(
+                QUOTA_COLLECTIONS.policyRevisions,
+                revRow.id,
+                { $set: { policyRevision, updatedAtMs: nowMs } },
+              );
+            }
+
+            for (const q of parsed.data.initialQuotas!) {
+              const norm = normalizeScopeCoordinate({
+                installationId: effectiveInstallationId,
+                tenantId: ctx.tenantId,
+                projectId: quotaProjectId,
+                scopeType: 'app',
+                scopeId: appRecord.appId,
+              });
+              const scopeKey = buildScopeKey(norm);
+              const inserted = await tx.insertOne<QuotaPolicyRecord>(
+                QUOTA_COLLECTIONS.policies,
+                {
+                  policyId: randomUUID(),
+                  installationId: norm.installationId,
+                  tenantId: norm.tenantId,
+                  projectId: norm.projectId,
+                  scopeType: norm.scopeType,
+                  scopeId: norm.scopeId,
+                  scopeKey,
+                  resource: q.resource,
+                  metric: q.metric,
+                  window: q.window,
+                  mode: q.mode,
+                  limitCanonical: q.limitCanonical,
+                  thresholdsPct: [...q.thresholdsPct],
+                  unpricedModelPolicy: q.unpricedModelPolicy,
+                  ...(q.maxFallbackRatePer1MUsd !== undefined
+                    ? { maxFallbackRatePer1MUsd: q.maxFallbackRatePer1MUsd }
+                    : {}),
+                  revision: policyRevision,
+                },
+              );
+              policies.push(inserted);
+            }
+          }
+
+          await writeQuotaAuditEvent(
+            docs,
+            {
+              event: 'platform_app.created',
+              outcome: 'success',
+              tenantId: ctx.tenantId,
+              actorId: ctx.userId,
+              projectId: appRecord.projectId,
+              targetId: appRecord.appId,
+              details: { initialQuotaCount: String(policies.length) },
+              nowMs,
+            },
+            tx,
+          );
+
+          return { policies, policyRevision };
+        });
+
+        quotaEngine?.invalidatePolicyCache();
+        return reply.code(201).send({
+          ok: true,
+          data: {
+            app: appRecord,
+            token,
+            initialQuotas: txResult.policies,
+          },
         });
       }
 

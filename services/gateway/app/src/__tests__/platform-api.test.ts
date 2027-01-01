@@ -19,13 +19,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { ICache, ILLM, IAnalytics } from '@kb-labs/core-platform';
-import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { InMemoryCache, InMemoryDocumentDatabase, InMemoryKVStore } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import { QuotaGovernanceEngine, QUOTA_COLLECTIONS, type QuotaReservationRecord } from '@kb-labs/core-platform';
 import type { JwtConfig } from '@kb-labs/gateway-auth';
 import { hashHostToken } from '@kb-labs/gateway-core';
 import { createAuthMiddleware } from '../auth/middleware.js';
 import { registerPlatformRoutes } from '../platform/routes.js';
-import type { LlmBudgetGuard } from '../llm/budget-guard.js';
 
 // ── Mocks ─────────────────────────────────────────────────────────────────
 
@@ -297,7 +297,25 @@ describe('Unified Platform API – POST /platform/v1/:adapter/:method', () => {
     const body = res.json();
     expect(body.ok).toBe(true);
     expect(body.data.content).toBe('Hello!');
-    expect(mockLLM.complete).toHaveBeenCalledWith('Say hello', { temperature: 0.5 });
+    expect(mockLLM.complete).toHaveBeenCalledWith('Say hello', { temperature: 0.5, maxTokens: 2048 });
+  });
+
+  it('llm/complete preserves caller-supplied maxTokens', async () => {
+    mockLLM.complete = vi.fn().mockResolvedValueOnce({
+      content: 'Short!',
+      usage: { promptTokens: 10, completionTokens: 2 },
+      model: 'test-model',
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/platform/v1/llm/complete',
+      headers: { authorization: TEST_AUTH },
+      payload: { args: ['Say hi', { temperature: 0.2, maxTokens: 128 }] },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(mockLLM.complete).toHaveBeenCalledWith('Say hi', { temperature: 0.2, maxTokens: 128 });
   });
 
   // ── Analytics adapter ─────────────────────────────────────────────────
@@ -496,20 +514,33 @@ describe('Unified Platform API – POST /platform/v1/:adapter/:method', () => {
     expect(mockLLM.stream).not.toHaveBeenCalled();
   });
 
-  it('commits budget reservation on mid-stream error after first chunk and includes systemPrompt/tools', async () => {
-    const commit = vi.fn(async () => {});
-    const release = vi.fn(async () => {});
-    const reserve = vi.fn(async () => ({
-      allowed: true as const,
-      reservation: { estimatedTokens: 100, estimatedMicroUsd: 100, commit, release },
-    }));
-    const budgetGuard: LlmBudgetGuard = { reserve };
+  it('settles QuotaGovernanceEngine reservation on mid-stream error after first chunk', async () => {
+    const docs = new InMemoryDocumentDatabase();
+    const kv = new InMemoryKVStore();
+    const quotaEngine = new QuotaGovernanceEngine({ docs, kv });
+    await quotaEngine.upsertPolicy({
+      installationId: 'inst-1',
+      tenantId: 'tenant-1',
+      projectId: '_org',
+      scopeType: 'tenant',
+      scopeId: 'tenant-1',
+      resource: 'llm',
+      metric: 'llm.tokens',
+      window: 'day',
+      mode: 'hard',
+      limitCanonical: '10000',
+    });
+
     const meteredApp = Fastify({ logger: false });
     await meteredApp.register(async (scope) => {
       scope.addHook('onRequest', async (request) => {
         request.authContext = { type: 'user', userId: 'u-1', namespaceId: 'tenant-1', tier: 'free', permissions: ['*'] };
       });
-      registerPlatformRoutes(scope as any, noopLogger, { authEnabled: true, budgetGuard });
+      registerPlatformRoutes(scope as any, noopLogger, {
+        authEnabled: true,
+        quotaEngine,
+        installationId: 'inst-1',
+      });
     });
     await meteredApp.ready();
 
@@ -527,12 +558,158 @@ describe('Unified Platform API – POST /platform/v1/:adapter/:method', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(reserve).toHaveBeenCalledTimes(1);
-    const reserveInput = (reserve.mock.calls[0] as unknown as [{ estimatedInputTokens: number }])[0];
-    expect(reserveInput.estimatedInputTokens).toBeGreaterThan(20);
-    expect(commit).toHaveBeenCalledWith(reserveInput.estimatedInputTokens + 2);
-    expect(release).not.toHaveBeenCalled();
+    const reservations = await docs.find<QuotaReservationRecord>(QUOTA_COLLECTIONS.reservations, {});
+    expect(reservations).toHaveLength(1);
+    // P1-4: mid-stream errors after first chunk MUST enter pending_reconciliation (never release/guess settled).
+    expect(reservations[0]?.state).toBe('pending_reconciliation');
 
     await meteredApp.close();
+  });
+
+  it('returns read-only GET /platform/v1/quotas/self with own balances, redacted parentHealth, and 0 reservations', async () => {
+    const docs = new InMemoryDocumentDatabase();
+    const kv = new InMemoryKVStore();
+    const quotaEngine = new QuotaGovernanceEngine({ docs, kv });
+    await quotaEngine.upsertPolicy({
+      installationId: 'inst-self',
+      tenantId: 'tenant-1',
+      projectId: '_org',
+      scopeType: 'tenant',
+      scopeId: 'tenant-1',
+      resource: 'llm',
+      metric: 'llm.tokens',
+      window: 'day',
+      mode: 'hard',
+      limitCanonical: '1000',
+    });
+    await quotaEngine.upsertPolicy({
+      installationId: 'inst-self',
+      tenantId: 'tenant-1',
+      projectId: 'prj-1',
+      scopeType: 'user',
+      scopeId: 'u-self',
+      resource: 'llm',
+      metric: 'llm.tokens',
+      window: 'day',
+      mode: 'hard',
+      limitCanonical: '200',
+    });
+
+    const selfApp = Fastify({ logger: false });
+    await selfApp.register(async (scope) => {
+      scope.addHook('onRequest', async (request) => {
+        request.authContext = {
+          type: 'user',
+          userId: 'u-self',
+          namespaceId: 'tenant-1',
+          projectId: 'prj-1',
+          tier: 'free',
+          permissions: ['*'],
+        };
+      });
+      registerPlatformRoutes(scope as any, noopLogger, {
+        authEnabled: true,
+        quotaEngine,
+        installationId: 'inst-self',
+      });
+    });
+    await selfApp.ready();
+
+    const res = await selfApp.inject({
+      method: 'GET',
+      url: '/platform/v1/quotas/self?resource=llm',
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.ok).toBe(true);
+    expect(body.data.parentHealth).toBe('healthy');
+    expect(body.data.items).toHaveLength(1);
+    expect(body.data.items[0]).toMatchObject({
+      scopeType: 'user',
+      scopeId: 'u-self',
+      resource: 'llm',
+      metric: 'llm.tokens',
+      effectiveLimit: '200',
+      available: '200',
+    });
+    const reservations = await docs.find<QuotaReservationRecord>(QUOTA_COLLECTIONS.reservations, {});
+    expect(reservations).toHaveLength(0);
+
+    await selfApp.close();
+  });
+
+  it('scopes billing via x-kb-project-id when PDP allows projects:read and rejects 403 when denied', async () => {
+    const docs = new InMemoryDocumentDatabase();
+    const kv = new InMemoryKVStore();
+    const engine = new QuotaGovernanceEngine({ docs, kv, logger: new NoOpLogger() });
+    await engine.ensureCollections();
+
+    await engine.upsertPolicy({
+      installationId: 'inst-hdr',
+      tenantId: 'ten-hdr',
+      projectId: 'prj-allowed',
+      scopeType: 'project',
+      scopeId: 'prj-allowed',
+      resource: 'llm',
+      metric: 'llm.tokens',
+      window: 'day',
+      mode: 'hard',
+      limitCanonical: '5000',
+    });
+
+    const pdp = {
+      check: vi.fn(async (_sub: unknown, _perm: string, resource?: { id?: string }) => ({
+        allow: resource?.id === 'prj-allowed',
+      })),
+    };
+
+    vi.mocked(mockLLM.complete).mockResolvedValue({
+      content: 'scoped-ok',
+      model: 'gpt-4o-mini',
+      usage: { promptTokens: 20, completionTokens: 10 },
+    });
+
+    const scopedApp = Fastify();
+    scopedApp.addHook('preHandler', async (req) => {
+      req.authContext = {
+        type: 'user',
+        source: 'browser-session',
+        userId: 'u-hdr',
+        namespaceId: 'ten-hdr',
+        tier: 'free',
+        permissions: ['*'],
+      };
+    });
+    registerPlatformRoutes(scopedApp, new NoOpLogger(), {
+      authEnabled: true,
+      quotaEngine: engine,
+      installationId: 'inst-hdr',
+      pdp: pdp as never,
+    });
+    await scopedApp.ready();
+
+    const denied = await scopedApp.inject({
+      method: 'POST',
+      url: '/platform/v1/llm/complete',
+      headers: { 'x-kb-project-id': 'prj-denied' },
+      payload: { args: ['hello', { maxTokens: 32 }] },
+    });
+    expect(denied.statusCode).toBe(403);
+    expect(mockLLM.complete).not.toHaveBeenCalled();
+
+    const allowed = await scopedApp.inject({
+      method: 'POST',
+      url: '/platform/v1/llm/complete',
+      headers: { 'x-kb-project-id': 'prj-allowed' },
+      payload: { args: ['hello', { maxTokens: 32 }] },
+    });
+    expect(allowed.statusCode).toBe(200);
+    expect(mockLLM.complete).toHaveBeenCalledTimes(1);
+
+    const reservations = await docs.find<QuotaReservationRecord>(QUOTA_COLLECTIONS.reservations, {});
+    expect(reservations).toHaveLength(1);
+    expect(reservations[0]!.projectId).toBe('prj-allowed');
+
+    await scopedApp.close();
   });
 });

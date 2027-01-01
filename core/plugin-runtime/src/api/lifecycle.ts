@@ -8,11 +8,16 @@ import type { LifecycleAPI, CleanupFn, Logger } from '@kb-labs/plugin-contracts'
  * Create LifecycleAPI with cleanup stack
  */
 export function createLifecycleAPI(
-  cleanupStack: Array<CleanupFn>
+  cleanupStack: Array<CleanupFn>,
+  waitUntilPromises?: Array<Promise<unknown>>,
 ): LifecycleAPI {
   return {
     onCleanup(fn: CleanupFn): void {
       cleanupStack.push(fn);
+    },
+    waitUntil(promise: Promise<unknown>): void {
+      const tracked = Promise.resolve(promise).then(() => undefined, () => undefined);
+      waitUntilPromises?.push(tracked);
     },
   };
 }

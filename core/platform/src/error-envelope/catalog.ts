@@ -205,6 +205,7 @@ function toStringMap(value: unknown): Record<string, string> | undefined | null 
 
 function matchesCatalogSchema(value: unknown, schema: { type: string; [key: string]: unknown }): boolean {
   if (schema.type === 'string') {return typeof value === 'string';}
+  if (schema.type === 'boolean') {return typeof value === 'boolean';}
   if (schema.type === 'array') {return Array.isArray(value) && value.every((item) => matchesCatalogSchema(item, schema.items as { type: string; [key: string]: unknown }));}
   if (schema.type === 'object') {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {return false;}

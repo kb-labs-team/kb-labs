@@ -6,7 +6,8 @@
 import type { FastifyInstance } from 'fastify';
 import type { RestApiConfig } from '@kb-labs/rest-api-core';
 import type { IEntityRegistry } from '@kb-labs/plugin-contracts';
-import type { ICronManager, IServiceTransport } from '@kb-labs/core-platform';
+import { QuotaGovernanceEngine, type ICronManager, type IServiceTransport } from '@kb-labs/core-platform';
+import type { IDocumentDatabase, IKVStore } from '@kb-labs/core-platform/adapters';
 
 type RedisStatus = {
   enabled: boolean;
@@ -30,7 +31,7 @@ import { registerAnalyticsRoutes } from './analytics';
 import { registerAdaptersRoutes } from './adapters';
 import { registerLogRoutes } from './logs';
 import { registerPlatformRoutes } from './platform';
-import { registerExecutionWorkersRoutes } from './execution-workers.js';
+import { executionBillingRegistry, registerExecutionWorkersRoutes } from './execution-workers.js';
 import { registerAdapterCallRoutes } from './adapter-call';
 import { registerDebugRoutes, registerRouteCollector } from './debug';
 import type { ReadinessState } from './readiness';
@@ -267,7 +268,22 @@ export async function registerRoutes(
 
   await registerExecutionWorkersRoutes(server, config, projectExecution?.projectId);
 
-  await registerAdapterCallRoutes(server);
+  const platformDocs = (platform as { documentDatabase?: IDocumentDatabase }).documentDatabase;
+  const platformKv = (platform as { kvStore?: IKVStore }).kvStore;
+  const restQuotaEngine = platformDocs
+    ? new QuotaGovernanceEngine({
+        docs: platformDocs,
+        kv: platformKv,
+        logger: platform.logger,
+        volatileKv: !platformKv,
+      })
+    : undefined;
+  await registerAdapterCallRoutes(server, {
+    resolveExecutionBillingContext: (executionRequestId) =>
+      executionBillingRegistry.resolve(executionRequestId),
+    quotaEngine: restQuotaEngine,
+    installationId: process.env.KB_INSTALLATION_ID,
+  });
 
   await registerDebugRoutes(server, config);
 

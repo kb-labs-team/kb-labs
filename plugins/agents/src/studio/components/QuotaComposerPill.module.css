@@ -1,0 +1,50 @@
+.wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-bottom: 8px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  max-width: 100%;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--ant-color-warning-border, rgba(217, 119, 6, 0.35));
+  background: var(--ant-color-warning-bg, rgba(217, 119, 6, 0.1));
+  color: var(--text-primary);
+  box-sizing: border-box;
+}
+
+.icon {
+  flex-shrink: 0;
+  font-size: 13px;
+}
+
+.text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.meta {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 767px) {
+  .pill {
+    min-height: 44px;
+    padding: 8px 14px;
+  }
+}

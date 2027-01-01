@@ -27,11 +27,14 @@ import {
   isReservedEventNamespace,
   matchesEventTopic,
 } from '@kb-labs/plugin-contracts';
-import type { INotifier, ILLM, IEmbeddings, IVectorStore, IAnalytics, ILogger, PIIRedactionConfig, LogQuery, LogRecord } from '@kb-labs/core-platform';
+import type { INotifier, ILLM, ILLMRouter, IEmbeddings, IVectorStore, IAnalytics, ILogger, PIIRedactionConfig, LogQuery, LogRecord } from '@kb-labs/core-platform';
 import {
   AnalyticsLLM,
   AnalyticsEmbeddings,
   createPIIRedactionLLM,
+  isQuotaExceededError,
+  parseExactDecimalToFemtoUsd,
+  resolveEmbeddingFemtoRate,
 } from '@kb-labs/core-platform';
 import type { IResourceBroker } from '@kb-labs/core-resource-broker';
 import {
@@ -51,10 +54,27 @@ import {
   ConfigProxy,
   EventBusProxy,
   McpProxy,
+  NotifierProxy,
 } from '@kb-labs/core-ipc';
 import type { AdapterDescriptor, AdapterMiddlewareFn } from './middleware.js';
 import { wrapDocumentDatabase, wrapKVStore } from './database-governance.js';
 import { getMcpClientFactory, wrapMcpClient } from './mcp-governance.js';
+import {
+  DEFAULT_CACHE_MAX_VALUE_BYTES,
+  DEFAULT_EMBEDDINGS_MAX_BATCH_ITEMS,
+  DEFAULT_EVENT_BUS_MAX_PAYLOAD_BYTES,
+  DEFAULT_EVENT_BUS_PUBLISHES_PER_MIN,
+  DEFAULT_STORAGE_MAX_OBJECT_BYTES,
+  DEFAULT_VECTOR_STORE_MAX_UPSERT_BATCH,
+  QuotaByteCountingTransform,
+  enforceBatchItemLimit,
+  enforceByteLimit,
+  measureCanonicalJsonBytes,
+  runWithNotifierQuota,
+  runWithQuotaReservation,
+  wrapLlmWithQuota,
+  type QuotaStreamLimitCandidate,
+} from './quota-binding.js';
 import {
   encodeScopeSegment,
   formatCacheScopePrefix,
@@ -82,6 +102,19 @@ const wrapLlm: AdapterMiddlewareFn<LLMAdapter> = (adapter, ctx) => {
     return createDeniedService<LLMAdapter>('llm', ctx.pluginId);
   }
 
+  if (ctx.quotaEngine && ctx.billing) {
+    return wrapLlmWithQuota(adapter, {
+      ...(ctx.llmQuotaOptions ?? {}),
+      ...(ctx.usagePricing && !ctx.llmQuotaOptions?.analyticsPricing
+        ? { analyticsPricing: ctx.usagePricing }
+        : {}),
+      engine: ctx.quotaEngine,
+      billing: ctx.billing,
+      permissions: ctx.permissions,
+      pluginId: ctx.pluginId,
+    });
+  }
+
   const allowedModels =
     typeof ctx.permissions.platform.llm === 'object'
       ? (ctx.permissions.platform.llm as { models?: string[] }).models
@@ -99,7 +132,7 @@ const wrapLlm: AdapterMiddlewareFn<LLMAdapter> = (adapter, ctx) => {
       return options;
     }
     if (options?.model) {
-      if (!allowedModels.includes(options.model)) {
+      if (options.model === 'default' || !allowedModels.includes(options.model)) {
         throw new PermissionError(
           `LLM model '${options.model}' not allowed. Permitted: ${allowedModels.join(', ')}`,
           { plugin: ctx.pluginId, permission: 'platform.llm' },
@@ -110,7 +143,8 @@ const wrapLlm: AdapterMiddlewareFn<LLMAdapter> = (adapter, ctx) => {
     return { ...(options ?? ({} as T)), model: allowedModels[0] };
   };
 
-  return {
+  const router = adapter as LLMAdapter & Partial<ILLMRouter>;
+  const wrapped: LLMAdapter & Partial<ILLMRouter> = {
     complete: async (prompt, options) => {
       const effectiveOptions = enforceAndPinModel(options);
       return adapter.complete(prompt, effectiveOptions);
@@ -132,21 +166,298 @@ const wrapLlm: AdapterMiddlewareFn<LLMAdapter> = (adapter, ctx) => {
           },
         }
       : {}),
+    ...(typeof router.getConfiguredTier === 'function'
+      ? { getConfiguredTier: () => router.getConfiguredTier!() }
+      : {}),
+    ...(typeof router.resolve === 'function'
+      ? { resolve: (opts) => router.resolve!(opts) }
+      : {}),
+    ...(typeof router.hasCapability === 'function'
+      ? { hasCapability: (cap) => router.hasCapability!(cap) }
+      : {}),
+    ...(typeof router.getCapabilities === 'function'
+      ? { getCapabilities: () => router.getCapabilities!() }
+      : {}),
+    ...(typeof router.resolveAdapter === 'function'
+      ? {
+          resolveAdapter: async (opts) => {
+            const resolved = await router.resolveAdapter!(opts);
+            if (allowedModels && (resolved.model === 'default' || !allowedModels.includes(resolved.model))) {
+              throw new PermissionError(
+                `LLM model '${resolved.model}' not allowed. Permitted: ${allowedModels.join(', ')}`,
+                { plugin: ctx.pluginId, permission: 'platform.llm' },
+              );
+            }
+            return {
+              ...resolved,
+              adapter: wrapLlm(resolved.adapter, ctx),
+            };
+          },
+        }
+      : {}),
   };
+
+  return wrapped;
 };
+
+function estimateEmbeddingsTokens(texts: readonly string[]): bigint {
+  let bytes = 0;
+  for (const text of texts) {
+    bytes += Buffer.byteLength(text, 'utf8');
+  }
+  // True UTF-8 byte upper bound (P2-3), matching Gateway and LLM ceilings.
+  return BigInt(Math.max(1, bytes));
+}
+
+function parseProviderCostFemto(costUsd: number | undefined, fallbackFemto: bigint): bigint {
+  if (typeof costUsd !== 'number' || !Number.isFinite(costUsd) || costUsd < 0) {
+    return fallbackFemto;
+  }
+  return parseExactDecimalToFemtoUsd(costUsd.toFixed(15), {
+    maxFractionalDigits: 15,
+    allowZero: true,
+  });
+}
 
 const wrapEmbeddings: AdapterMiddlewareFn<EmbeddingsAdapter> = (adapter, ctx) => {
   if (!ctx.permissions.platform?.embeddings) {
     return createDeniedService<EmbeddingsAdapter>('embeddings', ctx.pluginId);
   }
+
+  const maxBatchItems = ctx.embeddingsLimits?.maxBatchItems ?? DEFAULT_EMBEDDINGS_MAX_BATCH_ITEMS;
+  const adapterModelCandidate = adapter as EmbeddingsAdapter & {
+    readonly model?: string;
+    getModel?: () => string;
+  };
+
+  const resolveEmbeddingsModel = (): string | undefined => {
+    if (typeof adapterModelCandidate.model === 'string' && adapterModelCandidate.model.trim()) {
+      return adapterModelCandidate.model;
+    }
+    if (typeof adapterModelCandidate.getModel === 'function') {
+      const m = adapterModelCandidate.getModel();
+      if (typeof m === 'string' && m.trim()) {
+        return m;
+      }
+    }
+    if (typeof ctx.embeddingsLimits?.model === 'string' && ctx.embeddingsLimits.model.trim()) {
+      return ctx.embeddingsLimits.model.trim();
+    }
+    return undefined;
+  };
+
+  const runEmbeddingsWithQuota = async <T extends { totalTokens?: number; costUsd?: number }>(
+    texts: string[],
+    execute: () => Promise<T>,
+  ): Promise<T> => {
+    const engine = ctx.quotaEngine;
+    const billing = ctx.billing;
+    if (!engine || !billing || billing.fundingClass === 'platform_system') {
+      return execute();
+    }
+
+    // Enforce KV-only burst limits across the full scope hierarchy (P1-F).
+    await engine.enforceMatchingBurstLimits({
+      billing,
+      resource: 'embeddings',
+      metric: 'embeddings.rpm',
+      cost: 1,
+      explicitLimit: ctx.embeddingsLimits?.rpm,
+    });
+
+    const estimatedTokens = estimateEmbeddingsTokens(texts);
+    const model = resolveEmbeddingsModel();
+    const explicitRate = ctx.embeddingsLimits?.costFemtoPerToken;
+    const resolvedRate =
+      explicitRate !== undefined
+        ? { isPriced: true as const, pricingSource: 'config' as const, costFemtoPerToken: explicitRate }
+        : resolveEmbeddingFemtoRate(model, ctx.usagePricing);
+    const estimatedCostFemto = resolvedRate.isPriced
+      ? estimatedTokens * resolvedRate.costFemtoPerToken
+      : 0n;
+
+    // Two-phase dual reservation: admit BOTH tokens & cost before dispatching either (P2-2).
+    const tokAdmission = await engine.admitAndReserve({
+      billing,
+      resource: 'embeddings',
+      metric: 'embeddings.tokens',
+      requestedHoldFemto: estimatedTokens,
+      pricingRevision: 'builtin',
+      ...(model ? { model } : {}),
+    });
+
+    let costAdmission: Awaited<ReturnType<typeof engine.admitAndReserve>>;
+    try {
+      costAdmission = await engine.admitAndReserve({
+        billing,
+        resource: 'embeddings',
+        metric: 'ai.cost_nano_usd',
+        requestedHoldFemto: estimatedCostFemto,
+        isPriced: resolvedRate.isPriced,
+        pricingRevision: resolvedRate.pricingSource,
+        ...(model ? { model } : {}),
+        ...(resolvedRate.isPriced ? {} : { fallbackHoldTokens: estimatedTokens }),
+      });
+    } catch (costErr) {
+      if (tokAdmission.reservation) {
+        await engine
+          .releaseZeroLiability(
+            tokAdmission.reservation.reservationId,
+            tokAdmission.reservation.activeAttemptEpoch,
+            costErr instanceof Error ? costErr.message : 'cost_admission_rejected',
+          )
+          .catch(() => {});
+      }
+      throw costErr;
+    }
+
+    const reservations = [
+      ...(tokAdmission.reservation ? [{ kind: 'tokens' as const, res: tokAdmission.reservation }] : []),
+      ...(costAdmission.reservation ? [{ kind: 'cost' as const, res: costAdmission.reservation }] : []),
+    ];
+
+    const state = reservations.map((r) => ({
+      kind: r.kind,
+      reservationId: r.res.reservationId,
+      ownerEpoch: r.res.ownerEpoch,
+      attemptEpoch: r.res.activeAttemptEpoch,
+      holdFemto: BigInt(r.res.requestedHoldFemto),
+      dispatched: false,
+    }));
+
+      let upstreamStarted = false;
+      try {
+        for (const s of state) {
+          const d = await engine.authorizeDispatchAttempt({
+            reservationId: s.reservationId,
+            expectedOwnerEpoch: s.ownerEpoch,
+            expectedAttemptEpoch: s.attemptEpoch,
+            isRetry: false,
+          });
+          s.dispatched = true;
+          s.ownerEpoch = d.ownerEpoch;
+          s.attemptEpoch = d.activeAttemptEpoch;
+        }
+
+        upstreamStarted = true;
+        const result = await execute();
+      const actualTokens =
+        result.totalTokens !== undefined ? BigInt(Math.max(0, result.totalTokens)) : estimatedTokens;
+      const fallbackRate = costAdmission.fallbackFemtoPerToken;
+
+      for (const s of state) {
+        let settledFemto: bigint;
+        let usageStatus: 'verified' | 'finalized_conservative_ceiling' = 'verified';
+        if (s.kind === 'tokens') {
+          settledFemto = actualTokens;
+        } else {
+          const fallbackFemto = resolvedRate.isPriced
+            ? actualTokens * resolvedRate.costFemtoPerToken
+            : fallbackRate !== undefined && fallbackRate > 0n
+              ? actualTokens * fallbackRate
+              : s.holdFemto;
+          settledFemto = parseProviderCostFemto(result.costUsd, fallbackFemto);
+          if (!resolvedRate.isPriced) {
+            usageStatus = 'finalized_conservative_ceiling';
+          }
+        }
+        try {
+          await engine.settleReservation({
+            reservationId: s.reservationId,
+            expectedState: 'dispatched',
+            expectedOwnerEpoch: s.ownerEpoch,
+            expectedAttemptEpoch: s.attemptEpoch,
+            settledFemto: settledFemto < 0n ? 0n : settledFemto,
+            usageStatus,
+          });
+        } catch (settleErr) {
+          await engine
+            .markPendingReconciliation(
+              s.reservationId,
+              s.attemptEpoch,
+              settleErr instanceof Error ? settleErr.message : 'post_call_settlement_failed',
+            )
+            .catch(() => {});
+        }
+      }
+      return result;
+    } catch (err) {
+      for (const s of state) {
+        if (!s.dispatched || !upstreamStarted) {
+          await engine
+            .releaseZeroLiability(
+              s.reservationId,
+              s.attemptEpoch,
+              err instanceof Error ? err.message : 'pre_dispatch_error',
+            )
+            .catch(() => {});
+        } else {
+          await engine
+            .markPendingReconciliation(
+              s.reservationId,
+              s.attemptEpoch,
+              err instanceof Error ? err.message : 'post_dispatch_error',
+            )
+            .catch(() => {});
+        }
+      }
+      throw err;
+    }
+  };
+
   return {
-    embed: (text) => adapter.embed(text),
-    embedBatch: (texts) => adapter.embedBatch(texts),
+    embed: async (text) => {
+      const usageResult = await runEmbeddingsWithQuota([text], async () => {
+        if (adapter.embedWithUsage) {
+          return adapter.embedWithUsage(text);
+        }
+        const vector = await adapter.embed(text);
+        return { vectors: [vector] };
+      });
+      return usageResult.vectors[0] ?? [];
+    },
+    embedBatch: async (texts) => {
+      enforceBatchItemLimit({
+        resource: 'embeddings',
+        metric: 'embeddings.max_batch_items',
+        itemCount: texts.length,
+        limit: maxBatchItems,
+        billing: ctx.billing,
+      });
+      if (texts.length === 0) {
+        return [];
+      }
+      const usageResult = await runEmbeddingsWithQuota(texts, async () => {
+        if (adapter.embedBatchWithUsage) {
+          return adapter.embedBatchWithUsage(texts);
+        }
+        const vectors = await adapter.embedBatch(texts);
+        return { vectors };
+      });
+      return usageResult.vectors;
+    },
     ...(adapter.embedWithUsage
-      ? { embedWithUsage: (text) => adapter.embedWithUsage!(text) }
+      ? {
+          embedWithUsage: async (text) =>
+            runEmbeddingsWithQuota([text], () => adapter.embedWithUsage!(text)),
+        }
       : {}),
     ...(adapter.embedBatchWithUsage
-      ? { embedBatchWithUsage: (texts) => adapter.embedBatchWithUsage!(texts) }
+      ? {
+          embedBatchWithUsage: async (texts) => {
+            enforceBatchItemLimit({
+              resource: 'embeddings',
+              metric: 'embeddings.max_batch_items',
+              itemCount: texts.length,
+              limit: maxBatchItems,
+              billing: ctx.billing,
+            });
+            if (texts.length === 0) {
+              return { vectors: [], totalTokens: 0, costUsd: 0 };
+            }
+            return runEmbeddingsWithQuota(texts, () => adapter.embedBatchWithUsage!(texts));
+          },
+        }
       : {}),
     get dimensions() { return adapter.dimensions; },
     getDimensions: () => adapter.getDimensions(),
@@ -226,6 +537,8 @@ const wrapVectorStore: AdapterMiddlewareFn<VectorStoreAdapter> = (adapter, ctx) 
   const resolveCallNs = (ns?: string, effectiveNamespace?: string): string | undefined =>
     scope ? effectiveNamespace : ns;
 
+  const maxUpsertBatch = ctx.vectorStoreLimits?.maxUpsertBatch ?? DEFAULT_VECTOR_STORE_MAX_UPSERT_BATCH;
+
   return {
     search: async (query: number[], limit: number, filter?: VectorFilter, ns?: string) => {
       const effectiveNamespace = resolveEffectiveNamespace(ns);
@@ -234,16 +547,100 @@ const wrapVectorStore: AdapterMiddlewareFn<VectorStoreAdapter> = (adapter, ctx) 
     },
     upsert: async (vectors: VectorRecord[], ns?: string) => {
       const effectiveNamespace = resolveEffectiveNamespace(ns);
+      enforceBatchItemLimit({
+        resource: 'vectorStore',
+        metric: 'vectorStore.max_upsert_batch',
+        itemCount: vectors.length,
+        limit: maxUpsertBatch,
+        billing: ctx.billing,
+      });
+      if (vectors.length === 0) {
+        return adapter.upsert([], resolveCallNs(ns, effectiveNamespace));
+      }
+
+      const callNs = resolveCallNs(ns, effectiveNamespace);
       const prefixed = vectors.map((v) => ({
         ...v,
         id: prefixId(v.id, effectiveNamespace),
         metadata: effectiveNamespace ? { ...v.metadata, _kbNamespace: effectiveNamespace } : v.metadata,
       }));
-      return adapter.upsert(prefixed, resolveCallNs(ns, effectiveNamespace));
+
+      const engine = ctx.quotaEngine;
+      const billing = ctx.billing;
+      if (!engine || !billing || billing.fundingClass === 'platform_system') {
+        return adapter.upsert(prefixed, callNs);
+      }
+
+      const writeOps = BigInt(vectors.length);
+      // Enforce KV-only burst limits across the full scope hierarchy (P1-F).
+      await engine.enforceMatchingBurstLimits({
+        billing,
+        resource: 'vectorStore',
+        metric: 'vectorStore.write_ops_per_min',
+        cost: vectors.length,
+        explicitLimit: ctx.vectorStoreLimits?.writeOpsPerMin,
+      });
+
+      const uniqueIds = Array.from(new Set(prefixed.map((v) => v.id)));
+      const appliedNewIds: string[] = [];
+      try {
+        for (const id of uniqueIds) {
+          const writeRes = await engine.applyGaugeObjectWrite({
+            billing,
+            resource: 'vectorStore',
+            metric: 'vectorStore.stored_vectors',
+            objectKey: `${callNs ?? ''}\0${id}`,
+            newSizeCanonical: 1n,
+          });
+          if (writeRes.deltaCanonical > 0n) {
+            appliedNewIds.push(id);
+          }
+        }
+        await runWithQuotaReservation({
+          engine,
+          billing,
+          resource: 'vectorStore',
+          metric: 'vectorStore.write_ops',
+          requestedHoldFemto: writeOps,
+          execute: () => adapter.upsert(prefixed, callNs),
+        });
+      } catch (err) {
+        for (const id of appliedNewIds) {
+          await engine.creditGaugeObjectDelete({
+            installationId: billing.installationId,
+            tenantId: billing.tenantId,
+            projectId: billing.projectId,
+            resource: 'vectorStore',
+            metric: 'vectorStore.stored_vectors',
+            objectKey: `${callNs ?? ''}\0${id}`,
+            reason: 'vector_upsert_rollback',
+          }).catch(() => {});
+        }
+        throw err;
+      }
     },
     delete: async (ids: string[], ns?: string) => {
       const effectiveNamespace = resolveEffectiveNamespace(ns);
-      return adapter.delete(ids.map((id) => prefixId(id, effectiveNamespace)), resolveCallNs(ns, effectiveNamespace));
+      const callNs = resolveCallNs(ns, effectiveNamespace);
+      const prefixedIds = ids.map((id) => prefixId(id, effectiveNamespace));
+      // NEVER block delete on vectorStore!
+      await adapter.delete(prefixedIds, callNs);
+      const engine = ctx.quotaEngine;
+      const billing = ctx.billing;
+      if (engine && billing && billing.fundingClass !== 'platform_system' && prefixedIds.length > 0) {
+        const uniqueIds = Array.from(new Set(prefixedIds));
+        for (const id of uniqueIds) {
+          await engine.creditGaugeObjectDelete({
+            installationId: billing.installationId,
+            tenantId: billing.tenantId,
+            projectId: billing.projectId,
+            resource: 'vectorStore',
+            metric: 'vectorStore.stored_vectors',
+            objectKey: `${callNs ?? ''}\0${id}`,
+            reason: 'vector_delete',
+          });
+        }
+      }
     },
     count: (ns?: string) => {
       const effectiveNamespace = resolveEffectiveNamespace(ns);
@@ -321,9 +718,24 @@ const wrapCache: AdapterMiddlewareFn<CacheAdapter> = (adapter, ctx) => {
     return scopePrefix ? `${scopePrefix}${key}` : key;
   };
 
+  const maxValueBytes = ctx.cacheLimits?.maxValueBytes ?? DEFAULT_CACHE_MAX_VALUE_BYTES;
+  const checkValueSize = (value: unknown): void => {
+    enforceByteLimit({
+      resource: 'cache',
+      metric: 'cache.max_value_bytes',
+      bytes: measureCanonicalJsonBytes(value),
+      limit: maxValueBytes,
+      billing: ctx.billing,
+    });
+  };
+
   return {
     get: async (key) => adapter.get(toPhysical(key)),
-    set: async (key, value, ttl) => adapter.set(toPhysical(key), value, ttl),
+    set: async (key, value, ttl) => {
+      const physical = toPhysical(key);
+      checkValueSize(value);
+      return adapter.set(physical, value, ttl);
+    },
     delete: async (key) => adapter.delete(toPhysical(key)),
     clear: async (pattern) => {
       if (perm !== true) {throw new PermissionError('Cache.clear() requires full cache permission', { plugin: ctx.pluginId, permission: 'platform.cache.clear' });}
@@ -339,10 +751,18 @@ const wrapCache: AdapterMiddlewareFn<CacheAdapter> = (adapter, ctx) => {
       }
       return adapter.clear(scopePrefix ? `${scopePrefix}${safePattern ?? '*'}` : safePattern);
     },
-    zadd: async (key, score, member) => adapter.zadd(toPhysical(key), score, member),
+    zadd: async (key, score, member) => {
+      const physical = toPhysical(key);
+      checkValueSize(member);
+      return adapter.zadd(physical, score, member);
+    },
     zrangebyscore: async (key, min, max) => adapter.zrangebyscore(toPhysical(key), min, max),
     zrem: async (key, member) => adapter.zrem(toPhysical(key), member),
-    setIfNotExists: async (key, value, ttl) => adapter.setIfNotExists(toPhysical(key), value, ttl),
+    setIfNotExists: async (key, value, ttl) => {
+      const physical = toPhysical(key);
+      checkValueSize(value);
+      return adapter.setIfNotExists(physical, value, ttl);
+    },
     ...(adapter.refreshIfEquals
       ? {
           refreshIfEquals: async (key, expectedValue, ttl) =>
@@ -357,8 +777,11 @@ const wrapCache: AdapterMiddlewareFn<CacheAdapter> = (adapter, ctx) => {
       : {}),
     ...(adapter.replaceIfEquals
       ? {
-          replaceIfEquals: async (key, expectedValue, nextValue, ttl) =>
-            adapter.replaceIfEquals!(toPhysical(key), expectedValue, nextValue, ttl),
+          replaceIfEquals: async (key, expectedValue, nextValue, ttl) => {
+            const physical = toPhysical(key);
+            checkValueSize(nextValue);
+            return adapter.replaceIfEquals!(physical, expectedValue, nextValue, ttl);
+          },
         }
       : {}),
   };
@@ -425,10 +848,142 @@ const wrapStorage: AdapterMiddlewareFn<StorageAdapter> = (adapter, ctx) => {
     return restoreSlash ? `/${stripped}` : stripped;
   };
 
+  const maxObjectBytes = ctx.storageLimits?.maxObjectBytes ?? DEFAULT_STORAGE_MAX_OBJECT_BYTES;
+
+  const toStorageByteLength = (data: Buffer | Uint8Array | string): bigint => {
+    if (Buffer.isBuffer(data) || data instanceof Uint8Array) {
+      return BigInt(data.byteLength);
+    }
+    return BigInt(Buffer.byteLength(data, 'utf8'));
+  };
+
+  const getObjectSize = async (physical: string): Promise<bigint | undefined> => {
+    if (typeof adapter.stat !== 'function') {
+      return undefined;
+    }
+    const meta = await adapter.stat(physical);
+    return meta ? BigInt(Math.max(0, meta.size)) : undefined;
+  };
+
+  const executeStorageWrite = async (
+    physical: string,
+    newSize: bigint,
+    prevSize: bigint | undefined,
+    performWrite: () => Promise<void>,
+  ): Promise<void> => {
+    enforceByteLimit({
+      resource: 'storage',
+      metric: 'storage.max_object_bytes',
+      bytes: newSize,
+      limit: maxObjectBytes,
+      billing: ctx.billing,
+    });
+
+    const engine = ctx.quotaEngine;
+    const billing = ctx.billing;
+    if (!engine || !billing || billing.fundingClass === 'platform_system') {
+      await performWrite();
+      return;
+    }
+
+    const isShrink = prevSize !== undefined && newSize < prevSize && newSize <= maxObjectBytes;
+
+    if (isShrink) {
+      // Shrink overwrite is exempt from blocking by BOTH stored_bytes and write_bytes,
+      // while still recording usage/delta durably.
+      await performWrite();
+      await engine.applyGaugeObjectWrite({
+        billing,
+        resource: 'storage',
+        metric: 'storage.stored_bytes',
+        objectKey: physical,
+        newSizeCanonical: newSize,
+      });
+      try {
+        await runWithQuotaReservation({
+          engine,
+          billing,
+          resource: 'storage',
+          metric: 'storage.write_bytes',
+          requestedHoldFemto: newSize,
+          execute: async () => {},
+        });
+      } catch (err) {
+        if (!isQuotaExceededError(err)) {
+          throw err;
+        }
+      }
+      return;
+    }
+
+    const prevTracked = prevSize ?? 0n;
+    const gaugeRes = await engine.applyGaugeObjectWrite({
+      billing,
+      resource: 'storage',
+      metric: 'storage.stored_bytes',
+      objectKey: physical,
+      newSizeCanonical: newSize,
+    });
+
+    try {
+      await runWithQuotaReservation({
+        engine,
+        billing,
+        resource: 'storage',
+        metric: 'storage.write_bytes',
+        requestedHoldFemto: newSize,
+        execute: performWrite,
+      });
+    } catch (err) {
+      if (gaugeRes.deltaCanonical !== 0n) {
+        await engine.applyGaugeObjectWrite({
+          billing,
+          resource: 'storage',
+          metric: 'storage.stored_bytes',
+          objectKey: physical,
+          newSizeCanonical: prevTracked,
+        }).catch(() => {});
+      }
+      throw err;
+    }
+  };
+
   return {
     read: async (path) => adapter.read(toPhysical(path, false)),
-    write: async (path, data) => adapter.write(toPhysical(path, false), data),
-    delete: async (path) => adapter.delete(toPhysical(path, false)),
+    write: async (path, data) => {
+      const physical = toPhysical(path, false);
+      const newSize = toStorageByteLength(data);
+      enforceByteLimit({
+        resource: 'storage',
+        metric: 'storage.max_object_bytes',
+        bytes: newSize,
+        limit: maxObjectBytes,
+        billing: ctx.billing,
+      });
+      const prevSize =
+        ctx.quotaEngine && ctx.billing && ctx.billing.fundingClass !== 'platform_system'
+          ? await getObjectSize(physical)
+          : undefined;
+      await executeStorageWrite(physical, newSize, prevSize, () => adapter.write(physical, data));
+    },
+    delete: async (path) => {
+      const physical = toPhysical(path, false);
+      // NEVER block delete on storage!
+      await adapter.delete(physical);
+      const engine = ctx.quotaEngine;
+      const billing = ctx.billing;
+      if (engine && billing && billing.fundingClass !== 'platform_system') {
+        await engine.creditGaugeObjectDelete({
+          installationId: billing.installationId,
+          tenantId: billing.tenantId,
+          projectId: billing.projectId,
+          resource: 'storage',
+          metric: 'storage.stored_bytes',
+          objectKey: physical,
+          reason: 'storage_delete',
+        });
+      }
+    },
     exists: async (path) => adapter.exists(toPhysical(path, false)),
     list: async (prefix) => {
       const physicalPrefix = toPhysical(prefix, true);
@@ -443,8 +998,72 @@ const wrapStorage: AdapterMiddlewareFn<StorageAdapter> = (adapter, ctx) => {
     },
     ...(adapter.writeIfNotExists
       ? {
-          writeIfNotExists: async (path, data) =>
-            adapter.writeIfNotExists!(toPhysical(path, false), data),
+          writeIfNotExists: async (path, data) => {
+            const physical = toPhysical(path, false);
+            const newSize = toStorageByteLength(data);
+            enforceByteLimit({
+              resource: 'storage',
+              metric: 'storage.max_object_bytes',
+              bytes: newSize,
+              limit: maxObjectBytes,
+              billing: ctx.billing,
+            });
+            const engine = ctx.quotaEngine;
+            const billing = ctx.billing;
+            if (!engine || !billing || billing.fundingClass === 'platform_system') {
+              return adapter.writeIfNotExists!(physical, data);
+            }
+            const existingSize = await getObjectSize(physical);
+            if (existingSize !== undefined) {
+              // Existing key -> writeIfNotExists returns false (0 flow and 0 gauge).
+              return adapter.writeIfNotExists!(physical, data);
+            }
+            const gaugeRes = await engine.applyGaugeObjectWrite({
+              billing,
+              resource: 'storage',
+              metric: 'storage.stored_bytes',
+              objectKey: physical,
+              newSizeCanonical: newSize,
+            });
+            let created = false;
+            try {
+              const writeRes = await runWithQuotaReservation({
+                engine,
+                billing,
+                resource: 'storage',
+                metric: 'storage.write_bytes',
+                requestedHoldFemto: newSize,
+                computeSettledFemto: (ok) => (ok ? newSize : 0n),
+                execute: () => adapter.writeIfNotExists!(physical, data),
+              });
+              created = writeRes.result;
+            } catch (err) {
+              if (gaugeRes.deltaCanonical > 0n) {
+                await engine.creditGaugeObjectDelete({
+                  installationId: billing.installationId,
+                  tenantId: billing.tenantId,
+                  projectId: billing.projectId,
+                  resource: 'storage',
+                  metric: 'storage.stored_bytes',
+                  objectKey: physical,
+                  reason: 'storage_write_if_not_exists_rollback',
+                }).catch(() => {});
+              }
+              throw err;
+            }
+            if (!created && gaugeRes.deltaCanonical > 0n) {
+              await engine.creditGaugeObjectDelete({
+                installationId: billing.installationId,
+                tenantId: billing.tenantId,
+                projectId: billing.projectId,
+                resource: 'storage',
+                metric: 'storage.stored_bytes',
+                objectKey: physical,
+                reason: 'storage_write_if_not_exists_raced',
+              }).catch(() => {});
+            }
+            return created;
+          },
         }
       : {}),
     ...(adapter.stat
@@ -461,14 +1080,155 @@ const wrapStorage: AdapterMiddlewareFn<StorageAdapter> = (adapter, ctx) => {
       : {}),
     ...(adapter.copy
       ? {
-          copy: async (sourcePath, destPath) =>
-            adapter.copy!(toPhysical(sourcePath, false), toPhysical(destPath, false)),
+          copy: async (sourcePath, destPath) => {
+            const physSrc = toPhysical(sourcePath, false);
+            const physDst = toPhysical(destPath, false);
+            // Self-copy is 0 flow and 0 gauge!
+            if (physSrc === physDst) {
+              return adapter.copy!(physSrc, physDst);
+            }
+            const engine = ctx.quotaEngine;
+            const billing = ctx.billing;
+            const srcSize = await getObjectSize(physSrc);
+            if (srcSize !== undefined) {
+              enforceByteLimit({
+                resource: 'storage',
+                metric: 'storage.max_object_bytes',
+                bytes: srcSize,
+                limit: maxObjectBytes,
+                billing,
+              });
+            }
+            if (!engine || !billing || billing.fundingClass === 'platform_system' || srcSize === undefined) {
+              return adapter.copy!(physSrc, physDst);
+            }
+            const dstPrevSize = await getObjectSize(physDst);
+            await executeStorageWrite(physDst, srcSize, dstPrevSize, () =>
+              adapter.copy!(physSrc, physDst),
+            );
+          },
         }
       : {}),
     ...(adapter.move
       ? {
-          move: async (sourcePath, destPath) =>
-            adapter.move!(toPhysical(sourcePath, false), toPhysical(destPath, false)),
+          move: async (sourcePath, destPath) => {
+            const physSrc = toPhysical(sourcePath, false);
+            const physDst = toPhysical(destPath, false);
+            if (physSrc === physDst) {
+              return adapter.move!(physSrc, physDst);
+            }
+            const engine = ctx.quotaEngine;
+            const billing = ctx.billing;
+            const srcSize = await getObjectSize(physSrc);
+            if (srcSize !== undefined) {
+              enforceByteLimit({
+                resource: 'storage',
+                metric: 'storage.max_object_bytes',
+                bytes: srcSize,
+                limit: maxObjectBytes,
+                billing,
+              });
+            }
+            const moveWithIntentAdapter = adapter as StorageAdapter & {
+              moveWithIntent?: (
+                src: string,
+                dst: string,
+                hooks: {
+                  assertHeadroom?: (size: bigint) => Promise<void> | void;
+                  onIntentChange: (intent: Record<string, unknown>) => Promise<void> | void;
+                  onGaugeDelta?: (deltaBytes: bigint, reason: string) => Promise<void> | void;
+                  onIncident?: (incident: Record<string, unknown>) => Promise<void> | void;
+                },
+              ) => Promise<unknown>;
+            };
+            if (
+              engine &&
+              billing &&
+              billing.fundingClass !== 'platform_system' &&
+              typeof moveWithIntentAdapter.moveWithIntent === 'function'
+            ) {
+              let dstRecordedSize = srcSize ?? 0n;
+              let dstGaugeApplied = false;
+              let srcDeleted = false;
+              try {
+                await moveWithIntentAdapter.moveWithIntent(physSrc, physDst, {
+                  assertHeadroom: async (size) => {
+                    await engine.applyGaugeObjectWrite({
+                      billing,
+                      resource: 'storage',
+                      metric: 'storage.stored_bytes',
+                      objectKey: physDst,
+                      newSizeCanonical: size,
+                    });
+                    dstRecordedSize = size;
+                    dstGaugeApplied = true;
+                  },
+                  onIntentChange: async () => {},
+                  onGaugeDelta: async (_deltaBytes, reason) => {
+                    if (reason === 'src_deleted') {
+                      srcDeleted = true;
+                      await engine.creditGaugeObjectDelete({
+                        installationId: billing.installationId,
+                        tenantId: billing.tenantId,
+                        projectId: billing.projectId,
+                        resource: 'storage',
+                        metric: 'storage.stored_bytes',
+                        objectKey: physSrc,
+                        reason: 'storage_move_src',
+                      });
+                    } else if (reason === 'dst_committed' && dstRecordedSize > 0n) {
+                      await engine.applyGaugeObjectWrite({
+                        billing,
+                        resource: 'storage',
+                        metric: 'storage.stored_bytes',
+                        objectKey: physDst,
+                        newSizeCanonical: dstRecordedSize,
+                      });
+                      dstGaugeApplied = true;
+                    }
+                  },
+                });
+              } catch (err) {
+                // Roll back destination gauge if move failed before deleting source (P2-8).
+                if (dstGaugeApplied && !srcDeleted) {
+                  await engine
+                    .creditGaugeObjectDelete({
+                      installationId: billing.installationId,
+                      tenantId: billing.tenantId,
+                      projectId: billing.projectId,
+                      resource: 'storage',
+                      metric: 'storage.stored_bytes',
+                      objectKey: physDst,
+                      reason: 'storage_move_dst_rollback',
+                    })
+                    .catch(() => {});
+                }
+                throw err;
+              }
+              return;
+            }
+            await adapter.move!(physSrc, physDst);
+            if (engine && billing && billing.fundingClass !== 'platform_system') {
+              if (srcSize !== undefined) {
+                await engine.applyGaugeObjectWrite({
+                  billing,
+                  resource: 'storage',
+                  metric: 'storage.stored_bytes',
+                  objectKey: physDst,
+                  newSizeCanonical: srcSize,
+                });
+              }
+              await engine.creditGaugeObjectDelete({
+                installationId: billing.installationId,
+                tenantId: billing.tenantId,
+                projectId: billing.projectId,
+                resource: 'storage',
+                metric: 'storage.stored_bytes',
+                objectKey: physSrc,
+                reason: 'storage_move_src',
+              });
+            }
+          },
         }
       : {}),
     ...(adapter.listWithMetadata
@@ -494,7 +1254,47 @@ const wrapStorage: AdapterMiddlewareFn<StorageAdapter> = (adapter, ctx) => {
       : {}),
     ...(adapter.writeStream
       ? {
-          writeStream: async (path, stream) => adapter.writeStream!(toPhysical(path, false), stream),
+          writeStream: async (path, stream) => {
+            const physical = toPhysical(path, false);
+            const engine = ctx.quotaEngine;
+            const billing = ctx.billing;
+            const candidates: QuotaStreamLimitCandidate[] = [
+              { limit: maxObjectBytes, metric: 'storage.max_object_bytes', window: 'per_call' },
+            ];
+            let prevSize: bigint | undefined;
+            if (engine && billing && billing.fundingClass !== 'platform_system') {
+              prevSize = await getObjectSize(physical);
+              const status = await engine.getCallerStatus({ billing, resource: 'storage' });
+              for (const item of status.items) {
+                if (
+                  item.mode === 'hard' &&
+                  item.available !== undefined &&
+                  (item.metric === 'storage.stored_bytes' || item.metric === 'storage.write_bytes')
+                ) {
+                  candidates.push({
+                    limit: BigInt(item.available),
+                    metric: item.metric,
+                    window: item.window,
+                  });
+                }
+              }
+            }
+            const counting = new QuotaByteCountingTransform({
+              candidates,
+              billing,
+              resource: 'storage',
+            });
+            stream.on('error', (err) => {
+              counting.destroy(err);
+            });
+            const piped = stream.pipe(counting);
+            await adapter.writeStream!(physical, piped);
+
+            if (engine && billing && billing.fundingClass !== 'platform_system') {
+              const written = counting.totalBytes;
+              await executeStorageWrite(physical, written, prevSize, async () => {});
+            }
+          },
         }
       : {}),
   };
@@ -534,9 +1334,28 @@ const wrapEventBus: AdapterMiddlewareFn<PlatformServices['eventBus']> = (adapter
     }
   };
 
+  const maxPayloadBytes = ctx.eventBusLimits?.maxPayloadBytes ?? DEFAULT_EVENT_BUS_MAX_PAYLOAD_BYTES;
+  const publishesPerMin = ctx.eventBusLimits?.publishesPerMin ?? DEFAULT_EVENT_BUS_PUBLISHES_PER_MIN;
+
   return {
     publish: async (topic, event) => {
       checkTopic(topic, 'publish');
+      enforceByteLimit({
+        resource: 'eventBus',
+        metric: 'eventBus.max_payload_bytes',
+        bytes: measureCanonicalJsonBytes(event),
+        limit: maxPayloadBytes,
+        billing: ctx.billing,
+      });
+      if (ctx.quotaEngine && ctx.billing) {
+        await ctx.quotaEngine.enforceMatchingBurstLimits({
+          billing: ctx.billing,
+          resource: 'eventBus',
+          metric: 'eventBus.publishes_per_min',
+          cost: 1,
+          explicitLimit: publishesPerMin,
+        });
+      }
       return adapter.publish(`${scopePrefix}${topic}`, event);
     },
     subscribe: (topic, handler) => {
@@ -661,11 +1480,19 @@ const wrapNotifier: AdapterMiddlewareFn<INotifier> = (adapter, ctx) => {
 
   return {
     notify: canEmit
-      ? (event) => {
+      ? async (event) => {
           const stamped: ScopedNotificationEvent = scope
             ? { ...event, source: ctx.pluginId, _tenantId: scope.tenantId, _projectId: scope.projectId }
             : { ...event, source: ctx.pluginId };
-          return adapter.notify(stamped);
+          if (ctx.quotaEngine && ctx.billing) {
+            await runWithNotifierQuota({
+              engine: ctx.quotaEngine,
+              billing: ctx.billing,
+              execute: () => adapter.notify(stamped),
+            });
+            return;
+          }
+          await adapter.notify(stamped);
         }
       : () => Promise.reject(new PermissionError('Notifier emit access denied', { plugin: ctx.pluginId, permission: 'platform.notifier.emit' })),
 
@@ -723,8 +1550,11 @@ export const ADAPTER_REGISTRY = {
     analyticsFactory: (raw: ILLM, analytics: IAnalytics, config: unknown) =>
       new AnalyticsLLM(raw, analytics, (config as { _pricing?: UsagePricingConfig } | undefined)?._pricing),
     routerFactory: (raw: ILLM, config: unknown) => {
-      // config includes { adapterLoader, logger, defaultTier, tierMapping, capabilities, ... }
-      // assembled by loader.ts and passed through assemblyHook → assemblePlatform
+      // Do NOT wrap dynamically loaded tier adapters in createQueuedLLM:
+      // QueuedLLM dispatches by registered resource name ('llm'), which is bound
+      // to the default adapter and would misroute or fail with 'Resource not registered'.
+      // LLMRouter.ensureBeforeUpstreamAttemptIfUnqueued + wrapLlmWithQuota already
+      // enforce pre-I/O dispatch fencing on unqueued tier adapters (Round 3 P0-1).
       const c = config as LLMRouterConfig & { logger?: ILogger };
       return new LLMRouter(raw, c, c.logger);
     },
@@ -864,7 +1694,11 @@ export const ADAPTER_REGISTRY = {
     governance: {
       strategy: 'wrap',
       fn: (adapter, ctx) =>
-        wrapDocumentDatabase(adapter, ctx.pluginId, ctx.permissions, ctx.scope),
+        wrapDocumentDatabase(adapter, ctx.pluginId, ctx.permissions, ctx.scope, {
+          ...(ctx.billing ? { billing: ctx.billing } : {}),
+          ...(ctx.quotaEngine ? { quotaEngine: ctx.quotaEngine } : {}),
+          ...(ctx.documentDatabaseLimits ?? {}),
+        }),
     },
     ipc: { strategy: 'proxy', create: (t) => new DocumentDatabaseProxy(t) },
   },
@@ -873,7 +1707,11 @@ export const ADAPTER_REGISTRY = {
     governance: {
       strategy: 'wrap',
       fn: (adapter, ctx) =>
-        wrapKVStore(adapter, ctx.pluginId, ctx.permissions, ctx.scope),
+        wrapKVStore(adapter, ctx.pluginId, ctx.permissions, ctx.scope, {
+          ...(ctx.billing ? { billing: ctx.billing } : {}),
+          ...(ctx.quotaEngine ? { quotaEngine: ctx.quotaEngine } : {}),
+          ...(ctx.kvStoreLimits ?? {}),
+        }),
     },
     ipc: { strategy: 'proxy', create: (t) => new KVStoreProxy(t) },
   },
@@ -920,10 +1758,10 @@ export const ADAPTER_REGISTRY = {
     ipc: { strategy: 'proxy', create: (t) => new McpProxy(t) },
   },
 
-  // Optional adapters — absent from IPC worker (no proxy implementation yet)
+  // Governed outbound notifier — proxied over IPC when permissions.platform.notifier is granted
   notifier: {
     governance: { strategy: 'wrap', fn: wrapNotifier },
-    ipc: { strategy: 'absent' },
+    ipc: { strategy: 'proxy', create: (t) => new NotifierProxy(t) },
   },
 
   artifacts: {

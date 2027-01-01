@@ -32,6 +32,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type {
+  CanonicalUsageRecord,
   ILLM,
   LLMOptions,
   LLMResponse,
@@ -43,6 +44,74 @@ import type {
 } from '@kb-labs/core-platform';
 import type { ITransport } from '../transport/transport';
 import { RemoteAdapter } from './remote-adapter';
+
+/** Callback invoked when canonical LLM usage metadata is received over IPC. */
+export type LLMUsageListener = (usage: CanonicalUsageRecord) => void;
+
+/** Optional configuration for `LLMProxy`. */
+export interface LLMProxyOptions {
+  /** Listener notified for every canonical usage event received over IPC. */
+  onUsage?: LLMUsageListener;
+}
+
+/** Narrow a value to a `CanonicalUsageRecord`. */
+function isCanonicalUsageRecord(value: unknown): value is CanonicalUsageRecord {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.provider === 'string' &&
+    typeof v.model === 'string' &&
+    typeof v.usageStatus === 'string' &&
+    typeof v.inputTokens === 'number' &&
+    typeof v.outputTokens === 'number'
+  );
+}
+
+/**
+ * Extract a `CanonicalUsageRecord` from an `LLMResponse` if present either at
+ * top-level `canonicalUsage` or nested under `usage.providerUsage.canonicalUsage`.
+ */
+export function extractCanonicalUsage(
+  response: LLMResponse | undefined,
+): CanonicalUsageRecord | undefined {
+  if (!response || typeof response !== 'object') {
+    return undefined;
+  }
+  const topLevel = (response as { canonicalUsage?: unknown }).canonicalUsage;
+  if (isCanonicalUsageRecord(topLevel)) {
+    return topLevel;
+  }
+  const nested = response.usage?.providerUsage?.canonicalUsage;
+  if (isCanonicalUsageRecord(nested)) {
+    return nested;
+  }
+  return undefined;
+}
+
+function attachCanonicalUsage<T extends LLMResponse>(
+  response: T,
+  usage: CanonicalUsageRecord | undefined,
+): T {
+  if (!usage) {
+    return response;
+  }
+  const existing = extractCanonicalUsage(response);
+  if (existing) {
+    return response;
+  }
+  return {
+    ...response,
+    usage: {
+      ...response.usage,
+      providerUsage: {
+        ...(response.usage?.providerUsage ?? {}),
+        canonicalUsage: usage,
+      },
+    },
+  };
+}
 
 /**
  * IPC proxy for ILLM adapter.
@@ -56,13 +125,72 @@ import { RemoteAdapter } from './remote-adapter';
  * currently implemented. This proxy falls back to `complete()`.
  */
 export class LLMProxy extends RemoteAdapter<ILLM> implements ILLM {
+  private readonly usageListeners = new Set<LLMUsageListener>();
+  private lastUsage?: CanonicalUsageRecord;
+
   /**
    * Create an LLM proxy.
    *
    * @param transport - IPC transport to communicate with parent
+   * @param options - Optional proxy settings (e.g. canonical usage callback)
    */
-  constructor(transport: ITransport) {
+  constructor(transport: ITransport, options?: LLMProxyOptions) {
     super('llm', transport);
+    if (options?.onUsage) {
+      this.usageListeners.add(options.onUsage);
+    }
+  }
+
+  /**
+   * Subscribe to canonical LLM usage records delivered via response metadata or
+   * `ipc.llm.usage` push messages.
+   */
+  onUsage(listener: LLMUsageListener): () => void {
+    this.usageListeners.add(listener);
+    return () => {
+      this.usageListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Return the most recently observed `CanonicalUsageRecord`, if any.
+   */
+  getLastUsage(): CanonicalUsageRecord | undefined {
+    return this.lastUsage;
+  }
+
+  private emitUsage(usage: CanonicalUsageRecord): void {
+    this.lastUsage = usage;
+    for (const listener of this.usageListeners) {
+      listener(usage);
+    }
+  }
+
+  private subscribeUsagePush(streamId?: string): {
+    unsubscribe: () => void;
+    getPushedUsage: () => CanonicalUsageRecord | undefined;
+  } {
+    let pushedUsage: CanonicalUsageRecord | undefined;
+    const unsubscribe = this.getTransport().onPushMessage((message) => {
+      if (
+        typeof message !== 'object' ||
+        message === null ||
+        !('type' in message) ||
+        message.type !== 'ipc.llm.usage' ||
+        !('usage' in message)
+      ) {
+        return;
+      }
+      const msgStreamId = 'streamId' in message ? message.streamId : undefined;
+      if (streamId !== undefined && msgStreamId !== undefined && msgStreamId !== streamId) {
+        return;
+      }
+      if (isCanonicalUsageRecord(message.usage)) {
+        pushedUsage = message.usage;
+        this.emitUsage(message.usage);
+      }
+    });
+    return { unsubscribe, getPushedUsage: () => pushedUsage };
   }
 
   /**
@@ -74,7 +202,22 @@ export class LLMProxy extends RemoteAdapter<ILLM> implements ILLM {
    */
   async complete(prompt: string, options?: LLMOptions): Promise<LLMResponse> {
     const { signal, ...requestOptions } = options ?? {};
-    return (await this.callRemote('complete', [prompt, options ? requestOptions : undefined], undefined, signal)) as LLMResponse;
+    const usageSub = this.subscribeUsagePush();
+    try {
+      const response = (await this.callRemote(
+        'complete',
+        [prompt, options ? requestOptions : undefined],
+        undefined,
+        signal,
+      )) as LLMResponse;
+      const responseUsage = extractCanonicalUsage(response);
+      if (responseUsage) {
+        this.emitUsage(responseUsage);
+      }
+      return attachCanonicalUsage(response, responseUsage ?? usageSub.getPushedUsage());
+    } finally {
+      usageSub.unsubscribe();
+    }
   }
 
   async getProtocolCapabilities(options?: LLMCapabilityOptions): Promise<LLMProtocolCapabilities> {
@@ -117,6 +260,7 @@ export class LLMProxy extends RemoteAdapter<ILLM> implements ILLM {
   ): Promise<LLMToolCallResponse> {
     const { signal, onTextDelta, ...requestOptions } = options;
     const streamId = onTextDelta ? randomUUID() : undefined;
+    const usageSub = this.subscribeUsagePush(streamId);
     const unsubscribe = streamId ? this.getTransport().onPushMessage((message) => {
       if (typeof message !== 'object' || message === null || !('type' in message)
         || message.type !== 'llm:delta' || !('streamId' in message) || message.streamId !== streamId
@@ -124,11 +268,17 @@ export class LLMProxy extends RemoteAdapter<ILLM> implements ILLM {
       onTextDelta?.(message.chunk);
     }) : undefined;
     try {
-      return (await this.callRemote('chatWithTools', [
+      const response = (await this.callRemote('chatWithTools', [
         messages, streamId ? { ...requestOptions, streamId } : requestOptions,
       ], undefined, signal)) as LLMToolCallResponse;
+      const responseUsage = extractCanonicalUsage(response);
+      if (responseUsage) {
+        this.emitUsage(responseUsage);
+      }
+      return attachCanonicalUsage(response, responseUsage ?? usageSub.getPushedUsage());
     } finally {
       unsubscribe?.();
+      usageSub.unsubscribe();
     }
   }
 }
@@ -147,6 +297,6 @@ export class LLMProxy extends RemoteAdapter<ILLM> implements ILLM {
  * const llm = createLLMProxy(transport);
  * ```
  */
-export function createLLMProxy(transport: ITransport): LLMProxy {
-  return new LLMProxy(transport);
+export function createLLMProxy(transport: ITransport, options?: LLMProxyOptions): LLMProxy {
+  return new LLMProxy(transport, options);
 }

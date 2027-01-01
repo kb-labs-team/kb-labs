@@ -12,6 +12,7 @@ import {
 } from '../plugins';
 import type { ReadinessState } from '../readiness';
 import * as fs from 'node:fs/promises';
+import { ErrorEnvelopeError, createQuotaExceededEnvelope } from '@kb-labs/core-platform';
 import { platform } from '@kb-labs/core-runtime';
 import { resolveProjectRoot } from '@kb-labs/core-workspace';
 import { registerEnvelopeMiddleware } from '../../middleware/envelope.js';
@@ -1322,5 +1323,62 @@ describe('registerPluginSnapshotRoutes', () => {
         process.env.NODE_ENV = original;
       }
     });
+  });
+
+  it('propagates 429 KB_QUOTA_EXCEEDED with redacted ancestor fields on POST /api/v1/plugins/:pluginId/ask', async () => {
+    const manifest = createMockManifest({ id: 'quota-plugin' });
+    const snapshot = createMockSnapshot([
+      { pluginId: 'quota-plugin', manifest, pluginRoot: '/tmp/quota-plugin', source: 'workspace' },
+    ]);
+    const cliApi = { snapshot: vi.fn(() => snapshot) } as unknown as IEntityRegistry;
+    await registerPluginSnapshotRoutes(app, BASE_CONFIG, cliApi);
+
+    const quotaError = new ErrorEnvelopeError(
+      createQuotaExceededEnvelope({
+        scopeType: 'tenant',
+        scopeId: 'ten-secret',
+        resource: 'llm',
+        metric: 'llm.tokens',
+        window: 'day',
+        effectiveLimit: '1000',
+        settled: '950',
+        held: '50',
+        available: '0',
+        resetsAt: '2027-01-02T00:00:00.000Z',
+        parentHealth: 'exhausted',
+        retryable: false,
+        recoveryActions: ['wait_for_reset'],
+      }),
+    );
+
+    const prevLlm = (platform as { llm?: unknown }).llm;
+    Object.defineProperty(platform, 'llm', {
+      configurable: true,
+      get: () => ({ complete: vi.fn(async () => { throw quotaError; }) }),
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/plugins/quota-plugin/ask',
+        payload: { question: 'What does this plugin do?' },
+      });
+
+      expect(response.statusCode).toBe(429);
+      const body = response.json();
+      expect(body.ok).toBe(false);
+      expect(body.error.code).toBe('KB_QUOTA_EXCEEDED');
+      expect(body.error.details.parentHealth).toBe('exhausted');
+      expect(body.error.details.scopeId).toBeUndefined();
+      expect(body.error.details.effectiveLimit).toBeUndefined();
+      expect(body.error.details.settled).toBeUndefined();
+      expect(body.error.details.held).toBeUndefined();
+      expect(body.error.details.available).toBeUndefined();
+    } finally {
+      Object.defineProperty(platform, 'llm', {
+        configurable: true,
+        value: prevLlm,
+        writable: true,
+      });
+    }
   });
 });

@@ -41,6 +41,12 @@ export function buildSettingsNavigation(options: {
   if (!access.isMachine && !access.isLocalOperator) {
     accountChildren.push(
       {
+        key: 'account-quotas',
+        path: '/account/quotas',
+        label: t('nav.settingsTabs.usageAndLimits', undefined, 'My usage & limits'),
+        icon: <UIIcon name="circle-gauge" size="base" />,
+      },
+      {
         key: 'account-sessions',
         path: '/account/sessions',
         label: t('nav.settingsTabs.sessions', undefined, 'Sessions'),

@@ -6,6 +6,11 @@
 import OpenAI from "openai";
 import { AdapterCredentialsMissingError } from "@kb-labs/sdk";
 import { DEFAULT_OPENAI_MODEL } from "./openai-defaults.js";
+import {
+  annotateUpstreamError as annotateError,
+  asNonNegativeFiniteNumber,
+  extractCostUsd,
+} from "./openai-utils.js";
 export { manifest } from "./manifest.js";
 import type {
   ILLM,
@@ -46,6 +51,125 @@ export interface OpenAILLMConfig {
 const DEFAULT_MAX_TOKENS = 16_384;
 
 /**
+ * Usage payload reported by streaming OpenAI completions when terminal usage arrives.
+ */
+export interface OpenAIStreamUsage {
+  model?: string;
+  promptTokens: number;
+  completionTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  cacheWrite5mTokens?: number;
+  cacheWrite1hTokens?: number;
+  reasoningTokens?: number;
+  costUsd?: string;
+  providerUsage?: Record<string, unknown>;
+}
+
+interface OpenAIExtendedUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  prompt_tokens_details?: {
+    cached_tokens?: number;
+    cache_creation_tokens?: number;
+    cache_creation_5m_tokens?: number;
+    cache_creation_1h_tokens?: number;
+  };
+  completion_tokens_details?: {
+    reasoning_tokens?: number;
+  };
+  cache_creation_5m_tokens?: number;
+  cache_creation_1h_tokens?: number;
+  cache_creation?: {
+    ephemeral_5m_input_tokens?: number;
+    ephemeral_1h_input_tokens?: number;
+  };
+  cost?: string | number;
+  cost_usd?: string | number;
+  costUsd?: string | number;
+}
+
+type OpenAIStreamUsageCallback = (usage: OpenAIStreamUsage) => void;
+
+function extractOpenAIUsage(rawUsage: unknown, rootCostRaw?: unknown): {
+  usage: LLMResponse["usage"];
+  costUsdNumber?: number;
+  costUsdString?: string;
+  cacheWrite5mTokens?: number;
+  cacheWrite1hTokens?: number;
+  reasoningTokens?: number;
+} {
+  const extended = (rawUsage && typeof rawUsage === "object"
+    ? rawUsage
+    : undefined) as OpenAIExtendedUsage | undefined;
+  const promptTokens = extended?.prompt_tokens ?? 0;
+  const completionTokens = extended?.completion_tokens ?? 0;
+  const cacheReadTokens = asNonNegativeFiniteNumber(extended?.prompt_tokens_details?.cached_tokens);
+  const cacheWrite5mTokens =
+    asNonNegativeFiniteNumber(extended?.cache_creation_5m_tokens) ??
+    asNonNegativeFiniteNumber(extended?.prompt_tokens_details?.cache_creation_5m_tokens) ??
+    asNonNegativeFiniteNumber(extended?.cache_creation?.ephemeral_5m_input_tokens);
+  const cacheWrite1hTokens =
+    asNonNegativeFiniteNumber(extended?.cache_creation_1h_tokens) ??
+    asNonNegativeFiniteNumber(extended?.prompt_tokens_details?.cache_creation_1h_tokens) ??
+    asNonNegativeFiniteNumber(extended?.cache_creation?.ephemeral_1h_input_tokens);
+  const cacheWriteTokens =
+    cacheWrite5mTokens !== undefined || cacheWrite1hTokens !== undefined
+      ? (cacheWrite5mTokens ?? 0) + (cacheWrite1hTokens ?? 0)
+      : asNonNegativeFiniteNumber(extended?.prompt_tokens_details?.cache_creation_tokens);
+  const reasoningTokens = asNonNegativeFiniteNumber(extended?.completion_tokens_details?.reasoning_tokens);
+  const { costUsdString, costUsdNumber } = extractCostUsd(
+    extended?.cost_usd ?? extended?.costUsd ?? extended?.cost ?? rootCostRaw,
+  );
+
+  const providerUsage: Record<string, unknown> | undefined = rawUsage && typeof rawUsage === "object"
+    ? {
+        ...(rawUsage as Record<string, unknown>),
+        ...(cacheWrite5mTokens !== undefined ? { cacheWrite5mTokens } : {}),
+        ...(cacheWrite1hTokens !== undefined ? { cacheWrite1hTokens } : {}),
+        ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
+        ...(costUsdString !== undefined ? { costUsd: costUsdString } : {}),
+      }
+    : undefined;
+
+  return {
+    usage: {
+      promptTokens,
+      completionTokens,
+      cacheReadTokens,
+      ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+      providerUsage,
+    },
+    costUsdNumber,
+    costUsdString,
+    cacheWrite5mTokens,
+    cacheWrite1hTokens,
+    reasoningTokens,
+  };
+}
+
+function resolveOnUsage(options?: LLMOptions): OpenAIStreamUsageCallback | undefined {
+  if (options && "onUsage" in options) {
+    const candidate = (options as { onUsage?: unknown }).onUsage;
+    if (typeof candidate === "function") {
+      return candidate as OpenAIStreamUsageCallback;
+    }
+  }
+  const metadata = options?.metadata;
+  if (metadata && typeof metadata === "object" && "onUsage" in metadata) {
+    const candidate = (metadata as { onUsage?: unknown }).onUsage;
+    if (typeof candidate === "function") {
+      return candidate as OpenAIStreamUsageCallback;
+    }
+  }
+  return undefined;
+}
+
+function annotateUpstreamError(error: unknown, postWrite = false): unknown {
+  return annotateError(error, postWrite).error;
+}
+
+/**
  * OpenAI implementation of ILLM interface.
  */
 export class OpenAILLM implements ILLM {
@@ -65,6 +189,8 @@ export class OpenAILLM implements ILLM {
       apiKey: trimmedKey || "missing-openai-api-key",
       baseURL: config.baseURL,
       organization: config.organization,
+      // ResourceBroker is the sole retry owner (ADR-0075 Rev 10).
+      maxRetries: 0,
     });
     this.model = config.model ?? DEFAULT_OPENAI_MODEL;
     this.defaultTemperature = config.temperature;
@@ -144,29 +270,33 @@ export class OpenAILLM implements ILLM {
     // Add user prompt
     messages.push({ role: "user", content: prompt });
 
-    const response = await this.client.chat.completions.create({
-      model,
-      messages,
-      ...this.reasoningPatch(options),
-      temperature: options?.temperature ?? this.defaultTemperature,
-      max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
-      stop: options?.stop,
-      ...(this.buildCacheRequestPatch(options) as Record<string, unknown>),
-    }, { signal: options?.signal });
+    let response: OpenAI.ChatCompletion;
+    try {
+      response = await this.client.chat.completions.create({
+        model,
+        messages,
+        ...this.reasoningPatch(options),
+        temperature: options?.temperature ?? this.defaultTemperature,
+        max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
+        stop: options?.stop,
+        ...(this.buildCacheRequestPatch(options) as Record<string, unknown>),
+      }, { signal: options?.signal });
+    } catch (error) {
+      throw annotateUpstreamError(error);
+    }
 
     const choice = response.choices[0];
     const content = choice?.message?.content ?? "";
+    const rootCost = (response as unknown as { cost_usd?: unknown; costUsd?: unknown; cost?: unknown });
+    const extracted = extractOpenAIUsage(
+      response.usage,
+      rootCost.cost_usd ?? rootCost.costUsd ?? rootCost.cost,
+    );
 
     return {
+      ...(extracted.costUsdNumber !== undefined ? { costUsd: extracted.costUsdNumber } : {}),
       content,
-      usage: {
-        promptTokens: response.usage?.prompt_tokens ?? 0,
-        completionTokens: response.usage?.completion_tokens ?? 0,
-        cacheReadTokens:
-          (response.usage as unknown as { prompt_tokens_details?: { cached_tokens?: number } })
-            ?.prompt_tokens_details?.cached_tokens,
-        providerUsage: response.usage as unknown as Record<string, unknown>,
-      },
+      usage: extracted.usage,
       model: response.model,
     };
   }
@@ -184,22 +314,58 @@ export class OpenAILLM implements ILLM {
     // Add user prompt
     messages.push({ role: "user", content: prompt });
 
-    const stream = await this.client.chat.completions.create({
-      model,
-      messages,
-      ...this.reasoningPatch(options),
-      temperature: options?.temperature ?? this.defaultTemperature,
-      max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
-      stop: options?.stop,
-      stream: true,
-      ...(this.buildCacheRequestPatch(options) as Record<string, unknown>),
-    }, { signal: options?.signal });
+    const onUsage = resolveOnUsage(options);
+    let hasYielded = false;
+    let lastModel: string | undefined;
+    let terminalUsage: unknown;
+    let terminalRootCost: unknown;
 
-    for await (const chunk of stream) {
-      const content = chunk.choices[0]?.delta?.content;
-      if (content) {
-        yield content;
+    try {
+      const stream = await this.client.chat.completions.create({
+        model,
+        messages,
+        ...this.reasoningPatch(options),
+        temperature: options?.temperature ?? this.defaultTemperature,
+        max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
+        stop: options?.stop,
+        stream: true,
+        stream_options: { include_usage: true },
+        ...(this.buildCacheRequestPatch(options) as Record<string, unknown>),
+      }, { signal: options?.signal });
+
+      for await (const chunk of stream) {
+        if (chunk.model) {
+          lastModel = chunk.model;
+        }
+        if (chunk.usage) {
+          terminalUsage = chunk.usage;
+          const root = chunk as unknown as { cost_usd?: unknown; costUsd?: unknown; cost?: unknown };
+          terminalRootCost = root.cost_usd ?? root.costUsd ?? root.cost;
+        }
+        const content = chunk.choices[0]?.delta?.content;
+        if (content) {
+          hasYielded = true;
+          yield content;
+        }
       }
+    } catch (error) {
+      throw annotateUpstreamError(error, hasYielded);
+    }
+
+    if (terminalUsage !== undefined && onUsage) {
+      const extracted = extractOpenAIUsage(terminalUsage, terminalRootCost);
+      onUsage({
+        model: lastModel ?? model,
+        promptTokens: extracted.usage.promptTokens,
+        completionTokens: extracted.usage.completionTokens,
+        ...(extracted.usage.cacheReadTokens !== undefined ? { cacheReadTokens: extracted.usage.cacheReadTokens } : {}),
+        ...(extracted.usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: extracted.usage.cacheWriteTokens } : {}),
+        ...(extracted.cacheWrite5mTokens !== undefined ? { cacheWrite5mTokens: extracted.cacheWrite5mTokens } : {}),
+        ...(extracted.cacheWrite1hTokens !== undefined ? { cacheWrite1hTokens: extracted.cacheWrite1hTokens } : {}),
+        ...(extracted.reasoningTokens !== undefined ? { reasoningTokens: extracted.reasoningTokens } : {}),
+        ...(extracted.costUsdString !== undefined ? { costUsd: extracted.costUsdString } : {}),
+        ...(extracted.usage.providerUsage !== undefined ? { providerUsage: extracted.usage.providerUsage } : {}),
+      });
     }
   }
 
@@ -275,16 +441,21 @@ export class OpenAILLM implements ILLM {
     }
 
     // Call OpenAI API
-    const response = await this.client.chat.completions.create({
-      model,
-      messages: openaiMessages,
-      ...this.reasoningPatch(options),
-      ...(tools.length > 0 ? { tools, tool_choice } : {}),
-      temperature: options?.temperature ?? this.defaultTemperature,
-      max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
-      stop: options?.stop,
-      ...(this.buildCacheRequestPatch(options) as Record<string, unknown>),
-    }, { signal: options?.signal });
+    let response: OpenAI.ChatCompletion;
+    try {
+      response = await this.client.chat.completions.create({
+        model,
+        messages: openaiMessages,
+        ...this.reasoningPatch(options),
+        ...(tools.length > 0 ? { tools, tool_choice } : {}),
+        temperature: options?.temperature ?? this.defaultTemperature,
+        max_tokens: options?.maxTokens ?? this.defaultMaxTokens,
+        stop: options?.stop,
+        ...(this.buildCacheRequestPatch(options) as Record<string, unknown>),
+      }, { signal: options?.signal });
+    } catch (error) {
+      throw annotateUpstreamError(error);
+    }
 
     const choice = response.choices[0];
     const content = choice?.message?.content ?? "";
@@ -316,16 +487,16 @@ export class OpenAILLM implements ILLM {
       : finishReason === 'length' ? 'max_tokens'
       : finishReason ?? undefined;
 
+    const rootCost = (response as unknown as { cost_usd?: unknown; costUsd?: unknown; cost?: unknown });
+    const extracted = extractOpenAIUsage(
+      response.usage,
+      rootCost.cost_usd ?? rootCost.costUsd ?? rootCost.cost,
+    );
+
     return {
+      ...(extracted.costUsdNumber !== undefined ? { costUsd: extracted.costUsdNumber } : {}),
       content,
-      usage: {
-        promptTokens: response.usage?.prompt_tokens ?? 0,
-        completionTokens: response.usage?.completion_tokens ?? 0,
-        cacheReadTokens:
-          (response.usage as unknown as { prompt_tokens_details?: { cached_tokens?: number } })
-            ?.prompt_tokens_details?.cached_tokens,
-        providerUsage: response.usage as unknown as Record<string, unknown>,
-      },
+      usage: extracted.usage,
       model: response.model,
       toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
       stopReason,

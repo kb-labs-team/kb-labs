@@ -42,6 +42,7 @@
     "@kb-labs/core-platform": "workspace:*",
     "@kb-labs/core-project-registry": "workspace:*",
     "@kb-labs/core-registry": "workspace:*",
+    "@kb-labs/core-retry": "workspace:*",
     "@kb-labs/core-runtime": "workspace:*",
     "@kb-labs/core-sys": "workspace:*",
     "@kb-labs/core-tenant": "workspace:*",

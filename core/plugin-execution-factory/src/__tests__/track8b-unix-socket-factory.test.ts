@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { PlatformServices, PluginContextDescriptor } from '@kb-labs/plugin-contracts';
 import { IPC_PROTOCOL_VERSION, deserialize, serialize } from '@kb-labs/core-platform/serializable';
 import { UnixSocketTransport } from '@kb-labs/core-ipc';
+import { WorkerPoolBackend } from '../backends/worker-pool/backend.js';
 import { UnixSocketPlatformTransportFactory } from '../platform-transport/unix-socket-factory.js';
 
 function createPlatform(): PlatformServices {
@@ -131,4 +136,136 @@ describe('Track 8B UnixSocketPlatformTransportFactory session isolation', () => 
       await transport.close();
     }
   });
+
+  it('keeps per-execution UnixSocket session tokens alive across waitUntil background work and concurrent requests on a 1-worker pool', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'kb-waituntil-worker-'));
+    const handlerFile = join(tmpDir, 'handler.mjs');
+    writeFileSync(
+      handlerFile,
+      `
+export default {
+  async execute(ctx, input) {
+    if (input.mode === 'bg') {
+      const p = new Promise((resolve) => setTimeout(resolve, 120)).then(async () => {
+        await ctx.platform.cache.set('bg-key', 'bg-ok');
+        await ctx.platform.cache.set('bg-done', 'true');
+      });
+      ctx.api?.lifecycle?.waitUntil?.(p);
+      return { status: 'started' };
+    }
+    await ctx.platform.cache.set('fg-key', 'fg-ok');
+    return { status: 'fg-done' };
+  }
+};
+`,
+      'utf8',
+    );
+
+    const platform = createPlatform();
+    (platform as unknown as { getAdapter: () => undefined }).getAdapter = () => undefined;
+    const store = new Map<string, unknown>();
+    (platform.cache.set as ReturnType<typeof vi.fn>).mockImplementation(async (k: string, v: unknown) => {
+      store.set(k, v);
+    });
+    (platform.cache.get as ReturnType<typeof vi.fn>).mockImplementation(async (k: string) => store.get(k) ?? null);
+
+    const capturedTokens: string[] = [];
+    const endedTokens: string[] = [];
+    const trackingFactory = new UnixSocketPlatformTransportFactory();
+    const origBegin = trackingFactory.beginExecution.bind(trackingFactory);
+    const origEnd = trackingFactory.endExecution.bind(trackingFactory);
+    trackingFactory.beginExecution = (descriptor) => {
+      const tok = origBegin(descriptor);
+      if (tok) { capturedTokens.push(tok); }
+      return tok;
+    };
+    trackingFactory.endExecution = (tok) => {
+      endedTokens.push(tok);
+      origEnd(tok);
+    };
+
+    const workerScript = fileURLToPath(new URL('../../dist/backends/worker-pool/worker-script.js', import.meta.url));
+    const backend = new WorkerPoolBackend({
+      platform,
+      platformTransport: trackingFactory,
+      workerScript,
+      min: 1,
+      max: 1,
+      maxRequestsPerWorker: 1, // ensure shouldRecycle respects activeBackgroundExecutions
+    });
+
+    const baseDescriptor = (requestId: string): PluginContextDescriptor => ({
+      hostType: 'rest',
+      pluginId: 'plugin-bg',
+      pluginVersion: '1.0.0',
+      requestId,
+      mode: 'secured',
+      tenantId: 'tenant-bg',
+      projectId: 'proj-bg',
+      userId: 'alice',
+      permissions: { platform: { cache: true } },
+      hostContext: { host: 'rest', method: 'POST', path: '/run', requestId, traceId: `t-${requestId}`, securedMode: true },
+    });
+
+    try {
+      await backend.start();
+      const res1 = await backend.execute({
+        executionId: 'exec-bg-1',
+        descriptor: baseDescriptor('req-bg-1'),
+        pluginRoot: tmpDir,
+        handlerRef: './handler.mjs',
+        input: { mode: 'bg' },
+        workspace: { type: 'local', cwd: tmpDir },
+      });
+      expect(res1.ok, res1.ok ? undefined : JSON.stringify(res1.error)).toBe(true);
+      expect(res1.data).toEqual({ status: 'started' });
+      const bgToken = capturedTokens[0];
+      expect(bgToken).toBeTruthy();
+      expect(endedTokens).not.toContain(bgToken);
+
+      // Run a second request on the SAME 1-worker pool while Request 1's waitUntil is in flight.
+      const res2 = await backend.execute({
+        executionId: 'exec-fg-2',
+        descriptor: baseDescriptor('req-fg-2'),
+        pluginRoot: tmpDir,
+        handlerRef: './handler.mjs',
+        input: { mode: 'fg' },
+        workspace: { type: 'local', cwd: tmpDir },
+      });
+      expect(res2.ok, res2.ok ? undefined : JSON.stringify(res2.error)).toBe(true);
+      expect(res2.data).toEqual({ status: 'fg-done' });
+
+      // Wait for Request 1's background work to complete and revoke its token.
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline && !endedTokens.includes(bgToken!)) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+
+      expect(store.get('v1/t:tenant-bg/p:proj-bg/pl:plugin-bg/fg-key')).toBe('fg-ok');
+      expect(store.get('v1/t:tenant-bg/p:proj-bg/pl:plugin-bg/bg-key')).toBe('bg-ok');
+      expect(store.get('v1/t:tenant-bg/p:proj-bg/pl:plugin-bg/bg-done')).toBe('true');
+      expect(endedTokens).toContain(bgToken);
+
+      // Verify Request 1's session token is revoked after backgroundComplete.
+      const socketPath = trackingFactory.getChildEnv().KB_PLATFORM_SOCKET_PATH;
+      const probe = new UnixSocketTransport({ socketPath, autoReconnect: false, authToken: bgToken });
+      try {
+        const after = await probe.send({
+          type: 'adapter:call',
+          requestId: 'after-bg-end',
+          version: IPC_PROTOCOL_VERSION,
+          adapter: 'cache',
+          method: 'get',
+          args: [serialize('bg-key')],
+        });
+        expect(after.error?.message).toMatch(/Unauthorized/);
+      } finally {
+        await probe.close();
+      }
+    } finally {
+      await backend.shutdown();
+      await trackingFactory.dispose();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 20_000);
 });

@@ -1,5 +1,18 @@
 # Product decisions log
 
+## 2027-01-01
+
+### Platform-owned hierarchical adapter quotas, budgets, and alerts (`ADR-0075`, `S-482`–`S-487`)
+
+- **Platform owns quotas and accounting across all 10 governed resource surfaces:** `llm`, `embeddings`, `vectorStore`, `storage`, `runtime.fs`, `documentDatabase`, `kvStore`, `notifier`, `eventBus`, and `cache` are metered and enforced inside KB Labs (`QuotaGovernanceEngine` + `plugin-runtime` wrappers + stateless adapter accounting capabilities). Adapters stay policy-blind and tenant-blind; `logger`, `audit`, `auth`, `config`, and `policy` are permanently exempt.
+- **Mode-honest defaults:** `local` mode ships unlimited with zero setup and calm empty UI while offering opt-in personal guardrails. `secured` mode enforces a tightening-only shared-pool hierarchy (`installation ∩ tenant ∩ project ∩ subject`), retires legacy hidden `$25`/`$50` daily traps, and provides presets (`Monitor only`, `Balanced Team`, `Strict Sandbox`) with diff preview and monotonic `policyRevision` undo.
+- **Exact `bigint` `femto_usd`→`nano_usd` financial ledger with 3-commit fencing:** Every billable AI call uses three short `<1ms` transactions (`tx1` `reserved` → `ResourceBroker` permit wait → `tx_dispatch` `dispatched` before socket open → `tx2` settlement + outbox) with `ownerEpoch`/`activeAttemptEpoch` late-packet fencing, `90d` receipt-based `adjusted` CAS, disjoint token accounting, OpenAI SDK `maxRetries: 0`, and fail-closed unknown pricing.
+- **Principal attribution parity:** `BillingContext` propagates across execution planes; `kbl_app_*` Platform App Gateway routes use a method-exact allowlist and atomic `initialQuotas` rollback on `POST /auth/apps` (`quotaSummary` on `GET /auth/apps`); `kbl_pat_*` remains denied on `/api/v1/llm/chat/completions`; `/api/v1/internal/adapter-call` fails closed on `executionRequestId`.
+- **SDK, Agents, Studio Hub & Spokes, and CLI parity:** `@kb-labs/sdk` exposes `isQuotaExceededError` and `useQuotas()`; `@kb-labs/agents` adds `onApproachingQuota`, `onQuotaExceeded`, `onStop` 3rd `meta`, `'quota_exceeded'` checkpoint pause/resume, storage-full safe terminal completion, and chat quota UX (`QuotaComposerPill`, `QuotaRecoveryCard`, `StorageCleanupDrawer`); Studio delivers `/admin/platform/quotas`, `/projects/:projectId/access?tab=quotas`, `/account/quotas` (linked under `Settings → Account` in `secured` mode), and Platform Apps/Adapters/People spokes alongside CLI `kb quotas`.
+- **Post-Release-1 seam (`S-487`):** `IQuotaEntitlementProvider`, `WalletAuthority`, and transactional `quota_metering_outbox` projections into `ExecutionMeteringJournal` remain `status: planned` / `release: false` / `scope: post-r1` for SaaS PAYG and distributed `kb-node` billing.
+
+See [ADR-0075](../adr/0075-hierarchical-adapter-quotas-budgets-and-metering.md). Cases: S-482, S-483, S-484, S-485, S-486, S-487.
+
 ## 2026-12-31
 
 ### Wave 2 EventBus coalescing, workflow artifact storage, and `doc_logs` index hygiene (`S-481`)

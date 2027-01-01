@@ -42,7 +42,10 @@ export class SessionTransport {
   publish(root: string, sessionId: string, payload: SessionBroadcastPayload): Promise<void> {
     const topic = this.topic(root, sessionId);
     const previous = this.publications.get(topic) ?? Promise.resolve();
-    const operation = previous.catch(() => undefined).then(() => this.bus.publish(topic, payload));
+    const operation = previous.catch(() => undefined).then(() => {
+      const detachedPayload = JSON.parse(JSON.stringify(payload)) as SessionBroadcastPayload;
+      return this.bus.publish(topic, detachedPayload);
+    });
     this.publications.set(topic, operation);
     void operation.finally(() => {
       if (this.publications.get(topic) === operation) { this.publications.delete(topic); }

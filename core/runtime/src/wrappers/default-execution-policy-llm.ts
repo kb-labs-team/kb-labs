@@ -47,6 +47,10 @@ export class DefaultExecutionPolicyLLM implements ILLM {
     private readonly defaults: LLMExecutionPolicy
   ) {}
 
+  get hasQueuedBroker(): boolean {
+    return (this.realLLM as { hasQueuedBroker?: boolean }).hasQueuedBroker === true;
+  }
+
   async complete(prompt: string, options?: LLMOptions): Promise<LLMResponse> {
     return this.realLLM.complete(prompt, withExecutionDefaults(options, this.defaults));
   }

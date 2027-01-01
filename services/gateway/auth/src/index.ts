@@ -388,6 +388,10 @@ export {
   assertOwnerMutationAllowed,
   assertIamImpactAllowed,
   extractCallerActorId,
+  hasHumanAssurance,
+  isInstallationOperator,
+  requireInstallationOperator,
+  evaluateStorageCleanupAccess,
 } from './iam-guards.js';
 export type {
   IamAdminPermission,
@@ -397,6 +401,10 @@ export type {
   PreComputedSubjectScopeDiff,
   ScopedPermissionSet,
   AssertIamImpactInput,
+  InstallationOperatorCandidate,
+  InstallationOperatorOptions,
+  StorageCleanupPdpInput,
+  StorageCleanupAccessDecision,
 } from './iam-guards.js';
 
 export {

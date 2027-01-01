@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Link } from 'react-router-dom';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useProjects } from '@kb-labs/studio-data-client';
 import {
@@ -27,6 +28,13 @@ import { getStudioAccess } from '../auth/studio-access';
 import { authQueryKeys, usePlatformAppsQuery } from '../auth/use-auth-queries.js';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { authClient } from '../auth/shared-client.js';
+import { PLATFORM_ADMIN_PATHS } from '../modules/admin/platform-paths.js';
+import {
+  formatCanonicalValue,
+  parseDecimalUsdToNano,
+  type AppQuotaSummaryDto,
+  type InitialQuotaEntryPayload,
+} from '../modules/admin/quotas-api.js';
 import styles from './account-pages.module.css';
 
 const MS_PER_DAY = 86_400_000;
@@ -58,6 +66,7 @@ interface PlatformAppRecord {
   issuedAt: number;
   expiresAt?: number;
   revokedAt?: number;
+  quotaSummary?: AppQuotaSummaryDto;
 }
 
 interface PlatformAppsListResponse {
@@ -133,6 +142,10 @@ function PlatformAppsContent() {
     auth.permissions.has(WILDCARD_PERMISSION) ||
     auth.permissions.has('platform-settings:write')
   );
+  const canWriteQuotas = auth.status === 'authenticated' && (
+    auth.permissions.has(WILDCARD_PERMISSION) ||
+    auth.permissions.has('quotas:write')
+  );
   const sources = useDataSources();
   const { data: projects } = useProjects(sources.projects);
   const appsQuery = usePlatformAppsQuery<PlatformAppRecord>();
@@ -149,6 +162,9 @@ function PlatformAppsContent() {
   const [name, setName] = React.useState('');
   const [projectId, setProjectId] = React.useState('');
   const [ttlDays, setTtlDays] = React.useState('');
+  const [monthlyCapUsd, setMonthlyCapUsd] = React.useState('');
+  const [rpmCap, setRpmCap] = React.useState('');
+  const [modalError, setModalError] = React.useState<string | null>(null);
   const [selectedCaps, setSelectedCaps] = React.useState<Set<PlatformCapability>>(() => new Set());
   const [creating, setCreating] = React.useState(false);
   const [revealed, setRevealed] = React.useState<RevealedApp | null>(null);
@@ -229,20 +245,63 @@ function PlatformAppsContent() {
       }
     }
 
+    const initialQuotas: InitialQuotaEntryPayload[] = [];
+    if (canWriteQuotas) {
+      const trimmedCap = monthlyCapUsd.trim();
+      if (trimmedCap) {
+        if (parseDecimalUsdToNano(trimmedCap) === null) {
+          const msg = t('admin.apps.invalidSpendCap', undefined, 'Enter a valid monthly spend cap in USD (e.g. 50 or 25.50).');
+          setModalError(msg);
+          setError(msg);
+          return;
+        }
+        initialQuotas.push({
+          resource: 'llm',
+          metric: 'ai.cost_nano_usd',
+          window: 'calendar_month',
+          mode: 'hard',
+          limitUsd: trimmedCap.replace(/^\$/, '').replace(/,/g, ''),
+          thresholdsPct: [80, 100],
+          unpricedModelPolicy: 'deny',
+        });
+      }
+      const trimmedRpm = rpmCap.trim();
+      if (trimmedRpm) {
+        if (!/^\d+$/.test(trimmedRpm) || Number(trimmedRpm) <= 0) {
+          const msg = t('admin.apps.invalidRpmCap', undefined, 'Enter a positive whole number for requests per minute.');
+          setModalError(msg);
+          setError(msg);
+          return;
+        }
+        initialQuotas.push({
+          resource: 'llm',
+          metric: 'llm.rpm',
+          window: 'minute',
+          mode: 'hard',
+          limitCanonical: trimmedRpm,
+          thresholdsPct: [80, 100],
+          unpricedModelPolicy: 'deny',
+        });
+      }
+    }
+
     const payload: {
       name: string;
       projectId?: string;
       permissions: { platform: Record<string, boolean> };
       ttlMs?: number;
+      initialQuotas?: InitialQuotaEntryPayload[];
     } = {
       name: trimmedName,
       ...(projectId ? { projectId } : {}),
       permissions: { platform: platformGrants },
       ...(ttlDays ? { ttlMs: Number(ttlDays) * MS_PER_DAY } : {}),
+      ...(initialQuotas.length > 0 ? { initialQuotas } : {}),
     };
 
     setCreating(true);
     setError(null);
+    setModalError(null);
     try {
       const result = await authClient.fetch<CreatePlatformAppResponse>('/auth/apps', {
         method: 'POST',
@@ -253,10 +312,14 @@ function PlatformAppsContent() {
       setSelectedCaps(new Set());
       setTtlDays('');
       setProjectId('');
+      setMonthlyCapUsd('');
+      setRpmCap('');
       setRegisterOpen(false);
       await load();
     } catch (err: unknown) {
-      setError(readErrorMessage(err, t('admin.apps.createError', undefined, 'Failed to register the platform app.')));
+      const msg = readErrorMessage(err, t('admin.apps.createError', undefined, 'Failed to register the platform app.'));
+      setModalError(msg);
+      setError(msg);
     } finally {
       setCreating(false);
     }
@@ -361,9 +424,9 @@ function PlatformAppsContent() {
         <UIModal
           open={registerOpen}
           title={t('admin.apps.createButton', undefined, 'Register app')}
-          onCancel={() => { setRegisterOpen(false); setError(null); }}
+          onCancel={() => { setRegisterOpen(false); setError(null); setModalError(null); }}
           footer={[
-            <UIButton key="cancel" onClick={() => { setRegisterOpen(false); setError(null); }}>
+            <UIButton key="cancel" onClick={() => { setRegisterOpen(false); setError(null); setModalError(null); }}>
               {t('common.cancel', undefined, 'Cancel')}
             </UIButton>,
             <UIButton
@@ -380,6 +443,11 @@ function PlatformAppsContent() {
           ]}
         >
           <div className={styles.tokenFormGrid}>
+            {modalError && (
+              <div className={styles.tokenFormSpanFull}>
+                <UIAlert variant="error" showIcon message={modalError} />
+              </div>
+            )}
             <div className={styles.tokenFormSpanFull}>
               <UIField label={t('admin.apps.nameLabel', undefined, 'App name')} htmlFor="platform-app-name" required>
                 <UIInput
@@ -443,6 +511,35 @@ function PlatformAppsContent() {
                 </div>
               </UIField>
             </div>
+
+            {canWriteQuotas && (
+              <>
+                <UIField
+                  label={t('admin.apps.monthlyCapUsdLabel', undefined, 'Monthly spend cap (USD, optional)')}
+                  htmlFor="platform-app-monthly-cap"
+                >
+                  <UIInput
+                    id="platform-app-monthly-cap"
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                    value={monthlyCapUsd}
+                    onChange={setMonthlyCapUsd}
+                    placeholder="50.00"
+                  />
+                </UIField>
+                <UIField
+                  label={t('admin.apps.rpmCapLabel', undefined, 'Requests per minute (RPM, optional)')}
+                  htmlFor="platform-app-rpm-cap"
+                >
+                  <UIInput
+                    id="platform-app-rpm-cap"
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                    value={rpmCap}
+                    onChange={setRpmCap}
+                    placeholder="60"
+                  />
+                </UIField>
+              </>
+            )}
           </div>
         </UIModal>
       ) : (
@@ -536,14 +633,52 @@ function PlatformAppsContent() {
                         <code style={{ fontSize: 11.5 }}>{app.appId.slice(0, 12)}…</code>
                       </UITooltip>
                     </span>
+                    {app.quotaSummary && app.quotaSummary.caps.length > 0 && (
+                      <div className={styles.tokenSummary} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                        {app.quotaSummary.caps.map((cap) => (
+                          <span key={cap.policyId}>
+                            {formatCanonicalValue(cap.metric, cap.settled)}
+                            {' / '}
+                            {formatCanonicalValue(cap.metric, cap.effectiveLimit)}
+                          </span>
+                        ))}
+                        <span className={styles.tokenDot} aria-hidden="true">·</span>
+                        <UIStatusMark
+                          tone={
+                            app.quotaSummary.parentHealth === 'exhausted'
+                              ? 'error'
+                              : app.quotaSummary.parentHealth === 'approaching'
+                                ? 'warning'
+                                : 'success'
+                          }
+                          label={
+                            app.quotaSummary.parentHealth === 'exhausted'
+                              ? t('admin.quotas.parentHealth.exhausted', undefined, 'Exhausted')
+                              : app.quotaSummary.parentHealth === 'approaching'
+                                ? t('admin.quotas.parentHealth.approaching', undefined, 'Approaching limit')
+                                : t('admin.quotas.parentHealth.healthy', undefined, 'Healthy')
+                          }
+                        />
+                      </div>
+                    )}
                   </div>
-                  {!isRevoked && !isExpired && canWrite && (
-                    <div className={styles.tokenRowActions}>
+                  <div className={styles.tokenRowActions}>
+                    <Link
+                      to={
+                        app.projectId && app.projectId !== '_platform'
+                          ? `/projects/${encodeURIComponent(app.projectId)}/access?tab=quotas`
+                          : `${PLATFORM_ADMIN_PATHS.QUOTAS}?scope=app&scopeId=${encodeURIComponent(app.appId)}`
+                      }
+                      style={{ fontSize: 12, color: 'var(--text-secondary)', textDecoration: 'underline', textUnderlineOffset: 2 }}
+                    >
+                      {t('admin.apps.editQuota', undefined, 'Edit quota')}
+                    </Link>
+                    {!isRevoked && !isExpired && canWrite && (
                       <UIButton size="small" variant="text" danger onClick={() => setRevokeTarget(app)}>
                         {t('admin.apps.revoke', undefined, 'Revoke')}
                       </UIButton>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </li>
               );
             })}

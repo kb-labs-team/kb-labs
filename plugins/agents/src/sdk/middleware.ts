@@ -13,7 +13,12 @@
  *   'fail-closed' — if middleware throws, stop the run (for critical guards)
  */
 
-import type { LLMMessage } from '@kb-labs/sdk';
+import type {
+  CallerQuotaStatus,
+  ErrorEnvelope,
+  LLMMessage,
+  QuotaExceededDetails,
+} from '@kb-labs/sdk';
 import type { RunContext, LLMCtx, LLMCallPatch, LLMCallResult, ToolExecCtx, ToolOutput } from './contexts.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -52,7 +57,20 @@ export interface AgentMiddleware {
   onStart?(ctx: RunContext): Promise<void> | void;
 
   /** Called when the run ends for any reason (complete, abort, error) */
-  onStop?(ctx: RunContext, reason: string): Promise<void> | void;
+  onStop?(
+    ctx: RunContext,
+    reason: string,
+    meta?: { reasonCode?: string; errorEnvelope?: ErrorEnvelope },
+  ): Promise<void> | void;
+
+  /** Called once per newly crossed (resource, metric) when usage reaches >= 80% */
+  onApproachingQuota?(ctx: RunContext, status: CallerQuotaStatus): Promise<void> | void;
+
+  /** Called when execution stops due to KB_QUOTA_EXCEEDED */
+  onQuotaExceeded?(
+    ctx: RunContext,
+    quota: QuotaExceededDetails & { envelope: ErrorEnvelope },
+  ): Promise<void> | void;
 
   /** Called only on successful completion, after onStop */
   onComplete?(ctx: RunContext): Promise<void> | void;

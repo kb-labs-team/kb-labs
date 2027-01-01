@@ -61,6 +61,90 @@ describe('usage pricing', () => {
     expect(completed).not.toHaveProperty('pricedCostUsd');
   });
 
+  // case: S-483.4
+  it('records actual stream usage, pricing, disjoint tokens, and verbatim providerCostUsd when adapter emits onUsage', async () => {
+    const track = vi.fn(async (_event: string, _properties?: Record<string, unknown>) => {});
+    const analytics: IAnalytics = { track, identify: vi.fn(), flush: vi.fn() };
+    const callerSeen: unknown[] = [];
+    const llm: ILLM = {
+      complete: vi.fn(async () => ({ content: '', model: 'gpt-4o-mini', usage: { promptTokens: 1, completionTokens: 1 } })),
+      stream: vi.fn(async function* (_prompt, options) {
+        yield 'hel';
+        yield 'lo';
+        const cb = (options as { onUsage?: (u: Record<string, unknown>) => void } | undefined)?.onUsage;
+        cb?.({
+          model: 'gpt-4o-mini-2024-07-18',
+          promptTokens: 100,
+          completionTokens: 50,
+          cacheReadTokens: 20,
+          cacheWriteTokens: 15,
+          cacheWrite5mTokens: 10,
+          cacheWrite1hTokens: 5,
+          reasoningTokens: 8,
+          costUsd: '0.000123456789012',
+        });
+      }),
+    };
+
+    const options = {
+      model: 'gpt-4o-mini',
+      metadata: {
+        provider: 'openai',
+        onUsage: (u: unknown) => callerSeen.push(u),
+      },
+    } as Parameters<AnalyticsLLM['stream']>[1];
+    for await (const _chunk of new AnalyticsLLM(llm, analytics).stream('hello', options)) { /* consume */ }
+
+    expect(callerSeen).toHaveLength(1);
+    const completed = track.mock.calls.find(([event]) => event === 'llm.stream.completed')?.[1];
+    expect(completed).toMatchObject({
+      pricedCount: 1,
+      pricingSource: 'provider',
+      pricedCostUsd: 0.000123456789012,
+      providerCostUsd: '0.000123456789012',
+      model: 'gpt-4o-mini-2024-07-18',
+      promptTokens: 100,
+      completionTokens: 50,
+      totalTokens: 150,
+      cacheReadTokens: 20,
+      cacheWriteTokens: 15,
+      cacheWrite5mTokens: 10,
+      cacheWrite1hTokens: 5,
+      reasoningTokens: 8,
+      totalChunks: 2,
+      totalLength: 5,
+    });
+  });
+
+  // case: S-483.4
+  it('prices stream usage via builtin rates and ignores malformed string costUsd', async () => {
+    const track = vi.fn(async (_event: string, _properties?: Record<string, unknown>) => {});
+    const analytics: IAnalytics = { track, identify: vi.fn(), flush: vi.fn() };
+    const llm: ILLM = {
+      complete: vi.fn(async () => ({ content: '', model: 'gpt-4o-mini', usage: { promptTokens: 1, completionTokens: 1 } })),
+      stream: vi.fn(async function* (_prompt, options) {
+        yield 'ok';
+        const cb = (options as { onUsage?: (u: Record<string, unknown>) => void } | undefined)?.onUsage;
+        cb?.({
+          model: 'gpt-4o-mini',
+          promptTokens: 1000,
+          completionTokens: 500,
+          costUsd: 'NaN',
+        });
+      }),
+    };
+
+    for await (const _chunk of new AnalyticsLLM(llm, analytics).stream('hello', { model: 'gpt-4o-mini' })) { /* consume */ }
+    const completed = track.mock.calls.find(([event]) => event === 'llm.stream.completed')?.[1];
+    expect(completed).toMatchObject({
+      pricedCount: 1,
+      pricingSource: 'builtin',
+      promptTokens: 1000,
+      completionTokens: 500,
+    });
+    expect(completed).not.toHaveProperty('providerCostUsd');
+  });
+
   // case: S-121.13
   it('never estimates embedding tokens from character length', async () => {
     const track = vi.fn(async (_event: string, _properties?: Record<string, unknown>) => {});

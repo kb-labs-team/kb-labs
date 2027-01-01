@@ -4,6 +4,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { isConfirmedZeroLiabilityError } from '@kb-labs/core-retry';
 import type {
   IResourceBroker,
   ResourceBrokerOptions,
@@ -504,6 +505,16 @@ export class ResourceBroker implements IResourceBroker {
 
     try {
       for (let attempt = 0; attempt <= retryConfig.maxRetries; attempt++) {
+        if (item.request.beforeUpstreamAttempt) {
+          try {
+            await item.request.beforeUpstreamAttempt(attempt + 1);
+          } catch (hookError) {
+            lastError = hookError instanceof Error ? hookError : new Error(String(hookError));
+            retries = attempt;
+            break;
+          }
+        }
+
         let timedOut = false;
         let timeoutId: ReturnType<typeof setTimeout> | undefined;
         try {
@@ -541,6 +552,7 @@ export class ResourceBroker implements IResourceBroker {
           // Success
           const endTime = Date.now();
           const processingTime = endTime - startTime;
+          retries = attempt;
 
           registered.stats.totalSuccess++;
           registered.stats.totalWaitTime += waitTime;
@@ -566,6 +578,11 @@ export class ResourceBroker implements IResourceBroker {
 
           // Do not auto-retry executions that timed out via Promise.race with unknown side effects.
           if (timedOut) {
+            break;
+          }
+
+          // Strict zero-liability retry gate for quota-fenced requests.
+          if (item.request.requireZeroLiabilityForRetry && !isConfirmedZeroLiabilityError(error)) {
             break;
           }
 

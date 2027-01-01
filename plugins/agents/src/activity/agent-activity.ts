@@ -94,6 +94,32 @@ export function createAgentActivityPublisher(activity: ActivityWriter | undefine
         }
       });
     },
+    pause(info: { reasonCode: string; message?: string; resumable?: boolean }): Promise<void> {
+      if (finished) { return queue; }
+      finished = true;
+      return enqueue(async () => {
+        if (!root || !activity) { return; }
+        for (const child of children.values()) {
+          await activity.update({
+            id: child.id, expectedVersion: child.version, requestKey: key(), patch: { status: 'cancelled' },
+          });
+        }
+        const summary = info.message
+          ? `${info.message}${info.resumable ? ' (resumable)' : ''}`
+          : info.resumable
+            ? `Paused (${info.reasonCode}, resumable)`
+            : `Paused (${info.reasonCode})`;
+        root = await activity.update({
+          id: root.id, expectedVersion: root.version, requestKey: key(),
+          patch: {
+            status: 'paused',
+            outcome: info.reasonCode,
+            summary,
+            progress: { message: summary },
+          },
+        });
+      });
+    },
     finish(success: boolean): Promise<void> {
       if (finished) { return queue; }
       finished = true;

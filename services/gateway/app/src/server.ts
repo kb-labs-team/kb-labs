@@ -96,7 +96,9 @@ import {
 import type { RegistryAuthorRateLimitConfig } from "./auth/registry-author-routes.js";
 import { registerExecuteRoutes } from "./execute/routes.js";
 import { registerLLMGatewayRoutes } from "./llm/routes.js";
-import { createLlmBudgetGuard } from "./llm/budget-guard.js";
+import { createGatewayQuotaEngine } from "./llm/budget-guard.js";
+import { registerQuotaRoutes } from "./quotas/routes.js";
+import { QuotaAlertOutboxWorker } from "./quotas/alert-outbox-worker.js";
 import { registerTelemetryRoutes } from "./telemetry/routes.js";
 import { registerPlatformRoutes } from "./platform/routes.js";
 import { registerGatewayAdminRoutes, type PlatformAdminMeta } from "./platform/admin-routes.js";
@@ -335,6 +337,13 @@ export async function createServer(
   distributedExecution?: DistributedExecutionServerOptions,
   platformAdmin?: GatewayPlatformAdminOptions,
 ) {
+  const authoritativeInstallationId =
+    installationIdentity?.installationId?.trim() ||
+    process.env.KB_INSTALLATION_ID?.trim() ||
+    undefined;
+  if (authoritativeInstallationId && !process.env.KB_INSTALLATION_ID) {
+    process.env.KB_INSTALLATION_ID = authoritativeInstallationId;
+  }
   const effectiveInternalSecret = internalSecret ?? process.env.GATEWAY_INTERNAL_SECRET;
   const effectivePublicUrl =
     process.env.GATEWAY_PUBLIC_URL?.trim() ||
@@ -785,6 +794,12 @@ export async function createServer(
       userExt,
     );
 
+    const sharedQuotaEngine = createGatewayQuotaEngine({
+      docs: userAuth?.docs ?? asyncDocs,
+      kv: userAuth?.kv,
+      logger,
+    });
+
     // User-auth routes — all new endpoints + /auth/me.
     if (userAuth) {
       registerUserAuthRoutes(
@@ -839,6 +854,8 @@ export async function createServer(
           registryAuthorRateLimit: userAuth.registryAuthorRateLimit,
           securityAudit: userAuth.securityAudit,
           catalog: userAuth.catalog,
+          quotaEngine: sharedQuotaEngine,
+          installationId: installationIdentity?.installationId,
           projectExists: userAuth.projectExists,
         },
       );
@@ -2953,15 +2970,17 @@ export async function createServer(
       );
     }
 
-    const sharedLlmBudgetGuard = access.authEnabled
-      ? createLlmBudgetGuard({ kv: (platform as { kvStore?: { incr: (k: string, d: number) => Promise<number>; expire: (k: string, ttl: number) => Promise<boolean>; ttl: (k: string) => Promise<number | null> } }).kvStore })
-      : undefined;
-
     // AI Gateway — OpenAI-compatible LLM endpoint (auth required)
     registerLLMGatewayRoutes(
       scope as unknown as Parameters<typeof registerLLMGatewayRoutes>[0],
       logger,
-      { authEnabled: access.authEnabled, budgetGuard: sharedLlmBudgetGuard },
+      {
+        authEnabled: access.authEnabled,
+        quotaEngine: sharedQuotaEngine,
+        platformApps: userAuth?.platformApps,
+        pdp: userAuth?.pdp,
+        installationId: authoritativeInstallationId,
+      },
     );
 
     // Telemetry ingestion — unified event collection (auth required)
@@ -2978,8 +2997,84 @@ export async function createServer(
     registerPlatformRoutes(
       scope as unknown as Parameters<typeof registerPlatformRoutes>[0],
       logger,
-      { platformApps: userAuth?.platformApps, authEnabled: access.authEnabled, budgetGuard: sharedLlmBudgetGuard },
+      {
+        platformApps: userAuth?.platformApps,
+        authEnabled: access.authEnabled,
+        quotaEngine: sharedQuotaEngine,
+        pdp: userAuth?.pdp,
+        installationId: authoritativeInstallationId,
+      },
     );
+
+    // Hierarchical Quota Governance API (ADR-0075 Rev 10)
+    const quotaDocs = userAuth?.docs ?? asyncDocs;
+    const multiTenantHost =
+      process.env.KB_MULTI_TENANT === 'true' ||
+      (platformConfig?.gateway &&
+        typeof platformConfig.gateway === 'object' &&
+        (platformConfig.gateway as { multiTenant?: unknown }).multiTenant === true);
+    const installationOperatorIds = (process.env.KB_INSTALLATION_OPERATOR_IDS ?? '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+    const quotaAlertOutboxWorker = quotaDocs
+      ? new QuotaAlertOutboxWorker({
+          docs: quotaDocs,
+          authAudit: userAuth?.authAudit,
+          notifier: (platform as { notifier?: ConstructorParameters<typeof QuotaAlertOutboxWorker>[0]['notifier'] }).notifier,
+          logger,
+        })
+      : undefined;
+
+    registerQuotaRoutes(
+      scope as unknown as Parameters<typeof registerQuotaRoutes>[0],
+      {
+        authEnabled: access.authEnabled,
+        multiTenant: Boolean(multiTenantHost),
+        installationId: authoritativeInstallationId,
+        installationOperatorIds,
+        bootstrapTenantId: userAuth?.bootstrapTenantId,
+        docs: quotaDocs,
+        kv: userAuth?.kv,
+        quotaEngine: sharedQuotaEngine,
+        pdp: userAuth?.pdp,
+        authAudit: userAuth?.authAudit,
+        platformApps: userAuth?.platformApps,
+        alertOutboxWorker: quotaAlertOutboxWorker,
+        logger,
+      },
+    );
+
+    if (sharedQuotaEngine || quotaAlertOutboxWorker) {
+      const quotaWorkerIntervalMs = 60_000;
+      const quotaTimer = setInterval(() => {
+        if (sharedQuotaEngine) {
+          void sharedQuotaEngine
+            .sweepExpiredLeases(
+              Date.now(),
+              authoritativeInstallationId
+                ? { installationId: authoritativeInstallationId }
+                : undefined,
+            )
+            .catch((err) => {
+              gatewayLogger.warn('Periodic quota lease sweep failed', {
+                error: err instanceof Error ? err.message : String(err),
+              });
+            });
+        }
+        if (quotaAlertOutboxWorker) {
+          void quotaAlertOutboxWorker.dispatchPending().catch((err) => {
+            gatewayLogger.warn('Periodic quota alert outbox dispatch failed', {
+              error: err instanceof Error ? err.message : String(err),
+            });
+          });
+        }
+      }, quotaWorkerIntervalMs);
+      quotaTimer.unref();
+      app.addHook('onClose', async () => {
+        clearInterval(quotaTimer);
+      });
+    }
     registerGatewayAdminRoutes(scope as unknown as Parameters<typeof registerGatewayAdminRoutes>[0], {
       platformConfig,
       executionMode: platform.hasExecutionBackend ? platform.executionBackend.executionMode : 'unavailable',

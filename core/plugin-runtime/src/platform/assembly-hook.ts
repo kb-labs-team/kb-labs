@@ -1,4 +1,10 @@
-import { assemblePlatform } from './pipeline.js';
+import {
+  assemblePlatform,
+  getPlatformQuotaEngine,
+  getPlatformQuotaMetadata,
+  setPlatformQuotaEngine,
+  setPlatformQuotaMetadata,
+} from './pipeline.js';
 
 /**
  * Returns the assemblyHook required by launchPlatform() and runService().
@@ -21,11 +27,22 @@ export function makeAssemblyHook(
   broker: unknown,
   cfg: Partial<Record<string, unknown>>,
 ) => Partial<Record<string, unknown>> {
-  return (raw, broker, cfg) =>
-    assemblePlatform(
+  return (raw, broker, cfg) => {
+    const assembled = assemblePlatform(
       raw as Parameters<typeof assemblePlatform>[0],
       cfg as never,
       broker as never,
       getLogger?.(),
-    ) as unknown as Partial<Record<string, unknown>>;
+    );
+    const engine = getPlatformQuotaEngine(assembled);
+    if (engine && raw && typeof raw === 'object') {
+      const rawDocs = (raw as { documentDatabase?: object }).documentDatabase;
+      setPlatformQuotaEngine(raw, engine, rawDocs);
+    }
+    const meta = getPlatformQuotaMetadata(assembled);
+    if (meta && raw && typeof raw === 'object') {
+      setPlatformQuotaMetadata(raw, meta);
+    }
+    return assembled as unknown as Partial<Record<string, unknown>>;
+  };
 }

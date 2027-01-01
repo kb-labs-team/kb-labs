@@ -76,6 +76,8 @@ export const PROJECT_ADMIN_DEFAULT_PERMISSIONS: readonly string[] = Object.freez
   PERMISSIONS.ANALYTICS_READ,
   PERMISSIONS.AUDIT_READ,
   PERMISSIONS.LOGS_READ,
+  PERMISSIONS.QUOTAS_READ,
+  PERMISSIONS.QUOTAS_WRITE,
 ]);
 
 export const DEVELOPER_DEFAULT_PERMISSIONS: readonly string[] = Object.freeze([
@@ -566,8 +568,9 @@ export class RolesStore {
   }
 
   /**
-   * Append plugin default-grant permissions to a non-immutable built-in role.
-   * Used exclusively by `RbacPluginCatalogStore` during one-time initial grant seeding.
+   * Append permissions to a non-immutable built-in role without touching custom
+   * roles or `system:owner`. Used by `RbacPluginCatalogStore` for one-time
+   * initial grant seeding and by idempotent RBAC startup migrations.
    */
   async addPermissionsToRoleIfMissing(
     tenantId: string,
@@ -579,7 +582,7 @@ export class RolesStore {
       return false;
     }
     const existing = await this.getRole(tenantId, roleId, tx);
-    if (!existing || existing.immutablePermissions) {
+    if (!existing || !existing.builtIn || existing.immutablePermissions) {
       return false;
     }
     const set = new Set(existing.permissions);

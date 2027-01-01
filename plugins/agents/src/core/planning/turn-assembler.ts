@@ -491,6 +491,38 @@ export class TurnAssembler {
       }
 
       case 'agent:end': {
+        let changed = false;
+        if (event.data.stopReason) {
+          turn.metadata.stopReasonCode = event.data.stopReason;
+          changed = true;
+        }
+        if (event.data.errorEnvelope) {
+          turn.metadata.errorEnvelope = event.data.errorEnvelope;
+          changed = true;
+        }
+        if (event.data.resumable !== undefined) {
+          turn.metadata.resumable = event.data.resumable;
+          changed = true;
+        }
+        if (!event.data.success && event.data.stopReason === 'quota_exceeded' && !turn.error) {
+          const message = event.data.errorEnvelope?.message || event.data.summary || 'Quota exceeded';
+          turn.status = 'failed';
+          turn.completedAt = event.timestamp;
+          turn.error = {
+            code: event.data.errorEnvelope?.code ?? 'KB_QUOTA_EXCEEDED',
+            message,
+            details: event.data.errorEnvelope?.details,
+          };
+          turn.steps.push({
+            type: 'error',
+            id: `step-${turn.steps.length + 1}`,
+            timestamp: event.timestamp,
+            code: turn.error.code,
+            message: turn.error.message,
+            details: turn.error.details,
+          });
+          return true;
+        }
         if (!event.data.success && event.data.stopReason === 'error' && !turn.error) {
           this.recordFailure(turn, event.timestamp, event.data.summary || 'Agent failed');
           return true;
@@ -513,7 +545,7 @@ export class TurnAssembler {
             return true;
           }
         }
-        return false;
+        return changed;
       }
 
       case 'agent:error': {

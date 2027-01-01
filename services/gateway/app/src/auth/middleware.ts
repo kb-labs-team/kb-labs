@@ -159,7 +159,17 @@ declare module 'fastify' {
   interface FastifyRequest { authContext?: AuthContext; }
 }
 
-function isPlatformAppAllowedRoute(routePath: string): boolean {
+export function isPlatformAppAllowedRoute(method: string, routePath: string): boolean {
+  const upperMethod = method.toUpperCase();
+  if (routePath === '/api/v1/llm/chat/completions') {
+    return upperMethod === 'POST';
+  }
+  if (routePath === '/platform/v1/quotas/self') {
+    return upperMethod === 'GET';
+  }
+  if (routePath.startsWith('/platform/v1/quotas/')) {
+    return false;
+  }
   return routePath.startsWith('/platform/v1/') ||
     routePath.startsWith('/telemetry/v1/');
 }
@@ -535,8 +545,8 @@ export function createAuthMiddleware(
         stripUntrustedProxyHeaders(request.headers as Record<string, unknown>, claimedProxyHeaders);
       }
       if (request.authContext?.source === 'platform-app') {
-        if (!isPlatformAppAllowedRoute(routePath)) {
-          return sendForbidden(reply, 'platform app route', `Platform app credentials cannot access "${routePath}".`);
+        if (!isPlatformAppAllowedRoute(request.method, routePath)) {
+          return sendForbidden(reply, 'platform app route', `Platform app credentials cannot access "${request.method} ${routePath}".`);
         }
         stripForwardedIdentityHeaders(request.headers);
         Object.assign(request.headers, forwardedIdentityHeaders(request.authContext, options.internalSecret));

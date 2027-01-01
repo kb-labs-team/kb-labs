@@ -23,6 +23,12 @@ import {
   permissionSetAllows,
   resolvePluginPermissionId,
 } from "@kb-labs/plugin-contracts";
+import type {
+  BillingContext,
+  IQuotasClient,
+  QuotaGovernanceEngine,
+  UsagePricingConfig,
+} from '@kb-labs/core-platform';
 import { bindPluginActivity, createContextLogger, createErrorEnvelope } from "@kb-labs/core-platform";
 
 import { createId } from "../utils/index.js";
@@ -34,7 +40,11 @@ import {
   type PluginInvokerFn,
   type CreatePluginAPIOptions,
 } from "../api/index.js";
-import { applyPluginGovernance } from "../platform/pipeline.js";
+import {
+  applyPluginGovernance,
+  getPlatformQuotaEngine,
+  getPlatformQuotaMetadata,
+} from "../platform/pipeline.js";
 import {
   extractSafeCallerAuthHeaders,
   isAutomationMcpCaller,
@@ -42,6 +52,13 @@ import {
 } from "../platform/mcp-governance.js";
 import type { LoadedMiddleware } from "../platform/pipeline.js";
 import { normalizeExecutionScope } from "../platform/execution-scope.js";
+import { resolveBillingContext } from "../platform/billing-context.js";
+import {
+  createHostQuotasClient,
+  createQuotaExecutionHandle,
+  type QuotaExecutionHandle,
+  type QuotaLLMOptions,
+} from "../platform/quota-binding.js";
 import { createStreamingLogger } from "./streaming-logger.js";
 import { createStreamingUI } from "./streaming-ui.js";
 import {
@@ -114,6 +131,33 @@ export interface CreateContextOptions {
    * Applied in slot/priority order before system governance.
    */
   adapterMiddlewares?: LoadedMiddleware[];
+
+  /** Authoritative installation ID override for BillingContext resolution. */
+  installationId?: string;
+
+  /** Trusted billing context override (ADR-0075 §5). */
+  billing?: BillingContext;
+
+  /** Authoritative quota governance engine (when present on host). */
+  quotaEngine?: QuotaGovernanceEngine;
+
+  /** Pre-built read-only quotas client (e.g. `QuotasHostProxy` over IPC). */
+  quotas?: IQuotasClient;
+
+  /** Per-execution quota handle for `fs.run_write_bytes`. */
+  quotaExecutionHandle?: QuotaExecutionHandle;
+
+  /** Optional usage pricing override for LLM/embeddings quota resolution. */
+  usagePricing?: UsagePricingConfig;
+
+  /** Optional LLM quota options override. */
+  llmQuotaOptions?: Omit<QuotaLLMOptions, 'engine' | 'billing' | 'permissions' | 'pluginId'>;
+
+  /** Optional filesystem quota bounds. */
+  fsLimits?: {
+    maxSingleWriteBytes?: bigint;
+    runWriteBytes?: bigint;
+  };
 }
 
 export interface CreateContextResult<TConfig = unknown> {
@@ -123,9 +167,19 @@ export interface CreateContextResult<TConfig = unknown> {
   context: PluginContextV3<TConfig>;
 
   /**
+   * Trusted billing context bound to this execution.
+   */
+  billing: BillingContext;
+
+  /**
    * Cleanup stack (for executing cleanups after handler completes)
    */
   cleanupStack: Array<CleanupFn>;
+
+  /**
+   * Background work registered via `ctx.api.lifecycle.waitUntil(...)`.
+   */
+  waitUntilPromises: Array<Promise<unknown>>;
 
   /**
    * Request ID for this execution
@@ -192,8 +246,9 @@ export function createPluginContextV3<TConfig = unknown>(
       ? descriptorMeta.executionId
       : undefined;
 
-  // 2. Create cleanup stack
+  // 2. Create cleanup stack and waitUntil tracker
   const cleanupStack: Array<CleanupFn> = [];
+  const waitUntilPromises: Array<Promise<unknown>> = [];
 
   // 3. Create trace context (no parent tracking in V3)
   const trace = createTraceContext({
@@ -203,30 +258,7 @@ export function createPluginContextV3<TConfig = unknown>(
     logger: platform.logger,
   });
 
-  // 4. Create runtime API (sandboxed fs, fetch, env)
-  const runtime = createRuntimeAPI({
-    pluginId: descriptor.pluginId,
-    permissions: descriptor.permissions,
-    cwd,
-    outdir,
-    environment: options.environment,
-    strictFilesystemPermissions: options.strictFilesystemPermissions,
-  });
-
-  // 5. Apply adapter middlewares + permission governance to platform services.
-  // Middlewares run first (in slot/priority order), governance wraps last.
-  // IMPORTANT: Must be done BEFORE passing platform to handlers.
-  const scopedPlatform = Object.create(platform) as PlatformServices;
-  if (platform.analyticsReadHost && descriptor.analyticsReadScope) {
-    Object.defineProperty(scopedPlatform, 'analytics', {
-      value: bindPluginAnalytics(platform.analytics, platform.analyticsReadHost, descriptor.analyticsReadScope), enumerable: true,
-    });
-  }
-  if (platform.activityHost) {
-    Object.defineProperty(scopedPlatform, 'activity', {
-      value: bindPluginActivity(platform.activityHost, descriptor.activityScope ?? ''), enumerable: true,
-    });
-  }
+  // 4. Resolve security mode, ExecutionScope (INV-14 namespace only), and trusted BillingContext.
   const hostSecured =
     (sanitizedHostContext.host === 'rest' && sanitizedHostContext.securedMode === true) ||
     (sanitizedHostContext.host === 'ws' && sanitizedHostContext.securedMode === true);
@@ -243,6 +275,76 @@ export function createPluginContextV3<TConfig = unknown>(
     actorType: 'plugin',
     principalId: descriptor.pluginId,
   });
+  const platformMeta = getPlatformQuotaMetadata(platform);
+  const resolvedInstallationId =
+    options.installationId ??
+    platformMeta?.installationId ??
+    process.env.KB_INSTALLATION_ID ??
+    'default';
+  const billing =
+    options.billing ??
+    resolveBillingContext({
+      installationId: resolvedInstallationId,
+      mode,
+      tenantId: descriptor.tenantId,
+      projectId: descriptor.projectId,
+      userId: descriptor.userId ?? (typeof descriptorMeta.userId === 'string' ? descriptorMeta.userId : undefined),
+      caller: descriptor.caller,
+      executingPluginId: descriptor.pluginId,
+      executionId,
+    });
+  const extendedPlatformForQuota = platform as PlatformServices & {
+    readonly quotaEngine?: QuotaGovernanceEngine;
+    readonly quotas?: IQuotasClient;
+  };
+  const quotaEngine =
+    options.quotaEngine ??
+    extendedPlatformForQuota.quotaEngine ??
+    getPlatformQuotaEngine(platform);
+  const isRemoteOrContainerEnv =
+    descriptor.executionHostType === 'cloud' ||
+    options.environment?.KB_EXECUTION_ENVIRONMENT === 'container' ||
+    options.environment?.KB_EXECUTION_ENVIRONMENT === 'remote' ||
+    options.environment?.KB_RUNTIME_CONTAINER === 'true';
+  const shouldApplyFsQuotaDefaults =
+    mode === 'secured' ||
+    isRemoteOrContainerEnv ||
+    options.strictFilesystemPermissions === true ||
+    options.fsLimits !== undefined;
+  const quotaExecutionHandle =
+    options.quotaExecutionHandle ??
+    (shouldApplyFsQuotaDefaults
+      ? createQuotaExecutionHandle(billing)
+      : undefined);
+
+  // 4.1. Create runtime API (sandboxed fs, fetch, env)
+  const runtime = createRuntimeAPI({
+    pluginId: descriptor.pluginId,
+    permissions: descriptor.permissions,
+    cwd,
+    outdir,
+    environment: options.environment,
+    strictFilesystemPermissions: options.strictFilesystemPermissions,
+    maxSingleWriteBytes: options.fsLimits?.maxSingleWriteBytes,
+    runWriteBytes: options.fsLimits?.runWriteBytes,
+    quotaExecutionHandle,
+    billing,
+  });
+
+  // 5. Apply adapter middlewares + permission governance to platform services.
+  // Middlewares run first (in slot/priority order), governance wraps last.
+  // IMPORTANT: Must be done BEFORE passing platform to handlers.
+  const scopedPlatform = Object.create(platform) as PlatformServices;
+  if (platform.analyticsReadHost && descriptor.analyticsReadScope) {
+    Object.defineProperty(scopedPlatform, 'analytics', {
+      value: bindPluginAnalytics(platform.analytics, platform.analyticsReadHost, descriptor.analyticsReadScope), enumerable: true,
+    });
+  }
+  if (platform.activityHost) {
+    Object.defineProperty(scopedPlatform, 'activity', {
+      value: bindPluginActivity(platform.activityHost, descriptor.activityScope ?? ''), enumerable: true,
+    });
+  }
   const caller = materializeCallerContext({
     pluginId: descriptor.pluginId,
     mode,
@@ -252,6 +354,22 @@ export function createPluginContextV3<TConfig = unknown>(
   const allowPersonalMcp = isEligibleForPersonalMcp(descriptor, descriptor.caller, mode);
   const isAutomation = isAutomationMcpCaller(descriptor, descriptor.caller);
   const mcpAuthHeaders = extractSafeCallerAuthHeaders(descriptor.hostContext);
+  const quotasClient =
+    options.quotas ??
+    extendedPlatformForQuota.quotas ??
+    (quotaEngine ? createHostQuotasClient(quotaEngine, billing) : undefined);
+
+  const mergedUsagePricing = options.usagePricing ?? platformMeta?.usagePricing;
+  const mergedLlmQuotaOptions =
+    mergedUsagePricing || platformMeta?.usesQueuedLlm || platformMeta?.llmModel || options.llmQuotaOptions
+      ? {
+          ...(platformMeta?.llmModel ? { pinnedModel: platformMeta.llmModel } : {}),
+          ...(mergedUsagePricing ? { analyticsPricing: mergedUsagePricing } : {}),
+          ...(platformMeta?.usesQueuedLlm ? { usesQueuedLlm: true } : {}),
+          ...(options.llmQuotaOptions ?? {}),
+        }
+      : undefined;
+
   const governedPlatform = applyPluginGovernance(
     scopedPlatform,
     descriptor.permissions,
@@ -262,6 +380,14 @@ export function createPluginContextV3<TConfig = unknown>(
     options.alreadyGoverned ? undefined : executionScope,
     options.alreadyGoverned === true,
     { allowPersonalMcp, isAutomation, mcpAuthHeaders },
+    {
+      billing,
+      ...(quotaEngine ? { quotaEngine } : {}),
+      ...(quotasClient ? { quotas: quotasClient } : {}),
+      ...(quotaExecutionHandle ? { quotaExecutionHandle } : {}),
+      ...(mergedUsagePricing ? { usagePricing: mergedUsagePricing } : {}),
+      ...(mergedLlmQuotaOptions ? { llmQuotaOptions: mergedLlmQuotaOptions } : {}),
+    },
   );
 
   // 5.1. Enrich logger with host context (observability fields)
@@ -342,6 +468,14 @@ export function createPluginContextV3<TConfig = unknown>(
     config: scopedConfig.config,
     logger: finalLogger,
   };
+  if (quotasClient) {
+    Object.defineProperty(enrichedPlatform, 'quotas', {
+      value: quotasClient,
+      enumerable: true,
+      writable: false,
+      configurable: false,
+    });
+  }
 
   // 6. Create plugin API
   // Use governed cache so permissions are enforced for api.state
@@ -383,6 +517,7 @@ export function createPluginContextV3<TConfig = unknown>(
     projectId: executionScope.projectId,
     userId: executionScope.userId,
     scope: executionScope,
+    billing,
     alreadyScopedCache: options.alreadyGoverned === true,
     cwd,
     outdir: finalOutdir,
@@ -412,6 +547,7 @@ export function createPluginContextV3<TConfig = unknown>(
     eventBus: enrichedPlatform.eventBus,
     logger: enrichedPlatform.logger,
     cleanupStack,
+    waitUntilPromises,
   });
 
   // 7. Assemble full context
@@ -454,7 +590,9 @@ export function createPluginContextV3<TConfig = unknown>(
 
   return {
     context,
+    billing,
     cleanupStack,
+    waitUntilPromises,
     requestId,
     traceId,
     spanId,

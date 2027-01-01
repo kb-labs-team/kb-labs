@@ -140,6 +140,10 @@ export default defineWebSocket<unknown, ClientMessage, ServerMessage>({
             stopped: payload.stopped,
             seq: payload.seq,
             turn: payload.turn,
+            ...(payload.stopReasonCode !== undefined ? { stopReasonCode: payload.stopReasonCode } : {}),
+            ...(payload.errorEnvelope !== undefined ? { errorEnvelope: payload.errorEnvelope } : {}),
+            ...(payload.resumable !== undefined ? { resumable: payload.resumable } : {}),
+            ...(payload.tracePersisted !== undefined ? { tracePersisted: payload.tracePersisted } : {}),
           },
           timestamp: Date.now(),
         } satisfies RunCompletedMessage).catch((err) => {

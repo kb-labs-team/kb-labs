@@ -6,6 +6,7 @@ export interface StudioAccess {
   canViewMarketplace: boolean;
   canManageMarketplaceTrust: boolean;
   canViewPlatform: boolean;
+  canViewQuotas?: boolean;
   canViewMcp: boolean;
   canViewUsers: boolean;
   canViewInvites: boolean;
@@ -38,6 +39,7 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
       has(PERMISSIONS.PLATFORM_SETTINGS_WRITE));
   const canManageMarketplaceTrust = authenticated && has(PERMISSIONS.MARKETPLACE_TRUST);
   const canViewPlatform = authenticated && has('platform-settings:read');
+  const canViewQuotas = authenticated && (isLocalOperator || has(PERMISSIONS.QUOTAS_READ));
   const canViewMcp = canViewPlatform || (authenticated && has('plugins:write'));
   const canViewUsers = authenticated && !isMachine && has('users:read');
   const canViewInvites = authenticated && !isMachine && has('invites:read');
@@ -59,6 +61,7 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
   return {
     canAdminister:
       canViewPlatform ||
+      canViewQuotas ||
       canViewMcp ||
       canViewUsers ||
       canViewInvites ||
@@ -67,6 +70,7 @@ export function getStudioAccess(auth: AuthState): StudioAccess {
     canViewMarketplace,
     canManageMarketplaceTrust,
     canViewPlatform,
+    canViewQuotas,
     canViewMcp,
     canViewUsers,
     canViewInvites,

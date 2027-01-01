@@ -663,6 +663,7 @@ export async function createHostConfig(
             KB_PLATFORM_ROOT: ctx.platformRoot,
             KB_DEPLOYMENT_MODE: settings.auth === "off" ? "local" : "secured",
             KB_MCP_AUTH_MODE: settings.auth === "off" ? "local" : "secured",
+            KB_TENANT_DEFAULT_TIER: process.env.KB_TENANT_DEFAULT_TIER ?? (settings.auth === "off" ? "enterprise" : "pro"),
             KB_MCP_LOCAL_AUTH: localMcpAuth,
             KB_STATE_DAEMON_URL: stateDaemonUrl!,
             KB_GATEWAY_URL: gatewayAddress,

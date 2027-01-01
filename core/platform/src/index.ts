@@ -537,7 +537,8 @@ export * from './plugin-activity.js';
 
 export * from './analytics-read-host.js';
 
-export type { UsagePricingConfig, LLMTokenRates, EmbeddingTokenRates, PricingSource } from './usage-pricing.js';
+export type { UsagePricingConfig, LLMTokenRates, EmbeddingTokenRates, PricingSource, ResolvedLlmFemtoRates, ResolvedEmbeddingFemtoRate } from './usage-pricing.js';
+export { resolveLlmFemtoRates, resolveEmbeddingFemtoRate } from './usage-pricing.js';
 
 export type { IPluginAnalytics } from './adapters/analytics.js';
 
@@ -554,3 +555,5 @@ export {
   filterPlatformSecretEnv,
   filterSensitiveHostEnv,
 } from './sandbox-env.js';
+
+export * from './quotas/index.js';

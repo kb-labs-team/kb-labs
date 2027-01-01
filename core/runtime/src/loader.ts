@@ -1372,8 +1372,14 @@ export async function initPlatform(
       };
 
       // Build per-adapter config passed to assemblePlatform via hook.
+      const embeddingsOptions = (adapterOptions.embeddings ?? {}) as { model?: string };
       const platformAssemblyConfig: Partial<Record<string, unknown>> = {};
-      platformAssemblyConfig.embeddings = { _pricing: core.pricing };
+      platformAssemblyConfig.embeddings = {
+        _pricing: core.pricing,
+        ...(typeof embeddingsOptions.model === 'string' && embeddingsOptions.model.trim()
+          ? { model: embeddingsOptions.model.trim() }
+          : {}),
+      };
       if (platform.isReal('llm')) {
         platformAssemblyConfig.llm = {
           _pricing: core.pricing,

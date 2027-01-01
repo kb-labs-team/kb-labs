@@ -42,6 +42,8 @@ import {
   useLLM,
   useAnalytics,
   useLogger,
+  useQuotas,
+  type ErrorEnvelope,
   type LLMMessage,
 } from '@kb-labs/sdk';
 import { AGENT_ANALYTICS_EVENTS, publicAssistantText } from '../../contracts/index.js';
@@ -51,6 +53,7 @@ import type { AgentSDK, IAgentRunner } from '../../sdk/index.js';
 import { RuntimeEngine } from '../../runtime/index.js';
 import { SessionArtifactStore } from '../../store/index.js';
 import { LinearExecutionLoop } from '../execution/linear-execution-loop.js';
+import { createApproachingQuotaTracker, type QuotaExceededHookPayload } from '../execution/quota-helpers.js';
 import { createDefaultRunEvaluator } from '../execution/default-run-evaluator.js';
 import { MiddlewarePipeline } from '../middleware/pipeline.js';
 import { ToolManager, resolveRequiredToolRbacPermission } from '../tools/tool-manager.js';
@@ -646,6 +649,20 @@ export class SDKAgentRunner implements IAgentRunner {
           }).catch(() => null),
       } : undefined,
       toolLoading,
+      (() => {
+        const quotas = useQuotas();
+        const tracker = createApproachingQuotaTracker(80);
+        return async () => {
+          try {
+            const status = await quotas.getStatus({ projectId: this.config.projectId });
+            if (tracker.shouldNotify(status) && status) {
+              await pipeline.onApproachingQuota(run, status);
+            }
+          } catch {
+            // Quota status polling is advisory and must not break execution.
+          }
+        };
+      })(),
     );
 
     // Enrich observability with budget + workspace for agent:start trace event
@@ -704,7 +721,22 @@ export class SDKAgentRunner implements IAgentRunner {
       run.meta.set('agent', 'finalAnswer', output.answer);
     }
 
-    await pipeline.onStop(run, output.reasonCode);
+    const quotaExceeded = run.meta.get<QuotaExceededHookPayload>('quota', 'exceeded');
+    const outputErrorEnvelope =
+      (output.metadata?.['errorEnvelope'] as ErrorEnvelope | undefined) ?? quotaExceeded?.envelope;
+    const isQuotaExceeded = output.reasonCode === 'quota_exceeded';
+
+    if (isQuotaExceeded && quotaExceeded) {
+      await pipeline.onQuotaExceeded(run, quotaExceeded);
+    }
+
+    await pipeline.onStop(
+      run,
+      output.reasonCode,
+      isQuotaExceeded || outputErrorEnvelope
+        ? { reasonCode: output.reasonCode, errorEnvelope: outputErrorEnvelope }
+        : undefined,
+    );
     if (output.success) {
       await pipeline.onComplete(run);
     }
@@ -731,6 +763,9 @@ export class SDKAgentRunner implements IAgentRunner {
       iterations: run.iteration,
       tokensUsed: this.totalTokens,
       sessionId: this.config.sessionId,
+      stopReasonCode: output.reasonCode,
+      ...(outputErrorEnvelope ? { errorEnvelope: outputErrorEnvelope } : {}),
+      ...(isQuotaExceeded ? { resumable: true, error: outputErrorEnvelope?.message ?? output.answer } : {}),
       fileChanges: fileChanges.length > 0 ? fileChanges : undefined,
       metrics: {
         stopReasonCode: output.reasonCode,

@@ -13,7 +13,7 @@
  */
 
 import * as React from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { WILDCARD_PERMISSION } from '@kb-labs/core-contracts';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { normalizeStudioFailure } from '@kb-labs/studio-federation';
@@ -32,6 +32,7 @@ import {
   UISkeletonTable,
   UISpace,
   UITable,
+  UITabs,
   UITag,
 } from '@kb-labs/studio-ui-kit';
 import { useAuth } from '../auth/auth-provider.js';
@@ -40,6 +41,7 @@ import { authClient } from '../auth/shared-client.js';
 import { DataSourcesContext } from '../providers/data-sources-provider.js';
 import { useProjectContext } from '../providers/project-context-provider.js';
 import type { RoleRecord } from './admin-roles-page.js';
+import { ProjectQuotasTab } from './project-quotas-tab.js';
 import styles from './project-access-page.module.css';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -103,9 +105,11 @@ function isExcludedMember(member: ProjectAccessMember): boolean {
 
 function ProjectAccessContent() {
   const params = useParams<{ projectId?: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const projectCtx = useProjectContext();
   const auth = useAuth();
   const { t } = useLocale();
+  const activeTab = searchParams.get('tab') === 'quotas' ? 'quotas' : 'access';
 
   const targetProjectId = params.projectId ?? projectCtx.projectId;
   const sources = React.useContext(DataSourcesContext);
@@ -377,6 +381,28 @@ function ProjectAccessContent() {
           'Visibility, explicit role overrides, and membership exclusions for {projectId}.',
         )}
       />
+
+      <UIBox mb={4}>
+        <UITabs
+          activeKey={activeTab}
+          onChange={(key) => {
+            if (key === 'quotas') {
+              setSearchParams({ tab: 'quotas' });
+            } else {
+              setSearchParams({});
+            }
+          }}
+          items={[
+            { key: 'access', label: t('projects.access.tabAccess', undefined, 'Access'), children: null },
+            { key: 'quotas', label: t('projects.access.tabQuotas', undefined, 'Quotas'), children: null },
+          ]}
+        />
+      </UIBox>
+
+      {activeTab === 'quotas' ? (
+        <ProjectQuotasTab projectId={targetProjectId} />
+      ) : (
+        <>
 
       {error && (
         <UIBox mb={4}>
@@ -747,6 +773,8 @@ function ProjectAccessContent() {
               ]}
             />
           )}
+        </>
+      )}
         </>
       )}
     </UIPage>

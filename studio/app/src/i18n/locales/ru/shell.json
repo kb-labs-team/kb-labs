@@ -334,6 +334,7 @@
       "sessions": "Сессии",
       "changePassword": "Пароль",
       "password": "Пароль",
+      "usageAndLimits": "Мои лимиты и расход",
       "projectAccess": "Доступ к проекту"
     },
     "observabilityTabs": {

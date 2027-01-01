@@ -24,7 +24,7 @@ import type {
   SnapshotGarbageCollectRequest,
   SnapshotGarbageCollectInfo,
 } from '@kb-labs/plugin-contracts';
-import type { IWorkflowEngine } from '@kb-labs/core-platform';
+import type { BillingContext, IWorkflowEngine } from '@kb-labs/core-platform';
 import type { IProcessExecutor, ProcessExecutionIdentity } from '@kb-labs/core-platform/adapters';
 
 import { createLifecycleAPI } from './lifecycle.js';
@@ -59,7 +59,7 @@ export {
   EVENT_PUBLISHER_UNAVAILABLE_CODE,
   EventPublisherUnavailableError,
 } from './events.js';
-export { createInvokeAPI, createNoopInvokeAPI } from './invoke.js';
+export { createInvokeAPI, createNoopInvokeAPI, readBillingContextFromInvokeOptions } from './invoke.js';
 export { createWorkflowsAPI, createNoopWorkflowsAPI } from './workflows.js';
 export { createJobsAPI, createNoopJobsAPI } from './jobs.js';
 export { createCronAPI, createNoopCronAPI } from './cron.js';
@@ -72,7 +72,7 @@ export type {
   DomainEventPublisherFn,
   EventEmitterFn,
 } from './events.js';
-export type { PluginInvokerFn } from './invoke.js';
+export type { PluginInvokerFn, InvokeOptionsWithBilling } from './invoke.js';
 
 export interface CreatePluginAPIOptions {
   pluginId: string;
@@ -81,6 +81,7 @@ export interface CreatePluginAPIOptions {
   projectId?: string;
   userId?: string;
   scope?: ExecutionScope;
+  billing?: BillingContext;
   alreadyScopedCache?: boolean;
   cwd: string;
   outdir: string;
@@ -137,6 +138,7 @@ export interface CreatePluginAPIOptions {
     warn?: (message: string, meta?: Record<string, unknown>) => void;
   };
   cleanupStack: Array<CleanupFn>;
+  waitUntilPromises?: Array<Promise<unknown>>;
 }
 
 /**
@@ -150,6 +152,7 @@ export function createPluginAPI(options: CreatePluginAPIOptions): PluginAPI {
     projectId,
     userId,
     scope,
+    billing,
     alreadyScopedCache,
     cwd,
     outdir,
@@ -170,10 +173,11 @@ export function createPluginAPI(options: CreatePluginAPIOptions): PluginAPI {
     eventBus,
     logger,
     cleanupStack,
+    waitUntilPromises,
   } = options;
 
   return {
-    lifecycle: createLifecycleAPI(cleanupStack),
+    lifecycle: createLifecycleAPI(cleanupStack, waitUntilPromises),
     state: createStateAPI({ pluginId, tenantId, projectId, userId, scope, alreadyScopedCache, cache }),
     artifacts: createArtifactsAPI({ outdir }),
     shell: createShellAPI({ permissions, pluginId, cwd, processExecutor, processIdentity, signal }),
@@ -189,6 +193,7 @@ export function createPluginAPI(options: CreatePluginAPIOptions): PluginAPI {
           permissions,
           pluginId,
           invoker: pluginInvoker,
+          billing,
           auditTargetExecution: async ({ method, target, targetPluginId }) => {
             await emitTargetExecutionAudit(
               {

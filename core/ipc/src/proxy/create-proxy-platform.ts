@@ -9,13 +9,14 @@
  */
 
 import type { ITransport } from '../transport/transport.js';
-import type { IPlatformAdapters } from '@kb-labs/core-platform';
+import type { IPlatformAdapters, IQuotasClient } from '@kb-labs/core-platform';
 import type { ILogger } from '@kb-labs/core-platform/adapters';
 import { LLMProxy } from './llm-proxy.js';
 import { EmbeddingsProxy } from './embeddings-proxy.js';
 import { StorageProxy } from './storage-proxy.js';
 import { EventBusProxy } from './event-bus-proxy.js';
 import { LoggerProxy } from './logger-proxy.js';
+import { QuotasHostProxy } from './quotas-host-proxy.js';
 import { platformAdapterTransportPolicy } from '../ipc/adapter-contract.js';
 
 export interface CreateProxyPlatformOptions {
@@ -44,7 +45,7 @@ export interface CreateProxyPlatformOptions {
  */
 export function createProxyPlatform(
   options: CreateProxyPlatformOptions
-): IPlatformAdapters {
+): IPlatformAdapters & { readonly quotas: IQuotasClient } {
   const { transport } = options;
   const logger = options.logger ?? new LoggerProxy(transport);
   const websocket = platformAdapterTransportPolicy.websocket.proxy(transport);
@@ -59,6 +60,8 @@ export function createProxyPlatform(
   const kvStore = platformAdapterTransportPolicy.kvStore.proxy(transport);
   const config = platformAdapterTransportPolicy.config.proxy(transport);
   const mcp = platformAdapterTransportPolicy.mcp.proxy(transport);
+  const notifier = platformAdapterTransportPolicy.notifier.proxy(transport);
+  const quotas = new QuotasHostProxy(transport);
 
   // EventBus: bidirectional proxy — subscribe/publish across process boundary
   const eventBus = new EventBusProxy(transport);
@@ -81,7 +84,7 @@ export function createProxyPlatform(
   };
 
   // Return strict IPlatformAdapters — compile error if field missing
-  return {
+  const platformAdapters = {
     logger,
     activityHost: platformAdapterTransportPolicy.activityHost.proxy(transport),
     analyticsReadHost: platformAdapterTransportPolicy.analyticsReadHost.proxy(transport),
@@ -99,6 +102,12 @@ export function createProxyPlatform(
     kvStore,
     logs,
     mcp,
+    notifier,
     processExecutor: undefined,
   } satisfies IPlatformAdapters;
+
+  return {
+    ...platformAdapters,
+    quotas,
+  };
 }

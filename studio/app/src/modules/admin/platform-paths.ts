@@ -7,6 +7,7 @@ export const PLATFORM_ADMIN_PATHS = {
   CONFIGURATION: '/admin/platform/configuration',
   API_ROUTES: '/admin/api-routes',
   APPS: '/admin/platform/apps',
+  QUOTAS: '/admin/platform/quotas',
   CONNECTIONS: '/admin/platform/connections',
   UPDATES: '/admin/updates',
 } as const;

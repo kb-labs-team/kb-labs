@@ -345,4 +345,126 @@ describe('QueuedLLM', () => {
       ).rejects.toThrow('Underlying LLM does not support chatWithTools');
     });
   });
+
+  describe('beforeUpstreamAttempt dispatch fence', () => {
+    it('forwards beforeUpstreamAttempt and enables requireZeroLiabilityForRetry on complete()', async () => {
+      const hook = vi.fn(async (_attempt: number) => {});
+      await queuedLLM.complete('Hello', { beforeUpstreamAttempt: hook });
+
+      expect(enqueueCall!.beforeUpstreamAttempt).toBe(hook);
+      expect(enqueueCall!.requireZeroLiabilityForRetry).toBe(true);
+    });
+
+    it('forces requireZeroLiabilityForRetry=true when beforeUpstreamAttempt is set even if explicitly false', async () => {
+      const hook = vi.fn(async (_attempt: number) => {});
+      await queuedLLM.complete('Hello', {
+        beforeUpstreamAttempt: hook,
+        requireZeroLiabilityForRetry: false,
+      });
+
+      expect(enqueueCall!.beforeUpstreamAttempt).toBe(hook);
+      expect(enqueueCall!.requireZeroLiabilityForRetry).toBe(true);
+    });
+
+    it('invokes beforeUpstreamAttempt(1) after permit acquisition and before stream(), releasing on throw', async () => {
+      const events: string[] = [];
+      tryAcquireMock.mockImplementationOnce(async () => {
+        events.push('acquire');
+        return {
+          allowed: true,
+          release: async () => {
+            events.push('release');
+          },
+        };
+      });
+      mockLLM.stream = vi.fn(async function* () {
+        events.push('stream');
+        yield 'chunk1';
+      });
+
+      const chunks: string[] = [];
+      for await (const chunk of queuedLLM.stream('Hello', {
+        beforeUpstreamAttempt: async (attempt) => {
+          events.push(`fence:${attempt}`);
+        },
+      })) {
+        chunks.push(chunk);
+      }
+
+      expect(chunks).toEqual(['chunk1']);
+      expect(events).toEqual(['acquire', 'fence:1', 'stream', 'release']);
+
+      const fenceErr = new Error('KB_QUOTA_EXCEEDED');
+      mockLLM.stream = vi.fn(async function* () {
+        yield 'never';
+      });
+      tryAcquireRelease.mockClear();
+      await expect(async () => {
+        for await (const _chunk of queuedLLM.stream('Hello', {
+          beforeUpstreamAttempt: async () => {
+            throw fenceErr;
+          },
+        })) {
+          // unreachable
+        }
+      }).rejects.toBe(fenceErr);
+      expect(mockLLM.stream).not.toHaveBeenCalled();
+      expect(tryAcquireRelease).toHaveBeenCalledTimes(1);
+    });
+
+    it('invokes beforeUpstreamAttempt(1) after permit acquisition and before chatWithTools(), releasing on throw', async () => {
+      const events: string[] = [];
+      tryAcquireMock.mockImplementationOnce(async () => {
+        events.push('acquire');
+        return {
+          allowed: true,
+          release: async () => {
+            events.push('release');
+          },
+        };
+      });
+      mockLLM.chatWithTools = vi.fn(async () => {
+        events.push('chatWithTools');
+        return {
+          content: 'Tool response',
+          model: 'gpt-4o',
+          usage: { promptTokens: 20, completionTokens: 10 },
+          toolCalls: [],
+        };
+      });
+
+      await queuedLLM.chatWithTools(
+        [{ role: 'user', content: 'Hello' }],
+        {
+          tools: [],
+          model: 'gpt-4o',
+          beforeUpstreamAttempt: async (attempt) => {
+            events.push(`fence:${attempt}`);
+          },
+        }
+      );
+
+      expect(events).toEqual(['acquire', 'fence:1', 'chatWithTools', 'release']);
+
+      const fenceErr = new Error('KB_QUOTA_EXCEEDED');
+      mockLLM.chatWithTools = vi.fn(async () => {
+        throw new Error('should not be called');
+      });
+      tryAcquireRelease.mockClear();
+      await expect(
+        queuedLLM.chatWithTools(
+          [{ role: 'user', content: 'Hello' }],
+          {
+            tools: [],
+            model: 'gpt-4o',
+            beforeUpstreamAttempt: async () => {
+              throw fenceErr;
+            },
+          }
+        )
+      ).rejects.toBe(fenceErr);
+      expect(mockLLM.chatWithTools).not.toHaveBeenCalled();
+      expect(tryAcquireRelease).toHaveBeenCalledTimes(1);
+    });
+  });
 });

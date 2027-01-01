@@ -1125,6 +1125,12 @@ custom_checks:
     scope: workspace
     fast: true
 
+  - name: adapter-billing-context
+    run: node scripts/checks/check-adapter-billing-context.mjs
+    on: [check]
+    scope: workspace
+    fast: true
+
   - name: local-workflow-script-references
     run: node .kb/workflows/scripts/check-local-script-references.mjs 1>&2
     on: [check]
