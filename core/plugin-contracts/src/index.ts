@@ -23,6 +23,7 @@ export type {
 } from "./host-context.js";
 
 // WebSocket types
+export { webSocketFramePrefix, webSocketFrameTopic } from './ws-types.js';
 export type {
   WSMessage,
   WSSender,
@@ -411,6 +412,10 @@ export type {
   StudioPanelProps,
   StudioAttention,
   StudioAttentionModule,
+  StudioSurfaceProvider,
+  StudioSurfacePlacement,
+  StudioSurfaceEntry,
+  StudioSurfaceDescriptor,
   StudioPluginEntryV2,
   StudioRegistryV2,
   SupportedStudioLocale,

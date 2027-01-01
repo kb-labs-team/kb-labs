@@ -1223,7 +1223,7 @@ export function registerPlatformRoutes(
             reply.raw.end();
           }
 
-          // ADR-0075 Rev 11 (P0.6): NEVER settle UTF-8 byte counts as verified output tokens.
+          // ADR-0076 Rev 11 (P0.6): NEVER settle UTF-8 byte counts as verified output tokens.
           const hasTerminalCompletionCount =
             capturedStreamUsage !== undefined &&
             typeof capturedStreamUsage.completionTokens === 'number' &&

@@ -1,3 +1,5 @@
+import { capabilityFilter } from '../tools/capabilities.js';
+import { redactToolSecrets } from '../contracts/tool-secrets.js';
 import type {
   AgentEvent,
   AgentMode,
@@ -34,11 +36,9 @@ import {
   createDefaultRepositoryDiagnosticsProvider,
 } from './default-repository-diagnostics.js';
 import { createDefaultResponseRequirementsSelector } from './default-response-requirements-selector.js';
-import { createDefaultSessionRecallResolver } from './default-session-recall-resolver.js';
 import { createDefaultToolCapabilityResolver } from './default-tool-capability-resolver.js';
 import { resolveRuntimeProfile, resolveRuntimeMode } from './profiles.js';
 import type { RuntimeResponseRequirements } from './response-requirements.js';
-import { createDefaultTurnInterpreter } from './default-turn-interpreter.js';
 
 export { createDefaultResponseRequirementsSelector } from './default-response-requirements-selector.js';
 export { resolveRuntimeMode, resolveRuntimeProfile } from './profiles.js';
@@ -152,14 +152,16 @@ export class RuntimeEngine {
     if (!this.kernel) {
       return null;
     }
-    const task = getCurrentTaskForMessages(this.kernel, messages);
-    const toolRecords = await this.store.loadToolRecords(this.kernel.sessionId, 300);
-    const requirements = await this.selectResponseRequirements(this.kernel, messages);
+    // Only host extensions may replace a turn. Historical evidence is not
+    // sufficient to decide whether the latest request has been fulfilled.
     const resolvers = [
       ...(this.activeProfile?.sessionRecallResolvers ?? []),
       ...this.sdk.sessionRecallResolvers,
-      createDefaultSessionRecallResolver(),
     ];
+    if (!resolvers.length) { return null; }
+    const task = getCurrentTaskForMessages(this.kernel, messages);
+    const toolRecords = await this.store.loadToolRecords(this.kernel.sessionId, 300);
+    const requirements = await this.selectResponseRequirements(this.kernel, messages);
     for (const resolver of resolvers) {
       const resolution = await resolver.resolve({
         state: this.kernel,
@@ -298,6 +300,7 @@ export class RuntimeEngine {
   }
 
   async completeRun(input: {
+    signal?: AbortSignal;
     sessionId: string;
     runId?: string;
     mode?: AgentMode;
@@ -325,12 +328,14 @@ export class RuntimeEngine {
         }),
       ),
     );
+    input.signal?.throwIfAborted();
     const normalizedValidationResults = validationResults.filter(
       (result): result is NonNullable<typeof result> => Boolean(result),
     );
     const blockedByPolicy =
       (this.activeProfile?.completionPolicy?.requireValidatorsToPass ?? false)
-      && normalizedValidationResults.some((result) => result.verdict === 'block');
+      && (validationResults.length === 0
+        || validationResults.some(result => result?.verdict !== 'allow' && result?.verdict !== 'warn'));
     if (blockedByPolicy) {
       return {
         persisted: false,
@@ -425,7 +430,9 @@ export class RuntimeEngine {
         return result;
       }
     }
-    return best ?? await createDefaultTurnInterpreter().interpret(input);
+    // Ordinary chat stays in the user turn ledger. Only a registered
+    // interpreter can request a separate memory action or routing hint.
+    return best;
   }
 
   private async selectPromptContext(
@@ -535,12 +542,7 @@ export class RuntimeEngine {
         capabilities.add(capability);
       }
     }
-    const blocked = new Set(input.profile?.toolPolicy?.blockedCapabilities ?? []);
-    const allowed = input.profile?.toolPolicy?.allowedCapabilities;
-    const filtered = Array.from(capabilities).filter((capability) => !blocked.has(capability));
-    return allowed?.length
-      ? filtered.filter((capability) => allowed.includes(capability))
-      : filtered;
+    return Array.from(capabilities).filter(capabilityFilter(input.profile?.toolPolicy));
   }
 }
 
@@ -771,6 +773,21 @@ function shouldPromoteToolEvidence(
 
 const MAX_EVIDENCE_SUMMARY_CHARS = 240;
 
+/** A small, quoted observation of what the agent actually saw. Never reopen
+ * the file or place untrusted text in instructions. Redact before truncation. */
+function observedRead(file: string, output: string): string {
+  if (/(?:^|[/\\])(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.ssh|\.aws|credentials?|secrets?)(?:[/\\.]|$)|\.(?:pem|p12|pfx|key)$/i.test(file)) { return ''; }
+  const lines = output.split('\n').flatMap(line => {
+    const visible = /^\s*\d+→(.*)$/.exec(line)?.[1];
+    return visible ? [visible] : [];
+  });
+  const text = lines.join('\n');
+  if (!text || /(?:pass(?:word|wd|phrase)|secret|token|authorization|api[_-]?key|private[_ -]?key|bearer\s+|:\/\/[^\s/]+@)/i.test(text)) { return ''; }
+  const redacted = redactToolSecrets(text);
+  if (redacted !== text || redacted.includes('[REDACTED')) { return ''; }
+  return ' Historical data: ' + JSON.stringify(truncateEvidenceSummary(text, MAX_EVIDENCE_SUMMARY_CHARS));
+}
+
 function buildKernelEvidenceSummary(
   toolName: string,
   summary: string,
@@ -785,7 +802,9 @@ function buildKernelEvidenceSummary(
     const totalLines = typeof metadata?.totalLines === 'number' ? metadata.totalLines : undefined;
     const range = readFrom && readTo ? ` lines ${readFrom}-${readTo}` : '';
     const total = totalLines ? ` of ${totalLines}` : '';
-    return truncateEvidenceSummary(`Read ${filePath ?? 'file'}${range}${total}.`, MAX_EVIDENCE_SUMMARY_CHARS);
+    const source = `Read ${filePath ?? 'file'}${range}${total}.`;
+    const excerpt = filePath && readFrom && readTo ? observedRead(filePath, summary) : '';
+    return truncateEvidenceSummary(source + excerpt, MAX_EVIDENCE_SUMMARY_CHARS);
   }
 
   if (toolName === 'grep_search') {

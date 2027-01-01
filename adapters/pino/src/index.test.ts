@@ -3,6 +3,29 @@ import { LogRingBuffer, manifest, PinoLoggerAdapter } from './index.js';
 import type { LogLevel } from '@kb-labs/sdk/adapters';
 
 describe('PinoLoggerAdapter', () => {
+  // case: S-378.8
+  it.each([
+    ['info', ['info', 'warn']],
+    ['debug', ['debug', 'info', 'warn']],
+    ['silent', []],
+  ] as const)('uses the effective %s threshold for history and live delivery', async (level, expected) => {
+    vi.stubEnv('KB_LOG_LEVEL', level);
+    try {
+      const logger = new PinoLoggerAdapter({ level: 'trace', streaming: { enabled: true } });
+      const delivered: LogLevel[] = [];
+      logger.onLog(record => { delivered.push(record.level); });
+      const child = logger.child({ serviceId: 'state-daemon' });
+      child.debug('poll');
+      logger.info('business');
+      child.warn('degraded');
+      await logger.flush();
+      expect(delivered).toEqual(expected);
+      expect(logger.getLogBuffer()?.query().map(record => record.level).sort()).toEqual(expected);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('includes child bindings in onLog records', () => {
     const logger = new PinoLoggerAdapter({ level: 'debug' });
     const callback = vi.fn();
@@ -43,7 +66,7 @@ describe('PinoLoggerAdapter', () => {
   });
 
   it('waits for asynchronous logger extensions before resolving flush', async () => {
-    const logger = new PinoLoggerAdapter({ level: 'fatal' });
+    const logger = new PinoLoggerAdapter({ level: 'info' });
     let beginDelivery: () => void = () => {};
     let finishDelivery: () => void = () => {};
     const started = new Promise<void>((resolve) => { beginDelivery = resolve; });
@@ -132,7 +155,7 @@ describe('PinoLoggerAdapter', () => {
   });
 
   it('redacts sensitive fields in onLog extension records including nested objects', () => {
-    const logger = new PinoLoggerAdapter({ level: 'fatal' });
+    const logger = new PinoLoggerAdapter({ level: 'info' });
     const received: Array<Record<string, unknown>> = [];
     logger.onLog((record) => {
       received.push(record.fields);

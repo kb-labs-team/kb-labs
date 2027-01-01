@@ -1,4 +1,4 @@
-// Package quotas implements real binary-backed Go Journey suites for ADR-0075
+// Package quotas implements real binary-backed Go Journey suites for ADR-0076
 // hierarchical adapter quotas, exact femto_usd ledger conservation, 3-commit
 // dispatch fencing, all-10-surface capacity guards, alert outbox delivery,
 // and Agents quota stop/cleanup semantics.

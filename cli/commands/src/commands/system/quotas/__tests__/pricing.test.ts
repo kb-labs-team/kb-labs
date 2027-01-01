@@ -41,12 +41,12 @@ function getCmd(name: string) {
   return cmd;
 }
 
-describe('kb quotas pricing CLI (S-488.3)', () => {
+describe('kb quotas pricing CLI (S-505.3)', () => {
   beforeEach(() => {
     mockRequest.mockReset();
   });
 
-  // case: S-488.3
+  // case: S-505.3
   it('lists, validates flags, and dry-run resets pricing tariffs via .run()', async () => {
     mockRequest.mockResolvedValueOnce({
       catalogRevision: '1',

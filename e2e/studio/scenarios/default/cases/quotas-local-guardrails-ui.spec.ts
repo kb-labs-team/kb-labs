@@ -20,7 +20,7 @@ async function expectNoHorizontalOverflow(page: Page, context: string) {
   expect(overflow.scrollWidth, `Horizontal overflow on ${context}`).toBeLessThanOrEqual(overflow.clientWidth + 1);
 }
 
-test('local Quotas & Limits empty and opt-in guardrail states across responsive viewports, Light/Dark, EN/RU, and Platform apps hidden @S-486.13', async ({ page }) => {
+test('local Quotas & Limits empty and opt-in guardrail states across responsive viewports, Light/Dark, EN/RU, and Platform apps hidden @S-503.13', async ({ page }) => {
   const viewports = [
     { name: 'desktop', width: 1440, height: 900 },
     { name: 'tablet', width: 834, height: 1112 },

@@ -7,6 +7,16 @@
 .workspace:has(.inspector) {
   grid-template-columns: minmax(0, 1.5fr) minmax(270px, .8fr);
 }
+.workspace:has(.inspector:has(.surfaceSlot)) {
+  grid-template-columns: minmax(0, 1.15fr) minmax(380px, 1fr);
+}
+.surfaceSlot {
+  margin-top: 14px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+}
 .list, .inspector {
   min-width: 0;
   border: 1px solid var(--border-primary);

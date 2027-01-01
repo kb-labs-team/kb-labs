@@ -20,6 +20,7 @@ import { NodesAdminPage } from './modules/admin/nodes-admin-page';
 import { ApiRoutesPage } from './modules/admin/api-routes-page';
 import { PLATFORM_ADMIN_PATHS } from './modules/admin/platform-paths';
 import { RegistryV2Provider, useRegistryV2 } from './providers/registry-v2-provider';
+import { StudioSurfaceHostProvider } from './providers/surface-host-provider';
 import { CommandPaletteProvider, useCommandPalette } from './providers/command-palette-provider';
 import { PendingRequests } from './modules/activity/pending-requests';
 import { useActivityNavigation } from './modules/activity/use-activity-navigation';
@@ -700,11 +701,13 @@ function Layout() {
 
   return (
     <RegistryV2Provider projectId={projectId}>
-      <CommandPaletteProvider>
-        <ShellBackProvider>
-          <LayoutContent />
-        </ShellBackProvider>
-      </CommandPaletteProvider>
+      <StudioSurfaceHostProvider>
+        <CommandPaletteProvider>
+          <ShellBackProvider>
+            <LayoutContent />
+          </ShellBackProvider>
+        </CommandPaletteProvider>
+      </StudioSurfaceHostProvider>
     </RegistryV2Provider>
   );
 }

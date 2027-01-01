@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/studio-app/pages/admin-quotas-page
  *
- * Quotas & Limits Hub (`/admin/platform/quotas`) implementing ADR-0075 (Rev 10):
+ * Quotas & Limits Hub (`/admin/platform/quotas`) implementing ADR-0076 (Rev 10):
  *   - 6 UI states: loading, empty (calm local usage), populated, partial failure
  *     (unpriced calls), degraded (volatile KV warning), error (with Retry).
  *   - 4-tier scope filter (Installation when operator/local, Organization,

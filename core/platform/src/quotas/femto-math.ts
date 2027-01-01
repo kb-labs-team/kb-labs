@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/core-platform/quotas/femto-math
  *
- * Exact `bigint` `femto_usd` arithmetic for ADR-0075 (Rev 10).
+ * Exact `bigint` `femto_usd` arithmetic for ADR-0076 (Rev 10).
  * Scale: 1 USD = 10^9 nano_usd = 10^15 femto_usd (1 nano_usd = 1_000_000 femto_usd).
  * Zero floating-point multiplication is permitted in financial paths.
  */
@@ -264,7 +264,7 @@ function maxBigInt(...values: Array<bigint | undefined>): bigint {
 
 /**
  * Compute conservative worst-case hold in `femto_usd` over a post-redaction
- * serialized provider request (ADR-0075 §4).
+ * serialized provider request (ADR-0076 §4).
  *
  * - Never uses approximate char/3.5 heuristics.
  * - Uses `exactTokenizerInputTokens` when provided.

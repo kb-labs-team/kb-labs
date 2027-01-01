@@ -2,7 +2,7 @@
  * @module @kb-labs/gateway-app/llm/budget-guard
  *
  * Quota governance helpers for AI Gateway and Unified Platform API routes
- * (ADR-0075 Rev 10). Replaces the legacy KV `$25/day` / `500k tokens/day` /
+ * (ADR-0076 Rev 10). Replaces the legacy KV `$25/day` / `500k tokens/day` /
  * flat `$0.01/1K` budget guard with authoritative `QuotaGovernanceEngine`
  * reservations, billing-context attribution, and fail-closed `platform.llm`
  * model grant enforcement.
@@ -85,7 +85,7 @@ export interface BuildGatewayBillingContextOptions {
 }
 
 /**
- * Build canonical ADR-0075 `BillingContext` from verified gateway auth context.
+ * Build canonical ADR-0076 `BillingContext` from verified gateway auth context.
  *
  * - Project-bound `platform-app`: `app:<id> (prj:<projectId>) -> project -> tenant -> installation`
  * - Org-wide `_platform` `platform-app`: `app:<id> (prj:_org) -> tenant -> installation`

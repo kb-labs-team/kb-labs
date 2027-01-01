@@ -2,7 +2,7 @@
  * @module @kb-labs/core-platform/quotas/scope-keys
  *
  * Canonical 5-part composite scope keys, UTC window bucket keys, UTC reset
- * timestamps, and hierarchy resolution chains (ADR-0075 §2 & §6).
+ * timestamps, and hierarchy resolution chains (ADR-0076 §2 & §6).
  */
 
 import type { BillingContext, QuotaScopeType, QuotaWindow } from './types.js';
@@ -32,7 +32,7 @@ function validateSegment(value: string, name: string): string {
 }
 
 /**
- * Normalize a scope coordinate to canonical ADR-0075 §2 rules:
+ * Normalize a scope coordinate to canonical ADR-0076 §2 rules:
  * - `installation`: `ten:'_all'`, `prj:'_all'`, `id:'_all'`
  * - `tenant`, `project_default`: `prj:'_org'`
  * - `app` with `_platform`/`_org` projectId: `prj:'_org'`
@@ -125,7 +125,7 @@ function pad2(n: number): string {
 }
 
 /**
- * Build canonical UTC window bucket key for a quota window (ADR-0075 §2).
+ * Build canonical UTC window bucket key for a quota window (ADR-0076 §2).
  */
 export function buildUtcWindowBucketKey(
   window: QuotaWindow,

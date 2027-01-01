@@ -410,7 +410,7 @@ describe('Quota hooks, ExecutionLoop, resumability metadata, and safe terminal s
     expect(turn?.error?.code).toBe('KB_QUOTA_EXCEEDED');
   });
 
-  it('settles run safely with tracePersisted: false when storage.stored_bytes is 100% (S-486.15)', async () => {
+  it('settles run safely with tracePersisted: false when storage.stored_bytes is 100% (S-503.15)', async () => {
     const storageEnvelope = createQuotaExceededEnvelope(
       makeQuotaDetails({ resource: 'storage', metric: 'storage.stored_bytes', window: 'gauge' }),
       { message: 'Storage quota exceeded' },

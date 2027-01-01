@@ -55,10 +55,10 @@ type ProductIO struct {
 // ProductResult contains the compiled InstallRequest and the chosen onboarding
 // metadata for Studio's first-run experience.
 type ProductResult struct {
-	Request      contracts.InstallRequest
-	Preset       scenario.Preset
+	Request       contracts.InstallRequest
+	Preset        scenario.Preset
 	EnteredAPIKey bool
-	APIKeySaved  bool
+	APIKeySaved   bool
 }
 
 // InstalledStatus summarizes an existing installation for the bare `kb-create`
@@ -276,7 +276,7 @@ func selectMenuRaw(in *os.File, out io.Writer, title string, options []MenuOptio
 				return "", err
 			}
 		case data[0] >= '1' && data[0] <= '9':
-			idx := int(data[0]-'1')
+			idx := int(data[0] - '1')
 			if idx >= 0 && idx < len(options) {
 				selected = idx
 				if err := redraw(); err != nil {
@@ -778,6 +778,7 @@ proceed:
 		if specErr != nil {
 			return ProductResult{}, specErr
 		}
+		specs = scenario.OfficialMarketplaceSpecsForChannel(specs, contracts.Channel(channel))
 		def, defErr := scenario.Load("custom")
 		if defErr != nil {
 			return ProductResult{}, defErr

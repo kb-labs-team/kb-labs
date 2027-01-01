@@ -1,0 +1,14 @@
+import { readFileSync, statSync } from 'node:fs';
+
+const read = path => JSON.parse(readFileSync(path, 'utf8'));
+const pkg = read('package.json');
+const manifest = read('dist/manifest.json');
+if (manifest?.schema !== 'kb.plugin/3' || manifest.id !== pkg.name || manifest.version !== pkg.version) {
+  throw new Error('dist/manifest.json must match the plugin schema, package name and version.');
+}
+<% if (it.blocks.includes('studio')) { %>
+const remote = statSync('dist/widgets/remoteEntry.js');
+if (!remote.isFile() || !remote.size) {
+  throw new Error('Expected a non-empty Studio build at dist/widgets/remoteEntry.js.');
+}
+<% } %>

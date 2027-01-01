@@ -125,9 +125,23 @@ export interface CanExecuteServiceToolInput {
   readonly authMode: 'local' | 'secured';
   readonly callerPermissions: readonly string[];
   readonly serviceId: string;
+  readonly toolName?: string;
+  readonly method?: string;
   readonly permits: Permits | null;
   readonly hasSimulatedPermissions?: boolean;
 }
+
+// Keep this list aligned with the workflow service's canonical command routes.
+// GET alone is insufficient to establish the required permission.
+const WORKFLOW_READ_TOOLS = new Set([
+  'workflow__workflow_defs_list',
+  'workflow__workflow_defs_view',
+  'workflow__workflow_runs_list',
+  'workflow__workflow_runs_view',
+  'workflow__workflow_runs_status',
+  'workflow__workflow_runs_logs',
+  'workflow__workflow_health',
+]);
 
 /**
  * Authorize a `serviceTools` listing or call (`F-GW-07`).
@@ -145,6 +159,18 @@ export function canExecuteServiceTool(input: CanExecuteServiceToolInput): boolea
     return false;
   }
 
+  const isWorkflowRead = input.serviceId === 'workflow' && input.method === 'GET' &&
+    input.toolName !== undefined && WORKFLOW_READ_TOOLS.has(input.toolName);
+  const identity: Identity = input.authCtx
+    ? toIdentity(input.authCtx)
+    : { user: 'local-simulated', roles: [...input.callerPermissions] };
+  const strictRules = (input.policy.rules ?? [])
+    .map(sanitizeRuleForStrictServiceToolCheck)
+    .filter((rule): rule is PolicyRule => rule !== null);
+  if (isWorkflowRead && hasExplicitPolicyDeny(strictRules, identity, 'mcp.read', input.serviceId)) {
+    return false;
+  }
+
   const isUnrestrictedLocal =
     input.authMode === 'local' &&
     !input.hasSimulatedPermissions &&
@@ -154,16 +180,17 @@ export function canExecuteServiceTool(input: CanExecuteServiceToolInput): boolea
     return input.permits('execute', input.serviceId);
   }
 
-  const identity: Identity = input.authCtx
-    ? toIdentity(input.authCtx)
-    : { user: 'local-simulated', roles: [...input.callerPermissions] };
   const action = actionForOperation('execute');
-  const strictRules = (input.policy.rules ?? [])
-    .map(sanitizeRuleForStrictServiceToolCheck)
-    .filter((rule): rule is PolicyRule => rule !== null);
 
   if (hasExplicitPolicyDeny(strictRules, identity, action, input.serviceId)) {
     return false;
+  }
+
+  if (isWorkflowRead &&
+    input.callerPermissions.includes('projects:read') &&
+    input.callerPermissions.includes('workflows:read') &&
+    can(input.policy, identity, 'mcp.read', input.serviceId)) {
+    return true;
   }
 
   if (

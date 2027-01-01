@@ -23,16 +23,14 @@ import type {
   ServerMessage,
   ClientMessage,
   ConnectionReadyMessage,
-  RunCompletedMessage,
   ErrorMessage,
-  TurnDeltaMessage,
   ConversationSnapshotMessage,
 } from '../contracts/index.js';
 import { RunManager, type SessionBroadcastPayload } from '../rest/run-manager.js';
 import { createProjectSessionManager } from '../core/index.js';
 import { SessionControls } from '../rest/session-controls.js';
 import { resolve } from 'node:path';
-import { resolveLiveSessionRun, sessionScope, sessionTransport } from '../rest/session-transport.js';
+import { resolveLiveSessionRun, sessionFrames, sessionScope, sessionTransport } from '../rest/session-transport.js';
 
 interface SessionConnectionState {
   sessionId: string;
@@ -50,7 +48,7 @@ export default defineWebSocket<unknown, ClientMessage, ServerMessage>({
 
   handler: {
     async onConnect(ctx: PluginContextV3, sender: TypedSender<ServerMessage>) {
-      const hostContext = ctx.hostContext as { params?: { sessionId?: string }; query?: Record<string, string>; connectionId?: string };
+      const hostContext = ctx.hostContext as { params?: { sessionId?: string }; query?: Record<string, string>; connectionId?: string; frameRelay?: boolean };
       const sessionId = hostContext.params?.sessionId;
       // Present on resume/gap-recovery reconnects (see AgentsPage.tsx's turn-reducer
       // 'gap' handling). Not used to filter the response — see getProjection's doc
@@ -95,60 +93,12 @@ export default defineWebSocket<unknown, ClientMessage, ServerMessage>({
       let snapshotPending = true;
       const buffered: SessionBroadcastPayload[] = [];
       const deliver = (payload: SessionBroadcastPayload) => {
-        if (payload.kind === 'started') {
-          void sender.send({
-            type: 'session:run',
-            payload: { sessionId, runId: payload.runId, runStatus: 'running', userTurn: payload.userTurn },
-            timestamp: Date.now(),
-          }).catch((err) => { release?.(); ctx.platform.logger.error(`[session-ws] Failed to send run start: ${err}`); });
-          return;
+        for (const frame of sessionFrames(sessionId, payload)) {
+          void sender.send(frame).catch(err => {
+            release?.();
+            ctx.platform.logger.error(`[session-ws] Failed to send ${frame.type}: ${err}`);
+          });
         }
-        if (payload.kind === 'queue') {
-          void sender.send({
-            type: 'session:queue',
-            payload: { sessionId, pendingMessages: payload.pendingMessages, queueRevision: payload.queueRevision },
-            timestamp: Date.now(),
-          }).catch((err) => { release?.(); ctx.platform.logger.error(`[session-ws] Failed to send queue: ${err}`); });
-          return;
-        }
-        if (payload.kind === 'correction') {
-          const { kind: _kind, ...ack } = payload;
-          void sender.send({ type: 'correction:ack', payload: ack, timestamp: Date.now() })
-            .catch((err) => { release?.(); ctx.platform.logger.error(`[session-ws] Failed to send correction: ${err}`); });
-          return;
-        }
-        if (payload.kind === 'deltas') {
-          for (const delta of payload.deltas) {
-            void sender.send({
-              type: 'turn:delta',
-              payload: { sessionId, delta },
-              timestamp: Date.now(),
-            } satisfies TurnDeltaMessage).catch((err) => {
-              { release?.(); ctx.platform.logger.error(`[session-ws] Failed to send turn:delta: ${err}`); };
-            });
-          }
-          return;
-        }
-
-        void sender.send({
-          type: 'run:completed',
-          payload: {
-            runId: payload.runId,
-            success: payload.success,
-            summary: payload.summary,
-            durationMs: payload.durationMs,
-            stopped: payload.stopped,
-            seq: payload.seq,
-            turn: payload.turn,
-            ...(payload.stopReasonCode !== undefined ? { stopReasonCode: payload.stopReasonCode } : {}),
-            ...(payload.errorEnvelope !== undefined ? { errorEnvelope: payload.errorEnvelope } : {}),
-            ...(payload.resumable !== undefined ? { resumable: payload.resumable } : {}),
-            ...(payload.tracePersisted !== undefined ? { tracePersisted: payload.tracePersisted } : {}),
-          },
-          timestamp: Date.now(),
-        } satisfies RunCompletedMessage).catch((err) => {
-          { release?.(); ctx.platform.logger.error(`[session-ws] Failed to send run:completed: ${err}`); };
-        });
       };
 
       const callback = (payload: SessionBroadcastPayload) => {
@@ -161,13 +111,14 @@ export default defineWebSocket<unknown, ClientMessage, ServerMessage>({
       };
 
       // Store callback for cleanup in a WeakMap keyed by ctx — no ctx mutation
-      const transport = ctx.platform.eventBus ? sessionTransport(ctx.platform.eventBus) : undefined;
+      const relayed = hostContext.frameRelay && ctx.publishWebSocketFrames;
+      const transport = !relayed && ctx.platform.eventBus ? sessionTransport(ctx.platform.eventBus) : undefined;
       const connectionId = hostContext.connectionId;
       const release = transport && connectionId ? transport.subscribe(sessionScope(ctx), sessionId, connectionId, callback) : undefined;
-      connectionState.set(ctx as object, { sessionId, callback, release, connectionId });
+      if (!relayed) { connectionState.set(ctx as object, { sessionId, callback, release, connectionId }); }
 
       try {
-        if (!release) { RunManager.addSessionListener(sessionId, callback); }
+        if (!relayed && !release) { RunManager.addSessionListener(sessionId, callback); }
       } catch (err) {
         ctx.platform.logger.error(`[session-ws] Failed to register session listener: ${String(err)}`);
         throw err;
@@ -194,6 +145,7 @@ export default defineWebSocket<unknown, ClientMessage, ServerMessage>({
             activeTurns,
             activeRunId,
             runStatus: activeRunId ? liveRun?.status : undefined,
+            interruptedRunId: activeRunId ? undefined : controls.activeRunId,
             recoveryStatus: controls.activeRunId && !activeRunId ? 'interrupted' : undefined,
             pendingMessages: controls.pendingMessages,
             queueRevision: controls.queueRevision,

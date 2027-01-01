@@ -46,7 +46,7 @@ export const quotasPresetApply = defineSystemCommand<PresetApplyFlags, PresetApp
   jsonTest: { noSafeValidPath: 'Previews or applies quota presets on the Gateway.' },
   description: 'Preview or apply a quota preset',
   longDescription:
-    'Applies one of the concrete ADR-0075 presets (monitor-only, balanced-team, strict-sandbox). ' +
+    'Applies one of the concrete ADR-0076 presets (monitor-only, balanced-team, strict-sandbox). ' +
     'Pass --dry-run to preview policy diffs via POST .../presets/:id/preview without mutating state.',
   category: 'quotas',
   examples: [

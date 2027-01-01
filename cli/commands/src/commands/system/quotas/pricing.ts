@@ -1,7 +1,7 @@
 /**
  * `kb quotas pricing <list|explain|set|reset>`
  *
- * Manages installation-wide model and embedding pricing rules (ADR-0075 Rev 11, S-488).
+ * Manages installation-wide model and embedding pricing rules (ADR-0076 Rev 11, S-505).
  */
 
 import {

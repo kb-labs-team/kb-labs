@@ -19,6 +19,7 @@
  *   - SDKAgentRunner reads these at the end to build TaskResult
  */
 
+import { batchSnapshots } from './change-tracking-middleware.js';
 import type {
   RunContext,
   LLMCtx,
@@ -40,7 +41,7 @@ import type {
 // ── File-tracking tool name → operation mapping ────────────────────────────
 
 const FILE_READ_TOOLS = new Set(['fs_read', 'fs_list']);
-const FILE_WRITE_TOOLS = new Set(['fs_write', 'fs_patch']);
+const FILE_WRITE_TOOLS = new Set(['fs_write', 'fs_patch', 'fs_replace']);
 const FILE_CREATE_TOOLS = new Set(['fs_write']); // fs_write creates if not exists
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -66,9 +67,26 @@ function addToMeta(meta: ContextMeta, key: 'read' | 'modified' | 'created', file
 }
 
 function trackFilesInMeta(ctx: ToolExecCtx, result: ToolOutput): void {
+  const meta = ctx.run.meta;
+  const batch = batchSnapshots(ctx.toolName, result.metadata);
+  if (batch) {
+    for (const { filePath, changeSnapshot } of batch) {
+      addToMeta(meta, changeSnapshot.beforeContent === undefined ? 'created' : 'modified', filePath);
+    }
+    return;
+  }
+  // A failed batch may have committed earlier writes. Never count previews.
+  if (ctx.toolName === 'mass_replace') {
+    const written = result.metadata?.writtenPaths;
+    if (Array.isArray(written)) {
+      for (const file of written) {
+        if (typeof file === 'string' && file) { addToMeta(ctx.run.meta, 'modified', file); }
+      }
+    }
+    return;
+  }
   if (!result.success) {return;}
 
-  const meta = ctx.run.meta;
   const toolName = ctx.toolName;
   const input = ctx.input;
 
@@ -107,7 +125,7 @@ export class ObservabilityMiddleware {
   private _toolStartedAt = new Map<string, number>();
   private _lastIteration = 0;
   private _totalTokens = 0;
-  private _pendingDebug: { systemPrompt: string; messages: ReadonlyArray<{ role: string; content: unknown }> } | null = null;
+  private _iterationToolCalls = 0;
 
   /** Extra metadata injected before onStart — set by runner after workspace discovery. */
   startMeta?: {
@@ -121,6 +139,7 @@ export class ObservabilityMiddleware {
     private readonly parentAgentId: string | undefined,
     private readonly sessionId: string | undefined,
     private readonly onEvent: AgentEventCallback | undefined,
+    private readonly getRunTokens?: () => number,
   ) {}
 
   // ── Lifecycle ──────────────────────────────────────────────────────────
@@ -142,14 +161,16 @@ export class ObservabilityMiddleware {
       } as AgentEvent);
     });
     ctx.eventBus.on('llm:end', (d) => {
-      this._totalTokens += d.promptTokens + d.completionTokens;
+      const tokensUsed = d.promptTokens !== undefined && d.completionTokens !== undefined
+        ? d.promptTokens + d.completionTokens : undefined;
+      this._totalTokens += tokensUsed ?? 0;
       this._emit({
         ...makeBase('llm:end', this.agentId, this.parentAgentId, this.sessionId),
         data: {
           model: d.model,
           cachedTokens: d.cachedTokens,
           costUsd: d.costUsd,
-          tokensUsed: d.promptTokens + d.completionTokens,
+          tokensUsed,
           promptTokens: d.promptTokens,
           completionTokens: d.completionTokens,
           durationMs: d.durationMs,
@@ -188,6 +209,7 @@ export class ObservabilityMiddleware {
     });
 
     ctx.eventBus.on('llm:debug', (d) => {
+      if (!ctx.debug) { return; }
       this._emit({
         ...makeBase('llm:debug' as AgentEvent['type'], this.agentId, this.parentAgentId, this.sessionId),
         data: d,
@@ -219,15 +241,17 @@ export class ObservabilityMiddleware {
     const filesModified = ctx.meta.get<string[]>('files', 'modified') ?? [];
     const finalAnswer = ctx.meta.get<string>('agent', 'finalAnswer') ?? '';
     const stopReason = meta?.reasonCode ?? reason;
-    const success = stopReason === 'report_complete' || stopReason === 'no_tool_calls';
+    const success = ctx.meta.get<boolean>('agent', 'success') ?? (stopReason === 'report_complete' || stopReason === 'no_tool_calls');
+    const changeVerification = ctx.meta.get<AgentEndEvent['data']['changeVerification']>('agent', 'changeVerification');
     const isQuotaExceeded = stopReason === 'quota_exceeded';
     const event: AgentEndEvent = {
       ...makeBase('agent:end', this.agentId, this.parentAgentId, this.sessionId),
       data: {
         success,
         summary: finalAnswer,
-        iterations: this._lastIteration,
-        tokensUsed: this._totalTokens,
+        ...(changeVerification ? { changeVerification } : {}),
+        iterations: ctx.meta.get<number>('agent', 'iterations') ?? this._lastIteration,
+        tokensUsed: this.getRunTokens?.() ?? this._totalTokens,
         durationMs: Date.now() - this._startedAt,
         filesCreated,
         filesModified,
@@ -242,6 +266,7 @@ export class ObservabilityMiddleware {
   // ── Iteration hooks ────────────────────────────────────────────────────
 
   beforeIteration(ctx: RunContext): 'continue' {
+    this._iterationToolCalls = 0;
     const event: IterationStartEvent = {
       ...makeBase('iteration:start', this.agentId, this.parentAgentId, this.sessionId),
       data: {
@@ -259,9 +284,9 @@ export class ObservabilityMiddleware {
       ...makeBase('iteration:end', this.agentId, this.parentAgentId, this.sessionId),
       data: {
         iteration: ctx.iteration,
-        hadToolCalls: false,
-        toolCallCount: 0,
-        cumulativeTokens: this._totalTokens,
+        hadToolCalls: this._iterationToolCalls > 0,
+        toolCallCount: this._iterationToolCalls,
+        cumulativeTokens: this.getRunTokens?.() ?? this._totalTokens,
       },
     } as IterationEndEvent;
     this._emit(event);
@@ -280,12 +305,6 @@ export class ObservabilityMiddleware {
       toolCount: ctx.tools.length,
       systemPromptChars,
     });
-
-    // Always capture for tracing — emitted to eventBus unconditionally
-    this._pendingDebug = {
-      systemPrompt: typeof sysMsg?.content === 'string' ? sysMsg.content : '',
-      messages: ctx.messages,
-    };
 
     // Also emit llm:start directly to onEvent for CLI spinner
     const event: LLMStartEvent = {
@@ -310,8 +329,8 @@ export class ObservabilityMiddleware {
       cachedTokens: result.usage?.cachedTokens,
       costUsd: result.usage?.costUsd,
       iteration: ctx.run.iteration,
-      promptTokens: result.usage?.promptTokens ?? 0,
-      completionTokens: result.usage?.completionTokens ?? 0,
+      promptTokens: result.usage?.promptTokens,
+      completionTokens: result.usage?.completionTokens,
       stopReason: result.stopReason ?? 'unknown',
       hasToolCalls: (result.toolCalls?.length ?? 0) > 0,
       toolCallCount: result.toolCalls?.length ?? 0,
@@ -319,29 +338,30 @@ export class ObservabilityMiddleware {
       content: result.content,
     });
 
-    if (this._pendingDebug) {
-      // Always emit to eventBus (persisted to NDJSON trace)
-      ctx.run.eventBus.emit('llm:debug', {
-        iteration: ctx.run.iteration,
-        systemPrompt: this._pendingDebug.systemPrompt,
-        messages: this._pendingDebug.messages.map(m => ({
-          role: m.role,
-          content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
-        })),
-        responseContent: result.content,
-      });
-      this._pendingDebug = null;
-    }
+    if (!ctx.run.debug) { return; }
+    // afterLLMCall receives the effective, filtered request.
+    ctx.run.eventBus.emit('llm:debug', {
+      iteration: ctx.run.iteration,
+      systemPrompt: ctx.messages.find(m => m.role === 'system')?.content ?? '',
+      messages: ctx.messages.map(m => ({
+        role: m.role,
+        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+      })),
+      responseContent: result.content,
+    });
   }
 
   // ── Tool hooks — emit to bus; also emit tool:start directly for CLI ────
 
   beforeToolExec(ctx: ToolExecCtx): 'execute' {
+    this._iterationToolCalls++;
     this._toolStartedAt.set(ctx.toolCallId, Date.now());
 
     const data = {
       toolName: ctx.toolName,
-      input: ctx.input,
+      input: ctx.toolName === 'fs_write' && Array.isArray(ctx.input.additionalFiles)
+        ? { path: ctx.input.path }
+        : ctx.input,
       ...(ctx.mcpServerId ? { metadata: { mcpServerId: ctx.mcpServerId, mcpOperation: ctx.mcpOperation } } : {}),
     };
     ctx.run.eventBus.emit('tool:start', {
@@ -375,7 +395,7 @@ export class ObservabilityMiddleware {
       durationMs,
       outputLength: result.output.length,
       output: result.output,
-      metadata: result.metadata as Record<string, unknown> | undefined,
+      metadata: batchSnapshots(ctx.toolName, result.metadata) ? undefined : result.metadata,
     });
     // tool:end UI event is delivered via bus subscription in onStart
   }

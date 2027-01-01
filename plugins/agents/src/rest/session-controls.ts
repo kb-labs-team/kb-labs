@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import type { ModelSettings, PendingMessage, QueueMutationResult } from '../contracts/index.js';
 import type { ThreadAccessProfileId } from '../core/tools/access-profile.js';
 import type { AgentBackendId, VendorSessionBinding } from '../backends/types.js';
+import type { AgentSessionOrigin } from '../contracts/index.js';
 import { invalidateUnreadCountCache } from './unread-count-cache.js';
 
 interface ControlsState {
@@ -19,7 +20,15 @@ interface ControlsState {
   /** Display mirror only. Authoritative grant lives in ThreadAccessProfileStore outside checkout. */
   accessProfileId?: ThreadAccessProfileId;
   backendId?: AgentBackendId;
+  backendModel?: string;
+  backendEffort?: string;
   vendorSessionBinding?: VendorSessionBinding;
+  /** Server-derived ownership & provenance (never client-spoofable). */
+  ownerUserId?: string;
+  origin?: AgentSessionOrigin;
+  parentSessionId?: string;
+  childSessionIds?: string[];
+  waitingApproval?: boolean;
 }
 
 const queueKey = '__kb_agent_controls_writes__';
@@ -134,10 +143,41 @@ export const SessionControls = {
   saveBackendId(root: string, sessionId: string, backendId: AgentBackendId): Promise<void> {
     return mutate(root, sessionId, state => { state.backendId = backendId; });
   },
+  saveBackendSettings(
+    root: string,
+    sessionId: string,
+    patch: { backendId?: AgentBackendId; model?: string; effort?: string },
+  ): Promise<void> {
+    return mutate(root, sessionId, state => {
+      if (patch.backendId !== undefined) { state.backendId = patch.backendId; }
+      if (patch.model !== undefined) { state.backendModel = patch.model; }
+      if (patch.effort !== undefined) { state.backendEffort = patch.effort; }
+    });
+  },
   saveVendorSessionBinding(root: string, sessionId: string, binding: VendorSessionBinding | undefined): Promise<void> {
     return mutate(root, sessionId, state => {
       if (binding) { state.vendorSessionBinding = binding; }
       else { delete state.vendorSessionBinding; }
+    });
+  },
+  saveProvenance(
+    root: string,
+    sessionId: string,
+    patch: { ownerUserId?: string; origin?: AgentSessionOrigin; parentSessionId?: string; waitingApproval?: boolean },
+  ): Promise<void> {
+    return mutate(root, sessionId, state => {
+      if (patch.ownerUserId !== undefined && !state.ownerUserId) { state.ownerUserId = patch.ownerUserId; }
+      if (patch.origin !== undefined && !state.origin) { state.origin = patch.origin; }
+      if (patch.parentSessionId !== undefined && !state.parentSessionId) { state.parentSessionId = patch.parentSessionId; }
+      if (patch.waitingApproval !== undefined) { state.waitingApproval = patch.waitingApproval; }
+    });
+  },
+  linkChildSession(root: string, parentSessionId: string, childSessionId: string): Promise<void> {
+    return mutate(root, parentSessionId, state => {
+      const list = state.childSessionIds ?? [];
+      if (!list.includes(childSessionId)) {
+        state.childSessionIds = [...list, childSessionId];
+      }
     });
   },
   claim(root: string, sessionId: string): Promise<PendingMessage | undefined> {

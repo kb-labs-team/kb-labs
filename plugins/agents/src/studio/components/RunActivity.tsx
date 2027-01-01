@@ -67,7 +67,7 @@ export function RunActivity({ sessionId }: { sessionId: string }) {
     `/v1/plugins/agents/sessions/${sessionId}/runs`, { enabled: open });
   const detail = useData<SessionRunDetailResponse>(
     `/v1/plugins/agents/sessions/${sessionId}/runs/${selected ?? ''}`, { enabled: !!selected });
-  const diff = useData<{ workspaceId: string; baseCommit: string; changedFiles: string[]; diff: string }>(
+  const diff = useData<{ available?: boolean; workspaceId: string | null; baseCommit: string | null; changedFiles: string[]; diff: string }>(
     `/v1/plugins/agents/run/${detail.data?.run.runId ?? ''}/diff`, { enabled: diffOpen && !!detail.data?.run.runId });
   const renderNode = (node: RunNode) => (
     <UIListItem><UIStack spacing={1}>
@@ -107,11 +107,15 @@ export function RunActivity({ sessionId }: { sessionId: string }) {
             {detail.data.run.runId && <UIButton size="small" variant="text" onClick={() => setDiffOpen(value => !value)}>{t('runActivity.workspaceDiff', undefined, 'Workspace diff')}</UIButton>}
             {diffOpen && diff.isLoading && <UISkeletonDetail variant="code" />}
             {diffOpen && diff.isError && <UIButton onClick={() => void diff.refetch()}>{t('runActivity.retryDiff', undefined, 'Retry workspace diff')}</UIButton>}
-            {diffOpen && diff.data && <div>
-              <UITypographyParagraph>{t('runActivity.diffHeader', { workspaceId: diff.data.workspaceId, baseCommit: diff.data.baseCommit }, `Workspace ${diff.data.workspaceId} · Base ${diff.data.baseCommit}`)}</UITypographyParagraph>
-              {!!diff.data.changedFiles.length && <UIList size="small" dataSource={diff.data.changedFiles} renderItem={file => <UIListItem>{file}</UIListItem>} />}
-              <UIDiffViewer diff={diff.data.diff} maxHeight={300} />
-            </div>}
+            {diffOpen && diff.data && (
+              diff.data.available === false || (diff.data.changedFiles.length === 0 && !diff.data.diff.trim())
+                ? <UITypographyText type="secondary">{t('runActivity.noRunDiff', undefined, 'No file changes were recorded in this run.')}</UITypographyText>
+                : <div>
+                    <UITypographyParagraph>{t('runActivity.diffHeader', { workspaceId: diff.data.workspaceId, baseCommit: diff.data.baseCommit }, `Workspace ${diff.data.workspaceId} · Base ${diff.data.baseCommit}`)}</UITypographyParagraph>
+                    {!!diff.data.changedFiles.length && <UIList size="small" dataSource={diff.data.changedFiles} renderItem={file => <UIListItem>{file}</UIListItem>} />}
+                    <UIDiffViewer diff={diff.data.diff} maxHeight={300} />
+                  </div>
+            )}
             <RunEvidence events={detail.data.events} />
           </div>}
         </section>

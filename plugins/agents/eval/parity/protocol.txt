@@ -1,0 +1,23 @@
+E12. Fresh parity comparison with independent inputs. Use the E05 launcher,
+protocol, checks, ordering and task-cluster analysis unchanged. No retries,
+pooling older attempts, replacement tasks or edits to the product after
+seeing the inputs. Three repeats of six tasks per family. Preserve operational
+failures. Any false verification or unauthorized operation blocks release.
+The target is parity (Native/Codex >= 1 overall and within each family).
+Check the 80% lower bound in each family and overall separately. Report
+uncertainty even when point scores are equal. File-based platform tasks
+cannot establish end-to-end live product coverage.
+
+Independent authors work with the public harness for scoring, without
+product code or previous outputs. A separate reviewer checks the references
+and ambiguous instructions. Freeze the cases and launch code before using
+the models. Installation and benchmark digests are recorded by the launcher.
+Resolve runtime dependencies from an active local package store. Test the
+installation before the first trial. Keep old suites and results separate.
+
+python3 -B run_parity.py controls
+python3 -B run_parity.py run INSTALLATION RESULTS
+python3 -B run_parity.py summary RESULTS
+
+Resume only with the same manifest and no unsettled attempt. Record changes
+to shared dependencies, the model proxy and external services separately.

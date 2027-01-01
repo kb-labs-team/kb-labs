@@ -1,5 +1,5 @@
 /**
- * Domain C regression tests (ADR-0075 Rev 10):
+ * Domain C regression tests (ADR-0076 Rev 10):
  * - P0-4: POST /api/v1/admin/quotas/undo rejects caller-supplied targetSnapshot
  * - P0-5: /api/v1/llm/chat/completions enforces real ai.cost_nano_usd ($0.05/day Platform App cap)
  *         and settles provider-reported costUsd decimal strings

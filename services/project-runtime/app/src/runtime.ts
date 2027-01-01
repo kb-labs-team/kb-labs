@@ -249,7 +249,16 @@ export async function createProjectRuntimeConfig(
         !isAutomationCall
         && input.allowPersonalServers === true
         && Boolean(input.tenantId && input.userId);
+      const rawOrigin = process.env.KB_GATEWAY_URL?.trim()
+        || (Number(process.env.GATEWAY_PORT) > 0 ? `http://127.0.0.1:${process.env.GATEWAY_PORT}` : undefined);
+      const origin = rawOrigin ? new URL(rawOrigin).origin : undefined;
       return new PlatformMcpClient({
+        // The Host grant belongs to the verified local operator. The governance
+        // layer excludes delegated callers even when no bearer header survives IPC.
+        ...(origin && allowPersonalServers && input.projectId === options.projectId
+          && process.env.KB_MCP_AUTH_MODE === "local"
+          ? { trustedBuiltinUrl: `${origin}/api/v1/projects/${encodeURIComponent(options.projectId)}/mcp` }
+          : {}),
         platformRoot: ctx.platformRoot,
         projectStateDir,
         cwd: options.projectRoot,
@@ -264,17 +273,15 @@ export async function createProjectRuntimeConfig(
               resolveServerBinding: options.resolveMcpServerBinding,
             }
           : {}),
-        oauthRpcHandler: async (rpcInput) => {
-          const rawOrigin = process.env.KB_GATEWAY_URL?.trim()
-            || (Number(process.env.GATEWAY_PORT) > 0 ? `http://127.0.0.1:${process.env.GATEWAY_PORT}` : undefined);
-          if (!rawOrigin) {
-            throw new Error("Gateway URL is not configured for Host-side OAuth MCP execution.");
+        hostRpcHandler: async (rpcInput) => {
+          if (!origin) {
+            throw new Error("Gateway URL is not configured for Host-side MCP execution.");
           }
           if (input.securedMode === true && !input.authHeaders?.authorization && !input.authHeaders?.cookie) {
-            throw new Error("Authenticated caller credentials are required for Host-side OAuth MCP execution.");
+            throw new Error("Authenticated caller credentials are required for Host-side MCP execution.");
           }
-          const origin = new URL(rawOrigin).origin;
           const res = await fetch(`${origin}/api/v1/platform/mcp/execute`, {
+            redirect: "error",
             method: "POST",
             headers: {
               "content-type": "application/json",

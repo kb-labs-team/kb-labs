@@ -1,6 +1,6 @@
 /**
  * @module @kb-labs/core-ipc/proxy
- * Read-only IPC proxy for `IQuotasClient` (ADR-0075 Rev 10).
+ * Read-only IPC proxy for `IQuotasClient` (ADR-0076 Rev 10).
  *
  * Exposes `getStatus(opts?)` over IPC backed by the host's
  * `QuotaGovernanceEngine.getCallerStatus(...)`. Never creates reservations

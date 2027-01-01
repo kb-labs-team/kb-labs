@@ -1,0 +1,32 @@
+[
+  {
+    "name": "login",
+    "run": 8,
+    "result": "pass"
+  },
+  {
+    "name": "cart",
+    "run": 3,
+    "result": "fail"
+  },
+  {
+    "name": "login",
+    "run": 7,
+    "result": "fail"
+  },
+  {
+    "name": "billing",
+    "run": 7,
+    "result": "pass"
+  },
+  {
+    "name": "billing",
+    "run": 9,
+    "result": "fail"
+  },
+  {
+    "name": "cart",
+    "run": 1,
+    "result": "fail"
+  }
+]

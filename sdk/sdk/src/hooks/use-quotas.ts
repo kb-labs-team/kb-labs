@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/sdk/hooks/use-quotas
  *
- * Read-only caller quota status hook (ADR-0075 Rev 10).
+ * Read-only caller quota status hook (ADR-0076 Rev 10).
  * Gracefully returns `null` when the current host/runtime does not provide `platform.quotas`,
  * never throws on absence, and creates zero reservations.
  */

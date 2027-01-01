@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/gateway-app/quotas/alert-outbox-worker
  *
- * Durable dispatcher for `quota_alert_outbox` records (ADR-0075 Rev 10 §7).
+ * Durable dispatcher for `quota_alert_outbox` records (ADR-0076 Rev 10 §7).
  * Delivers each channel independently with deterministic `alertDeliveryId`
  * ack persistence, ADR-0056 audience routing, and zero ops-channel spam for
  * personal `user` quota alerts.
@@ -474,7 +474,7 @@ export class QuotaAlertOutboxWorker {
 
     if (channel === 'notifier') {
       const route = resolveActivityRoute(record);
-      // ADR-0056 / ADR-0075 §7: personal user quota alerts stay in the user's
+      // ADR-0056 / ADR-0076 §7: personal user quota alerts stay in the user's
       // session ONLY — zero ops-channel Telegram spam.
       if (route.scopeType === 'user') {
         return {

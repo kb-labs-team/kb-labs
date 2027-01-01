@@ -67,6 +67,7 @@ function makeRemoteJson(health: 'healthy' | 'unhealthy') {
 
 function makeCtx(stdout: string) {
   const exec = vi.fn().mockResolvedValue({ code: 0, stdout, stderr: '', ok: true });
+  const track = vi.fn().mockResolvedValue(undefined);
   const ctx = {
     host: 'cli',
     api: { shell: { exec } },
@@ -74,9 +75,10 @@ function makeCtx(stdout: string) {
     platform: {
       logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
       notifier: { notify: vi.fn().mockResolvedValue(undefined) },
+      analytics: { track },
     },
   } as unknown as PluginContextV3;
-  return { ctx, exec };
+  return { ctx, exec, track };
 }
 
 describe('ops.diagnose CLI', () => {
@@ -90,14 +92,20 @@ describe('ops.diagnose CLI', () => {
   });
 
   // audit: ops-diagnose-fresh-healthy
+  // case: S-197.4
   it('returns ok overall and empty anomalies when --fresh collects a healthy snapshot', async () => {
-    const { ctx, exec } = makeCtx(makeRemoteJson('healthy'));
+    const { ctx, exec, track } = makeCtx(makeRemoteJson('healthy'));
     const res = (await diagnoseCmd.execute(ctx, { flags: { fresh: true, json: true } })) as {
       exitCode: number;
       result: { overall: string; freshnessSec: number | null; sourceStatus: unknown; anomalies: unknown[] };
     };
 
     expect(res.exitCode).toBe(0);
+    expect(track).toHaveBeenCalledWith('ops.diagnose.checked', {
+      overall: 'ok',
+      anomalyCount: 0,
+      fresh: true,
+    });
     expect(exec).toHaveBeenCalledOnce();
     expect(res.result.overall).toBe('ok');
     expect(res.result.anomalies).toEqual([]);
@@ -119,7 +127,7 @@ describe('ops.diagnose CLI', () => {
 
   // audit: ops-diagnose-unknown-host
   it('returns OPS_HOST_NOT_FOUND for unknown --host', async () => {
-    const { ctx } = makeCtx(makeRemoteJson('healthy'));
+    const { ctx, track } = makeCtx(makeRemoteJson('healthy'));
     const res = (await diagnoseCmd.execute(ctx, { flags: { host: 'nope', json: true } })) as {
       exitCode: number;
       result: { error: { code: string } };
@@ -127,5 +135,8 @@ describe('ops.diagnose CLI', () => {
 
     expect(res.exitCode).toBe(1);
     expect(res.result.error.code).toBe('OPS_HOST_NOT_FOUND');
+    expect(track).toHaveBeenCalledWith('ops.diagnose.failed', {
+      errorCode: 'OPS_HOST_NOT_FOUND',
+    });
   });
 });

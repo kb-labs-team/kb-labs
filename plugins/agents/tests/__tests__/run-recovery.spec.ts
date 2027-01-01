@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RunManager } from '../../src/rest/run-manager.js';
 import { SessionManager } from '../../src/core/planning/session-manager.js';
+import { InMemoryEventBus } from '@kb-labs/sdk/testing';
+import { resolveLiveSessionRun, sessionScope } from '../../src/rest/session-transport.js';
+import { SessionControls } from '../../src/rest/session-controls.js';
 import stream from '../../src/ws/session-stream-handler.js';
 import stop from '../../src/rest/handlers/stop-handler.js';
 import type { PluginContextV3, TypedSender, RestInput } from '@kb-labs/sdk';
@@ -93,6 +96,56 @@ describe('reconnected session stream', () => {
       expect(send).toHaveBeenCalledTimes(3);
     } finally {
       await handler.onDisconnect(ctx);
+      projection.mockRestore();
+    }
+  });
+
+  // case: S-488.11
+  it('resolves a local owner during a bus timeout only for the matching scope, session and marker', async () => {
+    const eventBus = new InMemoryEventBus();
+    const ctx = { cwd: '/project-a', tenantId: 'one', platform: { eventBus } } as unknown as PluginContextV3;
+    const run = await RunManager.register('recovery-a', 'task', agent, new SessionManager(ctx.cwd), 'session-a', ctx.cwd);
+    run.sessionScope = sessionScope(ctx);
+    await RunManager.updateStatus(run.runId, 'running');
+    expect(await resolveLiveSessionRun(ctx, 'session-a', run.runId)).toEqual({ runId: run.runId, status: 'running' });
+    expect(await resolveLiveSessionRun(ctx, 'session-a')).toBeUndefined();
+    expect(await resolveLiveSessionRun(ctx, 'session-a', 'other')).toBeUndefined();
+    expect(await resolveLiveSessionRun(ctx, 'session-b', run.runId)).toBeUndefined();
+    expect(await resolveLiveSessionRun({ ...ctx, tenantId: 'two' }, 'session-a', run.runId)).toBeUndefined();
+    await RunManager.updateStatus(run.runId, 'completed');
+    expect(await resolveLiveSessionRun(ctx, 'session-a', run.runId)).toBeUndefined();
+    expect(eventBus.handlerCount).toBe(0);
+  });
+
+  // case: S-488.11
+  it('identifies an unconfirmed run without making it stoppable', async () => {
+    const controls = vi.spyOn(SessionControls, 'read').mockResolvedValue({
+      pendingMessages: [], queueRevision: 0, activeRunId: 'missing-run',
+    });
+    const projection = vi.spyOn(SessionManager.prototype, 'getProjection').mockResolvedValue({ turns: [], seq: 4 });
+    const ctx = {
+      cwd: '/project-a', hostContext: { params: { sessionId: 'session-a' } },
+      platform: { logger: { info: vi.fn(), error: vi.fn() } },
+    } as unknown as PluginContextV3;
+    const send = vi.fn().mockResolvedValue(undefined);
+    const sender = { send, close: vi.fn() } as unknown as TypedSender<ServerMessage>;
+    const handler = (stream as unknown as {
+      handler: {
+        onConnect(ctx: PluginContextV3, sender: TypedSender<ServerMessage>): Promise<void>;
+        onDisconnect(ctx: PluginContextV3): Promise<void>;
+      };
+    }).handler;
+    try {
+      await handler.onConnect(ctx, sender);
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'conversation:snapshot',
+        payload: expect.objectContaining({
+          sessionId: 'session-a', recoveryStatus: 'interrupted', interruptedRunId: 'missing-run', activeRunId: undefined,
+        }),
+      }));
+    } finally {
+      await handler.onDisconnect(ctx);
+      controls.mockRestore();
       projection.mockRestore();
     }
   });

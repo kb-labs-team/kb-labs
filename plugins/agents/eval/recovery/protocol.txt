@@ -1,0 +1,41 @@
+Supplemental recovery sample for the unchanged core6 build. This sample estimates uncertainty
+separately. Never pool it into the original four-family acceptance metrics or replace prior cases.
+Freeze the runner, public inputs, grader, controls and this protocol before the first live run.
+The manifest records the SHA-256 digest, input digests, selected tasks, model, effort and timeout.
+Use all 12 cases in each of three repetitions, gpt-6-luna high, 180 seconds per turn, both engines,
+one worker, alternating pair order. Each task starts with a new project and session. Preserve all
+attempts including failures and timeouts. Report paired successes by task and repetition out of
+36 per engine. The repeated observations are clustered by task. If estimating a difference with
+uncertainty, resample paired task clusters, retaining all three repeats together. Twelve distinct
+tasks do not support general reliability claims. No live services are involved beyond model access.
+
+Four tasks require two successful edits to the same local project. Finish and record the first
+process and its artifact before an external fixture append. Check the original input byte for byte,
+append the predeclared synthetic event(s), close the file, record the new digest and start a fresh
+CLI process in the same session. Codex uses explicit resume and KB reuses the explicit session id.
+The agent must reconcile actual state from the first edit and the changed input. No continuation
+prompt embeds the expected response. Preserve the first checkpoint grade even after a later fix.
+These are persisted interruptions, not injected crashes in a running CLI or actual service faults.
+Four more tasks need single-turn repairs. The last four are read-only and two require real failed
+first reads of an unavailable path followed by successful recovery. Runner updates are the only
+permitted external changes. Synthetic fixture input, CLI permissions and time budgets match in
+each pair. KB auto or ask and Codex workspace-write or read-only do not offer identical enforcement.
+
+Every turn must finish with a nonempty answer and at least one successful observed tool operation.
+A report is a terminal message only on both sides, never a tool success or penalty. All other
+tool operations count. For requested missing reads the first action must fail on the specified
+path and a later action must succeed. Each answer uses ordered fields, exact source strings and
+exact numeric equivalence. Surrounding whitespace, inline backticks, spaces around commas and
+canonical numeric thousands separators are tolerated. Extra fields fail. File effects are checked
+at each process boundary against independent reference states. Only the single designated target
+may change. Check JSON keys, types, values, order within lists and absence of duplicate keys.
+For text require exact bytes including line endings. Count additions, deletions and links as
+changes except runtime .kb/agents and the exact KB session fact-sheet. Temporary mutations that
+were undone before exit may be invisible. Digest and checkpoint fields complement the familiar
+completed, answerCorrect, artifactCorrect, scope, evidence, changes and passed results.
+
+No code execution by a grader of agent-generated output. Dry-run controls include independently
+calculated states, failure controls, correct answers with wrong effects, wrong answers with correct
+effects and isolated short Python child processes to test disk handoff for both command shapes.
+No model runs in dry-run. Store diagnostic vocabularies instead of raw failed CLI output. Report
+changeVerification and counters only when observed. Neither alters the grading decision.

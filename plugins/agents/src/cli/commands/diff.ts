@@ -15,6 +15,9 @@ import path from 'path';
 type DiffInput = {
   changeId?: string;
   'change-id'?: string;
+  sessionId?: string;
+  'session-id'?: string;
+  aggregate?: boolean;
   json?: boolean;
 };
 
@@ -27,16 +30,42 @@ type DiffChange =
 
 export default defineCommand({
   id: 'diff',
-  description: 'Show diff for specific file change',
+  description: 'Show diff for specific file change or aggregated session net-diff',
 
   handler: {
     async execute(ctx: PluginCommandContextV3, input: DiffInput): Promise<DiffResult> {
       const logger = useLogger();
       const flags = (input as { flags?: DiffInput }).flags ?? input;
 
+      const sessionIdFlag = flags['session-id'] ?? flags.sessionId;
+      if (sessionIdFlag) {
+        try {
+          const { ChangeStore } = await import('../../history/index.js');
+          const { computeSessionNetDiff } = await import('../../rest/handlers/session-net-diff-handler.js');
+          const { createProjectSessionManager } = await import('../../core/index.js');
+          const session = await createProjectSessionManager(ctx).loadSession(sessionIdFlag);
+          if (!session) {
+            return { ok: false, error: { code: 'KB_SESSION_NOT_FOUND', message: `Session not found: ${sessionIdFlag}` } };
+          }
+          const store = new ChangeStore(session.workingDir || ctx.cwd || process.cwd());
+          const changes = await store.listSession(sessionIdFlag);
+          if (flags.aggregate) {
+            const net = computeSessionNetDiff(changes, new Map());
+            const response = { sessionId: sessionIdFlag, ...net };
+            if (!flags.json) {
+              ctx.ui.write(`Session ${sessionIdFlag}: ${net.diffStats.files} file(s) · +${net.diffStats.added} -${net.diffStats.removed}\n`);
+            }
+            return response;
+          }
+          return { sessionId: sessionIdFlag, total: changes.length, changes };
+        } catch (err) {
+          return { ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED', message: err instanceof Error ? err.message : String(err) } };
+        }
+      }
+
       const changeId = flags['change-id'] ?? flags.changeId;
       if (!changeId) {
-        return { ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID', message: 'Missing required --change-id flag', hint: 'Pass a change ID with `kb agents diff --change-id <id>`.' } };
+        return { ok: false, error: { code: 'KB_RUNTIME_INPUT_INVALID', message: 'Missing required --change-id or --session-id flag', hint: 'Pass `--session-id <id> --aggregate` or `--change-id <id>`.' } };
       }
 
       try {

@@ -60,7 +60,7 @@ async function loginInBrowser(page: Page, email: string, password: string) {
   await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15_000 });
 }
 
-test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & Studio UX @S-488.1 @S-488.2 @S-488.3 @S-488.4 @S-488.5 @S-488.10 @S-488.11 @S-488.12 @S-488.13 @S-488.14 @S-488.15', async ({ page }) => {
+test('S-505 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & Studio UX @S-505.1 @S-505.2 @S-505.3 @S-505.4 @S-505.5 @S-505.10 @S-505.11 @S-505.12 @S-505.13 @S-505.14 @S-505.15', async ({ page }) => {
   test.setTimeout(120_000);
   const session = await openGatewaySession(ownerEmail, ownerPassword);
   const suffix = randomUUID().slice(0, 8);
@@ -96,7 +96,7 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
       originalTenantCostPolicy = { ...existingTenantCost };
     }
 
-    // ── S-488.1: Catalog lists builtins with version & revision ─────────────
+    // ── S-505.1: Catalog lists builtins with version & revision ─────────────
     const initialRes = await session.api.get('/api/v1/admin/quotas/pricing', {
       headers: session.headers,
     });
@@ -113,7 +113,7 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
     expect(initialJson.data.canWritePricing).toBe(true);
     expect(initialJson.data.entries.some((e) => e.modelPattern === 'gpt-4o-mini')).toBe(true);
 
-    // ── S-488.11: Validation boundary matrix & minimum positive rate ────────
+    // ── S-505.11: Validation boundary matrix & minimum positive rate ────────
     const invalidCases = [
       { resource: 'llm', pattern: '*', isFree: true },
       { resource: 'llm', pattern: 'a*', isFree: true },
@@ -157,7 +157,7 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
       data: { resource: 'embeddings', providerKey: 'e2e-tiny', model: tinyModel, mode: 'delete' },
     });
 
-    // ── S-488.3: Real built CLI binary set/explain/list round-trip ──────────
+    // ── S-505.3: Real built CLI binary set/explain/list round-trip ──────────
     const cliLoginRes = await session.api.post('/auth/login/cli', {
       data: {
         providerId: 'email-password',
@@ -262,7 +262,7 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
       ),
     ).toBe(true);
 
-    // ── S-488.2 & S-488.12: Create custom tariff & enforce CAS 412 ──────────
+    // ── S-505.2 & S-505.12: Create custom tariff & enforce CAS 412 ──────────
     const preCreateList = await session.api.get('/api/v1/admin/quotas/pricing', {
       headers: session.headers,
     });
@@ -298,7 +298,7 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
     expect(staleRes.status()).toBe(412);
     expect((await staleRes.json()).error.code).toBe('KB_QUOTA_PRICING_PRECONDITION_FAILED');
 
-    // ── S-488.4: Explicit free prefix rule ──────────────────────────────────
+    // ── S-505.4: Explicit free prefix rule ──────────────────────────────────
     const freeRes = await session.api.put('/api/v1/admin/quotas/pricing', {
       headers: {
         ...session.headers,
@@ -319,7 +319,7 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
     expect(freeEff.status()).toBe(200);
     expect((await freeEff.json()).data.decision.isFree).toBe(true);
 
-    // ── S-488.14: RBAC denials (PAT & Platform App cannot mutate pricing) ────
+    // ── S-505.14: RBAC denials (PAT & Platform App cannot mutate pricing) ────
     const patRes = await session.api.post('/auth/tokens', {
       headers: session.headers,
       data: { name: `s488-pat-${suffix}`, scopes: ['*'] },
@@ -336,7 +336,7 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
       }
     }
 
-    // ── S-488.5 & S-488.14: Platform App exhausted $0 budget + denied write ─
+    // ── S-505.5 & S-505.14: Platform App exhausted $0 budget + denied write ─
     const appCreate = await session.api.post('/auth/apps', {
       headers: session.headers,
       data: {
@@ -369,14 +369,14 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
         });
         expect(denyAppWrite.status()).toBe(403);
 
-        // S-488.14: Effective read stays accessible
+        // S-505.14: Effective read stays accessible
         const appEff = await session.api.get(
           '/api/v1/quotas/pricing/effective?resource=llm&model=gpt-4o-mini',
           { headers: { authorization: `Bearer ${appToken}` } },
         );
         expect(appEff.status()).toBe(200);
 
-        // S-488.5: Paid call against $0 budget fails closed with 429 KB_QUOTA_EXCEEDED
+        // S-505.5: Paid call against $0 budget fails closed with 429 KB_QUOTA_EXCEEDED
         const paidBlocked = await session.api.post('/api/v1/llm/chat/completions', {
           headers: { authorization: `Bearer ${appToken}` },
           data: {
@@ -391,7 +391,7 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
       }
     }
 
-    // ── Ensure hard tenant ai.cost_nano_usd policy before metered SSE & S-488.2 ─
+    // ── Ensure hard tenant ai.cost_nano_usd policy before metered SSE & S-505.2 ─
     const tempPolicyPayload = {
       scopeType: 'tenant',
       resource: 'llm',
@@ -416,7 +416,7 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
       createdTempTenantPolicyId = ensureJson.data?.policy?.policyId ?? null;
     }
 
-    // ── S-488.10: Strict live SSE streaming call (include_usage) & receipt ──
+    // ── S-505.10: Strict live SSE streaming call (include_usage) & receipt ──
     const beforeQuotasRes = await session.api.get('/api/v1/admin/quotas', {
       headers: session.headers,
     });
@@ -472,7 +472,7 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
       return llmHeld ? newReceipt : null;
     }, { timeout: 10_000 }).not.toBeNull();
 
-    // ── S-488.2: Trigger live 429 KB_QUOTA_UNPRICED_MODEL on /platform/v1 ──
+    // ── S-505.2: Trigger live 429 KB_QUOTA_UNPRICED_MODEL on /platform/v1 ──
 
     const unpricedCallRes = await session.api.post('/platform/v1/llm/complete', {
       headers: { ...session.headers, 'x-kb-project-id': configuredProjectId },
@@ -489,7 +489,7 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
       'KB_QUOTA_UNPRICED_MODEL',
     );
 
-    // ── S-488.13: Effective read & audit trail check for pricing mutation ───
+    // ── S-505.13: Effective read & audit trail check for pricing mutation ───
     const logsRes = await session.api.get(
       '/api/v1/admin/logs?origin=platform&event=quota.pricing.updated&limit=10',
       { headers: session.headers },
@@ -498,7 +498,7 @@ test('S-488 Model Pricing Catalog full lifecycle, CAS 412, validation, RBAC & St
     const logsBody = await logsRes.text();
     expect(logsBody).toContain('quota.pricing.updated');
 
-    // ── S-488.2 / S-488.13 / S-488.15: Real Studio UI clicks & remediation ──
+    // ── S-505.2 / S-505.13 / S-505.15: Real Studio UI clicks & remediation ──
     await loginInBrowser(page, ownerEmail, ownerPassword);
     await page.goto(`${studio}/admin/platform/quotas?tab=pricing`);
     await expect(page.getByTestId('model-pricing-panel')).toBeVisible({ timeout: 15_000 });

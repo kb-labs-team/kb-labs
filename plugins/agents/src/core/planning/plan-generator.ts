@@ -6,6 +6,7 @@ import { useLLM, type LLMTool, type LLMToolCallResponse } from '@kb-labs/sdk';
 import type { TaskPlan, Phase, AgentMode, AgentEvent, AgentEventCallback, Tracer, LLMTier } from '../../contracts/index.js';
 import type { ToolRegistry } from '../../tools/index.js';
 import { createLLMCallEvent } from '../../tracing/index.js';
+import { readPlanSteps } from './plan-steps.js';
 import { PlanValidator } from './plan-validator.js';
 
 interface GeneratedPlanData {
@@ -2054,89 +2055,18 @@ You MUST fix these issues and return a concrete implementation/refactoring plan.
   }
 
   private parsePhasesFromMarkdown(markdown: string): Phase[] {
-    const source = typeof markdown === 'string' ? markdown.replace(/\r\n/g, '\n') : '';
-    if (!source.trim()) {
-      return [];
-    }
-
-    const lines = source.split('\n');
-    const headingMeta: Array<{ index: number; level: 2 | 3; text: string }> = [];
-    for (let i = 0; i < lines.length; i++) {
-      const match = /^(##|###)\s+(.+?)\s*$/.exec(lines[i] || '');
-      if (!match) {continue;}
-      headingMeta.push({
-        index: i,
-        level: match[1] === '###' ? 3 : 2,
-        text: (match[2] || '').trim(),
-      });
-    }
-
-    const isGenericSubsection = (text: string): boolean => /^(steps?|validation|goal|risks?|verification|approval|objective|task|context|summary)\b/i.test(text);
-    const isPhaseHeading = (level: 2 | 3, text: string): boolean =>
-      (level === 2 && /^phase\b/i.test(text))
-      || (level === 3 && !isGenericSubsection(text));
-
-    const phaseHeadingIndexes = headingMeta
-      .filter((heading) => isPhaseHeading(heading.level, heading.text))
-      .map((heading) => heading.index);
-
-    const sectionStart = lines.findIndex((line) => /^##\s+(steps?|execution plan|phases?)\b/i.test(line.trim()));
-    const sectionEnd = sectionStart >= 0
-      ? lines.findIndex((line, idx) => idx > sectionStart && /^##\s+/.test(line.trim()))
-      : -1;
-
-    const extractStepBullets = (body: string[]): string[] => body
-      .map((line) => {
-        const bullet = /^\s*[-*]\s+(.+)\s*$/.exec(line);
-        if (bullet?.[1]) {return bullet[1].trim();}
-        const numbered = /^\s*\d+\.\s+(.+)\s*$/.exec(line);
-        return numbered?.[1]?.trim() || '';
-      })
-      .filter(Boolean);
-
-    if (phaseHeadingIndexes.length === 0) {
-      if (sectionStart < 0) {return [];}
-      const stepSection = lines.slice(sectionStart + 1, sectionEnd >= 0 ? sectionEnd : lines.length);
-      const bullets = extractStepBullets(stepSection);
-      if (bullets.length === 0) {return [];}
-      return [{
-        id: 'phase-1',
-        name: 'Implementation Steps',
-        description: 'Execute the planned changes from the markdown draft.',
-        dependencies: [],
-        status: 'pending',
-        steps: bullets.map((item, idx) => ({
-          id: `step-1-${idx + 1}`,
-          action: item,
-          expectedOutcome: this.extractOutcomeFromAction(item),
-          status: 'pending' as const,
-        })),
-      }];
-    }
-
-    return phaseHeadingIndexes.map((start, idx) => {
-      const nextPhaseStart = phaseHeadingIndexes[idx + 1] ?? lines.length;
-      const nextTopLevelSection = headingMeta
-        .find((heading) => heading.index > start && heading.level === 2 && !/^phase\b/i.test(heading.text))
-        ?.index;
-      const end = Math.min(nextPhaseStart, nextTopLevelSection ?? lines.length);
-      const heading = (lines[start] || '').replace(/^(##|###)\s+/, '').trim() || `Step Group ${idx + 1}`;
-      const body = lines.slice(start + 1, end);
-      const bullets = extractStepBullets(body);
-
-      const steps = (bullets.length > 0 ? bullets : ['Execute planned changes for this section']).map((item, stepIdx) => ({
+    return readPlanSteps(markdown).map(({ title, actions, description }, idx) => {
+      const steps = actions.map((item, stepIdx) => ({
         id: `step-${idx + 1}-${stepIdx + 1}`,
         action: item,
         expectedOutcome: this.extractOutcomeFromAction(item),
         status: 'pending' as const,
       }));
 
-      const descriptionLine = body.find((line) => line.trim().length > 0 && !/^\s*[-*]\s+/.test(line))?.trim();
-
       return {
         id: `phase-${idx + 1}`,
-        name: this.normalizePhaseName(heading, descriptionLine, steps, idx + 1),
-        description: this.normalizePhaseDescription(descriptionLine, steps),
+        name: this.normalizePhaseName(title, description, steps, idx + 1),
+        description: this.normalizePhaseDescription(description, steps),
         dependencies: idx === 0 ? [] : [`phase-${idx}`],
         status: 'pending' as const,
         steps,

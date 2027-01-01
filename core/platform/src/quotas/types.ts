@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/core-platform/quotas/types
  *
- * Canonical types, collection names, and client contracts for ADR-0075 (Rev 10)
+ * Canonical types, collection names, and client contracts for ADR-0076 (Rev 10)
  * hierarchical adapter quotas, authoritative femto_usd ledger, alerts, and
  * SaaS metering seam.
  */

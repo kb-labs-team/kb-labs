@@ -35,7 +35,13 @@ vi.mock('@kb-labs/sdk', async importOriginal => {
       } : (messages: unknown, options: unknown) => new Promise(resolve => {
         provider.calls.push({ messages, options, resolve });
       }),
-      complete: async () => {
+      complete: async (_prompt: string, options?: { systemPrompt?: string }) => {
+        if (options?.systemPrompt?.includes('plan quality evaluator')) {
+          return {
+            content: 'SCORE: 0.90\nSPECIFICITY: 0.90\nACTIONABILITY: 0.90\nCOMPLETENESS: 0.90\nVERIFICATION: 0.90\nFEEDBACK:\nPlan meets quality threshold.',
+            usage: { promptTokens: 1, completionTokens: 1 },
+          };
+        }
         return { content: '{"risk":"low","verdict":"allow","rationale":"Supported"}', usage: { promptTokens: 1, completionTokens: 1 } };
       },
     }),
@@ -54,9 +60,15 @@ import approve from '../../src/rest/handlers/approve-session-plan-handler.js';
 import getPlan from '../../src/rest/handlers/get-session-plan-handler.js';
 import { enqueueHandler } from '../../src/rest/handlers/session-queue-handler.js';
 import type { SessionBroadcastPayload } from '../../src/rest/run-manager.js';
+import { RuntimeEngine } from '../../src/runtime/index.js';
 import { SessionManager } from '../../src/core/planning/session-manager.js';
 import { planRevision } from '../../src/rest/plan-revision.js';
 import cliRun from '../../src/cli/commands/run.js';
+
+function ledgerIds(dir: string, sessionId: string): string[] {
+  const file = join(new SessionManager(dir).getSessionDir(sessionId), 'run-ledger.jsonl');
+  return readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line).runId);
+}
 
 const roots: string[] = [];
 function root() {
@@ -171,11 +183,26 @@ describe('real REST agent control and session stream', () => {
       id: request.id, expectedVersion: 1, answer: 'decline', requestKey: 'answer',
     });
     await step(5, 'report', { answer: 'Checked' });
-    expect(await pending).not.toMatchObject({ ok: false });
+    // The operator declined the last operation. "Checked" alone is no recovery.
+    expect(await pending).toMatchObject({ ok: false, error: { code: 'KB_RUNTIME_COMMAND_FAILED', message: 'Checked' } });
     expect(provider.safety).toHaveBeenCalledTimes(2);
     expect(readFileSync(join(dir, 'package.json'), 'utf8')).not.toContain('unexpected');
   });
 
+  // case: S-370.103
+  it('keeps the public Studio ID for a direct session answer', async () => {
+    const dir = root();
+    const direct = vi.spyOn(RuntimeEngine.prototype, 'tryResolveDirectAnswer')
+      .mockResolvedValueOnce({ answer: 'Earlier result', filesRead: [], confidence: 1 });
+    try {
+      const started = await run.execute(context(dir) as unknown as Parameters<typeof run.execute>[0],
+        { body: { task: 'Recall the last result' } } as Parameters<typeof run.execute>[1]);
+      await vi.waitFor(() => expect(ledgerIds(dir, started.sessionId)).toEqual([started.runId]));
+      expect(provider.calls).toHaveLength(0);
+    } finally { direct.mockRestore(); }
+  });
+
+  // case: S-370.103
   // case: S-364.23
   it('finishes an ordinary answer without a confidence value or another provider call', async () => {
     const dir = root();
@@ -191,14 +218,16 @@ describe('real REST agent control and session stream', () => {
       await vi.waitFor(() => expect(events.some(event => event.kind === 'run:completed')).toBe(true));
       expect(events.find(event => event.kind === 'run:completed')).toMatchObject({ success: true });
       expect(provider.calls).toHaveLength(1);
+      expect(ledgerIds(dir, started.sessionId)).toEqual([started.runId]);
     } finally { unsubscribe(); }
   });
+  // case: S-370.103
   // case: S-372.1
   it('passes CLI reasoning effort through the real runner to the provider', async () => {
     const dir = root();
     writeFileSync(join(dir, 'value.txt'), 'original');
     const pending = cliRun.execute({ ...context(dir), host: 'cli' } as unknown as Parameters<typeof cliRun.execute>[0],
-      { task: 'Read value.txt', tier: 'medium', 'reasoning-effort': 'high', json: true });
+      { task: 'Read value.txt', tier: 'medium', 'reasoning-effort': 'high', sessionId: 'cli-id-check', json: true });
     await vi.waitFor(() => expect(provider.calls).toHaveLength(1));
     expect(provider.calls[0]!.options).toMatchObject({ reasoningEffort: 'high' });
     provider.calls[0]!.resolve(response('fs_read', { path: 'value.txt' }));
@@ -206,6 +235,13 @@ describe('real REST agent control and session stream', () => {
     expect(provider.calls[1]!.options).toMatchObject({ reasoningEffort: 'high' });
     provider.calls[1]!.resolve(response('report', { answer: 'Read value.txt.', confidence: 0.9 }));
     expect(await pending).not.toMatchObject({ ok: false });
+    const session = new SessionManager(dir).getSessionDir('cli-id-check');
+    const events = readFileSync(join(session, 'events.ndjson'), 'utf8').trim().split('\n');
+    const runId = JSON.parse(events[0]!).runId;
+    expect(runId).toBeTruthy();
+    expect(JSON.parse(readFileSync(join(session, 'context-snapshots.json'), 'utf8')))
+      .toEqual([expect.objectContaining({ runId }), expect.objectContaining({ runId })]);
+    expect(ledgerIds(dir, 'cli-id-check')).toEqual([runId]);
   });
   // case: S-365.1
   // case: S-365.3
@@ -266,7 +302,9 @@ describe('real REST agent control and session stream', () => {
       await vi.waitFor(() => expect(provider.calls).toHaveLength(2));
       provider.calls[1]!.resolve(response('plan_write', { content: markdown }));
       await vi.waitFor(() => expect(provider.calls).toHaveLength(3));
-      provider.calls[2]!.resolve(response('report', { answer: markdown, confidence: 0.9 }));
+      provider.calls[2]!.resolve(response('plan_validate', {}));
+      await vi.waitFor(() => expect(provider.calls).toHaveLength(4));
+      provider.calls[3]!.resolve(response('report', { answer: markdown, confidence: 0.9 }));
       await vi.waitFor(() => expect(events.some(event => event.kind === 'run:completed')).toBe(true));
       const manager = new SessionManager(dir);
       expect(events.find(event => event.kind === 'run:completed')).toMatchObject({ success: true });
@@ -346,16 +384,17 @@ it('keeps the same owned worktree through queue, plan approval, execution and lo
   const markdown = '# Plan\n\n## Task\nImprove value handling.\nKeep existing behavior compatible.\n\n## Phase 1\n- Update src/value.ts to handle the new value.\n- Add coverage in tests/value.test.ts.\n\n## Verification\n- Run `pnpm test value`.\n- Check the test results.';
   await reply(4, 'fs_read', { path: 'src/value.ts' });
   await reply(5, 'plan_write', { content: markdown });
-  await reply(6, 'report', { answer: markdown, confidence: 0.9 });
-  await idle(7);
+  await reply(6, 'plan_validate', {});
+  await reply(7, 'report', { answer: markdown, confidence: 0.9 });
+  await idle(8);
   const review = await getPlan.execute(ctx, { params: { sessionId } } as Parameters<typeof getPlan.execute>[1]);
   expect(review.plan?.executionOptions?.workspace?.sourceRef).toBe(checkout!.baseCommit);
   const input = { params: { sessionId }, body: { revision: review.revision } };
   await approve.execute(ctx, input as Parameters<typeof approve.execute>[1]);
   const execution = await executePlan.execute(ctx, input as Parameters<typeof executePlan.execute>[1]);
   expect(await getAgentWorkspace(execution.runId, dir)).toMatchObject({ rootPath: checkout!.rootPath });
-  await reply(7, 'report', { answer: 'Done' });
-  await idle(8);
+  await reply(8, 'report', { answer: 'Done' });
+  await idle(9);
   expect(readFileSync(join(dir, 'src/value.ts'), 'utf8')).toBe('original');
   expect(readFileSync(join(checkout!.rootPath, 'src/value.ts'), 'utf8')).toBe('isolated');
   await expect(start({ sessionId, task: 'Switch', workingDir: dir })).rejects.toThrow(/worktree|workspace/i);

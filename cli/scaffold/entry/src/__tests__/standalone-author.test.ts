@@ -67,12 +67,9 @@ describe('standalone plugin --author scaffolding', () => {
     expect(validateManifest(parsedManifest)).toEqual({ valid: true, errors: [] });
 
     const successText = JSON.stringify(captured.success);
-    expect(successText).toContain('pnpm build');
+    expect(successText).toContain('npm run verify');
     expect(successText).not.toContain('pnpm -w build');
-    expect(successText).toContain('kb project add .');
-    expect(successText).toContain('kb marketplace link demo');
-    expect(successText).not.toContain('pnpm kb scaffold doctor');
-    expect(successText).toContain('kb scaffold doctor');
+    expect(successText).toContain('kb marketplace link . --scope project');
     expect(successText).not.toContain('packages/demo-entry');
   });
 
@@ -270,6 +267,9 @@ describe('standalone plugin --author scaffolding', () => {
     expect(adapterPkgRaw).not.toContain('workspace:*');
 
     const adapterManifest = await readFile(join(adapterOut, 'src', 'manifest.ts'), 'utf8');
+    expect(adapterManifest).toContain("import type { AdapterManifest } from '@kb-labs/sdk/adapters';");
+    expect(adapterManifest).toContain('export const manifest: AdapterManifest = {');
+    expect(adapterManifest).not.toContain('defineAdapterManifest');
     expect(adapterManifest).toContain("schema: 'kb.adapter/1'");
     expect(adapterManifest).toContain("id: '@alice/my-llm'");
 

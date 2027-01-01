@@ -2,9 +2,27 @@
   max-width: min(360px, calc(100vw - 24px));
 }
 
-.popover :global(.ant-popover-title),
-.popover :global(.ant-popover-inner-content) {
+.popover :global(.ant-popover-inner) {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--kb-popover-max-height, calc(100dvh - 32px));
+  overflow: hidden;
+}
+
+.popover :global(.ant-popover-title) {
+  flex-shrink: 0;
   overflow-wrap: anywhere;
+}
+
+.popover :global(.ant-popover-inner-content) {
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+
+.popoverScrollable :global(.ant-popover-inner-content) {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .popconfirm {

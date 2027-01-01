@@ -66,6 +66,9 @@ export class TaskMiddleware {
    * Submit a new async task. Returns immediately with a task ID.
    */
   async submit(description: string, request: SpawnAgentRequest): Promise<AsyncTask> {
+    if (request.requiredArtifacts?.length && (request.preset ?? 'research') !== 'execute') {
+      throw new Error('The selected read-only preset cannot write required artifacts. Select execute.');
+    }
     if (!this.spawnFn) {
       throw new Error('TaskMiddleware: spawnFn not set — sub-agents not available');
     }

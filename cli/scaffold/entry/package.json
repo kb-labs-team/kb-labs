@@ -9,13 +9,19 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./preview": {
+      "types": "./dist/preview.d.ts",
+      "import": "./dist/preview.js"
     }
   },
   "files": [
     "dist/index.js",
     "dist/index.d.ts",
     "dist/commands",
-    "templates"
+    "templates",
+    "dist/preview.js",
+    "dist/preview.d.ts"
   ],
   "scripts": {
     "build": "tsup",

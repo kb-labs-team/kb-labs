@@ -855,11 +855,12 @@ export function getThemeAlgorithm(theme: 'light' | 'dark' | 'auto' = 'light'): M
 
 // Ant's color derivation cannot resolve CSS variables. Keep its geometry
 // calculations and restore explicit tokens for both host and remote pages.
-export function createStudioTheme(): ThemeConfig {
+export function createStudioTheme(actualTheme: 'light' | 'dark' = 'light'): ThemeConfig {
   const token = getAntDesignTokens();
+  const baseAlgorithm = actualTheme === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm;
   return {
     token,
     components: getAntDesignComponents(),
-    algorithm: seed => ({ ...antdTheme.defaultAlgorithm(seed), ...token }),
+    algorithm: seed => ({ ...baseAlgorithm(seed), ...token }),
   };
 }

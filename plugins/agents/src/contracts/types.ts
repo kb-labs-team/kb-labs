@@ -343,6 +343,8 @@ export interface AgentConfig {
     mode: import('../core/tools/tool-authority.js').ToolPolicyMode;
     accessProfile?: import('../core/tools/access-profile.js').ThreadAccessProfileId;
     isApproved?: import('../core/tools/tool-authority.js').ToolAuthorityServices['isApproved'];
+    /** Advisory availability at request construction. Never authorizes a call. */
+    canConfirm?: () => Promise<boolean>;
     confirm?: import('../core/tools/tool-authority.js').ToolAuthorityServices['confirm'];
   };
   /** Tool filter for sub-agents: only these tools will be registered in child's ToolContext. */
@@ -351,12 +353,22 @@ export interface AgentConfig {
   eagerToolNames?: readonly string[];
   /** Active caller RBAC permission context (`ManifestV3.rbac`), inherited by delegated agents. */
   rbac?: import('../core/tools/tool-manager.js').ToolRbacContext;
+  /** Trusted host selection for the top-level execute run. */
+  verification?: import('../core/tools/verification-profile.js').VerificationRequest;
+  /** Absolute deadline of the caller-owned cancellation timer. */
+  deadlineMs?: number;
+  /** Optional override for context compaction summarization (primarily for tests). */
+  summarizeContext?: typeof import('../core/planning/context-summary.js').summarizeContext;
 }
+
+export const REPORT_OUTCOMES = ['completed', 'blocked', 'failed', 'guidance'] as const;
 
 /**
  * Task result from agent execution
  */
 export interface TaskResult {
+  /** Explicit outcome supplied by the report tool, when present. */
+  reportOutcome?: typeof REPORT_OUTCOMES[number];
   success: boolean;
   summary: string;
   filesCreated: string[];
@@ -393,6 +405,8 @@ export interface TaskResult {
   // Verification (Anti-Hallucination)
   // ═══════════════════════════════════════════════════════════════════════
 
+  /** Evidence from the selected check for the final file revision. */
+  changeVerification?: { status: 'unverified' } | { status: 'pending' | 'passed' | 'failed'; tool: string };
   /** Verification result from cross-tier verifier */
   verification?: import('./verification.js').VerificationResult;
   /** Quality metrics from verification */
@@ -1122,6 +1136,38 @@ export interface SessionProgress {
 // Session REST API Types
 // ═══════════════════════════════════════════════════════════════════════
 
+export interface AgentSessionOrigin {
+  kind: 'studio' | 'cli' | 'workflow' | 'trigger' | 'subagent';
+  refId?: string;
+  label?: string;
+  destination?: string;
+}
+
+export interface AgentSessionWorkspace {
+  mode: 'local' | 'worktree';
+  branch?: string;
+  worktreeId?: string;
+}
+
+export interface AgentSessionDiffStats {
+  files: number;
+  added: number;
+  removed: number;
+}
+
+export interface WorkspaceContextResponse {
+  git: {
+    branch: string | null;
+    dirtyFiles: number;
+  };
+  instructionsCount: number;
+  enabledSkillsCount: number;
+  mcpServers: Array<{ id: string; name: string; enabled: boolean }>;
+  llmReady: boolean;
+  defaultBackend: string;
+  securedMode: boolean;
+}
+
 /**
  * Extended session for Studio UI (includes run count, last message, etc.)
  */
@@ -1130,11 +1176,27 @@ export interface AgentSessionInfo extends AgentSession {
   agentId: string;
   /** Human-readable session name (auto-generated or user-provided) */
   name?: string;
+  /** Server-derived owner user ID (never client-spoofable). */
+  ownerUserId?: string;
+  /** Server-derived session origin (never client-spoofable). */
+  origin?: AgentSessionOrigin;
+  /** Linked parent session ID when handed off from an automation run. */
+  parentSessionId?: string;
+  /** True when the session has an active pending approval blocker. */
+  waitingApproval?: boolean;
+  /** Workspace mode metadata (local checkout vs isolated worktree). */
+  workspace?: AgentSessionWorkspace;
+  /** Aggregated net diff counts for compact sidebar display. */
+  diffStats?: AgentSessionDiffStats;
   pinned?: boolean;
   archived?: boolean;
   unread?: boolean;
   runStatus?: 'running' | 'stopping' | 'interrupted' | 'completed' | 'failed' | 'stopped';
   modelSettings?: ModelSettings;
+  backendId?: string;
+  backendModel?: string;
+  backendEffort?: string;
+  accessProfileId?: 'all' | 'dev' | 'read-only';
   /** Number of runs in this session */
   runCount: number;
   /** Last message preview (truncated) */

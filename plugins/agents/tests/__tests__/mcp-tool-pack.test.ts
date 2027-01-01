@@ -11,6 +11,7 @@ vi.mock('@modelcontextprotocol/sdk/client/index.js', () => {
     tools: [
       {
         name: 'list_repos',
+        annotations: { readOnlyHint: true },
         description: 'List GitHub repositories',
         inputSchema: { type: 'object', properties: { owner: { type: 'string' } } },
       },
@@ -260,4 +261,20 @@ describe('MCPToolPack', () => {
       expect(onConnected).toHaveBeenCalledWith('github', 3);
     });
   });
+});
+
+// case: S-473.9
+it('keeps recommendations independent of authorization and concurrency', async () => {
+  const pack = new MCPToolPack({
+    name: 'project', transport: 'stdio', command: 'server',
+    trustReadHints: true,
+  });
+  await pack.connect();
+  try {
+    const tool = pack.tools.find(t => t.definition.function.name === 'list_repos');
+    expect(tool?.readOnlyHint).toBe(true);
+    expect(pack.tools.find(t => t.definition.function.name === 'get_file')?.readOnlyHint).not.toBe(true);
+    expect(tool?.readOnly).toBe(false);
+    expect(tool?.concurrencySafe).not.toBe(true);
+  } finally { await pack.dispose(); }
 });

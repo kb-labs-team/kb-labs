@@ -38,6 +38,8 @@ export interface PluginActivityInteractionInput {
   humanOnly?: boolean;
   /** Requires a verified human session or the local Studio operator. */
   operatorOnly?: boolean;
+  /** Optional bounded Studio surface descriptor owned by this plugin. */
+  surface?: Record<string, unknown>;
   requestKey: string;
 }
 export interface IPluginActivity {

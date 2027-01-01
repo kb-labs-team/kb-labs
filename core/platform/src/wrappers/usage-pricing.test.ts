@@ -61,7 +61,7 @@ describe('usage pricing', () => {
     expect(completed).not.toHaveProperty('pricedCostUsd');
   });
 
-  // case: S-483.4
+  // case: S-500.4
   it('records actual stream usage, pricing, disjoint tokens, and verbatim providerCostUsd when adapter emits onUsage', async () => {
     const track = vi.fn(async (_event: string, _properties?: Record<string, unknown>) => {});
     const analytics: IAnalytics = { track, identify: vi.fn(), flush: vi.fn() };
@@ -116,7 +116,7 @@ describe('usage pricing', () => {
     });
   });
 
-  // case: S-483.4
+  // case: S-500.4
   it('prices stream usage via builtin rates and ignores malformed string costUsd', async () => {
     const track = vi.fn(async (_event: string, _properties?: Record<string, unknown>) => {});
     const analytics: IAnalytics = { track, identify: vi.fn(), flush: vi.fn() };

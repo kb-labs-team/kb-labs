@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/studio-app/pages/account-quotas-page
  *
- * Read-only self quota status (`/account/quotas`, ADR-0075 Rev 10):
+ * Read-only self quota status (`/account/quotas`, ADR-0076 Rev 10):
  *   - Caller's own numeric Settled · Reserved · Available bars (tabular-nums)
  *   - Redacted qualitative `parentHealth` badge (Healthy / Approaching limit / Exhausted)
  *     + UTC reset window — zero company USD figures leaked!

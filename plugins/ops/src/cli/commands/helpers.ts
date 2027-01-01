@@ -1,6 +1,23 @@
-import { defineCommand, type PluginContextV3 } from '@kb-labs/sdk';
+import { defineCommand, useAnalytics, type PluginContextV3 } from '@kb-labs/sdk';
 import type { CliOverrides } from '../../contracts/config.js';
 import { OpsError } from '../../contracts/errors.js';
+
+/** Best-effort analytics tracking helper — never fails command execution. */
+export async function trackOpsEvent(
+  ctx: PluginContextV3,
+  event: string,
+  properties?: Record<string, unknown>,
+): Promise<void> {
+  const analytics = ctx.platform?.analytics ?? (() => {
+    try { return useAnalytics(); } catch { return undefined; }
+  })();
+  if (!analytics) { return; }
+  try {
+    await analytics.track(event, properties);
+  } catch {
+    // Analytics must never break Ops commands.
+  }
+}
 
 export function extractOverrides(flags: Record<string, unknown>): CliOverrides {
   const sshPortRaw = flags['ssh-port'];

@@ -171,6 +171,13 @@ export interface UserAuthServiceForRoutes {
 }
 
 export interface UserAuthRouteDeps {
+  /** Optional Host-owned destination. The plaintext never goes to the browser. */
+  bindBuiltinMcp?: (input: {
+    projectId: string;
+    tokenId: string;
+    token: string;
+    expiresAt: number;
+  }) => Promise<void>;
   localMode?: boolean;
   userAuthService: UserAuthServiceForRoutes;
   users: UsersStore;
@@ -606,7 +613,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     );
 
     if (!decision.allow) {
-      sendAuthError(reply, 403, permission);
+      await sendAuthError(reply, 403, permission);
       return false;
     }
 
@@ -617,7 +624,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
           assertMinimumAssurance(principal, 'browser-operator');
         } catch (err) {
           if (err instanceof GatewayAuthError) {
-            void sendGatewayAuthError(request, reply, err);
+            await sendGatewayAuthError(request, reply, err);
             return false;
           }
           throw err;
@@ -1571,7 +1578,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;
@@ -1651,11 +1658,31 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     return reply.send({ tokens });
   });
 
-  app.get('/auth/token-profiles', { config: { authScope: 'self' } }, async (request, reply) => {
+  app.get<{ Querystring: { projectId?: string } }>('/auth/token-profiles', { config: { authScope: 'self' } }, async (request, reply) => {
     const ctx = await requireTokenManager(request, reply);
     if (!ctx) {
       return;
     }
+    const rawProjectId = typeof request.query?.projectId === 'string' ? request.query.projectId.trim() : '';
+    if (rawProjectId && !isValidProjectId(rawProjectId)) {
+      return reply.code(400).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+          details: { field: 'projectId' },
+          message: 'projectId must be a valid project identifier.',
+          correlationId: String(request.id),
+        }),
+      });
+    }
+    const principal = await resolveRequestPrincipal(request);
+    const callerPermissions = isUnifiedPdp(pdp) && principal
+      ? (await pdp.enumerateScopedPermissions(
+          principal,
+          rawProjectId ? { projectId: rawProjectId } : undefined,
+        )).permissions
+      : undefined;
+    const snap = rbacPluginCatalog ? await rbacPluginCatalog.getCatalog(ctx.tenantId) : undefined;
+    const activeCatalogIds = snap ? new Set(snap.allPermissionIds) : undefined;
     const roleProfiles: Array<{
       id: string;
       roleId: string;
@@ -1666,14 +1693,18 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     }> = [];
     if (roles) {
       const tenantRoles = await roles.listRoles(ctx.tenantId);
-      const activeCatalogIds = rbacPluginCatalog
-        ? new Set((await rbacPluginCatalog.getCatalog(ctx.tenantId)).allPermissionIds)
-        : undefined;
       for (const role of tenantRoles) {
         if (!role.permissions.includes(WILDCARD_PERMISSION)) {
           const permissions = activeCatalogIds
             ? role.permissions.filter((perm) => activeCatalogIds.has(perm))
             : [...role.permissions];
+          if (
+            callerPermissions
+            && (rawProjectId || role.scope === 'organization')
+            && !permissions.every((perm) => permissionSetAllows(callerPermissions, perm))
+          ) {
+            continue;
+          }
           roleProfiles.push({
             id: `role:${role.roleId}`,
             roleId: role.roleId,
@@ -1685,6 +1716,36 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         }
       }
     }
+    const catalog = snap
+      ? {
+          platformPermissions: snap.platformPermissions.filter(
+            (entry) => !callerPermissions || permissionSetAllows(callerPermissions, entry.id),
+          ),
+          plugins: snap.plugins.flatMap((plugin) => {
+            const accessAllowed = !callerPermissions || permissionSetAllows(callerPermissions, plugin.accessPermission.id);
+            const capabilities = plugin.capabilities
+              .filter((cap) => !callerPermissions || permissionSetAllows(callerPermissions, cap.id))
+              .map((cap) => ({
+                ...cap,
+                permissionId: cap.id,
+              }));
+            if (!accessAllowed && capabilities.length === 0) {
+              return [];
+            }
+            return [{
+              pluginId: plugin.pluginId,
+              ...(plugin.version ? { version: plugin.version } : {}),
+              ...(accessAllowed
+                ? {
+                    accessPermissionId: plugin.accessPermission.id,
+                    accessPermission: plugin.accessPermission,
+                  }
+                : {}),
+              capabilities,
+            }];
+          }),
+        }
+      : undefined;
     return reply.send({
       profiles: BUILTIN_ACCESS_PROFILES.map((profile) => ({
         id: profile.id,
@@ -1693,6 +1754,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         permissions: profile.permissions === null ? null : [...profile.permissions],
       })),
       roles: roleProfiles,
+      ...(catalog ? { catalog } : {}),
     });
   });
 
@@ -1704,6 +1766,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       allowedPermissions?: string[] | null;
       profile?: string | null;
       purpose?: TokenPurpose;
+      delivery?: 'builtin-mcp';
     };
   }>('/auth/tokens', { config: { authScope: 'self' } }, async (request, reply) => {
     const ctx = await requireTokenManager(request, reply, { mutating: true });
@@ -1730,6 +1793,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       'allowedPermissions',
       'profile',
       'purpose',
+      'delivery',
     ]);
     for (const key of Object.keys(rawBody)) {
       if (!allowedKeys.has(key)) {
@@ -1832,6 +1896,20 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       });
     }
     const { allowedPermissions, profileId } = resolvedPerms;
+    const bind = rawBody.delivery === 'builtin-mcp' ? deps.bindBuiltinMcp : undefined;
+    if (rawBody.delivery !== undefined && (
+      !localMode || !bind || purpose !== 'mcp' || allowedProjectIds?.length !== 1 ||
+      !allowedPermissions?.length || allowedPermissions.includes(WILDCARD_PERMISSION) ||
+      expiresInDays === undefined || expiresInDays > 30
+    )) {
+      return reply.code(400).send({
+        ok: false,
+        error: createErrorEnvelope('KB_RUNTIME_INPUT_INVALID', {
+          details: { field: 'delivery' },
+          message: 'Built-in MCP requires a local project, explicit permissions and expiry within 30 days.',
+        }),
+      });
+    }
 
     // Authoritative ceiling & project verification for EVERY issuance (`profile: 'all'`, `role:<id>`, explicit perms).
     if (!isUnifiedPdp(pdp)) {
@@ -1933,6 +2011,27 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
       ...(profileId !== undefined ? { profileId } : {}),
       ...(purpose !== undefined ? { purpose } : {}),
     });
+    if (bind) {
+      try {
+        await bind({
+          projectId: allowedProjectIds![0]!,
+          tokenId: created.record.tokenId,
+          token: created.token,
+          expiresAt: created.record.expiresAt!,
+        });
+      } catch {
+        await apiTokens.revokeByUser(created.record.tokenId, ctx.userId, {
+          tenantId: ctx.tenantId, realm: tokenRealm,
+        });
+        return reply.code(503).send({
+          ok: false,
+          error: createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+            message: 'Could not bind project access. Enable the built-in server and check Host credential storage.',
+          }),
+        });
+      }
+      return reply.code(201).send({ bound: true, tokenRecord: created.record });
+    }
     return reply.code(201).send({ token: created.token, tokenRecord: created.record });
   });
 
@@ -2376,7 +2475,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;
@@ -2655,7 +2754,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;
@@ -2677,7 +2776,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (!(await requirePermission(request, reply, PERMISSIONS.INVITES_READ))) {
-      return;
+      return reply;
     }
 
     const ctx = request.userAuthContext!;
@@ -2691,7 +2790,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
     config: { authScope: 'organization' },
   }, async (request, reply) => {
     if (!(await requirePermission(request, reply, PERMISSIONS.USERS_READ))) {
-      return;
+      return reply;
     }
 
     const ctx = request.userAuthContext!;
@@ -2794,7 +2893,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;
@@ -2873,7 +2972,7 @@ export function registerUserAuthRoutes(app: FastifyInstance, deps: UserAuthRoute
         requireBrowserOperator: true,
       }))
     ) {
-      return;
+      return reply;
     }
     if (!checkCsrf(request, reply)) {
       return;

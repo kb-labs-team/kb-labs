@@ -17,6 +17,8 @@ import type { ErrorEnvelope, SerializedError } from '@kb-labs/core-platform';
 import type { IPlatformAdapters } from '@kb-labs/core-platform';
 import { createStdioChannel, StdioPlatformServer } from '@kb-labs/core-ipc';
 import {
+  matchesPermissionPattern,
+  webSocketFrameTopic,
   platformContext,
   runtimeContext,
 } from '@kb-labs/plugin-contracts';
@@ -74,6 +76,7 @@ export interface RunInProcessOptions {
   adapterMiddlewares?: LoadedMiddleware[];
   /** True when the host already applied ExecutionScope prefixing over IPC. */
   alreadyGoverned?: boolean;
+  onBackgroundResponse?: (data: unknown) => void;
 }
 
 export interface RunInSubprocessOptions {
@@ -132,6 +135,30 @@ export async function runInProcess<T = unknown>(
       await Promise.allSettled(batch);
     }
   };
+  const events = descriptor.permissions.platform?.events;
+  if (options.onBackgroundResponse && events && (descriptor.hostType === 'rest' || descriptor.hostType === 'ws')) {
+    Object.assign(context, {
+      async publishWebSocketFrames(channel: string, key: string, frames: readonly import('@kb-labs/plugin-contracts').WSMessage[]) {
+        const topic = webSocketFrameTopic(descriptor, channel, key);
+        if (events !== true && !events.publish?.some(pattern => matchesPermissionPattern(topic, pattern))) {
+          throw new Error('WebSocket frame publication is not allowed');
+        }
+        await context.platform.eventBus.publish(topic, frames);
+      },
+    });
+  }
+  const continuations = new Set<Promise<void>>();
+  const acknowledge = descriptor.hostType === 'rest' ? options.onBackgroundResponse : undefined;
+  if (acknowledge) {
+    Object.assign(context, {
+      waitUntil(work: Promise<void>) {
+        const tracked = work.catch(error => {
+          platform.logger.error('REST background work failed', error instanceof Error ? error : new Error(String(error)));
+        }).finally(() => continuations.delete(tracked));
+        continuations.add(tracked);
+      },
+    });
+  }
 
   // Analytics scope injection for plugin execution
   // Save original source before overriding (for in-process mode)
@@ -208,7 +235,9 @@ export async function runInProcess<T = unknown>(
       )
     ) as T;
 
-    if (waitUntilPromises.length > 0) {
+    if (continuations.size) {
+      acknowledge?.(data);
+    } else if (waitUntilPromises.length > 0) {
       deferCleanup = true;
       const backgroundCompletion = (async (): Promise<void> => {
         try {
@@ -224,7 +253,6 @@ export async function runInProcess<T = unknown>(
         backgroundCompletion,
       };
     }
-
     // Return raw result with execution metadata
     return {
       ok: true,
@@ -232,6 +260,7 @@ export async function runInProcess<T = unknown>(
       executionMeta: buildExecutionMeta(descriptor, startTime),
     };
   } finally {
+    while (continuations.size) { await Promise.allSettled(continuations); }
     // Restore original analytics source (for in-process mode)
     // In subprocess mode, this is not needed (process dies after handler)
     // But for in-process mode, we must restore to avoid cross-plugin contamination

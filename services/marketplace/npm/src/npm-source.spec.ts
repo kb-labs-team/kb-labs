@@ -14,6 +14,19 @@ import { assertSealedPlatformOverrides, mergeMinimumReleaseAgeExclude, NpmPackag
 import { RegistryPackageSource } from './registry-source.js';
 import type { PackageMetadataError, PlatformArtifactPinsError } from './npm-source.js';
 
+// case: S-409.8
+it('resolves canary from the npm dist tag instead of latest', async () => {
+  const metadata = { 'dist-tags': { latest: '1.0.0', canary: '2.0.0-canary.1' }, versions: {
+    '1.0.0': { kb: { manifest: './dist/manifest.js' }, dist: { integrity: `sha512-${Buffer.alloc(64, 1).toString('base64')}`, tarball: 'https://npm.test/old.tgz' } },
+    '2.0.0-canary.1': { kb: { manifest: './dist/manifest.js' }, dist: { integrity: `sha512-${Buffer.alloc(64, 2).toString('base64')}`, tarball: 'https://npm.test/new.tgz' } },
+  } };
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(metadata))));
+  try {
+    const result = await new NpmPackageSource({ registryUrl: 'https://npm.test' }).resolve('@kb-labs/agents@canary');
+    expect(result.version).toBe('2.0.0-canary.1');
+  } finally { vi.unstubAllGlobals(); }
+});
+
 async function makePackageArchive(content: string): Promise<{ root: string; archive: Buffer }> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'kb-marketplace-rehydrate-fixture-'));
   const packageDir = path.join(root, 'package');
@@ -1287,6 +1300,26 @@ describe('NpmPackageSource', () => {
     if (!warningOnly) { throw new Error('expected fallback diagnostic for pnpm warning'); }
     expect(warningOnly.output).toBe('No recognized pnpm error code');
     expect(warningOnly).not.toHaveProperty('pathCategory');
+  });
+
+  it('recognizes safe structural pnpm error codes without retaining surrounding text', async () => {
+    const source = new NpmPackageSource({ registryUrl: 'https://registry.test/' });
+    const diagnostics = (source as unknown as {
+      packageManagerDiagnostics(operation: 'pnpm.add', error: unknown): Array<{ output: string }>;
+    }).packageManagerDiagnostics.bind(source);
+
+    for (const code of [
+      'ERR_PNPM_OUTDATED_LOCKFILE',
+      'ERR_PNPM_UNEXPECTED_STORE',
+      'ERR_PNPM_NO_OFFLINE_TARBALL',
+      'ERR_PNPM_PEER_DEP_ISSUES',
+    ]) {
+      const result = diagnostics('pnpm.add', {
+        stderr: `${code}: failed with secret=do-not-retain`,
+      });
+      expect(result).toEqual([{ operation: 'pnpm.add', stream: 'stderr', output: code }]);
+      expect(JSON.stringify(result)).not.toContain('do-not-retain');
+    }
   });
 
   // case: S-054.26

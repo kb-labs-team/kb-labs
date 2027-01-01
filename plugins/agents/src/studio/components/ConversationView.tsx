@@ -1,8 +1,37 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { cleanShellText, shellFailure } from '../../contracts/shell-diagnostics.js';
+import { shellFailure } from '../../contracts/shell-diagnostics.js';
 import { BranchTurn } from './ContextInspector';
-import { mcpPresentation, mcpPreview } from '../mcp-presentation.js';
-import type { Turn, TurnStep, FileChangeSummary, ToolUseStep } from '../../contracts/index.js';
+import { mcpInlineSummary, mcpPresentation, mcpPreview } from '../mcp-presentation.js';
+import {
+  AdapterSetupCard,
+  LogSummaryCard,
+  WorkflowDraftCard,
+  WorkflowRunCard,
+} from './OutcomeCards';
+import {
+  extractOutcomeCard,
+  extractRunPlanSteps,
+  formatOutputWithTruncation,
+  formatPolicyDenialMessage,
+  formatToolName,
+  getToolMeta,
+  getToolVisibility,
+  groupDisplaySteps,
+  isPolicyDenial,
+  isVerificationTool,
+  isWriteLikeTool,
+  summarizeToolLabels,
+  toolIconName,
+  type AskUserItem,
+  type ExplorationClusterItem,
+  type InternalGroupItem,
+  type OutcomeCardDescriptor,
+  type RunPlanStep,
+  type TaskLifecycleItem,
+  type ToolMeta,
+  type TranslateFn,
+} from '../tool-presentation.js';
+import type { Turn, TurnStep, FileChangeSummary, SubAgentStep, ToolUseStep } from '../../contracts/index.js';
 import { unstreamedReportAnswer, publicAssistantText, publicAssistantTextSteps } from '../../contracts/turn.js';
 import {
   useUITheme,
@@ -17,12 +46,14 @@ import {
   UITag,
   UITypographyText,
   UIFlex,
-  UIStack, UIAccordion, UIJsonViewer, UIBadge,
+  UIStack, UIJsonViewer, UIBadge,
   UIList,
   UIListItem,
   UIIcon,
   UIButton,
   UIShimmerText,
+  UISurfaceSlot,
+  type StudioSurfaceDescriptor,
 } from '@kb-labs/sdk/studio';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
 import { QuotaRecoveryCard } from './QuotaRecoveryCard';
@@ -30,13 +61,19 @@ import { extractQuotaExceededInfo } from '../quota-display.js';
 import styles from './ConversationView.module.css';
 
 type Token = ReturnType<typeof useUITheme>['token'];
-type TranslateFn = ReturnType<typeof usePluginI18n>['t'];
 
 function localizeMcpLabel(t: TranslateFn, text: string): string {
   switch (text) {
     case 'Tool Search': return t('conversation.mcpToolSearch', undefined, 'Tool Search');
     case 'Search tools': return t('conversation.mcpSearchTools', undefined, 'Search tools');
     case 'Call tool': return t('conversation.mcpCallTool', undefined, 'Call tool');
+    case 'Create draft': return t('conversation.mcpCreateDraft', undefined, 'Workflow draft');
+    case 'Inspect run': return t('conversation.mcpInspectRun', undefined, 'Inspect run');
+    case 'Logs summary': return t('conversation.mcpLogsSummary', undefined, 'Logs summary');
+    case 'Stage': return t('conversation.mcpStage', undefined, 'Stage adapter');
+    case 'List workflow runs': return t('conversation.mcpListWorkflowRuns', undefined, 'List workflow runs');
+    case 'List files': return t('conversation.mcpListFiles', undefined, 'List files');
+    case 'List documents': return t('conversation.mcpListDocuments', undefined, 'List documents');
     case 'Operation failed': return t('conversation.mcpOperationFailed', undefined, 'Operation failed');
     case 'No results': return t('conversation.mcpNoResults', undefined, 'No results');
     case 'No matching tools': return t('conversation.mcpNoMatchingTools', undefined, 'No matching tools');
@@ -44,11 +81,22 @@ function localizeMcpLabel(t: TranslateFn, text: string): string {
   }
 }
 
+function formatDurationMs(ms: number, t: TranslateFn): string {
+  if (ms >= 1000) {
+    return t('conversation.durationSeconds', { seconds: (ms / 1000).toFixed(1) }, `${(ms / 1000).toFixed(1)}s`);
+  }
+  return t('conversation.durationMs', { ms }, `${ms}ms`);
+}
+
 interface ConversationViewProps {
   turns: Turn[];
   isLoading?: boolean;
   isError?: boolean;
   onRetry?: () => void;
+  onRetryTurn?: (turn: Turn) => void;
+  onInsertDraft?: (text: string) => void;
+  onOpenSurface?: (descriptor: StudioSurfaceDescriptor) => void;
+  onInspectRun?: (runId: string) => void;
   sessionId?: string | null;
   projectId?: string | null;
   onBranch?: (id: string) => void;
@@ -66,6 +114,10 @@ export function ConversationView({
   onBranch,
   onResumeQuota,
   onQuotaRefresh,
+  onRetryTurn,
+  onInsertDraft,
+  onOpenSurface,
+  onInspectRun,
 }: ConversationViewProps) {
   const { token } = useUITheme();
   const { t, locale } = usePluginI18n('@kb-labs/agents');
@@ -106,6 +158,10 @@ export function ConversationView({
           onBranch={onBranch}
           onResumeQuota={onResumeQuota}
           onQuotaRefresh={onQuotaRefresh}
+          onRetryTurn={onRetryTurn}
+          onInsertDraft={onInsertDraft}
+          onOpenSurface={onOpenSurface}
+          onInspectRun={onInspectRun}
         />
       ))}
     </div>
@@ -124,6 +180,10 @@ const TurnView = React.memo(function TurnView({
   onBranch,
   onResumeQuota,
   onQuotaRefresh,
+  onRetryTurn,
+  onInsertDraft,
+  onOpenSurface,
+  onInspectRun,
 }: {
   turn: Turn;
   sessionId?: string | null;
@@ -134,6 +194,10 @@ const TurnView = React.memo(function TurnView({
   onBranch?: (id: string) => void;
   onResumeQuota?: () => void;
   onQuotaRefresh?: () => void;
+  onRetryTurn?: (turn: Turn) => void;
+  onInsertDraft?: (text: string) => void;
+  onOpenSurface?: (descriptor: StudioSurfaceDescriptor) => void;
+  onInspectRun?: (runId: string) => void;
 }) {
   const isUser = turn.type === 'user';
   const isStreaming = turn.status === 'streaming';
@@ -153,6 +217,8 @@ const TurnView = React.memo(function TurnView({
       && !(showFailure && s.type === 'error' && s.message === failureMessage)
       && !(turn.metadata?.toolConfirmations?.length && s.type === 'tool_use' && s.status === 'pending'),
   );
+  const subagentSteps = actionSteps.filter((s): s is SubAgentStep => s.type === 'subagent');
+  const toolSteps = actionSteps.filter((s) => s.type !== 'subagent');
   const completedActions = actionSteps.filter(step =>
     (step.type === 'tool_use' && step.status === 'done')
     || (step.type === 'subagent' && step.status === 'completed')).length;
@@ -165,8 +231,28 @@ const TurnView = React.memo(function TurnView({
     || (step.type === 'subagent' && step.status === 'running'));
   const textActivity = lastActivity?.type === 'text' ? `${lastActivity.id}:${lastActivity.content.length}` : '';
   const fileChanges = turn.metadata?.fileChanges;
+  const check = turn.metadata?.changeVerification;
   const runId = turn.metadata?.runId;
   const showFileChanges = !isStreaming && fileChanges && fileChanges.length > 0 && !!sessionId && !!runId;
+
+  const surfaceMap = new Map<string, StudioSurfaceDescriptor>();
+  const outcomeCards: OutcomeCardDescriptor[] = [];
+  for (const step of toolSteps) {
+    if (step.type === 'tool_use') {
+      if (Array.isArray(step.metadata?.surfaces)) {
+        for (const surface of step.metadata.surfaces) {
+          if (surface && typeof surface.instanceId === 'string') {
+            surfaceMap.set(surface.instanceId, surface);
+          }
+        }
+      }
+      const outcome = extractOutcomeCard(step);
+      if (outcome) {
+        outcomeCards.push(outcome);
+      }
+    }
+  }
+  const inlineSurfaces = Array.from(surfaceMap.values()).filter((s) => s.placement === 'inline');
   const sectionStyle: React.CSSProperties = {
     color: token.colorText,
   };
@@ -185,7 +271,17 @@ const TurnView = React.memo(function TurnView({
         >{message}</div>
       ) : (
         <>
-          {actionSteps.length > 0 && <ToolGroup steps={actionSteps} isStreaming={isStreaming} token={token} t={t} />}
+          {subagentSteps.length > 0 && (
+            <SwarmRosterCard
+              steps={subagentSteps}
+              isStreaming={isStreaming}
+              onInspectRun={onInspectRun}
+              t={t}
+            />
+          )}
+          {toolSteps.length > 0 && (
+            <ToolGroup steps={toolSteps} isStreaming={isStreaming} token={token} t={t} />
+          )}
           {quotaInfo && (
             <QuotaRecoveryCard
               projectId={projectId}
@@ -208,6 +304,18 @@ const TurnView = React.memo(function TurnView({
             <div className={styles.wrapAnywhere}>
               <strong>{t('conversation.responseFailed', undefined, 'Response failed')}</strong>
               {failureMessage && <div>{failureMessage}</div>}
+              {(!isStreaming && (onRetryTurn || failureMessage)) && (
+                <div className={styles.retryRow}>
+                  {onRetryTurn && (
+                    <UIButton size="small" onClick={() => onRetryTurn(turn)}>
+                      {t('common.retry', undefined, 'Retry')}
+                    </UIButton>
+                  )}
+                  {failureMessage && (
+                    <CopyErrorButton text={failureMessage} t={t} />
+                  )}
+                </div>
+              )}
             </div>
           </div>}
           {visibleTextSteps.map((step) => (
@@ -216,26 +324,295 @@ const TurnView = React.memo(function TurnView({
             </div>
           ))}
           {answer && <div className={styles.turnSection} style={sectionStyle}><LiveMarkdown content={answer} streaming={isStreaming} /></div>}
+          {outcomeCards.length > 0 && (
+            <div className={`${styles.turnSection} ${styles.outcomeCardsStack}`}>
+              {outcomeCards.map((card) => (
+                <OutcomeCardView key={card.id} card={card} />
+              ))}
+            </div>
+          )}
+          {inlineSurfaces.length > 0 && (
+            <div className={`${styles.turnSection} ${styles.inlineSurfaceStack}`}>
+              {inlineSurfaces.map((surface) => (
+                <UISurfaceSlot
+                  key={surface.instanceId}
+                  descriptor={surface}
+                  placement="inline"
+                  bridge={{
+                    insertDraft: onInsertDraft,
+                    openInspector: onOpenSurface ? (desc) => onOpenSurface(desc ?? surface) : undefined,
+                  }}
+                />
+              ))}
+            </div>
+          )}
           {isStreaming && !turn.metadata?.toolConfirmations?.length && <ThinkingRow token={token} t={t} activity={textActivity} startedAt={turn.startedAt}
             lastActivity={lastActivity} pendingActivity={pendingActivity} completedActions={completedActions} />}
+          {!isStreaming && check && (
+            <span className={styles.verificationNote}>
+              <UIIcon
+                name={check.status === 'passed' ? 'CheckCircleOutlined' : check.status === 'failed' ? 'CloseCircleOutlined' : 'InfoCircleOutlined'}
+                size="xs"
+                color={check.status === 'passed' ? 'success' : check.status === 'failed' ? 'error' : 'tertiary'}
+              />
+              <UITypographyText type={check.status === 'failed' ? 'danger' : 'secondary'}>
+                {check.status === 'unverified'
+                  ? t('conversation.changesUnverified', undefined, 'Changes saved without an independent check.')
+                  : formatToolName(check.tool, t) + ' · ' + (check.status === 'passed'
+                    ? t('conversation.checkPassed', undefined, 'Check passed')
+                    : check.status === 'failed'
+                      ? t('conversation.checkFailed', undefined, 'Check failed')
+                      : t('conversation.checkPending', undefined, 'Final changes still need a check'))}
+              </UITypographyText>
+            </span>
+          )}
           {showFileChanges && <FileChangesBlock sessionId={sessionId!} runId={runId!}
             turnId={turn.id} fileChanges={fileChanges!} token={token} t={t} />}
         </>
       )}
-      {!isStreaming && (message || (!isUser && turn.metadata?.model) || (sessionId && onBranch)) && (
+      {!isStreaming && (message || (!isUser && turn.metadata?.model) || (sessionId && onBranch && (!showFailure || !!message))) && (
         <div role="group" aria-label={t('conversation.messageActionsAria', undefined, 'Message actions')} className={styles.messageActions} style={{ color: token.colorTextSecondary }}>
           {copyMessage && <CopyMessage message={copyMessage} t={t} />}
           {!isUser && turn.metadata?.model && <ResponseDetails turn={turn} t={t} locale={locale} />}
-          {sessionId && onBranch && <BranchTurn sessionId={sessionId} turnId={turn.id} onBranch={onBranch} />}
+          {sessionId && onBranch && (!showFailure || !!message) && <BranchTurn sessionId={sessionId} turnId={turn.id} onBranch={onBranch} />}
         </div>
       )}
     </div>
   );
 });
 
+function OutcomeCardView({ card }: { card: OutcomeCardDescriptor }) {
+  switch (card.kind) {
+    case 'workflow_draft':
+      return (
+        <WorkflowDraftCard
+          title={card.title}
+          destination={card.destination}
+          baseDocumentHash={card.baseDocumentHash}
+          finalDigest={card.finalDigest}
+          approvedDigest={card.approvedDigest}
+          steps={card.steps}
+          validationErrors={card.validationErrors}
+          addedPermissions={card.addedPermissions}
+        />
+      );
+    case 'workflow_run':
+      return (
+        <WorkflowRunCard
+          runId={card.runId}
+          workflowName={card.workflowName}
+          status={card.status}
+          destination={card.destination}
+          durationMs={card.durationMs}
+          failedStep={card.failedStep}
+        />
+      );
+    case 'log_summary':
+      return (
+        <LogSummaryCard
+          denied={card.denied}
+          windowStartUtc={card.windowStartUtc}
+          windowEndUtc={card.windowEndUtc}
+          counts={card.counts}
+          topSources={card.topSources}
+          truncated={card.truncated}
+          logsHref={card.logsHref}
+        />
+      );
+    case 'adapter_setup':
+      return (
+        <AdapterSetupCard
+          adapterName={card.adapterName}
+          stage={card.stage}
+          consumerVerified={card.consumerVerified}
+        />
+      );
+  }
+}
+
+// ---------- SwarmRosterCard ----------
+
+function SwarmRosterCard({
+  steps,
+  isStreaming,
+  onInspectRun,
+  t,
+}: {
+  steps: SubAgentStep[];
+  isStreaming: boolean;
+  onInspectRun?: (runId: string) => void;
+  t: TranslateFn;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => {
+    const initial = new Set<string>();
+    for (const s of steps) {
+      if (s.status === 'failed') { initial.add(s.id); }
+    }
+    return initial;
+  });
+
+  const normalized = steps.map((step) => {
+    const effectiveStatus: 'running' | 'completed' | 'failed' | 'interrupted' =
+      step.status === 'running' && !isStreaming ? 'interrupted' : step.status;
+    return { step, status: effectiveStatus };
+  });
+
+  const runningCount = normalized.filter((item) => item.status === 'running').length;
+  const completedCount = normalized.filter((item) => item.status === 'completed').length;
+  const failedCount = normalized.filter((item) => item.status === 'failed').length;
+  const interruptedCount = normalized.filter((item) => item.status === 'interrupted').length;
+
+  const canCollapse = normalized.length > 4;
+  const prioritized = canCollapse && !showAll
+    ? [
+      ...normalized.filter((item) => item.status === 'running' || item.status === 'failed' || item.status === 'interrupted'),
+      ...normalized.filter((item) => item.status === 'completed'),
+    ].slice(0, 4)
+    : normalized;
+
+  const toggleWorker = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) { next.delete(id); } else { next.add(id); }
+      return next;
+    });
+  };
+
+  const title = steps.length === 1
+    ? t('conversation.swarmSingleTitle', undefined, 'Subagent')
+    : t('conversation.swarmTitle', { count: steps.length }, `Orchestration · ${steps.length} agents`);
+
+  return (
+    <section className={styles.swarmCard} aria-label={title}>
+      <header className={styles.swarmHeader}>
+        <div className={styles.swarmTitleRow}>
+          <UIIcon name="git-fork" size="xs" color="secondary" />
+          <span className={styles.swarmTitle}>{title}</span>
+        </div>
+        <div className={styles.swarmPills}>
+          {runningCount > 0 && (
+            <span className={styles.swarmPill} data-tone="running">
+              {t('conversation.swarmRunning', { count: runningCount }, `${runningCount} running`)}
+            </span>
+          )}
+          {completedCount > 0 && (
+            <span className={styles.swarmPill}>
+              {t('conversation.swarmCompleted', { count: completedCount }, `${completedCount} done`)}
+            </span>
+          )}
+          {interruptedCount > 0 && (
+            <span className={styles.swarmPill} data-tone="interrupted">
+              {t('conversation.swarmInterrupted', { count: interruptedCount }, `${interruptedCount} interrupted`)}
+            </span>
+          )}
+          {failedCount > 0 && (
+            <span className={styles.swarmPill} data-tone="failed">
+              {t('conversation.swarmFailed', { count: failedCount }, `${failedCount} failed`)}
+            </span>
+          )}
+        </div>
+      </header>
+
+      <div className={styles.swarmList}>
+        {prioritized.map(({ step, status }) => {
+          const isOpen = expandedIds.has(step.id);
+          const iconName = status === 'failed'
+            ? 'x-circle'
+            : status === 'running'
+              ? 'loader'
+              : status === 'interrupted'
+                ? 'alert-circle'
+                : 'check-circle';
+          const iconColor = status === 'failed'
+            ? 'error'
+            : status === 'running' || status === 'interrupted'
+              ? 'warning'
+              : 'success';
+          const statusLabel = status === 'failed'
+            ? t('conversation.subagentStatus.failed', undefined, 'Failed')
+            : status === 'running'
+              ? t('conversation.subagentStatus.running', undefined, 'Running')
+              : status === 'interrupted'
+                ? t('conversation.subagentStatus.interrupted', undefined, 'Interrupted')
+                : t('conversation.subagentStatus.completed', undefined, 'Completed');
+
+          return (
+            <div key={step.id} className={styles.swarmRow}>
+              <UIButton
+                variant="text"
+                size="small"
+                aria-expanded={isOpen}
+                onClick={() => toggleWorker(step.id)}
+                className={styles.swarmRowButton}
+              >
+                <UIIcon name={iconName} size="xs" color={iconColor} spin={status === 'running'} />
+                <span className={styles.swarmAgentName}>{step.agentName}</span>
+                {step.task && <span className={styles.swarmTaskPreview}>{step.task}</span>}
+                <span className={styles.subagentStatusBadge} data-status={status}>{statusLabel}</span>
+                <UIIcon name={isOpen ? 'chevron-up' : 'chevron-down'} size="xs" color="tertiary" />
+              </UIButton>
+              {isOpen && (
+                <div className={styles.swarmRowDetails}>
+                  {step.task && <p className={styles.swarmTaskFull}>{step.task}</p>}
+                  {step.summary && (
+                    <p className={styles.swarmSummary} data-status={status}>{step.summary}</p>
+                  )}
+                  {onInspectRun && step.turnId && (
+                    <div className={styles.swarmRowActions}>
+                      <UIButton
+                        size="small"
+                        variant="text"
+                        onClick={() => onInspectRun(step.turnId)}
+                      >
+                        {t('conversation.swarmInspectWorker', undefined, 'Inspect run')} →
+                      </UIButton>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {canCollapse && (
+        <div className={styles.swarmFooter}>
+          <UIButton size="small" variant="text" onClick={() => setShowAll((v) => !v)}>
+            {showAll
+              ? t('conversation.swarmCollapse', undefined, 'Collapse')
+              : t('conversation.swarmShowAll', { count: normalized.length }, `Show all agents (${normalized.length})`)}
+          </UIButton>
+        </div>
+      )}
+    </section>
+  );
+}
+
 const LiveMarkdown = React.memo(function LiveMarkdown({ content }: { content: string; streaming: boolean }) {
   return <WorkspaceMarkdown content={content} style={{ padding: 0 }} />;
 });
+
+function CopyErrorButton({ text, t }: { text: string; t: TranslateFn }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) { return; }
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <UIButton
+      size="small"
+      variant="text"
+      icon={<UIIcon name={copied ? 'check' : 'copy'} size="xs" />}
+      onClick={() => {
+        void navigator.clipboard.writeText(text).then(() => setCopied(true)).catch(() => {});
+      }}
+    >
+      {copied ? t('conversation.copied', undefined, 'Copied') : t('conversation.copyError', undefined, 'Copy error')}
+    </UIButton>
+  );
+}
 
 function CopyMessage({ message, t }: { message: string; t: TranslateFn }) {
   const [feedback, setFeedback] = useState<'copied' | 'failed' | null>(null);
@@ -267,7 +644,7 @@ function ResponseDetails({ turn, t, locale }: { turn: Turn; t: TranslateFn; loca
   if (!model) { return null; }
   const date = new Date(turn.startedAt);
   const title = t('conversation.responseDetails', undefined, 'Response details');
-  return <UIPopover trigger="click" placement="topLeft" title={title} destroyTooltipOnHide open={open} onOpenChange={setOpen}
+  return <UIPopover trigger="click" placement="topLeft" title={title} destroyOnHidden open={open} onOpenChange={setOpen}
     content={<dl className={styles.detailsList}>
       <dt>{t('conversation.model', undefined, 'Model')}</dt><dd className={styles.detailsValue}>{model.model ?? model.tier}</dd>
       <dt>{t('conversation.effort', undefined, 'Effort')}</dt><dd className={styles.detailsValue}>{model.effort}</dd>
@@ -281,8 +658,10 @@ function ResponseDetails({ turn, t, locale }: { turn: Turn; t: TranslateFn; loca
 // ---------- ToolGroup ----------
 
 function summarizeTools(steps: TurnStep[], t: TranslateFn): Record<string, number> {
+  const primaryOnly = steps.filter((s) => s.type !== 'tool_use' || getToolVisibility(s.toolName) === 'primary');
+  const source = primaryOnly.length > 0 ? primaryOnly : steps;
   const counts: Record<string, number> = {};
-  for (const s of steps) {
+  for (const s of source) {
     if (s.type === 'tool_use') {
       const mcp = mcpPresentation(s);
       const mcpAction = mcp ? localizeMcpLabel(t, mcp.action) : undefined;
@@ -301,38 +680,211 @@ function ToolGroup({ steps, isStreaming, token, t }: { steps: TurnStep[]; isStre
     || (step.type === 'tool_use' && (step.status === 'error' || step.success === false))
     || (step.type === 'tool_result' && !step.success)
     || (step.type === 'subagent' && step.status === 'failed')).length;
-  const runningCount = visible.filter(step => (step.type === 'tool_use' && step.status === 'pending')
+  const pendingOrRunning = visible.filter(step => (step.type === 'tool_use' && step.status === 'pending')
     || (step.type === 'subagent' && step.status === 'running')).length;
+  const runningCount = isStreaming ? pendingOrRunning : 0;
+  const interruptedCount = isStreaming ? 0 : pendingOrRunning;
   const expanded = open;
   const errors = visible.flatMap(step => step.type === 'tool_use' && step.status === 'error' && step.error ? [step.error] : []);
   if (!visible.length) { return null; }
-  const summaryParts = Object.entries(summarizeTools(visible, t)).map(([name, count]) => count > 1 ? `${name} ×${count}` : name);
+
+  const summaryText = summarizeToolLabels(summarizeTools(visible, t), t, 3);
   const totalDurationMs = visible.reduce(
     (sum, step) => sum + (step.type === 'tool_use' ? (step.durationMs ?? 0) : 0), 0,
   );
   const compact = isStreaming && actions.length === 1 && failedCount === 0;
+  const displayItems = expanded ? groupDisplaySteps(visible, isStreaming) : [];
+
   return <div className={styles.minWidth0}>
     <UIButton size="small" variant="text" aria-expanded={expanded}
       onClick={() => setOpen(value => !value)}
       className={styles.toolGroupButton}
       style={{ color: token.colorTextSecondary }}>
-      <UIIcon name={expanded ? 'DownOutlined' : 'RightOutlined'} className={styles.chevronTiny} />
+      <UIIcon name={expanded ? 'chevron-down' : 'chevron-right'} className={styles.chevronTiny} />
       <span>{actions.length ? t('conversation.actionsCount', { count: actions.length }, '{count, plural, one {# action} other {# actions}}') : t('conversation.activity', undefined, 'Activity')}</span>
-      {!compact && !expanded && summaryParts.length > 0 && <span style={{ color: token.colorTextTertiary }}>· {summaryParts.join(' · ')}</span>}
-      {!compact && !expanded && totalDurationMs > 0 && <span style={{ color: token.colorTextTertiary }}>· {t('conversation.durationSeconds', { seconds: (totalDurationMs / 1000).toFixed(1) }, `${(totalDurationMs / 1000).toFixed(1)}s`)}</span>}
-      {!compact && (runningCount > 0 || failedCount > 0) && <span className={styles.groupStatusMeta}>
+      {!compact && !expanded && summaryText && <span className={styles.toolGroupSummary} style={{ color: token.colorTextTertiary }}>· {summaryText}</span>}
+      {!compact && !expanded && totalDurationMs > 0 && <span style={{ color: token.colorTextTertiary }}>· {formatDurationMs(totalDurationMs, t)}</span>}
+      {!compact && (runningCount > 0 || interruptedCount > 0 || failedCount > 0) && <span className={styles.groupStatusMeta}>
         <span aria-hidden="true">·</span>
         {runningCount > 0 && <span>{t('conversation.runningCount', { count: runningCount }, `${runningCount} running`)}</span>}
-        {runningCount > 0 && failedCount > 0 && <span>·</span>}
+        {interruptedCount > 0 && <span style={{ color: 'var(--warning-text)' }}>{t('conversation.interruptedCount', { count: interruptedCount }, `${interruptedCount} interrupted`)}</span>}
+        {(runningCount > 0 || interruptedCount > 0) && failedCount > 0 && <span>·</span>}
         {failedCount > 0 && <span style={{ color: token.colorError }}>{t('conversation.failedCount', { count: failedCount }, `${failedCount} failed`)}</span>}
       </span>}
     </UIButton>
     {!expanded && errors.map((error, index) => <div key={index} className={styles.toolGroupError} style={{ color: token.colorError }}>{error}</div>)}
     {expanded && <div className={styles.toolGroupBody} style={{ borderLeft: `1px solid ${token.colorBorderSecondary}` }}>
-      {visible.map((step, index) => <StepRow key={step.id} step={step} isLast={index === visible.length - 1}
-        isStreaming={isStreaming && index === visible.length - 1} token={token} t={t} />)}
+      {displayItems.map((item, index) => {
+        const isLast = index === displayItems.length - 1;
+        switch (item.kind) {
+          case 'exploration_cluster':
+            return <ExplorationClusterRow key={item.id} item={item} token={token} t={t} />;
+          case 'internal_group':
+            return <InternalStepsRow key={item.id} item={item} isStreaming={isStreaming} token={token} t={t} />;
+          case 'task_lifecycle':
+            return <TaskLifecycleRow key={item.id} item={item} token={token} t={t} />;
+          case 'ask_user':
+            return <AskUserCard key={item.id} item={item} t={t} />;
+          case 'step':
+            return <StepRow key={item.id} step={item.step} isLast={isLast}
+              isStreaming={isStreaming} token={token} t={t} />;
+        }
+      })}
     </div>}
   </div>;
+}
+
+// ---------- Grouped Step Renderers ----------
+
+function ExplorationClusterRow({ item, token, t }: { item: ExplorationClusterItem; token: Token; t: TranslateFn }) {
+  const [open, setOpen] = useState(false);
+  const parts: string[] = [];
+  if (item.searchCount > 0) {
+    parts.push(t('conversation.exploreSearches', { count: item.searchCount }, `${item.searchCount} searches`));
+  }
+  if (item.fileCount > 0) {
+    parts.push(t('conversation.exploreFiles', { count: item.fileCount }, `${item.fileCount} files`));
+  }
+  if (item.skillCount > 0) {
+    parts.push(t('conversation.exploreSkills', { count: item.skillCount }, `${item.skillCount} skills`));
+  }
+  return (
+    <div className={styles.clusterWrap}>
+      <UIButton variant="text" size="small" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={styles.clusterButton}>
+        <UIIcon name="search" size="xs" color="tertiary" />
+        <span className={styles.stepName}>{t('conversation.exploredCodebase', undefined, 'Explored codebase')}</span>
+        {parts.length > 0 && <span className={styles.clusterMeta}>· {parts.join(', ')}</span>}
+        {item.durationMs > 0 && <span className={styles.clusterDuration}>{formatDurationMs(item.durationMs, t)}</span>}
+        <UIIcon name={open ? 'chevron-up' : 'chevron-down'} className={styles.expandChevron} color="tertiary" />
+      </UIButton>
+      {open && (
+        <div className={styles.clusterBody}>
+          {item.steps.map((step) => (
+            <ToolRow key={step.id} step={step} isStreaming={false} token={token} t={t} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function InternalStepsRow({ item, isStreaming, token, t }: { item: InternalGroupItem; isStreaming: boolean; token: Token; t: TranslateFn }) {
+  const [open, setOpen] = useState(item.failedCount > 0);
+  return (
+    <div className={styles.clusterWrap}>
+      <UIButton
+        variant="text"
+        size="small"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={`${styles.clusterButton} ${styles.clusterButtonQuiet}`}
+      >
+        <UIIcon name="database" size="xs" color={item.failedCount > 0 ? 'error' : 'tertiary'} />
+        <span>{t('conversation.internalStepsCount', { count: item.steps.length }, `Internal steps · ${item.steps.length}`)}</span>
+        {item.failedCount > 0 && (
+          <span className={styles.errorBadge}>
+            {t('conversation.failedCount', { count: item.failedCount }, `${item.failedCount} failed`)}
+          </span>
+        )}
+        <span className={styles.clusterMeta} />
+        {item.durationMs > 0 && <span className={styles.clusterDuration}>{formatDurationMs(item.durationMs, t)}</span>}
+        <UIIcon name={open ? 'chevron-up' : 'chevron-down'} className={styles.expandChevron} color="tertiary" />
+      </UIButton>
+      {open && (
+        <div className={styles.clusterBody}>
+          {item.steps.map((step) => (
+            <ToolRow key={step.id} step={step} isStreaming={isStreaming} token={token} t={t} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TaskLifecycleRow({ item, token, t }: { item: TaskLifecycleItem; token: Token; t: TranslateFn }) {
+  const [open, setOpen] = useState(false);
+  const statusLabel = item.status === 'queued'
+    ? t('conversation.taskStatus.queued', undefined, 'Queued')
+    : item.status === 'running'
+      ? t('conversation.taskStatus.running', undefined, 'Running')
+      : item.status === 'completed'
+        ? t('conversation.taskStatus.completed', undefined, 'Completed')
+        : item.status === 'interrupted'
+          ? t('conversation.interrupted', undefined, 'Interrupted')
+          : t('conversation.taskStatus.failed', undefined, 'Failed');
+  const iconColor = item.status === 'failed'
+    ? token.colorError
+    : item.status === 'running' || item.status === 'interrupted'
+      ? 'var(--warning-text)'
+      : item.status === 'completed'
+        ? 'var(--success-text)'
+        : token.colorTextSecondary;
+  const hasOutput = item.finalStep.output != null;
+
+  return (
+    <div className={styles.stepRow}>
+      <UIIcon name="timer" className={styles.stepIconFixed} style={{ color: iconColor }} />
+      <div className={styles.flex1Min0}>
+        <UIButton
+          variant="text"
+          size="small"
+          aria-expanded={hasOutput ? open : undefined}
+          disabled={!hasOutput}
+          onClick={() => hasOutput && setOpen((v) => !v)}
+          className={styles.toolRowButton}
+          style={{ color: token.colorText }}
+        >
+          <span className={styles.stepName}>{t('conversation.tool.taskSubmit', undefined, 'Background task')}</span>
+        </UIButton>
+        <p
+          className={`${styles.toolSummary} ${hasOutput ? styles.toolSummaryClickable : ''}`}
+          style={{ color: token.colorTextSecondary }}
+          onClick={() => hasOutput && setOpen((v) => !v)}
+        >
+          {item.command}
+        </p>
+        <span className={styles.toolRowRight}>
+          <span className={styles.subagentStatusBadge} data-status={item.status}>{statusLabel}</span>
+          {item.durationMs > 0 && (
+            <span className={styles.toolMetaText} style={{ color: token.colorTextTertiary }}>
+              {formatDurationMs(item.durationMs, t)}
+            </span>
+          )}
+          {hasOutput && (
+            <span
+              className={styles.chevronButton}
+              aria-hidden="true"
+              onClick={() => setOpen((v) => !v)}
+            >
+              <UIIcon name={open ? 'chevron-up' : 'chevron-down'} className={styles.expandChevron} color="tertiary" />
+            </span>
+          )}
+        </span>
+        {open && hasOutput && (
+          <div className={styles.toolDetailsWrap}>
+            <TruncatedPre output={item.finalStep.output} token={token} t={t} isError={item.status === 'failed'} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AskUserCard({ item, t }: { item: AskUserItem; t: TranslateFn }) {
+  return (
+    <div className={styles.askUserCard}>
+      <div className={styles.askUserHeader}>
+        <UIIcon name="message" size="xs" color="secondary" />
+        <span>{t('conversation.askUserTitle', undefined, 'Agent question')}</span>
+      </div>
+      <p className={styles.askUserQuestion}>{item.question}</p>
+      {item.answer && (
+        <p className={styles.askUserAnswer}>
+          <strong>{t('conversation.askUserAnswer', undefined, 'Answer')}:</strong> {item.answer}
+        </p>
+      )}
+    </div>
+  );
 }
 
 // ---------- ThinkingRow ----------
@@ -341,7 +893,6 @@ function safeFileBasename(step: ToolUseStep): string | undefined {
   const input = step.input as Record<string, unknown> | null | undefined;
   const path = input?.path ?? input?.filePath ?? input?.file_path ?? input?.file;
   const basename = typeof path === 'string' ? path.split(/[\\/]/).pop() : undefined;
-  // Only display ordinary filenames. Avoid paths, shell syntax and sensitive files.
   const safe = basename && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(basename)
     && !/secret|token|password|credential|private|key|env/i.test(basename);
   return safe ? basename : undefined;
@@ -448,7 +999,7 @@ function StepRow({ step, isStreaming, token, t }: { step: TurnStep; isLast: bool
       return (
         <div className={styles.stepRow}>
           <UIIcon
-            name={step.success ? 'CheckCircleOutlined' : 'CloseCircleOutlined'}
+            name={step.success ? 'check-circle' : 'x-circle'}
             className={styles.stepIcon}
             style={{ color: step.success ? token.colorSuccess : token.colorError }}
           />
@@ -466,21 +1017,10 @@ function StepRow({ step, isStreaming, token, t }: { step: TurnStep; isLast: bool
         </div>
       );
 
-    case 'subagent':
-      return (
-        <div className={styles.stepRow}>
-          <UIIcon name="RobotOutlined" className={styles.stepIcon} style={{ color: token.colorPrimary }} />
-          <span className={styles.stepText} style={{ color: token.colorTextSecondary }}>
-            <span className={styles.stepName} style={{ color: token.colorText }}>{t('conversation.agentLabel', { name: step.agentName }, `Agent: ${step.agentName}`)}</span>
-            <span className={styles.subagentTask}>— {step.task?.slice(0, 60)}{(step.task?.length ?? 0) > 60 ? '...' : ''}</span>
-          </span>
-        </div>
-      );
-
     case 'error':
       return (
         <div className={styles.stepRow}>
-          <UIIcon name="ExclamationCircleOutlined" className={styles.stepIcon} style={{ color: token.colorError }} />
+          <UIIcon name="alert-circle" className={styles.stepIcon} style={{ color: token.colorError }} />
           <div className={styles.flex1}>
             <span className={styles.errorCode} style={{ color: token.colorError }}>{step.code}</span>
             <p className={styles.stepError} style={{ color: token.colorError }}>{step.message}</p>
@@ -497,37 +1037,48 @@ function StepRow({ step, isStreaming, token, t }: { step: TurnStep; isLast: bool
 
 function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreaming: boolean; token: Token; t: TranslateFn }) {
   const [open, setOpen] = useState(false);
+  const [showRawDetails, setShowRawDetails] = useState(false);
   const mcp = mcpPresentation(step);
 
   const isPending = step.status === 'pending';
   const isDone = step.status === 'done';
   const isError = step.status === 'error';
   const isFailed = isDone && step.success === false;
+  const isDenied = isPolicyDenial(step);
 
   const failure = isFailed && !mcp ? shellFailure(step.toolName, step.output, step.metadata) : undefined;
   const preview = mcp && (open || isFailed) ? mcpPreview(step, mcp) : undefined;
-  const meta: ToolMeta = mcp ? {} : getToolMeta(step, t);
+  const mcpSummary = mcp && isDone && !isFailed ? mcpInlineSummary(step, mcp) : undefined;
+  const meta: ToolMeta = mcp ? (mcpSummary ? { summary: mcpSummary } : {}) : getToolMeta(step, t);
   const hasDiff = isDone && !!step.metadata?.diff;
   const hasOutput = isDone && (step.output != null || !!failure);
   const input = step.input as Record<string, unknown> | null | undefined;
-  const isWriteTool = /write|patch|edit/i.test(step.toolName);
+  const isWriteTool = isWriteLikeTool(step.toolName);
   const hasWriteInput = isWriteTool && isDone && !!(input?.content ?? input?.new_content);
-  const canExpand = (!!mcp && !isPending) || hasOutput || hasDiff || hasWriteInput || isError;
+  const canExpand = (!!mcp && !isPending && (hasOutput || isError || Boolean(mcp.query))) || hasOutput || hasDiff || hasWriteInput || isError;
 
   const iconColor = isPending
-    ? (isStreaming ? token.colorTextTertiary : token.colorPrimary)
-    : (isDone && !isFailed ? token.colorSuccess : token.colorError);
+    ? (isStreaming ? token.colorTextTertiary : 'var(--warning-text)')
+    : isDenied
+      ? 'var(--warning-text)'
+      : (isError || isFailed)
+        ? token.colorError
+        : isVerificationTool(step.toolName)
+          ? 'var(--success-text)'
+          : token.colorTextSecondary;
 
   const m = step.metadata;
   const exitCode = m?.exitCode ?? failure?.exitCode;
+  const showGenericFailBadge = isFailed && !isDenied && !mcp && !(typeof exitCode === 'number' && Number.isFinite(exitCode) && exitCode !== 0);
   const todoList = (isDone && m?.uiHint === 'todo' && m.structured != null)
     ? (m.structured as Record<string, unknown>).todoList as TodoListData | undefined
     : undefined;
+  const planSteps = isDone ? extractRunPlanSteps(step) : [];
 
   return (
     <div className={styles.stepRow}>
       <UIIcon
-        name={mcp ? (mcp.kind === 'call' ? 'ApiOutlined' : 'SearchOutlined') : toolIconName(step.toolName)}
+        name={mcp ? (mcp.kind === 'call' ? 'plug' : 'search') : toolIconName(step.toolName)}
         className={styles.stepIconFixed}
         style={{ color: iconColor }}
       />
@@ -539,15 +1090,44 @@ function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreami
           style={{ color: token.colorText }}
         >
           <span className={styles.stepName}>{mcp ? localizeMcpLabel(t, mcp.action) : formatToolName(step.toolName, t)}</span>
-          {mcp?.server && <UITag>{mcp.server}</UITag>}
+          {mcp?.server && (
+            <span className={styles.mcpServerMuted}>{mcp.server}</span>
+          )}
+        </UIButton>
+
+        {meta.summary && (
+          <p
+            className={`${styles.toolSummary} ${!meta.filePath && canExpand ? styles.toolSummaryClickable : ''}`}
+            style={{ color: token.colorTextSecondary }}
+            onClick={() => { if (!meta.filePath && canExpand) { setOpen((v) => !v); } }}
+          >
+            {meta.filePath
+              ? <CopyPath path={meta.filePath} label={meta.summary} token={token} t={t} />
+              : meta.summary}
+          </p>
+        )}
+
+        <span className={styles.toolRowRight}>
+          {isDenied && (
+            <span className={styles.policyBadge}>
+              {t('conversation.policyDenied', undefined, 'Blocked by policy')}
+            </span>
+          )}
+          {showGenericFailBadge && (
+            <span className={styles.errorBadge}>
+              {t('conversation.checkFailedBadge', undefined, 'Failed')}
+            </span>
+          )}
           {meta.badge && (
             <span className={styles.toolBadge} style={{ color: token.colorTextSecondary, background: token.colorFillSecondary, borderRadius: token.borderRadiusSM }}>
               {meta.badge}
             </span>
           )}
-          {isDone && typeof m?.resultCount === 'number' && Number.isFinite(m.resultCount) && (
+          {isDone && !meta.badge && typeof m?.resultCount === 'number' && Number.isFinite(m.resultCount) && (
             <span className={styles.toolBadge} style={{ color: token.colorTextSecondary, background: token.colorFillSecondary, borderRadius: token.borderRadiusSM }}>
-              {t('conversation.resultCount', { count: m.resultCount }, '{count, plural, one {# result} other {# results}}')}
+              {isWriteTool
+                ? t('conversation.filesCount', { count: m.resultCount }, `${m.resultCount} files`)
+                : t('conversation.resultCount', { count: m.resultCount }, '{count, plural, one {# result} other {# results}}')}
             </span>
           )}
           {isDone && typeof exitCode === 'number' && Number.isFinite(exitCode) && exitCode !== 0 && (
@@ -556,60 +1136,120 @@ function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreami
             </span>
           )}
           {isDone && ((m?.linesAdded ?? 0) > 0 || (m?.linesRemoved ?? 0) > 0) && (
-            <span className={styles.toolBadge} style={{ color: token.colorSuccess, background: token.colorSuccessBg, borderRadius: token.borderRadiusSM }}>
-              {m?.linesAdded != null && m.linesAdded > 0 ? `+${m.linesAdded}` : ''}
-              {m?.linesRemoved != null && m.linesRemoved > 0 ? ` -${m.linesRemoved}` : ''}
+            <span className={styles.diffStatsBadge}>
+              {m?.linesAdded != null && m.linesAdded > 0 && (
+                <span className={styles.diffAdded}>+{m.linesAdded}</span>
+              )}
+              {m?.linesRemoved != null && m.linesRemoved > 0 && (
+                <span className={styles.diffRemoved}>-{m.linesRemoved}</span>
+              )}
             </span>
           )}
-          {isPending && <span className={styles.toolMetaText} style={{ color: token.colorTextSecondary }}>{isStreaming ? t('conversation.running', undefined, 'Running') : t('conversation.pending', undefined, 'Pending')}</span>}
+          {isPending && (
+            <span className={styles.toolMetaText} style={{ color: isStreaming ? token.colorTextSecondary : 'var(--warning-text)' }}>
+              {isStreaming
+                ? t('conversation.running', undefined, 'Running')
+                : t('conversation.interrupted', undefined, 'Interrupted')}
+            </span>
+          )}
           {!isPending && typeof step.durationMs === 'number' && (
-            <span className={styles.toolMetaText} style={{ color: token.colorTextTertiary }}>{step.durationMs}ms</span>
+            <span className={styles.toolMetaText} style={{ color: token.colorTextTertiary }}>{formatDurationMs(step.durationMs, t)}</span>
           )}
           {canExpand && (
-            <UIIcon name={open ? 'UpOutlined' : 'DownOutlined'} className={styles.expandChevron} style={{ color: token.colorTextTertiary }} />
+            <span
+              className={styles.chevronButton}
+              aria-hidden="true"
+              onClick={() => setOpen((v) => !v)}
+            >
+              <UIIcon name={open ? 'chevron-up' : 'chevron-down'} className={styles.expandChevron} style={{ color: token.colorTextTertiary }} />
+            </span>
           )}
-        </UIButton>
-
-        {meta.summary && (
-          <p className={styles.toolSummary} style={{ color: token.colorTextSecondary }}>
-            {meta.filePath
-              ? <CopyPath path={meta.filePath} label={meta.summary} token={token} t={t} />
-              : meta.summary}
-          </p>
-        )}
+        </span>
 
         {todoList != null && <TodoView todoList={todoList} token={token} t={t} />}
+        {planSteps.length > 0 && <RunPlanView steps={planSteps} t={t} />}
 
         {isError && step.error && (
           <p className={styles.stepError} style={{ color: token.colorError }}>{step.error}</p>
         )}
         {isFailed && (!open || mcp) && hasOutput && (
-          <p className={styles.stepErrorWrap} style={{ color: token.colorError }}>{preview ? localizeMcpLabel(t, preview.failure) : failure?.summary ?? String(step.output)}</p>
+          <p className={styles.stepErrorWrap} style={{ color: isDenied ? 'var(--warning-text)' : token.colorError }}>
+            {isDenied
+              ? formatPolicyDenialMessage(step.output, t)
+              : preview
+                ? localizeMcpLabel(t, preview.failure)
+                : failure?.summary ?? String(step.output)}
+          </p>
         )}
 
-        {open && preview ? (
-          <UIStack spacing={1} className={styles.mcpPreviewStack}>
-            {mcp?.query && preview.rows[0]?.name !== mcp.query &&
-              <UITypographyText type="secondary">{mcp.query}</UITypographyText>}
-            {!isFailed && preview.text && <UITypographyText>{localizeMcpLabel(t, preview.text)}</UITypographyText>}
-            {!isFailed && !!preview.rows.length && <UIList size="small" split={false} dataSource={preview.rows} renderItem={item => (
-              <UIListItem className={styles.mcpPreviewItem}>
-                <UIStack spacing={0}>
-                  <UIFlex gap={2} wrap="wrap" align="center">
-                    <UITypographyText>{item.name}</UITypographyText>
-                    {item.status && <UIBadge variant={item.status === 'failed' ? 'error' : item.status === 'success' ? 'success' : 'default'}>{item.status}</UIBadge>}
-                  </UIFlex>
-                  {item.description && <UITypographyText type="secondary">{item.description}</UITypographyText>}
-                </UIStack>
-              </UIListItem>
-            )} />}
-            {preview.more > 0 && <UITypographyText type="secondary">{t('conversation.moreResults', { count: preview.more }, '{count, plural, one {+# more result} other {+# more results}}')}</UITypographyText>}
-            <UIAccordion size="small" ghost items={[{ key: 'details', label: t('conversation.technicalDetails', undefined, 'Technical details'),
-              children: <UIJsonViewer data={preview.details} wrapLines className={styles.jsonPreview} /> }]} />
-          </UIStack>
-        ) : open && (
+        {open && preview ? (() => {
+          const hasQueryLine = Boolean(mcp?.query && preview.rows[0]?.name !== mcp.query && mcp.query !== meta.summary);
+          const hasHumanPreview = Boolean(
+            hasQueryLine
+            || (!isFailed && preview.text)
+            || (!isFailed && preview.rows.length > 0)
+            || (!isFailed && preview.fields.length > 0),
+          );
+          return (
+            <div className={styles.mcpExpandedPanel}>
+              {hasQueryLine && (
+                <UITypographyText type="secondary" className={styles.mcpQueryLine}>{mcp!.query}</UITypographyText>
+              )}
+              {!isFailed && preview.text && (
+                <UITypographyText className={styles.mcpTextLine}>{localizeMcpLabel(t, preview.text)}</UITypographyText>
+              )}
+              {!isFailed && preview.rows.length > 0 && (
+                <UIList size="small" split={false} dataSource={preview.rows} renderItem={item => (
+                  <UIListItem className={styles.mcpPreviewItem}>
+                    <UIStack spacing={0}>
+                      <UIFlex gap={2} wrap="wrap" align="center">
+                        <UITypographyText>{item.name}</UITypographyText>
+                        {item.status && <UIBadge variant={item.status === 'failed' ? 'error' : item.status === 'success' ? 'success' : 'default'}>{item.status}</UIBadge>}
+                      </UIFlex>
+                      {item.description && <UITypographyText type="secondary">{item.description}</UITypographyText>}
+                    </UIStack>
+                  </UIListItem>
+                )} />
+              )}
+              {!isFailed && preview.rows.length === 0 && preview.fields.length > 0 && (
+                <dl className={styles.mcpFieldGrid}>
+                  {preview.fields.map((field) => (
+                    <React.Fragment key={field.label}>
+                      <dt className={styles.mcpFieldLabel}>{field.label}</dt>
+                      <dd className={styles.mcpFieldValue}>{field.value}</dd>
+                    </React.Fragment>
+                  ))}
+                </dl>
+              )}
+              {preview.more > 0 && (
+                <UITypographyText type="secondary" className={styles.mcpMoreLine}>
+                  {t('conversation.moreResults', { count: preview.more }, '{count, plural, one {+# more result} other {+# more results}}')}
+                </UITypographyText>
+              )}
+              {hasHumanPreview ? (
+                <>
+                  <UIButton
+                    size="small"
+                    variant="text"
+                    className={styles.rawDetailsToggle}
+                    aria-expanded={showRawDetails}
+                    onClick={() => setShowRawDetails((v) => !v)}
+                  >
+                    <UIIcon name={showRawDetails ? 'chevron-up' : 'code'} size="xs" color="tertiary" />
+                    <span>{t('conversation.technicalDetails', undefined, 'Technical details')}</span>
+                  </UIButton>
+                  {showRawDetails && (
+                    <UIJsonViewer data={preview.details} wrapLines className={styles.jsonPreview} />
+                  )}
+                </>
+              ) : (
+                <UIJsonViewer data={preview.details} wrapLines className={styles.jsonPreview} />
+              )}
+            </div>
+          );
+        })() : open && (
           <div className={styles.toolDetailsWrap}>
-            <ToolDetails step={failure ? { ...step, output: failure.details } : step} hasDiff={hasDiff} hasOutput={hasOutput} token={token} />
+            <ToolDetails step={failure ? { ...step, output: failure.details } : step} hasDiff={hasDiff} hasOutput={hasOutput} token={token} t={t} />
           </div>
         )}
       </div>
@@ -617,13 +1257,53 @@ function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreami
   );
 }
 
+// ---------- TruncatedPre ----------
+
+function TruncatedPre({ output, token, t, isError }: { output: unknown; token: Token; t: TranslateFn; isError?: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const limit = expanded ? 20_000 : 2_000;
+  const formatted = formatOutputWithTruncation(output, limit);
+  const fullInfo = formatOutputWithTruncation(output, Number.MAX_SAFE_INTEGER);
+  const canToggle = fullInfo.totalChars > 2_000;
+
+  return (
+    <div style={{ borderRadius: token.borderRadius, overflow: 'hidden', background: isError ? token.colorErrorBg : token.colorFillSecondary }}>
+      <pre
+        className={styles.codePre}
+        style={{
+          color: token.colorText,
+          ...(isError ? { borderInlineStart: '3px solid ' + token.colorError } : {}),
+        }}
+      >
+        {formatted.text}
+      </pre>
+      {canToggle && (
+        <div className={styles.truncationBar}>
+          <span>
+            {t(
+              'conversation.outputTruncated',
+              { shown: formatted.text.length, total: fullInfo.totalChars },
+              `Showing ${formatted.text.length} of ${fullInfo.totalChars} chars`,
+            )}
+          </span>
+          <UIButton size="small" variant="text" onClick={() => setExpanded(v => !v)}>
+            {expanded
+              ? t('conversation.showLessOutput', undefined, 'Collapse')
+              : t('conversation.showFullOutput', undefined, 'Show full')}
+          </UIButton>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------- ToolDetails ----------
 
-function ToolDetails({ step, hasDiff, hasOutput, token }: { step: ToolUseStep; hasDiff: boolean; hasOutput: boolean; token: Token }) {
+function ToolDetails({ step, hasDiff, hasOutput, token, t }: { step: ToolUseStep; hasDiff: boolean; hasOutput: boolean; token: Token; t: TranslateFn }) {
   const input = step.input as Record<string, unknown> | null | undefined;
   const toolLower = step.toolName.toLowerCase();
 
-  const isWrite = toolLower.includes('write') || toolLower.includes('patch') || toolLower.includes('edit');
+  const isWrite = isWriteLikeTool(step.toolName);
   const isRead = toolLower.includes('read');
   const isShell = toolLower.includes('bash') || toolLower.includes('exec') || toolLower.includes('shell') || toolLower.includes('run');
   const isSearch = toolLower.includes('grep') || toolLower.includes('search') || toolLower.includes('glob') || toolLower.includes('list') || toolLower.includes('rag');
@@ -633,8 +1313,7 @@ function ToolDetails({ step, hasDiff, hasOutput, token }: { step: ToolUseStep; h
   };
 
   if (hasOutput && step.success === false) {
-    return <pre className={styles.codePre} style={{ ...codePreStyle, background: token.colorErrorBg, color: token.colorText,
-      borderInlineStart: '3px solid ' + token.colorError }}>{formatOutput(step.output)}</pre>;
+    return <TruncatedPre output={step.output} token={token} t={t} isError />;
   }
 
   if (isWrite) {
@@ -660,28 +1339,34 @@ function ToolDetails({ step, hasDiff, hasOutput, token }: { step: ToolUseStep; h
     return null;
   }
 
-  if (isRead && hasOutput) {
-    return <pre className={styles.codePre} style={{ ...codePreStyle, background: token.colorFillSecondary }}>{formatOutput(step.output)}</pre>;
-  }
-  if (isShell && hasOutput) {
-    return <pre className={styles.codePre} style={{ ...codePreStyle, background: token.colorFillSecondary, color: token.colorText }}>{formatOutput(step.output)}</pre>;
-  }
-  if (isSearch && hasOutput) {
-    return <pre className={styles.codePre} style={{ ...codePreStyle, background: token.colorFillSecondary }}>{formatOutput(step.output)}</pre>;
+  if ((isRead || isShell || isSearch) && hasOutput) {
+    return <TruncatedPre output={step.output} token={token} t={t} />;
   }
 
   if (hasDiff) { return <DiffView diff={step.metadata!.diff!} token={token} />; }
   if (hasOutput) {
-    const outputStr = formatOutput(step.output);
-    return <WorkspaceMarkdown content={outputStr} className={styles.markdownOutput} />;
+    const formatted = formatOutputWithTruncation(step.output, 2_000);
+    return <WorkspaceMarkdown content={formatted.text} className={styles.markdownOutput} />;
   }
   return null;
 }
 
 // ---------- DiffView ----------
 
-function DiffView({ diff, token }: { diff: string; token: Token }) {
+function stripGitDiffPreamble(diff: string): string[] {
   const lines = diff.split('\n');
+  const hasBody = lines.some((l) => l.startsWith('@@') || (l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('---')));
+  if (!hasBody) { return lines; }
+  return lines.filter((line) =>
+    !line.startsWith('diff --git ')
+    && !line.startsWith('index ')
+    && !line.startsWith('--- ')
+    && !line.startsWith('+++ '),
+  );
+}
+
+function DiffView({ diff, token }: { diff: string; token: Token }) {
+  const lines = stripGitDiffPreamble(diff);
   return (
     <pre
       className={styles.diffPre}
@@ -691,12 +1376,15 @@ function DiffView({ diff, token }: { diff: string; token: Token }) {
       }}
     >
       {lines.map((line, i) => {
-        const color =
-          line.startsWith('+') && !line.startsWith('+++') ? token.colorSuccess :
-          line.startsWith('-') && !line.startsWith('---') ? token.colorError :
-          line.startsWith('@@') ? token.colorInfo :
-          undefined;
-        return <span key={i} style={color ? { color } : undefined}>{line}{'\n'}</span>;
+        const lineClass =
+          line.startsWith('+')
+            ? `${styles.diffLine} ${styles.diffLineAdd}`
+            : line.startsWith('-')
+              ? `${styles.diffLine} ${styles.diffLineDel}`
+              : line.startsWith('@@')
+                ? `${styles.diffLine} ${styles.diffLineHunk}`
+                : styles.diffLine;
+        return <span key={i} className={lineClass}>{line}{'\n'}</span>;
       })}
     </pre>
   );
@@ -711,7 +1399,7 @@ function CopyPath({ path, label, token, t }: { path: string; label: string; toke
     const timer = setTimeout(() => setFeedback(null), 2000);
     return () => clearTimeout(timer);
   }, [feedback]);
-  return <span>
+  return <span className={styles.copyPathWrap}>
     <UIButton size="small" variant="text" aria-label={t('conversation.copyPathAria', { path }, `Copy path ${path}`)} title={path}
       className={styles.copyPathButton}
       style={{ fontFamily: token.fontFamilyCode, color: token.colorTextSecondary }}
@@ -780,34 +1468,38 @@ function FileChangesBlock({ sessionId, runId, turnId, fileChanges, token, t }: F
   const rollbackAllLabel = t('conversation.rollbackAll', undefined, 'Rollback all');
 
   return (
-    <div className={styles.stepRow}>
-      <UIIcon name="FileOutlined" className={styles.stepIcon} style={{ color: token.colorSuccess }} />
-      <div className={styles.flex1Min0}>
-        <div className={styles.changesHeader}>
+    <div className={styles.changesCard}>
+      <div className={styles.changesHeader}>
+        <span className={styles.changesTitleRow}>
+          <UIIcon name="FileOutlined" size="xs" color="secondary" />
           <UITypographyText className={styles.changesTitle}>
             {t('conversation.filesChanged', { count: visible.length }, '{count, plural, one {# file changed} other {# files changed}}')}
           </UITypographyText>
-          <UIFlex gap={4}>
-            <UIButton size="small" variant="text" aria-label={approveAllLabel} title={approveAllLabel}
-              onClick={() => void handleApprove()} disabled={approve.isLoading || rollback.isLoading}
-              icon={<UIIcon name="CheckOutlined" color="success" />} />
-            <UIButton size="small" variant="text" danger aria-label={rollbackAllLabel} title={rollbackAllLabel}
-              onClick={handleRollback} disabled={rollback.isLoading || approve.isLoading}
-              icon={<UIIcon name="CloseOutlined" />} />
-          </UIFlex>
-        </div>
-        <UIList size="small" split={false} dataSource={visible} rowKey="changeId" renderItem={(change) => (
-            <FileChangeRow
-              key={change.changeId}
-              change={change}
-              sessionId={sessionId}
-              turnId={turnId}
-              onDismiss={() => setDismissed((prev) => new Set([...prev, change.changeId]))}
-              token={token}
-              t={t}
-            />
-          )} />
+        </span>
+        <span className={styles.changesActionGroup}>
+          <UIButton size="small" variant="text" aria-label={approveAllLabel}
+            onClick={() => void handleApprove()} disabled={approve.isLoading || rollback.isLoading}
+            icon={<UIIcon name="CheckOutlined" size="xs" />}>
+            {approveAllLabel}
+          </UIButton>
+          <UIButton size="small" variant="text" danger aria-label={rollbackAllLabel}
+            onClick={handleRollback} disabled={rollback.isLoading || approve.isLoading}
+            icon={<UIIcon name="UndoOutlined" size="xs" />}>
+            {rollbackAllLabel}
+          </UIButton>
+        </span>
       </div>
+      <UIList size="small" split={false} dataSource={visible} rowKey="changeId" renderItem={(change) => (
+          <FileChangeRow
+            key={change.changeId}
+            change={change}
+            sessionId={sessionId}
+            turnId={turnId}
+            onDismiss={() => setDismissed((prev) => new Set([...prev, change.changeId]))}
+            token={token}
+            t={t}
+          />
+        )} />
     </div>
   );
 }
@@ -931,7 +1623,7 @@ const TODO_STATUS_ICON: Record<string, { name: string; color: 'success' | 'error
   pending: { name: 'circle', color: 'tertiary' },
 };
 
-function TodoView({ todoList, token, t }: { todoList?: TodoListData; token: Token; t: TranslateFn }) {
+function TodoView({ todoList, t }: { todoList?: TodoListData; token: Token; t: TranslateFn }) {
   if (!todoList?.items?.length) { return null; }
   const completed = todoList.items.filter((i) => i.status === 'completed').length;
   const todoStatusLabels: Record<TodoItemData['status'], string> = {
@@ -941,112 +1633,84 @@ function TodoView({ todoList, token, t }: { todoList?: TodoListData; token: Toke
     pending: t('todo.status.pending', undefined, 'Pending'),
   };
   return (
-    <div className={styles.todoBox} style={{ background: token.colorFillTertiary, borderRadius: token.borderRadius }}>
-      <div className={styles.todoCount} style={{ color: token.colorTextTertiary }}>
-        {completed}/{todoList.items.length}
+    <div className={styles.todoBox}>
+      <div className={styles.todoHeader}>
+        <span className={styles.todoCount}>
+          {t('conversation.planHeader', { done: completed, total: todoList.items.length }, `Run plan · ${completed}/${todoList.items.length}`)}
+        </span>
       </div>
-      <UIList size="small" split={false} dataSource={todoList.items} rowKey="id" renderItem={(item) => {
+      <ul className={styles.checklist}>
+        {todoList.items.map((item) => {
           const spec = TODO_STATUS_ICON[item.status] ?? { name: 'circle', color: 'tertiary' as const };
           const statusLabel = todoStatusLabels[item.status] ?? item.status;
+          const textClass = item.status === 'completed'
+            ? styles.todoTextDone
+            : item.status === 'pending' || item.status === 'blocked'
+              ? styles.todoTextMuted
+              : styles.todoText;
           return (
-          <UIListItem className={styles.todoItem}>
-            <span className={styles.todoBullet}>
-              <UIIcon name={spec.name} size="xs" color={spec.color} spin={spec.spin} />
-              <span className={styles.srOnly}>{statusLabel}: </span>
-            </span>
-            {item.status === 'completed' ? (
-              <UITypographyText type="success" className={styles.todoTextDone}>{item.description}</UITypographyText>
-            ) : item.status === 'pending' || item.status === 'blocked' ? (
-              <UITypographyText type="secondary" className={styles.todoText}>{item.description}</UITypographyText>
-            ) : (
-              <UITypographyText className={styles.todoText}>{item.description}</UITypographyText>
-            )}
-            {item.priority !== 'medium' && (
-              <UITypographyText type="secondary" className={styles.todoPriority}>{item.priority}</UITypographyText>
-            )}
-          </UIListItem>
+            <li key={item.id} className={styles.checklistItem}>
+              <span className={styles.todoBullet}>
+                <UIIcon name={spec.name} size="xs" color={spec.color} spin={spec.spin} />
+                <span className={styles.srOnly}>{statusLabel}: </span>
+              </span>
+              <span className={textClass}>{item.description}</span>
+              {item.priority !== 'medium' && (
+                <span className={styles.todoPriority}>
+                  {item.priority === 'high'
+                    ? t('todo.priority.high', undefined, 'high')
+                    : t('todo.priority.low', undefined, 'low')}
+                </span>
+              )}
+            </li>
           );
-        }} />
+        })}
+      </ul>
+    </div>
+  );
+}
+
+// ---------- RunPlanView ----------
+
+function RunPlanView({ steps, t }: { steps: RunPlanStep[]; t: TranslateFn }) {
+  const completed = steps.filter((s) => s.status === 'completed').length;
+  return (
+    <div className={styles.todoBox}>
+      <div className={styles.todoHeader}>
+        <span className={styles.todoCount}>
+          {t('conversation.planHeader', { done: completed, total: steps.length }, `Run plan · ${completed}/${steps.length}`)}
+        </span>
+      </div>
+      <ul className={styles.checklist}>
+        {steps.map((item, idx) => {
+          const iconName = item.status === 'completed' ? 'check-circle' : item.status === 'in_progress' ? 'loader' : 'circle';
+          const iconColor = item.status === 'completed' ? 'success' : item.status === 'in_progress' ? 'inherit' : 'tertiary';
+          const statusLabel = item.status === 'completed'
+            ? t('todo.status.completed', undefined, 'Completed')
+            : item.status === 'in_progress'
+              ? t('todo.status.inProgress', undefined, 'In progress')
+              : t('todo.status.pending', undefined, 'Pending');
+          const textClass = item.status === 'completed'
+            ? styles.todoTextDone
+            : item.status === 'pending'
+              ? styles.todoTextMuted
+              : styles.todoText;
+          return (
+            <li key={`${idx}-${item.label}`} className={styles.checklistItem}>
+              <span className={styles.todoBullet}>
+                <UIIcon name={iconName} size="xs" color={iconColor} spin={item.status === 'in_progress'} />
+                <span className={styles.srOnly}>{statusLabel}: </span>
+              </span>
+              <span className={textClass}>{item.label}</span>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
 
 // ---------- Helpers ----------
-
-interface ToolMeta {
-  summary?: string;
-  filePath?: string;
-  badge?: string;
-}
-
-function toolIconName(toolName: string): string {
-  const n = toolName.toLowerCase();
-  if (/read|open/.test(n)) { return 'FileTextOutlined'; }
-  if (/write|patch|edit/.test(n)) { return 'EditOutlined'; }
-  if (/bash|exec|shell|run/.test(n)) { return 'CodeOutlined'; }
-  if (/grep|search|glob|find/.test(n)) { return 'SearchOutlined'; }
-  if (/todo/.test(n)) { return 'clipboard-list'; }
-  if (/rag|mind|embed/.test(n)) { return 'BulbOutlined'; }
-  if (/agent|subagent/.test(n)) { return 'RobotOutlined'; }
-  if (/delete|remove/.test(n)) { return 'DeleteOutlined'; }
-  return 'ApiOutlined';
-}
-
-function getToolMeta(step: ToolUseStep, t: TranslateFn): ToolMeta {
-  const input = step.input as Record<string, unknown> | null | undefined;
-  if (!input) { return {}; }
-
-  const toolLower = step.toolName.toLowerCase();
-  const isRead = toolLower.includes('read');
-  const isWrite = toolLower.includes('write') || toolLower.includes('patch') || toolLower.includes('edit');
-
-  const path = (input.path ?? input.filePath ?? input.file_path ?? input.file) as string | undefined;
-  if (path) {
-    const fileName = String(path).split('/').pop() ?? String(path);
-    let badge: string | undefined;
-    if (isRead) {
-      const offset = input.offset ?? input.startLine ?? input.start_line;
-      const limit = input.limit ?? input.endLine ?? input.end_line;
-      if (offset !== undefined && limit !== undefined) { badge = `${offset}-${Number(offset) + Number(limit)}`; }
-      else if (limit !== undefined) { badge = t('conversation.linesBadge', { count: Number(limit) }, '{count, plural, one {# line} other {# lines}}'); }
-    }
-    return { summary: fileName, filePath: String(path), badge };
-  }
-
-  const query = (input.query ?? input.text ?? input.pattern ?? input.search) as string | undefined;
-  if (query) { return { summary: String(query).slice(0, 100) }; }
-
-  const command = (input.command ?? input.cmd) as string | undefined;
-  if (command) { return { summary: cleanShellText(String(command)).slice(0, 100) }; }
-
-  if (isWrite) { return {}; }
-
-  const content = (input.content ?? input.message) as string | undefined;
-  if (content) { return { summary: String(content).slice(0, 100) }; }
-
-  return {};
-}
-
-function formatToolName(name: string, t: TranslateFn): string {
-  const normalized = name.trim().toLowerCase().replace(/[_-]/g, ' ');
-  if (normalized.includes('fs read') || normalized.includes('read file')) { return t('conversation.tool.read', undefined, 'Read'); }
-  if (normalized.includes('fs write') || normalized.includes('write file')) { return t('conversation.tool.write', undefined, 'Write'); }
-  if (normalized.includes('fs patch') || normalized.includes('patch file')) { return t('conversation.tool.edit', undefined, 'Edit'); }
-  if (normalized.includes('fs edit') || normalized.includes('edit file')) { return t('conversation.tool.edit', undefined, 'Edit'); }
-  if (normalized.includes('fs delete') || normalized.includes('delete file') || normalized.includes('remove file')) { return t('conversation.tool.delete', undefined, 'Delete'); }
-  if (normalized.includes('fs list') || normalized.includes('list files') || normalized.includes('glob')) { return t('conversation.tool.glob', undefined, 'Glob'); }
-  if (normalized.includes('grep') || normalized.includes('search content')) { return t('conversation.tool.grep', undefined, 'Grep'); }
-  if (normalized.includes('bash') || normalized.includes('exec') || normalized.includes('shell') || normalized.includes('run command')) { return t('conversation.tool.bash', undefined, 'Bash'); }
-  if (normalized.includes('rag') || normalized.includes('mind')) { return t('conversation.tool.mind', undefined, 'Mind'); }
-  if (normalized.includes('todo')) { return t('conversation.tool.todo', undefined, 'TodoWrite'); }
-
-  const colonIdx = name.indexOf(':');
-  const base = colonIdx >= 0 ? name.slice(colonIdx + 1) : name;
-  return base
-    .replace(/[_-]/g, ' ')
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .replace(/\b\w/g, (c) => c.toUpperCase());
-}
 
 function isNoisyThinking(content: string): boolean {
   const t = content.trim().toLowerCase();
@@ -1059,10 +1723,4 @@ function isNoisyThinking(content: string): boolean {
 
 function isInternalProgressText(content: string): boolean {
   return isNoisyThinking(content);
-}
-
-function formatOutput(output: unknown): string {
-  if (typeof output === 'string') { return output.slice(0, 2000); }
-  try { return JSON.stringify(output, null, 2).slice(0, 2000); }
-  catch { return String(output).slice(0, 2000); }
 }

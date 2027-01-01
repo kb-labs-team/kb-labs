@@ -52,12 +52,30 @@ describe('ApiTokensPage', () => {
 
   // case: S-103.8
   it('creates a token, shows the secret once, and lists owner metadata', async () => {
-    const fetch = vi.fn()
-      .mockResolvedValueOnce({ tokens: [] })
-      .mockResolvedValueOnce({ profiles: [{ id: 'all', label: 'All' }], roles: [{ id: 'role:viewer', roleId: 'viewer', slug: 'viewer', title: 'Viewer', scope: 'project', permissions: ['projects:read'] }] })
-      .mockResolvedValueOnce({ platformPermissions: [], plugins: [] })
-      .mockResolvedValueOnce({ token: 'kbl_pat_once' })
-      .mockResolvedValueOnce({ tokens: [{ tokenId: 'tid-1', name: 'nightly CI', issuedAt: 1000, expiresAt: 2000, profileId: 'role:viewer', purpose: 'mcp' }] });
+    let created = false;
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/auth/tokens' && init?.method === 'POST') {
+        created = true;
+        return { token: 'kbl_pat_once' };
+      }
+      if (url === '/auth/tokens') {
+        return {
+          tokens: created
+            ? [{ tokenId: 'tid-1', name: 'nightly CI', issuedAt: 1000, expiresAt: 2000, profileId: 'role:viewer', purpose: 'mcp' }]
+            : [],
+        };
+      }
+      if (url === '/auth/token-profiles') {
+        return {
+          profiles: [{ id: 'all', label: 'All' }],
+          roles: [{ id: 'role:viewer', roleId: 'viewer', slug: 'viewer', title: 'Viewer', scope: 'project', permissions: ['projects:read'] }],
+        };
+      }
+      if (url === '/v1/admin/rbac/catalog') {
+        return { platformPermissions: [], plugins: [] };
+      }
+      return {};
+    });
     _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
     renderTokensPage();
     fireEvent.change(screen.getByLabelText('Token name'), { target: { value: 'nightly CI' } });
@@ -118,5 +136,56 @@ describe('ApiTokensPage', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(screen.getByText(/revoked/i)).toBeTruthy());
     expect(fetch).toHaveBeenCalledWith('/auth/tokens/tid-2/revoke', { method: 'POST' });
+  });
+
+  // case: S-103.10
+  it('uses the grouped attenuated McpPermissionPicker when Custom scope is selected', async () => {
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/auth/tokens' && init?.method === 'POST') return { token: 'kbl_pat_custom' };
+      if (url === '/auth/tokens') return { tokens: [] };
+      if (url === '/auth/token-profiles') return { profiles: [{ id: 'all', label: 'All' }], roles: [] };
+      if (url === '/v1/admin/rbac/catalog') {
+        return {
+          platformPermissions: [
+            { id: 'projects:read', title: 'Read projects' },
+            { id: 'iam:roles:manage', title: 'Manage roles' },
+          ],
+          plugins: [
+            {
+              pluginId: '@kb-labs/agents',
+              accessPermissionId: 'plugin:@kb-labs/agents:access',
+              capabilities: [{ id: 'plugin:@kb-labs/agents:run', title: 'Start agent runs' }],
+            },
+          ],
+        };
+      }
+      return {};
+    });
+    _setAuthClientForTesting({ fetch } as unknown as AuthHttpClient);
+    renderTokensPage();
+
+    fireEvent.change(screen.getByLabelText('Token name'), { target: { value: 'custom agent' } });
+    const customRadio = screen.getByRole('radio', { name: 'Custom' });
+    fireEvent.click(customRadio.closest('label') ?? customRadio);
+
+    const createButton = screen.getByRole('button', { name: 'Create token' }) as HTMLButtonElement;
+    expect(createButton.disabled).toBe(true);
+
+    // Fallback catalog is attenuated to auth.permissions (`['projects:read']`), never dumping unheld admin perms.
+    expect(await screen.findByText('Read projects')).toBeTruthy();
+    expect(screen.queryByText('Manage roles')).toBeNull();
+    expect(screen.queryByText('Agents · Start agent runs')).toBeNull();
+
+    fireEvent.click(screen.getByText('Read projects'));
+    expect(createButton.disabled).toBe(false);
+
+    fireEvent.click(createButton);
+    await waitFor(() => expect(screen.getByText('kbl_pat_custom')).toBeTruthy());
+    const postCall = fetch.mock.calls.find(([url, init]) => url === '/auth/tokens' && init?.method === 'POST');
+    expect(JSON.parse(postCall?.[1]?.body as string)).toEqual({
+      name: 'custom agent',
+      purpose: 'mcp',
+      allowedPermissions: ['projects:read'],
+    });
   });
 });

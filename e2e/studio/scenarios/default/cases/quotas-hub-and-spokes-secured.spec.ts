@@ -138,7 +138,7 @@ async function ensureProjectRoleCredentials(
   return { email, password: pwd };
 }
 
-test('threshold alerts route cleanly per tenant, project, and user scope without ops spam @S-486.3', async ({ page }) => {
+test('threshold alerts route cleanly per tenant, project, and user scope without ops spam @S-503.3', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const gw = await openGatewaySession(ownerEmail, ownerPassword);
   const projectId = await resolveProjectId(gw);
@@ -276,7 +276,7 @@ test('threshold alerts route cleanly per tenant, project, and user scope without
   }
 });
 
-test('Balanced Team preset diff preview, real DOM apply, and monotonic policyRevision undo @S-486.4', async ({ page }) => {
+test('Balanced Team preset diff preview, real DOM apply, and monotonic policyRevision undo @S-503.4', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page, ownerEmail, ownerPassword);
 
@@ -322,7 +322,7 @@ test('Balanced Team preset diff preview, real DOM apply, and monotonic policyRev
   expect(restoredRev, 'Undo must create a new monotonic policyRevision + 1').toBeGreaterThan(appliedRev);
 });
 
-test('quota policy UIDrawer accepts dual human units, shows backtest honesty, and explains tightest bottleneck @S-486.5', async ({ page }) => {
+test('quota policy UIDrawer accepts dual human units, shows backtest honesty, and explains tightest bottleneck @S-503.5', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page, ownerEmail, ownerPassword);
 
@@ -342,7 +342,7 @@ test('quota policy UIDrawer accepts dual human units, shows backtest honesty, an
   await expect(drawer).toBeHidden();
 });
 
-test('grant +25% temporary boost for current period from quota drawer @S-486.6', async ({ page }) => {
+test('grant +25% temporary boost for current period from quota drawer @S-503.6', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const gw = await openGatewaySession(ownerEmail, ownerPassword);
   let boostedPolicyId: string | undefined;
@@ -403,7 +403,7 @@ test('grant +25% temporary boost for current period from quota drawer @S-486.6',
   }
 });
 
-test('Project Access quotas tab, Platform apps inline cap atomicity via POST /auth/apps, and Adapters/People spokes @S-486.7', async ({ page }) => {
+test('Project Access quotas tab, Platform apps inline cap atomicity via POST /auth/apps, and Adapters/People spokes @S-503.7', async ({ page }) => {
   const ts = Date.now();
   const appName = `quota-e2e-app-${ts}`;
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -449,7 +449,7 @@ test('Project Access quotas tab, Platform apps inline cap atomicity via POST /au
   }
 });
 
-test('developer Chat recovery card redacts parent USD figures and gates cleanup controls by projects:write @S-486.8', async ({ page }) => {
+test('developer Chat recovery card redacts parent USD figures and gates cleanup controls by projects:write @S-503.8', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const ownerGw = await openGatewaySession(ownerEmail, ownerPassword);
   const projectId = await resolveProjectId(ownerGw);
@@ -508,7 +508,7 @@ test('developer Chat recovery card redacts parent USD figures and gates cleanup 
 
     const composer = page.locator('textarea').first();
     await expect(composer).toBeVisible({ timeout: 10_000 });
-    await composer.fill('S-486.8 ancestor quota redaction probe');
+    await composer.fill('S-503.8 ancestor quota redaction probe');
     const runPromise = page.waitForResponse(
       (res) => res.url().includes('/plugins/agents/run') && res.request().method() === 'POST',
     );
@@ -543,7 +543,7 @@ test('developer Chat recovery card redacts parent USD figures and gates cleanup 
   }
 });
 
-test('secured Quotas Hub & Spokes responsive viewports (1440, 834, 390), Light/Dark, and live EN/RU toggle @S-486.9', async ({ page }) => {
+test('secured Quotas Hub & Spokes responsive viewports (1440, 834, 390), Light/Dark, and live EN/RU toggle @S-503.9', async ({ page }) => {
   test.setTimeout(90_000);
   const gw = await openGatewaySession(ownerEmail, ownerPassword);
   const projectId = await resolveProjectId(gw);
@@ -609,7 +609,7 @@ test('secured Quotas Hub & Spokes responsive viewports (1440, 834, 390), Light/D
   }
 });
 
-test('boost request workflow and Storage Cleanup Drawer effective PDP enforcement @S-486.12', async ({ page }) => {
+test('boost request workflow and Storage Cleanup Drawer effective PDP enforcement @S-503.12', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const ownerGw = await openGatewaySession(ownerEmail, ownerPassword);
   const projectId = await resolveProjectId(ownerGw);
@@ -644,7 +644,7 @@ test('boost request workflow and Storage Cleanup Drawer effective PDP enforcemen
     await settle(page, 900);
     const composer = page.locator('textarea').first();
     await expect(composer).toBeVisible({ timeout: 10_000 });
-    await composer.fill('S-486.12 boost workflow probe');
+    await composer.fill('S-503.12 boost workflow probe');
     await page.getByRole('button', { name: /^Send$|^Отправить$/i }).click();
 
     const recoveryCard = page.getByRole('alert').filter({
@@ -743,7 +743,7 @@ test('boost request workflow and Storage Cleanup Drawer effective PDP enforcemen
   }
 });
 
-test('Agents session quota recovery card, Activity pause state, and Resume action @S-486.14', async ({ page }) => {
+test('Agents session quota recovery card, Activity pause state, and Resume action @S-503.14', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const gw = await openGatewaySession(ownerEmail, ownerPassword);
   const projectId = await resolveProjectId(gw);
@@ -777,7 +777,7 @@ test('Agents session quota recovery card, Activity pause state, and Resume actio
 
     const composer = page.locator('textarea').first();
     await expect(composer).toBeVisible({ timeout: 10_000 });
-    await composer.fill('S-486.14 quota pause probe');
+    await composer.fill('S-503.14 quota pause probe');
     const runPromise = page.waitForResponse(
       (res) => res.url().includes('/plugins/agents/run') && res.request().method() === 'POST',
     );

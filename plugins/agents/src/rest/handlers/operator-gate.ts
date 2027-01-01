@@ -182,6 +182,53 @@ export function assertProjectPluginsWrite(ctx: PluginContextV3): void {
   );
 }
 
+/**
+ * Enforces a Tier-2 `@kb-labs/agents` capability slug (e.g. `run`, `fs-write`, `sessions-delete`)
+ * in secured mode. Accepts the canonical capability slug, `plugins:write`, or `*`.
+ */
+export function assertAgentCapability(ctx: PluginContextV3, capability: string): void {
+  if (!isSecuredMode(ctx)) {
+    return;
+  }
+  const slug = capability.startsWith('plugin:') ? capability : `plugin:@kb-labs/agents:${capability}`;
+  const caller = ctx.caller;
+  if (!caller || caller.authenticated === false) {
+    throw new PluginError(
+      `Authenticated caller required for capability "${slug}".`,
+      'KB_AUTH_FORBIDDEN',
+      { permission: slug },
+    );
+  }
+  if (typeof caller.hasPermission === 'function') {
+    if (caller.hasPermission(slug) || caller.hasPermission('plugins:write') || caller.hasPermission('*')) {
+      return;
+    }
+    throw new PluginError(
+      `Missing required capability "${slug}".`,
+      'KB_AUTH_FORBIDDEN',
+      { permission: slug },
+    );
+  }
+  if (typeof caller.requirePermission === 'function') {
+    caller.requirePermission(slug);
+    return;
+  }
+  throw new PluginError(
+    `Missing required capability "${slug}".`,
+    'KB_AUTH_FORBIDDEN',
+    { permission: slug },
+  );
+}
+
+/**
+ * Resolves the authenticated caller's user ID strictly from server context.
+ * Returns empty string in secured mode when absent (never spoofs `local-admin`).
+ */
+export function resolveCallerUserId(ctx: Pick<PluginContextV3, 'caller' | 'hostContext'>): string {
+  const caller = ctx.caller as { userId?: string; id?: string; subject?: string } | undefined;
+  return caller?.userId ?? caller?.id ?? caller?.subject ?? (isSecuredMode(ctx) ? '' : 'local-admin');
+}
+
 function isBlockedIpv4Octets(a: number, b: number, c: number, d: number, securedMode: boolean): string | undefined {
   const ip = `${a}.${b}.${c}.${d}`;
   if (CLOUD_METADATA_HOSTS.has(ip)) {

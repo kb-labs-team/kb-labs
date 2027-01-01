@@ -152,6 +152,13 @@
   color: var(--text-primary);
 }
 
+.jsonCode {
+  margin: 0;
+  font: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+}
+
 @media (hover: none), (pointer: coarse) {
   .inspectBtn {
     opacity: 0.85;

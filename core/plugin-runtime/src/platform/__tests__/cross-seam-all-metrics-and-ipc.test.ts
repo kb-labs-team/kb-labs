@@ -15,7 +15,7 @@ import {
   type IVectorStore,
   type VectorRecord,
 } from '@kb-labs/core-platform';
-import type { StorageMetadata } from '@kb-labs/core-platform/adapters';
+import type { BaseDocument, StorageMetadata } from '@kb-labs/core-platform/adapters';
 import {
   InMemoryCache,
   InMemoryDocumentDatabase,
@@ -203,10 +203,9 @@ describe('Cross-seam all 28 metrics (llm.tokens, per_call, per_execution) & IPC 
     expect(first.value).toBe('first-chunk');
     await iter.return?.();
 
-    const balances = await docs.find<{ heldFemto: string; settledNano: string; metric: string }>(
-      'quota_balances',
-      { tenantId: 'ten-acme', metric: 'llm.tokens' },
-    );
+    const balances = await docs.find<
+      BaseDocument & { tenantId: string; heldFemto: string; settledNano: string; metric: string }
+    >('quota_balances', { tenantId: 'ten-acme', metric: 'llm.tokens' });
     expect(balances).toHaveLength(1);
     expect(balances[0]!.heldFemto).toBe('0');
     // 100 (complete) + 100 (chatWithTools) + stream conservative ceiling > 200
@@ -252,7 +251,7 @@ describe('Cross-seam all 28 metrics (llm.tokens, per_call, per_execution) & IPC 
 
     const rawEmbeddings: IEmbeddings = {
       dimensions: 2,
-      getDimensions: () => 2,
+      getDimensions: async () => 2,
       embed: vi.fn(async () => [1, 0]),
       embedBatch: vi.fn(async (texts) => texts.map(() => [1, 0])),
     };
@@ -280,9 +279,9 @@ describe('Cross-seam all 28 metrics (llm.tokens, per_call, per_execution) & IPC 
       billing,
     });
     const three: VectorRecord[] = [
-      { id: '1', values: [1] },
-      { id: '2', values: [1] },
-      { id: '3', values: [1] },
+      { id: '1', vector: [1] },
+      { id: '2', vector: [1] },
+      { id: '3', vector: [1] },
     ];
     await expect(vec.upsert(three)).rejects.toSatisfy((e) => isQuotaExceededError(e));
     expect(rawVec.upsert).not.toHaveBeenCalled();
@@ -295,7 +294,9 @@ describe('Cross-seam all 28 metrics (llm.tokens, per_call, per_execution) & IPC 
       quotaEngine: engine,
       billing,
     });
-    await expect(stor.write('big.txt', '01234567890')).rejects.toSatisfy((e) => isQuotaExceededError(e));
+    await expect(stor.write('big.txt', Buffer.from('01234567890'))).rejects.toSatisfy((e) =>
+      isQuotaExceededError(e),
+    );
     await expect(stor.writeStream!('stream.txt', Readable.from(['012345678901234']))).rejects.toSatisfy((e) =>
       isQuotaExceededError(e),
     );
@@ -426,7 +427,15 @@ describe('Cross-seam all 28 metrics (llm.tokens, per_call, per_execution) & IPC 
       projectId: 'prj-alpha',
       userId: 'user-1',
       permissions: { platform: { llm: true, storage: true, vectorStore: true, cache: true } },
-      hostContext: { host: 'rest', method: 'POST', path: '/run', headers: {}, securedMode: true },
+      hostContext: {
+        host: 'rest',
+        method: 'POST',
+        path: '/run',
+        headers: {},
+        requestId: 'req-ipc-1',
+        traceId: 'trace-ipc-1',
+        securedMode: true,
+      },
     });
 
     const hostToChild = new PassThrough();
@@ -459,13 +468,13 @@ describe('Cross-seam all 28 metrics (llm.tokens, per_call, per_execution) & IPC 
       expect(rawPlatform.llm!.complete).not.toHaveBeenCalled();
 
       // Storage: 5 bytes ok, overwrite 5 bytes net-zero ok, 6 bytes rejected, delete frees 5 bytes!
-      await storageProxy.write('a.txt', '12345');
-      await storageProxy.write('a.txt', '54321');
-      await expect(storageProxy.write('b.txt', '1')).rejects.toSatisfy((err) =>
+      await storageProxy.write('a.txt', Buffer.from('12345'));
+      await storageProxy.write('a.txt', Buffer.from('54321'));
+      await expect(storageProxy.write('b.txt', Buffer.from('1'))).rejects.toSatisfy((err) =>
         isQuotaExceededError(err),
       );
       await storageProxy.delete('a.txt');
-      await storageProxy.write('c.txt', '12345');
+      await storageProxy.write('c.txt', Buffer.from('12345'));
 
       expect(vecProxy).toBeDefined();
       expect(cacheProxy).toBeDefined();

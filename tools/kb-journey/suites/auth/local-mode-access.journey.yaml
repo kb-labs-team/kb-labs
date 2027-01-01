@@ -104,7 +104,9 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - "."
+            - KB Labs CLI v
+            - "Node: v"
+            - "Platform:"
           noSecret: true
       - id: allowlist-health
         name: Confirm kb health succeeds without a session
@@ -114,12 +116,16 @@ scenarios:
           command: "${{ vars.kbBin }}"
           args:
             - health
+            - --json
           env:
             HOME: "${{ vars.emptyHomeDir }}"
         expect:
           exitCode: 0
           contains:
-            - healthy
+            - '"registry"'
+          jsonPath:
+            ok: true
+            "data.status": healthy
           noSecret: true
       - id: local-project-list
         name: List registered projects in local mode without a session
@@ -133,6 +139,9 @@ scenarios:
             - --json
         expect:
           exitCode: 0
+          contains:
+            - '"projects"'
+            - '"total"'
           jsonPath:
             ok: true
           noSecret: true
@@ -149,6 +158,10 @@ scenarios:
           cwd: "${{ vars.registeredProjectDir }}"
         expect:
           exitCode: 0
+          contains:
+            - '"project"'
+            - '"id"'
+            - '"root"'
           jsonPath:
             ok: true
           noSecret: true
@@ -166,6 +179,10 @@ scenarios:
           cwd: "${{ vars.registeredProjectDir }}"
         expect:
           exitCode: 0
+          contains:
+            - '"data"'
+          notContains:
+            - KB_AUTH_REQUIRED
           jsonPath:
             ok: true
           noSecret: true
@@ -182,6 +199,10 @@ scenarios:
           cwd: "${{ vars.registeredProjectDir }}"
         expect:
           exitCode: 0
+          contains:
+            - '"packages"'
+          notContains:
+            - KB_AUTH_REQUIRED
           jsonPath:
             ok: true
           noSecret: true
@@ -264,6 +285,9 @@ scenarios:
             Authorization: "Bearer kbl_pat_invalid_000000"
         expect:
           status: 401
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_REQUIRED
           noSecret: true
       - id: reject-pat-managing-tokens
         name: Reject local PAT attempting to list account tokens

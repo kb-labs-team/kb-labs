@@ -249,7 +249,7 @@ export type {
   SnapshotProviderCapabilities,
 } from '@kb-labs/core-platform/adapters';
 
-// Quota accounting & error-envelope helpers (ADR-0075)
+// Quota accounting & error-envelope helpers (ADR-0076)
 export {
   ErrorEnvelopeError,
   createErrorEnvelope,

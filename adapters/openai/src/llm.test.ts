@@ -125,14 +125,14 @@ describe('OpenAILLM credentials', () => {
     }
   });
 
-  // case: S-483.7
+  // case: S-500.7
   it('configures OpenAI SDK client with maxRetries: 0', () => {
     const adapter = new OpenAILLM({ apiKey: 'test-key' });
     const client = Reflect.get(adapter, 'client') as { maxRetries?: number };
     expect(client.maxRetries).toBe(0);
   });
 
-  // case: S-483.2
+  // case: S-500.2
   it('extracts cache write, reasoning tokens, and verbatim costUsd across complete and chatWithTools while rejecting malformed costs', async () => {
     const adapter = new OpenAILLM({ apiKey: 'test-key' });
     const client = Reflect.get(adapter, 'client') as { chat: { completions: { create: (...args: unknown[]) => Promise<unknown> } } };
@@ -192,7 +192,7 @@ describe('OpenAILLM credentials', () => {
     expect(create).toHaveBeenCalledTimes(2);
   });
 
-  // case: S-483.4
+  // case: S-500.4
   it('requests stream_options.include_usage and emits terminal stream usage via onUsage', async () => {
     const adapter = new OpenAILLM({ apiKey: 'test-key' });
     const client = Reflect.get(adapter, 'client') as { chat: { completions: { create: (...args: unknown[]) => Promise<unknown> } } };
@@ -242,7 +242,7 @@ describe('OpenAILLM credentials', () => {
     ]);
   });
 
-  // case: S-483.7
+  // case: S-500.7
   it('marks pre-generation 400/401/403/404/429/503 as zeroLiabilityConfirmed and leaves 500 and post-yield stream errors unconfirmed', async () => {
     const adapter = new OpenAILLM({ apiKey: 'test-key' });
     const client = Reflect.get(adapter, 'client') as { chat: { completions: { create: (...args: unknown[]) => Promise<unknown> } } };

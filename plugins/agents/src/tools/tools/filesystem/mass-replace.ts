@@ -1,3 +1,4 @@
+import type { ToolRunScope } from '../../../contracts/tool-pack.js';
 /**
  * Mass replace tool for batch text replacement across multiple files
  *
@@ -14,7 +15,7 @@ import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import { glob } from 'glob';
 import type { Tool, ToolContext } from '../../types.js';
-import { canonicalizeWriteTarget, isSensitiveWritePath, validatePath } from '../../utils.js';
+import { canonicalizeWriteTarget, isSensitiveWritePath, recordFileWrite, validatePath } from '../../utils.js';
 import { MASS_REPLACE_CONFIG } from '../../config.js';
 
 const MAX_FILE_SIZE = MASS_REPLACE_CONFIG.maxFileSize;
@@ -69,7 +70,7 @@ export function createMassReplaceTool(context: ToolContext): Tool {
       },
     },
 
-    executor: async (input: Record<string, unknown>) => {
+    executor: async (input: Record<string, unknown>, runScope?: ToolRunScope) => {
       const pattern = String(input.pattern || '');
       const replacement = String(input.replacement || '');
       const scope = String(input.scope || '');
@@ -77,6 +78,8 @@ export function createMassReplaceTool(context: ToolContext): Tool {
       const mode = String(input.mode || 'literal');
       const dryRun = Boolean(input.dryRun);
       const caseInsensitive = Boolean(input.caseInsensitive);
+      // Unlike the preview count, this list survives an error later in the batch.
+      const writtenPaths: string[] = [];
 
       // Validation
       if (!pattern) {
@@ -199,6 +202,7 @@ export function createMassReplaceTool(context: ToolContext): Tool {
             return {
               success: false,
               error: validation.error,
+              metadata: { writtenPaths },
             };
           }
 
@@ -264,11 +268,11 @@ export function createMassReplaceTool(context: ToolContext): Tool {
           } else {
             // Apply changes
             fs.writeFileSync(fullPath, afterContent, 'utf-8');
+            writtenPaths.push(scopedPath);
 
             // Update read state so subsequent edits don't require re-read
             const hash = crypto.createHash('sha256').update(afterContent, 'utf-8').digest('hex');
-            context.filesRead?.add(scopedPath);
-            context.filesReadHash?.set(scopedPath, hash);
+            recordFileWrite(context, scopedPath, fullPath, hash, runScope);
 
             results.push({
               file: scopedPath,
@@ -305,6 +309,7 @@ export function createMassReplaceTool(context: ToolContext): Tool {
             scope,
             filesMatched: matches.length,
             filesChanged,
+            writtenPaths,
             totalReplacements,
             dryRun,
             pattern,
@@ -316,6 +321,7 @@ export function createMassReplaceTool(context: ToolContext): Tool {
         return {
           success: false,
           error: `EXECUTION_ERROR: ${(error as Error).message}`,
+          metadata: { writtenPaths },
         };
       }
     },

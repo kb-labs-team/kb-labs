@@ -60,9 +60,9 @@ describe('mind facade — index + search (vertical slice)', () => {
 
   it('re-indexing replaces rather than duplicates', async () => {
     await mind.index({ indexId: 'code', scope: 'src/' });
-    const first = await services.vectorStore.count('code');
+    const first = await services.vectorStore.count('mind:code');
     await mind.index({ indexId: 'code', scope: 'src/' });
-    const second = await services.vectorStore.count('code');
+    const second = await services.vectorStore.count('mind:code');
     expect(second).toBe(first);
   });
 

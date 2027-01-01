@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryDocumentDatabase } from './inmemory/adapters/document-database.js';
+import type { BaseDocument } from './adapters/database.js';
 import { ActivityService, type ActivityContext } from './activity.js';
 
 const context: ActivityContext = {
@@ -112,6 +113,71 @@ describe('Activity service', () => {
     expect((await service.execute(context, 'activity.interaction.pull', {})).records.map(r => r.id)).toEqual([answer.id]);
   });
 
+  // case: S-361.3
+  it('expires open descendant interactions and rejects late answers with CONFLICT after self or parent cancel', async () => {
+    const db = new InMemoryDocumentDatabase();
+    const service = new ActivityService(db);
+
+    const parent = await create(service, 'parent-cancel');
+    const child = await service.execute(context, 'activity.create', {
+      source: 'test', title: 'Child', parentId: parent.id, requestKey: 'child-cancel',
+    });
+    const childReq = await service.execute(context, 'activity.interaction.open', {
+      activityId: child.id, kind: 'acknowledgement', prompt: 'Approve child', inputSchema: { type: 'boolean' }, requestKey: 'open-child-req',
+    });
+    const parentReq = await service.execute(context, 'activity.interaction.open', {
+      activityId: parent.id, kind: 'acknowledgement', prompt: 'Approve parent', inputSchema: { type: 'boolean' }, requestKey: 'open-parent-req',
+    });
+
+    // Cancel via activity.control.acknowledge on the parent
+    const cancelCmd = await service.execute(context, 'activity.control', {
+      id: parent.id, action: 'cancel', expectedVersion: 1, requestKey: 'cmd-cancel-parent',
+    });
+    await service.execute(context, 'activity.control.acknowledge', {
+      id: cancelCmd.id, outcome: 'acknowledged', requestKey: 'ack-cancel-parent',
+    });
+
+    expect((await service.execute(context, 'activity.read', { id: parentReq.id })).record).toMatchObject({ status: 'expired' });
+    expect((await service.execute(context, 'activity.read', { id: childReq.id })).record).toMatchObject({ status: 'expired' });
+    await expect(service.execute(context, 'activity.interaction.answer', {
+      id: childReq.id, expectedVersion: childReq.version + 1, answer: true, requestKey: 'late-child-answer',
+    })).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    // Self cancel via activity.update also expires open interactions on self and descendants
+    const parent2 = await create(service, 'parent-update-cancel');
+    const grandchild = await service.execute(context, 'activity.create', {
+      source: 'test', title: 'Grandchild', parentId: parent2.id, requestKey: 'grandchild-update-cancel',
+    });
+    const req2 = await service.execute(context, 'activity.interaction.open', {
+      activityId: grandchild.id, kind: 'acknowledgement', prompt: 'Approve grandchild', inputSchema: { type: 'boolean' }, requestKey: 'open-gc-req',
+    });
+    await service.execute(context, 'activity.update', {
+      id: parent2.id, expectedVersion: 1, patch: { status: 'cancelled' }, requestKey: 'self-cancel-parent2',
+    });
+    expect((await service.execute(context, 'activity.read', { id: req2.id })).record).toMatchObject({ status: 'expired' });
+
+    // Even if an interaction row is still marked 'open' under a terminal ancestor, answer rejects with CONFLICT
+    const parent3 = await create(service, 'parent-terminal-guard');
+    const child3 = await service.execute(context, 'activity.create', {
+      source: 'test', title: 'Child 3', parentId: parent3.id, requestKey: 'child-3',
+    });
+    const req3 = await service.execute(context, 'activity.interaction.open', {
+      activityId: child3.id, kind: 'acknowledgement', prompt: 'Approve child 3', inputSchema: { type: 'boolean' }, requestKey: 'open-req-3',
+    });
+    await service.execute(context, 'activity.update', {
+      id: parent3.id, expectedVersion: 1, patch: { status: 'cancelled' }, requestKey: 'cancel-parent3',
+    });
+    await db.transaction(async (tx) => {
+      type ActivityDoc = BaseDocument & { recordId: string; category: string; value: { status: string; version: number } };
+      const rows = await tx.find<ActivityDoc>('platform_activity_v1', { recordId: req3.id, category: 'record' }, { limit: 1 });
+      const row = rows[0]!;
+      await tx.updateById<ActivityDoc>('platform_activity_v1', row.id, { $set: { value: { ...row.value, status: 'open', version: 1 } } });
+    });
+    await expect(service.execute(context, 'activity.interaction.answer', {
+      id: req3.id, expectedVersion: 1, answer: true, requestKey: 'late-answer-terminal-ancestor',
+    })).rejects.toMatchObject({ code: 'CONFLICT', message: 'Activity is already terminal.' });
+  });
+
   // case: S-358.4
   it('notifies once for requests and never for progress, and unsubscribe stops delivery', async () => {
     const service = new ActivityService(new InMemoryDocumentDatabase());
@@ -195,4 +261,113 @@ it('separates local operator decisions from human-only approvals and ordinary ma
     if (humanOnly) { await expect(result).rejects.toMatchObject({ code: 'FORBIDDEN' }); }
     else { await expect(result).resolves.toMatchObject({ interactionId: request.id }); }
   }
+});
+
+// case: S-355.7
+it('validates ActivityInteraction.surface strictly before hashing and redacts it from listings and non-actionable reads', async () => {
+  let now = Date.parse('2026-12-31T10:00:00.000Z');
+  const service = new ActivityService(new InMemoryDocumentDatabase(), { now: () => now });
+  const publisher: ActivityContext = { ...context, actorId: '@kb-labs/agent-desk', actorType: 'machine', permissions: ['*'] };
+  const humanReader: ActivityContext = { ...context, actorId: 'human-1', actorType: 'human', permissions: ['activity.read', 'activity.answer'] };
+  const readOnly: ActivityContext = { ...context, actorId: 'viewer-1', actorType: 'human', permissions: ['activity.read'] };
+  const root = await service.execute(publisher, 'activity.create', { source: publisher.actorId, title: 'Browser login', requestKey: 'root' });
+  const validSurface = {
+    schema: 'kb.studio-surface/1',
+    provider: 'plugin',
+    ownerId: '@kb-labs/agent-desk',
+    surfaceId: 'session-card',
+    instanceId: 'br_123',
+    placement: 'inspector',
+    propsVersion: 1,
+    props: { sessionId: 'br_123' },
+    fallback: { title: 'Agent Desk' },
+  };
+
+  // Foreign producer rejected
+  await expect(service.execute(publisher, 'activity.interaction.open', {
+    activityId: root.id, kind: 'acknowledgement', prompt: 'Spoofed', inputSchema: { type: 'boolean' },
+    surface: { ...validSurface, ownerId: '@kb-labs/other' }, requestKey: 'spoof',
+  })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+  // Non-machine actor cannot publish plugin surface
+  await expect(service.execute(humanReader, 'activity.interaction.open', {
+    activityId: root.id, kind: 'acknowledgement', prompt: 'Human', inputSchema: { type: 'boolean' },
+    surface: { ...validSurface, ownerId: humanReader.actorId }, requestKey: 'human-pub',
+  })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+
+  // Cyclic payload rejected BEFORE recursive hashing (no stack overflow)
+  const cyclic: Record<string, unknown> = { ...validSurface, props: {} };
+  (cyclic.props as Record<string, unknown>).self = cyclic;
+  await expect(service.execute(publisher, 'activity.interaction.open', {
+    activityId: root.id, kind: 'acknowledgement', prompt: 'Cycle', inputSchema: { type: 'boolean' },
+    surface: cyclic, requestKey: 'cycle',
+  })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+
+  // Too deep (> 8), oversized (> 64 KB), and prototype-pollution keys rejected
+  const deepProps: Record<string, unknown> = {};
+  let cursor = deepProps;
+  for (let i = 0; i < 10; i++) {
+    const next: Record<string, unknown> = {};
+    cursor.nested = next;
+    cursor = next;
+  }
+  await expect(service.execute(publisher, 'activity.interaction.open', {
+    activityId: root.id, kind: 'acknowledgement', prompt: 'Deep', inputSchema: { type: 'boolean' },
+    surface: { ...validSurface, props: deepProps }, requestKey: 'deep',
+  })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+
+  await expect(service.execute(publisher, 'activity.interaction.open', {
+    activityId: root.id, kind: 'acknowledgement', prompt: 'Huge', inputSchema: { type: 'boolean' },
+    surface: { ...validSurface, props: { blob: 'x'.repeat(70_000) } }, requestKey: 'huge',
+  })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+
+  const protoProps = JSON.parse('{"__proto__":{"polluted":true}}') as Record<string, unknown>;
+  await expect(service.execute(publisher, 'activity.interaction.open', {
+    activityId: root.id, kind: 'acknowledgement', prompt: 'Proto', inputSchema: { type: 'boolean' },
+    surface: { ...validSurface, props: protoProps }, requestKey: 'proto',
+  })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+
+  // Valid interaction opened by owner
+  const initialSnap = await service.execute(humanReader, 'activity.snapshot', { view: 'inbox' });
+  const request = await service.execute(publisher, 'activity.interaction.open', {
+    activityId: root.id, kind: 'acknowledgement', prompt: 'Sign in', inputSchema: { type: 'boolean' },
+    operatorOnly: true, expiresAt: new Date(now + 60_000).toISOString(), surface: validSurface, requestKey: 'valid',
+  });
+
+  // Listings and changes stream MUST strip `surface`
+  const inbox = await service.execute(humanReader, 'activity.snapshot', { view: 'inbox' });
+  const listed = inbox.records.find(r => r.id === request.id);
+  expect(listed).toBeDefined();
+  expect(Object.hasOwn(listed!, 'surface')).toBe(false);
+
+  const changes = await service.execute(humanReader, 'activity.changes', { cursor: initialSnap.cursor });
+  const opened = changes.transitions.find(t => t.recordId === request.id);
+  expect(opened).toBeDefined();
+  expect(Object.hasOwn(opened!.data, 'surface')).toBe(false);
+
+  // Authorized open read returns `surface`
+  const authRead = await service.execute(humanReader, 'activity.read', { id: request.id });
+  expect(authRead.interactionAction?.enabled).toBe(true);
+  expect((authRead.record as { surface?: unknown }).surface).toMatchObject({ ownerId: '@kb-labs/agent-desk', surfaceId: 'session-card' });
+
+  // Unauthorized read strips `surface`
+  const unauthRead = await service.execute(readOnly, 'activity.read', { id: request.id });
+  expect(unauthRead.interactionAction?.enabled).toBe(false);
+  expect(Object.hasOwn(unauthRead.record, 'surface')).toBe(false);
+
+  // Expired read strips `surface`
+  now += 120_000;
+  const expiredRead = await service.execute(humanReader, 'activity.read', { id: request.id });
+  expect(expiredRead.record).toMatchObject({ status: 'expired' });
+  expect(Object.hasOwn(expiredRead.record, 'surface')).toBe(false);
+
+  // Accepted interaction also strips `surface`
+  const request2 = await service.execute(publisher, 'activity.interaction.open', {
+    activityId: root.id, kind: 'acknowledgement', prompt: 'Sign in again', inputSchema: { type: 'boolean' },
+    operatorOnly: true, surface: validSurface, requestKey: 'valid-2',
+  });
+  await service.execute(humanReader, 'activity.interaction.answer', { id: request2.id, expectedVersion: 1, answer: true, requestKey: 'ans-2' });
+  const acceptedRead = await service.execute(humanReader, 'activity.read', { id: request2.id });
+  expect(acceptedRead.record).toMatchObject({ status: 'accepted' });
+  expect(Object.hasOwn(acceptedRead.record, 'surface')).toBe(false);
 });

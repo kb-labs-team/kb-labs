@@ -196,6 +196,8 @@ func TestBuiltinSuiteAllowsCandidateNpmOnly(t *testing.T) {
 		want  bool
 	}{
 		{"installer-p0-core", true},
+		{"projects-identity-scope", true},
+		{"workflows-resilience", true},
 		{"installer-explore-corepack", false},
 		{"smoke", false},
 		{"activity", false},

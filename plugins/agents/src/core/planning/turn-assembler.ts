@@ -158,7 +158,7 @@ export class TurnAssembler {
 
   /**
    * Derive turn ID from event.
-   * For root agents: use agentId
+   * Root turns belong to a run. External runners reuse their agent ID.
    * For sub-agents: return null (handled separately)
    */
   private getTurnId(event: AgentEvent): string | null {
@@ -167,7 +167,8 @@ export class TurnAssembler {
       case 'agent:end':
       case 'agent:error':
         // Root agent events = turn boundaries
-        return event.parentAgentId ? null : `turn-${event.agentId}`;
+        if (event.parentAgentId) { return null; }
+        return event.runId ? `turn-${event.runId}-assistant` : `turn-${event.agentId}`;
 
       case 'tool:confirmation':
       case 'public:progress':
@@ -211,6 +212,7 @@ export class TurnAssembler {
       steps: [],
       metadata: {
         agentId: event.agentId ?? 'unknown',
+        runId: event.runId,
         model: event.metadata?.modelRouting as Turn['metadata']['model'],
         agentName: undefined,
         taskId: event.taskId,
@@ -241,6 +243,7 @@ export class TurnAssembler {
       steps: [],
       metadata: {
         agentId: event.agentId ?? 'unknown',
+        runId: event.runId,
         model: event.metadata?.modelRouting as Turn['metadata']['model'],
         agentName: undefined,
         taskId: event.taskId,
@@ -492,6 +495,10 @@ export class TurnAssembler {
 
       case 'agent:end': {
         let changed = false;
+        if (event.data.changeVerification) {
+          turn.metadata.changeVerification = event.data.changeVerification;
+          changed = true;
+        }
         if (event.data.stopReason) {
           turn.metadata.stopReasonCode = event.data.stopReason;
           changed = true;
@@ -504,30 +511,45 @@ export class TurnAssembler {
           turn.metadata.resumable = event.data.resumable;
           changed = true;
         }
-        if (!event.data.success && event.data.stopReason === 'quota_exceeded' && !turn.error) {
-          const message = event.data.errorEnvelope?.message || event.data.summary || 'Quota exceeded';
+        if (event.data.success === false) {
+          if (event.data.stopReason === 'abort_signal') {
+            turn.status = 'cancelled';
+            return true;
+          }
+          if (event.data.stopReason === 'quota_exceeded' && !turn.error) {
+            const message = event.data.errorEnvelope?.message || event.data.summary || 'Quota exceeded';
+            turn.status = 'failed';
+            turn.completedAt = event.timestamp;
+            turn.error = {
+              code: event.data.errorEnvelope?.code ?? 'KB_QUOTA_EXCEEDED',
+              message,
+              details: event.data.errorEnvelope?.details,
+            };
+            turn.steps.push({
+              type: 'error',
+              id: `step-${turn.steps.length + 1}`,
+              timestamp: event.timestamp,
+              code: turn.error.code,
+              message: turn.error.message,
+              details: turn.error.details,
+            });
+            return true;
+          }
+          const diagnosis = event.data.answer?.trim();
+          if (diagnosis && !turn.steps.some(step => step.type === 'text' && step.content === diagnosis)) {
+            turn.steps.push({
+              type: 'text', id: 'step-' + (turn.steps.length + 1),
+              timestamp: event.timestamp, content: diagnosis, role: 'assistant',
+            });
+          }
+          if (!turn.error) {
+            this.recordFailure(turn, event.timestamp, event.data.summary || 'Agent failed');
+            return true;
+          }
           turn.status = 'failed';
-          turn.completedAt = event.timestamp;
-          turn.error = {
-            code: event.data.errorEnvelope?.code ?? 'KB_QUOTA_EXCEEDED',
-            message,
-            details: event.data.errorEnvelope?.details,
-          };
-          turn.steps.push({
-            type: 'error',
-            id: `step-${turn.steps.length + 1}`,
-            timestamp: event.timestamp,
-            code: turn.error.code,
-            message: turn.error.message,
-            details: turn.error.details,
-          });
           return true;
         }
-        if (!event.data.success && event.data.stopReason === 'error' && !turn.error) {
-          this.recordFailure(turn, event.timestamp, event.data.summary || 'Agent failed');
-          return true;
-        }
-        // The successful final answer is authoritative when streamed text
+        // The final answer is authoritative when streamed text
         // included intermediate commentary.
         const summary = (event.data?.summary as string | undefined)?.trim();
         if (event.data.success && summary) {
@@ -669,6 +691,8 @@ export class TurnAssembler {
         summary: m.summary,
         uiHint: m.uiHint,
         structured: m.structured,
+        ...(m.ui?.length ? { ui: m.ui } : {}),
+        ...(m.surfaces?.length ? { surfaces: m.surfaces } : {}),
       };
     }
   }

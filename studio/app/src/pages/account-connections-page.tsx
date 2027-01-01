@@ -22,12 +22,14 @@ import {
   UIInput,
   UIInputTextArea,
   UIMessage,
+  UIModal,
   UIPage,
   UIPageHeader,
   UISelect,
   UISkeletonList,
   UIStatusMark,
   UISwitch,
+  UITabs,
   UITag,
 } from '@kb-labs/studio-ui-kit';
 import {
@@ -43,6 +45,8 @@ import {
 } from '@kb-labs/studio-data-client';
 import { useLocale } from '@kb-labs/studio-hooks';
 import { useAuth } from '@/auth/auth-provider';
+import { EXTERNAL_MCP_CLIENTS, type ExternalMcpClient } from '@/modules/admin/external-mcp-config';
+import { ExternalMcpConnectPanel } from '@/modules/admin/external-mcp-connect-panel';
 import { McpJsonImportDrawer } from '@/modules/plugins/components/mcp-json-import-drawer';
 import { useDataSources } from '@/providers/data-sources-provider';
 import { useProjectContext } from '@/providers/project-context-provider';
@@ -93,8 +97,17 @@ export function AccountConnectionsPage() {
   const sources = useDataSources();
   const { projectId } = useProjectContext();
   const projectsQuery = useProjects(sources.projects);
-  const currentProject = (projectsQuery.data ?? []).find((p) => p.id === projectId);
+  const projects = React.useMemo(() => projectsQuery.data ?? [], [projectsQuery.data]);
+  const currentProject = projects.find((p) => p.id === projectId);
   const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab: 'servers' | 'connect' = searchParams.get('tab') === 'connect' ? 'connect' : 'servers';
+  const rawClientParam = searchParams.get('client');
+  const initialClient: ExternalMcpClient = EXTERNAL_MCP_CLIENTS.some((c) => c.id === rawClientParam)
+    ? (rawClientParam as ExternalMcpClient)
+    : 'claude';
+  const [connectProjectId, setConnectProjectId] = React.useState<string | null>(null);
+  const effectiveConnectProjectId = connectProjectId ?? projectId ?? projects[0]?.id ?? null;
+  const [fallbackCopy, setFallbackCopy] = React.useState<{ label: string; text: string } | null>(null);
   const mcpQuery = usePlatformMcpServers(sources.platform, 'user', projectId, userScopeKey);
   const saveMutation = useSavePlatformMcpServer(sources.platform);
   const removeMutation = useRemovePlatformMcpServer(sources.platform);
@@ -390,6 +403,21 @@ export function AccountConnectionsPage() {
     }
   };
 
+  const handleTabChange = (key: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', key === 'connect' ? 'connect' : 'servers');
+    setSearchParams(next, { replace: true });
+  };
+
+  const connectBuiltinUrl = effectiveConnectProjectId
+    ? (effectiveConnectProjectId === projectId && snapshot?.builtin?.url
+        ? snapshot.builtin.url
+        : `${typeof window !== 'undefined' ? window.location.origin : ''}/api/v1/projects/${encodeURIComponent(effectiveConnectProjectId)}/mcp`)
+    : null;
+  const connectCanMintTokens =
+    snapshot?.canMintTokens
+    ?? (auth.status === 'authenticated' && auth.user?.principalKind !== 'service');
+
   return (
     <UIPage width="narrow">
       <UIPageHeader
@@ -397,10 +425,10 @@ export function AccountConnectionsPage() {
         description={t(
           'settings.connections.description',
           undefined,
-          'Manage your personal MCP servers for the active project. Personal connections are private to your account and never override shared platform or project servers.',
+          'Manage your personal MCP servers for the active project or connect external CLI agents to KB Labs MCP.',
         )}
         actions={
-          projectId && policyAllowed ? (
+          activeTab === 'servers' && projectId && policyAllowed ? (
             <div className={styles.headerActions}>
               <UIButton onClick={() => setImportOpen(true)}>
                 {t('admin.mcp.importButton', undefined, 'Import mcp.json')}
@@ -411,9 +439,32 @@ export function AccountConnectionsPage() {
             </div>
           ) : undefined
         }
+        tabs={
+          <UITabs
+            activeKey={activeTab}
+            onChange={handleTabChange}
+            items={[
+              { key: 'servers', label: t('settings.connections.tabServers', undefined, 'My MCP servers') },
+              { key: 'connect', label: t('settings.connections.tabConnect', undefined, 'Connect external agent') },
+            ]}
+          />
+        }
       />
 
-      {!projectId ? (
+      {activeTab === 'connect' ? (
+        <ExternalMcpConnectPanel
+          projects={projects.map((p) => ({ id: p.id, name: p.name }))}
+          projectsLoading={projectsQuery.isLoading}
+          projectId={effectiveConnectProjectId}
+          onProjectChange={(nextId) => setConnectProjectId(nextId)}
+          builtinUrl={connectBuiltinUrl}
+          builtinLoading={effectiveConnectProjectId === projectId && mcpQuery.isLoading}
+          mcpAuthRequired={snapshot?.mcpAuthRequired ?? true}
+          canMintTokens={connectCanMintTokens}
+          initialClient={initialClient}
+          onFallbackCopy={setFallbackCopy}
+        />
+      ) : !projectId ? (
         <section className={styles.panel}>
           <div className={styles.emptyState}>
             <UIEmptyState
@@ -791,6 +842,25 @@ export function AccountConnectionsPage() {
         projectId={projectId}
         onClose={() => setImportOpen(false)}
       />
+      <UIModal
+        open={Boolean(fallbackCopy)}
+        title={fallbackCopy?.label ?? ''}
+        onCancel={() => setFallbackCopy(null)}
+        footer={
+          <UIButton variant="primary" onClick={() => setFallbackCopy(null)}>
+            {t('common.close', undefined, 'Close')}
+          </UIButton>
+        }
+      >
+        {fallbackCopy && (
+          <UIInputTextArea
+            readOnly
+            autoSize={{ minRows: 2, maxRows: 6 }}
+            value={fallbackCopy.text}
+            aria-label={fallbackCopy.label}
+          />
+        )}
+      </UIModal>
     </UIPage>
   );
 }

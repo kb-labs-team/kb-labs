@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import {
   UIButton, UIInput, UITypographyText, UIList, UIListItem,
-  UIAlert, UIAccordion, UICard, UIStack, UIFlex, useData, useMutateData, usePluginI18n,
+  UIAlert, UIAccordion, UIStack, UIFlex, useData, useMutateData, usePluginI18n,
 } from '@kb-labs/sdk/studio';
+import { AgentGateCard } from './AgentGateCard';
 import type { McpServerConfig } from '../../contracts/index.js';
 
 interface PlatformProposalItem {
@@ -88,15 +89,23 @@ export function McpProposals({ sessionId }: { sessionId: string | null }) {
 
   return (
     <UIStack spacing={2}>
-      {pending.map((p) => (
-        <UICard
+      {pending.map((p) => {
+        const opKey = p.operation.toLowerCase();
+        const operationLabel = t(`mcp.op.${opKey}`, undefined, p.operation);
+        return (
+        <AgentGateCard
           key={p.proposalId}
-          size="small"
           title={t(
             'mcp.proposalTitle',
-            { operation: p.operation, name: p.config?.name ?? p.serverId },
-            `${p.operation} MCP server · ${p.config?.name ?? p.serverId}`,
+            { operation: operationLabel, name: p.config?.name ?? p.serverId },
+            `${operationLabel} MCP server · ${p.config?.name ?? p.serverId}`,
           )}
+          risk={p.scope === 'platform' ? 'high' : 'medium'}
+          busy={busyId === p.proposalId}
+          declineLabel={t('mcp.proposalDecline', undefined, 'Decline change')}
+          approveLabel={t('mcp.proposalConfirm', undefined, 'Confirm change')}
+          onDecline={() => void respond(p, 'decline')}
+          onApproveOnce={() => void respond(p, 'approve')}
         >
           <UIStack spacing={2}>
             {p.config && (
@@ -153,26 +162,10 @@ export function McpProposals({ sessionId }: { sessionId: string | null }) {
                 )}
               />
             )}
-            <UIFlex gap={2} wrap="wrap">
-              <UIButton
-                size="small"
-                disabled={busyId === p.proposalId}
-                onClick={() => void respond(p, 'approve')}
-              >
-                {t('mcp.proposalConfirm', undefined, 'Confirm change')}
-              </UIButton>
-              <UIButton
-                size="small"
-                variant="text"
-                disabled={busyId === p.proposalId}
-                onClick={() => void respond(p, 'decline')}
-              >
-                {t('mcp.proposalDecline', undefined, 'Decline change')}
-              </UIButton>
-            </UIFlex>
           </UIStack>
-        </UICard>
-      ))}
+        </AgentGateCard>
+        );
+      })}
       {error && <UIAlert variant="error" message={error} />}
     </UIStack>
   );

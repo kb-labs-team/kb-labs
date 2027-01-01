@@ -6,8 +6,10 @@ export default defineHandler({
     try {
       const { runId } = input.params as { runId: string };
       const workspace = await getAgentWorkspace(runId, ctx.cwd);
-      if (!workspace) { throw new Error('No isolated workspace is available for this run in the current project'); }
-      return { workspaceId: workspace.workspaceId, ...await inspectWorkspaceDiff(workspace) };
+      if (!workspace) {
+        return { available: false, workspaceId: null, baseCommit: null, changedFiles: [], diff: '' };
+      }
+      return { available: true, workspaceId: workspace.workspaceId, ...await inspectWorkspaceDiff(workspace) };
     } catch (error) {
       rethrowForRest(error);
     }

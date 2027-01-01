@@ -3,7 +3,7 @@
  *
  * Pre-commit `BEGIN IMMEDIATE` capacity enforcement hooks, system collection
  * and KV prefix exemptions, TTL byte-reclaim reporting, and accounting
- * capability helpers for ADR-0075 (Rev 10).
+ * capability helpers for ADR-0076 (Rev 10).
  */
 
 import {

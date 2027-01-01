@@ -45,6 +45,7 @@ export interface ActiveRun extends RunState {
   sessionManager: SessionManager;
   sessionId?: string;
   projectRoot?: string;
+  sessionScope?: string;
 }
 
 /**

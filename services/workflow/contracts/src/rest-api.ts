@@ -136,10 +136,31 @@ export interface CronListResponse {
   errors: Array<{ file: string; reason: string }>;
 }
 
+/** Safe execution metadata exposed by the workflow definition endpoint. */
+export interface WorkflowExecutionSummary {
+  implementation: { worker: string; coordinator: string };
+  scheduling: { steps: 'sequential'; jobs: 'dependencies' };
+  jobs: Array<{
+    id: string;
+    runsOn: 'local' | 'sandbox';
+    needs: string[];
+    conditional?: boolean;
+    steps: Array<{
+      name: string;
+      uses?: string;
+      continueOnError: boolean;
+      conditional?: boolean;
+    }>;
+  }>;
+  truncated: boolean;
+}
+
 /**
  * Workflow definition info (GET /api/v1/workflows)
  */
 export interface WorkflowInfo {
+  /** Present for definitions with an inspectable standalone spec. */
+  execution?: WorkflowExecutionSummary;
   /** Workflow ID (e.g., "release-manager/create-release") */
   id: string;
   /** Human-readable name */
@@ -272,7 +293,26 @@ export const CronListResponseSchema = z.object({
 /**
  * Workflow info schema (GET /api/v1/workflows)
  */
+export const WorkflowExecutionSummarySchema = z.object({
+  implementation: z.object({ worker: z.string(), coordinator: z.string() }),
+  scheduling: z.object({ steps: z.literal('sequential'), jobs: z.literal('dependencies') }),
+  jobs: z.array(z.object({
+    id: z.string(),
+    runsOn: z.enum(['local', 'sandbox']),
+    needs: z.array(z.string()),
+    conditional: z.boolean().optional(),
+    steps: z.array(z.object({
+      name: z.string(),
+      uses: z.string().optional(),
+      continueOnError: z.boolean(),
+      conditional: z.boolean().optional(),
+    })),
+  })),
+  truncated: z.boolean(),
+})
+
 export const WorkflowInfoSchema = z.object({
+  execution: WorkflowExecutionSummarySchema.optional(),
   id: z.string(),
   name: z.string(),
   description: z.string().optional(),

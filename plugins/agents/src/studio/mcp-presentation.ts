@@ -118,6 +118,144 @@ function itemInfo(value: unknown) {
 }
 
 
+const SKIP_FIELD_KEYS = new Set([
+  'ok', 'schema', 'kind', 'inputSchema', 'baseDocumentHash', 'finalDigest', 'approvedDigest',
+  'secret', 'token', 'password', 'apiKey', 'authorization', 'metadata', 'data', 'items',
+  'results', 'tools', 'runs', 'workflows', 'matches', 'content', 'steps',
+]);
+
+function formatFieldLabel(key: string): string {
+  return key
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .replace(/^./, (ch) => ch.toUpperCase());
+}
+
+function formatFieldValue(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) { return undefined; }
+    return trimmed.length > 140 ? `${trimmed.slice(0, 140)}…` : trimmed;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) { return undefined; }
+    if (value.every((v) => typeof v === 'string' || typeof v === 'number')) {
+      const joined = value.slice(0, 5).join(', ');
+      return value.length > 5 ? `${joined} (+${value.length - 5})` : joined;
+    }
+    return `${value.length} items`;
+  }
+  const obj = record(value);
+  if (obj) {
+    const entries = Object.entries(obj).filter(([, v]) => typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean');
+    if (entries.length > 0 && entries.length <= 4) {
+      return entries.map(([k, v]) => `${k}: ${String(v)}`).join(' · ');
+    }
+  }
+  return undefined;
+}
+
+function unwrapPayload(output: unknown): RecordValue | undefined {
+  const root = record(output);
+  if (!root) { return undefined; }
+  const data = record(root.data) ?? root;
+  for (const wrapper of ['workflowDraft', 'workflowRun', 'logSummary', 'adapterSetup']) {
+    const inner = record(data[wrapper]);
+    if (inner) { return inner; }
+  }
+  return data;
+}
+
+function extractStructuredFields(output: unknown): Array<{ label: string; value: string }> {
+  const payload = unwrapPayload(output);
+  if (!payload) { return []; }
+  const fields: Array<{ label: string; value: string }> = [];
+  for (const [key, val] of Object.entries(payload)) {
+    if (fields.length >= 6) { break; }
+    if (SKIP_FIELD_KEYS.has(key)) { continue; }
+    if (/secret|token|password|apikey|auth/i.test(key)) { continue; }
+    const formatted = formatFieldValue(val);
+    if (!formatted) { continue; }
+    fields.push({ label: formatFieldLabel(key), value: formatted });
+  }
+  return fields;
+}
+
+/**
+ * Concise single-line subject shown on collapsed MCP tool rows so users
+ * can scan what each call actually touched without clicking into it.
+ */
+export function mcpInlineSummary(step: ToolUseStep, presentation: McpPresentation): string | undefined {
+  const output = decode(step.output);
+  if (presentation.kind === 'search' || presentation.kind === 'discovery') {
+    if (presentation.query) { return presentation.query; }
+    const items = resultItems(output);
+    return items ? `${items.length}` : undefined;
+  }
+
+  const root = record(output);
+  const data = (root ? record(root.data) : undefined) ?? root;
+  if (data) {
+    const draft = record(data.workflowDraft) ?? (Array.isArray(data.steps) && typeof data.finalDigest === 'string' ? data : undefined);
+    if (draft) {
+      const title = [draft.title, draft.name].find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+      if (title) { return title.trim(); }
+    }
+    const run = record(data.workflowRun) ?? (typeof data.runId === 'string' && typeof data.workflowName === 'string' ? data : undefined);
+    if (run) {
+      const label = [run.workflowName, run.runId, run.id].find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+      const status = typeof run.status === 'string' ? run.status : undefined;
+      return [label, status].filter(Boolean).join(' · ') || undefined;
+    }
+    const logs = record(data.logSummary) ?? (record(data.counts) ? data : undefined);
+    if (logs) {
+      if (logs.denied === true) { return 'Access denied'; }
+      const counts = record(logs.counts);
+      if (counts) {
+        const parts: string[] = [];
+        if (typeof counts.fatal === 'number' && counts.fatal > 0) { parts.push(`${counts.fatal} fatal`); }
+        if (typeof counts.error === 'number' && counts.error > 0) { parts.push(`${counts.error} error`); }
+        if (typeof counts.warn === 'number' && counts.warn > 0) { parts.push(`${counts.warn} warn`); }
+        if (parts.length > 0) { return parts.join(' · '); }
+        if (typeof counts.error === 'number') { return '0 errors'; }
+      }
+    }
+    const adapter = record(data.adapterSetup) ?? (typeof data.adapterName === 'string' ? data : undefined);
+    if (adapter && typeof adapter.adapterName === 'string') {
+      const stage = typeof adapter.stage === 'string' ? adapter.stage : undefined;
+      return [adapter.adapterName, stage].filter(Boolean).join(' · ');
+    }
+    const items = resultItems(output);
+    if (items && items.length > 0) {
+      const first = itemInfo(items[0]);
+      if (items.length === 1 && first?.name) {
+        return first.status ? `${first.name} · ${first.status}` : first.name;
+      }
+      if (first?.name) {
+        return items.length > 1 ? `${first.name} +${items.length - 1}` : first.name;
+      }
+    }
+    const fallback = [data.title, data.name, data.label, data.summary, data.id].find(
+      (v): v is string => typeof v === 'string' && v.trim().length > 0,
+    );
+    if (fallback) {
+      return fallback.trim().slice(0, 80);
+    }
+  }
+
+  if (typeof output === 'string') {
+    const trimmed = output.trim();
+    if (trimmed && trimmed !== '[]' && trimmed !== '{}' && trimmed.length <= 80 && !trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+      return trimmed;
+    }
+  }
+  return undefined;
+}
+
 export function mcpPreview(step: ToolUseStep, presentation: McpPresentation) {
   const output = decode(step.output);
   const items = resultItems(output);
@@ -134,9 +272,10 @@ export function mcpPreview(step: ToolUseStep, presentation: McpPresentation) {
     return [{ name, status: info.status, description: description?.toLowerCase() === name.toLowerCase()
       ? undefined : description?.slice(0, 240) }];
   });
+  const fields = rows.length === 0 ? extractStructuredFields(output) : [];
   const text = items?.length === 0 ? (presentation.kind === 'call' ? 'No results' : 'No matching tools')
     : typeof output === 'string' ? output.slice(0, 300) : undefined;
-  return { rows, text, failure, more: Math.max(0, (items?.length ?? 0) - 5),
+  return { rows, fields, text, failure, more: Math.max(0, (items?.length ?? 0) - 5),
     details: { server: step.metadata?.mcpServerId, tool: step.toolName, target: presentation.target,
       query: presentation.kind !== 'call' ? step.input?.query : undefined, output } };
 }

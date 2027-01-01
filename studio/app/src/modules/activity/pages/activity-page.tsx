@@ -1,7 +1,8 @@
 import { requestReferences, resolveActivityHref } from '../request-reference'
 import { useActivityNavigation } from '../use-activity-navigation'
 import { controlReceiptState } from '../control-receipt'
-import { useFormatters, useLocale, useShellBack } from '@kb-labs/studio-hooks';
+import { UISurfaceSlot, useFormatters, useLocale, useShellBack } from '@kb-labs/studio-hooks';
+import type { StudioSurfaceDescriptor } from '@kb-labs/plugin-contracts';
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { UIBadge, UIButton, UICopyButton, UIIcon, UIInput, UIPage, UIPageHeader, UIProgress, UISelect, UITabs, UITooltip } from '@kb-labs/studio-ui-kit'
@@ -37,6 +38,37 @@ function formatActionLabel(action: string, t: (key: string, params?: Record<stri
 }
 function shortRecordId(id: string): string {
   return id.length > 16 ? `${id.slice(0, 12)}…` : id
+}
+function isPlainSurfaceObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) { return false }
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+function parseActivitySurface(raw: unknown): StudioSurfaceDescriptor | null {
+  if (!isPlainSurfaceObject(raw)) { return null }
+  if (raw.schema !== 'kb.studio-surface/1' || raw.provider !== 'plugin') { return null }
+  if (typeof raw.ownerId !== 'string' || !raw.ownerId.trim()) { return null }
+  if (typeof raw.surfaceId !== 'string' || !raw.surfaceId.trim()) { return null }
+  if (typeof raw.instanceId !== 'string' || !raw.instanceId.trim()) { return null }
+  if (typeof raw.propsVersion !== 'number' || !Number.isSafeInteger(raw.propsVersion) || raw.propsVersion <= 0) { return null }
+  if (raw.placement !== 'inline' && raw.placement !== 'inspector' && raw.placement !== 'both') { return null }
+  if (!isPlainSurfaceObject(raw.props)) { return null }
+  if (!isPlainSurfaceObject(raw.fallback) || typeof raw.fallback.title !== 'string' || !raw.fallback.title.trim()) { return null }
+  const fallback: StudioSurfaceDescriptor['fallback'] = {
+    title: raw.fallback.title,
+    ...(typeof raw.fallback.summary === 'string' ? { summary: raw.fallback.summary } : {}),
+  }
+  return {
+    schema: 'kb.studio-surface/1',
+    provider: 'plugin',
+    ownerId: raw.ownerId.trim(),
+    surfaceId: raw.surfaceId.trim(),
+    instanceId: raw.instanceId.trim(),
+    placement: raw.placement,
+    propsVersion: raw.propsVersion,
+    props: raw.props,
+    fallback,
+  }
 }
 const label = (item: ActivityItem) => item.recordType === 'activity' ? item.title
   : item.recordType === 'interaction' ? item.prompt : item.summary
@@ -225,6 +257,31 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
   const [notice, setNotice] = useState<string>()
   const [pendingControl, setPendingControl] = useState<{ action: string; id: string }>()
   const [busy, setBusy] = useState(false)
+  const [expiredLocally, setExpiredLocally] = useState(false)
+  const expiresAt = record.recordType === 'interaction' ? record.expiresAt : undefined
+  useEffect(() => {
+    if (record.recordType !== 'interaction' || record.status !== 'open' || !expiresAt) {
+      setExpiredLocally(false)
+      return
+    }
+    const remaining = Date.parse(expiresAt) - Date.now()
+    if (!Number.isFinite(remaining) || remaining <= 0) {
+      setExpiredLocally(true)
+      return
+    }
+    setExpiredLocally(false)
+    const timer = window.setTimeout(() => {
+      setExpiredLocally(true)
+      onRefresh()
+    }, Math.min(remaining, 2_147_483_647))
+    return () => window.clearTimeout(timer)
+  }, [record.id, record.recordType, record.status, expiresAt, onRefresh])
+  const surfaceDescriptor = record.recordType === 'interaction'
+    && record.status === 'open'
+    && !expiredLocally
+    && interactionAction?.enabled === true
+    ? parseActivitySurface(record.surface)
+    : null
   useEffect(() => {
     let valid = true
     void source.read(item.id).then(result => {
@@ -354,13 +411,23 @@ function Inspector({ item, source, onRefresh, revision, onUnavailable }: { item:
       </div>
     </>}
     {record.recordType === 'event' && <p>{record.summary}</p>}
-    {record.recordType === 'interaction' && record.status === 'open' && (interactionAction?.enabled
-      ? <InteractionForm key={record.id + ':' + record.version} item={record} onAccepted={() => {
-          setRecord({ ...record, status: 'accepted' })
-          setNotice(t('activity.inspector.answerAccepted', undefined, 'Answer accepted. Waiting for the owner.'))
-          onRefresh()
-        }} />
+    {record.recordType === 'interaction' && record.status === 'open' && !expiredLocally && (interactionAction?.enabled
+      ? <>
+          {surfaceDescriptor && (
+            <div className={styles.surfaceSlot}>
+              <UISurfaceSlot descriptor={surfaceDescriptor} placement="inspector" />
+            </div>
+          )}
+          <InteractionForm key={record.id + ':' + record.version} item={record} onAccepted={() => {
+            setRecord({ ...record, status: 'accepted' })
+            setNotice(t('activity.inspector.answerAccepted', undefined, 'Answer accepted. Waiting for the owner.'))
+            onRefresh()
+          }} />
+        </>
       : <p>{interactionAction?.reason ?? t('activity.inspector.answerUnavailable', undefined, 'Answering is unavailable until permission is verified.')}</p>)}
+    {record.recordType === 'interaction' && record.status === 'open' && expiredLocally && (
+      <p>{t('activity.interaction.requestStatus', { status: t('activity.status.expired', undefined, 'expired') }, 'Request is expired.')}</p>
+    )}
     <dl className={styles.metadata}>
       <dt>{t('activity.inspector.recordId', undefined, 'Record ID')}</dt>
       <dd>

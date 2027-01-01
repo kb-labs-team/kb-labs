@@ -324,6 +324,7 @@ func RequestScenario(source catalog.Catalog, platformRoot, scenarioID, projectRo
 	if err != nil {
 		return contracts.InstallRequest{}, err
 	}
+	selectedMarketplacePlugins = scenario.OfficialMarketplaceSpecsForChannel(selectedMarketplacePlugins, contracts.Channel(channel))
 	base := contracts.InstallRequest{PlatformRoot: platformRoot, ProjectRoot: projectRoot, Platform: contracts.VersionSelector{Channel: contracts.Channel(channel)}, ServiceProfile: profile, GatewayURL: gatewayURL, Components: selectedComponents, MarketplaceInstallSpecs: selectedMarketplacePlugins, Policy: contracts.PolicyCompatible, Source: contracts.SourceRegistry}
 	session, err := flow.New(definition, initialState, nil)
 	if err != nil {

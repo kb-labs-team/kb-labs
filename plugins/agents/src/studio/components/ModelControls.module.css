@@ -7,9 +7,48 @@
 
 .defaultLabel {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .defaultValue {
   font-size: 13px;
+}
+
+.externalSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.windowHint {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.triggerInner {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.quotaBadge {
+  font-size: 10.5px;
+  line-height: 14px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  color: var(--warning-text);
+  background: color-mix(in srgb, var(--warning-text) 14%, transparent);
+}
+
+.quotaBadge[data-tone='exhausted'] {
+  color: var(--error-text);
+  background: color-mix(in srgb, var(--error-text) 14%, transparent);
 }

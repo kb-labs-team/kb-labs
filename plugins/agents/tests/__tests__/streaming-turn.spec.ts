@@ -107,11 +107,29 @@ it('syncs concurrent approval requests and removes only the answered one', () =>
   const send = (id: string, pending: boolean) => assembler.processEvent({
     ...base, type: 'tool:confirmation', data: { pending, interaction: { id, prompt: 'Allow edit?', version: 1 } },
   });
-  const before = structuredClone(assembler.peekTurn('turn-agent')!);
+  const before = structuredClone(assembler.peekTurn('turn-run-assistant')!);
   const first = send('a', true)!;
   expect(diffTurn(before, first, 2)).toMatchObject([{ kind: 'turn:metadata', patch: { toolConfirmations: [{ id: 'a' }] } }]);
   send('b', true);
   send('b', true);
   expect(send('a', false)?.metadata.toolConfirmations?.map(item => item.id)).toEqual(['b']);
   expect(send('b', false)?.metadata.toolConfirmations).toEqual([]);
+});
+
+// case: S-364.1
+it('keeps failed and successful follow-ups distinct when the runner reuses an agent ID', async () => {
+  const assembler = new TurnAssembler();
+  const turns = new Map<string, Turn>();
+  let seq = 0;
+  for (const runId of ['first', 'second', 'third']) {
+    const base = { agentId: 'codex-cli', runId, sessionId: 'chat', timestamp: '2026-12-29T05:10:00Z' };
+    const next = async () => ++seq;
+    await assembler.processEventAsync({ ...base, type: 'agent:start',
+      data: { task: runId, tier: 'default', maxIterations: 1, toolCount: 1 } } as AgentEvent, next);
+    const end = await assembler.processEventAsync({ ...base, type: 'agent:end',
+      data: { success: runId === 'third', summary: runId } } as AgentEvent, next);
+    expect(end?.metadata.agentId).toBe(base.agentId);
+    turns.set(end!.id, end!);
+  }
+  expect([...turns.values()].map(turn => turn.sequence)).toEqual([1, 2, 3]);
 });

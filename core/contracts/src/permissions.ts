@@ -40,6 +40,8 @@ export const PERMISSIONS = Object.freeze({
   ACTIVITY_ADMIN: 'activity:admin',
   PROJECTS_READ: 'projects:read',
   PROJECTS_WRITE: 'projects:write',
+  /** Read bounded project log aggregates without raw messages, fields or directory access. */
+  PROJECT_LOG_SUMMARY_READ: 'project-log-summary:read',
   PLUGINS_READ: 'plugins:read',
   PLUGINS_WRITE: 'plugins:write',
   /** Read Marketplace catalog and installed package inventories in Studio/API. */
@@ -75,12 +77,12 @@ export const PERMISSIONS = Object.freeze({
   /** Publish and manage own packages in Marketplace Registry (ADR-0063). */
   REGISTRY_PUBLISH: 'registry:publish',
   /**
-   * Read quota policies, usage snapshots, receipts, and alerts in allowed scope (ADR-0075).
+   * Read quota policies, usage snapshots, receipts, and alerts in allowed scope (ADR-0076).
    * Installation-operator authority is intentionally NOT in tenant `PERMISSIONS`.
    */
   QUOTAS_READ: 'quotas:read',
   /**
-   * Manage quota policies, overrides, boosts, reconciliation, and corrections in allowed scope (ADR-0075).
+   * Manage quota policies, overrides, boosts, reconciliation, and corrections in allowed scope (ADR-0076).
    * Does NOT implicitly grant `quotas:read` or `projects:write`.
    * Installation-operator authority is intentionally NOT in tenant `PERMISSIONS`.
    */

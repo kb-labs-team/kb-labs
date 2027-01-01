@@ -118,6 +118,13 @@ export interface PluginContextV3<TConfig = unknown> {
    */
   readonly signal?: AbortSignal;
 
+  /** Publish frames to an opted-in channel in this worker's own project. */
+  readonly publishWebSocketFrames?: (channel: string, key: string, frames: readonly import('./ws-types.js').WSMessage[]) => Promise<void>;
+
+  /** A REST worker can acknowledge a response while retaining this execution
+   * until all registered work completes, subject to the route deadline. */
+  readonly waitUntil?: (work: Promise<void>) => void;
+
   /** Persist ownership of a spawned long-running child before its handler continues. */
   readonly onProcessStarted?: (identity: ProcessIdentity) => Promise<void>;
 

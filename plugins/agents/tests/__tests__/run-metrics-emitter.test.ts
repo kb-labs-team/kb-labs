@@ -391,6 +391,16 @@ describe('RunMetricsEmitter', () => {
       // Should not throw
     });
 
+    // case: S-473.43
+    it('keeps absent assessments out of the analytics payload and score history', async () => {
+      const ctx = makeEmitCtx();
+      await new RunMetricsEmitter().emitRunKpis(makeKpiPayload(), ctx);
+      expect(ctx.analytics!.track).toHaveBeenCalledWith('agent.kpi.run_completed',
+        expect.objectContaining({success: true, qualityGate: null}));
+      const baseline = makeBaseline({qualityScoreHistory: [0.8]});
+      expect(updateKpiBaseline(baseline, makeMetrics({qualityScore: null})).qualityScoreHistory).toEqual([0.8]);
+    });
+
     it('fires run_completed event', async () => {
       const emitter = new RunMetricsEmitter();
       const ctx = makeEmitCtx();

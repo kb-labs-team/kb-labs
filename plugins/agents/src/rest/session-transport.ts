@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { PluginContextV3 } from '@kb-labs/sdk';
 type IEventBus = PluginContextV3['platform']['eventBus'];
+import { AGENTS_WS_CHANNELS, type ServerMessage } from '../contracts/index.js';
 import { RunManager, type SessionBroadcastPayload } from './run-manager.js';
 
 type LiveRun = { runId: string; status: 'running' | 'stopping' };
@@ -39,12 +40,14 @@ export class SessionTransport {
     return release;
   }
 
-  publish(root: string, sessionId: string, payload: SessionBroadcastPayload): Promise<void> {
+  publish(root: string, sessionId: string, payload: SessionBroadcastPayload, relay?: PluginContextV3['publishWebSocketFrames']): Promise<void> {
     const topic = this.topic(root, sessionId);
     const previous = this.publications.get(topic) ?? Promise.resolve();
     const operation = previous.catch(() => undefined).then(() => {
       const detachedPayload = JSON.parse(JSON.stringify(payload)) as SessionBroadcastPayload;
-      return this.bus.publish(topic, detachedPayload);
+      return relay
+        ? relay(AGENTS_WS_CHANNELS.SESSION_STREAM, sessionId, sessionFrames(sessionId, detachedPayload))
+        : this.bus.publish(topic, detachedPayload);
     });
     this.publications.set(topic, operation);
     void operation.finally(() => {
@@ -100,9 +103,47 @@ export function sessionScope(ctx: PluginContextV3): string {
   return JSON.stringify([ctx.tenantId ?? host?.tenantId ?? null, projectKey]);
 }
 
+/** Format in the publishing worker. The host can forward ready frames without
+ * retaining an idle WS worker or its execution-scoped IPC credentials. */
+export function sessionFrames(sessionId: string, update: SessionBroadcastPayload): ServerMessage[] {
+  const timestamp = Date.now();
+  switch (update.kind) {
+    case 'started':
+      return [{ type: 'session:run', payload: { sessionId, runId: update.runId, runStatus: 'running', userTurn: update.userTurn }, timestamp }];
+    case 'queue':
+      return [{ type: 'session:queue', payload: { sessionId, pendingMessages: update.pendingMessages, queueRevision: update.queueRevision }, timestamp }];
+    case 'correction': {
+      const { correctionId, runId, routedTo, applied, reason } = update;
+      return [{ type: 'correction:ack', payload: { correctionId, runId, sessionId, routedTo, applied, reason }, timestamp }];
+    }
+    case 'deltas':
+      return update.deltas.map(delta => ({ type: 'turn:delta', payload: { sessionId, delta }, timestamp }));
+    case 'run:completed': {
+      const { runId, success, summary, durationMs, stopped, seq, turn, stopReasonCode, errorEnvelope, resumable, tracePersisted } = update;
+      return [{
+        type: 'run:completed',
+        payload: {
+          runId,
+          success,
+          summary,
+          durationMs,
+          stopped,
+          seq,
+          turn,
+          ...(stopReasonCode !== undefined ? { stopReasonCode } : {}),
+          ...(errorEnvelope !== undefined ? { errorEnvelope } : {}),
+          ...(resumable !== undefined ? { resumable } : {}),
+          ...(tracePersisted !== undefined ? { tracePersisted } : {}),
+        },
+        timestamp,
+      }];
+    }
+  }
+}
+
 export function publishSession(ctx: PluginContextV3, sessionId: string, payload: SessionBroadcastPayload): Promise<void> {
   if (payload.kind === 'deltas' && !payload.deltas.length) { return Promise.resolve(); }
-  return sessionTransport(ctx.platform.eventBus).publish(sessionScope(ctx), sessionId, { ...payload, projectRoot: ctx.cwd })
+  return sessionTransport(ctx.platform.eventBus).publish(sessionScope(ctx), sessionId, { ...payload, projectRoot: ctx.cwd }, ctx.publishWebSocketFrames)
     .catch(error => { ctx.platform.logger.error('[agents-session] Failed to publish update: ' + String(error)); });
 }
 
@@ -111,7 +152,14 @@ export async function resolveLiveSessionRun(
 ): Promise<LiveRun | undefined> {
   if (ctx.platform.eventBus) {
     if (!marker) { return undefined; }
-    const remote = await sessionTransport(ctx.platform.eventBus).active(sessionScope(ctx), sessionId);
+    // A co-located owner is authoritative even when the bus cannot echo a query.
+    const scopeKey = sessionScope(ctx);
+    const local = RunManager.get(marker);
+    if (local?.sessionScope === scopeKey && local.sessionId === sessionId &&
+        local.agent && (local.status === 'running' || local.status === 'stopping')) {
+      return { runId: marker, status: local.status };
+    }
+    const remote = await sessionTransport(ctx.platform.eventBus).active(scopeKey, sessionId);
     return remote?.runId === marker ? remote : undefined;
   }
   const runId = RunManager.getActiveRunId(sessionId, ctx.cwd);

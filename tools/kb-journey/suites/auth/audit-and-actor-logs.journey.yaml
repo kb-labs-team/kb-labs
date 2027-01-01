@@ -33,8 +33,8 @@ vars:
   smokeReaderPassword: "${{ env.KB_JOURNEY_SMOKE_READER_PASSWORD }}"
   secretFlagValue: "audit-secret-flag-sentinel-not-for-logs"
   mcpSecretArg: "audit-mcp-arg-sentinel-not-for-logs"
-  projectAlphaId: project-alpha
-  projectBetaId: project-beta
+  projectAlphaId: "${{ env.KB_JOURNEY_PROJECT_ALPHA_CLI_ID }}"
+  projectBetaId: "${{ env.KB_STUDIO_PROJECT_B_ID }}"
   projectAlphaDir: "${{ env.KB_JOURNEY_PROJECT_ALPHA_DIR }}"
   cliHome: "${{ env.KB_JOURNEY_CLI_HOME }}"
   cliKbHome: "${{ env.KB_HOME }}"
@@ -46,8 +46,6 @@ vars:
   customRoleSlug: "audit-release-reviewer"
   customRoleTitle: "Audit Release Reviewer"
   workflowId: "audit-smoke-wf"
-  automationGrantId: "${{ env.KB_JOURNEY_AUTOMATION_GRANT_ID }}"
-  automationWebhookUrl: "${{ env.KB_JOURNEY_AUTOMATION_WEBHOOK_URL }}"
 scenarios:
   - id: auth-and-rbac-audit-trail
     name: Record anonymous failed login, authenticated login, confirmed RBAC CRUD diffs with targetLabel, and durable post-rollback denials in logs
@@ -417,18 +415,74 @@ scenarios:
         expect:
           status: 200
           noSecret: true
-      - id: trigger-automation-workflow
-        name: Trigger workflow via AutomationGrant webhook on project-alpha
+      - id: create-automation-connection
+        name: Provision real webhook connection for AutomationGrant trigger on project-alpha
         http:
           method: POST
-          url: "${{ vars.automationWebhookUrl }}"
+          url: "${{ vars.baseUrl }}/api/v1/connections"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+            Content-Type: application/json
+          json:
+            provider: github
+            enabled: true
+            auth:
+              type: secret
+              header: x-kb-webhook-secret
+        expect:
+          status: 201
+          jsonPath:
+            data.connection.enabled: true
+          noSecret: true
+      - id: create-automation-trigger
+        name: Provision project-alpha event trigger and derived AutomationGrant atomically
+        http:
+          method: POST
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/triggers"
+          useAuth: false
+          headers:
+            Cookie: "${{ steps.org-admin-login.out.cookieHeader }}"
+            Origin: "${{ vars.baseUrl }}"
+            Sec-Fetch-Site: same-origin
+            X-CSRF-Token: "${{ steps.org-admin-login.out.csrfToken }}"
+            Content-Type: application/json
+          json:
+            subscriptionId: sub-audit-smoke
+            name: Audit Smoke Trigger
+            enabled: true
+            source: github
+            event: workflow_run.completed
+            workflowRef: "${{ vars.workflowId }}"
+            concurrencyPolicy: skip
+            derivedGrant:
+              grantId: grant-audit-smoke
+              allowedPluginIds: []
+              allowedPermissions: []
+        expect:
+          status: 201
+          jsonPath:
+            ok: true
+            data.trigger.subscriptionId: sub-audit-smoke
+          noSecret: true
+      - id: trigger-automation-workflow
+        name: Trigger workflow via provisioned AutomationGrant webhook on project-alpha
+        http:
+          method: POST
+          url: "${{ steps.create-automation-connection.out.json.data.webhookUrl }}"
           useAuth: false
           headers:
             Content-Type: application/json
+            x-kb-webhook-secret: "${{ steps.create-automation-connection.out.json.data.secret }}"
+            x-github-event: workflow_run
           json:
-            grantId: "${{ vars.automationGrantId }}"
+            action: completed
+            grantId: grant-audit-smoke
         expect:
-          status: 200
+          status: 202
           noSecret: true
       - id: verify-workflow-start-and-terminal-events
         name: Verify both workflow.triggered and workflow.completed appear with distinct user vs automation actors and worker executor

@@ -42,6 +42,7 @@ vi.mock('@kb-labs/sdk', async (importOriginal) => ({
 vi.mock('../../src/tracing/index.js', () => ({
   IncrementalTraceWriter: class {
     trace() {}
+    record() {}
     getEntries() { return []; }
     async finalize() {}
   },
@@ -94,7 +95,7 @@ describe('agent run Activity entrypoints', () => {
       harness.onEvent?.({
         type: 'progress:update',
         timestamp: '',
-        data: { progress: 50, message: 'private prompt' },
+        data: { phase: 'analyzing', progress: 50, message: 'private prompt' },
       });
       return {
         success: true,

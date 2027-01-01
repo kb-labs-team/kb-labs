@@ -633,6 +633,37 @@ describe("ProjectRuntimeManager (real child processes, fake runtime script)", ()
     revived.release();
   });
 
+  // case: S-226.6
+  it("avoids concurrent probes on a busy runtime and still replaces it on persistent failure", async () => {
+    const a = await project();
+    const launcher = countingLauncher();
+    const subject = manager({
+      healthIntervalMs: 30, healthFailureThreshold: 2,
+      restart: { baseDelayMs: 10, maxDelayMs: 20 },
+    }, launcher);
+    const lease = await subject.acquire(a);
+    const first = pidOf(subject, a.id);
+    let active = 0;
+    let peak = 0;
+    let probes = 0;
+    const original = launcher.probe.bind(launcher);
+    launcher.probe = async runtime => {
+      if (runtime.pid !== first) { return original(runtime); }
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => { setTimeout(resolve, 55); });
+      active--;
+      return ++probes === 2;
+    };
+    await waitFor(() => probes >= 2 || !isAlive(first), "a failed probe and recovery");
+    expect(isAlive(first)).toBe(true);
+    expect(peak).toBe(1);
+    await waitFor(() => !isAlive(first), "a bounded restart despite an active lease");
+    expect(probes).toBe(4);
+    lease.release();
+    await waitFor(() => subject.status().runtimes[0]?.state === "ready", "replacement");
+    expect(launcher.launches).toBe(2);
+  });
+
   it("kills and restarts a runtime that stops answering health checks", async () => {
     const a = await project({ unhealthyAfterMs: 600 });
     const subject = manager({

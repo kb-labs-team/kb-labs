@@ -4720,6 +4720,9 @@ importers:
       '@kb-labs/plugin-runtime':
         specifier: workspace:*
         version: link:../../../core/plugin-runtime
+      '@kb-labs/scaffold':
+        specifier: workspace:*
+        version: link:../../../cli/scaffold/entry
       '@kb-labs/shared-daemon':
         specifier: workspace:*
         version: link:../../../shared/daemon
@@ -4736,9 +4739,15 @@ importers:
       '@kb-labs/devkit':
         specifier: workspace:*
         version: link:../../../infra/devkit
+      '@kb-labs/shared-testing':
+        specifier: workspace:*
+        version: link:../../../shared/testing
       '@kb-labs/shared-testing-e2e':
         specifier: workspace:*
         version: link:../../../shared/testing-e2e
+      '@kb-labs/workflow-contracts':
+        specifier: workspace:*
+        version: link:../../workflow/contracts
       '@kb-labs/workflow-runtime':
         specifier: workspace:*
         version: link:../../workflow/runtime

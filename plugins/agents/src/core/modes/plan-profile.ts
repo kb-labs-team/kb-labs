@@ -16,6 +16,7 @@ import type { TaskPlan } from '../../contracts/index.js';
 import { createPlanResultMapper } from './plan-result-mapper.js';
 
 const PLAN_SCOPED_TOOL_NAMES = [
+  'skill_read',
   'fs_read',
   'fs_list',
   'glob_search',
@@ -27,6 +28,7 @@ const PLAN_SCOPED_TOOL_NAMES = [
   'ask_user',
   'report',
   'plan_validate',
+  'plan_write',
 ] as const;
 
 const PLAN_RESPONSE_REQUIREMENTS_SELECTOR: ResponseRequirementsSelector = {
@@ -93,41 +95,45 @@ export function createPlanRuntimeProfile(options?: {
   task?: string;
   complexity?: 'simple' | 'medium' | 'complex';
   existingPlan?: TaskPlan | null;
+  reviewedDraft?: () => string | undefined;
 }): RuntimeProfile {
   const resultMappers: ResultMapper[] = options?.task
     ? [createPlanResultMapper({
         task: options.task,
+        reviewedDraft: options.reviewedDraft,
         complexity: options?.complexity ?? 'medium',
         existingPlan: options?.existingPlan ?? null,
       })]
     : [];
   const outputValidators: OutputValidator[] = options?.task
-    ? [createPlanProfileOutputValidator(options.task)]
+    ? [createPlanProfileOutputValidator(options.task, options.reviewedDraft)]
     : [];
   const artifactWriters: ArtifactWriter[] = options?.workingDir
     ? [createPlanProfileArtifactWriter(options.workingDir, options.sessionManager)]
     : [];
-  const enableDelegation = shouldEnablePlanDelegation(options?.task, options?.complexity);
+  const enableDelegation = options?.complexity === 'complex';
 
   return {
     id: 'plan-profile',
     mode: 'assistant',
     description: 'Planning-first profile with read-only tool access and stricter evidence requirements.',
     toolPolicy: {
-      access: 'read-only',
+      // A writer can save the session draft. Only explicitly named tools
+      // belong here. A caller's read-only profile still takes precedence.
+      access: 'restricted',
       allowedToolNames: enableDelegation
         ? Array.from(PLAN_READ_ONLY_TOOL_NAMES)
         : Array.from(PLAN_SCOPED_TOOL_NAMES),
     },
     responseRequirementsSelectors: [PLAN_RESPONSE_REQUIREMENTS_SELECTOR],
-    promptProjectors: [createPlanPromptProjector(options?.task, enableDelegation)],
+    promptProjectors: [createPlanPromptProjector(enableDelegation)],
     runEvaluators: [createPlanRunEvaluator(enableDelegation)],
     resultMappers,
     outputValidators,
     artifactWriters,
     completionPolicy: {
       requireReportTool: true,
-      requireValidatorsToPass: true,
+      requireValidatorsToPass: outputValidators.length > 0,
     },
   };
 }
@@ -154,71 +160,22 @@ function shouldSynthesizePlan(snapshot: IterationSnapshot, enableDelegation: boo
   return false;
 }
 
-function createPlanPromptProjector(task: string | undefined, enableDelegation: boolean): PromptProjector {
-  const focusHints = derivePlanFocusHints(task);
+function createPlanPromptProjector(enableDelegation: boolean): PromptProjector {
   return {
     id: 'plan-profile-projector',
     project() {
       return [
-        '# Active Profile',
-        'Plan profile is active.',
-        '- Treat this run as planning-first, not execution-first.',
-        '- Prefer repository exploration and evidence-backed synthesis.',
-        '- Produce actionable steps only after relevant files and commands are verified.',
-        '- Once you have enough grounded evidence for the main implementation path, stop exploring and draft the plan.',
-        ...(enableDelegation
-          ? [
-              '- This task is broad enough to justify selective async delegation when it clearly reduces wall-clock research time.',
-            ]
-          : [
-              '- This task is scoped. Do not fan out into broad workspace exploration or async delegation unless the direct file path fails.',
-              '- For scoped tasks, prefer 2-4 directly relevant files, then synthesize.',
-            ]),
-        ...(focusHints.length > 0
-          ? [
-              '# Scope Hints',
-              '- Prioritize the task-specific scope hints below before searching unrelated repositories or packages.',
-              ...focusHints.map((hint) => `- ${hint}`),
-            ]
-          : []),
+        '# Planning',
+        'Use read-only investigation. Ground each proposed change and check in project evidence.',
+        enableDelegation
+          ? 'Delegate independent research only when it saves time. Collect relevant findings before drafting.'
+          : 'Investigate directly within the requested scope.',
       ].join('\n');
     },
   };
 }
 
-function shouldEnablePlanDelegation(
-  task?: string,
-  complexity: 'simple' | 'medium' | 'complex' = 'medium',
-): boolean {
-  if (complexity === 'complex') {
-    return true;
-  }
-  if (!task) {
-    return false;
-  }
-  return /\b(all repositories|all repos|all packages|entire workspace|whole workspace|across the repo|across repositories|monorepo-wide|workspace-wide)\b/i.test(task);
-}
-
-function derivePlanFocusHints(task?: string): string[] {
-  if (!task) {
-    return [];
-  }
-  const hints = new Set<string>();
-  const repoMatches = task.match(/\bkb-labs-[a-z0-9-]+\b/gi) ?? [];
-  for (const match of repoMatches) {
-    hints.add(`Focus on repository or package references related to \`${match}\`.`);
-  }
-  const packageMatches = task.match(/\bagent-[a-z0-9-]+\b/gi) ?? [];
-  for (const match of packageMatches) {
-    hints.add(`Inspect package-level files related to \`${match}\` before broad workspace scans.`);
-  }
-  if (/runtime profile architecture/i.test(task)) {
-    hints.add('Start with runtime/profile files in the active plugin before exploring generic platform runtime packages.');
-  }
-  return Array.from(hints).slice(0, 4);
-}
-
-function createPlanProfileOutputValidator(task: string): OutputValidator {
+function createPlanProfileOutputValidator(task: string, reviewedDraft?: () => string | undefined): OutputValidator {
   const validator = new PlanOutputValidator();
   return {
     id: 'plan-profile-output-validator',
@@ -226,6 +183,9 @@ function createPlanProfileOutputValidator(task: string): OutputValidator {
       const markdown = typeof input.metadata?.planMarkdown === 'string' && input.metadata.planMarkdown.trim().length > 0
         ? input.metadata.planMarkdown
         : input.answer;
+      if (reviewedDraft && reviewedDraft()?.trim() !== markdown.trim()) {
+        return { verdict: 'block', rationale: 'The current plan requires review.' };
+      }
       const result = validator.validate(markdown);
       return {
         verdict: result.passed ? 'allow' : 'block',

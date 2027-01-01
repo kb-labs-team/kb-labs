@@ -39,6 +39,7 @@ export interface McpOAuthGrantIdentity {
 }
 
 export interface McpOAuthGrantSecret {
+  readonly builtinTokenId?: string;
   readonly accessToken: string;
   readonly refreshToken?: string;
   readonly tokenType?: string;

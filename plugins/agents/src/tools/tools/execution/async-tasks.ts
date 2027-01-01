@@ -37,14 +37,19 @@ export function createTaskSubmitTool(context: ToolContext): Tool {
             preset: {
               type: 'string',
               enum: ['research', 'execute', 'review'],
-              description: 'Sub-agent preset (default: "research").',
+              description: 'Select research for read-only work, execute for changes, or review for verification.',
+            },
+            requiredArtifacts: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'For implementation, list file paths that must be created or modified.',
             },
             budgetPercent: {
               type: 'number',
               description: 'Percent of remaining budget to allocate (1-100, default: 20).',
             },
           },
-          required: ['description', 'task'],
+          required: ['description', 'task', 'preset'],
         },
       },
     },
@@ -58,7 +63,14 @@ export function createTaskSubmitTool(context: ToolContext): Tool {
 
       const description = input.description as string;
       const task = input.task as string;
-      const presetId = (input.preset as SubAgentPreset) ?? 'research';
+      const presetId = input.preset as SubAgentPreset | undefined;
+      if (presetId !== 'research' && presetId !== 'execute' && presetId !== 'review') {
+        return { success: false, error: 'Select a valid preset: research, execute, or review.' };
+      }
+      const artifacts = input.requiredArtifacts;
+      if (artifacts !== undefined && (!Array.isArray(artifacts) || artifacts.some(file => typeof file !== 'string' || !file.trim()))) {
+        return { success: false, error: 'Required artifacts must be nonempty file paths.' };
+      }
       const preset = SUB_AGENT_PRESETS[presetId];
       if (!preset) {
         return { success: false, error: `Unknown preset: "${presetId}".` };
@@ -71,6 +83,7 @@ export function createTaskSubmitTool(context: ToolContext): Tool {
         const asyncTask = await context.taskManager.submit(description, {
           task,
           preset: presetId,
+          requiredArtifacts: artifacts as string[] | undefined,
           allowedTools: Array.from(preset.tools),
           maxIterations: preset.maxIterations,
           budgetFraction,

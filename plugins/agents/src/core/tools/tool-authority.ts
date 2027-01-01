@@ -1,3 +1,5 @@
+import type { McpTarget } from '../../contracts/tool-pack.js';
+import { pluginSourceBatch } from '../../tools/tools/filesystem/plugin-source-batch.js';
 import { lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { isToolPermittedByAccessProfile, type ThreadAccessProfileId } from './access-profile.js';
@@ -14,6 +16,8 @@ export interface ToolAuthorityRequest {
   withinGrantedScope?: boolean;
   accessProfile?: ThreadAccessProfileId;
   isMcp?: boolean;
+  mcpTarget?: McpTarget;
+  scopedVerification?: boolean;
   signal?: AbortSignal;
 }
 export interface RiskAssessment {
@@ -33,6 +37,17 @@ export interface ToolAuthorityResult {
   allowed: boolean;
   reason: string;
   assessment?: RiskAssessment;
+}
+
+type ToolAccess = Pick<ToolAuthorityRequest, 'name' | 'capability' | 'readOnly' | 'withinGrantedScope'>;
+
+function supportsCommandApproval(request: ToolAccess): boolean {
+  return request.name === 'shell_exec' && request.capability === 'shell';
+}
+
+/** Discovery can rule out a tool but never grants permission to run it. */
+export function mayRunWithoutConfirmation(request: ToolAccess, hasCommandApprovals: boolean): boolean {
+  return Boolean(standingPermission(request)?.allowed || (hasCommandApprovals && supportsCommandApproval(request)));
 }
 
 const approvedWrites = new Set(['fs_write', 'fs_patch', 'fs_replace', 'mass_replace']);
@@ -64,7 +79,7 @@ function isSensitiveFilesystemWrite(request: ToolAuthorityRequest): boolean {
 // shell semantics from a prefix or let an assessment authorize arbitrary code.
 export function eligibleForAutomaticExecution(request: ToolAuthorityRequest): boolean {
   const command = request.input.command;
-  if (request.name !== 'shell_exec' || request.capability !== 'shell' || typeof command !== 'string') { return false; }
+  if (!supportsCommandApproval(request) || typeof command !== 'string') { return false; }
   const cwd = typeof request.input.cwd === 'string' ? request.input.cwd.trim() : '';
   if (!request.workingDir && cwd) { return false; }
   if (command.length > 500 || /[^ -~]/.test(command)) { return false; }
@@ -87,7 +102,7 @@ export function eligibleForAutomaticExecution(request: ToolAuthorityRequest): bo
 }
 
 export class ConfirmationError extends Error {
-  constructor(reason: 'expired' | 'delivery failed' | 'unavailable for this run' | 'requires an updated Activity host' | 'no longer valid') {
+  constructor(readonly reason: 'expired' | 'delivery failed' | 'unavailable for this run' | 'requires an updated Activity host' | 'no longer valid' | 'could not read the answer. Retry the operation.') {
     super('Confirmation ' + reason);
   }
 }
@@ -104,30 +119,19 @@ async function requireApproval(
     approved = response === true;
     if (response === false) { reason = 'Confirmation declined'; }
   } catch (error) {
-    if (error instanceof ConfirmationError) { reason = error.message; }
+    if (error instanceof ConfirmationError) {
+      reason = error.message;
+      if (request.name === 'shell_exec' && error.reason === 'unavailable for this run') {
+        reason += '. shell_exec did not run. Do not retry the denied command. Continue other permitted work and identify any checks that remain unverified.';
+      }
+    }
   }
   if (request.signal?.aborted) { return { allowed: false, reason: 'Execution stopped', ...details }; }
   return { allowed: approved, reason: approved ? 'Confirmed' : reason, ...details };
 }
 
-/** Deterministic authority is evaluated before any model or user decision. */
-export async function authorizeTool(
-  request: ToolAuthorityRequest, mode: ToolPolicyMode, services: ToolAuthorityServices = {},
-): Promise<ToolAuthorityResult> {
-  if (request.signal?.aborted || request.hardDenied || !['ask', 'auto', 'full'].includes(mode)) {
-    return { allowed: false, reason: 'Blocked by hard policy' };
-  }
-  if (request.accessProfile && request.accessProfile !== 'all') {
-    const profileDecision = isToolPermittedByAccessProfile(request.accessProfile, {
-      name: request.name,
-      readOnly: request.readOnly,
-      capability: request.capability,
-      isMcp: request.isMcp,
-    });
-    if (!profileDecision.allowed) {
-      return { allowed: false, reason: profileDecision.reason ?? 'Blocked by thread access profile' };
-    }
-  }
+/** Shared static decision for discovery and dispatch. A grant still needs the actual arguments. */
+function standingPermission(request: ToolAccess): ToolAuthorityResult | undefined {
   if (request.readOnly || (request.name === 'report' && request.capability === 'interaction')) {
     return { allowed: true, reason: 'Read or reporting permitted' };
   }
@@ -138,6 +142,28 @@ export async function authorizeTool(
       ['plan_write', 'plan_validate'].includes(request.name)) {
     return { allowed: true, reason: 'Session-scoped planning permitted' };
   }
+  return undefined;
+}
+
+/** Deterministic authority is evaluated before any model or user decision. */
+export async function authorizeTool(
+  request: ToolAuthorityRequest, mode: ToolPolicyMode, services: ToolAuthorityServices = {},
+): Promise<ToolAuthorityResult> {
+  if (request.signal?.aborted || request.hardDenied || !['ask', 'auto', 'full'].includes(mode)) {
+    return { allowed: false, reason: 'Blocked by hard policy' };
+  }
+  if (request.accessProfile && request.accessProfile !== 'all') {
+    const decision = isToolPermittedByAccessProfile(request.accessProfile, {
+      name: request.name, readOnly: request.readOnly, capability: request.capability, isMcp: request.isMcp,
+    });
+    if (!decision.allowed) { return { allowed: false, reason: decision.reason ?? 'Blocked by thread access profile' }; }
+  }
+  if (request.name === 'fs_write') {
+    const batch = pluginSourceBatch(request.workingDir, request.input);
+    if (batch && 'error' in batch) { return { allowed: false, reason: batch.error }; }
+  }
+  const standing = standingPermission(request);
+  if (standing) { return standing; }
   if (mode !== 'full' && services.isApproved && eligibleForAutomaticExecution(request)) {
     try {
       if (await services.isApproved(request) && !request.signal?.aborted) {
@@ -146,8 +172,16 @@ export async function authorizeTool(
     } catch { /* An unavailable grant never permits execution. Continue with the selected policy. */ }
   }
   if (mode === 'ask') { return requireApproval(request, services); }
+  if (request.scopedVerification && request.capability === 'verification' && !request.isMcp && Object.keys(request.input).length === 0) {
+    return { allowed: true, reason: 'Operator-selected isolated test' };
+  }
   if (mode === 'full') {
     return { allowed: true, reason: 'Operation permitted within granted scope' };
+  }
+  // A risk score cannot authorize remote execution. The MCP pack still
+  // rechecks the project grant after the operator replies.
+  if (request.isMcp || request.capability === 'mcp') {
+    return requireApproval(request, services);
   }
   if (request.capability === 'filesystem' && approvedWrites.has(request.name)) {
     if (isSensitiveFilesystemWrite(request)) {

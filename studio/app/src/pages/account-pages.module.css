@@ -170,6 +170,11 @@
   grid-column: 1 / -1;
 }
 
+.segmentedScroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
 @media (max-width: 640px) {
   .tokenFormGrid,
   .tokenCapGrid {

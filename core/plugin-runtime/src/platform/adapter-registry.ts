@@ -574,7 +574,10 @@ const wrapVectorStore: AdapterMiddlewareFn<VectorStoreAdapter> = (adapter, ctx) 
 
   const validateCallerNamespace = (ns?: string): string | undefined => {
     if (allowedCollections && allowedCollections.length > 0 && ns !== undefined) {
-      if (!allowedCollections.includes(ns)) {
+      const allowed = allowedCollections.some((entry) =>
+        entry.endsWith(':') ? ns.startsWith(entry) : ns === entry,
+      );
+      if (!allowed) {
         throw new PermissionError(
           `VectorStore collection '${ns}' not allowed. Permitted: ${allowedCollections.join(', ')}`,
           { plugin: ctx.pluginId, permission: 'platform.vectorStore' },

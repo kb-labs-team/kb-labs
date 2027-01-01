@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/core-platform/quotas/presets
  *
- * Concrete editable quota presets matching ADR-0075 / Design Plan Rev 10 §4.
+ * Concrete editable quota presets matching ADR-0076 / Design Plan Rev 10 §4.
  */
 
 import { NANO_PER_USD } from './femto-math.js';

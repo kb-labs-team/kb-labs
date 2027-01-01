@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ErrorEnvelopeError,
   FEMTO_PER_NANO,
   QUOTA_COLLECTIONS,
   QuotaGovernanceEngine,
@@ -8,6 +7,8 @@ import {
   type BillingContext,
   type QuotaBalanceRecord,
 } from '../index.js';
+import { ErrorEnvelopeError } from '../../error-envelope/index.js';
+import type { BaseDocument } from '../../adapters/database.js';
 import { InMemoryDocumentDatabase } from '../../inmemory/adapters/document-database.js';
 import { InMemoryKVStore } from '../../inmemory/adapters/kv-store.js';
 
@@ -234,10 +235,13 @@ describe('Cross-seam hierarchy, boost clearing, per-call enforcement & concurren
       nowMs: NOW_MS,
     });
     const tenantPolicy = (
-      await docs.find<{ policyId: string; scopeType: string; metric: string }>(
-        QUOTA_COLLECTIONS.policies,
-        { tenantId: 'ten-acme', scopeType: 'tenant', metric: 'ai.cost_nano_usd' },
-      )
+      await docs.find<
+        BaseDocument & { tenantId: string; policyId: string; scopeType: string; metric: string }
+      >(QUOTA_COLLECTIONS.policies, {
+        tenantId: 'ten-acme',
+        scopeType: 'tenant',
+        metric: 'ai.cost_nano_usd',
+      })
     )[0]!;
 
     await engine.grantBoost({

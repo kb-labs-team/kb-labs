@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/plugin-runtime/platform/billing-context
  *
- * Trusted `BillingContext` resolution and child-call derivation (ADR-0075 §5).
+ * Trusted `BillingContext` resolution and child-call derivation (ADR-0076 §5).
  *
  * Kept strictly separate from `ExecutionScope` (which owns namespace prefixing
  * only — INV-14).

@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/gateway-app/quotas/routes
  *
- * Hierarchical adapter quota governance HTTP routes (ADR-0075 Rev 10 §6-§8):
+ * Hierarchical adapter quota governance HTTP routes (ADR-0076 Rev 10 §6-§8):
  * - Installation & Tenant Admin (`/api/v1/admin/quotas/*`)
  * - Project Admin & Boost Workflows (`/api/v1/projects/:projectId/quotas/*`)
  * - Storage Breakdown & Prefix Cleanup (`/api/v1/projects/:projectId/quotas/storage-*`)
@@ -3887,7 +3887,7 @@ export function registerQuotaRoutes(
   );
 
   // ═════════════════════════════════════════════════════════════════════════
-  // MODEL & EMBEDDING PRICING CATALOG ROUTES (ADR-0075 Rev 11, S-488)
+  // MODEL & EMBEDDING PRICING CATALOG ROUTES (ADR-0076 Rev 11, S-505)
   // ═════════════════════════════════════════════════════════════════════════
 
   const pricingCatalog =
@@ -3929,7 +3929,7 @@ export function registerQuotaRoutes(
   };
 
   /**
-   * Dedicated installation-wide pricing write authorization (ADR-0075 Rev 11, P0.7):
+   * Dedicated installation-wide pricing write authorization (ADR-0076 Rev 11, P0.7):
    * - `multiTenant === true`: strictly `enforceInstallationOperator`
    * - `local`: allowed
    * - `secured` single-tenant: human assurance + CSRF (cookie auth) + `platform-settings:write`

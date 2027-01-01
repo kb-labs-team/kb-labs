@@ -1,8 +1,8 @@
 schema: kb.journey-spec/v1
 name: quotas-local-guardrails-ui
-description: Live unmocked Playwright-bridged Studio journey verifying local-mode Quotas empty & opt-in guardrail states across Desktop/Tablet/Mobile viewports, Light/Dark themes, live EN/RU pluralization, and Platform apps remaining hidden/blocked in local mode (S-486.13).
+description: Live unmocked Playwright-bridged Studio journey verifying local-mode Quotas empty & opt-in guardrail states across Desktop/Tablet/Mobile viewports, Light/Dark themes, live EN/RU pluralization, and Platform apps remaining hidden/blocked in local mode (S-503.13).
 cases:
-  - S-486.13
+  - S-503.13
 vars:
   playwrightBin: playwright
   studioE2ECwd: e2e/studio
@@ -12,7 +12,7 @@ scenarios:
   - id: quotas-local-guardrails-responsive-i18n
     name: Verify local Quotas & Limits empty and populated states, responsive layout, Light/Dark, EN/RU, and hidden Platform apps
     cases:
-      - S-486.13
+      - S-503.13
     auth:
       role: local-admin
       mode: local
@@ -25,7 +25,7 @@ scenarios:
       - id: quotas-local-guardrails-ui-spec
         name: Run live Playwright local Quotas guardrails UI spec
         cases:
-          - S-486.13
+          - S-503.13
         playwright:
           command: "${{ vars.playwrightBin }}"
           cwd: "${{ vars.studioE2ECwd }}"
@@ -34,4 +34,4 @@ scenarios:
           args:
             - scenarios/default/cases/quotas-local-guardrails-ui.spec.ts
             - --grep
-            - '@S-486\.13\b'
+            - '@S-503\.13\b'

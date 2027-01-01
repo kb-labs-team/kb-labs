@@ -8,7 +8,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyRequest } from 'fastify';
 
-import { extractTenantId, createRateLimitMiddleware } from '../tenant-rate-limit';
+import { statusForHttpFailure } from '@kb-labs/core-platform';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import {
+  extractTenantId,
+  createRateLimitMiddleware,
+  registerTenantRateLimitMiddleware,
+} from '../tenant-rate-limit';
 
 interface TenantRateLimiter {
   checkLimit(tenantId: string, resource: string): Promise<RateLimitResult>;
@@ -176,11 +183,16 @@ describe('createRateLimitMiddleware', () => {
       expect(response.statusCode).toBe(429);
 
       const body = response.json();
-      expect(body.error).toBe('RATE_LIMIT_EXCEEDED');
-      expect(body.message).toBe('Too many requests. Please try again later.');
-      expect(body.retryAfter).toBeDefined();
-      expect(body.limit).toBe(100);
-      expect(body.resetAt).toBeDefined();
+      expect(body).toMatchObject({
+        ok: false,
+        error: {
+          code: 'KB_RUNTIME_RATE_LIMITED',
+          details: {
+            retryAfter: expect.stringMatching(/^\d+s$/),
+          },
+        },
+      });
+      expect(statusForHttpFailure(body, 429)).toBe(429);
     });
 
     it('should include Retry-After header when rate limited', async () => {
@@ -278,6 +290,106 @@ describe('createRateLimitMiddleware', () => {
       });
 
       expect(mockRateLimiter.checkLimit).toHaveBeenCalledWith('default', 'requests');
+    });
+  });
+
+  describe('allowlist and local default tier', () => {
+    const originalEnv = process.env;
+
+    beforeEach(() => {
+      process.env = { ...originalEnv };
+      delete process.env.KB_TENANT_DEFAULT_TIER;
+      delete process.env.KB_SECURED_MODE;
+      delete process.env.KB_TOPOLOGY;
+    });
+
+    afterEach(() => {
+      process.env = originalEnv;
+    });
+
+    it('bypasses rate limiting for health, registry, and log stream endpoints', async () => {
+      const limiter = createMockRateLimiter({ allowed: false, limit: 1, remaining: 0 });
+      app.addHook('preHandler', createRateLimitMiddleware(limiter));
+      for (const route of [
+        '/health',
+        '/api/v1/health',
+        '/api/v1/ready',
+        '/api/v1/observability/health',
+        '/api/v1/studio/registry',
+        '/api/v1/logs/stream',
+      ]) {
+        app.get(route, async () => ({ ok: true }));
+      }
+      await app.ready();
+
+      for (const route of [
+        '/health',
+        '/api/v1/health',
+        '/api/v1/ready',
+        '/api/v1/observability/health',
+        '/api/v1/studio/registry',
+        '/api/v1/logs/stream?follow=true',
+      ]) {
+        const res = await app.inject({ method: 'GET', url: route });
+        expect(res.statusCode, route).toBe(200);
+      }
+      expect(limiter.checkLimit).not.toHaveBeenCalled();
+    });
+
+    it('defaults unknown tenants to enterprise in local mode and free in secured mode', async () => {
+      const localApp: ReturnType<typeof Fastify> = Fastify({ logger: false });
+      registerTenantRateLimitMiddleware(localApp, new InMemoryCache(), new NoOpLogger());
+      localApp.get('/api/v1/test', async () => ({ ok: true }));
+      await localApp.ready();
+      const localRes = await localApp.inject({ method: 'GET', url: '/api/v1/test', headers: { 'x-tenant-id': 'local' } });
+      expect(Number(localRes.headers['x-ratelimit-limit'])).toBeGreaterThan(100);
+      await localApp.close();
+
+      process.env.KB_SECURED_MODE = 'true';
+      const securedApp: ReturnType<typeof Fastify> = Fastify({ logger: false });
+      registerTenantRateLimitMiddleware(securedApp, new InMemoryCache(), new NoOpLogger());
+      securedApp.get('/api/v1/test', async () => ({ ok: true }));
+      await securedApp.ready();
+      const securedRes = await securedApp.inject({ method: 'GET', url: '/api/v1/test', headers: { 'x-tenant-id': 'tenant-x' } });
+      expect(securedRes.headers['x-ratelimit-limit']).toBe('100');
+      await securedApp.close();
+    });
+  });
+
+  describe('fail-open on cache/broker errors', () => {
+    it('logs a warning and fails open instead of returning 500 when cache throws', async () => {
+      const cache = new InMemoryCache();
+      vi.spyOn(cache, 'get').mockRejectedValue(new Error('broker socket closed'));
+      const logger = new NoOpLogger();
+      const warnSpy = vi.spyOn(logger, 'warn');
+
+      registerTenantRateLimitMiddleware(app, cache, logger);
+      app.get('/api/v1/logs/stream', async () => ({ ok: true, stream: true }));
+      app.get('/api/v1/activity/list', async () => ({ ok: true, items: [] }));
+      await app.ready();
+
+      const logsRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/logs/stream',
+        headers: { 'x-tenant-id': 'tenant-degraded' },
+      });
+      const activityRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/activity/list',
+        headers: { 'x-tenant-id': 'tenant-degraded' },
+      });
+
+      expect(logsRes.statusCode).toBe(200);
+      expect(logsRes.json()).toEqual({ ok: true, stream: true });
+      expect(activityRes.statusCode).toBe(200);
+      expect(activityRes.json()).toEqual({ ok: true, items: [] });
+      expect(warnSpy).toHaveBeenCalledWith(
+        'Tenant rate limit check failed; failing open',
+        expect.objectContaining({
+          tenantId: 'tenant-degraded',
+          error: 'broker socket closed',
+        }),
+      );
     });
   });
 });

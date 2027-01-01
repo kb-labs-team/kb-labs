@@ -284,7 +284,13 @@
     "apiTokens": "API tokens",
     "switchServer": "Switch server…",
     "accountSessions": "Sessions",
-    "changePassword": "Change password"
+    "changePassword": "Change password",
+    "surface": {
+      "unavailable": "Surface unavailable",
+      "accessDenied": "Access required to view this surface",
+      "versionMismatch": "Incompatible surface version",
+      "failed": "Could not load surface"
+    }
   },
   "nav": {
     "home": "Home",

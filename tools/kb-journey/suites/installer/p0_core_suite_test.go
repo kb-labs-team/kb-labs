@@ -80,24 +80,27 @@ esac
 	if err := os.WriteFile(kbCreateScript, []byte(`#!/bin/sh
 set -eu
 case "$*" in
-  *"missing-index.json"*)
-    echo '{"ok":false,"error":{"code":"KB_INDEX_MISSING"}}' >&2
+  *"missing-index.json"*|*"tampered-release-index.json"*)
+    echo '{"ok":false,"error":{"code":"KB_INDEX_INVALID"}}' >&2
+    exit 1
+    ;;
+  *"rollback"*"nonexistent-journey-snapshot"*)
+    echo '{"ok":false,"error":{"code":"KB_SNAPSHOT_NOT_FOUND"}}' >&2
     exit 1
     ;;
   *"update --plan"*)
     echo '{"ok":true,"data":{"actions":["update-core"]}}'
     ;;
-  *"--platform-root "*"plan"*|*"plan --platform-root "*)
+  *"plan"*"--json"*)
     root=""
     prev=""
     for arg in "$@"; do
       if [ "$prev" = "--platform-root" ]; then root="$arg"; fi
       prev="$arg"
     done
-    printf '{"ok":true,"data":{"platformRoot":"%s"}}\n' "$root"
-    ;;
-  *"plan --json"*)
-    if [ -n "${KB_PLATFORM_ROOT:-}" ]; then
+    if [ -n "$root" ]; then
+      printf '{"ok":true,"data":{"platformRoot":"%s"}}\n' "$root"
+    elif [ -n "${KB_PLATFORM_ROOT:-}" ]; then
       printf '{"ok":true,"data":{"platformRoot":"%s"}}\n' "$KB_PLATFORM_ROOT"
     else
       echo '{"ok":true,"data":{"platformRoot":"/default/kb-labs"}}'
@@ -162,5 +165,31 @@ printf '%s|%s|%s' "${KB_GATEWAY_URL:-}" "${KB_HOME:-}" "${KB_EXTRA:-}"
 	}
 	if resExtra.stdout != "http://127.0.0.1:45679|/tmp/p0-isolated-home|override" {
 		t.Fatalf("runP0CLIWithEnv stdout = %q, want cfg.Env + extraEnv forwarded", resExtra.stdout)
+	}
+}
+
+func TestExtractPlatformRoot(t *testing.T) {
+	nested := map[string]any{
+		"ok": true,
+		"data": map[string]any{
+			"plan": map[string]any{
+				"request": map[string]any{
+					"platformRoot": " /srv/kb-nested ",
+				},
+			},
+			"platformRoot": "/srv/kb-legacy",
+		},
+	}
+	if got := extractPlatformRoot(nested); got != "/srv/kb-nested" {
+		t.Fatalf("extractPlatformRoot(nested) = %q, want /srv/kb-nested", got)
+	}
+	legacy := map[string]any{
+		"ok": true,
+		"data": map[string]any{
+			"platformRoot": " /srv/kb-legacy ",
+		},
+	}
+	if got := extractPlatformRoot(legacy); got != "/srv/kb-legacy" {
+		t.Fatalf("extractPlatformRoot(legacy) = %q, want /srv/kb-legacy", got)
 	}
 }

@@ -135,7 +135,7 @@ export interface CreateContextOptions {
   /** Authoritative installation ID override for BillingContext resolution. */
   installationId?: string;
 
-  /** Trusted billing context override (ADR-0075 §5). */
+  /** Trusted billing context override (ADR-0076 §5). */
   billing?: BillingContext;
 
   /** Authoritative quota governance engine (when present on host). */

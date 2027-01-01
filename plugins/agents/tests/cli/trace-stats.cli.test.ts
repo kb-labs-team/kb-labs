@@ -60,6 +60,8 @@ describe('agent:trace:stats CLI command', () => {
           tool: { name: 'fs_read' },
           output: { success: true },
         },
+        { type: 'iteration:end', seq: 4, iteration: 1, timestamp: '2026-01-01T00:00:02.500Z' },
+        { type: 'task:end', seq: 5, iteration: 1, success: true, timestamp: '2026-01-01T00:00:03.000Z' },
       ],
     });
 
@@ -80,4 +82,33 @@ describe('agent:trace:stats CLI command', () => {
       },
     });
   });
+});
+
+// case: S-372.13
+it.each([
+  { status: 'incomplete', end: { type: 'agent:end', parentAgentId: 'a', data: { success: true } } },
+  { status: 'incomplete', end: { type: 'tool:end', data: { success: true, toolName: 'report' } } },
+  { status: 'failed', end: { type: 'agent:end', data: { success: false } } },
+  { status: 'success', end: { type: 'agent:end', data: { success: true } } },
+])('requires explicit root completion and counts native usage ($status)', async ({ status, end }) => {
+  mocks.loadTrace.mockResolvedValue({ ok: true, events: [
+    { type: 'agent:start' }, { type: 'llm:start' },
+    { type: 'llm:end', data: { promptTokens: 110, completionTokens: 7, cachedTokens: 90 } }, end,
+  ] });
+  const result = await traceStatsCmd.execute(createMockContext({ ui: createCapturedUI().ui }),
+    { flags: { 'task-id': 'run-1', json: true } } as never);
+  expect(result).toMatchObject({ data: { status, cost: { total: null },
+    llm: { calls: 1, inputTokens: 110, outputTokens: 7, cachedTokens: 90, totalTokens: 117 } } });
+});
+
+// case: S-372.13
+it('does not turn a vendor aggregate into an invented request', async () => {
+  mocks.loadTrace.mockResolvedValue({ ok: true, events: [
+    { type: 'agent:start' },
+    { type: 'agent:end', data: { success: true }, metadata: { backendId: 'codex', usage: { inputTokens: 30, outputTokens: 6 } } },
+  ] });
+  const result = await traceStatsCmd.execute(createMockContext({ ui: createCapturedUI().ui }),
+    { flags: { 'task-id': 'run-2', json: true } } as never);
+  expect(result).toMatchObject({ data: { status: 'success',
+    llm: { calls: null, inputTokens: 30, outputTokens: 6, cachedTokens: null, totalTokens: 36 } } });
 });

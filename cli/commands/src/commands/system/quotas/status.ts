@@ -1,7 +1,7 @@
 /**
  * `kb quotas status [--project <id>] [--json]`
  *
- * Read-only caller quota status view (ADR-0075 Rev 10).
+ * Read-only caller quota status view (ADR-0076 Rev 10).
  * Calls `GET /api/v1/account/quotas` (or `?projectId=<id>` when `--project` is passed)
  * and renders calm dual-unit `Settled · Reserved · Available` bars with UTC reset time.
  */

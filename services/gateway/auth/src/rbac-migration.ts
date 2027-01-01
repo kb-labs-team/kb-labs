@@ -144,7 +144,7 @@ export async function runRbacStartupMigration(
         await opts.roles.ensureBuiltInRoles(tenantId, tx);
         await opts.policyRevisions.ensureRevision(tenantId, tx);
 
-        // 1b. Idempotently add ADR-0075 quota permissions onto pre-existing built-in
+        // 1b. Idempotently add ADR-0076 quota permissions onto pre-existing built-in
         //     `org-admin` and `project-admin` roles without touching custom roles or `system:owner`.
         const addedOrgAdminQuotas = await opts.roles.addPermissionsToRoleIfMissing(
           tenantId,

@@ -59,6 +59,9 @@ scenarios:
           useAuth: false
         expect:
           status: 401
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_REQUIRED
           noSecret: true
       - id: admin-login
         name: Sign in as configured secured administrator
@@ -102,6 +105,8 @@ scenarios:
         cli:
           allowNonZero: true
           command: "${{ vars.kbBin }}"
+          env:
+            KB_HOME: "${{ env.KB_JOURNEY_MEMBER_KB_HOME }}"
           args:
             - auth
             - reset-link
@@ -125,6 +130,7 @@ scenarios:
             - config
             - show
             - --json
+          cwd: "${{ vars.registeredProjectDir }}"
         expect:
           exitCode: 0
           notContains:
@@ -141,6 +147,7 @@ scenarios:
             - defs
             - list
             - --json
+          cwd: "${{ vars.registeredProjectDir }}"
         expect:
           notContains:
             - KB_AUTH_REQUIRED
@@ -155,6 +162,7 @@ scenarios:
             - marketplace
             - list
             - --json
+          cwd: "${{ vars.registeredProjectDir }}"
         expect:
           notContains:
             - KB_AUTH_REQUIRED
@@ -295,7 +303,11 @@ scenarios:
         expect:
           status: 201
           contains:
-            - url
+            - '"resetUrl"'
+            - '/reset-password/'
+            - '"expiresAt"'
+          jsonPath:
+            ok: true
           noSecret: true
       - id: member-login-before-disable
         name: Acquire active member session before disabling user
@@ -320,7 +332,22 @@ scenarios:
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-member-disabled
+        name: Confirm member status is disabled in GET /auth/users
+        cases:
+          - S-106.5
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users"
+          headers:
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
           contains:
+            - "${{ vars.memberEmail }}"
             - disabled
           noSecret: true
       - id: disabled-member-rejected
@@ -334,6 +361,9 @@ scenarios:
             Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
         expect:
           status: 401
+          jsonPath:
+            ok: false
+            "error.code": KB_AUTH_USER_INACTIVE
           noSecret: true
       - id: enable-member
         name: Re-enable member account via POST /auth/users/:id/enable
@@ -349,9 +379,33 @@ scenarios:
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: verify-member-enabled
+        name: Confirm member status is active in GET /auth/users
+        cases:
+          - S-106.5
+        http:
+          method: GET
+          url: "${{ vars.baseUrl }}/auth/users"
+          headers:
+            Cookie: "${{ steps.admin-login.out.cookieHeader }}"
+        expect:
+          status: 200
           contains:
+            - "${{ vars.memberEmail }}"
             - active
           noSecret: true
+      - id: member-login-after-enable
+        name: Acquire fresh member session after re-enable (disabling revoked the prior session)
+        uses: steps/auth-login
+        with:
+          origin: "${{ vars.baseUrl }}"
+          email: "${{ vars.memberEmail }}"
+          passwordEnv: "${{ vars.memberPasswordEnv }}"
+          role: member
+          mode: secured
       - id: promote-member-to-admin
         name: Change active member role to org-admin via canonical PUT /auth/users/:id/roles
         cases:
@@ -381,8 +435,9 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/auth/permissions"
+          useAuth: false
           headers:
-            Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
+            Authorization: "Bearer ${{ steps.member-login-after-enable.out.token }}"
         expect:
           status: 200
           contains:
@@ -417,8 +472,9 @@ scenarios:
         http:
           method: GET
           url: "${{ vars.baseUrl }}/auth/permissions"
+          useAuth: false
           headers:
-            Authorization: "Bearer ${{ steps.member-login-before-disable.out.token }}"
+            Authorization: "Bearer ${{ steps.member-login-after-enable.out.token }}"
         expect:
           status: 200
           notContains:

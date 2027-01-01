@@ -21,30 +21,34 @@
   "scripts": {
     "clean": "rimraf dist",
 <% if (it.blocks.includes('studio')) { %>
-    "build": "tsup && pnpm run build:studio",
+    "build": "tsup && npm run build:studio",
     "build:studio": "rspack build --config rspack.studio.config.mjs",
     "dev:studio": "rspack build --config rspack.studio.config.mjs --watch",
 <% } else { %>
     "build": "tsup",
 <% } %>
     "type-check": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "verify": "npm run type-check && vitest run --maxWorkers=1 && npm run build && node scripts/verify-build.mjs"
   },
-  "dependencies": {
-    "@kb-labs/sdk": "<%= it.versions.sdkSpec ?? '^' + it.versions.sdk %>"
-  },
-<% if (it.blocks.includes('studio')) { %>
   "peerDependencies": {
+<% if (it.blocks.includes('studio')) { %>
     "react": "^19.0.0",
+<% } %>
     "@kb-labs/sdk": "<%= it.versions.sdkSpec ?? '^' + it.versions.sdk %>"
   },
-<% } %>
   "devDependencies": {
+    "@kb-labs/sdk": "<%= it.versions.sdkSpec ?? '^' + it.versions.sdk %>",
     "@kb-labs/devkit": "<%= it.versions.devkitSpec ?? '^' + it.versions.devkit %>",
     "@types/node": "^24.0.0",
 <% if (it.blocks.includes('studio')) { %>
     "@rspack/cli": "^2.2.8",
     "@rspack/core": "^2.2.8",
+<% if (it.mode === 'standalone') { %>
+    "@testing-library/dom": "^10.4.0",
+    "@testing-library/react": "^16.3.0",
+    "jsdom": "^26.1.0",
+<% } %>
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "react": "^19.0.0",
@@ -53,6 +57,6 @@
     "rimraf": "^6.0.1",
     "tsup": "^8.5.0",
     "typescript": "^5.6.3",
-    "vitest": "^4.1.11"
+    "vitest": "<%= it.mode === 'standalone' ? '^3.2.6 || ^4.1.11' : '^4.1.11' %>"
   }
 }

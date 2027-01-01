@@ -35,6 +35,11 @@ export {
   useContainerSize,
   useHostBridge,
   getStudioHostBridge,
+  StudioSurfaceProvider,
+  StudioSurfaceHostProvider,
+  useStudioSurface,
+  useStudioSurfaceHost,
+  UISurfaceSlot,
   useLocale,
   usePluginI18n,
   useFormatters,
@@ -72,6 +77,11 @@ export type {
   StudioHostBridge,
   StudioHostNotification,
   StudioHostPlatform,
+  StudioSurfaceAttention,
+  StudioSurfaceHostBridge,
+  StudioSurfaceContextValue,
+  StudioSurfaceSlotProps,
+  StudioSurfaceHostRenderer,
   StudioLocaleContextValue,
   LocaleTranslateParams,
   PluginScopeContextValue,
@@ -154,7 +164,14 @@ export type {
 } from '@kb-labs/plugin-contracts';
 
 export type {
-  StudioPanelDestination, StudioPanelProps, StudioAttention, StudioAttentionModule,
+  StudioPanelDestination,
+  StudioPanelProps,
+  StudioAttention,
+  StudioAttentionModule,
+  StudioSurfaceProvider as StudioSurfaceProviderKind,
+  StudioSurfacePlacement,
+  StudioSurfaceEntry,
+  StudioSurfaceDescriptor,
 } from '@kb-labs/plugin-contracts';
 
 export interface StudioPanelModule {

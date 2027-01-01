@@ -4,7 +4,7 @@
  * Ensures optional post-run persistence (`traceWriter.finalize`,
  * `sessionManager.storeTraceArtifacts`, `sessionManager.attachFileChangesToTurn`,
  * `sessionManager.attachRunOutcomeToTurn`) never leaves a run wedged in `'running'`
- * when `storage.stored_bytes` hits 100% (`KB_QUOTA_EXCEEDED`, S-486.15).
+ * when `storage.stored_bytes` hits 100% (`KB_QUOTA_EXCEEDED`, S-503.15).
  */
 
 import { isQuotaExceededError, type ErrorEnvelope } from '@kb-labs/sdk';
@@ -21,6 +21,7 @@ export interface PersistOptionalRunArtifactsInput {
   sessionId: string;
   detailedTrace: Array<Record<string, unknown>>;
   fileChanges?: FileChangeSummary[];
+  projectRootChanges?: boolean;
   stopReasonCode?: string;
   errorEnvelope?: ErrorEnvelope;
   resumable?: boolean;
@@ -35,6 +36,7 @@ export interface PersistOptionalRunArtifactsInput {
       sessionId: string,
       runId: string,
       fileChanges: FileChangeSummary[],
+      projectRootChanges?: boolean,
     ): Promise<void>;
     attachRunOutcomeToTurn(
       sessionId: string,
@@ -75,7 +77,7 @@ export async function persistOptionalRunArtifacts(
 
   if (fileChanges && fileChanges.length > 0) {
     try {
-      await sessionManager.attachFileChangesToTurn(sessionId, runId, fileChanges);
+      await sessionManager.attachFileChangesToTurn(sessionId, runId, fileChanges, input.projectRootChanges);
     } catch (err) {
       tracePersisted = false;
       if (isQuotaExceededError(err)) {

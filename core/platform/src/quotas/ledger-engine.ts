@@ -2,7 +2,7 @@
  * @module @kb-labs/core-platform/quotas/ledger-engine
  *
  * Authoritative 3-commit `IDocumentDatabase` quota ledger engine implementing
- * ADR-0075 (Rev 10):
+ * ADR-0076 (Rev 10):
  *   - tx1 (`admitAndReserve`): exact `femto_usd` admission, `hard` / `warn`, unpriced deny
  *   - tx_dispatch (`authorizeDispatchAttempt`): pre-I/O credential fence & `activeAttemptEpoch++`
  *   - tx2 (`settleReservation`): fenced settlement, 90d receipt, Euclidean carry, generation-keyed alerts
@@ -102,7 +102,7 @@ export interface QuotaGovernanceEngineOptions {
   alertChannels?: readonly string[];
   /** Optional cross-process invalidation probe (e.g. SQLite `PRAGMA data_version`). */
   checkDataVersion?: () => number | string | Promise<number | string>;
-  /** TTL for local zero-policy fast-path cache. Capped at 250ms per ADR-0075 §5. */
+  /** TTL for local zero-policy fast-path cache. Capped at 250ms per ADR-0076 §5. */
   localPolicyCacheTtlMs?: number;
   /** True when KV is absent or known volatile (adds `volatileKvWarning: true`). */
   volatileKv?: boolean;
@@ -554,7 +554,7 @@ export class QuotaGovernanceEngine {
     return catalog;
   }
 
-  /** Ensure all ADR-0075 collections and unique indexes exist. */
+  /** Ensure all ADR-0076 collections and unique indexes exist. */
   async ensureCollections(): Promise<void> {
     if (!this.initialized) {
       const pending = (async () => {
@@ -1151,7 +1151,7 @@ export class QuotaGovernanceEngine {
       const tenRev = await this.getRevision(tx, `ten:${input.billing.tenantId}`);
       const effectivePolicyRevision = `${instRev}:${tenRev}`;
 
-      // Revision-validated pricing admission (ADR-0075 Rev 11, P0.3):
+      // Revision-validated pricing admission (ADR-0076 Rev 11, P0.3):
       // Verify the supplied snapshot revision inside tx1 so a stale `$0` free
       // snapshot can never admit after an operator commits a paid tariff.
       if (input.pricingDecision) {

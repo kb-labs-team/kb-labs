@@ -46,7 +46,7 @@ function makeBilling(overrides: Partial<BillingContext> = {}): BillingContext {
   };
 }
 
-describe('femto-math exact bigint arithmetic (ADR-0075 §4)', () => {
+describe('femto-math exact bigint arithmetic (ADR-0076 §4)', () => {
   it('defines exact scale constants', () => {
     expect(NANO_PER_USD).toBe(1_000_000_000n);
     expect(FEMTO_PER_NANO).toBe(1_000_000n);
@@ -310,7 +310,7 @@ describe('femto-math exact bigint arithmetic (ADR-0075 §4)', () => {
     );
     expect(orgAppChain.map((c) => c.scopeType)).toEqual(['app', 'tenant', 'installation']);
 
-    // Presets match ADR-0075 table verbatim.
+    // Presets match ADR-0076 table verbatim.
     expect(QUOTA_PRESETS['monitor-only'].policies).toHaveLength(5);
     expect(QUOTA_PRESETS['balanced-team'].policies[0]?.limitCanonical).toBe(
       (250n * NANO_PER_USD).toString(),

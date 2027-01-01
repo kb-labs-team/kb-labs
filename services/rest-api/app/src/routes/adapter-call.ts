@@ -7,7 +7,7 @@ import { withUxErrorResponses } from './route-schema.js';
  *
  * Flow: Host → WS adapter:call → Gateway → HTTP POST here → platform.adapter.method()
  *
- * Security (ADR-0051 + ADR-0075 Rev 10):
+ * Security (ADR-0051 + ADR-0076 Rev 10):
  * - Auth: x-internal-secret (server-to-server, constant-time comparison)
  * - Authoritative server-side `BillingContext` resolved strictly via
  *   `resolveExecutionBillingContext(executionRequestId)` — wire-supplied
@@ -22,7 +22,7 @@ import { withUxErrorResponses } from './route-schema.js';
  *   are retired.
  *
  * @see ADR-0051: Bidirectional Gateway Protocol
- * @see ADR-0075: Hierarchical Adapter Quotas, Budgets, and Metering
+ * @see ADR-0076: Hierarchical Adapter Quotas, Budgets, and Metering
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto';

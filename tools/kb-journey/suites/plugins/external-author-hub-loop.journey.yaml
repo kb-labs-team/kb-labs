@@ -51,11 +51,16 @@ scenarios:
             - --out
             - ./demo
             - --yes
+            - --json
           cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 2
           contains:
             - reserved
+            - kb-labs
+          jsonPath:
+            ok: false
+            error.code: KB_RUNTIME_INPUT_INVALID
           noSecret: true
       - id: assert-reserved-handle-no-output
         name: Verify rejected reserved handle did not create output directory

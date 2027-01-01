@@ -100,6 +100,21 @@ describe('TenantRateLimiter', () => {
     expect(result.limit).toBe(DEFAULT_QUOTAS.free.requestsPerMinute);
   });
 
+  it('uses configured defaultTier for unknown tenants', async () => {
+    const enterpriseLimiter = new TenantRateLimiter(cache, undefined, 'enterprise');
+    const result = await enterpriseLimiter.checkLimit('local', 'requests');
+
+    expect(result.allowed).toBe(true);
+    expect(result.limit).toBe(DEFAULT_QUOTAS.enterprise.requestsPerMinute);
+
+    const tokenResult = await enterpriseLimiter.trackTokens('local', 1_000_000);
+    expect(tokenResult.allowed).toBe(true);
+    expect(tokenResult.limit).toBe(DEFAULT_QUOTAS.enterprise.tokensPerDay);
+
+    const usage = await enterpriseLimiter.getTokenUsage('local');
+    expect(usage.limit).toBe(DEFAULT_QUOTAS.enterprise.tokensPerDay);
+  });
+
   it('uses pro tier quotas', async () => {
     limiter.setTier('acme', 'pro');
     const result = await limiter.checkLimit('acme', 'requests');

@@ -146,6 +146,18 @@ describe('scaffold:run', () => {
     expect(JSON.stringify(captured.success)).toContain('kb marketplace link ');
   });
 
+  // case: S-003.12
+  it('shows verification from the standalone plugin directory', async () => {
+    const { ui, captured } = createCapturedUI();
+    const ctx = createMockContext({ ui });
+    expect(await scaffoldRun.run(ctx, ['plugin', 'my-plugin'], { mode: 'standalone' })).toBe(0);
+    const steps = JSON.stringify(captured.success);
+    expect(steps).toContain('run npm install');
+    expect(steps).toContain('npm run verify');
+    expect(steps).not.toContain('pnpm -w build');
+    expect(steps).not.toContain('packages/my-plugin-entry');
+  });
+
   it('SS-05: --dry-run returns the plain scaffold result', async () => {
     const { ui, captured } = createCapturedUI();
     const ctx = createMockContext({ ui });

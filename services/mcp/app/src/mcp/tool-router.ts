@@ -25,6 +25,7 @@ export type ToolCallResult = {
   success: true;
   output: string;
   structured: UIOutput[];
+  kbSurface?: Record<string, unknown>;
   exitCode: 0;
 } | {
   success: false;
@@ -168,7 +169,31 @@ export async function callTool(
   const text = shouldReturnMachineResult && normalizedResult
     ? serializeMachineResult(normalizedResult)
     : presentationText;
-  if (exitCode === 0) {return { success: true, output: text, structured: output.structured, exitCode: 0 };}
+  if (exitCode === 0) {
+    // Server-side fail-closed producer binding for opt-in `_meta.kbSurface` (`ADR-0075 §4`, `S-495.3`).
+    let kbSurface: Record<string, unknown> | undefined;
+    const rawMeta = normalizedResult?.meta;
+    if (rawMeta && typeof rawMeta === 'object' && !Array.isArray(rawMeta)) {
+      const candidate = (rawMeta as Record<string, unknown>).kbSurface;
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        const rec = candidate as Record<string, unknown>;
+        if (
+          rec.schema === 'kb.studio-surface/1' &&
+          rec.provider === 'plugin' &&
+          rec.ownerId === tool.pluginId
+        ) {
+          kbSurface = rec;
+        }
+      }
+    }
+    return {
+      success: true,
+      output: text,
+      structured: output.structured,
+      ...(kbSurface ? { kbSurface } : {}),
+      exitCode: 0,
+    };
+  }
   if (!error) {throw new Error(`MCP tool ${tool.name} exited ${exitCode} without a normalized error envelope.`);}
   return {
     success: false,

@@ -679,12 +679,7 @@ func runUpdateCommand(ctx context.Context, input updateCommandInput, installRoot
 	}
 	updated, snapshot, err = kbruntime.Update(ctx, plan, deps)
 	if err != nil {
-		diagErr := applyDossier(stage, correlationID, transcript.Path(), plan, redactions, err)
-		if diagErr != nil && diagErr.Code == "KB_RUNTIME_INPUT_INVALID" {
-			delete(diagErr.Meta, "logPath")
-			delete(diagErr.Meta, "diagnosticPath")
-		}
-		return updateCommandResult{}, diagErr
+		return updateCommandResult{}, applyDossier(stage, correlationID, transcript.Path(), plan, redactions, err)
 	}
 	updated.Plan.Request.PlatformRoot = requestRoot
 	if err := receipt.Write(stage, updated); err != nil {

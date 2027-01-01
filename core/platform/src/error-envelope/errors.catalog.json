@@ -4,6 +4,8 @@
   "environmentVariables": [
     "KB_API_TOKEN",
     "KB_AUTH_NO_BROWSER",
+    "KB_CANDIDATE_COMMIT_INTEGRITY",
+    "KB_CANDIDATE_COMMIT_VERSION",
     "KB_CREATE_BIN",
     "KB_CREATE_DOWNLOAD_BASE_URL",
     "KB_CREATE_INTERNAL_REGISTRY_PUBLIC_KEY",
@@ -37,33 +39,48 @@
     "KB_HEADLESS",
     "KB_HOME",
     "KB_HOST_CONTROL_TOKEN",
+    "KB_HOST_STDOUT_LOG",
     "KB_INSTALLATION_ID",
     "KB_INSTALL_HOME",
     "KB_JOURNEY_ADMIN_EMAIL",
     "KB_JOURNEY_ADMIN_PASSWORD",
     "KB_JOURNEY_ADMIN_TOKEN",
     "KB_JOURNEY_API_TOKEN",
+    "KB_JOURNEY_APP_TOKEN",
+    "KB_JOURNEY_AUTOMATION_GRANT_ID",
     "KB_JOURNEY_BASE_URL",
     "KB_JOURNEY_CLI_PATH",
+    "KB_JOURNEY_DEVELOPER_TOKEN",
     "KB_JOURNEY_FAILED_RUN_ID",
+    "KB_JOURNEY_GUEST_TOKEN",
     "KB_JOURNEY_HELLO_RUN_ID",
+    "KB_JOURNEY_HOST_TOKEN",
     "KB_JOURNEY_MEMBER_EMAIL",
     "KB_JOURNEY_MEMBER_PASSWORD",
+    "KB_JOURNEY_OPERATOR_TOKEN",
     "KB_JOURNEY_ORG_ADMIN_PASSWORD",
+    "KB_JOURNEY_ORG_APP_TOKEN",
+    "KB_JOURNEY_ORG_MEMBER_TOKEN",
     "KB_JOURNEY_PLATFORM_ROOT",
+    "KB_JOURNEY_PROJECT_ADMIN_TOKEN",
     "KB_JOURNEY_PROJECT_B_DIR",
     "KB_JOURNEY_PROJECT_B_ID",
     "KB_JOURNEY_PROJECT_DIR",
     "KB_JOURNEY_REPO_ROOT",
     "KB_JOURNEY_SUCCESS_RUN_ID",
+    "KB_JOURNEY_TENANT_B_ADMIN_TOKEN",
+    "KB_JOURNEY_TENANT_B_BASE_URL",
     "KB_JOURNEY_UNTRUSTED_GATEWAY_URL",
     "KB_JOURNEY_UPDATED_INDEX_PATH",
+    "KB_JOURNEY_VASYA_PAT_TOKEN",
     "KB_JOURNEY_VIEWER_EMAIL",
     "KB_JOURNEY_VIEWER_PASSWORD",
+    "KB_JOURNEY_VIEWER_TOKEN",
     "KB_LOG_FILE",
     "KB_NET_OFFSET",
     "KB_NO_OPEN",
     "KB_PLATFORM_ROOT",
+    "KB_PROJECT_B_ID",
     "KB_PROJECT_ID",
     "KB_PROJECT_ROOT",
     "KB_RELEASES_URL",
@@ -75,6 +92,9 @@
     "KB_STUDIO_PORT",
     "KB_STUDIO_URL",
     "KB_TELEMETRY",
+    "KB_TESTSERVICES_LLM_URL",
+    "KB_TESTSERVICES_S3_URL",
+    "KB_TESTSERVICES_TELEGRAM_URL",
     "KB_TEST_DEADLINE_SCALE",
     "KB_TEST_REGISTRY_URL",
     "KB_UPDATES_INDEX_URL",
@@ -881,12 +901,18 @@
       "processExitClass": "operation-failure",
       "message": "The workspace task run could not classify every scheduled task.",
       "hint": "Inspect the listed package manifests for a workspace dependency cycle, correct it, then rerun `kb-devkit run {task}`.",
-      "structuredDetailFields": ["unaccountedTasks"],
-      "requiredStructuredDetailFields": ["unaccountedTasks"],
+      "structuredDetailFields": [
+        "unaccountedTasks"
+      ],
+      "requiredStructuredDetailFields": [
+        "unaccountedTasks"
+      ],
       "structuredDetailSchemas": {
         "unaccountedTasks": {
           "type": "array",
-          "items": {"type": "string"}
+          "items": {
+            "type": "string"
+          }
         }
       },
       "httpStatus": 500
@@ -900,14 +926,26 @@
       "processExitClass": "input-refusal",
       "message": "The workspace task graph contains a cycle: {cycle}.",
       "hint": "Correct one of the listed dependency edges, then rerun `kb-devkit run {task}`.",
-      "templateParameters": ["cycle", "task"],
-      "requiredTemplateParameters": ["cycle", "task"],
-      "structuredDetailFields": ["dependencyEdges"],
-      "requiredStructuredDetailFields": ["dependencyEdges"],
+      "templateParameters": [
+        "cycle",
+        "task"
+      ],
+      "requiredTemplateParameters": [
+        "cycle",
+        "task"
+      ],
+      "structuredDetailFields": [
+        "dependencyEdges"
+      ],
+      "requiredStructuredDetailFields": [
+        "dependencyEdges"
+      ],
       "structuredDetailSchemas": {
         "dependencyEdges": {
           "type": "array",
-          "items": {"type": "string"}
+          "items": {
+            "type": "string"
+          }
         }
       },
       "httpStatus": 400
@@ -1033,8 +1071,12 @@
       "processExitClass": "input-refusal",
       "message": "Another scheduler process owns this state directory.",
       "hint": "Wait for it to exit, then run `{nextCommand}`.",
-      "templateParameters": ["nextCommand"],
-      "requiredTemplateParameters": ["nextCommand"],
+      "templateParameters": [
+        "nextCommand"
+      ],
+      "requiredTemplateParameters": [
+        "nextCommand"
+      ],
       "httpStatus": 409
     },
     {
@@ -1046,8 +1088,12 @@
       "processExitClass": "input-refusal",
       "message": "The runner state directory is inside a Git worktree.",
       "hint": "Choose a state directory outside every Git worktree, then run `{nextCommand}`.",
-      "templateParameters": ["nextCommand"],
-      "requiredTemplateParameters": ["nextCommand"],
+      "templateParameters": [
+        "nextCommand"
+      ],
+      "requiredTemplateParameters": [
+        "nextCommand"
+      ],
       "httpStatus": 400
     },
     {
@@ -1060,9 +1106,17 @@
       "httpStatus": 409,
       "message": "The base branch tracks stream report files: {paths}.",
       "hint": "Remove these files from the base branch and commit that change, then run {nextCommand}.",
-      "templateParameters": ["nextCommand", "paths"],
-      "requiredTemplateParameters": ["nextCommand", "paths"],
-      "structuredDetailFields": ["paths"]
+      "templateParameters": [
+        "nextCommand",
+        "paths"
+      ],
+      "requiredTemplateParameters": [
+        "nextCommand",
+        "paths"
+      ],
+      "structuredDetailFields": [
+        "paths"
+      ]
     },
     {
       "code": "KB_HOST_CONTROL_TIMEOUT",
@@ -1306,15 +1360,33 @@
       "processExitClass": "operation-failure",
       "message": "The host has active work and cannot be restarted.",
       "hint": "Wait for active work to finish, or rerun with `{interruptCommand}`.",
-      "structuredDetailFields": ["items"],
-      "requiredStructuredDetailFields": ["items"],
+      "structuredDetailFields": [
+        "items"
+      ],
+      "requiredStructuredDetailFields": [
+        "items"
+      ],
       "structuredDetailSchemas": {
         "items": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["kind", "id", "owningService"],
-            "properties": {"kind": {"type": "string"}, "id": {"type": "string"}, "owningService": {"type": "string"}},
+            "required": [
+              "kind",
+              "id",
+              "owningService"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "owningService": {
+                "type": "string"
+              }
+            },
             "additionalProperties": false
           }
         }
@@ -1330,7 +1402,9 @@
       "processExitClass": "operation-failure",
       "message": "The KB Labs host is not running: cannot connect to {address}.",
       "hint": "Run \"kb-create start\", or \"kb-create doctor\" if the host should already be running.",
-      "structuredDetailFields": ["platformRoot"],
+      "structuredDetailFields": [
+        "platformRoot"
+      ],
       "httpStatus": 500
     },
     {
@@ -1396,7 +1470,10 @@
       "processExitClass": "operation-failure",
       "message": "The workspace-pinned pnpm {version} is not present in the Corepack cache.",
       "hint": "Run `{nextCommand}` from the workspace root to populate the pinned toolchain cache, then rerun the command.",
-      "structuredDetailFields": ["diagnosticPath", "logPath"],
+      "structuredDetailFields": [
+        "diagnosticPath",
+        "logPath"
+      ],
       "httpStatus": 500
     },
     {
@@ -1408,8 +1485,22 @@
       "processExitClass": "operation-failure",
       "message": "External tool {tool} stalled after {elapsed} while running {argsSummary}.",
       "hint": "Inspect the tool output, then rerun `{nextCommand}`.",
-      "structuredDetailFields": ["tool", "argsSummary", "elapsed", "stderrTail", "nextCommand", "diagnosticPath", "logPath"],
-      "requiredStructuredDetailFields": ["tool", "argsSummary", "elapsed", "stderrTail", "nextCommand"],
+      "structuredDetailFields": [
+        "tool",
+        "argsSummary",
+        "elapsed",
+        "stderrTail",
+        "nextCommand",
+        "diagnosticPath",
+        "logPath"
+      ],
+      "requiredStructuredDetailFields": [
+        "tool",
+        "argsSummary",
+        "elapsed",
+        "stderrTail",
+        "nextCommand"
+      ],
       "httpStatus": 500
     },
     {
@@ -1671,10 +1762,17 @@
       "processExitClass": "operation-failure",
       "message": "Artifact {artifact} is unavailable from the local cache.",
       "hint": "Run without --offline to download the artifact, or restore its checksum-verified entry in the V2 cache.",
-      "structuredDetailFields": ["cachePath"],
-      "requiredStructuredDetailFields": ["cachePath"],
+      "structuredDetailFields": [
+        "cachePath"
+      ],
+      "requiredStructuredDetailFields": [
+        "cachePath"
+      ],
       "structuredDetailSchemas": {
-        "cachePath": {"type": "string", "minLength": 1}
+        "cachePath": {
+          "type": "string",
+          "minLength": 1
+        }
       },
       "httpStatus": 500
     },
@@ -2003,8 +2101,14 @@
       "httpStatus": 500,
       "message": "The {binary} command could not return a result: {cause}.",
       "hint": "Run `kb logs query` to inspect process diagnostics, correct the reported cause, then rerun the command.",
-      "structuredDetailFields": ["binary", "cause"],
-      "requiredStructuredDetailFields": ["binary", "cause"]
+      "structuredDetailFields": [
+        "binary",
+        "cause"
+      ],
+      "requiredStructuredDetailFields": [
+        "binary",
+        "cause"
+      ]
     },
     {
       "code": "KB_CLI_PLATFORM_VERSION_UNAVAILABLE",
@@ -2071,8 +2175,19 @@
       "processExitClass": "operation-failure",
       "message": "Marketplace could not install {package} through {sourceName}.",
       "hint": "Inspect the correlated Marketplace log, correct the package-manager cause, then run `kb marketplace install {package} --scope {scope}`.",
-      "runtimeTemplateParameters": { "sourceName": "optional" },
-      "structuredDetailFields": ["source", "packageManagerDiagnostic", "packageManagerStage", "packageManagerErrno", "packageManagerSyscall", "packageManagerPathCategory", "diagnosticPath", "logPath"]
+      "runtimeTemplateParameters": {
+        "sourceName": "optional"
+      },
+      "structuredDetailFields": [
+        "source",
+        "packageManagerDiagnostic",
+        "packageManagerStage",
+        "packageManagerErrno",
+        "packageManagerSyscall",
+        "packageManagerPathCategory",
+        "diagnosticPath",
+        "logPath"
+      ]
     },
     {
       "code": "KB_MARKETPLACE_AUTH_FAILED",
@@ -2095,7 +2210,10 @@
       "processExitClass": "input-refusal",
       "message": "Adapter {package} is selected for platform slot {slot}.",
       "hint": "Run `kb marketplace unbind {slot}`, then retry the Marketplace uninstall.",
-      "structuredDetailFields": ["package", "slot"]
+      "structuredDetailFields": [
+        "package",
+        "slot"
+      ]
     },
     {
       "code": "KB_MARKETPLACE_IDENTITY_RESERVED",
@@ -2118,7 +2236,14 @@
       "processExitClass": "operation-failure",
       "message": "The requested package version does not match its immutable Marketplace integrity pin.",
       "hint": "Do not use this version. Verify the source publication, then run `kb marketplace install {package} --scope {scope}` after correcting it.",
-      "structuredDetailFields": ["package", "scope", "packageManagerStage", "packageManagerErrno", "packageManagerSyscall", "packageManagerPathCategory"]
+      "structuredDetailFields": [
+        "package",
+        "scope",
+        "packageManagerStage",
+        "packageManagerErrno",
+        "packageManagerSyscall",
+        "packageManagerPathCategory"
+      ]
     },
     {
       "code": "KB_MARKETPLACE_PACKAGE_INVALID",
@@ -2399,10 +2524,17 @@
       "processExitClass": "operation-failure",
       "message": "Plugin is not installed in {scopeDescription}.",
       "hint": "Run `kb marketplace list --scope {scope}` to discover installed plugins.",
-      "templateParameters": ["scopeDescription", "scope"],
-      "requiredTemplateParameters": ["scopeDescription", "scope"],
+      "templateParameters": [
+        "scopeDescription",
+        "scope"
+      ],
+      "requiredTemplateParameters": [
+        "scopeDescription",
+        "scope"
+      ],
       "structuredDetailFields": [
-        "package", "scope"
+        "package",
+        "scope"
       ]
     },
     {
@@ -4087,7 +4219,9 @@
       "processExitClass": "operation-failure",
       "message": "The activity record has changed.",
       "hint": "Read the current record and retry.",
-      "structuredDetailFields": ["currentVersion"]
+      "structuredDetailFields": [
+        "currentVersion"
+      ]
     },
     {
       "code": "KB_ACTIVITY_EXPIRED",
@@ -4354,6 +4488,83 @@
       "hint": "Configure KB_MCP_VAULT_KEY (or restore the local vault key file) before accessing stored MCP OAuth grants."
     },
     {
+      "code": "KB_BACKEND_BINARY_MISSING",
+      "httpStatus": 422,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The selected agent backend CLI executable could not be found.",
+      "hint": "Install the backend CLI executable and make sure it is available on PATH, then verify the runner again."
+    },
+    {
+      "code": "KB_BACKEND_DISABLED",
+      "httpStatus": 403,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "The selected agent backend is disabled by configuration or host policy.",
+      "hint": "Enable the backend in configuration or choose another available runner."
+    },
+    {
+      "code": "KB_BACKEND_NEEDS_LOGIN",
+      "httpStatus": 401,
+      "area": "auth",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "The selected agent backend requires interactive vendor sign-in.",
+      "hint": "Sign in using the backend CLI in your terminal, then check the runner again."
+    },
+    {
+      "code": "KB_BACKEND_UNAVAILABLE",
+      "httpStatus": 503,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "operation-failure",
+      "message": "The selected agent backend is not available on this host.",
+      "hint": "Switch to an available runner or run in a local host environment that supports this backend."
+    },
+    {
+      "code": "KB_BACKEND_UNSUPPORTED_IN_CLI",
+      "httpStatus": 400,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "The requested agent backend is not supported directly from the CLI.",
+      "hint": "Run with the default native backend or start the session from Studio."
+    },
+    {
+      "code": "KB_BACKEND_VERIFY_FAILED",
+      "httpStatus": 502,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "Agent backend verification failed.",
+      "hint": "Inspect the backend CLI output and retry verification."
+    },
+    {
+      "code": "KB_BACKEND_VERIFY_TIMEOUT",
+      "httpStatus": 504,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "Agent backend verification timed out.",
+      "hint": "Check that the backend CLI responds promptly and retry verification."
+    },
+    {
       "code": "KB_QUOTA_BOOST_REQUEST_STALE",
       "httpStatus": 409,
       "area": "runtime",
@@ -4514,6 +4725,28 @@
         "model",
         "provider"
       ]
+    },
+    {
+      "code": "KB_RUNTIME_UNAVAILABLE",
+      "httpStatus": 503,
+      "area": "runtime",
+      "stage": "run",
+      "severity": "error",
+      "retryable": true,
+      "processExitClass": "operation-failure",
+      "message": "The requested agent runtime capability is currently unavailable.",
+      "hint": "Verify the host runtime is running and retry the command."
+    },
+    {
+      "code": "KB_SESSION_NOT_FOUND",
+      "httpStatus": 404,
+      "area": "plugin",
+      "stage": "run",
+      "severity": "error",
+      "retryable": false,
+      "processExitClass": "input-refusal",
+      "message": "The requested agent session was not found.",
+      "hint": "List available sessions and provide a valid session ID."
     }
   ]
 }

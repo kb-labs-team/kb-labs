@@ -104,6 +104,9 @@ import {
 import { McpCatalogService } from "./mcp-catalog-service.js";
 import { McpOAuthService } from "./mcp-oauth-service.js";
 import { McpServerProposalService } from "./mcp-server-proposals.js";
+import { LocalBuiltinAccess } from "./local-builtin-access.js";
+import { readMcpServersFile } from "@kb-labs/core-config";
+import { resolveRuntimeStatePath } from "@kb-labs/core-project-registry";
 import { McpTokenVault } from "./mcp-token-vault.js";
 import { discoverAdapters } from "@kb-labs/core-runtime";
 import { createOnboardingRoute } from "./onboarding-route.js";
@@ -657,6 +660,7 @@ export async function createHostConfig(
         overrides.launcher ??
         createChildProcessLauncher({
           entry: overrides.entry ?? defaultRuntimeEntry(),
+          logger,
           // One platform per machine: every project runtime runs on the host's.
           env: {
             KB_HOME: registry.root,
@@ -1117,7 +1121,20 @@ export async function createHostConfig(
         securedMode: authEnabled,
       });
 
+      let localTokenStore: UserAuthServerDeps["apiTokens"] | undefined;
+      const localBuiltin = authEnabled ? undefined : new LocalBuiltinAccess(
+        mcpTokenVault, resolveGatewayOrigin,
+        async projectId => {
+          const project = await resolveProjectExecutionContext(registry, projectId);
+          return readMcpServersFile(resolveRuntimeStatePath(project.projectRoot, ["agents", "mcp-servers.json"]));
+        },
+        async tokenId => {
+          if (!localTokenStore) { throw new Error("Local token management is unavailable."); }
+          await localTokenStore.revokeByUser(tokenId, "local-admin", { realm: "local", tenantId: "local" });
+        },
+      );
       const platformMcpRoutes = createPlatformMcpRoutes({
+        localBuiltin,
         platformRoot: ctx.platformRoot,
         registry,
         authEnabled,
@@ -1268,6 +1285,10 @@ export async function createHostConfig(
             }
           },
           onUserAuthReady: (userAuth: UserAuthServerDeps) => {
+            if (localBuiltin) {
+              localTokenStore = userAuth.apiTokens;
+              userAuth.bindBuiltinMcp = localBuiltin.bind;
+            }
             if (
               userAuth.roles &&
               userAuth.roleBindings &&

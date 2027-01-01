@@ -20,6 +20,7 @@ import { request as httpRequest } from "node:http";
 import { performance } from "node:perf_hooks";
 import { LOOPBACK_HOST } from "@kb-labs/shared-daemon";
 import { PROJECT_RUNTIME_REGISTRATION_ENV } from "@kb-labs/core-project-registry";
+import { redactSecretsOneWay, type IContextLogger } from "@kb-labs/core-platform";
 import type { PlatformComponent } from "@kb-labs/core-contracts";
 import { hasValidRuntimeAddress } from "./address.js";
 import {
@@ -39,6 +40,117 @@ import type {
 
 const OUTPUT_TAIL_BYTES = 256 * 1024;
 const HEALTH_STATUS_BYTES = 4 * 1024;
+const MAX_FORWARDED_LINE_BYTES = 8 * 1024;
+const PLAIN_ERROR_LINE_PATTERN =
+  /\b(?:error|exception|uncaught|unhandled|fatal|typeerror|referenceerror|syntaxerror|rangeerror)\b|^\s+at\s+/i;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function classifyJsonLogLevel(level: unknown): "error" | "warn" | undefined {
+  if (typeof level === "number") {
+    if (level >= 50) {
+      return "error";
+    }
+    if (level >= 40) {
+      return "warn";
+    }
+    return undefined;
+  }
+  if (typeof level === "string") {
+    const normalized = level.toLowerCase();
+    if (normalized === "error" || normalized === "fatal") {
+      return "error";
+    }
+    if (normalized === "warn" || normalized === "warning") {
+      return "warn";
+    }
+  }
+  return undefined;
+}
+
+function forwardChildLogLine(
+  logger: IContextLogger,
+  projectId: string,
+  childPid: number | undefined,
+  stream: "stdout" | "stderr",
+  rawLine: string,
+): void {
+  const trimmed = rawLine.trim();
+  if (!trimmed) {
+    return;
+  }
+  const bounded = trimmed.slice(0, MAX_FORWARDED_LINE_BYTES);
+  if (bounded.startsWith("{")) {
+    try {
+      const parsed: unknown = JSON.parse(bounded);
+      if (isRecord(parsed)) {
+        const level = classifyJsonLogLevel(parsed.level);
+        if (!level) {
+          return;
+        }
+        const safeRawMessage =
+          typeof parsed.msg === "string"
+            ? parsed.msg
+            : typeof parsed.message === "string"
+              ? parsed.message
+              : "Project runtime error";
+        const message = redactSecretsOneWay(
+          String(logger.redactSensitiveValues(safeRawMessage)),
+        );
+        const producerStack =
+          typeof parsed.producerStack === "string"
+            ? redactSecretsOneWay(String(logger.redactSensitiveValues(parsed.producerStack)))
+            : undefined;
+        const errField = parsed.err ?? parsed.error;
+        let errorObj: Error | undefined;
+        if (isRecord(errField) && typeof errField.message === "string") {
+          errorObj = new Error(
+            redactSecretsOneWay(String(logger.redactSensitiveValues(errField.message))),
+          );
+          if (typeof errField.stack === "string") {
+            errorObj.stack = redactSecretsOneWay(
+              String(logger.redactSensitiveValues(errField.stack)),
+            );
+          }
+        } else if (producerStack) {
+          errorObj = new Error(message);
+          errorObj.stack = producerStack;
+        }
+        const meta: Record<string, unknown> = {
+          projectId,
+          childPid,
+          stream,
+          ...(parsed.errorCode !== undefined ? { errorCode: parsed.errorCode } : {}),
+          ...(parsed.statusCode !== undefined ? { statusCode: parsed.statusCode } : {}),
+          ...(parsed.correlationId !== undefined ? { correlationId: parsed.correlationId } : {}),
+          ...(parsed.operation !== undefined ? { childOperation: parsed.operation } : {}),
+          ...(producerStack ? { producerStack } : {}),
+        };
+        const safeMeta = logger.redactSensitiveValues(meta);
+        if (level === "error") {
+          logger.error(`[project-runtime] ${message}`, errorObj, safeMeta);
+        } else {
+          logger.warn(`[project-runtime] ${message}`, safeMeta);
+        }
+        return;
+      }
+    } catch {
+      // Fall through to plain-text stderr handling below.
+    }
+  }
+  if (stream !== "stderr") {
+    return;
+  }
+  const safeLine = redactSecretsOneWay(String(logger.redactSensitiveValues(bounded)));
+  const meta = logger.redactSensitiveValues({ projectId, childPid, stream });
+  if (PLAIN_ERROR_LINE_PATTERN.test(bounded)) {
+    logger.error(`[project-runtime] ${safeLine}`, undefined, meta);
+  } else {
+    logger.warn(`[project-runtime] ${safeLine}`, meta);
+  }
+}
 
 /**
  * Variables that would make a runtime bind or resolve something the host owns
@@ -122,6 +234,8 @@ export interface ChildProcessLauncherOptions {
   hostPid?: number;
   /** SIGTERM grace period before SIGKILL. */
   stopTimeoutMs?: number;
+  /** Optional host logger to forward redacted child error/warn lines immediately. */
+  logger?: IContextLogger;
 }
 
 function isWindows(): boolean {
@@ -141,16 +255,47 @@ class ChildRuntime implements RuntimeProcess {
     address: { host: string; port: number },
     readonly token: string,
     private readonly stopTimeoutMs: number,
+    projectId: string,
+    logger?: IContextLogger,
   ) {
     this.currentAddress = address;
-    const collect = (chunk: Buffer): void => {
-      this.output = (this.output + chunk.toString("utf8")).slice(-OUTPUT_TAIL_BYTES);
+    const makeCollector = (stream: "stdout" | "stderr") => {
+      let lineRemainder = "";
+      return {
+        onData: (chunk: Buffer): void => {
+          const text = chunk.toString("utf8");
+          this.output = (this.output + text).slice(-OUTPUT_TAIL_BYTES);
+          if (!logger) {
+            return;
+          }
+          const combined = lineRemainder + text;
+          const lines = combined.split(/\r?\n/);
+          lineRemainder = lines.pop() ?? "";
+          if (lineRemainder.length > MAX_FORWARDED_LINE_BYTES) {
+            forwardChildLogLine(logger, projectId, child.pid, stream, lineRemainder);
+            lineRemainder = "";
+          }
+          for (const line of lines) {
+            forwardChildLogLine(logger, projectId, child.pid, stream, line);
+          }
+        },
+        flush: (): void => {
+          if (logger && lineRemainder) {
+            forwardChildLogLine(logger, projectId, child.pid, stream, lineRemainder);
+            lineRemainder = "";
+          }
+        },
+      };
     };
-    child.stdout?.on("data", collect);
-    child.stderr?.on("data", collect);
+    const stdoutCollector = makeCollector("stdout");
+    const stderrCollector = makeCollector("stderr");
+    child.stdout?.on("data", stdoutCollector.onData);
+    child.stderr?.on("data", stderrCollector.onData);
     this.exited = new Promise<RuntimeExit>((resolve) => {
       child.once("exit", (code, signal) => {
         this.done = true;
+        stdoutCollector.flush();
+        stderrCollector.flush();
         // Processes the runtime spawned may outlive it (a crash, a SIGKILL of
         // the leader): end the group right away, while its id cannot have been
         // recycled. During an orderly stop, terminate() owns the process-tree
@@ -585,6 +730,8 @@ export function createChildProcessLauncher(
         { host: LOOPBACK_HOST, port: 0 },
         token,
         stopTimeoutMs,
+        project.id,
+        options.logger,
       );
       child.once("message", (message: RuntimeReadyMessage) => {
         if (

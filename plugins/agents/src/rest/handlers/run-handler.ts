@@ -4,38 +4,24 @@
  * Starts a new agent run via Orchestrator
  */
 
-import { projectToolApprovals } from '../../core/tools/project-tool-approvals.js';
-import {
-  ThreadAccessProfileStore,
-  intersectAccessProfiles,
-  isThreadAccessProfileId,
-  isToolPermittedByAccessProfile,
-  resolveEffectiveThreadProfile,
-  wouldWidenAccessProfile,
-  type ThreadAccessProfileId,
-} from '../../core/tools/access-profile.js';
-import {
-  assertCliBackendPermitted,
-  createCliBackendRunner,
-  getBackendCapabilities,
-  isAgentBackendId,
-  type AgentBackendId,
-  type VendorSessionBinding,
-} from '../../backends/index.js';
-import { isSecuredMode } from './operator-gate.js';
-import { effectiveInstructions } from '../../workspace/project-settings.js';
-import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
 import { getAgentWorkspace, materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
-import { PluginError, defineHandler, isQuotaExceededError, rethrowForRest, toErrorEnvelope, useActivity, useAnalytics, useCache, useConfig, type ErrorEnvelope, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
-import { SessionManager, createProjectSessionManager, createCoreToolPack, bootstrapAgentSDK, createSessionMemoryBridge } from '../../core/index.js';
-import { createDefaultResponseRequirementsSelector } from '../../runtime/index.js';
+import { DEFAULT_RUN_SETTINGS, openRunTools, type RunTools } from '../../run-tools.js';
+import { PluginError, defineHandler, isQuotaExceededError, rethrowForRest, toErrorEnvelope, useActivity, useAnalytics, useConfig, type ErrorEnvelope, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
+import { bootstrapAgentSDK, createProjectSessionManager } from '../../core/index.js';
+import { projectToolApprovals } from '../../core/tools/project-tool-approvals.js';
+import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
+import { skillPromptSections } from '../../core/prompt/skill-prompt.js';
+import { effectiveInstructions } from '../../workspace/project-settings.js';
+import { ThreadAccessProfileStore, intersectAccessProfiles, isThreadAccessProfileId, resolveEffectiveThreadProfile, wouldWidenAccessProfile, type ThreadAccessProfileId } from '../../core/tools/access-profile.js';
+import { createCliBackendRunner, assertCliBackendPermitted, getBackendCapabilities, getCliBackendEntry, isAgentBackendId, resolveRunnerAccess, type AgentBackendId, type VendorSessionBinding } from '../../backends/index.js';
+import { resolveBackendModelContextWindow } from '../../backends/registry.js';
+import { assertAgentCapability, isSecuredMode, resolveCallerUserId } from './operator-gate.js';
 import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js';
 
 // Register SDKAgentRunner as the RunnerFactory (idempotent — runs once per process)
 bootstrapAgentSDK();
-import { AgentSDK } from '../../sdk/index.js';
-import { createToolRegistry, validatePath } from '../../tools/index.js';
-import type { RunRequest, RunResponse, AgentsPluginConfig, KernelState } from '../../contracts/index.js';
+import { validatePath } from '../../tools/index.js';
+import type { RunRequest, RunResponse, AgentsPluginConfig } from '../../contracts/index.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import {
@@ -46,14 +32,12 @@ import {
 import { RunManager } from '../run-manager.js';
 import { SessionControls } from '../session-controls.js';
 import { settleRunTerminal } from '../settle-run.js';
-import { resolveModelSettings, selectInitialTier, validateTierLimit } from '../model-routing.js';
+import { resolveModelSettings, selectInitialTier } from '../../model-routing.js';
 import type { TurnModelInfo } from '../../contracts/index.js';
 import { validateEffort } from '../model-capabilities.js';
 import { agentSessionNotFound } from './session-errors.js';
 import { createProjectThreadService, type ThreadDelivery } from '../../tools/tools/threads/thread-service.js';
 import { createAgentActivityPublisher } from '../../activity/agent-activity.js';
-import { ProjectMcpService } from '../../mcp/project-service.js';
-import type { MCPToolPack } from '../../mcp/client/mcp-tool-pack.js';
 import { publishSession, sessionScope, sessionTransport } from '../session-transport.js';
 import { SessionEventPublisher } from '../session-event-publisher.js';
 
@@ -71,93 +55,6 @@ function withThreadDelivery(input: RestInput<RunRequest>, delivery: ThreadDelive
   return Object.assign(input, { [THREAD_DELIVERY]: delivery });
 }
 
-const FOLLOW_UP_SCOPE_RE = /\b(глубже|подробнее|детал|слишком поверхност|deeper|more depth|details?)\b/i;
-
-function isLikelyFollowUpScopeTask(task: string): boolean {
-  return FOLLOW_UP_SCOPE_RE.test(task);
-}
-
-function pathExists(dir: string): boolean {
-  try {
-    return fs.existsSync(dir);
-  } catch {
-    return false;
-  }
-}
-
-function scoreRepoFromToolPath(rawPath: string, scores: Map<string, number>): void {
-  const p = rawPath.replace(/\\/g, '/');
-
-  // Explicit repo prefix: kb-labs-xxx/...
-  const explicit = p.match(/(^|\/)(kb-labs-[^/]+)\//);
-  if (explicit?.[2]) {
-    scores.set(explicit[2], (scores.get(explicit[2]) ?? 0) + 5);
-  }
-
-  // Heuristic by package naming patterns
-  if (p.startsWith('packages/')) {
-    if (/packages\/agent[-/]/.test(p) || /agent-core|agent-tools|agent-cli|agent-task-runner/.test(p)) {
-      scores.set('kb-labs-agents', (scores.get('kb-labs-agents') ?? 0) + 4);
-    }
-    if (/packages\/mind[-/]/.test(p) || /mind-engine|mind-core/.test(p)) {
-      scores.set('kb-labs-mind', (scores.get('kb-labs-mind') ?? 0) + 4);
-    }
-  }
-}
-
-async function inferFollowUpWorkingDir(
-  sessionManager: SessionManager,
-  sessionId: string,
-  baseWorkingDir: string,
-): Promise<string | null> {
-  const events = await sessionManager.getSessionEvents(sessionId);
-  if (!events.length) {
-    return null;
-  }
-
-  // Find the latest completed run in this session
-  const completedRuns = new Set<string>();
-  for (const event of events) {
-    if (event.type === 'agent:end' && event.runId) {
-      completedRuns.add(event.runId);
-    }
-  }
-  const lastRunId = Array.from(completedRuns).at(-1);
-  if (!lastRunId) {
-    return null;
-  }
-
-  const repoScores = new Map<string, number>();
-  for (const event of events) {
-    if (event.runId !== lastRunId) {
-      continue;
-    }
-
-    if (event.type === 'tool:start') {
-      const input = (event.data?.input as Record<string, unknown> | undefined) ?? {};
-      const p1 = input.path;
-      const p2 = input.directory;
-      if (typeof p1 === 'string') {scoreRepoFromToolPath(p1, repoScores);}
-      if (typeof p2 === 'string') {scoreRepoFromToolPath(p2, repoScores);}
-    }
-
-    if (event.type === 'tool:end') {
-      const metadata = (event.data?.metadata as Record<string, unknown> | undefined) ?? {};
-      const p = metadata.path;
-      if (typeof p === 'string') {scoreRepoFromToolPath(p, repoScores);}
-    }
-  }
-
-  const ranked = Array.from(repoScores.entries()).sort((a, b) => b[1] - a[1]);
-  const top = ranked[0];
-  if (!top || top[1] < 4) {
-    return null;
-  }
-
-  const inferredDir = path.join(baseWorkingDir, top[0]);
-  return pathExists(inferredDir) ? inferredDir : null;
-}
-
 const runHandler = defineHandler({
   async execute(
     ctx: PluginContextV3,
@@ -165,7 +62,7 @@ const runHandler = defineHandler({
   ): Promise<RunResponse> {
     let reservedSession: string | undefined;
     let handedOff = false;
-    let mcpPacks: MCPToolPack[] = [];
+    let runTools: RunTools | undefined;
     const release = () => {
       if (reservedSession) { RunManager.releaseSession(ctx.cwd, reservedSession); reservedSession = undefined; }
     };
@@ -198,6 +95,7 @@ const runHandler = defineHandler({
     };
     const runId = RunManager.generateRunId();
     const securedMode = isSecuredMode(ctx);
+    assertAgentCapability(ctx, 'run');
     const agentsConfig = await useConfig<AgentsPluginConfig>();
     const requestedProfile = body.accessProfileId;
     if (requestedProfile !== undefined && !isThreadAccessProfileId(requestedProfile)) {
@@ -264,6 +162,19 @@ const runHandler = defineHandler({
         workspaceOwnerRunId: isolatedWorkspace?.ownerRunId,
       });
       sessionId = session.id;
+      const authSource = (ctx.hostContext as { authContext?: { source?: string } } | undefined)?.authContext?.source;
+      const isThreadDelivery = Boolean((input as InternalRunInput)[THREAD_DELIVERY]);
+      const originKind = isThreadDelivery
+        ? 'subagent'
+        : authSource === 'api-token'
+          ? 'cli'
+          : authSource === 'host-runner'
+            ? 'workflow'
+            : 'studio';
+      await SessionControls.saveProvenance(ctx.cwd, sessionId, {
+        ownerUserId: resolveCallerUserId(ctx),
+        origin: { kind: originKind },
+      });
       ctx.platform.logger.info(`[run-handler] Created new session ${sessionId}`);
     } else {
       const resolvedSession = await sessionManager.loadSession(sessionId);
@@ -286,17 +197,20 @@ const runHandler = defineHandler({
       // Session workingDir is primary source of truth for follow-up runs
       workingDir = body.workingDir ? workingDir : (resolvedSession.workingDir || workingDir);
 
-      // Smart follow-up anchoring: keep depth requests in the same repo/module as previous run
-      if (!isolatedWorkspace && !body.workingDir && isLikelyFollowUpScopeTask(body.task)) {
-        const inferred = await inferFollowUpWorkingDir(sessionManager, sessionId, resolvedSession.workingDir || ctx.cwd);
-        if (inferred && inferred !== workingDir) {
-          ctx.platform.logger.info(`[run-handler] Follow-up scope inferred: ${workingDir} -> ${inferred}`);
-          workingDir = inferred;
-        }
-      }
-
       // Keep session history in its original project even when execution uses a worktree.
       ctx.platform.logger.info(`[run-handler] Continuing session ${sessionId} (workingDir=${workingDir})`);
+      const existingControls = await SessionControls.read(ctx.cwd, sessionId);
+      const existingOrigin = existingControls.origin?.kind;
+      const isThreadDelivery = Boolean((input as InternalRunInput)[THREAD_DELIVERY]);
+      const authSource = (ctx.hostContext as { authContext?: { source?: string } } | undefined)?.authContext?.source;
+      if ((existingOrigin === 'workflow' || existingOrigin === 'trigger') && !isThreadDelivery && authSource !== 'host-runner') {
+        throw new PluginError(
+          'Automation sessions are read-only audit history. Use Continue in chat to start a linked interactive session.',
+          'KB_AUTH_FORBIDDEN',
+          { permission: 'session:handoff' },
+          'Call POST /sessions/:sessionId/handoff to create a human-owned follow-up chat.',
+        );
+      }
     }
 
     if (!RunManager.reserveSession(ctx.cwd, sessionId)) {
@@ -340,14 +254,44 @@ const runHandler = defineHandler({
 
     const effectiveBackendId: AgentBackendId =
       requestedBackend ?? savedControls.backendId ?? agentsConfig?.backends?.default ?? 'native';
+    const requestedModel = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : undefined;
+    if (requestedModel !== undefined && !/^[a-zA-Z0-9._:/-]{1,120}$/.test(requestedModel)) {
+      throw new PluginError('Invalid model identifier.', 'KB_RUNTIME_INPUT_INVALID', { field: 'model' });
+    }
+    const requestedBackendEffort = typeof body.backendEffort === 'string' && body.backendEffort.trim()
+      ? body.backendEffort.trim()
+      : undefined;
+    if (requestedBackendEffort !== undefined && !/^[a-zA-Z0-9_-]{1,40}$/.test(requestedBackendEffort)) {
+      throw new PluginError('Invalid reasoning effort identifier.', 'KB_RUNTIME_INPUT_INVALID', { field: 'backendEffort' });
+    }
+    let effectivePolicyRevision = 1;
     if (effectiveBackendId !== 'native') {
+      const access = resolveRunnerAccess({
+        backendId: effectiveBackendId,
+        operation: 'execute',
+        securedMode,
+        config: agentsConfig?.backends,
+      });
+      if (!access.allowed) {
+        throw new PluginError(
+          access.reason ?? `CLI backend "${effectiveBackendId}" is disabled.`,
+          access.code === 'KB_BACKEND_UNAVAILABLE' ? 'KB_RUNTIME_INPUT_INVALID' : 'KB_AUTH_FORBIDDEN',
+          { permission: `backend:${effectiveBackendId}:execute` },
+          'Select the native KB Labs runner or enable this backend in project policy.',
+        );
+      }
+      effectivePolicyRevision = access.policyRevision;
       assertCliBackendPermitted(getBackendCapabilities(effectiveBackendId), {
         securedMode,
         mode: body.mode ?? 'execute',
         toolPolicyMode: policyMode,
         accessProfileId: effectiveAccessProfile,
       });
-      await SessionControls.saveBackendId(ctx.cwd, sessionId, effectiveBackendId);
+      await SessionControls.saveBackendSettings(ctx.cwd, sessionId, {
+        backendId: effectiveBackendId,
+        model: requestedModel ?? savedControls.backendModel,
+        effort: requestedBackendEffort ?? savedControls.backendEffort,
+      });
     } else if (isNewSession && requestedBackend === 'native') {
       await SessionControls.saveBackendId(ctx.cwd, sessionId, 'native');
     }
@@ -357,10 +301,9 @@ const runHandler = defineHandler({
       effort: body.effort ?? savedSettings?.effort,
     });
     const initial = effectiveBackendId === 'native'
-      ? selectInitialTier(settings.tier, body.task)
+      ? selectInitialTier(settings.tier, body.maxTier)
       : { tier: settings.tier === 'auto' ? 'medium' as const : settings.tier, reason: `backend:${effectiveBackendId}` };
     if (effectiveBackendId === 'native') {
-      validateTierLimit(initial.tier, body.maxTier);
       await validateEffort(initial.tier, settings.effort);
       if (body.tier !== undefined || body.effort !== undefined) {
         await SessionControls.saveModelSettings(ctx.cwd, sessionId, settings);
@@ -392,12 +335,7 @@ const runHandler = defineHandler({
     // Filesystem tools resolve target paths through symlinks. Use the same
     // canonical root for their containment checks.
     workingDir = await fs.promises.realpath(workingDir);
-    const sessionMemory = createSessionMemoryBridge(sessionStorageDir, sessionId);
-    const responseRequirementsSelector = createDefaultResponseRequirementsSelector();
     const projectRoot = await fs.promises.realpath(ctx.cwd);
-    // Project MCP processes can act on the project checkout. Isolated runs
-    // cannot grant that broader scope.
-    const mcp = workingDir === projectRoot ? new ProjectMcpService(projectRoot) : undefined;
     const policy = policyMode;
     // Sending to another thread executes in its project checkout. An isolated
     // checkout or read-only profile cannot grant that broader scope to the target.
@@ -408,60 +346,13 @@ const runHandler = defineHandler({
           dispatchThreadMessage(ctx, target, delivery, policy, effectiveAccessProfile),
       } : {}),
     });
-    const rawHeaders =
-      ctx.hostContext &&
-      typeof ctx.hostContext === 'object' &&
-      'headers' in ctx.hostContext &&
-      ctx.hostContext.headers &&
-      typeof ctx.hostContext.headers === 'object'
-        ? ctx.hostContext.headers
-        : undefined;
-    const forwardedAuthHeaders: Record<string, string> = {};
-    if (rawHeaders) {
-      for (const [key, value] of Object.entries(rawHeaders)) {
-        const lower = key.toLowerCase();
-        if (
-          (lower === 'authorization' || lower === 'cookie' || lower === 'x-csrf-token') &&
-          typeof value === 'string' &&
-          value.trim()
-        ) {
-          forwardedAuthHeaders[lower] = value;
-        }
-      }
-    }
-    const pluginEnableEndpoint = {
-      projectId: ctx.projectId,
-      ...(process.env.KB_GATEWAY_URL ? { gatewayUrl: process.env.KB_GATEWAY_URL } : {}),
-      ...(Object.keys(forwardedAuthHeaders).length > 0 ? { headers: forwardedAuthHeaders } : {}),
-    };
-    const toolRegistry = createToolRegistry({
-      workingDir,
-      securedMode,
-      tenantId: ctx.tenantId,
-      projectId: ctx.projectId,
-      documentDatabase: ctx.platform?.documentDatabase,
-      threads,
-      mcp,
-      pluginEnableEndpoint,
-      currentTask: body.task,
-      sessionId,
-      verbose: body.verbose,
-      cache: useCache(),
-      sessionMemory,
-      responseRequirementsResolver: async ({ task, kernel }: {
-        task?: string;
-        answer: string;
-        kernel: KernelState | null;
-      }) =>
-        responseRequirementsSelector.select({
-          state: kernel,
-          messages: [],
-          task: task ?? body.task,
-        }),
+    runTools = await openRunTools(ctx, {
+      workingDir, sessionStorageDir, sessionId, task: body.task, runId, threads, verbose: body.verbose, accessProfile: effectiveAccessProfile,
     });
 
     const finalSessionId = sessionId; // Capture for closure
     const eventPublisher = new SessionEventPublisher(async event => {
+      traceWriter.record(event);
       const deltas = await sessionManager.addEvent(finalSessionId, event);
       await publishSession(ctx, finalSessionId, { kind: 'deltas', deltas });
     }, error => ctx.platform.logger.error('[run-handler] Failed to persist session event: ' + String(error)));
@@ -494,11 +385,16 @@ const runHandler = defineHandler({
     };
 
     const approvals = projectToolApprovals(ctx);
+    const confirm = createToolConfirmation(activity, () => activityPublisher.getRootId(), {
+      projectId: ctx.projectId ?? ctx.cwd, runId, approvals, projectRoot,
+    }, (interaction, pending) => eventPublisher.publish({
+      type: 'tool:confirmation', runId, sessionId: finalSessionId,
+      timestamp: new Date().toISOString(), data: { interaction, pending },
+    }));
     let agent: import('../../sdk/index.js').IAgentRunner;
 
     if (effectiveBackendId !== 'native') {
-      const backendCfg = agentsConfig?.backends?.[effectiveBackendId];
-      const entryCfg = typeof backendCfg === 'object' ? backendCfg : undefined;
+      const entryCfg = getCliBackendEntry(agentsConfig?.backends, effectiveBackendId);
       let systemInstructions: string | undefined;
       try {
         const relDir = path.relative(projectRoot, workingDir);
@@ -509,6 +405,9 @@ const runHandler = defineHandler({
       } catch {
         // Missing or unreadable instructions must not block execution.
       }
+      const interactive = policyMode === 'ask' && effectiveAccessProfile !== 'read-only' && body.mode !== 'plan' && confirm;
+      const skills = skillPromptSections(workingDir, body.task, projectRoot, Boolean(interactive));
+      systemInstructions = [systemInstructions, ...skills.map(section => section.text)].filter(Boolean).join('\n\n') || undefined;
       agent = createCliBackendRunner(effectiveBackendId, {
         sessionId: finalSessionId,
         runId,
@@ -521,9 +420,27 @@ const runHandler = defineHandler({
         mode: body.mode ?? 'execute',
         toolPolicyMode: policyMode,
         accessProfileId: effectiveAccessProfile,
-        policyRevision: 1,
+        policyRevision: effectivePolicyRevision,
         systemInstructions,
-        model: entryCfg?.model,
+        ...(interactive ? {
+          interactive: {
+            packs: runTools.toolPacks(),
+            isApproved: approvals.allows,
+            confirm,
+            history: isNewSession ? undefined : (await sessionManager.getProjection(finalSessionId)).turns
+              .filter(turn => turn.id !== userTurn.id && turn.status === 'completed')
+              .slice(-8).flatMap(turn => turn.steps.flatMap(step => step.type === 'text'
+                ? [step.role + ': ' + step.content] : [])).join('\n').slice(-12000),
+          },
+        } : {}),
+        model: requestedModel ?? savedControls.backendModel ?? entryCfg?.model,
+        effort: requestedBackendEffort ?? savedControls.backendEffort,
+        contextWindow: resolveBackendModelContextWindow(
+          effectiveBackendId,
+          requestedModel ?? savedControls.backendModel ?? entryCfg?.model,
+          agentsConfig?.backends,
+        ),
+        sessionStorageDir,
         binaryPath: entryCfg?.binaryPath,
         timeoutMs: entryCfg?.timeoutMs,
         existingBinding: savedControls.vendorSessionBinding,
@@ -534,28 +451,8 @@ const runHandler = defineHandler({
       });
     } else {
       // Create agent with event broadcasting and session persistence
-      const sdk = new AgentSDK().register(createCoreToolPack(toolRegistry));
-      mcpPacks = mcp ? await mcp.activePacks({
-        securedMode,
-        allowedToolFilter: (_serverId, toolName) =>
-          isToolPermittedByAccessProfile(effectiveAccessProfile, {
-            name: toolName,
-            readOnly: false,
-            capability: 'mcp',
-            isMcp: true,
-          }).allowed,
-      }) : [];
-      for (const pack of mcpPacks) {
-        // The request owns these connections across tier attempts. The runner
-        // disposes its own packs at the end of each attempt.
-        sdk.register({
-          id: pack.id, namespace: pack.namespace, version: pack.version,
-          priority: pack.priority, conflictPolicy: pack.conflictPolicy,
-          source: pack.source, mcpServerId: pack.mcpServerId, permissions: pack.permissions,
-          capabilities: pack.capabilities, tools: pack.tools,
-        });
-      }
-      agent = sdk.createRunner({
+
+      agent = runTools.createRunner({
         sessionId: finalSessionId,
         runId,
         workingDir,
@@ -563,8 +460,8 @@ const runHandler = defineHandler({
         projectId: ctx.projectId,
         documentDatabase: ctx.platform?.documentDatabase,
         sessionStorageDir,
-        maxIterations: 50,
-        temperature: 0.1,
+        maxIterations: DEFAULT_RUN_SETTINGS.maxIterations,
+        temperature: DEFAULT_RUN_SETTINGS.temperature,
         tier: initial.tier,
         maxTier: body.maxTier,
         enableEscalation: body.enableEscalation,
@@ -572,35 +469,27 @@ const runHandler = defineHandler({
         reasoningEffort: settings.effort === 'default' ? undefined : settings.effort,
         mode: body.mode === 'plan' ? { mode: 'plan', context: { mode: 'plan', task: body.task } } : undefined,
         tokenBudget: agentsConfig?.tokenBudget,
-        ...(securedMode && ctx.caller?.authenticated
-          ? { rbac: { permissions: ctx.caller.permissions } }
-          : {}),
-        toolPolicy: {
-          mode: policyMode,
-          accessProfile: effectiveAccessProfile,
-          isApproved: approvals.allows,
-          confirm: createToolConfirmation(activity, () => activityPublisher.getRootId(), {
-            projectId: ctx.projectId ?? ctx.cwd, runId, approvals, projectRoot,
-          }, (interaction, pending) => eventPublisher.publish({
-            type: 'tool:confirmation', runId, sessionId: finalSessionId,
-            timestamp: new Date().toISOString(), data: { interaction, pending },
-          })),
-        },
+        ...(securedMode && ctx.caller?.authenticated ? { rbac: { permissions: ctx.caller.permissions } } : {}),
+        toolPolicy: { ...runTools.policy(policy, activity, () => activityPublisher.getRootId(), (interaction, pending) => eventPublisher.publish({
+          type: 'tool:confirmation', runId, sessionId: finalSessionId,
+          timestamp: new Date().toISOString(), data: { interaction, pending },
+        })), accessProfile: effectiveAccessProfile },
         onEvent: publishAgentEvent,
       });
     }
 
     // Register run (session-level WS listeners are registered separately via addSessionListener)
     const run = await RunManager.register(runId, body.task, agent, sessionManager, finalSessionId, ctx.cwd);
+    run.sessionScope = sessionScope(ctx);
     await SessionControls.startRun(ctx.cwd, finalSessionId, runId);
     await RunManager.updateStatus(runId, 'running');
-    const untrack = sessionTransport(ctx.platform.eventBus).track(sessionScope(ctx), finalSessionId, () =>
+    const untrack = sessionTransport(ctx.platform.eventBus).track(run.sessionScope, finalSessionId, () =>
       run.status === 'running' || run.status === 'stopping' ? { runId, status: run.status } : undefined);
     await publishSession(ctx, finalSessionId, { kind: 'started', runId, userTurn });
 
     // Start execution in background (don't await)
     handedOff = true;
-    const backgroundRun = (async () => {
+    const completion = (async () => {
       try {
         await activityPublisher.start(finalSessionId);
         const result = await agent.execute(taskWithAttachments);
@@ -611,7 +500,7 @@ const runHandler = defineHandler({
           saved.executionOptions = {
             workspace: isolatedWorkspace ? { mode: 'worktree', sourceRef: isolatedWorkspace.baseCommit } : undefined,
             workingDir: isolatedWorkspace ? undefined : body.workingDir,
-            toolPolicy: body.toolPolicy ?? { mode: 'auto' },
+            toolPolicy: body.toolPolicy ?? { mode: policy },
             tier: settings.tier,
             effort: settings.effort,
           };
@@ -625,6 +514,9 @@ const runHandler = defineHandler({
         const resumable = result.resumable ?? (stopReasonCode === 'quota_exceeded' ? true : undefined);
         const durationMs = Date.now() - startTime;
         const detailedTrace = traceWriter.getEntries() as unknown as Array<Record<string, unknown>>;
+        const projectRootChanges = Boolean(
+          result.success && run.status !== 'stopping' && !isolatedWorkspace && path.resolve(workingDir) === path.resolve(ctx.cwd),
+        );
         const stopped = run.status === 'stopping';
 
         // The terminal WS signal fires from here — the run's own completion
@@ -644,6 +536,7 @@ const runHandler = defineHandler({
           durationMs,
           detailedTrace,
           fileChanges: result.fileChanges,
+          projectRootChanges,
           stopReasonCode,
           errorEnvelope,
           resumable,
@@ -727,11 +620,15 @@ const runHandler = defineHandler({
         ctx.platform.logger.error(`[run-handler] Run ${runId} failed: ${errorMsg}`);
       } finally {
         untrack();
-        await Promise.allSettled(mcpPacks.map(pack => pack.dispose()));
+        await runTools?.dispose();
         release();
       }
     })();
-    ctx.api?.lifecycle?.waitUntil?.(backgroundRun);
+    if (ctx.waitUntil) {
+      ctx.waitUntil(completion);
+    } else {
+      ctx.api?.lifecycle?.waitUntil?.(completion);
+    }
 
     // Return relative WS path — clients construct the full URL from their own base URL.
     const wsPath = AGENTS_WS_CHANNELS.SESSION_STREAM.replace(':sessionId', finalSessionId);
@@ -746,7 +643,7 @@ const runHandler = defineHandler({
       userTurn,
     };
     } catch (err) {
-      if (!handedOff) { await Promise.allSettled(mcpPacks.map(pack => pack.dispose())); }
+      if (!handedOff) { await runTools?.dispose(); }
       releaseOnFailure();
       rethrowForRest(err);
     }

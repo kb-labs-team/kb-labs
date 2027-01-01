@@ -26,7 +26,7 @@ function notFoundError() {
   });
 }
 
-describe("S3StorageAdapter ADR-0075 quota move & versioned recovery", () => {
+describe("S3StorageAdapter ADR-0076 quota move & versioned recovery", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });

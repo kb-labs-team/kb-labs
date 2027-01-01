@@ -221,6 +221,8 @@ scenarios:
           cwd: "${{ vars.studioE2ECwd }}"
           mode: local
           reportDir: "${{ vars.reportDir }}"
+          env:
+            KB_STUDIO_PROJECT_ID: "${{ steps.register-trust-repo.out.projectId }}"
           args:
             - scenarios/default/cases/marketplace-v2.spec.ts
             - --grep
@@ -253,6 +255,18 @@ scenarios:
           contains:
             - "sources"
           noSecret: true
+      - id: lookup-trust-repo
+        name: Read registered trust-repo project ID for Studio Playwright step
+        cli:
+          command: "${{ vars.kbBin }}"
+          args:
+            - project
+            - show
+            - --json
+          cwd: "${{ vars.trustRepoDir }}"
+        expect:
+          exitCode: 0
+          noSecret: true
       - id: verify-registry-badges-kinds-media
         name: Run Playwright specs for Sources & Trust, publisher badges, extensible kinds, verified languages, CSP-safe media, and Updates (N)
         cases:
@@ -265,6 +279,8 @@ scenarios:
           cwd: "${{ vars.studioE2ECwd }}"
           mode: local
           reportDir: "${{ vars.reportDir }}"
+          env:
+            KB_STUDIO_PROJECT_ID: "${{ steps.lookup-trust-repo.out.projectId }}"
           args:
             - scenarios/default/cases/marketplace-v2.spec.ts
             - --grep

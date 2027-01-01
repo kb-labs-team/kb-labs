@@ -41,6 +41,7 @@ import { terminateProcessTree, systemProcessTable, type ProcessTableSource, type
  */
 export interface WorkerEvents {
   ready: [worker: Worker];
+  accepted: [request: ExecutionRequest, result: ExecutionResult];
   result: [executionId: string, result: ExecutionResult];
   error: [executionId: string, error: Error];
   exit: [worker: Worker, code: number | null, signal: string | null];
@@ -219,7 +220,15 @@ export class Worker extends EventEmitter<WorkerEvents> {
         // and must never cross the worker boundary, even if the launcher has
         // not yet removed it from its own environment.
         delete childEnv.KB_PROJECT_RUNTIME_TOKEN;
-        if (process.env.GATEWAY_INTERNAL_SECRET) {
+        // The host sets both modes when launching a project runtime. Its
+        // internal transport credential does not by itself imply secured
+        // deployment. Require agreement and retain any explicit secured
+        // topology before allowing the local MCP mode through.
+        const hostLocal = process.env.KB_DEPLOYMENT_MODE === 'local' &&
+          process.env.KB_MCP_AUTH_MODE === 'local' &&
+          process.env.KB_SECURED_MODE !== 'true' &&
+          process.env.KB_TOPOLOGY !== 'secured';
+        if (process.env.GATEWAY_INTERNAL_SECRET && !hostLocal) {
           childEnv.KB_SECURED_MODE = 'true';
         }
         if (this.options.platformTransport) {
@@ -717,6 +726,15 @@ export class Worker extends EventEmitter<WorkerEvents> {
    */
   private handleMessage(message: WorkerMessage): void {
     switch (message.type) {
+      case 'accepted': {
+        const pending = this.pendingRequests.get(message.requestId);
+        if (pending?.request.descriptor.hostType === 'rest') {
+          this.emit('accepted', pending.request, message.result);
+        }
+        // Only a terminal result/error, cancellation or timeout releases the
+        // execution token, the worker and its per-plugin concurrency slot.
+        break;
+      }
       case 'result': {
         const msg = message as ResultMessage;
         const pending = this.pendingRequests.get(msg.requestId);

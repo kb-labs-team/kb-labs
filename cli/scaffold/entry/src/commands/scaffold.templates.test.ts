@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +26,68 @@ describe('scaffold template resolution', () => {
     await expect(resolveTemplatesRoot(pathToFileURL(modulePath).href)).resolves.toBe(templatesRoot);
   });
 
+  // case: S-003.12
+  it.each([['base', 'cli'], ['base', 'cli', 'studio']])(
+    'declares the SDK for development and as a peer without runtime platform dependencies (%s, %s, %s)',
+    async (...blocks) => {
+      const entity = await loadEntity(fileURLToPath(new URL('../../templates', import.meta.url)), 'plugin');
+      const result = await build({
+        entity, selectedBlockIds: blocks,
+        context: {
+          name: 'demo', scope: '@kb-labs', mode: 'standalone', blocks,
+          vars: { description: 'Demo plugin', license: 'MIT', mode: 'standalone' },
+          versions: { sdkSpec: '^1.0.0', devkitSpec: '^1.0.0' },
+        },
+      });
+      const pkg = JSON.parse(result.files.find(f => f.path === 'package.json')!.contents);
+      expect(pkg.peerDependencies['@kb-labs/sdk']).toBe('^1.0.0');
+      expect(pkg.devDependencies['@kb-labs/sdk']).toBe('^1.0.0');
+      expect(Object.keys(pkg.dependencies ?? {}).filter(key => key.startsWith('@kb-labs/'))).toEqual([]);
+    },
+  );
+
+  // case: S-003.12
+  it('renders the verification command without Studio', async () => {
+    const templatesRoot = join(fileURLToPath(new URL('../../templates', import.meta.url)));
+    const entity = await loadEntity(templatesRoot, 'plugin');
+    const result = await build({
+      entity,
+      selectedBlockIds: ['base', 'cli'],
+      context: {
+        name: 'demo', scope: '@kb-labs',
+        vars: { description: 'Demo plugin', license: 'MIT', mode: 'standalone' },
+        blocks: ['base', 'cli'], mode: 'standalone',
+        versions: { sdkSpec: '^1.0.0', devkitSpec: '^1.0.0' },
+      },
+    });
+    const pkg = JSON.parse(result.files.find(f => f.path === 'package.json')!.contents);
+    expect(pkg.scripts.verify).toBe('npm run type-check && vitest run --maxWorkers=1 && npm run build && node scripts/verify-build.mjs');
+    expect(pkg.devDependencies.vitest).toBe('^3.2.6 || ^4.1.11');
+    expect(pkg.scripts.build).toBe('tsup');
+    expect(pkg.devDependencies.jsdom).toBeUndefined();
+    expect(pkg.devDependencies['@testing-library/react']).toBeUndefined();
+    expect(result.files.find(f => f.path === 'README.md')?.contents).toContain('npm install\nnpm run verify');
+  });
+
+  // case: S-003.12
+  it('includes JSON imports and UI test dependencies for standalone Studio', async () => {
+    const entity = await loadEntity(fileURLToPath(new URL('../../templates', import.meta.url)), 'plugin');
+    const result = await build({
+      entity, selectedBlockIds: ['base', 'studio'],
+      context: {
+        name: 'demo', scope: '@kb-labs', mode: 'standalone', blocks: ['base', 'studio'],
+        vars: { description: 'Demo plugin', license: 'MIT', mode: 'standalone' },
+        versions: { sdkSpec: '^1.0.0', devkitSpec: '^1.0.0' },
+      },
+    });
+    const read = (file: string) => JSON.parse(result.files.find(f => f.path === file)!.contents);
+    expect(read('tsconfig.json').compilerOptions.resolveJsonModule).toBe(true);
+    expect(read('package.json').devDependencies).toMatchObject({
+      '@testing-library/react': expect.any(String), '@testing-library/dom': expect.any(String), jsdom: expect.any(String),
+    });
+  });
+
+  // case: S-003.12
   it('renders the plugin studio block with canonical UI Kit primitives', async () => {
     const templatesRoot = join(fileURLToPath(new URL('../../templates', import.meta.url)));
     const entity = await loadEntity(templatesRoot, 'plugin');
@@ -51,7 +114,30 @@ describe('scaffold template resolution', () => {
     expect(tsupConfig).toContain("'!src/studio/**'");
 
     const pkgJson = JSON.parse(result.files.find((f) => f.path === 'package.json')!.contents);
+    const check = result.files.find(f => f.path === 'scripts/verify-build.mjs')!.contents;
+    const cwd = await mkdtemp(join(tmpdir(), 'scaffold-output-'));
+    roots.push(cwd);
+    await writeFile(join(cwd, 'check.mjs'), check);
+    await writeFile(join(cwd, 'package.json'), JSON.stringify(pkgJson));
+    const verify = () => execFileSync(process.execPath, ['check.mjs'], { cwd, stdio: 'pipe' });
+    expect(verify).toThrow(/manifest.json/);
+    await mkdir(join(cwd, 'dist/widgets'), { recursive: true });
+    const output = join(cwd, 'dist/manifest.json');
+    const remote = join(cwd, 'dist/widgets/remoteEntry.js');
+    const manifestData = { schema: 'kb.plugin/3', version: pkgJson.version, id: pkgJson.name };
+    await writeFile(output, JSON.stringify({ ...manifestData, id: 'another' }));
+    expect(verify).toThrow(/manifest.json/);
+    await writeFile(output, JSON.stringify(manifestData));
+    expect(verify).toThrow(/remoteEntry.js/);
+    await writeFile(remote, '');
+    expect(verify).toThrow(/remoteEntry.js/);
+    await writeFile(remote, 'export {};');
+    expect(verify).not.toThrow();
+    expect(pkgJson.devDependencies.vitest).toBe('^4.1.11');
     expect(pkgJson.scripts['build:studio']).toContain('rspack');
+    expect(pkgJson.scripts.build).toContain('build:studio');
+    expect(pkgJson.scripts.verify).toBe('npm run type-check && vitest run --maxWorkers=1 && npm run build && node scripts/verify-build.mjs');
+    expect(result.files.find(f => f.path === 'README.md')?.contents).toContain('npm run verify');
 
     const tsconfig = result.files.find((f) => f.path === 'tsconfig.json')!.contents;
     expect(tsconfig).toContain('"jsx": "react-jsx"');
@@ -127,5 +213,8 @@ describe('scaffold template resolution', () => {
     expect(tsupConfig).not.toContain('createNodeConfig');
     expect(tsupConfig).not.toContain('@kb-labs/devkit/tsup/plugin');
     expect(tsupConfig).not.toContain('external:');
+
+    const pkgJson = JSON.parse(result.files.find((f) => f.path === 'package.json')!.contents);
+    expect(pkgJson.devDependencies['@types/node']).toBe('^24.0.0');
   });
 });

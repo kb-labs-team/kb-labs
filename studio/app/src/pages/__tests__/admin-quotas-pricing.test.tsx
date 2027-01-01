@@ -100,7 +100,7 @@ const PRICING_MOCK: AdminPricingCatalogResponseDto = {
   ],
 };
 
-describe('AdminQuotasPage — Model pricing tab (S-488.15)', () => {
+describe('AdminQuotasPage — Model pricing tab (S-505.15)', () => {
   beforeEach(() => {
     vi.stubGlobal(
       'matchMedia',
@@ -122,7 +122,7 @@ describe('AdminQuotasPage — Model pricing tab (S-488.15)', () => {
     vi.unstubAllGlobals();
   });
 
-  // case: S-488.15
+  // case: S-505.15
   it('opens Model pricing deep-link cleanly without opening policy drawer, shows Needs pricing, live sample preview, and Paid/Free toggle', async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url.startsWith('/v1/admin/quotas/pricing/preview')) {

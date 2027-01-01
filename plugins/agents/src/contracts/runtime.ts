@@ -24,7 +24,11 @@ export type ToolCapability =
   | 'todo'
   | 'interaction'
   | 'reporting'
-  | 'delegation';
+  | 'delegation'
+  | 'threads'
+  | 'mcp'
+  | 'mcp_settings'
+  | 'verification';
 
 export interface RepositoryStack {
   languages: string[];
@@ -124,6 +128,8 @@ export interface EvidenceRequirements {
   allowsMemoryOnlyRecall: boolean;
   needsDirectToolEvidence: boolean;
   needsFileBackedClaims: boolean;
+  /** Explicit project sources that must each have an observed read. */
+  requiredFiles?: readonly string[];
   allowsInference: boolean;
   maxUnsupportedClaims: number;
 }

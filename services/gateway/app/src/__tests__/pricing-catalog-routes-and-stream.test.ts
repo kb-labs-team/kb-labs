@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/gateway-app/__tests__/pricing-catalog-routes-and-stream.test
  *
- * Real-SQLite integration tests for S-488 (ADR-0075 Rev 11):
+ * Real-SQLite integration tests for S-505 (ADR-0076 Rev 11):
  * - Pricing RBAC write matrix (project-admin with quotas:write, developer, viewer,
  *   kbl_pat_*, kbl_app_* -> 403; multiTenant requires installationOperator)
  * - Read transparency (`GET /api/v1/quotas/pricing/effective` -> 200 for viewer/developer)
@@ -49,7 +49,7 @@ function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
   } as AuthContext;
 }
 
-describe('S-488 Gateway pricing routes & SSE terminal usage settlement', () => {
+describe('S-505 Gateway pricing routes & SSE terminal usage settlement', () => {
   let tmpDir: string;
   let docs: SqliteDocumentDatabase;
   let kv: SqliteKVStore;
@@ -78,7 +78,7 @@ describe('S-488 Gateway pricing routes & SSE terminal usage settlement', () => {
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  // case: S-488.12, S-488.14
+  // case: S-505.12, S-505.14
   it('enforces dedicated pricing write RBAC, multi-tenant guard, effective read transparency, and If-Match CAS 412', async () => {
     const app = Fastify();
     let currentAuth: AuthContext = makeAuth();
@@ -228,7 +228,7 @@ describe('S-488 Gateway pricing routes & SSE terminal usage settlement', () => {
     await app.close();
   });
 
-  // case: S-488.6, S-488.10
+  // case: S-505.6, S-505.10
   it('settles SSE stream as verified from terminal onUsage (and emits include_usage), else marks pending_reconciliation', async () => {
     await engine.upsertPolicy({
       installationId: 'inst-s488',

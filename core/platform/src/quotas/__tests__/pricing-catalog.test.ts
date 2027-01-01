@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/core-platform/quotas/__tests__/pricing-catalog.test
  *
- * Unit & integration coverage for ADR-0075 Rev 11 / S-488:
+ * Unit & integration coverage for ADR-0076 Rev 11 / S-505:
  * - Precedence: override > config > trusted provider costUsd > builtin > fallback_max > unknown
  * - Provider-aware key `(installationId, resource, providerKey, modelPattern)`
  * - Exact > dated snapshot > longest literal prefix (>= 2 chars)
@@ -50,8 +50,8 @@ function makeBilling(overrides: Partial<BillingContext> = {}): BillingContext {
   };
 }
 
-describe('S-488 PricingCatalogService & exact calculator', () => {
-  // case: S-488.1, S-488.11
+describe('S-505 PricingCatalogService & exact calculator', () => {
+  // case: S-505.1, S-505.11
   it('validates strict string decimals and model/prefix patterns', () => {
     const minPos = validateRateStringPer1MUsd('0.000000001', 'input');
     expect(minPos.femtoPerToken).toBe(1n);
@@ -87,7 +87,7 @@ describe('S-488 PricingCatalogService & exact calculator', () => {
     expect(formatFemtoUsdExact(tinyPreview)).not.toBe('$0.00');
   });
 
-  // case: S-488.9
+  // case: S-505.9
   it('normalizes inclusive/disjoint 6-bucket LLM usage and preserves 15-digit provider costUsd', () => {
     const disjoint = normalizeDisjointLlmUsage({
       promptTokens: 1_000,
@@ -141,7 +141,7 @@ describe('S-488 PricingCatalogService & exact calculator', () => {
     expect(subNano?.costFemto).toBe(7n);
   });
 
-  // case: S-488.6, S-488.7, S-488.12
+  // case: S-505.6, S-505.7, S-505.12
   it('enforces precedence, provider-aware keys, CAS 412, and restore_builtin tombstones', async () => {
     const docs = new InMemoryDocumentDatabase();
     const catalog = new PricingCatalogService({ docs, installationId: 'inst-1' });
@@ -249,7 +249,7 @@ describe('S-488 PricingCatalogService & exact calculator', () => {
     expect(afterTombstone.ratesPer1MUsd?.input).toBe('2.50');
   });
 
-  // case: S-488.4, S-488.5, S-488.8, S-488.13
+  // case: S-505.4, S-505.5, S-505.8, S-505.13
   it('validates pricing revision in tx1, allows free models on exhausted USD budget, and isolates unpriced observations per tenant', async () => {
     const docs = new InMemoryDocumentDatabase();
     const engine = new QuotaGovernanceEngine({ docs });
@@ -399,6 +399,43 @@ describe('S-488 PricingCatalogService & exact calculator', () => {
       visibleOutputTokens: 30,
       reasoningOutputTokens: 10,
     });
+
+    const vibeProxyTotalPrompt = normalizeDisjointLlmUsage({
+      promptTokens: 140,
+      cacheReadTokens: 25,
+      cacheWriteTokens: 15,
+      completionTokens: 40,
+      providerUsage: {
+        uncachedInputTokens: 100,
+        promptIncludesCacheRead: true,
+        promptIncludesCacheWrite: true,
+        cacheWrite5mTokens: 10,
+        cacheWrite1hTokens: 5,
+        reasoningTokens: 9,
+      },
+    });
+    expect(vibeProxyTotalPrompt).toEqual({
+      uncachedInputTokens: 100,
+      cachedReadTokens: 25,
+      cacheWrite5mTokens: 10,
+      cacheWrite1hTokens: 5,
+      visibleOutputTokens: 31,
+      reasoningOutputTokens: 9,
+    });
+
+    const fallbackSubtractBoth = normalizeDisjointLlmUsage({
+      promptTokens: 140,
+      cacheReadTokens: 25,
+      cacheWrite5mTokens: 10,
+      cacheWrite1hTokens: 5,
+      completionTokens: 40,
+      providerUsage: {
+        promptIncludesCacheRead: true,
+        promptIncludesCacheWrite: true,
+        reasoningTokens: 9,
+      },
+    });
+    expect(fallbackSubtractBoth).toEqual(vibeProxyTotalPrompt);
   });
 
   it('rejects malformed non-string pricing fields and invalid delete mode with typed 400 errors', async () => {

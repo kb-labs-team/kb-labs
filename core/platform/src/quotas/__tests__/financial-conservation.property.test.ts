@@ -3,7 +3,7 @@
  * transactional `IDocumentDatabase` contract double (zero `@kb-labs/shared-testing`
  * imports inside `core/*`).
  *
- * Verifies ADR-0075 (Rev 10) invariants:
+ * Verifies ADR-0076 (Rev 10) invariants:
  *   1. Exact `femto_usd` conservation (0 drift across settled, carry, held, debt)
  *   2. `heldFemto >= 0n`, `0n <= fractionalCarryFemto < 1_000_000n`, `debt >= 0n`
  *   3. Non-negative receipt floor (`KB_QUOTA_INVALID_CORRECTION` with 0 mutation)

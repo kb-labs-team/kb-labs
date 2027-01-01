@@ -18,6 +18,7 @@ vi.mock('@/providers/project-context-provider', () => ({
 }));
 
 function renderConnections(opts: {
+  initialEntry?: string;
   allowUserMcpServers?: boolean;
   policyError403?: boolean;
   userId?: string;
@@ -101,7 +102,7 @@ function renderConnections(opts: {
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider value={auth}>
         <DataSourcesContext.Provider value={sources}>
-          <MemoryRouter initialEntries={['/account/connections']}>
+          <MemoryRouter initialEntries={[opts.initialEntry ?? '/account/connections']}>
             <AccountConnectionsPage />
           </MemoryRouter>
         </DataSourcesContext.Provider>
@@ -138,6 +139,8 @@ describe('AccountConnectionsPage (ADR-0068 / S-430.4)', () => {
       allowUserMcpServers: true,
       sharedServerIds: ['shared-docs'],
     });
+    const reservedToggle = await screen.findByText(/Reserved shared server IDs \(1\)/i);
+    fireEvent.click(reservedToggle);
     await waitFor(() => expect(screen.getByText(/shared-docs/)).toBeTruthy());
 
     fireEvent.click(screen.getByRole('button', { name: 'Add personal server' }));
@@ -195,5 +198,23 @@ describe('AccountConnectionsPage (ADR-0068 / S-430.4)', () => {
         id: 'my-notion',
       }),
     );
+  });
+
+  // case: S-413.2
+  it('lets non-admin users open Connect external agent tab with preselected client', async () => {
+    renderConnections({ initialEntry: '/account/connections?tab=connect&client=codex' });
+    await waitFor(() => expect(screen.getByText(/codex mcp add/i)).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Create MCP token' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add personal server' })).toBeNull();
+  });
+
+  // case: S-413.2, S-430.4
+  it('keeps Connect external agent usable even when personal outbound MCP servers are disabled', async () => {
+    renderConnections({
+      initialEntry: '/account/connections?tab=connect&client=agy',
+      policyError403: true,
+    });
+    await waitFor(() => expect(screen.getByText(/agy mcp add/i)).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Create MCP token' })).toBeTruthy();
   });
 });

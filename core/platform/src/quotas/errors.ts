@@ -2,7 +2,7 @@
  * @module @kb-labs/core-platform/quotas/errors
  *
  * Typed error helpers, envelope constructors, and caller redaction for
- * `KB_QUOTA_EXCEEDED` (ADR-0075 Rev 10).
+ * `KB_QUOTA_EXCEEDED` (ADR-0076 Rev 10).
  */
 
 import { createErrorEnvelope } from '../error-envelope/catalog.js';

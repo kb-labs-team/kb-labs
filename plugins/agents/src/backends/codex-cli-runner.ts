@@ -7,7 +7,10 @@
  *  - prompt delivered strictly via stdin (`-`)
  */
 
-import { BaseCliAgentRunner, type ParsedVendorEvent } from './base-cli-runner.js';
+import { vendorUsage } from './usage.js';
+import { PluginError } from '@kb-labs/sdk';
+import { runIsolatedTurn } from './codex-interactive.js';
+import { assertCliBackendPermitted, BaseCliAgentRunner, type ParsedVendorEvent } from './base-cli-runner.js';
 import type { AgentBackendCapabilities } from './types.js';
 
 export const CODEX_BACKEND_CAPABILITIES: AgentBackendCapabilities = Object.freeze({
@@ -19,17 +22,44 @@ export const CODEX_BACKEND_CAPABILITIES: AgentBackendCapabilities = Object.freez
   localOnly: true,
   streaming: true,
   controlledReadOnly: true,
-  supportsInteractiveApproval: false,
+  supportsInteractiveApproval: true,
   supportsMidRunCorrection: false,
   supportsMcpInjection: false,
   supportsResume: true,
-  supportsExecuteWithPolicy: Object.freeze(['full'] as const),
+  supportsTierRouting: false,
+  supportsAutoEscalation: false,
+  supportsResponseMode: false,
+  supportsCompaction: false,
+  supportsModelSelection: true,
+  supportsEffortSelection: true,
+  supportsExecuteWithPolicy: Object.freeze(['ask', 'full'] as const),
 });
 
 export class CodexCliRunner extends BaseCliAgentRunner {
   readonly agentId = 'codex-cli';
   readonly capabilities = CODEX_BACKEND_CAPABILITIES;
   protected readonly defaultBinaryName = 'codex';
+
+  private readonly cancellation = new AbortController();
+
+  override requestStop(): void {
+    this.cancellation.abort();
+    super.requestStop();
+  }
+
+  override async execute(task: string) {
+    const { interactive, mode, toolPolicyMode, accessProfileId } = this.config;
+    if (mode === 'execute' && accessProfileId !== 'read-only' && toolPolicyMode === 'ask') {
+      assertCliBackendPermitted(this.capabilities, this.config);
+      if (!interactive) {
+        throw new PluginError('Codex Ask requires Studio confirmations.', 'KB_AUTH_FORBIDDEN',
+          { permission: 'backend:codex:execute' }, 'Connect the Studio operator approval service or use read-only mode.');
+      }
+      return runIsolatedTurn(this.resolveExecutable(), this.config, interactive, task, this.cancellation.signal,
+        child => { this.child = child; }, () => this.requestStop(), () => this.terminateChild());
+    }
+    return super.execute(task);
+  }
 
   protected buildArgs(options: { readOnly: boolean; resumeVendorSessionId?: string }): string[] {
     const sandbox = options.readOnly ? 'read-only' : 'workspace-write';
@@ -44,6 +74,7 @@ export class CodexCliRunner extends BaseCliAgentRunner {
         options.resumeVendorSessionId,
         '--json',
         ...(this.config.model ? ['--model', this.config.model] : []),
+        ...(this.config.effort ? ['--effort', this.config.effort] : []),
         '-',
       ];
     }
@@ -53,6 +84,7 @@ export class CodexCliRunner extends BaseCliAgentRunner {
       '--sandbox',
       sandbox,
       ...(this.config.model ? ['--model', this.config.model] : []),
+      ...(this.config.effort ? ['--effort', this.config.effort] : []),
       '-',
     ];
   }
@@ -72,7 +104,7 @@ export class CodexCliRunner extends BaseCliAgentRunner {
       return { vendorSessionId: parsed.thread_id };
     }
     if (type === 'turn.started') {
-      return { ignore: true };
+      return { turn: 'started' };
     }
     if (type === 'item.started' && parsed.item && typeof parsed.item === 'object') {
       const item = parsed.item as Record<string, unknown>;
@@ -88,7 +120,7 @@ export class CodexCliRunner extends BaseCliAgentRunner {
     if (type === 'item.completed' && parsed.item && typeof parsed.item === 'object') {
       const item = parsed.item as Record<string, unknown>;
       if (item.type === 'agent_message' && typeof item.text === 'string') {
-        const isCommentary = item.phase === 'commentary';
+        const isCommentary = item.phase != null && item.phase !== 'final_answer';
         const textDelta = isCommentary && !item.text.endsWith('\n') ? `${item.text}\n` : item.text;
         return isCommentary ? { textDelta } : { textDelta, summary: item.text };
       }
@@ -110,13 +142,15 @@ export class CodexCliRunner extends BaseCliAgentRunner {
       }
       return { ignore: true };
     }
-    if (type === 'turn.completed' && parsed.usage && typeof parsed.usage === 'object') {
+    if (type === 'turn.completed') {
+      if (!parsed.usage || typeof parsed.usage !== 'object') { return { turn: 'completed' }; }
       const usage = parsed.usage as Record<string, unknown>;
       return {
-        usage: {
-          inputTokens: typeof usage.input_tokens === 'number' ? usage.input_tokens : undefined,
-          outputTokens: typeof usage.output_tokens === 'number' ? usage.output_tokens : undefined,
-        },
+        turn: 'completed',
+        cumulativeUsage: vendorUsage({
+          inputTokens: usage.input_tokens, outputTokens: usage.output_tokens,
+          cachedInputTokens: usage.cached_input_tokens,
+        }),
       };
     }
     if (type === 'turn.failed') {

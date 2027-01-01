@@ -398,7 +398,7 @@ export class S3StorageAdapter implements IStorage {
   }
 
   /**
-   * ADR-0075 Rev 10 fallback S3 `move(src, dst)` coordinated via durable
+   * ADR-0076 Rev 10 fallback S3 `move(src, dst)` coordinated via durable
    * intent records and optional lease locks.
    */
   async moveWithIntent(
@@ -518,7 +518,7 @@ export class S3StorageAdapter implements IStorage {
   }
 
   /**
-   * Execute ADR-0075 Rev 10 fenced recovery for a pending
+   * Execute ADR-0076 Rev 10 fenced recovery for a pending
    * `dst_committed_deleting_src` fallback move intent.
    */
   async recoverMoveIntent(

@@ -189,7 +189,7 @@ export class OpenAILLM implements ILLM {
       apiKey: trimmedKey || "missing-openai-api-key",
       baseURL: config.baseURL,
       organization: config.organization,
-      // ResourceBroker is the sole retry owner (ADR-0075 Rev 10).
+      // ResourceBroker is the sole retry owner (ADR-0076 Rev 10).
       maxRetries: 0,
     });
     this.model = config.model ?? DEFAULT_OPENAI_MODEL;

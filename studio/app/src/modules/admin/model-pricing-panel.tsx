@@ -2,7 +2,7 @@
  * @module @kb-labs/studio-app/modules/admin/model-pricing-panel
  *
  * Configurable LLM & embedding pricing catalog UI inside `/admin/platform/quotas?tab=pricing`
- * (ADR-0075 Rev 11, S-488). Uses Studio UI Kit exclusively with zero inline styles.
+ * (ADR-0076 Rev 11, S-505). Uses Studio UI Kit exclusively with zero inline styles.
  */
 
 import * as React from 'react';

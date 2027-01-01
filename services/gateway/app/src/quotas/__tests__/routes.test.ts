@@ -220,7 +220,7 @@ const PROJECT_ADMIN: TestAuthHeader = {
   permissions: [PERMISSIONS.QUOTAS_READ, PERMISSIONS.QUOTAS_WRITE],
 };
 
-describe('Quota governance HTTP routes (ADR-0075 Rev 10)', () => {
+describe('Quota governance HTTP routes (ADR-0076 Rev 10)', () => {
   it('blocks tenant system:owner (*) from installation-scoped policies on multi-tenant hosts and writes durable denied audit', async () => {
     const { app, docs } = await createQuotaTestApp({
       multiTenant: true,

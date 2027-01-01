@@ -2,7 +2,7 @@
  * Shared quota helpers for agent execution loops and runner settlement.
  *
  * Uses `@kb-labs/sdk` canonical quota error guards and envelope helpers
- * (ADR-0075 Rev 10).
+ * (ADR-0076 Rev 10).
  */
 
 import {

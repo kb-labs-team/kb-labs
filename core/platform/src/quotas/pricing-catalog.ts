@@ -2,7 +2,7 @@
  * @module @kb-labs/core-platform/quotas/pricing-catalog
  *
  * Authoritative, provider-aware, revision-validated model & embedding pricing
- * catalog (ADR-0075 Rev 11, S-488).
+ * catalog (ADR-0076 Rev 11, S-505).
  *
  * Precedence:
  *   override > config > trusted provider costUsd > builtin > fallback_max > unknown
@@ -436,6 +436,7 @@ export interface RawProviderLlmUsageInput {
   promptTokens?: number;
   completionTokens?: number;
   billablePromptTokens?: number;
+  uncachedInputTokens?: number;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   cacheWrite5mTokens?: number;
@@ -444,6 +445,8 @@ export interface RawProviderLlmUsageInput {
   reasoningTokens?: number;
   /** True when `promptTokens` already includes `cacheReadTokens` (OpenAI-style). Defaults to true when `billablePromptTokens` is absent. */
   promptIncludesCacheRead?: boolean;
+  /** True when `promptTokens` already includes `cacheWriteTokens` (`cacheWrite5mTokens + cacheWrite1hTokens`). Defaults to false. */
+  promptIncludesCacheWrite?: boolean;
   /** True when `completionTokens` already includes `reasoningOutputTokens` (OpenAI-style). Defaults to true. */
   completionIncludesReasoning?: boolean;
   providerUsage?: Record<string, unknown>;
@@ -472,16 +475,25 @@ export function normalizeDisjointLlmUsage(raw: RawProviderLlmUsageInput): Disjoi
       : totalCacheWrite;
 
   let uncachedInputTokens: number;
-  if (typeof raw.billablePromptTokens === 'number' && Number.isFinite(raw.billablePromptTokens)) {
+  const explicitUncached = raw.uncachedInputTokens ?? nested?.uncachedInputTokens;
+  if (typeof explicitUncached === 'number' && Number.isFinite(explicitUncached)) {
+    uncachedInputTokens = safeNonNegativeInt(explicitUncached);
+  } else if (typeof raw.billablePromptTokens === 'number' && Number.isFinite(raw.billablePromptTokens)) {
     uncachedInputTokens = Math.max(0, Math.floor(raw.billablePromptTokens) - cacheWrite5mTokens - cacheWrite1hTokens);
   } else {
     const prompt = safeNonNegativeInt(raw.promptTokens);
     const includesCacheRead =
       raw.promptIncludesCacheRead ??
       (typeof nested?.promptIncludesCacheRead === 'boolean' ? nested.promptIncludesCacheRead : true);
-    uncachedInputTokens = includesCacheRead
-      ? Math.max(0, prompt - cachedReadTokens)
-      : prompt;
+    const includesCacheWrite =
+      raw.promptIncludesCacheWrite ??
+      (typeof nested?.promptIncludesCacheWrite === 'boolean' ? nested.promptIncludesCacheWrite : false);
+    uncachedInputTokens = Math.max(
+      0,
+      prompt -
+        (includesCacheRead ? cachedReadTokens : 0) -
+        (includesCacheWrite ? cacheWrite5mTokens + cacheWrite1hTokens : 0),
+    );
   }
 
   const reasoningOutputTokens = safeNonNegativeInt(
@@ -545,7 +557,7 @@ export function calculateEmbeddingChargeFromRatesFemto(
 }
 
 /**
- * Authoritative settlement cost calculator obeying ADR-0075 Rev 11 precedence:
+ * Authoritative settlement cost calculator obeying ADR-0076 Rev 11 precedence:
  *   override / config > trusted provider costUsd > builtin > fallback_max > unknown
  *
  * Returns exact `femto_usd` charge plus any verbatim `reportedProviderCostFemto`

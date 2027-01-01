@@ -9,6 +9,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { eventUsage, summarizeUsage } from '../../../src/rest/session-usage.js';
 import { CodexCliRunner } from '../../../src/backends/codex-cli-runner.js';
 import { buildCliAllowedEnv } from '../../../src/backends/env-allowlist.js';
 import { listAvailableBackends } from '../../../src/backends/registry.js';
@@ -189,6 +190,7 @@ describe('S-413.4 CodexCliRunner (deterministic mock CLI)', () => {
         setTimeout(() => process.exit(0), 30000);
       } else {
         process.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(args) } }) + '\\n');
+        console.log(JSON.stringify({ type: 'turn.completed' }));
         process.exit(0);
       }
     `);
@@ -276,6 +278,7 @@ describe('S-413.4 CodexCliRunner (deterministic mock CLI)', () => {
   });
 
   // case: S-413.4
+  // case: S-473.29
   it('ignores lifecycle/warning/unknown JSON events without leaking raw JSON and separates commentary from final_answer', async () => {
     const dir = makeTempDir('kb-mock-events-');
     const binaryPath = makeMockCliScript(dir, `
@@ -319,7 +322,7 @@ describe('S-413.4 CodexCliRunner (deterministic mock CLI)', () => {
 
     const streamed = events
       .filter((e) => e.type === 'llm:stream')
-      .map((e) => String(e.data?.delta ?? ''))
+      .map((e) => String(e.data.chunk))
       .join('');
     expect(streamed).toBe('Checking package.json.\n@kb-labs/monorepo');
     expect(streamed).not.toContain('{"type":');
@@ -355,4 +358,176 @@ describe('S-413.4 CodexCliRunner (deterministic mock CLI)', () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain('model quota exceeded');
   });
+});
+
+describe('Codex isolated Ask bridge', () => {
+  // case: S-370.108
+  // case: S-473.42
+  // case: S-413.5
+  // case: S-365.8
+  it.each(['diagnosis', 'approve', 'batch', 'decline', 'stop', 'legacy', 'unknown', 'expired', 'closed', 'progress-only'])('handles %s without granting headless write access', async scenario => {
+    const dir = makeTempDir('kb-codex-ask-');
+    const first = scenario === 'batch' ? '.kb/plugins/demo/src/page.ts' : 'one.txt';
+    const second = '.kb/plugins/demo/src/data.ts';
+    const binaryPath = makeMockCliScript(dir, `
+      import {createInterface} from 'node:readline';
+      const send = x => console.log(JSON.stringify(x));
+      if (!process.argv.includes('app-server')) process.exit(1);
+      const scenario = ${JSON.stringify(scenario)};
+      createInterface({input:process.stdin}).on('line', line => {
+        const {id,method,params,result} = JSON.parse(line);
+        if (method === 'initialize') send({id,result:{}});
+        if (method === 'thread/start') {
+          if (!params.isolatedDynamicTools || !params.ephemeral || params.dynamicTools.length !== 1) process.exit(2);
+          send({id,result:{thread:{id:'t'},isolatedDynamicTools:scenario!=='legacy'}});
+        }
+        if (method === 'turn/start') {
+          if (scenario === 'legacy') process.exit(3);
+          if (scenario === 'closed') process.exit(0);
+          send({id,result:{turn:{id:'a'}}});
+          send({id:42,method:'item/tool/call',params:{threadId:'t',turnId:'a',callId:'1',tool:scenario==='unknown'?'other':scenario==='diagnosis'?'shell_exec':'fs_write',arguments:{
+            path:${JSON.stringify(first)},content:'hi',
+            ...(scenario==='batch'?{additionalFiles:[{path:${JSON.stringify(second)},content:'text'}]}:{})
+          }}});
+        }
+        if (id===42 && result) {
+          send({method:'thread/tokenUsage/updated',params:{threadId:'t',turnId:'a',
+            tokenUsage:{total:{inputTokens:21,outputTokens:4,cachedInputTokens:0}}}});
+          send({method:'item/completed',params:{threadId:'t',turnId:'a',item:{type:'agentMessage',text:'final',phase:scenario==='progress-only'?'commentary':'final_answer'}}});
+          send({method:'turn/completed',params:{threadId:'t',turn:{status:'completed',id:'a'}}});
+        }
+      });
+    `);
+    const events: AgentEvent[] = [];
+    let writes = 0;
+    let prompts = 0;
+    const runner = new CodexCliRunner({
+      sessionId: 's1', runId: 'r1', tenantId: 'local', projectId: 'p1', userId: 'op',
+      workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
+      toolPolicyMode: 'ask', accessProfileId: 'dev', policyRevision: 1, binaryPath, timeoutMs: 3000,
+      onEvent: event => events.push(event),
+      interactive: {
+        packs: [{ id: 'core', namespace: 'core', priority: 100, version: '1', conflictPolicy: 'error', tools: [{
+          definition: { type: 'function', function: { name: 'plugin_propose_enable', description: 'propose',
+            parameters: { type: 'object', properties: {} } } },
+          capability: 'mcp_settings', execute: async () => { throw new Error('Dev cannot manage settings'); },
+        }, { definition: { type:'function', function: { name: scenario === 'diagnosis' ? 'shell_exec' : 'fs_write', description: 'write', parameters: { type: 'object', properties: {} } } },
+          capability: scenario === 'diagnosis' ? 'shell' : 'filesystem', execute: async () => {
+            if (scenario === 'diagnosis') { return { success: false, error: 'exit 127' }; }
+            writes++; return { success: true, output: 'done',
+            metadata: scenario === 'batch' ? { changeSnapshots: [
+              { filePath: first, changeSnapshot: { operation: 'write', afterContent: 'hi' } },
+              { filePath: second, changeSnapshot: { operation: 'write', beforeContent: 'old', afterContent: 'text' } },
+            ] } : { changeSnapshot: { operation: 'write', afterContent: 'hi' } } }; } }] }],
+        confirm: async request => {
+          prompts++;
+          expect(request.input.path).toBe(first);
+          if (scenario === 'stop') runner.requestStop();
+          if (scenario === 'expired') throw new Error('expired');
+          return scenario !== 'decline';
+        },
+      },
+    });
+    const result = await runner.execute('write one file');
+    const accepted = scenario === 'approve' || scenario === 'batch';
+    expect(writes).toBe(accepted || scenario === 'progress-only' ? 1 : 0);
+    expect(prompts).toBe(['legacy', 'unknown', 'closed'].includes(scenario) ? 0 : 1);
+    expect(result.success).toBe(accepted);
+    if (accepted) {
+      expect(eventUsage(events)).toEqual([expect.objectContaining({
+        granularity: 'turn', inputTokens: 21, outputTokens: 4, cachedTokens: 0, costUsd: null,
+      })]);
+    }
+    if (scenario === 'batch') {
+      expect(result.fileChanges).toMatchObject([{ filePath: first }, { filePath: second }]);
+      expect(result.filesCreated).toEqual([first]);
+      expect(result.filesModified).toEqual([second]);
+    } else if (scenario === 'approve' || scenario === 'progress-only') {
+      expect(result.fileChanges).toMatchObject([{ filePath: 'one.txt', operation: 'write', isNew: true }]);
+      expect(result.filesCreated).toEqual(['one.txt']);
+    } else {
+      expect(result.fileChanges ?? []).toHaveLength(0);
+    }
+    const end = events.find(event => event.type === 'agent:end');
+    if (scenario === 'diagnosis') {
+      expect(end?.data).toMatchObject({success: false, answer: 'final', summary: expect.stringContaining('shell_exec')});
+    } else if (!accepted) {
+      expect(end?.data).not.toHaveProperty('answer');
+    }
+    if (scenario === 'legacy') expect(result.summary).toMatch(/isolat/i);
+  });
+});
+
+// case: S-473.42
+it.each(['empty', 'text', 'answer', 'progress', 'end', 'failed', 'exit', 'ok', 'reversed'] as const)(
+  'requires a final message and a successful terminal event (%s)', async mode => {
+    const dir = makeTempDir('kb-backend-terminal-');
+    const events: AgentEvent[] = [];
+    const binaryPath = makeMockCliScript(dir, `
+      const mode = ${JSON.stringify(mode)};
+      const send = x => console.log(JSON.stringify(x));
+      if (mode === 'text') console.log('starting');
+      if (mode === 'reversed') send({ type: 'turn.completed' });
+      if (!['empty','text','end'].includes(mode)) send({ type: 'item.completed', item: {
+        type: 'agent_message', phase: mode === 'progress' ? 'commentary' : 'final_answer', text: 'message'
+      } });
+      if (mode === 'failed') send({type: 'turn.failed', error: {message: 'check interrupted'}});
+      if (['progress','end','ok','exit'].includes(mode)) send({type:'turn.completed'});
+      if (mode === 'exit') process.exitCode = 1;
+    `);
+    const runner = new CodexCliRunner({
+      sessionId: 's1', runId: 'r1', tenantId: 'local', projectId: 'p1', userId: 'op',
+      workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'plan',
+      toolPolicyMode: 'ask', accessProfileId: 'read-only', policyRevision: 1, binaryPath,
+      onEvent: e => events.push(e),
+    });
+    const result = await runner.execute('inspect');
+    expect(result.success).toBe(mode === 'ok');
+    expect(events.filter(e => e.type === 'agent:end').map(e => e.data.success)).toEqual([result.success]);
+    if (mode === 'ok') { expect(result.summary).toBe('message'); }
+    else { expect(result.error).toMatch(/final|completion|interrupted|exit/i); }
+  });
+
+// case: S-370.108
+it('attributes cumulative vendor usage to the matching resumed turn only', async () => {
+  const workingDir = makeTempDir('kb-backend-counters-');
+  const events: AgentEvent[] = [];
+  let binding: VendorSessionBinding | undefined;
+  const binaryPath = makeMockCliScript(workingDir, `
+    import fs from 'node:fs';
+    const counters = JSON.parse(fs.readFileSync(0,'utf8'));
+    const send = x => console.log(JSON.stringify(x));
+    send({type:'thread.started', thread_id:'private-thread'});
+    send({type:'item.completed', item:{type:'agent_message',text:'private-output'}});
+    send({type:'turn.completed', usage:counters});
+  `);
+  async function execute(runId: string, counters?: Record<string, number>) {
+    const runner = new CodexCliRunner({
+      sessionId: 's1', runId, tenantId: 'local', projectId: 'p1', userId: 'op',
+      workspaceId: 'checkout', workingDir, securedMode: false, mode: 'plan',
+      toolPolicyMode: 'ask', accessProfileId: 'read-only', policyRevision: 1, binaryPath,
+      onEvent: e => events.push(e), onBinding: b => { binding = b; }, existingBinding: binding,
+    });
+    const result = await runner.execute(JSON.stringify(counters ?? null));
+    expect(result.success).toBe(true);
+    return result;
+  }
+  await execute('first', { input_tokens: 100, cached_input_tokens: 30, output_tokens: 9 });
+  const next = await execute('second', { input_tokens: 150, cached_input_tokens: 65, output_tokens: 15 });
+  expect(next.tokensUsed).toBe(56);
+  const records = eventUsage(events);
+  expect(records).toHaveLength(2);
+  expect(records[1]).toMatchObject({
+    granularity: 'turn', runId: 'second', inputTokens: 50, outputTokens: 6, cachedTokens: 35, costUsd: null,
+  });
+  const usage = summarizeUsage(records);
+  expect(usage.totals).toEqual({ inputTokens: 150, outputTokens: 15, cachedTokens: 65, costUsd: null });
+  expect(JSON.stringify(usage)).not.toContain('private');
+  await execute('reset', { input_tokens: 2, output_tokens: 2 });
+  await execute('gap');
+  await execute('no-base', { input_tokens: 100, cached_input_tokens: 45, output_tokens: 20 });
+  expect(eventUsage(events).slice(2)).toEqual(['reset', 'gap', 'no-base'].map(runId => expect.objectContaining({
+    runId, inputTokens: null, cachedTokens: null, outputTokens: null,
+  })));
+  expect(summarizeUsage(eventUsage(events)).totals.inputTokens).toBeNull();
 });

@@ -257,6 +257,9 @@ scenarios:
           cwd: "${{ vars.projectAPath }}"
         expect:
           exitCode: 0
+          contains:
+            - '"adapters"'
+            - '"projectRoot"'
           jsonPath:
             ok: true
           noSecret: true
@@ -273,6 +276,9 @@ scenarios:
           cwd: "${{ vars.projectBPath }}"
         expect:
           exitCode: 0
+          contains:
+            - '"adapters"'
+            - '"projectRoot"'
           jsonPath:
             ok: true
           noSecret: true
@@ -738,6 +744,8 @@ scenarios:
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-health-project.out.projectId }}/workflow/workflows"
         expect:
           status: 200
+          contains:
+            - "${{ steps.register-health-project.out.projectId }}"
           jsonPath:
             ok: true
           notContains:
@@ -889,7 +897,9 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - "."
+            - KB Labs CLI v
+            - "Node: v"
+            - "Platform:"
           noSecret: true
       - id: lookup-a-id
         name: Read registered project A ID for MCP endpoint verification

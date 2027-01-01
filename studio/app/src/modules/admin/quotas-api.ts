@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/studio-app/modules/admin/quotas-api
  *
- * Typed API client and BigInt-safe human unit helpers for ADR-0075 (Rev 10)
+ * Typed API client and BigInt-safe human unit helpers for ADR-0076 (Rev 10)
  * hierarchical adapter quotas, presets, backtesting, boost workflows, and
  * storage cleanup.
  */
@@ -830,7 +830,7 @@ export function fetchAccountQuotas(projectId?: string): Promise<AccountQuotasRes
   return authClient.fetch<AccountQuotasResponseDto>(`/v1/account/quotas${qs}`);
 }
 
-// ── Model & Embedding Pricing Catalog (ADR-0075 Rev 11, S-488) ───────────────
+// ── Model & Embedding Pricing Catalog (ADR-0076 Rev 11, S-505) ───────────────
 
 export type PricingResourceDto = 'llm' | 'embeddings';
 export type PricingSourceDto =

@@ -62,10 +62,11 @@ export interface StatsResponse {
   };
 
   llm: {
-    calls: number;
-    inputTokens: number;
-    outputTokens: number;
-    totalTokens: number;
+    calls: number | null;
+    inputTokens: number | null;
+    cachedTokens: number | null;
+    outputTokens: number | null;
+    totalTokens: number | null;
   };
 
   tools: {
@@ -83,7 +84,7 @@ export interface StatsResponse {
   };
 
   cost: {
-    total: number;
+    total: number | null;
     currency: 'USD';
   };
 

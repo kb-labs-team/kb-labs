@@ -179,6 +179,16 @@ describe('PlanValidator', () => {
       expect(result.rubric.verification.raw).toBeLessThan(1);
     });
 
+    // case: S-473.38
+    it('does not count commands in Verification as concrete implementation steps', () => {
+      const result = validator.validate([
+        '# Plan', '## Task', 'Extract logic', '## Steps', '- Extract TOC logic into helper',
+        '- Run planning test suite', '## Verification', '- `pnpm test src/planning/plan-generator.test.ts`',
+      ].join('\n'));
+      expect(result.rubric.actionability.raw).toBe(0);
+      expect(result.passed).toBe(false);
+    });
+
     it('should return error issues for plans with no steps', () => {
       const noSteps = `# Plan
 

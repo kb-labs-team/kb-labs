@@ -94,6 +94,7 @@ import {
   registerUserAuthRoutes,
   createUserRefreshFn,
   type UserAuthServiceForRoutes,
+  type UserAuthRouteDeps,
 } from "./auth/user-routes.js";
 import type { RegistryAuthorRateLimitConfig } from "./auth/registry-author-routes.js";
 import { registerExecuteRoutes } from "./execute/routes.js";
@@ -185,6 +186,7 @@ import type { HostRoutes } from "./host-routes.js";
  * the server can start without a documentDatabase adapter (degraded mode).
  */
 export interface UserAuthServerDeps {
+  bindBuiltinMcp?: UserAuthRouteDeps['bindBuiltinMcp'];
   userAuthService: UserAuthServiceForRoutes;
   users: UsersStore;
   memberships: MembershipsStore;
@@ -859,6 +861,7 @@ export async function createServer(
           quotaEngine: sharedQuotaEngine,
           installationId: installationIdentity?.installationId,
           projectExists: userAuth.projectExists,
+          bindBuiltinMcp: userAuth.bindBuiltinMcp,
         },
       );
     }
@@ -2972,7 +2975,7 @@ export async function createServer(
       );
     }
 
-    // Shared installation-scoped PricingCatalogService (ADR-0075 Rev 11, S-488)
+    // Shared installation-scoped PricingCatalogService (ADR-0076 Rev 11, S-505)
     // Reuse sharedQuotaEngine's catalog cache instance whenever available so PUT/DELETE stay coherent.
     const quotaDocs = userAuth?.docs ?? asyncDocs;
     const effectivePricingInstallationId =
@@ -3061,7 +3064,7 @@ export async function createServer(
       },
     );
 
-    // Hierarchical Quota Governance API (ADR-0075 Rev 10)
+    // Hierarchical Quota Governance API (ADR-0076 Rev 10)
     const multiTenantHost =
       process.env.KB_MULTI_TENANT === 'true' ||
       (platformConfig?.gateway &&

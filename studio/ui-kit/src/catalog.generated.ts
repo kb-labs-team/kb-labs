@@ -3944,6 +3944,38 @@ export const uiKitCatalog: UIComponentManifest[] = [
         ]
       },
       {
+        "name": "hideAdd",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Hide the default add (+) button when variant=\"card\" with onEdit",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "tabBarExtraContent",
+        "type": "ReactNode",
+        "required": false,
+        "description": "Extra content rendered in the tab bar (e.g. actions)",
+        "kind": "node",
+        "options": []
+      },
+      {
+        "name": "tabBarStyle",
+        "type": "CSSProperties | undefined",
+        "required": false,
+        "description": "Inline style overrides for the tab bar",
+        "kind": "json",
+        "options": []
+      },
+      {
+        "name": "tabBarGutter",
+        "type": "number | undefined",
+        "required": false,
+        "description": "Gap between tabs in pixels",
+        "kind": "number",
+        "options": []
+      },
+      {
         "name": "onChange",
         "type": "((activeKey: string) => void) | undefined",
         "required": false,
@@ -4472,6 +4504,22 @@ export const uiKitCatalog: UIComponentManifest[] = [
     "description": "UIPopover component - Popover overlay",
     "source": "overlay/UIPopover.tsx",
     "props": [
+      {
+        "name": "scrollable",
+        "type": "boolean | undefined",
+        "required": false,
+        "description": "Clamp popover height to available viewport space and scroll body when overflowing. Defaults to true.",
+        "kind": "boolean",
+        "options": []
+      },
+      {
+        "name": "maxHeight",
+        "type": "string | number | undefined",
+        "required": false,
+        "description": "Optional explicit max height cap (still clamped to the visible viewport).",
+        "kind": "number",
+        "options": []
+      },
       {
         "name": "title",
         "type": "ReactNode | RenderFunction",

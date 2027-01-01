@@ -1,3 +1,4 @@
+import type { ToolRunScope } from '../contracts/tool-pack.js';
 /**
  * Tool registry for managing available tools
  */
@@ -43,7 +44,7 @@ export class ToolRegistry {
    * Returns a structured error if required args are missing/null/undefined,
    * so the agent understands what went wrong and can correct its call.
    */
-  async execute(name: string, input: Record<string, unknown>) {
+  async execute(name: string, input: Record<string, unknown>, scope?: ToolRunScope) {
     const tool = this.tools.get(name);
     if (!tool) {
       return {
@@ -69,8 +70,7 @@ export class ToolRegistry {
         success: false,
         output:
           `MISSING_REQUIRED_ARGUMENTS for tool "${name}":\n${details}\n\n` +
-          `Hint: if a string argument is missing, your response may have been cut off by the output token limit (stop_reason=max_tokens). ` +
-          `For large content, write in multiple smaller calls instead of one large call.`,
+          `Provide the required arguments and retry the call.`,
       };
     }
 
@@ -78,7 +78,7 @@ export class ToolRegistry {
       const decision = await this.authorizer(name, input);
       if (!decision.allowed) { return { success: false, output: 'Tool policy: ' + decision.reason }; }
     }
-    return tool.executor(input);
+    return scope ? tool.executor(input, scope) : tool.executor(input);
   }
 
   /**

@@ -1,5 +1,6 @@
 import type { LLMTool } from '@kb-labs/sdk';
 import { ToolCatalog, TOOL_SEARCH_DEFINITION } from '../tools/tool-catalog.js';
+import type { ResolvedTool } from '../../contracts/tool-pack.js';
 import type { ToolManager } from '../tools/tool-manager.js';
 
 /** Owns the searchable tool set and activation state for one run. */
@@ -7,8 +8,21 @@ export class RunToolLoading {
   private readonly catalog: ToolCatalog;
   private readonly baseNames: ReadonlySet<string>;
 
-  constructor(manager: ToolManager, eagerNames: readonly string[] = []) {
-    this.catalog = new ToolCatalog(manager.getTools(), { eagerNames });
+  private readonly restricted = new Map<string, string>();
+
+  constructor(
+    manager: ToolManager, eagerNames: readonly string[] = [], execute = false,
+    restriction?: (tool: ResolvedTool) => string | undefined,
+  ) {
+    const tools = manager.getTools().filter(tool => {
+      const reason = manager.discoveryDenial(tool) ?? restriction?.(tool);
+      if (!reason) { return true; }
+      this.restricted.set(tool.qualifiedName, reason);
+      return false;
+    });
+    this.catalog = new ToolCatalog(tools, {
+      eagerNames: execute ? [...eagerNames, 'fs_replace', 'fs_write'] : eagerNames,
+    });
     this.baseNames = new Set(this.catalog.getVisibleTools().map(tool => tool.qualifiedName));
     manager.register({
       id: 'tool-loading', namespace: 'tool-loading', version: '1.0.0', priority: 100,
@@ -21,10 +35,35 @@ export class RunToolLoading {
           if (typeof input.query !== 'string' || !input.query.trim()) {
             return { success: false, error: 'A nonempty query is required.' };
           }
-          return { success: true, output: JSON.stringify(this.catalog.search(input.query)) };
+          const reason = this.unavailableReason(input.query.trim());
+          if (reason) {
+            return { success: true, output: JSON.stringify({ tools: [], totalMatches: 0, hint: reason }),
+              metadata: { discoveryOnly: true } };
+          }
+          const visible = new Set(this.catalog.getVisibleTools().map(tool => tool.qualifiedName));
+          const result = this.catalog.search(input.query);
+          if (!result.totalMatches && /^[a-z0-9_-]+__[a-z0-9_-]+$/i.test(input.query.trim())) {
+            return { success: true, metadata: { missingMcpTool: true }, output: JSON.stringify({
+              ...result, hint: 'MCP tool unavailable. Check the project connection and allowed tools. Report incomplete unless another tool verifies the result.',
+            }) };
+          }
+          const match = result.tools[0];
+          if (result.totalMatches === 1 && match && !match.via && visible.has(match.name) &&
+              match.name.toLowerCase() === input.query.trim().toLowerCase()) {
+            return { success: true, output: JSON.stringify({ ...result,
+              hint: 'Schema already active. Call the tool directly next turn if permitted. Searching again cannot change permissions.',
+            }) };
+          }
+          return { success: true, output: JSON.stringify(result.totalMatches === 0
+            ? { ...result, hint: 'Try a broader query or search by capability name.' }
+            : result) };
         },
       }],
     });
+  }
+
+  unavailableReason(name: string): string | undefined {
+    return this.restricted.get(name);
   }
 
   getTools(): LLMTool[] {

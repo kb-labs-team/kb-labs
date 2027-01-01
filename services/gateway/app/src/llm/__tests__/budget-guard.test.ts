@@ -8,7 +8,7 @@ import {
   isPlatformAppRecordActive,
 } from '../budget-guard.js';
 
-describe('Gateway quota governance helpers (ADR-0075 Rev 10)', () => {
+describe('Gateway quota governance helpers (ADR-0076 Rev 10)', () => {
   it('returns undefined when no documentDatabase is provided or present on platform', () => {
     const engine = createGatewayQuotaEngine();
     expect(engine).toBeUndefined();

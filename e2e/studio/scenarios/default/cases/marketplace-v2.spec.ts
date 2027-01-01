@@ -20,6 +20,8 @@ interface InstalledPkgRecord {
   scope?: string
   enabled?: boolean
   primaryKind?: string
+  artifactSha256?: string
+  trustApprovalRequired?: boolean
 }
 
 interface TrustGrantRecord {
@@ -30,6 +32,7 @@ interface TrustGrantRecord {
   mode?: string
   version?: string
   source?: string
+  artifactSha256?: string
   permissionsFingerprint?: string
 }
 
@@ -69,7 +72,7 @@ async function findUntrustedLocalPackage(page: Page): Promise<{
 }> {
   const [platformRes, projectRes, trustRes] = await Promise.all([
     page.request.get(`${gateway}/api/v1/marketplace/packages`, { params: { scope: 'platform', kind: 'plugin' } }),
-    page.request.get(`${gateway}/api/v1/plugins`, { params: { projectId: projectAId! } }),
+    page.request.get(`${gateway}/api/v1/marketplace/packages`, { params: { scope: 'project', projectId: projectAId! } }),
     page.request.get(`${gateway}/api/v1/marketplace/trust`),
   ])
   expect(platformRes.ok()).toBeTruthy()
@@ -77,24 +80,39 @@ async function findUntrustedLocalPackage(page: Page): Promise<{
   expect(trustRes.ok()).toBeTruthy()
 
   const platformBody = await platformRes.json() as { entries?: InstalledPkgRecord[]; data?: { entries?: InstalledPkgRecord[] } }
-  const projectBody = await projectRes.json() as { data?: InstalledPkgRecord[] }
+  const projectBody = await projectRes.json() as { entries?: InstalledPkgRecord[]; data?: { entries?: InstalledPkgRecord[] } }
   const trustBody = await trustRes.json() as { data?: { grants?: TrustGrantRecord[] } }
 
   const grants = trustBody.data?.grants ?? []
-  const grantedKeys = new Set(
-    grants.map((g) => `${g.scope ?? 'platform'}:${g.projectId ?? ''}:${g.id}`),
-  )
+  const grantsByKey = new Map<string, TrustGrantRecord[]>()
+  for (const grant of grants) {
+    const key = `${grant.scope ?? 'platform'}:${grant.projectId ?? ''}:${grant.id}`
+    const existing = grantsByKey.get(key)
+    if (existing) existing.push(grant)
+    else grantsByKey.set(key, [grant])
+  }
+
+  const isUntrustedEntry = (key: string, entry: InstalledPkgRecord): boolean => {
+    if (entry.trustApprovalRequired === true) return true
+    const matchingGrants = grantsByKey.get(key) ?? []
+    if (matchingGrants.length === 0) return true
+    return !matchingGrants.some((grant) => {
+      const versionMatches = !grant.version || !entry.version || grant.version === entry.version
+      const shaMatches = !grant.artifactSha256 || !entry.artifactSha256 || grant.artifactSha256 === entry.artifactSha256
+      return versionMatches && shaMatches
+    })
+  }
 
   const candidates: Array<{ id: string; scope: 'platform' | 'project'; projectId?: string; version: string }> = []
-  for (const entry of projectBody.data ?? []) {
+  for (const entry of projectBody.entries ?? projectBody.data?.entries ?? []) {
     if (entry.scope === 'platform' || entry.source !== 'local') continue
-    if (!grantedKeys.has(`project:${projectAId}:${entry.id}`)) {
+    if (isUntrustedEntry(`project:${projectAId}:${entry.id}`, entry)) {
       candidates.push({ id: entry.id, scope: 'project', projectId: projectAId, version: entry.version ?? '0.0.0' })
     }
   }
   for (const entry of platformBody.entries ?? platformBody.data?.entries ?? []) {
     if (entry.source !== 'local') continue
-    if (!grantedKeys.has(`platform::${entry.id}`)) {
+    if (isUntrustedEntry(`platform::${entry.id}`, entry)) {
       candidates.push({ id: entry.id, scope: 'platform', version: entry.version ?? '0.0.0' })
     }
   }
@@ -648,13 +666,15 @@ test('distinguishes Official, Verified Org, Community, and Untrusted badges @S-4
   const searchInput = page.getByPlaceholder('Search packages')
 
   // Untrusted local package must show Trust required / Review required and never Official.
-  await searchInput.fill('@kb-labs/commit')
-  const commitCard = page.getByLabel('Discover packages').locator('article').filter({
-    has: page.locator('a[href*="@kb-labs/commit"], a[href*="%40kb-labs%2Fcommit"]'),
+  const untrustedTarget = await findUntrustedLocalPackage(page)
+  const encodedId = encodeURIComponent(untrustedTarget.id)
+  await searchInput.fill(untrustedTarget.id)
+  const untrustedCard = page.getByLabel('Discover packages').locator('article').filter({
+    has: page.locator(`a[href*="${untrustedTarget.id}"], a[href*="${encodedId}"]`),
   }).first()
-  await expect(commitCard).toBeVisible()
-  await expect(commitCard).toContainText(/Trust required|Review required/i)
-  await expect(commitCard).not.toContainText(/\bOfficial\b|\bVerified Org\b/i)
+  await expect(untrustedCard).toBeVisible()
+  await expect(untrustedCard).toContainText(/Trust required|Review required/i)
+  await expect(untrustedCard).not.toContainText(/\bOfficial\b|\bVerified Org\b/i)
 
   // Trusted local package must show Installed · Platform and never Official.
   await searchInput.fill('@kb-labs/agents')

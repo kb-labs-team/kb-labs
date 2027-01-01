@@ -1,7 +1,7 @@
 /**
  * @module @kb-labs/plugin-runtime/platform/quota-binding
  *
- * ADR-0075 (Rev 10) quota enforcement helpers and `ImmutableLLMExecutionBinding`.
+ * ADR-0076 (Rev 10) quota enforcement helpers and `ImmutableLLMExecutionBinding`.
  *
  * Wrapper composition order for LLM calls:
  *   1. `PermissionSpec` model allowlist checks (fail closed on `models: []`,
@@ -66,7 +66,7 @@ import { QuotasHostProxy } from '@kb-labs/core-ipc';
 import { PermissionError, type PermissionSpec } from '@kb-labs/plugin-contracts';
 import type { AdapterDescriptor } from './middleware.js';
 
-// ─── Operational default bounds (ADR-0075 §8) ────────────────────────────────
+// ─── Operational default bounds (ADR-0076 §8) ────────────────────────────────
 
 export const DEFAULT_EVENT_BUS_MAX_PAYLOAD_BYTES = 256n * 1024n; // 256 KiB
 export const DEFAULT_EVENT_BUS_PUBLISHES_PER_MIN = 600;
@@ -285,7 +285,7 @@ export interface RunWithQuotaReservationResult<T> {
 }
 
 /**
- * Execute an adapter operation under the ADR-0075 3-commit protocol:
+ * Execute an adapter operation under the ADR-0076 3-commit protocol:
  *   `admitAndReserve (tx1) -> authorizeDispatchAttempt (tx_dispatch) -> execute -> settleReservation (tx2)`.
  * Bypasses completely when `billing.fundingClass === 'platform_system'`.
  */
@@ -1032,7 +1032,7 @@ export interface ImmutableLLMExecutionBinding extends ILLM {
 }
 
 /**
- * Wrap an `ILLM` (or `ILLM & ILLMRouter`) with the full ADR-0075 Rev 10 chain.
+ * Wrap an `ILLM` (or `ILLM & ILLMRouter`) with the full ADR-0076 Rev 10 chain.
  */
 function resolveEffectiveLlmPricing(params: {
   rawAdapter: ILLM;

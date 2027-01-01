@@ -5,7 +5,7 @@
  * Model field is a tier abstraction (small/medium/large) — never a literal model name.
  * All calls go through the platform LLM chain: QueuedLLM → AnalyticsLLM → LLMRouter → adapter.
  *
- * Quota enforcement follows ADR-0075 Rev 10 via `QuotaGovernanceEngine` (`tx1` admit ->
+ * Quota enforcement follows ADR-0076 Rev 10 via `QuotaGovernanceEngine` (`tx1` admit ->
  * `tx_dispatch` authorize strictly before HTTP 200 SSE headers / upstream I/O -> settle/release).
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -437,7 +437,7 @@ export function registerLLMGatewayRoutes(
           });
 
           // Resolve authoritative PricingDecision across all candidate routing
-          // targets (ADR-0075 Rev 11, P0.2) and hold the conservative max so a
+          // targets (ADR-0076 Rev 11, P0.2) and hold the conservative max so a
           // free primary model never authorizes an unreserved paid fallback.
           const candidateModels =
             resolvedTarget.candidateModels.length > 0
@@ -1035,7 +1035,7 @@ async function handleStreamingRequest(
       choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
     });
 
-    // ADR-0075 Rev 11 (P0.6): NEVER settle UTF-8 byte counts or partial message_start usage as verified.
+    // ADR-0076 Rev 11 (P0.6): NEVER settle UTF-8 byte counts or partial message_start usage as verified.
     // Settle `verified` strictly from verified terminal `onUsage`; otherwise mark pending_reconciliation.
     if (!finalized) {
       finalized = true;

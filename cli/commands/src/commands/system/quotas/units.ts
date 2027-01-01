@@ -1,5 +1,5 @@
 /**
- * Dual-unit parsing and calm human formatting for `kb quotas` (ADR-0075 Rev 10).
+ * Dual-unit parsing and calm human formatting for `kb quotas` (ADR-0076 Rev 10).
  *
  * All USD conversions use exact `bigint` arithmetic via `@kb-labs/core-platform`
  * (`parseExactDecimalToFemtoUsd` / `FEMTO_PER_NANO` / `NANO_PER_USD`). Zero

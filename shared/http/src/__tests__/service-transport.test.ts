@@ -3,6 +3,7 @@
  * Uses a real local Fastify server — no mocks.
  */
 
+import { createServer, type Server } from 'node:http';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { HttpServiceTransport } from '../service-transport.js';
@@ -166,6 +167,93 @@ describe('call()', () => {
     await expect(
       transport.call('svc', { path: '/slow', signal: controller.signal }),
     ).rejects.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// call() response body parsing (real node:http loopback server)
+// ---------------------------------------------------------------------------
+
+describe('call() response body parsing', () => {
+  let server: Server;
+  let transport: HttpServiceTransport;
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      if (req.url === '/malformed-502') {
+        res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('<html>malformed gateway bad gateway</html>');
+        return;
+      }
+      if (req.url === '/json-200') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, id: 'journey-cron' }));
+        return;
+      }
+      if (req.url === '/empty-204') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (req.url === '/empty-502') {
+        res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = server.address() as { port: number };
+    transport = new HttpServiceTransport({
+      services: {
+        gateway: { url: `http://127.0.0.1:${addr.port}` },
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await transport.destroy();
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+  });
+
+  it('returns raw text for non-JSON HTTP 502 without double-consuming the undici body', async () => {
+    const res = await transport.call('gateway', { path: '/malformed-502' });
+    expect(res).toMatchObject({
+      ok: false,
+      statusCode: 502,
+      payload: '<html>malformed gateway bad gateway</html>',
+    });
+  });
+
+  it('parses valid JSON HTTP 200 response bodies', async () => {
+    const res = await transport.call('gateway', { path: '/json-200' });
+    expect(res).toMatchObject({
+      ok: true,
+      statusCode: 200,
+      payload: { ok: true, id: 'journey-cron' },
+    });
+  });
+
+  it('returns undefined payload for empty HTTP 204 and 502 responses', async () => {
+    const res204 = await transport.call('gateway', { path: '/empty-204' });
+    expect(res204).toMatchObject({
+      ok: true,
+      statusCode: 204,
+      payload: undefined,
+    });
+
+    const res502 = await transport.call('gateway', { path: '/empty-502' });
+    expect(res502).toMatchObject({
+      ok: false,
+      statusCode: 502,
+      payload: undefined,
+    });
   });
 });
 

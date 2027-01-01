@@ -13,10 +13,17 @@ import {
   UIInput,
   UIPage,
   UIPageHeader,
+  UISegmented,
   UISelect,
   UIStatusMark,
   UITimestamp,
 } from '@kb-labs/studio-ui-kit';
+import {
+  McpPermissionPicker,
+  filterGrantablePermissions,
+  normalizeCatalogPermissions,
+  type RawRbacCatalog,
+} from '@/modules/admin/mcp-permission-picker';
 import { useAuth } from '../auth/auth-provider';
 import { getStudioAccess } from '../auth/studio-access';
 import {
@@ -57,50 +64,10 @@ interface RoleOption {
 interface TokenProfilesResponse {
   profiles: Array<{ id: string; label: string; description?: string }>;
   roles: RoleOption[];
-}
-
-interface CatalogPermissionEntry {
-  id?: string;
-  permissionId?: string;
-  title?: string;
-}
-
-interface RawCatalogResponse {
-  platformPermissions?: CatalogPermissionEntry[];
-  plugins?: Array<{
-    pluginId: string;
-    accessPermission?: CatalogPermissionEntry;
-    accessPermissionId?: string;
-    capabilities?: CatalogPermissionEntry[];
-  }>;
+  catalog?: RawRbacCatalog;
 }
 
 type ScopeMode = 'role' | 'permissions' | 'all';
-
-function flattenCatalogPermissions(catalog: RawCatalogResponse): Array<{ value: string; label: string }> {
-  const out: Array<{ value: string; label: string }> = [];
-  const seen = new Set<string>();
-  const push = (id: string | undefined, label?: string) => {
-    if (!id || id === '*' || seen.has(id)) {
-      return;
-    }
-    seen.add(id);
-    out.push({ value: id, label: label ? `${label} (${id})` : id });
-  };
-  for (const p of catalog.platformPermissions ?? []) {
-    push(p.id ?? p.permissionId, p.title);
-  }
-  for (const plugin of catalog.plugins ?? []) {
-    push(
-      plugin.accessPermissionId ?? plugin.accessPermission?.id ?? plugin.accessPermission?.permissionId,
-      `${plugin.pluginId} access`,
-    );
-    for (const cap of plugin.capabilities ?? []) {
-      push(cap.id ?? cap.permissionId, `${plugin.pluginId}: ${cap.title ?? cap.id ?? cap.permissionId}`);
-    }
-  }
-  return out;
-}
 
 export function ApiTokensPage() {
   const { locale, t } = useLocale();
@@ -128,7 +95,18 @@ export function ApiTokensPage() {
     return t('auth.tokens.permsCount', { count }, count === 1 ? '1 perm' : '{count} perms');
   };
   const [roleOptions, setRoleOptions] = React.useState<RoleOption[]>([]);
-  const [catalogOptions, setCatalogOptions] = React.useState<Array<{ value: string; label: string }>>([]);
+  const [rawCatalog, setRawCatalog] = React.useState<RawRbacCatalog | null>(null);
+  const [catalogFromFallback, setCatalogFromFallback] = React.useState(false);
+  const catalogOptions = React.useMemo(() => {
+    if (!rawCatalog) {
+      return [];
+    }
+    const normalized = normalizeCatalogPermissions(rawCatalog, locale);
+    if (catalogFromFallback && auth.status === 'authenticated') {
+      return filterGrantablePermissions(normalized, auth.permissions);
+    }
+    return normalized;
+  }, [rawCatalog, locale, catalogFromFallback, auth]);
   const [catalogUnavailable, setCatalogUnavailable] = React.useState(false);
   const [name, setName] = React.useState('');
   const [expiresInDays, setExpiresInDays] = React.useState('');
@@ -146,29 +124,61 @@ export function ApiTokensPage() {
     : null);
 
   React.useEffect(() => {
-    void authClient.fetch<TokenProfilesResponse>('/auth/token-profiles')
-      .then((res) => {
+    let cancelled = false;
+    const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    void (async () => {
+      let receivedCatalog = false;
+      try {
+        const res = await authClient.fetch<TokenProfilesResponse>(`/auth/token-profiles${query}`);
+        if (cancelled) {
+          return;
+        }
         const list = res.roles ?? [];
         setRoleOptions(list);
-        if (list.length > 0 && !list.some((r) => r.id === selectedRoleProfile)) {
+        if (list.length > 0) {
           const viewer = list.find((r) => r.roleId === 'viewer' || r.slug === 'viewer');
-          setSelectedRoleProfile((viewer ?? list[0]!).id);
+          const fallbackId = (viewer ?? list[0]!).id;
+          setSelectedRoleProfile((prev) => (list.some((r) => r.id === prev) ? prev : fallbackId));
         }
-      })
-      .catch(() => {
+        if (res.catalog) {
+          receivedCatalog = true;
+          setRawCatalog(res.catalog);
+          setCatalogFromFallback(false);
+          setCatalogUnavailable(false);
+        }
+      } catch {
         // Roles endpoint may be unavailable in restricted contexts.
-      });
-    void authClient.fetch<RawCatalogResponse>('/v1/admin/rbac/catalog')
-      .then((catalog) => {
-        setCatalogOptions(flattenCatalogPermissions(catalog));
-        setCatalogUnavailable(false);
-      })
-      .catch(() => {
-        // Catalog may be restricted for non-admin users.
-        setCatalogUnavailable(true);
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+      }
+      if (!receivedCatalog && !cancelled) {
+        try {
+          const catalog = await authClient.fetch<RawRbacCatalog>('/v1/admin/rbac/catalog');
+          if (!cancelled) {
+            setRawCatalog(catalog);
+            setCatalogFromFallback(true);
+            setCatalogUnavailable(false);
+          }
+        } catch {
+          if (!cancelled) {
+            setCatalogUnavailable(true);
+          }
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  React.useEffect(() => {
+    const allowed = new Set(catalogOptions.map((opt) => opt.value));
+    setSelectedPermissions((prev) => {
+      if (prev.length === 0) {
+        return prev;
+      }
+      const pruned = prev.filter((perm) => allowed.has(perm));
+      return pruned.length === prev.length ? prev : pruned;
+    });
+  }, [catalogOptions]);
 
   const create = async () => {
     if (!name.trim()) {
@@ -251,7 +261,15 @@ export function ApiTokensPage() {
         className={styles.tokenCreateCard}
         footer={
           <div className={styles.tokenFormFooterRow}>
-            {access.canViewRoles ? (
+            {scopeMode === 'permissions' && selectedPermissions.length === 0 ? (
+              <p className={styles.tokenFormHint}>
+                {t('auth.tokens.selectAtLeastOnePerm', undefined, 'Select at least one permission to continue.')}
+              </p>
+            ) : scopeMode === 'all' ? (
+              <p className={styles.tokenFormHint}>
+                {t('auth.tokens.scopeAllHint', undefined, 'Token inherits all of your permissions in the selected scope.')}
+              </p>
+            ) : access.canViewRoles ? (
               <p className={styles.tokenFormHint}>
                 {t('auth.tokens.manageRolesHint', undefined, 'Need a custom permission bundle?')}{' '}
                 <Link to="/admin/roles" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>
@@ -261,7 +279,11 @@ export function ApiTokensPage() {
             ) : <span />}
             <UIButton
               variant="primary"
-              disabled={!name.trim() || createTokenMutation.isPending}
+              disabled={
+                !name.trim()
+                || (scopeMode === 'permissions' && selectedPermissions.length === 0)
+                || createTokenMutation.isPending
+              }
               loading={createTokenMutation.isPending}
               onClick={() => void create()}
             >
@@ -294,18 +316,18 @@ export function ApiTokensPage() {
             />
           </UIField>
 
-          <UIField label={t('auth.tokens.scopeModeLabel', undefined, 'Permissions')} htmlFor="api-token-scope-mode">
-            <UISelect
-              id="api-token-scope-mode"
-              style={{ width: '100%' }}
-              value={scopeMode}
-              onChange={(value) => setScopeMode((value as ScopeMode) ?? 'role')}
-              options={[
-                { value: 'role', label: t('auth.tokens.modeRole', undefined, 'By role') },
-                { value: 'permissions', label: t('auth.tokens.modePermissions', undefined, 'Custom permissions') },
-                { value: 'all', label: t('auth.tokens.modeAll', undefined, 'Full access') },
-              ]}
-            />
+          <UIField label={t('auth.tokens.scopeModeLabel', undefined, 'Permissions')}>
+            <div className={styles.segmentedScroll}>
+              <UISegmented
+                value={scopeMode}
+                onChange={(value) => setScopeMode(value as ScopeMode)}
+                options={[
+                  { value: 'role', label: t('auth.tokens.modeRole', undefined, 'By role') },
+                  { value: 'permissions', label: t('auth.tokens.modePermissionsShort', undefined, 'Custom') },
+                  { value: 'all', label: t('auth.tokens.modeAllShort', undefined, 'Full access') },
+                ]}
+              />
+            </div>
           </UIField>
 
           {scopeMode === 'role' && (
@@ -330,24 +352,21 @@ export function ApiTokensPage() {
 
           {scopeMode === 'permissions' && (
             <div className={styles.tokenFormSpanFull}>
-              <UIField label={t('auth.tokens.permissionsLabel', undefined, 'Explicit permissions')} htmlFor="api-token-permissions">
+              <UIField label={t('auth.tokens.permissionsLabel', undefined, 'Allowed permissions')}>
                 {catalogUnavailable ? (
-                  <p className={styles.hint}>
-                    {t(
+                  <UIAlert
+                    variant="info"
+                    message={t(
                       'auth.tokens.catalogUnavailable',
                       undefined,
                       "Individual permission selection isn't available for this account. Choose a role instead.",
                     )}
-                  </p>
+                  />
                 ) : (
-                  <UISelect
-                    id="api-token-permissions"
-                    mode="multiple"
-                    style={{ width: '100%' }}
-                    placeholder={t('auth.tokens.permissionsPlaceholder', undefined, 'Select permissions from catalog')}
-                    value={selectedPermissions}
-                    onChange={(value) => setSelectedPermissions(Array.isArray(value) ? value.map(String) : [])}
+                  <McpPermissionPicker
                     options={catalogOptions}
+                    selected={selectedPermissions}
+                    onChange={setSelectedPermissions}
                   />
                 )}
               </UIField>

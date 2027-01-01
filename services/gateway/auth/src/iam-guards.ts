@@ -816,7 +816,7 @@ export async function assertIamImpactAllowed<TResult = void>(
 
 /**
  * Optional host-level installation operator flag attached on multi-tenant
- * installations (ADR-0075 §8). Intentionally outside tenant `PERMISSIONS`
+ * installations (ADR-0076 §8). Intentionally outside tenant `PERMISSIONS`
  * and never conferred by `system:owner` wildcard `'*'`.
  */
 export type InstallationOperatorCandidate = AuthenticatedPrincipal & {
@@ -893,7 +893,7 @@ function isListedInInstallationOperatorIds(
 
 /**
  * Independent host-level installation operator check evaluated BEFORE tenant
- * wildcard `'*'` matching (ADR-0075 §8).
+ * wildcard `'*'` matching (ADR-0076 §8).
  *
  * - Always denies non-human/machine principals (`pat`, `platform-app`,
  *   `host-runner`, `automation`, `machine`) and callers lacking human assurance.
@@ -954,7 +954,7 @@ export function isInstallationOperator(
 
 /**
  * Enforce independent host-level installation operator authority before any
- * tenant wildcard `'*'` matching (ADR-0075 §8). Throws `403 KB_AUTH_FORBIDDEN`
+ * tenant wildcard `'*'` matching (ADR-0076 §8). Throws `403 KB_AUTH_FORBIDDEN`
  * when denied.
  */
 export function requireInstallationOperator(
@@ -979,7 +979,7 @@ export function requireInstallationOperator(
 
 /**
  * Evaluate project Storage Cleanup access strictly from effective PDP
- * permissions on `:projectId` (ADR-0075 Rev 10 §8), never from role slugs alone.
+ * permissions on `:projectId` (ADR-0076 Rev 10 §8), never from role slugs alone.
  *
  * - `canViewBreakdown`: effective `projects:read` OR `quotas:read` (`quotas:write` alone -> `false`)
  * - `canDeletePrefixes`: effective `projects:write` (`quotas:write` alone or `viewer` -> `false`;

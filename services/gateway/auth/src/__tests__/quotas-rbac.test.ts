@@ -44,7 +44,7 @@ function expectForbidden(fn: () => void): void {
   }
 }
 
-describe('ADR-0075 Quotas RBAC, Installation Operator Guard, and Storage Cleanup Matrix', () => {
+describe('ADR-0076 Quotas RBAC, Installation Operator Guard, and Storage Cleanup Matrix', () => {
   let docs: IDocumentDatabase;
   let now: number;
   let users: UsersStore;
@@ -118,7 +118,7 @@ describe('ADR-0075 Quotas RBAC, Installation Operator Guard, and Storage Cleanup
         { bumpRevision: false },
       );
 
-      // Simulate pre-ADR-0075 built-in roles missing quotas:read and quotas:write
+      // Simulate pre-ADR-0076 built-in roles missing quotas:read and quotas:write
       const orgAdminBefore = (await roles.getRole(TENANT, BUILTIN_ROLE_IDS.ORG_ADMIN))!;
       const projectAdminBefore = (await roles.getRole(TENANT, BUILTIN_ROLE_IDS.PROJECT_ADMIN))!;
       await roles.updateRole(
@@ -462,7 +462,7 @@ describe('ADR-0075 Quotas RBAC, Installation Operator Guard, and Storage Cleanup
   });
 
   describe('evaluateStorageCleanupAccess effective PDP matrix', () => {
-    it('matches exact ADR-0075 Rev 10 matrix across direct and PDP-evaluated project scopes', async () => {
+    it('matches exact ADR-0076 Rev 10 matrix across direct and PDP-evaluated project scopes', async () => {
       // Direct permission-set checks
       expect(
         evaluateStorageCleanupAccess({ effectivePermissions: [PERMISSIONS.QUOTAS_WRITE] }),

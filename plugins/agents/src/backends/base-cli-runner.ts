@@ -11,6 +11,7 @@
  *  - Workspace- and identity-bound `vendorSessionId` validation before `--resume`.
  */
 
+import { turnDelta, type VendorUsage } from './usage.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { constants as fsConstants, accessSync, realpathSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
@@ -19,6 +20,7 @@ import type { IAgentRunner } from '../sdk/index.js';
 import type { TaskResult } from '../contracts/index.js';
 import { buildCliAllowedEnv } from './env-allowlist.js';
 import { StreamingSecretRedactor, redactSecrets } from './redactor.js';
+import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
 import type {
   AgentBackendCapabilities,
   CliRunnerConfig,
@@ -28,6 +30,7 @@ import type {
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 const STOP_GRACE_MS = 1500;
 const MAX_LINE_BYTES = 1024 * 1024;
+const MAX_STDERR_BYTES = 64 * 1024;
 
 export function findExecutableOnPath(binaryName: string, pathEnv = process.env.PATH ?? ''): string | null {
   if (isAbsolute(binaryName)) {
@@ -121,8 +124,9 @@ export interface ParsedVendorEvent {
   readonly toolStart?: { name: string; input: Record<string, unknown> };
   readonly toolEnd?: { name: string; output: string; success: boolean };
   readonly summary?: string;
+  readonly turn?: 'started' | 'completed';
   readonly error?: string;
-  readonly usage?: { inputTokens?: number; outputTokens?: number };
+  readonly cumulativeUsage?: VendorUsage;
 }
 
 export abstract class BaseCliAgentRunner implements IAgentRunner {
@@ -130,8 +134,8 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
   abstract readonly capabilities: AgentBackendCapabilities;
   protected abstract readonly defaultBinaryName: string;
 
-  private child: ChildProcess | null = null;
-  private stopped = false;
+  protected child: ChildProcess | null = null;
+  protected stopped = false;
 
   constructor(protected readonly config: CliRunnerConfig) {}
 
@@ -142,13 +146,22 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
 
   protected abstract parseJsonLine(line: string): ParsedVendorEvent | null;
 
+  /** Override when a vendor expects structured stdin (e.g. NDJSON). */
+  protected formatStdinPrompt(prompt: string): string {
+    return prompt;
+  }
+
   requestStop(): void {
     this.stopped = true;
+    this.terminateChild();
+  }
+
+  protected terminateChild(): void {
     const proc = this.child;
     if (!proc || proc.pid === undefined || proc.exitCode !== null) { return; }
     this.killProcessGroup(proc.pid, 'SIGTERM');
     const timer = setTimeout(() => {
-      if (proc.exitCode === null) {
+      if (proc.exitCode === null && proc.signalCode === null) {
         this.killProcessGroup(proc.pid!, 'SIGKILL');
       }
     }, STOP_GRACE_MS);
@@ -171,7 +184,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
     }
   }
 
-  private resolveExecutable(): string {
+  protected resolveExecutable(): string {
     const requested = this.config.binaryPath ?? this.defaultBinaryName;
     const found = findExecutableOnPath(requested);
     if (!found) {
@@ -205,7 +218,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
       ? `${this.config.systemInstructions}\n\n---\n\n${task}`
       : task;
 
-    const emit = (type: string, data: Record<string, unknown>) => {
+    const emit = (type: string, data: Record<string, unknown>, usage?: VendorUsage) => {
       this.config.onEvent?.({
         type: type as never,
         timestamp: new Date().toISOString(),
@@ -213,7 +226,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         sessionId: this.config.sessionId,
         runId: this.config.runId,
         data,
-        metadata: { backendId: this.capabilities.id },
+        metadata: { backendId: this.capabilities.id, ...(usage ? { usage } : {}) },
       });
     };
 
@@ -221,13 +234,15 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
 
     const stdoutRedactor = new StreamingSecretRedactor();
     const stderrRedactor = new StreamingSecretRedactor();
+    const textDeltaRedactor = new StreamingSecretRedactor();
     let lineRemainder = '';
-    let accumulatedText = '';
+    let completed = false;
     let finalSummary = '';
     let lastError = '';
-    let hadVendorError = false;
+    let vendorError = '';
     let capturedVendorSessionId = validBinding?.vendorSessionId;
-    let totalTokens = 0;
+    let initialVendorSessionId: string | undefined;
+    let cumulativeUsage: VendorUsage | undefined;
 
     const handleRedactedStdout = (chunk: string) => {
       lineRemainder += chunk;
@@ -239,20 +254,23 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         const trimmed = rawLine.trim();
         if (!trimmed) { continue; }
         const parsed = this.parseJsonLine(trimmed);
-        if (!parsed) {
-          accumulatedText += trimmed + '\n';
-          emit('llm:stream', { content: trimmed + '\n', delta: trimmed + '\n' });
-          continue;
-        }
-        if (parsed.ignore) {
-          continue;
+        if (!parsed || parsed.ignore) { continue; }
+        if (parsed.turn === 'started') {
+          completed = false;
+          cumulativeUsage = undefined;
+          finalSummary = '';
         }
         if (parsed.vendorSessionId) {
+          if (!initialVendorSessionId) {
+            initialVendorSessionId = parsed.vendorSessionId;
+          }
           capturedVendorSessionId = parsed.vendorSessionId;
         }
         if (parsed.textDelta) {
-          accumulatedText += parsed.textDelta;
-          emit('llm:stream', { content: parsed.textDelta, delta: parsed.textDelta });
+          const safeDelta = textDeltaRedactor.push(parsed.textDelta);
+          if (safeDelta) {
+            emit('llm:stream', { chunk: safeDelta });
+          }
         }
         if (parsed.toolStart) {
           emit('tool:start', { toolName: parsed.toolStart.name, input: parsed.toolStart.input });
@@ -264,16 +282,20 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
             success: parsed.toolEnd.success,
           });
         }
-        if (parsed.summary) {
+        if (parsed.summary !== undefined) {
+          completed = false;
           finalSummary = parsed.summary;
         }
-        if (parsed.error) {
-          hadVendorError = true;
-          lastError = parsed.error;
+        if (parsed.error !== undefined) {
+          vendorError = parsed.error.trim() || 'CLI backend reported an error.';
         }
-        if (parsed.usage) {
-          totalTokens += (parsed.usage.inputTokens ?? 0) + (parsed.usage.outputTokens ?? 0);
+        if (parsed.turn === 'completed') {
+          completed = true;
+          cumulativeUsage = parsed.cumulativeUsage;
         }
+      }
+      if (lineRemainder.length > MAX_LINE_BYTES) {
+        lineRemainder = lineRemainder.slice(0, MAX_LINE_BYTES);
       }
     };
 
@@ -304,23 +326,14 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
       });
       child.stderr?.on('data', (chunk: string) => {
         const redacted = stderrRedactor.push(chunk);
-        if (redacted) { lastError += redacted; }
+        if (redacted && lastError.length < MAX_STDERR_BYTES) {
+          lastError += redacted.slice(0, MAX_STDERR_BYTES - lastError.length);
+        }
       });
 
-      child.on('error', (err) => {
-        clearTimeout(timer);
-        this.child = null;
-        const message = redactSecrets(err.message);
-        emit('agent:end', { success: false, summary: message });
-        resolve({
-          success: false,
-          summary: message,
-          iterations: 1,
-          tokensUsed: totalTokens,
-          durationMs: Date.now() - startedAt,
-          error: message,
-        });
-      });
+      // Node emits close after a spawn error. Publish the outcome only once.
+      child.on('error', err => { vendorError = redactSecrets(err.message); });
+      child.stdin?.on('error', err => { vendorError ||= redactSecrets(err.message); });
 
       child.on('close', (code, signal) => {
         clearTimeout(timer);
@@ -328,10 +341,50 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         const tailOut = stdoutRedactor.flush();
         if (tailOut) { handleRedactedStdout(tailOut + '\n'); }
         else if (lineRemainder.trim()) { handleRedactedStdout('\n'); }
+        const tailDelta = textDeltaRedactor.flush();
+        if (tailDelta) { emit('llm:stream', { chunk: tailDelta }); }
         const tailErr = stderrRedactor.flush();
-        if (tailErr) { lastError += tailErr; }
+        if (tailErr && lastError.length < MAX_STDERR_BYTES) {
+          lastError += tailErr.slice(0, MAX_STDERR_BYTES - lastError.length);
+        }
 
-        if (capturedVendorSessionId) {
+        const isTurnUsage = this.capabilities.usageSemantics === 'turn';
+        const usage = isTurnUsage
+          ? (cumulativeUsage ?? {})
+          : (validBinding && validBinding.vendorSessionId === capturedVendorSessionId
+            ? turnDelta(cumulativeUsage ?? {}, validBinding.cumulativeUsage ?? {})
+            : cumulativeUsage ?? {});
+        const totalTokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+        if (typeof usage.inputTokens === 'number' && usage.inputTokens >= 0) {
+          void saveContextSnapshot(this.config.sessionStorageDir ?? this.config.workingDir, this.config.sessionId, {
+            id: `ctx-${vendorId}-${Date.now()}`,
+            runId: this.config.runId,
+            iteration: 1,
+            timestamp: new Date().toISOString(),
+            modelWindowTokens: this.config.contextWindow ?? null,
+            summaryThroughSequence: 0,
+            sources: [{
+              kind: 'other',
+              name: this.config.model ? `${this.capabilities.label} (${this.config.model})` : this.capabilities.label,
+              tokens: usage.inputTokens,
+            }],
+            totalTokens: usage.inputTokens,
+            cache: {
+              status: 'reported',
+              inputTokens: usage.inputTokens,
+              ...(typeof usage.cachedInputTokens === 'number' ? { cachedTokens: usage.cachedInputTokens } : {}),
+            },
+          }).catch(() => undefined);
+        }
+
+        const failure = timedOut ? 'CLI backend timed out.'
+          : this.stopped ? 'Run stopped.'
+          : vendorError || (code !== 0 ? `CLI exited with code ${code ?? signal ?? 'unknown'}. ${lastError.trim()}`.trim()
+          : !finalSummary.trim() ? 'CLI did not return a final answer.'
+          : !completed ? 'CLI closed without a completion event.' : '');
+        const success = !failure;
+        const bindingConsistent = !initialVendorSessionId || !capturedVendorSessionId || initialVendorSessionId === capturedVendorSessionId;
+        if (success && capturedVendorSessionId && bindingConsistent) {
           this.config.onBinding?.({
             tenantId: this.config.tenantId,
             projectId: this.config.projectId,
@@ -339,30 +392,28 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
             sessionId: this.config.sessionId,
             vendorId,
             vendorSessionId: capturedVendorSessionId,
+            ...(isTurnUsage ? {} : { cumulativeUsage }),
             workspaceId: this.config.workspaceId,
             canonicalCwd,
             profileId: this.config.accessProfileId,
             policyRevision: this.config.policyRevision,
           });
         }
-
-        const success = !this.stopped && !timedOut && !hadVendorError && code === 0 && !lastError.includes('fatal:');
-        const summary = finalSummary
-          || accumulatedText.trim()
-          || (this.stopped ? 'Run stopped.' : timedOut ? 'CLI backend timed out.' : lastError.trim() || `CLI exited with code ${code ?? signal ?? 'unknown'}.`);
-        emit('agent:end', { success, summary, tokensUsed: totalTokens });
+        const summary = failure || finalSummary;
+        emit('agent:end', { success, summary, tokensUsed: totalTokens }, usage);
         resolve({
           success,
           summary,
           iterations: 1,
           tokensUsed: totalTokens,
-          durationMs: Date.now() - startedAt,
+          filesCreated: [], filesModified: [], filesRead: [],
+          metrics: { durationMs: Date.now() - startedAt },
           ...(success ? {} : { error: summary }),
         });
       });
 
       // Deliver prompt strictly via stdin (never argv).
-      child.stdin?.end(prompt, 'utf8');
+      child.stdin?.end(this.formatStdinPrompt(prompt), 'utf8');
     });
   }
 }

@@ -2,11 +2,14 @@ package diag
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -23,11 +26,21 @@ const (
 	// DefaultResidueTailBytes limits host-residue.log copied into a bundle.
 	DefaultResidueTailBytes int64 = 64 * 1024
 
+	// DefaultCorrelationQueryTimeout bounds the best-effort `kb logs query` call.
+	DefaultCorrelationQueryTimeout = 5 * time.Second
+
+	// MaxWorkerLogFiles caps per-project/runtime worker log files copied per bundle.
+	MaxWorkerLogFiles = 10
+
 	// MaxLogLineBytes allows large structured JSON log lines when scanning.
 	MaxLogLineBytes = 4 * 1024 * 1024
 )
 
-var nonSlugCharsRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+var (
+	nonSlugCharsRe        = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+	correlationIDProseRe  = regexp.MustCompile(`(?i)correlation\s+id\s*:\s*([A-Za-z0-9._:-]+)`)
+	correlationIDJSONRe   = regexp.MustCompile(`"correlationId"\s*:\s*"([A-Za-z0-9._:-]+)"`)
+)
 
 // InvocationRecord describes one subprocess call recorded during a step.
 type InvocationRecord struct {
@@ -61,6 +74,7 @@ type BundleInput struct {
 	Env             map[string]string
 	ExtraSecrets    []string
 	ResidueTailSize int64
+	KBBin           string
 }
 
 // Summary is written to summary.json inside each diagnostic bundle.
@@ -157,12 +171,22 @@ func WriteBundle(in BundleInput) (string, Summary, error) {
 		}
 
 		residuePath := filepath.Join(in.HostStateDir, "host.log")
+		if _, statErr := os.Stat(residuePath); os.IsNotExist(statErr) && in.Env != nil {
+			if alt := strings.TrimSpace(in.Env["KB_HOST_STDOUT_LOG"]); alt != "" {
+				residuePath = alt
+			}
+		}
 		if data, readErr := readTail(residuePath, tailLimit); readErr == nil && len(data) > 0 {
 			redacted := RedactText(string(data), in.Env, in.ExtraSecrets...)
 			if err := writeFileAtomic(filepath.Join(dir, "host-residue.log"), []byte(redacted), 0o600); err != nil {
 				return "", Summary{}, err
 			}
 			artifacts = append(artifacts, "host-residue.log")
+		}
+
+		workerArtifacts, wErr := copyWorkerLogs(dir, in.HostStateDir, tailLimit, in.Env, in.ExtraSecrets)
+		if wErr == nil && len(workerArtifacts) > 0 {
+			artifacts = append(artifacts, workerArtifacts...)
 		}
 	}
 
@@ -211,6 +235,13 @@ func WriteBundle(in BundleInput) (string, Summary, error) {
 	status := in.Status
 	if status == "" {
 		status = "FAIL"
+	}
+	if status == "FAIL" {
+		if corrID := extractUnexpectedCorrelationID(in.ErrorMessage, in.Invocations); corrID != "" {
+			if corrArt, cErr := captureCorrelationLogs(dir, corrID, in); cErr == nil && corrArt != "" {
+				artifacts = append(artifacts, corrArt)
+			}
+		}
 	}
 	artifacts = append([]string{"summary.json"}, artifacts...)
 	summary := Summary{
@@ -458,4 +489,186 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmpName, path)
+}
+
+func extractUnexpectedCorrelationID(errorMessage string, invocations []InvocationRecord) string {
+	candidates := make([]string, 0, 1+len(invocations)*3)
+	if strings.TrimSpace(errorMessage) != "" {
+		candidates = append(candidates, errorMessage)
+	}
+	for i := len(invocations) - 1; i >= 0; i-- {
+		inv := invocations[i]
+		if strings.TrimSpace(inv.Error) != "" {
+			candidates = append(candidates, inv.Error)
+		}
+		if strings.TrimSpace(inv.Stderr) != "" {
+			candidates = append(candidates, inv.Stderr)
+		}
+		if strings.TrimSpace(inv.Stdout) != "" {
+			candidates = append(candidates, inv.Stdout)
+		}
+	}
+	hasUnexpected := false
+	for _, text := range candidates {
+		if strings.Contains(text, "KB_RUNTIME_UNEXPECTED") {
+			hasUnexpected = true
+			if id := findCorrelationID(text); id != "" {
+				return id
+			}
+		}
+	}
+	if !hasUnexpected {
+		return ""
+	}
+	for _, text := range candidates {
+		if id := findCorrelationID(text); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+func findCorrelationID(text string) string {
+	for _, re := range []*regexp.Regexp{correlationIDJSONRe, correlationIDProseRe} {
+		match := re.FindStringSubmatch(text)
+		if len(match) < 2 {
+			continue
+		}
+		id := strings.TrimRight(strings.TrimSpace(match[1]), ".:,;")
+		if id == "" || len(id) > 128 || strings.HasPrefix(id, "-") {
+			continue
+		}
+		return id
+	}
+	return ""
+}
+
+func resolveDiagKBBin(in BundleInput) string {
+	if bin := strings.TrimSpace(in.KBBin); bin != "" {
+		return bin
+	}
+	if in.Env != nil {
+		if bin := strings.TrimSpace(in.Env["KB_JOURNEY_CLI_PATH"]); bin != "" {
+			return bin
+		}
+		if bin := strings.TrimSpace(in.Env["KB_BIN"]); bin != "" {
+			return bin
+		}
+	}
+	return "kb"
+}
+
+func mergeDiagEnv(base []string, overrides map[string]string) []string {
+	merged := make(map[string]string, len(base)+len(overrides))
+	for _, entry := range base {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			merged[k] = v
+		}
+	}
+	for k, v := range overrides {
+		merged[k] = v
+	}
+	out := make([]string, 0, len(merged))
+	for k, v := range merged {
+		out = append(out, k+"="+v)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func captureCorrelationLogs(bundleDir, corrID string, in BundleInput) (string, error) {
+	kbBin := resolveDiagKBBin(in)
+	if _, err := exec.LookPath(kbBin); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultCorrelationQueryTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, kbBin, "logs", "query", "--correlation-id", corrID, "--json")
+	cmd.Env = mergeDiagEnv(os.Environ(), in.Env)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	runErr := cmd.Run()
+	raw := strings.TrimSpace(stdout.String())
+	if raw == "" {
+		if runErr == nil {
+			return "", nil
+		}
+		errMsg := strings.TrimSpace(stderr.String())
+		if errMsg == "" {
+			errMsg = runErr.Error()
+		}
+		fallback, mErr := json.MarshalIndent(map[string]any{
+			"correlationId": corrID,
+			"error":         RedactText(errMsg, in.Env, in.ExtraSecrets...),
+		}, "", "  ")
+		if mErr != nil {
+			return "", mErr
+		}
+		raw = string(fallback)
+	}
+	redacted := RedactText(raw, in.Env, in.ExtraSecrets...)
+	const name = "correlation-logs.json"
+	if err := writeFileAtomic(filepath.Join(bundleDir, name), []byte(redacted+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+func copyWorkerLogs(bundleDir, hostStateDir string, tailLimit int64, env map[string]string, extraSecrets []string) ([]string, error) {
+	patterns := []string{
+		filepath.Join(hostStateDir, "prj_*", "logs", "*.log"),
+		filepath.Join(hostStateDir, "kb-project-runtime*.log"),
+	}
+	seen := make(map[string]struct{})
+	var paths []string
+	for _, pat := range patterns {
+		matches, err := filepath.Glob(pat)
+		if err != nil {
+			continue
+		}
+		for _, m := range matches {
+			cleaned := filepath.Clean(m)
+			if _, ok := seen[cleaned]; ok {
+				continue
+			}
+			info, statErr := os.Stat(cleaned)
+			if statErr != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			seen[cleaned] = struct{}{}
+			paths = append(paths, cleaned)
+		}
+	}
+	sort.Strings(paths)
+	if len(paths) > MaxWorkerLogFiles {
+		paths = paths[:MaxWorkerLogFiles]
+	}
+	artifacts := make([]string, 0, len(paths))
+	usedNames := make(map[string]struct{}, len(paths))
+	for _, src := range paths {
+		data, readErr := readTail(src, tailLimit)
+		if readErr != nil || len(data) == 0 {
+			continue
+		}
+		rel, relErr := filepath.Rel(hostStateDir, src)
+		if relErr != nil || strings.HasPrefix(rel, "..") {
+			rel = filepath.Base(src)
+		}
+		slug := SanitizeSlug(rel)
+		if !strings.HasSuffix(strings.ToLower(slug), ".log") {
+			slug += ".log"
+		}
+		name := "worker-" + slug
+		if _, dup := usedNames[name]; dup {
+			continue
+		}
+		usedNames[name] = struct{}{}
+		redacted := RedactText(string(data), env, extraSecrets...)
+		if err := writeFileAtomic(filepath.Join(bundleDir, name), []byte(redacted), 0o600); err != nil {
+			return artifacts, err
+		}
+		artifacts = append(artifacts, name)
+	}
+	return artifacts, nil
 }

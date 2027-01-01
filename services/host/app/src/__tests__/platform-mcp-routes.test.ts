@@ -353,6 +353,41 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
     }
   });
 
+  // case: S-374.18
+  it.each([401, 403])('reports upstream HTTP %i without expiring the Studio session or exposing response details', async (status) => {
+    const { app } = await setupHost({ authEnabled: false });
+    const http = await import('node:http');
+    const server = http.createServer((_req, res) => {
+      res.writeHead(status, { 'content-type': 'text/plain', 'www-authenticate': 'Bearer secret-challenge' });
+      res.end('secret-upstream-response');
+    });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') { throw new Error('No address'); }
+    try {
+      const result = await app.inject({
+        method: 'POST',
+        url: '/api/v1/platform/mcp/test',
+        headers: { origin: 'http://localhost' },
+        payload: {
+          scope: 'platform',
+          config: {
+            id: 'auth-test', name: 'Auth test', transport: 'http',
+            url: `http://127.0.0.1:${addr.port}/mcp`, enabled: false, allowedTools: [],
+          },
+        },
+      });
+      expect(result.statusCode).toBe(503);
+      expect(result.json().error.code).toBe('KB_SERVICE_UNAVAILABLE');
+      expect(result.json().error.message).toMatch(/authorize.*MCP|MCP.*permissions/i);
+      expect(result.body).not.toContain('secret-upstream-response');
+      expect(result.body).not.toContain('secret-challenge');
+    } finally {
+      await app.close();
+      await new Promise<void>((resolve) => { server.close(() => resolve()); });
+    }
+  });
+
   it('paginates tools/list cursors and isolates stdio env from Host secrets', async () => {
     const { app } = await setupHost({ authEnabled: false });
     const http = await import('node:http');
@@ -592,6 +627,10 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
       expect(listEnabled.json().data.inheritedPlatformServers).toBeUndefined();
       expect(listEnabled.json().data.effectiveServers).toBeUndefined();
       expect(listEnabled.json().data.sharedServerIds).toContain('shared-docs');
+      expect(listEnabled.json().data.canMintTokens).toBe(true);
+      if (listEnabled.json().data.builtin) {
+        expect(listEnabled.json().data.builtin.url).toContain(`/api/v1/projects/${projectId}/mcp`);
+      }
 
       // P1 #1: Personal connections cannot reference host environment variables or header refs
       const secretRefBlocked = await app.inject({
@@ -2200,4 +2239,39 @@ describe('createPlatformMcpRoutes (ADR-0067)', () => {
     );
     await expect(service.approve(proposal.proposalId, 'owner-1')).rejects.toThrow(/allowedRemoteDomains/i);
   });
+});
+
+// case: S-374.19
+it('binds only the saved project endpoint and isolates grants from edits, removal and other projects', async () => {
+  const { LocalBuiltinAccess } = await import('../local-builtin-access.js');
+  const { McpTokenVault } = await import('../mcp-token-vault.js');
+  const platformRoot = await makeTempDir();
+  const projectId = 'prj_0123456789abcdef';
+  const origin = 'http://127.0.0.1:4020';
+  const server = {
+    id: 'kb-labs', name: 'KB Labs', transport: 'http' as const, enabled: true,
+    url: origin + '/api/v1/projects/' + projectId + '/mcp', allowedTools: [],
+  };
+  const vault = new McpTokenVault({ platformRoot, securedMode: false, env: {} });
+  let saved = false;
+  const revoked: string[] = [];
+  const access = new LocalBuiltinAccess(vault, () => origin, async () => saved ? [server] : [],
+    async id => { revoked.push(id); });
+  const input = { projectId, token: 'test-value', tokenId: 'test-id', expiresAt: Date.now() + 120000 };
+  await expect(access.bind(input)).rejects.toThrow();
+  saved = true;
+  await access.bind(input);
+  const local = { kind: 'local', tenantId: 'local', userId: 'local-admin',
+    principalId: 'local-admin', assurance: 'none' } as const;
+  expect(await access.token(local, projectId, { ...server, allowedTools: ['one'] })).toBe(input.token);
+  expect(await access.token(local, projectId, { ...server, url: origin + '/elsewhere' })).toBeNull();
+  expect(await access.token(local, projectId, { ...server, headerRefs: { X: '${SOME_REF}' } })).toBeNull();
+  expect(await access.token(local, 'prj_2222222222222222', server)).toBeNull();
+  expect(await access.token({ ...local, tenantId: 'foreign' }, projectId, server)).toBeNull();
+  await expect(access.token(local, projectId, { ...server, auth: { type: 'none' } })).resolves.toBe(input.token);
+  await access.bind({ ...input, tokenId: 'replacement' });
+  expect(revoked).toEqual(['test-id']);
+  await access.disconnect(projectId);
+  expect(revoked).toEqual(['test-id', 'replacement']);
+  expect(await access.token(local, projectId, server)).toBeNull();
 });

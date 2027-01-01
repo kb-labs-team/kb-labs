@@ -1,7 +1,7 @@
 import { defineHandler, type PluginContextV3, type RestInput } from '@kb-labs/sdk';
 import { createProjectSessionManager } from '../../core/index.js';
 import { SessionControls } from '../session-controls.js';
-import { DEFAULT_MODEL_SETTINGS, resolveModelSettings } from '../model-routing.js';
+import { DEFAULT_MODEL_SETTINGS, resolveModelSettings } from '../../model-routing.js';
 import { describeSession } from '../session-organization.js';
 import { validSessionId } from './session-organization-handler.js';
 import { effortsForTier, modelCapabilities, validateEffort } from '../model-capabilities.js';

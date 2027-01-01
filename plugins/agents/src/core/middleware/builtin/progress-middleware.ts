@@ -9,8 +9,13 @@
  * fail-open: progress tracking errors never break execution.
  */
 
+import type { VerificationGuidance } from './factsheet-middleware.js';
+import { sourceDeclaration } from '../../../shared/source-declaration.js';
+import { appendReminder } from './checkpoint-reminders.js';
+import { redactToolSecrets } from '../../../contracts/tool-secrets.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { createHash } from 'node:crypto';
 import type { RunContext, LLMCtx, LLMCallPatch, ToolExecCtx, ToolOutput, ControlAction } from '../../../sdk/index.js';
 
 export interface ProgressCallbacks {
@@ -35,6 +40,14 @@ export class ProgressMiddleware {
   private _toolCallsSincePlanWrite = 0;
   /** Whether plan checkpoint nudge was injected for current LLM call */
   private _planCheckpointPending = false;
+  private readonly _readEvidence = new Map<string, { hash?: string; ranges: Array<[number, number]>; symbols: Map<number, string> }>();
+  private readonly _searchEvidence = new Map<string, string>();
+  private _inspections = 0;
+  private recentReadRepeats: (string | undefined)[] = [];
+  private readsSinceEdit = 0;
+  private planOffered = false;
+  private guidance: VerificationGuidance | undefined;
+  private _repeatedEvidence: string | undefined;
 
   constructor(stuckThreshold = 4, callbacks: ProgressCallbacks = {}) {
     this.stuckThreshold = stuckThreshold;
@@ -91,11 +104,44 @@ export class ProgressMiddleware {
       };
     }
 
+    const guidance = ctx.run.meta.get<VerificationGuidance>('verification', 'guidance');
+    const early = guidance?.beforeProgress?.(ctx, { inspections: this._inspections, files: [...this._readEvidence.keys()], phase: 'early' });
+    if (early) {
+      if (typeof early !== 'string') {
+        this._inspections = 0;
+        this.recentReadRepeats = [];
+      }
+      return appendReminder(ctx, typeof early === 'string' ? early : early.text);
+    }
+
+    if (!this.planOffered && this.readsSinceEdit >= 18 && this.recentReadRepeats.filter(Boolean).length >= 3 &&
+        ctx.run.meta.get<boolean>('verification', 'changedOnly') && !ctx.run.meta.get<boolean>('mode', 'isPlanMode') &&
+        !ctx.run.meta.get<string>('loop', 'runChecklist') && ctx.run.tools.some(tool => tool.name === 'update_plan') &&
+        ctx.run.tools.some(tool => tool.name === 'fs_write' || tool.name === 'fs_replace')) {
+      this.planOffered = true;
+      return appendReminder(ctx, 'Repeated inspection across many reads. Use update_plan to separate checked outcomes from missing ones. Mark one concrete next step in_progress, then act on it. Respect the requested scope.');
+    }
+
     // ── Graduated stuck recovery nudges ──────────────────────────────
     // Level 1: gentle suggestion at stuckThreshold (default 4)
     // Level 2: stronger guidance at stuckThreshold + 2
     // Level 3: forced convergence at stuckThreshold + 4
     const sinceProgress = this._iterationsSinceProgress;
+
+    if (this._repeatedEvidence && sinceProgress >= this.stuckThreshold && this._stuckNudgeLevel === 0) {
+      this._stuckNudgeLevel = 1;
+      return {
+        messages: [...ctx.messages, {
+          role: 'user' as const,
+          content: `Repeated evidence without meaningful progress: ${redactToolSecrets(this._repeatedEvidence).slice(0, 320)}. Use the information already available. If more evidence is needed, read an unvisited range or narrow the search to a different symbol or directory. Otherwise continue the task or summarize your findings.`,
+        }],
+      };
+    }
+
+    // Repeated evidence remains advisory, including at higher stuck levels.
+    if (this._repeatedEvidence && sinceProgress >= this.stuckThreshold) {
+      return undefined;
+    }
 
     if (sinceProgress >= this.stuckThreshold && this._stuckNudgeLevel < 3) {
       const level3Threshold = this.stuckThreshold + 4;
@@ -193,6 +239,30 @@ export class ProgressMiddleware {
       }
     }
 
+    const reminder = guidance?.beforeProgress?.(ctx, { inspections: this._inspections, files: [...this._readEvidence.keys()], phase: 'late' });
+    if (reminder) { return appendReminder(ctx, typeof reminder === 'string' ? reminder : reminder.text); }
+
+    // A single novel range resets the consecutive-stall counter. Track mixed
+    // batches separately so alternating ranges cannot hide repeated scans.
+    if (this.recentReadRepeats.length === 6 && !ctx.run.meta.get<boolean>('mode', 'isPlanMode')) {
+      const repeated = this.recentReadRepeats.filter(Boolean).length;
+      if (repeated >= 3) {
+        const locations = this.readLocations(ctx.run.task);
+        this.recentReadRepeats = [];
+        this._inspections = 0;
+        return appendReminder(ctx, `${repeated} of 6 recent reads mostly repeated earlier ranges. Use visible evidence. If a necessary edit anchor was compacted, retrieve just that anchor. For authorized changes, implement the current step and check it before exploring another area. Keep read-only work read-only.${locations}`);
+      }
+    }
+
+    if (this._inspections >= 12 && !ctx.run.meta.get<boolean>('mode', 'isPlanMode')) {
+      const count = this._inspections;
+      this._inspections = 0;
+      ctx.run.eventBus.emit('middleware:event', {
+        name: 'progress', event: 'exploration_checkpoint', data: { count, iteration },
+      });
+      return appendReminder(ctx, `After ${count} inspections, check the requested outcome. For read-only work, answer once supported. If changes were requested and the relevant code is known, implement the next coherent edit and verify it. Otherwise target the specific missing evidence. Respect all restrictions.`);
+    }
+
     // ── Loop detection nudge ─────────────────────────────────────────
     const loopDetected = ctx.run.meta.get<boolean>('progress', 'loopDetected');
     if (loopDetected) {
@@ -211,6 +281,26 @@ export class ProgressMiddleware {
     }
 
     return undefined;
+  }
+
+  private readLocations(task: string): string {
+    const counts = new Map<string, number>();
+    for (const file of this.recentReadRepeats) {
+      if (file) {counts.set(file, (counts.get(file) ?? 0) + 1);}
+    }
+    const file = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+    if (!file || file.length > 160 || /[\r\n]/.test(file)) {return '';}
+    const symbols = this._readEvidence.get(file)?.symbols;
+    if (!symbols?.size) {return '';}
+    const terms = new Set(task.toLowerCase().match(/[a-z]{4,}/g));
+    const rank = (name: string) => name.split(/(?=[A-Z])|_/).filter(word => terms.has(word.toLowerCase())).length;
+    const entries = [...symbols].sort((a, b) => rank(b[1]) - rank(a[1]));
+    const hints: string[] = [];
+    for (const [line, name] of entries.slice(0, 6)) {
+      if (hints.join(', ').length + name.length > 240) {break;}
+      hints.push(`${name}:${line}`);
+    }
+    return redactToolSecrets(` Previously seen in ${file}: ${hints.join(', ')}.`);
   }
 
   afterToolExec(ctx: ToolExecCtx, result: ToolOutput): void {
@@ -248,9 +338,78 @@ export class ProgressMiddleware {
       }
     }
 
-    // Progress: successful tool with output resets the stuck counter
-    if (result.success && result.output && result.output.length > 0) {
+    this.guidance = ctx.run.meta.get<VerificationGuidance>('verification', 'guidance');
+    this.guidance?.progressAfter?.(ctx, result);
+    if (!result.success || !result.output) { return; }
+    if (['fs_read', 'fs_list', 'grep_search', 'glob_search', 'find_definition'].includes(ctx.toolName)) {
+      this._inspections++;
+    }
+    let novel = true;
+    const meta = result.metadata;
+    if (ctx.toolName === 'fs_read' && typeof meta?.filePath === 'string'
+      && typeof meta.readFrom === 'number' && typeof meta.readTo === 'number'
+      && meta.readTo >= meta.readFrom) {
+      const file = meta.filePath;
+      const from = meta.readFrom;
+      const to = meta.readTo;
+      const hash = typeof meta.contentHash === 'string' ? meta.contentHash : undefined;
+      let evidence = this._readEvidence.get(file);
+      if (!evidence || evidence.hash !== hash) {
+        evidence = { hash, ranges: [], symbols: new Map() };
+        this._readEvidence.set(file, evidence);
+      }
+      if (hash) {
+        for (const row of result.output.split('\n').slice(3)) {
+          const numbered = /^ *(\d+)→(.*)$/.exec(row);
+          if (!numbered) {continue;}
+          const line = Number(numbered[1]);
+          const name = sourceDeclaration.exec(numbered[2]!)?.[1];
+          if (name && line >= from && line <= to) {
+            evidence.symbols.set(line, name);
+            if (evidence.symbols.size > 48) {evidence.symbols.delete(evidence.symbols.keys().next().value!);}
+          }
+        }
+      }
+      const covered = evidence.ranges.reduce((sum, [a, b]) =>
+        sum + Math.max(0, Math.min(to, b) - Math.max(from, a) + 1), 0);
+      // Small shifts in a mostly covered range provide little new evidence.
+      novel = (to - from + 1 - covered) > Math.max(0, Math.floor((to - from + 1) * 0.1));
+      if (novel) {ctx.run.meta.set('progress', 'newReadIteration', ctx.iteration);}
+      const ranges: Array<[number, number]> = [...evidence.ranges, [from, to]];
+      ranges.sort((a, b) => a[0] - b[0]);
+      const merged: Array<[number, number]> = [];
+      for (const range of ranges) {
+        const last = merged.at(-1);
+        if (last && range[0] <= last[1] + 1) { last[1] = Math.max(last[1], range[1]); }
+        else { merged.push([...range]); }
+      }
+      evidence.ranges = merged;
+      this.readsSinceEdit++;
+      this.recentReadRepeats.push(novel ? undefined : file);
+      if (this.recentReadRepeats.length > 6) {this.recentReadRepeats.shift();}
+      if (!novel) { this._repeatedEvidence = `${file} lines ${from}-${to} were already largely read`; }
+    } else if (['grep_search', 'glob_search', 'find_definition'].includes(ctx.toolName)) {
+      const key = JSON.stringify([ctx.toolName, ctx.input]);
+      const digest = createHash('sha256').update(result.output).digest('hex');
+      novel = this._searchEvidence.get(key) !== digest;
+      this._searchEvidence.set(key, digest);
+      if (!novel) { this._repeatedEvidence = `${ctx.toolName} ${JSON.stringify(ctx.input)} returned the same results`; }
+    } else if (['fs_write', 'fs_replace', 'fs_patch', 'fs_edit'].includes(ctx.toolName)) {
+      const file = meta?.filePath ?? ctx.input.path;
+      if (typeof file === 'string') { this._readEvidence.delete(file); }
+      else { this._readEvidence.clear(); }
+      this._searchEvidence.clear();
+      this.recentReadRepeats = [];
+      this._inspections = 0;
+      this.readsSinceEdit = 0;
+
+    }
+
+    if (novel) {
+      this._repeatedEvidence = undefined;
       this._iterationsSinceProgress = 0;
+      ctx.run.meta.set('progress', 'isStuck', false);
+      ctx.run.meta.set('progress', 'iterationsSinceProgress', 0);
       this._stuckNudgeLevel = 0;
       this.callbacks.onProgress?.(ctx.iteration);
     }
@@ -277,11 +436,20 @@ export class ProgressMiddleware {
   }
 
   reset(): void {
+    this.guidance?.progressReset?.();
+    this.guidance = undefined;
+    this.readsSinceEdit = 0;
+    this.planOffered = false;
     this._iterationsSinceProgress = 0;
     this._recentToolCalls = [];
     this._lastIterNudgeSent = false;
     this._stuckNudgeLevel = 0;
     this._toolCallsSincePlanWrite = 0;
     this._planCheckpointPending = false;
+    this._readEvidence.clear();
+    this.recentReadRepeats = [];
+    this._inspections = 0;
+    this._searchEvidence.clear();
+    this._repeatedEvidence = undefined;
   }
 }

@@ -2,6 +2,11 @@
   margin-top: 16px;
 }
 
+.panelSubtitle {
+  font-size: 13px;
+  line-height: 19px;
+}
+
 .emptyState {
   padding: 24px 16px;
 }
@@ -19,4 +24,318 @@
 
 .dirField {
   margin-bottom: 12px;
+}
+
+.skillsToolbar {
+  justify-content: space-between;
+}
+
+.skillsSearch {
+  flex: 1 1 220px;
+  max-width: 340px;
+}
+
+.skillsCounter {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Runners */
+.runnerList {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-primary);
+  border-bottom: 1px solid var(--border-primary);
+  margin-inline: -2px;
+}
+
+.runnerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-primary);
+}
+
+.runnerRow:last-child {
+  border-bottom: none;
+}
+
+.runnerRow[data-default='true'] {
+  background: color-mix(in srgb, var(--bg-tertiary) 35%, transparent);
+}
+
+.runnerRow[data-unavailable='true'] .runnerName {
+  color: var(--text-tertiary);
+}
+
+.runnerMain {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.runnerTitleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.runnerName {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.defaultTag {
+  margin-inline-end: 0;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.runnerMetaRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+
+.metaSep {
+  color: var(--text-tertiary);
+}
+
+.runnerKindText {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.runnerActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.graphiteButton {
+  background: var(--text-primary);
+  color: var(--bg-primary);
+  border-color: var(--text-primary);
+}
+
+.graphiteButton:hover:not(:disabled) {
+  opacity: 0.9;
+  background: var(--text-primary);
+  color: var(--bg-primary);
+  border-color: var(--text-primary);
+}
+
+.loginHintBox {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warning-text) 35%, var(--border-primary));
+  background: var(--bg-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.loginHintText {
+  font-size: 12px;
+}
+
+.loginCommandRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.verifyErrorText {
+  font-size: 12px;
+  color: var(--error-text);
+}
+
+.securedNotice {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-primary);
+  font-size: 13px;
+}
+
+.defaultsSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.defaultsHeading {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.defaultsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.onboardingResetRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.onboardingResetText {
+  font-size: 12.5px;
+}
+
+/* MCP Summary */
+.mcpList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mcpItems {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mcpItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-primary);
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.mcpName {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+}
+
+.emptyMcpText {
+  font-size: 13px;
+}
+
+.mcpLinksRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Skills polish */
+.skillsList :global(.ant-list-item) {
+  padding-inline: 2px;
+}
+
+.skillRow {
+  align-items: center;
+}
+
+.skillRowActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.skillRowActions :global(.ant-switch.ant-switch-checked) {
+  background: var(--text-primary);
+}
+
+.skillName {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.skillDesc {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+/* Instructions polish */
+.instructionRow {
+  border-radius: 8px;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.instructionRow[data-selected='true'] {
+  background: var(--bg-tertiary);
+}
+
+.instructionFileBtn {
+  padding-inline: 6px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.instructionFilePath {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+}
+
+.tokenCount {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.effectiveRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.effectiveInputWrap {
+  flex: 1 1 240px;
+  margin-bottom: 0;
+}
+
+.effectiveSubmit {
+  flex-shrink: 0;
+}
+
+.effectivePaths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .defaultsGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .runnerRow {
+    align-items: flex-start;
+  }
+
+  .effectiveRow {
+    align-items: stretch;
+  }
+
+  .effectiveSubmit {
+    width: 100%;
+  }
 }

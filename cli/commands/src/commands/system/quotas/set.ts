@@ -74,7 +74,7 @@ export const quotasSet = defineSystemCommand<SetFlags, SetResult>({
     if (!isQuotaMetric(flags.metric)) {
       failInvalidInput(
         `Unknown quota metric "${flags.metric}".`,
-        'Run `kb quotas set --help` and supply a canonical ADR-0075 metric ID.',
+        'Run `kb quotas set --help` and supply a canonical ADR-0076 metric ID.',
       );
     }
     const metric = flags.metric;

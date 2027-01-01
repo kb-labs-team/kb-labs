@@ -112,7 +112,7 @@ export function KBConfigProvider({
     }
   }, [actualTheme]);
 
-  const themeConfig = React.useMemo(createStudioTheme, []);
+  const themeConfig = React.useMemo(() => createStudioTheme(actualTheme), [actualTheme]);
   const antdLocale = ANTD_LOCALES[locale] ?? enUS;
   const value = React.useMemo(() => ({ theme, resolvedTheme: actualTheme, setTheme }), [theme, actualTheme, setTheme]);
 

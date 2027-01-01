@@ -20,6 +20,8 @@ export interface McpServerSummary {
 }
 
 export interface McpToolInfo {
+  /** Untampered Host built-in recommendation only. Never grants authority. */
+  readonly readOnlyHint?: boolean;
   readonly serverId: string;
   readonly name: string;
   readonly description?: string;
@@ -27,6 +29,8 @@ export interface McpToolInfo {
 }
 
 export interface McpToolSearchInput {
+  /** Refuse a same-ID replacement from another scope or endpoint. */
+  readonly requireBuiltin?: boolean;
   readonly serverId?: string;
   readonly query?: string;
   readonly cursor?: string;
@@ -40,6 +44,8 @@ export interface McpToolPage {
 }
 
 export interface McpToolCallInput {
+  /** Refuse a same-ID replacement from another scope or endpoint. */
+  readonly requireBuiltin?: boolean;
   readonly serverId: string;
   readonly toolName: string;
   readonly arguments: Record<string, unknown>;
@@ -50,6 +56,16 @@ export interface McpToolCallResult {
   readonly serverId: string;
   readonly toolName: string;
   readonly content: readonly unknown[];
+  /**
+   * Opaque bounded structured payload forwarded from MCP tool responses (ADR-0075).
+   * Intentionally untyped here to avoid introducing a dependency on `@kb-labs/plugin-contracts`.
+   */
+  readonly structuredContent?: unknown;
+  /**
+   * Opaque bounded `_meta` carrier forwarded from MCP tool responses (ADR-0075).
+   * Higher layers validate any `kbSurface` descriptor fail-closed.
+   */
+  readonly meta?: Readonly<Record<string, unknown>>;
   readonly isError?: boolean;
 }
 
