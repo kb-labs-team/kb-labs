@@ -244,4 +244,70 @@ describe('Gateway UX boundary', () => {
     }));
     expect(logger.error).not.toHaveBeenCalled();
   });
+
+  it('unwraps kbErrorEnvelope from OpenAI-shaped LLM quota errors without losing details', async () => {
+    const app = Fastify({ logger: false });
+    apps.push(app);
+    const logger = mockLogger();
+    registerGatewayUxBoundary(app, logger);
+    app.post('/api/v1/llm/chat/completions', async (_request, reply) => {
+      const envelope = createErrorEnvelope('KB_QUOTA_EXCEEDED', {
+        message: 'Quota exceeded for app quota-demo-bot.',
+        hint: 'Raise the limit or wait for the next window.',
+        details: {
+          scopeType: 'app',
+          scopeId: 'quota-demo-bot',
+          resource: 'llm',
+          metric: 'ai.cost_nano_usd',
+          window: 'monthly',
+          effectiveLimit: '1000000',
+          settled: '972000',
+          held: '0',
+          available: '28000',
+          resetsAt: '2027-02-01T00:00:00.000Z',
+          parentHealth: 'healthy',
+          retryable: false,
+          recoveryActions: ['request_increase', 'inspect_quotas'],
+        },
+      });
+      return reply.code(429).send({
+        error: {
+          message: envelope.message,
+          type: 'insufficient_quota',
+          code: envelope.code,
+          param: null,
+        },
+        kbErrorEnvelope: envelope,
+      });
+    });
+    await app.ready();
+
+    const response = await app.inject({ method: 'POST', url: '/api/v1/llm/chat/completions' });
+    const body = response.json();
+
+    expect(response.statusCode, response.body).toBe(429);
+    expect(body).toMatchObject({
+      ok: false,
+      error: {
+        code: 'KB_QUOTA_EXCEEDED',
+        retryable: false,
+        details: {
+          scopeType: 'app',
+          scopeId: 'quota-demo-bot',
+          resource: 'llm',
+          metric: 'ai.cost_nano_usd',
+          window: 'monthly',
+          effectiveLimit: '1000000',
+          settled: '972000',
+          held: '0',
+          available: '28000',
+          resetsAt: '2027-02-01T00:00:00.000Z',
+          parentHealth: 'healthy',
+          retryable: false,
+        },
+      },
+    });
+    expect(Array.isArray(body.error.details.recoveryActions)).toBe(true);
+    expect(body.error.details.recoveryActions).toEqual(['request_increase', 'inspect_quotas']);
+  });
 });

@@ -13,15 +13,21 @@ import { randomUUID } from 'node:crypto';
 import {
   ErrorEnvelopeError,
   QuotaGovernanceEngine,
+  calculateExactPricingChargeFemto,
+  calculateLlmChargeFromRatesFemto,
   computeHardInputCeilingFemto,
   createErrorEnvelope,
+  normalizeDisjointLlmUsage,
   parseExactDecimalToFemtoUsd,
+  parseProviderCostUsdToFemto,
   resolveLlmFemtoRates,
+  totalTokensFromDisjoint,
   type BillingContext,
   type ILLM,
   type ILLMRouter,
   type LLMOptions,
   type LLMResponse,
+  type PricingDecision,
   type UsagePricingConfig,
 } from '@kb-labs/core-platform';
 import type { IDocumentDatabase, IKVStore } from '@kb-labs/core-platform/adapters';
@@ -221,22 +227,99 @@ export async function runGovernedLlmComplete(
         : (routerResolvedModel ?? platformMeta?.llmModel);
   const effectivePricingConfig =
     input.pricingConfig ?? platformMeta?.usagePricing;
-  const rates = resolveLlmFemtoRates(model, effectivePricingConfig);
-  const costHold = rates.isPriced
-    ? computeHardInputCeilingFemto({
-        model: model ?? 'unknown',
-        rates: {
-          uncachedInputFemtoPerToken: rates.uncachedInputFemtoPerToken,
-          visibleOutputFemtoPerToken: rates.visibleOutputFemtoPerToken,
-          ...(rates.cacheReadFemtoPerToken !== undefined
-            ? { cacheReadFemtoPerToken: rates.cacheReadFemtoPerToken }
-            : {}),
-        },
-        canonicalSerializedRequest: serialized,
-        messageCount: 1,
-        pinnedMaxTokens: maxOutputTokens,
-      }).totalCeilingFemto
-    : 0n;
+  const pricingCatalog = engine.getPricingCatalog(billing.installationId);
+  if (effectivePricingConfig) {
+    await pricingCatalog.seedFromConfig(effectivePricingConfig).catch(() => {});
+  }
+  const rawProviderCandidate = (llm as unknown as { provider?: unknown; adapterId?: unknown; constructor?: { name?: string } });
+  const rawProviderStr =
+    typeof rawProviderCandidate.provider === 'string' && rawProviderCandidate.provider.trim()
+      ? rawProviderCandidate.provider
+      : typeof rawProviderCandidate.adapterId === 'string' && rawProviderCandidate.adapterId.trim()
+        ? rawProviderCandidate.adapterId
+        : undefined;
+  const rawProvider = (() => {
+    if (rawProviderStr) {
+      const cleaned = rawProviderStr
+        .trim()
+        .toLowerCase()
+        .replace(/^@[^/]+\/adapters-/, '')
+        .replace(/^adapters-/, '');
+      if (cleaned && cleaned !== 'default' && cleaned !== 'unknown') {
+        return cleaned;
+      }
+    }
+    const ctorName = rawProviderCandidate.constructor?.name?.toLowerCase() ?? '';
+    if (ctorName.includes('vibeproxy')) { return 'vibeproxy'; }
+    if (ctorName.includes('openai')) { return 'openai'; }
+    if (ctorName.includes('ollama')) { return 'ollama'; }
+    if (ctorName.includes('anthropic')) { return 'anthropic'; }
+    if (ctorName.includes('gemini')) { return 'gemini'; }
+    return '*';
+  })();
+  const computeRestPricingState = (decision: PricingDecision | undefined) => {
+    const resolvedRates = decision
+      ? decision.isPriced
+        ? {
+            isPriced: true as const,
+            pricingSource: decision.source,
+            uncachedInputFemtoPerToken: decision.isFree
+              ? 0n
+              : BigInt(decision.ratesFemto.uncachedInputFemtoPerToken),
+            visibleOutputFemtoPerToken: decision.isFree
+              ? 0n
+              : BigInt(decision.ratesFemto.visibleOutputFemtoPerToken),
+            cacheReadFemtoPerToken: decision.isFree
+              ? 0n
+              : BigInt(decision.ratesFemto.cacheReadFemtoPerToken),
+            cacheWrite5mFemtoPerToken: decision.isFree
+              ? 0n
+              : BigInt(decision.ratesFemto.cacheWrite5mFemtoPerToken),
+            cacheWrite1hFemtoPerToken: decision.isFree
+              ? 0n
+              : BigInt(decision.ratesFemto.cacheWrite1hFemtoPerToken),
+            reasoningOutputFemtoPerToken: decision.isFree
+              ? 0n
+              : BigInt(decision.ratesFemto.reasoningOutputFemtoPerToken),
+          }
+        : { isPriced: false as const, pricingSource: 'unknown' as const }
+      : resolveLlmFemtoRates(model, effectivePricingConfig);
+    const hold = decision?.isFree
+      ? 0n
+      : resolvedRates.isPriced
+        ? computeHardInputCeilingFemto({
+            model: model ?? 'unknown',
+            rates: {
+              uncachedInputFemtoPerToken: resolvedRates.uncachedInputFemtoPerToken,
+              visibleOutputFemtoPerToken: resolvedRates.visibleOutputFemtoPerToken,
+              ...(resolvedRates.cacheReadFemtoPerToken !== undefined
+                ? { cacheReadFemtoPerToken: resolvedRates.cacheReadFemtoPerToken }
+                : {}),
+              ...('cacheWrite5mFemtoPerToken' in resolvedRates && resolvedRates.cacheWrite5mFemtoPerToken !== undefined
+                ? { cacheWrite5mFemtoPerToken: resolvedRates.cacheWrite5mFemtoPerToken }
+                : {}),
+              ...('cacheWrite1hFemtoPerToken' in resolvedRates && resolvedRates.cacheWrite1hFemtoPerToken !== undefined
+                ? { cacheWrite1hFemtoPerToken: resolvedRates.cacheWrite1hFemtoPerToken }
+                : {}),
+              ...('reasoningOutputFemtoPerToken' in resolvedRates && resolvedRates.reasoningOutputFemtoPerToken !== undefined
+                ? { reasoningOutputFemtoPerToken: resolvedRates.reasoningOutputFemtoPerToken }
+                : {}),
+            },
+            canonicalSerializedRequest: serialized,
+            messageCount: 1,
+            pinnedMaxTokens: maxOutputTokens,
+          }).totalCeilingFemto
+        : 0n;
+    return { rates: resolvedRates, costHold: hold };
+  };
+  let pricingDecision: PricingDecision | undefined = model
+    ? await pricingCatalog.resolve({
+        resource: 'llm',
+        providerKey: rawProvider,
+        model,
+      })
+    : undefined;
+  let { rates, costHold } = computeRestPricingState(pricingDecision);
 
   interface Held {
     reservationId: string;
@@ -301,19 +384,44 @@ export async function runGovernedLlmComplete(
       });
     }
 
-    const costRes = await engine.admitAndReserve({
-      billing,
-      resource: 'llm',
-      metric: 'ai.cost_nano_usd',
-      requestedHoldFemto: costHold,
-      pricingRevision: 'rest-v1',
-      model,
-      isPriced: rates.isPriced,
-      ...(!rates.isPriced
-        ? { fallbackHoldTokens: inputTokenBound + 64 * 2 + maxOutputTokens }
-        : {}),
-      nowMs: now(),
-    });
+    let costRes: Awaited<ReturnType<typeof engine.admitAndReserve>>;
+    let admitAttempts = 0;
+    while (true) {
+      try {
+        costRes = await engine.admitAndReserve({
+          billing,
+          resource: 'llm',
+          metric: 'ai.cost_nano_usd',
+          requestedHoldFemto: costHold,
+          pricingRevision: pricingDecision?.catalogRevision ?? 'rest-v1',
+          ...(pricingDecision ? { pricingDecision } : {}),
+          model,
+          ...(rawProvider !== '*' ? { provider: rawProvider } : {}),
+          isPriced: rates.isPriced,
+          ...(!rates.isPriced
+            ? { fallbackHoldTokens: inputTokenBound + 64 * 2 + maxOutputTokens }
+            : {}),
+          nowMs: now(),
+        });
+        break;
+      } catch (revErr) {
+        const isRevConflict =
+          revErr instanceof ErrorEnvelopeError &&
+          revErr.envelope.code === 'KB_QUOTA_PRICING_REVISION_CONFLICT';
+        if (isRevConflict && admitAttempts < 2 && model) {
+          admitAttempts++;
+          pricingDecision = await pricingCatalog.resolve({
+            resource: 'llm',
+            providerKey: rawProvider,
+            model,
+            forceRefresh: true,
+          });
+          ({ rates, costHold } = computeRestPricingState(pricingDecision));
+          continue;
+        }
+        throw revErr;
+      }
+    }
     if (costRes.reservation) {
       held.push({
         reservationId: costRes.reservation.reservationId,
@@ -367,24 +475,93 @@ export async function runGovernedLlmComplete(
     };
 
     const response = await llm.complete(input.prompt, pinnedOptions);
-    const promptTokens = response.usage?.promptTokens ?? 0;
-    const completionTokens = response.usage?.completionTokens ?? 0;
-    const totalTokens = BigInt(Math.max(0, promptTokens + completionTokens));
-    const explicitCost = parseProviderCostFemto(
-      (response as { costUsd?: unknown }).costUsd,
-    );
+    const disjoint = normalizeDisjointLlmUsage({
+      promptTokens: response.usage?.promptTokens,
+      completionTokens: response.usage?.completionTokens,
+      billablePromptTokens: response.usage?.billablePromptTokens,
+      cacheReadTokens: response.usage?.cacheReadTokens,
+      cacheWriteTokens: response.usage?.cacheWriteTokens,
+      cacheWrite5mTokens: (response.usage as { cacheWrite5mTokens?: number } | undefined)?.cacheWrite5mTokens,
+      cacheWrite1hTokens: (response.usage as { cacheWrite1hTokens?: number } | undefined)?.cacheWrite1hTokens,
+      reasoningTokens: (response.usage as { reasoningTokens?: number; reasoningOutputTokens?: number } | undefined)?.reasoningTokens
+        ?? (response.usage as { reasoningOutputTokens?: number } | undefined)?.reasoningOutputTokens,
+      providerUsage: response.usage?.providerUsage as Record<string, unknown> | undefined,
+    });
+    const totalTokens = totalTokensFromDisjoint(disjoint);
+    const rawCost = (response as { costUsd?: string | number }).costUsd;
+    const explicitCost = parseProviderCostUsdToFemto(rawCost)?.costFemto;
     const costEntry = held.find((h) => h.metric === 'ai.cost_nano_usd');
     const costFallbackRate = costEntry?.fallbackFemtoPerToken;
-    const costFemto =
-      explicitCost ??
-      (rates.isPriced
-        ? BigInt(Math.max(0, promptTokens)) * rates.uncachedInputFemtoPerToken +
-          BigInt(Math.max(0, completionTokens)) * rates.visibleOutputFemtoPerToken
-        : costFallbackRate !== undefined && costFallbackRate > 0n
-          ? totalTokens > 0n
-            ? totalTokens * costFallbackRate
-            : (costEntry?.holdFemto ?? 0n)
-          : 0n);
+    let executedPricingDecision = pricingDecision;
+    if (
+      executedPricingDecision &&
+      typeof response.model === 'string' &&
+      response.model.trim() &&
+      response.model.trim() !== model
+    ) {
+      const lookedUp = await pricingCatalog.resolve({
+        resource: 'llm',
+        providerKey: rawProvider,
+        model: response.model.trim(),
+      });
+      if (lookedUp.isPriced) {
+        executedPricingDecision = lookedUp;
+      }
+    }
+    const calculatedFromDecision = executedPricingDecision
+      ? calculateExactPricingChargeFemto({
+          decision: executedPricingDecision,
+          llmUsage: disjoint,
+          providerCostUsd: rawCost,
+        })
+      : undefined;
+    const usedFallbackRate = Boolean(
+      (calculatedFromDecision &&
+        pricingDecision &&
+        !pricingDecision.isPriced &&
+        calculatedFromDecision.effectiveSource !== 'provider' &&
+        costFallbackRate !== undefined &&
+        costFallbackRate > 0n) ||
+        (!calculatedFromDecision &&
+          explicitCost === undefined &&
+          !rates.isPriced &&
+          costFallbackRate !== undefined &&
+          costFallbackRate > 0n),
+    );
+    const costFemto = calculatedFromDecision
+      ? pricingDecision &&
+        !pricingDecision.isPriced &&
+        calculatedFromDecision.effectiveSource !== 'provider' &&
+        costFallbackRate !== undefined &&
+        costFallbackRate > 0n
+        ? totalTokens > 0n
+          ? totalTokens * costFallbackRate
+          : (costEntry?.holdFemto ?? 0n)
+        : calculatedFromDecision.settledFemto
+      : (explicitCost ??
+        (rates.isPriced
+          ? calculateLlmChargeFromRatesFemto(
+              {
+                uncachedInputFemtoPerToken: rates.uncachedInputFemtoPerToken.toString(),
+                visibleOutputFemtoPerToken: rates.visibleOutputFemtoPerToken.toString(),
+                cacheReadFemtoPerToken: (rates.cacheReadFemtoPerToken ?? rates.uncachedInputFemtoPerToken).toString(),
+                cacheWrite5mFemtoPerToken: ('cacheWrite5mFemtoPerToken' in rates && rates.cacheWrite5mFemtoPerToken !== undefined
+                  ? rates.cacheWrite5mFemtoPerToken
+                  : rates.uncachedInputFemtoPerToken).toString(),
+                cacheWrite1hFemtoPerToken: ('cacheWrite1hFemtoPerToken' in rates && rates.cacheWrite1hFemtoPerToken !== undefined
+                  ? rates.cacheWrite1hFemtoPerToken
+                  : rates.uncachedInputFemtoPerToken).toString(),
+                reasoningOutputFemtoPerToken: ('reasoningOutputFemtoPerToken' in rates && rates.reasoningOutputFemtoPerToken !== undefined
+                  ? rates.reasoningOutputFemtoPerToken
+                  : rates.visibleOutputFemtoPerToken).toString(),
+              },
+              disjoint,
+            )
+          : costFallbackRate !== undefined && costFallbackRate > 0n
+            ? totalTokens > 0n
+              ? totalTokens * costFallbackRate
+              : (costEntry?.holdFemto ?? 0n)
+            : 0n));
 
     for (const h of held) {
       const settledFemto = h.metric === 'ai.cost_nano_usd' ? costFemto : totalTokens;
@@ -395,7 +572,10 @@ export async function runGovernedLlmComplete(
           expectedOwnerEpoch: h.ownerEpoch,
           expectedAttemptEpoch: h.attemptEpoch,
           settledFemto,
-          ...(!rates.isPriced && h.metric === 'ai.cost_nano_usd' && costFallbackRate
+          ...(h.metric === 'ai.cost_nano_usd' && calculatedFromDecision?.reportedProviderCostFemto !== undefined
+            ? { reportedProviderCostFemto: calculatedFromDecision.reportedProviderCostFemto }
+            : {}),
+          ...(usedFallbackRate && h.metric === 'ai.cost_nano_usd'
             ? { usageStatus: 'finalized_conservative_ceiling' as const }
             : {}),
           nowMs: now(),

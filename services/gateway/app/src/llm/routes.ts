@@ -16,6 +16,8 @@ import {
   getCatalogEntry,
   isErrorCode,
   isQuotaExceededError,
+  normalizeDisjointLlmUsage,
+  totalTokensFromDisjoint,
   type ILLM,
   type ILLMRouter,
   type ILogger,
@@ -23,6 +25,8 @@ import {
   type LLMTool,
   type LLMToolCallOptions,
   type LLMTier,
+  type PricingCatalogService,
+  type PricingDecision,
   type QuotaGovernanceEngine,
   type UsagePricingConfig,
 } from '@kb-labs/core-platform';
@@ -41,14 +45,16 @@ import {
   admitAndDispatchGatewayReservations,
   authorizeRetryForReservations,
   buildGatewayBillingContext,
-  computeGatewaySettledCostFemto,
+  computeGatewaySettledCostDetails,
   createGatewayQuotaEngine,
   estimateGatewayCostHold,
   estimateTextTokens,
   evaluatePlatformAppLlmModelGrant,
   finalizeFailedQuotaReservations,
   isPlatformAppRecordActive,
+  markPendingReconciliationForReservations,
   resolveHeaderScopedAuthContext,
+  settleActiveQuotaReservation,
   settleAllActiveQuotaReservations,
   type ActiveQuotaReservation,
   type GatewayCostEstimate,
@@ -57,10 +63,13 @@ import {
 export interface LLMGatewayRouteOptions {
   authEnabled?: boolean;
   quotaEngine?: QuotaGovernanceEngine;
+  pricingCatalog?: PricingCatalogService;
   platformApps?: PlatformAppsStore;
   pdp?: IPolicyDecisionPoint | UnifiedPolicyDecisionPoint;
   installationId?: string;
   pricingConfig?: UsagePricingConfig;
+  configuredAdapterPackage?: string;
+  configuredModel?: string;
   now?: () => number;
 }
 
@@ -68,8 +77,21 @@ export interface LLMGatewayRouteOptions {
 
 interface ResolvedLLMTarget {
   adapter: ILLM;
+  providerKey: string;
   primaryModel?: string;
   candidateModels: string[];
+}
+
+function normalizeGatewayProviderKey(raw: string | undefined): string {
+  if (!raw || !raw.trim()) {
+    return '*';
+  }
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^@[^/]+\/adapters-/, '')
+    .replace(/^adapters-/, '');
+  return cleaned || '*';
 }
 
 function isLLMRouter(llm: ILLM): llm is ILLM & ILLMRouter {
@@ -95,11 +117,45 @@ function readOptionalFallbackModels(binding: unknown): string[] {
   return out;
 }
 
+function extractAdapterModel(adapter: unknown): string | undefined {
+  if (!adapter || typeof adapter !== 'object') {
+    return undefined;
+  }
+  const obj = adapter as { model?: unknown; getModel?: () => unknown };
+  if (typeof obj.model === 'string' && obj.model.trim() && obj.model.trim() !== 'default') {
+    return obj.model.trim();
+  }
+  if (typeof obj.getModel === 'function') {
+    const val = obj.getModel();
+    if (typeof val === 'string' && val.trim() && val.trim() !== 'default') {
+      return val.trim();
+    }
+  }
+  return undefined;
+}
+
+function extractAdapterProvider(adapter: unknown): string | undefined {
+  if (!adapter || typeof adapter !== 'object') {
+    return undefined;
+  }
+  const obj = adapter as { provider?: unknown; adapterId?: unknown };
+  if (typeof obj.provider === 'string' && obj.provider.trim() && obj.provider.trim() !== 'default') {
+    return obj.provider.trim();
+  }
+  if (typeof obj.adapterId === 'string' && obj.adapterId.trim() && obj.adapterId.trim() !== 'default') {
+    return obj.adapterId.trim();
+  }
+  return undefined;
+}
+
 /**
  * Resolve tier to a concrete ILLM adapter via LLMRouter.
  * If no router (single-adapter setup), returns platform.llm directly.
  */
-async function resolveLLMForTier(tier: LLMTier): Promise<ResolvedLLMTarget | undefined> {
+async function resolveLLMForTier(
+  tier: LLMTier,
+  fallback?: { configuredAdapterPackage?: string; configuredModel?: string },
+): Promise<ResolvedLLMTarget | undefined> {
   const llm = platform.llm;
   if (!llm) {
     return undefined;
@@ -107,22 +163,39 @@ async function resolveLLMForTier(tier: LLMTier): Promise<ResolvedLLMTarget | und
 
   if (isLLMRouter(llm)) {
     const binding = await llm.resolveAdapter({ tier });
+    const bindingObj = binding as unknown as Record<string, unknown>;
+    const rawBindingModel =
+      typeof binding.model === 'string' && binding.model.trim() && binding.model.trim() !== 'default'
+        ? binding.model.trim()
+        : undefined;
+    const primaryModel =
+      rawBindingModel ?? extractAdapterModel(binding.adapter) ?? fallback?.configuredModel;
     const candidateModels: string[] = [];
-    if (typeof binding.model === 'string') {
-      candidateModels.push(binding.model);
+    if (primaryModel) {
+      candidateModels.push(primaryModel);
     }
     candidateModels.push(...readOptionalFallbackModels(binding));
+    const rawBindingProvider =
+      typeof bindingObj.provider === 'string' && bindingObj.provider.trim() && bindingObj.provider.trim() !== 'default'
+        ? bindingObj.provider.trim()
+        : typeof bindingObj.adapterId === 'string' && bindingObj.adapterId.trim() && bindingObj.adapterId.trim() !== 'default'
+          ? bindingObj.adapterId.trim()
+          : undefined;
+    const rawProvider =
+      rawBindingProvider ?? extractAdapterProvider(binding.adapter) ?? fallback?.configuredAdapterPackage;
     return {
       adapter: binding.adapter,
-      primaryModel: typeof binding.model === 'string' ? binding.model : undefined,
+      providerKey: normalizeGatewayProviderKey(rawProvider),
+      primaryModel,
       candidateModels,
     };
   }
 
-  const modelCandidate = 'model' in llm ? (llm as { model?: unknown }).model : undefined;
-  const singleModel = typeof modelCandidate === 'string' ? modelCandidate : undefined;
+  const singleModel = extractAdapterModel(llm) ?? fallback?.configuredModel;
+  const rawProvider = extractAdapterProvider(llm) ?? fallback?.configuredAdapterPackage;
   return {
     adapter: llm,
+    providerKey: normalizeGatewayProviderKey(rawProvider),
     primaryModel: singleModel,
     candidateModels: singleModel ? [singleModel] : [],
   };
@@ -287,7 +360,10 @@ export function registerLLMGatewayRoutes(
       const effectiveAuth = scopedAuth.auth;
 
       // Resolve tier to LLM adapter (and concrete model names for grant check)
-      const resolvedTarget = await resolveLLMForTier(req.model);
+      const resolvedTarget = await resolveLLMForTier(req.model, {
+        configuredAdapterPackage: options?.configuredAdapterPackage,
+        configuredModel: options?.configuredModel,
+      });
       if (!resolvedTarget) {
         return reply.code(503).send({
           error: {
@@ -327,6 +403,7 @@ export function registerLLMGatewayRoutes(
       // before sending HTTP 200 SSE streaming headers or calling upstream LLM.
       // Enforces both `llm.tokens` and `ai.cost_nano_usd` (with `isPriced` / `fallbackHoldTokens`).
       let activeReservations: ActiveQuotaReservation[] = [];
+      let settlementPricing: SettlementPricingMap | undefined;
       let costEstimate: GatewayCostEstimate = {
         isPriced: false,
         holdFemto: 0n,
@@ -359,65 +436,155 @@ export function registerLLMGatewayRoutes(
             nowMs: now(),
           });
 
-          costEstimate = estimateGatewayCostHold({
-            resource: 'llm',
-            model: resolvedModel,
-            serializedRequest,
-            messageCount: req.messages.length,
-            toolCount: req.tools?.length ?? 0,
-            maxOutputTokens: requestedMaxTokens,
-            pricingConfig: options?.pricingConfig,
-          });
-
-          activeReservations = await admitAndDispatchGatewayReservations({
-            engine: quotaEngine,
-            billing,
-            specs: [
-              {
-                resource: 'llm',
-                metric: 'llm.tokens',
-                requestedHoldFemto: BigInt(estimatedTotalTokens),
-                pricingRevision: 'gateway-v1',
-                model: resolvedModel,
-                actorScopeType: isPlatformApp ? 'app' : undefined,
-              },
-              {
-                resource: 'llm',
-                metric: 'ai.cost_nano_usd',
-                requestedHoldFemto: costEstimate.holdFemto,
-                pricingRevision: 'gateway-v1',
-                model: resolvedModel,
-                isPriced: costEstimate.isPriced,
-                ...(costEstimate.fallbackHoldTokens !== undefined
-                  ? { fallbackHoldTokens: costEstimate.fallbackHoldTokens }
-                  : {}),
-                actorScopeType: isPlatformApp ? 'app' : undefined,
-              },
-            ],
-            now,
-            verifyActiveCredential: isPlatformApp
-              ? async () => {
-                  const live = await options?.platformApps?.findActiveById(
-                    appId,
-                    auth.namespaceId,
-                  );
-                  if (!isPlatformAppRecordActive(live, now())) {
-                    return {
-                      ok: false,
-                      status: 401,
-                      reason: 'platform_app_revoked_or_expired',
-                    };
-                  }
-                  return { ok: true };
+          // Resolve authoritative PricingDecision across all candidate routing
+          // targets (ADR-0075 Rev 11, P0.2) and hold the conservative max so a
+          // free primary model never authorizes an unreserved paid fallback.
+          const candidateModels =
+            resolvedTarget.candidateModels.length > 0
+              ? resolvedTarget.candidateModels
+              : [resolvedModel];
+          let resolvedDecision: PricingDecision | undefined;
+          let decisionsByModel = new Map<string, PricingDecision>();
+          let primaryDecision: PricingDecision | undefined;
+          const resolveTierPricing = async (forceRefresh: boolean) => {
+            const nextMap = new Map<string, PricingDecision>();
+            let nextMaxEstimate: GatewayCostEstimate | undefined;
+            let nextHoldDecision: PricingDecision | undefined;
+            let unpricedUnknownCandidate: { est: GatewayCostEstimate; decision: PricingDecision } | undefined;
+            if (options?.pricingCatalog) {
+              for (const cand of candidateModels) {
+                const decision = await options.pricingCatalog.resolve({
+                  resource: 'llm',
+                  providerKey: resolvedTarget.providerKey,
+                  model: cand,
+                  ...(forceRefresh ? { forceRefresh: true } : {}),
+                });
+                nextMap.set(cand, decision);
+                const est = estimateGatewayCostHold({
+                  resource: 'llm',
+                  model: cand,
+                  serializedRequest,
+                  messageCount: req.messages.length,
+                  toolCount: req.tools?.length ?? 0,
+                  maxOutputTokens: requestedMaxTokens,
+                  pricingDecision: decision,
+                  pricingConfig: options?.pricingConfig,
+                });
+                if (!est.isPriced && decision.source === 'unknown') {
+                  unpricedUnknownCandidate ??= { est, decision };
+                } else if (!nextMaxEstimate || est.holdFemto > nextMaxEstimate.holdFemto) {
+                  nextMaxEstimate = est;
+                  nextHoldDecision = decision;
                 }
-              : undefined,
-          });
+              }
+            }
+            // Any unknown candidate makes the reservation unpriced regardless of candidate order.
+            if (unpricedUnknownCandidate) {
+              nextMaxEstimate = unpricedUnknownCandidate.est;
+              nextHoldDecision = unpricedUnknownCandidate.decision;
+            }
+            const nextPrimary = nextMap.get(resolvedModel);
+            const nextCostEstimate =
+              nextMaxEstimate ??
+              estimateGatewayCostHold({
+                resource: 'llm',
+                model: resolvedModel,
+                serializedRequest,
+                messageCount: req.messages.length,
+                toolCount: req.tools?.length ?? 0,
+                maxOutputTokens: requestedMaxTokens,
+                pricingDecision: nextHoldDecision,
+                pricingConfig: options?.pricingConfig,
+              });
+            return {
+              decisionsByModel: nextMap,
+              primaryDecision: nextPrimary,
+              holdDecision: nextHoldDecision,
+              costEstimate: nextCostEstimate,
+            };
+          };
+          const initialTierPricing = await resolveTierPricing(false);
+          decisionsByModel = initialTierPricing.decisionsByModel;
+          primaryDecision = initialTierPricing.primaryDecision;
+          resolvedDecision = initialTierPricing.holdDecision;
+          costEstimate = initialTierPricing.costEstimate;
+
+          const admitSpecs = (decision?: PricingDecision) => [
+            {
+              resource: 'llm' as const,
+              metric: 'llm.tokens' as const,
+              requestedHoldFemto: BigInt(estimatedTotalTokens),
+              pricingRevision: decision?.catalogRevision ?? 'gateway-v1',
+              model: resolvedModel,
+              actorScopeType: isPlatformApp ? ('app' as const) : undefined,
+            },
+            {
+              resource: 'llm' as const,
+              metric: 'ai.cost_nano_usd' as const,
+              requestedHoldFemto: costEstimate.holdFemto,
+              pricingRevision: decision?.catalogRevision ?? 'gateway-v1',
+              ...(decision ? { pricingDecision: decision } : {}),
+              model: resolvedModel,
+              provider: resolvedTarget.providerKey,
+              isPriced: costEstimate.isPriced,
+              ...(costEstimate.fallbackHoldTokens !== undefined
+                ? { fallbackHoldTokens: costEstimate.fallbackHoldTokens }
+                : {}),
+              actorScopeType: isPlatformApp ? ('app' as const) : undefined,
+            },
+          ];
+
+          const verifyCred = isPlatformApp
+            ? async () => {
+                const live = await options?.platformApps?.findActiveById(
+                  appRecord!.appId,
+                  appRecord!.tenantId,
+                );
+                return live && isPlatformAppRecordActive(live, now())
+                  ? { ok: true as const }
+                  : { ok: false as const, status: 401 as const, reason: 'Platform app revoked or expired' };
+              }
+            : undefined;
+
+          let admitAttempts = 0;
+          while (true) {
+            try {
+              activeReservations = await admitAndDispatchGatewayReservations({
+                engine: quotaEngine,
+                billing,
+                specs: admitSpecs(resolvedDecision),
+                now,
+                verifyActiveCredential: verifyCred,
+              });
+              break;
+            } catch (admitErr) {
+              const isRevConflict =
+                admitErr instanceof ErrorEnvelopeError &&
+                admitErr.envelope.code === 'KB_QUOTA_PRICING_REVISION_CONFLICT';
+              if (isRevConflict && options?.pricingCatalog && admitAttempts < 2) {
+                admitAttempts++;
+                const refreshed = await resolveTierPricing(true);
+                decisionsByModel = refreshed.decisionsByModel;
+                primaryDecision = refreshed.primaryDecision;
+                resolvedDecision = refreshed.holdDecision;
+                costEstimate = refreshed.costEstimate;
+                continue;
+              }
+              throw admitErr;
+            }
+          }
           const costFallback = activeReservations.find(
             (r) => r.metric === 'ai.cost_nano_usd' && r.fallbackFemtoPerToken !== undefined,
           )?.fallbackFemtoPerToken;
           if (costFallback !== undefined) {
             costEstimate.fallbackFemtoPerToken = costFallback;
           }
+          settlementPricing = {
+            decisionsByModel,
+            primaryDecision,
+            pricingCatalog: options?.pricingCatalog,
+            providerKey: resolvedTarget.providerKey,
+          };
         } catch (err) {
           const handled = sendQuotaErrorResponse(reply, err);
           if (handled) {
@@ -469,6 +636,7 @@ export function registerLLMGatewayRoutes(
             requestedMaxTokens,
             activeReservations,
             costEstimate,
+            settlementPricing,
             beforeUpstreamAttempt,
             now,
           );
@@ -482,6 +650,7 @@ export function registerLLMGatewayRoutes(
           requestedMaxTokens,
           activeReservations,
           costEstimate,
+          settlementPricing,
           beforeUpstreamAttempt,
           now,
         );
@@ -514,6 +683,49 @@ export function registerLLMGatewayRoutes(
 
 // ── Non-streaming handler ─────────────────────────────────────────────────
 
+interface SettlementPricingMap {
+  decisionsByModel: Map<string, PricingDecision>;
+  primaryDecision?: PricingDecision;
+  pricingCatalog?: PricingCatalogService;
+  providerKey: string;
+}
+
+async function resolveEstimateForExecutedModel(
+  costEstimate: GatewayCostEstimate,
+  settlementPricing: SettlementPricingMap | undefined,
+  executedModel: string | undefined,
+): Promise<GatewayCostEstimate> {
+  if (!settlementPricing) {
+    return costEstimate;
+  }
+  const trimmed = executedModel?.trim();
+  if (!trimmed) {
+    const fallback = settlementPricing.primaryDecision ?? costEstimate.pricingDecision;
+    return fallback && fallback !== costEstimate.pricingDecision
+      ? { ...costEstimate, pricingDecision: fallback }
+      : costEstimate;
+  }
+  const cached = settlementPricing.decisionsByModel.get(trimmed);
+  if (cached) {
+    return cached !== costEstimate.pricingDecision
+      ? { ...costEstimate, pricingDecision: cached }
+      : costEstimate;
+  }
+  // Exact-match miss (e.g. upstream dated ID vs alias): resolve directly in catalog;
+  // on unpriced/miss, fall back to the conservative max hold decision (NEVER primaryDecision).
+  if (settlementPricing.pricingCatalog) {
+    const lookedUp = await settlementPricing.pricingCatalog.resolve({
+      resource: 'llm',
+      providerKey: settlementPricing.providerKey,
+      model: trimmed,
+    });
+    if (lookedUp.isPriced) {
+      return { ...costEstimate, pricingDecision: lookedUp };
+    }
+  }
+  return costEstimate;
+}
+
 async function handleCompletionRequest(
   reply: FastifyReply,
   llm: ILLM,
@@ -523,6 +735,7 @@ async function handleCompletionRequest(
   pinnedMaxTokens: number,
   activeReservations: ActiveQuotaReservation[],
   costEstimate: GatewayCostEstimate,
+  settlementPricing: SettlementPricingMap | undefined,
   beforeUpstreamAttempt: ((attempt: number) => Promise<void>) | undefined,
   now: () => number,
 ) {
@@ -549,18 +762,36 @@ async function handleCompletionRequest(
     };
 
     const result = await llm.chatWithTools(messages, options);
-    const totalTokens = BigInt(result.usage.promptTokens + result.usage.completionTokens);
-    const settledCostFemto = computeGatewaySettledCostFemto({
+    const disjoint = normalizeDisjointLlmUsage({
+      ...result.usage,
+      providerUsage: result.usage.providerUsage as Record<string, unknown> | undefined,
+    });
+    const totalTokens = totalTokensFromDisjoint(disjoint);
+    const settlementDetails = computeGatewaySettledCostDetails({
       resource: 'llm',
       response: result,
-      estimate: costEstimate,
+      estimate: await resolveEstimateForExecutedModel(costEstimate, settlementPricing, result.model),
       fallbackInputTokens: estimatedInputTokens,
       fallbackOutputTokens: result.usage.completionTokens,
     });
     await settleAllActiveQuotaReservations(
       activeReservations,
-      (entry) => (entry.metric === 'ai.cost_nano_usd' ? settledCostFemto : totalTokens),
+      (entry) => (entry.metric === 'ai.cost_nano_usd' ? settlementDetails.settledFemto : totalTokens),
       now(),
+      undefined,
+      (entry) => {
+        if (entry.metric !== 'ai.cost_nano_usd') {
+          return undefined;
+        }
+        return {
+          ...(settlementDetails.effectiveSource === 'fallback_max'
+            ? { usageStatus: 'finalized_conservative_ceiling' as const }
+            : {}),
+          ...(settlementDetails.reportedProviderCostFemto !== undefined
+            ? { reportedProviderCostFemto: settlementDetails.reportedProviderCostFemto }
+            : {}),
+        };
+      },
     );
 
     const toolCalls = result.toolCalls?.map((tc) => ({
@@ -621,18 +852,36 @@ async function handleCompletionRequest(
     ...retryGuardOptions,
   };
   const result = await llm.complete(prompt, completeOptions);
-  const totalTokens = BigInt(result.usage.promptTokens + result.usage.completionTokens);
-  const settledCostFemto = computeGatewaySettledCostFemto({
+  const disjoint = normalizeDisjointLlmUsage({
+    ...result.usage,
+    providerUsage: result.usage.providerUsage as Record<string, unknown> | undefined,
+  });
+  const totalTokens = totalTokensFromDisjoint(disjoint);
+  const settlementDetails = computeGatewaySettledCostDetails({
     resource: 'llm',
     response: result,
-    estimate: costEstimate,
+    estimate: await resolveEstimateForExecutedModel(costEstimate, settlementPricing, result.model),
     fallbackInputTokens: estimatedInputTokens,
     fallbackOutputTokens: result.usage.completionTokens,
   });
   await settleAllActiveQuotaReservations(
     activeReservations,
-    (entry) => (entry.metric === 'ai.cost_nano_usd' ? settledCostFemto : totalTokens),
+    (entry) => (entry.metric === 'ai.cost_nano_usd' ? settlementDetails.settledFemto : totalTokens),
     now(),
+    undefined,
+    (entry) => {
+      if (entry.metric !== 'ai.cost_nano_usd') {
+        return undefined;
+      }
+      return {
+        ...(settlementDetails.effectiveSource === 'fallback_max'
+          ? { usageStatus: 'finalized_conservative_ceiling' as const }
+          : {}),
+        ...(settlementDetails.reportedProviderCostFemto !== undefined
+          ? { reportedProviderCostFemto: settlementDetails.reportedProviderCostFemto }
+          : {}),
+      };
+    },
   );
 
   const response: ChatCompletionResponse = {
@@ -669,6 +918,7 @@ async function handleStreamingRequest(
   pinnedMaxTokens: number,
   activeReservations: ActiveQuotaReservation[],
   costEstimate: GatewayCostEstimate,
+  settlementPricing: SettlementPricingMap | undefined,
   beforeUpstreamAttempt: ((attempt: number) => Promise<void>) | undefined,
   now: () => number,
 ) {
@@ -700,16 +950,43 @@ async function handleStreamingRequest(
   const prompt = userMessages.map((m) => m.content).join('\n\n');
   let streamedBytes = 0;
   let finalized = false;
+  let capturedStreamUsage:
+    | {
+        promptTokens?: number;
+        completionTokens?: number;
+        billablePromptTokens?: number;
+        cacheReadTokens?: number;
+        cacheWriteTokens?: number;
+        cacheWrite5mTokens?: number;
+        cacheWrite1hTokens?: number;
+        reasoningTokens?: number;
+        promptIncludesCacheRead?: boolean;
+        completionIncludesReasoning?: boolean;
+        providerUsage?: Record<string, unknown>;
+        costUsd?: number | string;
+        model?: string;
+      }
+    | undefined;
+
+  const onUsage = (usage: typeof capturedStreamUsage) => {
+    if (usage && typeof usage === 'object') {
+      capturedStreamUsage = usage;
+    }
+  };
 
   const streamOptions: Parameters<ILLM['stream']>[1] & {
     requireZeroLiabilityForRetry?: boolean;
     beforeUpstreamAttempt?: (attempt: number) => Promise<void>;
+    onUsage?: (usage: typeof capturedStreamUsage) => void;
+    metadata?: Record<string, unknown>;
   } = {
     systemPrompt,
     temperature: req.temperature,
     maxTokens: pinnedMaxTokens,
     stop: normalizeStop(req.stop),
     requireZeroLiabilityForRetry: true,
+    onUsage,
+    metadata: { onUsage },
     ...(beforeUpstreamAttempt ? { beforeUpstreamAttempt } : {}),
   };
 
@@ -749,32 +1026,132 @@ async function handleStreamingRequest(
       });
     }
 
-    const outputTokens = streamedBytes > 0 ? streamedBytes : 0;
-    const totalTokens = BigInt(estimatedInputTokens + outputTokens);
-    const settledCostFemto = computeGatewaySettledCostFemto({
-      resource: 'llm',
-      response: undefined,
-      estimate: costEstimate,
-      fallbackInputTokens: estimatedInputTokens,
-      fallbackOutputTokens: outputTokens,
-    });
-    if (!finalized) {
-      finalized = true;
-      await settleAllActiveQuotaReservations(
-        activeReservations,
-        (entry) => (entry.metric === 'ai.cost_nano_usd' ? settledCostFemto : totalTokens),
-        now(),
-      );
-    }
-
     // Finish chunk
     writeChunk({
       id: requestId,
       object: 'chat.completion.chunk',
       created,
-      model: req.model,
+      model: capturedStreamUsage?.model ?? req.model,
       choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
     });
+
+    // ADR-0075 Rev 11 (P0.6): NEVER settle UTF-8 byte counts or partial message_start usage as verified.
+    // Settle `verified` strictly from verified terminal `onUsage`; otherwise mark pending_reconciliation.
+    if (!finalized) {
+      finalized = true;
+      const hasTerminalCompletionCount =
+        capturedStreamUsage !== undefined &&
+        typeof capturedStreamUsage.completionTokens === 'number' &&
+        Number.isFinite(capturedStreamUsage.completionTokens) &&
+        capturedStreamUsage.completionTokens >= 0 &&
+        (streamedBytes === 0 || capturedStreamUsage.completionTokens > 0);
+      if (capturedStreamUsage && hasTerminalCompletionCount) {
+        const disjoint = normalizeDisjointLlmUsage({
+          promptTokens: capturedStreamUsage.promptTokens,
+          completionTokens: capturedStreamUsage.completionTokens,
+          billablePromptTokens: capturedStreamUsage.billablePromptTokens,
+          cacheReadTokens: capturedStreamUsage.cacheReadTokens,
+          cacheWriteTokens: capturedStreamUsage.cacheWriteTokens,
+          cacheWrite5mTokens: capturedStreamUsage.cacheWrite5mTokens,
+          cacheWrite1hTokens: capturedStreamUsage.cacheWrite1hTokens,
+          reasoningTokens: capturedStreamUsage.reasoningTokens,
+          promptIncludesCacheRead: capturedStreamUsage.promptIncludesCacheRead,
+          completionIncludesReasoning: capturedStreamUsage.completionIncludesReasoning,
+          providerUsage: capturedStreamUsage.providerUsage,
+        });
+        const promptTokens =
+          disjoint.uncachedInputTokens +
+          disjoint.cachedReadTokens +
+          disjoint.cacheWrite5mTokens +
+          disjoint.cacheWrite1hTokens;
+        const completionTokens = disjoint.visibleOutputTokens + disjoint.reasoningOutputTokens;
+        const totalTokens = totalTokensFromDisjoint(disjoint);
+        const settlementDetails = computeGatewaySettledCostDetails({
+          resource: 'llm',
+          response: {
+            model: capturedStreamUsage.model ?? req.model,
+            costUsd: capturedStreamUsage.costUsd,
+            usage: capturedStreamUsage,
+          },
+          estimate: await resolveEstimateForExecutedModel(
+            costEstimate,
+            settlementPricing,
+            capturedStreamUsage.model,
+          ),
+          fallbackInputTokens: promptTokens,
+          fallbackOutputTokens: completionTokens,
+        });
+        for (const entry of activeReservations) {
+          try {
+            const entryUsageStatus =
+              entry.metric === 'ai.cost_nano_usd' && settlementDetails.effectiveSource === 'fallback_max'
+                ? ('finalized_conservative_ceiling' as const)
+                : ('verified' as const);
+            await settleActiveQuotaReservation(
+              entry,
+              entry.metric === 'ai.cost_nano_usd' ? settlementDetails.settledFemto : totalTokens,
+              now(),
+              {
+                usageStatus: entryUsageStatus,
+                ...(entry.metric === 'ai.cost_nano_usd' &&
+                settlementDetails.reportedProviderCostFemto !== undefined
+                  ? { reportedProviderCostFemto: settlementDetails.reportedProviderCostFemto }
+                  : {}),
+                usage: {
+                  model: capturedStreamUsage.model ?? req.model,
+                  inputTokens: disjoint.uncachedInputTokens,
+                  cachedReadTokens: disjoint.cachedReadTokens,
+                  cacheWrite5mTokens: disjoint.cacheWrite5mTokens,
+                  cacheWrite1hTokens: disjoint.cacheWrite1hTokens,
+                  outputTokens: disjoint.visibleOutputTokens,
+                  reasoningOutputTokens: disjoint.reasoningOutputTokens,
+                  usageStatus: entryUsageStatus,
+                },
+              },
+            );
+          } catch (settleErr) {
+            const reason = settleErr instanceof Error ? settleErr.message : 'stream_settlement_failed';
+            logger.warn('Stream quota settlement failed; marking pending reconciliation', {
+              requestId,
+              reservationId: entry.reservation.reservationId,
+              metric: entry.metric,
+              error: reason,
+            });
+            await entry.engine
+              .markPendingReconciliation(
+                entry.reservation.reservationId,
+                entry.reservation.activeAttemptEpoch,
+                reason,
+                now(),
+              )
+              .catch(() => {});
+          }
+        }
+        const includeUsage = Boolean(req.stream_options?.include_usage);
+        if (includeUsage) {
+          writeChunk({
+            id: requestId,
+            object: 'chat.completion.chunk',
+            created,
+            model: capturedStreamUsage.model ?? req.model,
+            choices: [],
+            usage: {
+              prompt_tokens: promptTokens,
+              completion_tokens: completionTokens,
+              total_tokens: promptTokens + completionTokens,
+            },
+          } as unknown as ChatCompletionChunk);
+        }
+      } else {
+        await markPendingReconciliationForReservations(
+          activeReservations,
+          capturedStreamUsage
+            ? 'stream_completed_without_terminal_output_usage'
+            : 'stream_completed_without_terminal_usage',
+          now(),
+        );
+      }
+    }
 
     writeDone();
   } catch (err) {

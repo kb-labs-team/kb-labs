@@ -127,8 +127,43 @@
 .tokenFormGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
+  align-items: stretch;
   gap: 16px;
+}
+
+.tokenFormGrid > :not(.tokenFormSpanFull):not(.tokenFormRow) > label {
+  margin-bottom: auto;
+}
+
+.tokenFormRow {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto auto auto;
+  column-gap: 16px;
+}
+
+.tokenFormRow > * {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  gap: 0;
+}
+
+.tokenFormRow > * > label {
+  align-self: end;
+  padding-bottom: 6px;
+}
+
+.tokenFormRow > * > p {
+  padding-top: 6px;
+}
+
+.tokenCapGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 10px 16px;
 }
 
 .tokenFormSpanFull {
@@ -136,8 +171,31 @@
 }
 
 @media (max-width: 640px) {
-  .tokenFormGrid {
+  .tokenFormGrid,
+  .tokenCapGrid {
     grid-template-columns: 1fr;
+  }
+
+  .tokenFormRow {
+    grid-template-columns: 1fr;
+    grid-template-rows: none;
+    row-gap: 16px;
+  }
+
+  .tokenFormRow > * {
+    display: flex;
+    flex-direction: column;
+    grid-row: auto;
+    gap: 6px;
+  }
+
+  .tokenFormRow > * > label {
+    align-self: stretch;
+    padding-bottom: 0;
+  }
+
+  .tokenFormRow > * > p {
+    padding-top: 0;
   }
 }
 

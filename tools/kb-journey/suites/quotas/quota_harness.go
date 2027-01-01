@@ -74,6 +74,14 @@ type quotaHTTPResult struct {
 	body    []byte
 }
 
+func randomHex(nBytes int) string {
+	buf := make([]byte, nBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buf)
+}
+
 func normalizeConfig(cfg Config) Config {
 	out := cfg
 	if strings.TrimSpace(out.CLIBin) == "" {
@@ -661,7 +669,11 @@ func requireJSONStatus(ctx *cases.Context, cfg Config, res quotaCLIResult, expec
 		return nil, fmt.Errorf("%s: expected CLI exit %d, got %d (stdout=%s stderr=%s)",
 			stepID, expectedExit, res.exitCode, truncateSnippet(res.stdout, 240), truncateSnippet(res.stderr, 240))
 	}
-	return decodeJSONObject([]byte(res.stdout))
+	doc, err := decodeJSONObject([]byte(res.stdout))
+	if err != nil {
+		return nil, err
+	}
+	return unwrapDataObject(doc), nil
 }
 
 func lookupStringPath(doc map[string]any, path ...string) string {

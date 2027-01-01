@@ -16,6 +16,7 @@ export interface QuotasHttpClient {
   gateway: CliGatewayTarget;
   request<T>(path: string, opts?: {
     method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+    headers?: Record<string, string>;
     body?: Record<string, unknown>;
     operation: string;
     emptySuccessFallback?: T;
@@ -45,15 +46,21 @@ export async function createQuotasClient(ctx: SystemCommandContext): Promise<Quo
     gateway,
     async request<T>(path: string, opts: {
       method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+      headers?: Record<string, string>;
       body?: Record<string, unknown>;
       operation: string;
       emptySuccessFallback?: T;
     }): Promise<T> {
       const method = opts.method ?? 'GET';
       const url = `${gateway.gatewayUrl}${path}`;
+      const headers: Record<string, string> = {
+        ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(opts.headers ?? {}),
+      };
       const response = await gatewayApiFetch(url, {
         method,
-        ...(opts.body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(opts.body) } : {}),
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
+        ...(opts.body ? { body: JSON.stringify(opts.body) } : {}),
       }, gateway, 'either');
 
       if (response.status === 204 && opts.emptySuccessFallback !== undefined) {

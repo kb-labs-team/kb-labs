@@ -10,6 +10,8 @@ import {
   type ILLM,
   type IStorage,
   type IVectorStore,
+  type QuotaBalanceRecord,
+  type QuotaPolicyRecord,
 } from '@kb-labs/core-platform';
 import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
 import { NoOpLogger } from '@kb-labs/core-platform/noop';
@@ -360,7 +362,7 @@ describe('Cross-seam Gateway quotas (real SQLite + Fastify + PlatformApp)', () =
     app.addHook('onRequest', async (request) => {
       request.authContext = {
         type: 'user',
-        source: 'local',
+        source: 'local-studio',
         userId: 'local-op',
         namespaceId: 'local',
         tier: 'free',
@@ -416,7 +418,7 @@ describe('Cross-seam Gateway quotas (real SQLite + Fastify + PlatformApp)', () =
       nowMs: NOW_MS,
     });
     const tenantPolicy = (
-      await activeDocs.find<{ policyId: string }>(
+      await activeDocs.find<QuotaPolicyRecord>(
         'quota_policies',
         { tenantId: 'ten-acme', scopeType: 'tenant', metric: 'ai.cost_nano_usd' },
       )
@@ -475,13 +477,110 @@ describe('Cross-seam Gateway quotas (real SQLite + Fastify + PlatformApp)', () =
     expect(applyRes.statusCode).toBe(200);
 
     const afterPolicy = (
-      await activeDocs.find<{ boost?: unknown; limitCanonical: string }>(
+      await activeDocs.find<QuotaPolicyRecord>(
         'quota_policies',
         { policyId: tenantPolicy.policyId },
       )
     )[0]!;
     expect(afterPolicy.boost).toBeUndefined();
     expect(afterPolicy.limitCanonical).toBe('250000000000');
+
+    // Regression: reconcile endpoints must serialize gauge BigInt fields as strings (not 500 TypeError).
+    await engine.applyGaugeObjectWrite({
+      billing: {
+        installationId: 'inst-1',
+        mode: 'secured',
+        tenantId: 'ten-acme',
+        projectId: 'prj-reconcile',
+        subjectKind: 'user',
+        subjectId: 'admin-1',
+        credentialKind: 'browser-session',
+        credentialId: 'cred-1',
+        executingPluginId: 'storage',
+        executionId: 'exec-rec',
+        operationId: 'op-rec',
+        fundingClass: 'caller',
+        settlementOwner: true,
+      },
+      resource: 'storage',
+      metric: 'storage.stored_bytes',
+      objectKey: 'reconcile-probe.txt',
+      newSizeCanonical: 123n,
+      nowMs: NOW_MS,
+    });
+    const recRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/quotas/reconcile',
+      headers: { origin: 'http://localhost', cookie: 'kb_csrf=tok', 'x-csrf-token': 'tok' },
+      payload: {},
+    });
+    expect(recRes.statusCode).toBe(200);
+    const recBody = recRes.json();
+    expect(recBody.ok).toBe(true);
+    expect(Array.isArray(recBody.data.gauges.reconciled)).toBe(true);
+    expect(recBody.data.gauges.reconciled.length).toBeGreaterThan(0);
+    expect(recBody.data.gauges.reconciled[0].actualCanonical).toBe('123');
+    expect(recBody.data.gauges.reconciled[0].previousCanonical).toBe('123');
+    expect(recBody.data.gauges.reconciled[0].deltaCanonical).toBe('0');
+
+    // Regression: user_default balance view reflects peak non-overridden concrete user spend.
+    const adminReserve = await engine.admitAndReserve({
+      billing: {
+        installationId: 'inst-1',
+        mode: 'secured',
+        tenantId: 'ten-acme',
+        projectId: 'prj-reconcile',
+        subjectKind: 'user',
+        subjectId: 'user-default-spender',
+        credentialKind: 'browser-session',
+        credentialId: 'cred-1',
+        executingPluginId: 'llm',
+        executionId: 'exec-ud',
+        operationId: 'op-ud',
+        fundingClass: 'caller',
+        settlementOwner: true,
+      },
+      resource: 'llm',
+      metric: 'ai.cost_nano_usd',
+      requestedHoldFemto: 2_500_000_000n * FEMTO_PER_NANO, // $2.50
+      pricingRevision: 'test',
+      model: 'gpt-6-luna',
+      isPriced: true,
+      nowMs: NOW_MS,
+    });
+    expect(adminReserve.reservation).toBeTruthy();
+    const dispatched = await engine.authorizeDispatchAttempt({
+      reservationId: adminReserve.reservation!.reservationId,
+      expectedOwnerEpoch: adminReserve.reservation!.ownerEpoch,
+      nowMs: NOW_MS,
+    });
+    expect(dispatched.state).toBe('dispatched');
+    const settled = await engine.settleReservation({
+      reservationId: dispatched.reservationId,
+      expectedState: 'dispatched',
+      expectedOwnerEpoch: dispatched.ownerEpoch,
+      expectedAttemptEpoch: dispatched.activeAttemptEpoch,
+      settledFemto: 1_250_000_000n * FEMTO_PER_NANO, // $1.25
+      usageStatus: 'verified',
+      nowMs: NOW_MS,
+    });
+    expect(settled.status).toBe('settled');
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/quotas',
+      headers: { cookie: 'kb_csrf=tok' },
+    });
+    expect(listRes.statusCode).toBe(200);
+    const listBody = listRes.json();
+    const userDefaultPolicy = listBody.data.policies.find(
+      (p: { scopeType: string; metric: string }) =>
+        p.scopeType === 'user_default' && p.metric === 'ai.cost_nano_usd',
+    );
+    expect(userDefaultPolicy).toBeTruthy();
+    const userDefaultBal = listBody.data.balances.find(
+      (b: { policyId: string }) => b.policyId === userDefaultPolicy.policyId,
+    );
+    expect(userDefaultBal?.settledNano).toBe('1250000000');
     await app.close();
   });
 
@@ -538,7 +637,7 @@ describe('Cross-seam Gateway quotas (real SQLite + Fastify + PlatformApp)', () =
       expect(isQuotaExceededError(rej.status === 'rejected' ? rej.reason : undefined)).toBe(true);
     }
 
-    const balances = await activeDocs.find<{ heldFemto: string; settledNano: string }>(
+    const balances = await activeDocs.find<QuotaBalanceRecord>(
       'quota_balances',
       { tenantId: 'ten-acme', metric: 'ai.cost_nano_usd' },
     );

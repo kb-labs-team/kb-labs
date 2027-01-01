@@ -95,6 +95,7 @@ export interface VibeProxyStreamUsage {
   cacheWrite5mTokens?: number;
   cacheWrite1hTokens?: number;
   reasoningTokens?: number;
+  promptIncludesCacheRead?: boolean;
   costUsd?: string;
   providerUsage?: Record<string, unknown>;
 }
@@ -249,6 +250,7 @@ function extractVibeProxyUsage(
       cacheReadTokens,
       cacheWriteTokens,
       providerUsage: {
+        promptIncludesCacheRead: false,
         ...(stopReason !== undefined ? { stopReason } : {}),
         ...(cacheWrite5mTokens !== undefined ? { cacheWrite5mTokens } : {}),
         ...(cacheWrite1hTokens !== undefined ? { cacheWrite1hTokens } : {}),
@@ -286,12 +288,21 @@ function resolveOnUsage(options?: LLMOptions): VibeProxyStreamUsageCallback | un
  * Supports multiple model providers through local VibeProxy server.
  */
 export class VibeProxyLLM implements ILLM {
+  readonly provider = 'vibeproxy';
   private baseURL: string;
   private apiKey: string;
   private configuredModel: string;
   private timeout: number;
   private defaultMaxTokens: number;
   private reasoningEffortSupported: boolean;
+
+  get model(): string {
+    return this.configuredModel;
+  }
+
+  getModel(): string {
+    return this.configuredModel;
+  }
 
   constructor(config: VibeProxyLLMConfig = {}) {
     this.baseURL =
@@ -651,6 +662,9 @@ export class VibeProxyLLM implements ILLM {
       const onUsage = resolveOnUsage(options);
       const accumulatedUsage: VibeProxyMessagesUsage = { input_tokens: 0, output_tokens: 0 };
       let hasUsage = false;
+      let hasStartOutputUsage = false;
+      let hasDeltaOutputUsage = false;
+      let yieldedChars = 0;
       let streamModel: string | undefined;
       let streamStopReason: string | undefined;
       let streamRootCost: unknown;
@@ -683,6 +697,9 @@ export class VibeProxyLLM implements ILLM {
           if (payload.message?.usage) {
             mergeVibeProxyUsage(accumulatedUsage, payload.message.usage);
             hasUsage = true;
+            if (typeof payload.message.usage.output_tokens === "number" && Number.isFinite(payload.message.usage.output_tokens)) {
+              hasStartOutputUsage = true;
+            }
           }
           const msgCost = payload.message?.cost_usd ?? payload.message?.costUsd ?? payload.message?.cost;
           if (msgCost !== undefined) {
@@ -694,6 +711,9 @@ export class VibeProxyLLM implements ILLM {
           if (payload.usage) {
             mergeVibeProxyUsage(accumulatedUsage, payload.usage);
             hasUsage = true;
+            if (typeof payload.usage.output_tokens === "number" && Number.isFinite(payload.usage.output_tokens)) {
+              hasDeltaOutputUsage = true;
+            }
           }
           const deltaCost = payload.cost_usd ?? payload.costUsd ?? payload.cost;
           if (deltaCost !== undefined) {
@@ -721,13 +741,13 @@ export class VibeProxyLLM implements ILLM {
           const frame = pending.slice(0, boundary.index);
           pending = pending.slice(boundary.index + boundary[0].length);
           const text = processFrame(frame);
-          if (text !== undefined) { yield text; }
+          if (text !== undefined) { yieldedChars += text.length; yield text; }
           boundary = /\r?\n\r?\n/.exec(pending);
         }
         if (result.done) {
           if (pending.trim()) {
             const text = processFrame(pending);
-            if (text !== undefined) { yield text; }
+            if (text !== undefined) { yieldedChars += text.length; yield text; }
           }
           break;
         }
@@ -735,12 +755,14 @@ export class VibeProxyLLM implements ILLM {
       if (!stopped) {
         throw new Error("VibeProxy stream ended before message_stop.");
       }
-      if (hasUsage && onUsage) {
+      const hasVerifiedCompletion = hasDeltaOutputUsage || (yieldedChars === 0 && hasStartOutputUsage);
+      if (hasUsage && hasVerifiedCompletion && onUsage) {
         const extracted = extractVibeProxyUsage(accumulatedUsage, streamRootCost, streamStopReason);
         onUsage({
           model: streamModel ?? requestBody.model,
           promptTokens: extracted.usage.promptTokens,
           completionTokens: extracted.usage.completionTokens,
+          promptIncludesCacheRead: false,
           ...(extracted.usage.cacheReadTokens !== undefined ? { cacheReadTokens: extracted.usage.cacheReadTokens } : {}),
           ...(extracted.usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: extracted.usage.cacheWriteTokens } : {}),
           ...(extracted.cacheWrite5mTokens !== undefined ? { cacheWrite5mTokens: extracted.cacheWrite5mTokens } : {}),

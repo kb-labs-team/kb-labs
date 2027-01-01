@@ -401,4 +401,56 @@ describe('VibeProxy provider errors', () => {
       costUsd: '0.00075',
     });
   });
+
+  it('marks disjoint promptIncludesCacheRead=false and suppresses onUsage when streamed output lacks message_delta usage', async () => {
+    const adapter = new VibeProxyLLM({
+      baseURL: 'http://127.0.0.1:8317',
+      apiKey: 'test-key',
+      model: 'gpt-6-luna',
+    });
+
+    const partialStreamEvents = [
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_p1","model":"gpt-6-luna","usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":20}}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"partial output"}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ].join('');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(partialStreamEvents, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    })));
+    const partialCaptured: unknown[] = [];
+    const partialChunks: string[] = [];
+    for await (const c of adapter.stream('hi', {
+      metadata: { onUsage: (u: unknown) => partialCaptured.push(u) },
+    } as Parameters<VibeProxyLLM['stream']>[1])) {
+      partialChunks.push(c);
+    }
+    expect(partialChunks).toEqual(['partial output']);
+    expect(partialCaptured).toEqual([]);
+
+    const completeStreamEvents = [
+      'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_p2","model":"gpt-6-luna","usage":{"input_tokens":50,"output_tokens":0,"cache_read_input_tokens":20}}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"ok"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":4}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ].join('');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(completeStreamEvents, {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    })));
+    const verifiedCaptured: unknown[] = [];
+    for await (const _ of adapter.stream('hi', {
+      metadata: { onUsage: (u: unknown) => verifiedCaptured.push(u) },
+    } as Parameters<VibeProxyLLM['stream']>[1])) {
+      // consume stream
+    }
+    expect(verifiedCaptured).toEqual([
+      expect.objectContaining({
+        promptTokens: 50,
+        completionTokens: 4,
+        cacheReadTokens: 20,
+        promptIncludesCacheRead: false,
+      }),
+    ]);
+  });
 });

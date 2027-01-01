@@ -10,6 +10,7 @@ export * from './errors.js';
 export * from './femto-math.js';
 export * from './scope-keys.js';
 export * from './presets.js';
+export * from './pricing-catalog.js';
 export * from './ledger-engine.js';
 export {
   resolveLlmFemtoRates,

@@ -1,5 +1,9 @@
 import type { UsagePricingConfig, IPluginAnalytics } from '@kb-labs/core-platform';
-import { validateAnalyticsReadQuery, isBoundPluginAnalytics } from '@kb-labs/core-platform';
+import {
+  calculateExactPricingChargeFemto,
+  validateAnalyticsReadQuery,
+  isBoundPluginAnalytics,
+} from '@kb-labs/core-platform';
 /**
  * Adapter Registry — single source of truth for the platform adapter pipeline.
  *
@@ -72,6 +76,7 @@ import {
   measureCanonicalJsonBytes,
   runWithNotifierQuota,
   runWithQuotaReservation,
+  inferAdapterProviderKey,
   wrapLlmWithQuota,
   type QuotaStreamLimitCandidate,
 } from './quota-binding.js';
@@ -103,8 +108,10 @@ const wrapLlm: AdapterMiddlewareFn<LLMAdapter> = (adapter, ctx) => {
   }
 
   if (ctx.quotaEngine && ctx.billing) {
+    const inferredProvider = inferAdapterProviderKey(adapter);
     return wrapLlmWithQuota(adapter, {
       ...(ctx.llmQuotaOptions ?? {}),
+      ...(!ctx.llmQuotaOptions?.provider && inferredProvider ? { provider: inferredProvider } : {}),
       ...(ctx.usagePricing && !ctx.llmQuotaOptions?.analyticsPricing
         ? { analyticsPricing: ctx.usagePricing }
         : {}),
@@ -268,13 +275,35 @@ const wrapEmbeddings: AdapterMiddlewareFn<EmbeddingsAdapter> = (adapter, ctx) =>
     const estimatedTokens = estimateEmbeddingsTokens(texts);
     const model = resolveEmbeddingsModel();
     const explicitRate = ctx.embeddingsLimits?.costFemtoPerToken;
-    const resolvedRate =
-      explicitRate !== undefined
-        ? { isPriced: true as const, pricingSource: 'config' as const, costFemtoPerToken: explicitRate }
-        : resolveEmbeddingFemtoRate(model, ctx.usagePricing);
-    const estimatedCostFemto = resolvedRate.isPriced
-      ? estimatedTokens * resolvedRate.costFemtoPerToken
-      : 0n;
+    const providerKey = inferAdapterProviderKey(adapter) ?? '*';
+    const pricingCatalog = engine.getPricingCatalog(billing.installationId);
+    const computeRateAndHold = (decision: typeof pricingDecision) => {
+      const rate =
+        explicitRate !== undefined
+          ? { isPriced: true as const, pricingSource: 'config' as const, costFemtoPerToken: explicitRate }
+          : decision
+            ? decision.isPriced
+              ? {
+                  isPriced: true as const,
+                  pricingSource: decision.source,
+                  costFemtoPerToken: decision.isFree
+                    ? 0n
+                    : BigInt(decision.ratesFemto.uncachedInputFemtoPerToken),
+                }
+              : { isPriced: false as const, pricingSource: 'unknown' as const }
+            : resolveEmbeddingFemtoRate(model, ctx.usagePricing);
+      const hold = rate.isPriced ? estimatedTokens * rate.costFemtoPerToken : 0n;
+      return { rate, hold };
+    };
+    let pricingDecision =
+      explicitRate === undefined && model
+        ? await pricingCatalog.resolve({
+            resource: 'embeddings',
+            providerKey,
+            model,
+          })
+        : undefined;
+    let { rate: resolvedRate, hold: estimatedCostFemto } = computeRateAndHold(pricingDecision);
 
     // Two-phase dual reservation: admit BOTH tokens & cost before dispatching either (P2-2).
     const tokAdmission = await engine.admitAndReserve({
@@ -282,22 +311,48 @@ const wrapEmbeddings: AdapterMiddlewareFn<EmbeddingsAdapter> = (adapter, ctx) =>
       resource: 'embeddings',
       metric: 'embeddings.tokens',
       requestedHoldFemto: estimatedTokens,
-      pricingRevision: 'builtin',
+      pricingRevision: pricingDecision?.catalogRevision ?? 'builtin',
       ...(model ? { model } : {}),
     });
 
     let costAdmission: Awaited<ReturnType<typeof engine.admitAndReserve>>;
     try {
-      costAdmission = await engine.admitAndReserve({
-        billing,
-        resource: 'embeddings',
-        metric: 'ai.cost_nano_usd',
-        requestedHoldFemto: estimatedCostFemto,
-        isPriced: resolvedRate.isPriced,
-        pricingRevision: resolvedRate.pricingSource,
-        ...(model ? { model } : {}),
-        ...(resolvedRate.isPriced ? {} : { fallbackHoldTokens: estimatedTokens }),
-      });
+      let attempts = 0;
+      while (true) {
+        try {
+          costAdmission = await engine.admitAndReserve({
+            billing,
+            resource: 'embeddings',
+            metric: 'ai.cost_nano_usd',
+            requestedHoldFemto: estimatedCostFemto,
+            isPriced: resolvedRate.isPriced,
+            pricingRevision: pricingDecision?.catalogRevision ?? resolvedRate.pricingSource,
+            ...(pricingDecision ? { pricingDecision } : {}),
+            ...(model ? { model } : {}),
+            ...(providerKey !== '*' ? { provider: providerKey } : {}),
+            ...(resolvedRate.isPriced ? {} : { fallbackHoldTokens: estimatedTokens }),
+          });
+          break;
+        } catch (revErr) {
+          const isRevConflict =
+            revErr instanceof Error &&
+            'envelope' in revErr &&
+            (revErr as { envelope?: { code?: string } }).envelope?.code ===
+              'KB_QUOTA_PRICING_REVISION_CONFLICT';
+          if (isRevConflict && attempts < 2 && model) {
+            attempts++;
+            pricingDecision = await pricingCatalog.resolve({
+              resource: 'embeddings',
+              providerKey,
+              model,
+              forceRefresh: true,
+            });
+            ({ rate: resolvedRate, hold: estimatedCostFemto } = computeRateAndHold(pricingDecision));
+            continue;
+          }
+          throw revErr;
+        }
+      }
     } catch (costErr) {
       if (tokAdmission.reservation) {
         await engine
@@ -347,9 +402,31 @@ const wrapEmbeddings: AdapterMiddlewareFn<EmbeddingsAdapter> = (adapter, ctx) =>
 
       for (const s of state) {
         let settledFemto: bigint;
+        let reportedProviderCostFemto: string | undefined;
         let usageStatus: 'verified' | 'finalized_conservative_ceiling' = 'verified';
         if (s.kind === 'tokens') {
           settledFemto = actualTokens;
+        } else if (pricingDecision) {
+          const calc = calculateExactPricingChargeFemto({
+            decision: pricingDecision,
+            embeddingTokens: actualTokens,
+            providerCostUsd: result.costUsd as string | number | undefined,
+          });
+          reportedProviderCostFemto = calc.reportedProviderCostFemto;
+          if (
+            !pricingDecision.isPriced &&
+            calc.effectiveSource !== 'provider' &&
+            fallbackRate !== undefined &&
+            fallbackRate > 0n
+          ) {
+            settledFemto = actualTokens * fallbackRate;
+            usageStatus = 'finalized_conservative_ceiling';
+          } else {
+            settledFemto = calc.settledFemto;
+            if (!pricingDecision.isPriced && calc.effectiveSource !== 'provider') {
+              usageStatus = 'finalized_conservative_ceiling';
+            }
+          }
         } else {
           const fallbackFemto = resolvedRate.isPriced
             ? actualTokens * resolvedRate.costFemtoPerToken
@@ -369,6 +446,7 @@ const wrapEmbeddings: AdapterMiddlewareFn<EmbeddingsAdapter> = (adapter, ctx) =>
             expectedAttemptEpoch: s.attemptEpoch,
             settledFemto: settledFemto < 0n ? 0n : settledFemto,
             usageStatus,
+            ...(reportedProviderCostFemto !== undefined ? { reportedProviderCostFemto } : {}),
           });
         } catch (settleErr) {
           await engine

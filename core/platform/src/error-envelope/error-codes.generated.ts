@@ -219,6 +219,9 @@ export type CatalogErrorCode =
   | "KB_QUOTA_EXCEEDED"
   | "KB_QUOTA_INPUT_BOUND_UNAVAILABLE"
   | "KB_QUOTA_INVALID_CORRECTION"
+  | "KB_QUOTA_INVALID_PRICING_RATE"
+  | "KB_QUOTA_PRICING_PRECONDITION_FAILED"
+  | "KB_QUOTA_PRICING_REVISION_CONFLICT"
   | "KB_QUOTA_UNPRICED_MODEL"
   | "KB_RELEASE_BASELINE_DRIFT"
   | "KB_RELEASE_BRANCH_NOT_MASTER"
@@ -562,6 +565,9 @@ export interface CatalogTemplateParameters {
   "KB_QUOTA_EXCEEDED": { "metric": string; "resetsAt": string; "resource": string };
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": { "model": string };
   "KB_QUOTA_INVALID_CORRECTION": Record<never, never>;
+  "KB_QUOTA_INVALID_PRICING_RATE": { "reason": string };
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": { "currentRevision": string; "expectedRevision": string };
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": { "currentRevision": string; "expectedRevision": string };
   "KB_QUOTA_UNPRICED_MODEL": { "model": string };
   "KB_RELEASE_BASELINE_DRIFT": Record<never, never>;
   "KB_RELEASE_BRANCH_NOT_MASTER": Record<never, never>;
@@ -905,6 +911,9 @@ export interface CatalogProducerInputFor {
   "KB_QUOTA_EXCEEDED": CatalogProducerCommon & ({ details: { "metric": string; "resetsAt": string; "resource": string; "scopeType"?: string; "scopeId"?: string; "window"?: string; "effectiveLimit"?: string; "settled"?: string; "held"?: string; "available"?: string; "parentHealth"?: string; "retryable"?: boolean; "recoveryActions"?: readonly string[] }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "metric": string; "resetsAt"?: string; "resource": string; "scopeType"?: string; "scopeId"?: string; "window"?: string; "effectiveLimit"?: string; "settled"?: string; "held"?: string; "available"?: string; "parentHealth"?: string; "retryable"?: boolean; "recoveryActions"?: readonly string[] }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "metric"?: string; "resetsAt": string; "resource"?: string; "scopeType"?: string; "scopeId"?: string; "window"?: string; "effectiveLimit"?: string; "settled"?: string; "held"?: string; "available"?: string; "parentHealth"?: string; "retryable"?: boolean; "recoveryActions"?: readonly string[] }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "metric"?: string; "resetsAt"?: string; "resource"?: string; "scopeType"?: string; "scopeId"?: string; "window"?: string; "effectiveLimit"?: string; "settled"?: string; "held"?: string; "available"?: string; "parentHealth"?: string; "retryable"?: boolean; "recoveryActions"?: readonly string[] }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": CatalogProducerCommon & ({ details: { "model": string; "provider"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "model": string; "provider"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "model"?: string; "provider"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "model"?: string; "provider"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_QUOTA_INVALID_CORRECTION": CatalogProducerCommon & ({ details?: { "receiptId"?: string; "correctionId"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "receiptId"?: string; "correctionId"?: string; "reason"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "receiptId"?: string; "correctionId"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "receiptId"?: string; "correctionId"?: string; "reason"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_QUOTA_INVALID_PRICING_RATE": CatalogProducerCommon & ({ details: { "reason": string; "field"?: string; "value"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "reason": string; "field"?: string; "value"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "reason"?: string; "field"?: string; "value"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "reason"?: string; "field"?: string; "value"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": CatalogProducerCommon & ({ details: { "currentRevision": string; "expectedRevision": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "currentRevision": string; "expectedRevision": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "currentRevision"?: string; "expectedRevision"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "currentRevision"?: string; "expectedRevision"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": CatalogProducerCommon & ({ details: { "currentRevision": string; "expectedRevision": string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "currentRevision": string; "expectedRevision": string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "currentRevision"?: string; "expectedRevision"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "currentRevision"?: string; "expectedRevision"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_QUOTA_UNPRICED_MODEL": CatalogProducerCommon & ({ details: { "model": string; "provider"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details: { "model": string; "provider"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details: { "model": string; "provider"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "model"?: string; "provider"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RELEASE_BASELINE_DRIFT": CatalogProducerCommon & ({ details?: { "check"?: string; "classification"?: string; "distTag"?: string; "gitVersion"?: string; "npmVersion"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "check"?: string; "classification"?: string; "distTag"?: string; "gitVersion"?: string; "npmVersion"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "check"?: string; "classification"?: string; "distTag"?: string; "gitVersion"?: string; "npmVersion"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "check"?: string; "classification"?: string; "distTag"?: string; "gitVersion"?: string; "npmVersion"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
   "KB_RELEASE_BRANCH_NOT_MASTER": CatalogProducerCommon & ({ details?: { "check"?: string; "classification"?: string; "branch"?: string; "expected"?: string }; templateValues?: Record<string, never>; message?: never; hint?: never } | { details?: { "check"?: string; "classification"?: string; "branch"?: string; "expected"?: string }; templateValues?: Record<string, never>; message?: never; hint: string } | { details?: { "check"?: string; "classification"?: string; "branch"?: string; "expected"?: string }; templateValues?: Record<string, never>; message: string; hint?: never } | { details?: { "check"?: string; "classification"?: string; "branch"?: string; "expected"?: string }; templateValues?: Record<string, never>; message: string; hint: string });
@@ -1250,6 +1259,9 @@ export interface CatalogDetailsFor {
   "KB_QUOTA_EXCEEDED": { "metric": string; "resetsAt": string; "resource": string; "scopeType"?: string; "scopeId"?: string; "window"?: string; "effectiveLimit"?: string; "settled"?: string; "held"?: string; "available"?: string; "parentHealth"?: string; "retryable"?: boolean; "recoveryActions"?: readonly string[] };
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": { "model": string; "provider"?: string; "reason"?: string };
   "KB_QUOTA_INVALID_CORRECTION": { "receiptId"?: string; "correctionId"?: string; "reason"?: string };
+  "KB_QUOTA_INVALID_PRICING_RATE": { "reason": string; "field"?: string; "value"?: string };
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": { "currentRevision": string; "expectedRevision": string };
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": { "currentRevision": string; "expectedRevision": string };
   "KB_QUOTA_UNPRICED_MODEL": { "model": string; "provider"?: string };
   "KB_RELEASE_BASELINE_DRIFT": { "check"?: string; "classification"?: string; "distTag"?: string; "gitVersion"?: string; "npmVersion"?: string };
   "KB_RELEASE_BRANCH_NOT_MASTER": { "check"?: string; "classification"?: string; "branch"?: string; "expected"?: string };
@@ -1674,6 +1686,9 @@ export const catalogRequiredTemplateParameters: Readonly<Record<CatalogErrorCode
   "KB_QUOTA_EXCEEDED": ["metric","resetsAt","resource"],
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": ["model"],
   "KB_QUOTA_INVALID_CORRECTION": [],
+  "KB_QUOTA_INVALID_PRICING_RATE": ["reason"],
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": ["currentRevision","expectedRevision"],
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": ["currentRevision","expectedRevision"],
   "KB_QUOTA_UNPRICED_MODEL": ["model"],
   "KB_RELEASE_BASELINE_DRIFT": [],
   "KB_RELEASE_BRANCH_NOT_MASTER": [],
@@ -2017,6 +2032,9 @@ export const catalogRequiredMessageTemplateParameters: Readonly<Record<CatalogEr
   "KB_QUOTA_EXCEEDED": ["metric","resource"],
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": ["model"],
   "KB_QUOTA_INVALID_CORRECTION": [],
+  "KB_QUOTA_INVALID_PRICING_RATE": ["reason"],
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": ["currentRevision","expectedRevision"],
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": ["currentRevision","expectedRevision"],
   "KB_QUOTA_UNPRICED_MODEL": ["model"],
   "KB_RELEASE_BASELINE_DRIFT": [],
   "KB_RELEASE_BRANCH_NOT_MASTER": [],
@@ -2360,6 +2378,9 @@ export const catalogRequiredHintTemplateParameters: Readonly<Record<CatalogError
   "KB_QUOTA_EXCEEDED": ["resetsAt"],
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": [],
   "KB_QUOTA_INVALID_CORRECTION": [],
+  "KB_QUOTA_INVALID_PRICING_RATE": [],
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": [],
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": [],
   "KB_QUOTA_UNPRICED_MODEL": ["model"],
   "KB_RELEASE_BASELINE_DRIFT": [],
   "KB_RELEASE_BRANCH_NOT_MASTER": [],
@@ -2703,6 +2724,9 @@ export const catalogTemplateParameterNames: Readonly<Record<CatalogErrorCode, re
   "KB_QUOTA_EXCEEDED": ["metric","resetsAt","resource"],
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": ["model"],
   "KB_QUOTA_INVALID_CORRECTION": [],
+  "KB_QUOTA_INVALID_PRICING_RATE": ["reason"],
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": ["currentRevision","expectedRevision"],
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": ["currentRevision","expectedRevision"],
   "KB_QUOTA_UNPRICED_MODEL": ["model"],
   "KB_RELEASE_BASELINE_DRIFT": [],
   "KB_RELEASE_BRANCH_NOT_MASTER": [],
@@ -3046,6 +3070,9 @@ export const catalogMessageTemplateParameterNames: Readonly<Record<CatalogErrorC
   "KB_QUOTA_EXCEEDED": ["metric","resource"],
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": ["model"],
   "KB_QUOTA_INVALID_CORRECTION": [],
+  "KB_QUOTA_INVALID_PRICING_RATE": ["reason"],
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": ["currentRevision","expectedRevision"],
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": ["currentRevision","expectedRevision"],
   "KB_QUOTA_UNPRICED_MODEL": ["model"],
   "KB_RELEASE_BASELINE_DRIFT": [],
   "KB_RELEASE_BRANCH_NOT_MASTER": [],
@@ -3389,6 +3416,9 @@ export const catalogHintTemplateParameterNames: Readonly<Record<CatalogErrorCode
   "KB_QUOTA_EXCEEDED": ["resetsAt"],
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": [],
   "KB_QUOTA_INVALID_CORRECTION": [],
+  "KB_QUOTA_INVALID_PRICING_RATE": [],
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": [],
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": [],
   "KB_QUOTA_UNPRICED_MODEL": ["model"],
   "KB_RELEASE_BASELINE_DRIFT": [],
   "KB_RELEASE_BRANCH_NOT_MASTER": [],
@@ -3732,6 +3762,9 @@ export const catalogStructuredDetailFields: Readonly<Record<CatalogErrorCode, re
   "KB_QUOTA_EXCEEDED": ["scopeType","scopeId","resource","metric","window","effectiveLimit","settled","held","available","resetsAt","parentHealth","retryable","recoveryActions"],
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": ["model","provider","reason"],
   "KB_QUOTA_INVALID_CORRECTION": ["receiptId","correctionId","reason"],
+  "KB_QUOTA_INVALID_PRICING_RATE": ["field","value","reason"],
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": ["expectedRevision","currentRevision"],
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": ["expectedRevision","currentRevision"],
   "KB_QUOTA_UNPRICED_MODEL": ["model","provider"],
   "KB_RELEASE_BASELINE_DRIFT": ["check","classification","distTag","gitVersion","npmVersion"],
   "KB_RELEASE_BRANCH_NOT_MASTER": ["check","classification","branch","expected"],
@@ -4075,6 +4108,9 @@ export interface CatalogMessageTemplateParameters {
   "KB_QUOTA_EXCEEDED": { "metric": string; "resource": string };
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": { "model": string };
   "KB_QUOTA_INVALID_CORRECTION": Record<never, never>;
+  "KB_QUOTA_INVALID_PRICING_RATE": { "reason": string };
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": { "currentRevision": string; "expectedRevision": string };
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": { "currentRevision": string; "expectedRevision": string };
   "KB_QUOTA_UNPRICED_MODEL": { "model": string };
   "KB_RELEASE_BASELINE_DRIFT": Record<never, never>;
   "KB_RELEASE_BRANCH_NOT_MASTER": Record<never, never>;
@@ -4418,6 +4454,9 @@ export interface CatalogHintTemplateParameters {
   "KB_QUOTA_EXCEEDED": { "resetsAt": string };
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": Record<never, never>;
   "KB_QUOTA_INVALID_CORRECTION": Record<never, never>;
+  "KB_QUOTA_INVALID_PRICING_RATE": Record<never, never>;
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": Record<never, never>;
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": Record<never, never>;
   "KB_QUOTA_UNPRICED_MODEL": { "model": string };
   "KB_RELEASE_BASELINE_DRIFT": Record<never, never>;
   "KB_RELEASE_BRANCH_NOT_MASTER": Record<never, never>;
@@ -4761,6 +4800,9 @@ export interface CatalogRuntimeTemplateParameters {
   "KB_QUOTA_EXCEEDED": Record<never, never>;
   "KB_QUOTA_INPUT_BOUND_UNAVAILABLE": Record<never, never>;
   "KB_QUOTA_INVALID_CORRECTION": Record<never, never>;
+  "KB_QUOTA_INVALID_PRICING_RATE": Record<never, never>;
+  "KB_QUOTA_PRICING_PRECONDITION_FAILED": Record<never, never>;
+  "KB_QUOTA_PRICING_REVISION_CONFLICT": Record<never, never>;
   "KB_QUOTA_UNPRICED_MODEL": Record<never, never>;
   "KB_RELEASE_BASELINE_DRIFT": Record<never, never>;
   "KB_RELEASE_BRANCH_NOT_MASTER": Record<never, never>;

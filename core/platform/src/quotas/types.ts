@@ -28,6 +28,8 @@ export const QUOTA_COLLECTIONS = {
   incidents: 'quota_incidents',
   boostRequests: 'quota_boost_requests',
   gaugeObjects: 'quota_gauge_objects',
+  pricingCatalog: 'quota_pricing_catalog',
+  unpricedObservations: 'quota_unpriced_observations',
 } as const;
 
 export type QuotaCollectionName =
@@ -278,6 +280,8 @@ export interface QuotaReservationRecord extends BaseDocument {
   reconciliationStartedAtMs?: number;
   pricingRevision: string;
   effectivePolicyRevision: string;
+  /** Immutable pinned tariff decision captured at admission time (`tx1`). */
+  pricingDecision?: PricingDecision;
   requestedHoldFemto: string;
   /** Per-token fallback rate (femto_usd/token) captured when `configured_max_rate` admitted an unpriced model. */
   fallbackFemtoPerToken?: string;
@@ -319,8 +323,12 @@ export interface QuotaUsageReceiptRecord extends BaseDocument {
   outputTokens?: number;
   reasoningOutputTokens?: number;
   providerCostUsd?: string;
+  /** Exact verbatim provider-reported cost converted to femto_usd (string integer). */
+  reportedProviderCostFemto?: string;
   pricingSource: CanonicalUsageRecord['pricingSource'];
   pricingRevision: string;
+  /** Immutable pinned tariff decision copied from the reservation at settlement (`tx2`). */
+  pricingDecision?: PricingDecision;
   usageStatus: QuotaUsageStatus;
   pricingMismatch: boolean;
   /** Held ceiling at admission (femto_usd string). */
@@ -555,6 +563,101 @@ export interface AdapterAccountingCapabilities {
   reason?: string;
 }
 
+export type PricingSource =
+  | 'override'
+  | 'config'
+  | 'provider'
+  | 'builtin'
+  | 'fallback_max'
+  | 'unknown';
+
+export type PricingResource = 'llm' | 'embeddings';
+
+export type PricingCatalogRuleKind =
+  | 'override'
+  | 'config_seed'
+  | 'restore_builtin_tombstone';
+
+export type PricingMatchKind = 'exact' | 'dated_snapshot' | 'prefix';
+
+export interface SerializedPricingRatesPer1MUsd {
+  input: string;
+  output?: string;
+  cachedInput?: string;
+  cacheWrite5m?: string;
+  cacheWrite1h?: string;
+  reasoningOutput?: string;
+}
+
+export interface SerializedPricingRatesFemto {
+  uncachedInputFemtoPerToken: string;
+  visibleOutputFemtoPerToken: string;
+  cacheReadFemtoPerToken: string;
+  cacheWrite5mFemtoPerToken: string;
+  cacheWrite1hFemtoPerToken: string;
+  reasoningOutputFemtoPerToken: string;
+}
+
+/**
+ * Immutable tariff decision pinned at admission (`tx1`) and copied to the
+ * durable financial receipt (`tx2`). All integer amounts serialize as decimal
+ * strings to prevent IEEE-754 precision loss.
+ */
+export interface PricingDecision {
+  schemaVersion: 1;
+  catalogRevision: string;
+  builtinCatalogVersion: string;
+  providerKey: string;
+  resolvedModel: string;
+  resource: PricingResource;
+  matchedRuleId?: string;
+  matchedPattern?: string;
+  source: PricingSource;
+  isPriced: boolean;
+  isFree: boolean;
+  ratesFemto: SerializedPricingRatesFemto;
+  ratesPer1MUsd?: SerializedPricingRatesPer1MUsd;
+  providerCostPolicy: 'ignore' | 'trusted';
+}
+
+export interface QuotaPricingCatalogRecord extends BaseDocument {
+  ruleId: string;
+  installationId: string;
+  resource: PricingResource;
+  providerKey: string;
+  modelPattern: string;
+  canonicalKey: string;
+  isPattern: boolean;
+  kind: PricingCatalogRuleKind;
+  isFree: boolean;
+  ratesPer1MUsd?: SerializedPricingRatesPer1MUsd;
+  ratesFemto?: SerializedPricingRatesFemto;
+  seedFingerprint?: string;
+  note?: string;
+  updatedBy: string;
+  updatedAtMs: number;
+  revision: number;
+}
+
+export type UnpricedObservationOutcome =
+  | 'denied_unpriced'
+  | 'allowed_unpriced'
+  | 'fallback_used';
+
+export interface QuotaUnpricedObservationRecord extends BaseDocument {
+  observationId: string;
+  installationId: string;
+  tenantId: string;
+  resource: PricingResource;
+  providerKey: string;
+  model: string;
+  canonicalKey: string;
+  outcome: UnpricedObservationOutcome;
+  count: number;
+  firstSeenAtMs: number;
+  lastSeenAtMs: number;
+}
+
 export interface CanonicalUsageRecord {
   provider: string;
   model: string;
@@ -566,7 +669,7 @@ export interface CanonicalUsageRecord {
   reasoningOutputTokens: number;
   /** Verbatim provider cost string in USD (<= 15 fractional digits). */
   providerCostUsd?: string;
-  pricingSource: 'provider' | 'config' | 'builtin' | 'fallback_max' | 'unknown';
+  pricingSource: PricingSource;
   pricingRevision?: string;
   usageStatus: QuotaUsageStatus;
   pricingMismatch?: boolean;

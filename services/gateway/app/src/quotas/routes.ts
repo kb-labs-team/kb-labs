@@ -19,6 +19,7 @@ import {
   PLATFORM_AUDIT_COLLECTION,
   QUOTA_COLLECTIONS,
   QUOTA_PRESETS,
+  PricingCatalogService,
   QuotaGovernanceEngine,
   buildScopeKey,
   buildUtcWindowBucketKey,
@@ -30,9 +31,11 @@ import {
   normalizeScopeCoordinate,
   parseBigIntString,
   parseExactDecimalToFemtoUsd,
+  type DeletePricingMode,
   type ILogger,
   type ParentQuotaHealth,
   type PlatformAuditStore,
+  type PricingResource,
   type QuotaBalanceRecord,
   type QuotaBoostRequestRecord,
   type QuotaIncidentRecord,
@@ -46,6 +49,7 @@ import {
   type QuotaUnpricedModelPolicy,
   type QuotaUsageReceiptRecord,
   type QuotaWindow,
+  type SerializedPricingRatesPer1MUsd,
 } from '@kb-labs/core-platform';
 import type {
   BaseDocument,
@@ -209,6 +213,7 @@ export interface QuotaRoutesDeps {
   readonly docs?: IDocumentDatabase;
   readonly kv?: IKVStore;
   readonly quotaEngine?: QuotaGovernanceEngine;
+  readonly pricingCatalog?: PricingCatalogService;
   readonly pdp?: IPolicyDecisionPoint | UnifiedPolicyDecisionPoint;
   readonly authAudit?: PlatformAuditStore;
   readonly platformApps?: PlatformAppsStore;
@@ -469,8 +474,9 @@ export async function writeQuotaAuditEvent(
     actorId: string;
     actorType?: string;
     projectId?: string;
+    targetType?: string;
     targetId?: string;
-    details?: Record<string, string>;
+    details?: Record<string, unknown>;
     nowMs?: number;
   },
   tx?: IDocumentTransaction,
@@ -498,6 +504,7 @@ export async function writeQuotaAuditEvent(
       actorType: input.actorType ?? 'user',
       actorId: input.actorId,
       ...(input.projectId ? { projectId: input.projectId } : {}),
+      ...(input.targetType ? { targetType: input.targetType } : {}),
       ...(input.targetId ? { targetId: input.targetId } : {}),
       ...(input.details ? { details: input.details } : {}),
     },
@@ -1271,10 +1278,57 @@ export function registerQuotaRoutes(
         metric: p.metric,
         windowBucketKey: bucket,
       });
-      const latest = balances.reduce<QuotaBalanceRecord | null>(
+      let latest = balances.reduce<QuotaBalanceRecord | null>(
         (best, b) => (!best || b.resetGeneration > best.resetGeneration ? b : best),
         null,
       );
+      if (
+        !latest &&
+        (p.scopeType === 'user_default' || p.scopeType === 'project_default')
+      ) {
+        const concreteType = p.scopeType === 'user_default' ? 'user' : 'project';
+        const overriddenScopeKeys = new Set(
+          policies
+            .filter(
+              (o) =>
+                o.scopeType === concreteType &&
+                o.metric === p.metric &&
+                (p.scopeType !== 'user_default' || o.projectId === '_org'),
+            )
+            .map((o) => o.scopeKey),
+        );
+        const candidates = await docs!.find<QuotaBalanceRecord>(QUOTA_COLLECTIONS.balances, {
+          installationId: p.installationId,
+          tenantId: p.tenantId,
+          ...(p.scopeType === 'user_default' ? { projectId: '_org' } : {}),
+          scopeType: concreteType,
+          metric: p.metric,
+          windowBucketKey: bucket,
+        });
+        const latestByScope = new Map<string, QuotaBalanceRecord>();
+        for (const row of candidates) {
+          if (overriddenScopeKeys.has(row.scopeKey)) {
+            continue;
+          }
+          const prev = latestByScope.get(row.scopeKey);
+          if (!prev || row.resetGeneration > prev.resetGeneration) {
+            latestByScope.set(row.scopeKey, row);
+          }
+        }
+        const scale = p.metric === 'ai.cost_nano_usd' ? FEMTO_PER_NANO : 1n;
+        let peakCommitted = -1n;
+        for (const candidate of latestByScope.values()) {
+          const committed =
+            parseBigIntString(candidate.settledNano, 'settledNano') * scale +
+            parseBigIntString(candidate.fractionalCarryFemto, 'fractionalCarryFemto') +
+            parseBigIntString(candidate.heldFemto, 'heldFemto') +
+            parseBigIntString(candidate.providerMismatchDebtFemto, 'providerMismatchDebtFemto');
+          if (committed > peakCommitted) {
+            peakCommitted = committed;
+            latest = candidate;
+          }
+        }
+      }
       const unpricedCalls = unpricedByScope.get(`${p.scopeKey}|${p.metric}`) ?? 0;
       views.push(buildBalanceView(p, latest, unpricedCalls, nowMs));
     }
@@ -2452,6 +2506,15 @@ export function registerQuotaRoutes(
       actorId: ok.userId,
       nowMs,
     });
+    const serializedGauges = {
+      evaluatedAtMs: gauges.evaluatedAtMs,
+      reconciled: gauges.reconciled.map((g) => ({
+        ...g,
+        previousCanonical: g.previousCanonical.toString(),
+        actualCanonical: g.actualCanonical.toString(),
+        deltaCanonical: g.deltaCanonical.toString(),
+      })),
+    };
     const alerts = deps.alertOutboxWorker
       ? await deps.alertOutboxWorker.dispatchPending({ tenantId: ok.namespaceId })
       : undefined;
@@ -2469,7 +2532,10 @@ export function registerQuotaRoutes(
       },
       nowMs,
     });
-    return reply.send({ ok: true, data: { ...result, gauges, ...(alerts ? { alerts } : {}) } });
+    return reply.send({
+      ok: true,
+      data: { ...result, gauges: serializedGauges, ...(alerts ? { alerts } : {}) },
+    });
   });
 
   // ═════════════════════════════════════════════════════════════════════════
@@ -3096,6 +3162,15 @@ export function registerQuotaRoutes(
         actorId: auth.userId,
         nowMs,
       });
+      const serializedGauges = {
+        evaluatedAtMs: gauges.evaluatedAtMs,
+        reconciled: gauges.reconciled.map((g) => ({
+          ...g,
+          previousCanonical: g.previousCanonical.toString(),
+          actualCanonical: g.actualCanonical.toString(),
+          deltaCanonical: g.deltaCanonical.toString(),
+        })),
+      };
       await writeQuotaAuditEvent(docs, {
         event: 'quota.project.reconcile',
         outcome: 'success',
@@ -3110,7 +3185,7 @@ export function registerQuotaRoutes(
         },
         nowMs,
       });
-      return reply.send({ ok: true, data: { ...result, gauges } });
+      return reply.send({ ok: true, data: { ...result, gauges: serializedGauges } });
     },
   );
 
@@ -3807,6 +3882,559 @@ export function registerQuotaRoutes(
           return reply.code(429).send({ ok: false, error: envelope });
         }
         throw err;
+      }
+    },
+  );
+
+  // ═════════════════════════════════════════════════════════════════════════
+  // MODEL & EMBEDDING PRICING CATALOG ROUTES (ADR-0075 Rev 11, S-488)
+  // ═════════════════════════════════════════════════════════════════════════
+
+  const pricingCatalog =
+    deps.pricingCatalog ??
+    (docs
+      ? new PricingCatalogService({
+          docs,
+          installationId,
+          now,
+        })
+      : undefined);
+
+  const sendPricingError = (reply: FastifyReply, err: unknown): FastifyReply => {
+    const envelope =
+      typeof err === 'object' && err !== null && 'envelope' in err
+        ? (err as { envelope: { code: string; message: string; hint?: string; details?: Record<string, unknown> } }).envelope
+        : null;
+    if (envelope?.code === 'KB_QUOTA_INVALID_PRICING_RATE') {
+      return reply.code(400).send({ ok: false, error: envelope });
+    }
+    if (envelope?.code === 'KB_QUOTA_PRICING_PRECONDITION_FAILED') {
+      return reply.code(412).send({ ok: false, error: envelope });
+    }
+    if (envelope?.code === 'KB_QUOTA_PRICING_REVISION_CONFLICT') {
+      return reply.code(409).send({ ok: false, error: envelope });
+    }
+    throw err;
+  };
+
+  const parseIfMatchRevision = (request: FastifyRequest, bodyRevision?: string): string | undefined => {
+    if (typeof bodyRevision === 'string' && bodyRevision.trim()) {
+      return bodyRevision.trim().replace(/^"|"$/g, '').replace(/^pricing-/, '');
+    }
+    const header = request.headers['if-match'];
+    if (typeof header === 'string' && header.trim()) {
+      return header.trim().replace(/^"|"$/g, '').replace(/^pricing-/, '');
+    }
+    return undefined;
+  };
+
+  /**
+   * Dedicated installation-wide pricing write authorization (ADR-0075 Rev 11, P0.7):
+   * - `multiTenant === true`: strictly `enforceInstallationOperator`
+   * - `local`: allowed
+   * - `secured` single-tenant: human assurance + CSRF (cookie auth) + `platform-settings:write`
+   *   (`project-admin`, `developer`, `viewer`, `kbl_pat_*`, `kbl_app_*` → 403 + audit)
+   */
+  const requirePricingWrite = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    event: string,
+  ): Promise<boolean> => {
+    const auth = request.authContext;
+    if (!auth) {
+      sendAuthError(reply, 401);
+      return false;
+    }
+    if (!deps.authEnabled) {
+      return true;
+    }
+    const principal = toOperatorPrincipal(request);
+    if (multiTenant) {
+      return enforceInstallationOperator(request, reply, event, 'pricing-catalog');
+    }
+    if (auth.source === 'platform-app' || auth.source === 'api-token' || !hasHumanAssurance(principal)) {
+      await auditDenied(auth, event, 'human_assurance_required', { targetId: 'pricing-catalog' });
+      sendForbidden(reply, PERMISSIONS.PLATFORM_SETTINGS_WRITE, 'Human operator session required to edit model pricing.');
+      return false;
+    }
+    if (auth.source === 'browser-session' && !verifyCsrfForMutation(request)) {
+      await auditDenied(auth, event, 'csrf_invalid', { targetId: 'pricing-catalog' });
+      sendForbidden(reply, 'csrf', 'Invalid or missing CSRF token.');
+      return false;
+    }
+    const allowed = await checkPdp(auth, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+    if (!allowed) {
+      await auditDenied(auth, event, 'permission_denied', {
+        permission: PERMISSIONS.PLATFORM_SETTINGS_WRITE,
+        targetId: 'pricing-catalog',
+      });
+      sendForbidden(reply, PERMISSIONS.PLATFORM_SETTINGS_WRITE, 'platform-settings:write permission required to edit model pricing.');
+      return false;
+    }
+    return true;
+  };
+
+  const canActorWritePricing = async (request: FastifyRequest): Promise<boolean> => {
+    const auth = request.authContext;
+    if (!auth) {
+      return false;
+    }
+    if (!deps.authEnabled) {
+      return true;
+    }
+    const principal = toOperatorPrincipal(request);
+    if (multiTenant) {
+      return isInstallationOperator(principal, { multiTenant, installationOperatorIds });
+    }
+    if (auth.source === 'platform-app' || auth.source === 'api-token' || !hasHumanAssurance(principal)) {
+      return false;
+    }
+    return checkPdp(auth, PERMISSIONS.PLATFORM_SETTINGS_WRITE);
+  };
+
+  const verifyCsrfForMutation = (request: FastifyRequest): boolean => {
+    const cookieHeader = request.headers.cookie ?? '';
+    const cookies = new Map<string, string>();
+    for (const part of cookieHeader.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx > 0) {
+        cookies.set(part.slice(0, idx).trim(), decodeURIComponent(part.slice(idx + 1).trim()));
+      }
+    }
+    const cookieToken = cookies.get(COOKIE_CSRF);
+    const headerToken = request.headers['x-csrf-token'];
+    if (!cookieToken || typeof headerToken !== 'string') {
+      return !cookies.has(COOKIE_ACCESS);
+    }
+    return verifyCsrfToken(cookieToken, headerToken);
+  };
+
+  const recordPricingAudit = async (
+    auth: AuthContext,
+    event: string,
+    details: Record<string, unknown>,
+  ): Promise<void> => {
+    await writeQuotaAuditEvent(docs, {
+      event,
+      outcome: 'success',
+      tenantId: auth.namespaceId,
+      actorId: auth.userId,
+      actorType: auth.source === 'platform-app' ? 'app' : 'user',
+      targetType: 'pricing-catalog',
+      targetId: installationId,
+      details,
+      nowMs: now(),
+    }).catch(() => {});
+  };
+
+  app.get(
+    '/api/v1/admin/quotas/pricing',
+    { config: { authScope: 'organization', ux: 'raw' } },
+    async (request, reply) => {
+      const auth = request.authContext;
+      if (!auth) {
+        return sendAuthError(reply, 401);
+      }
+      const principal = toOperatorPrincipal(request);
+      const canSeeInst = isInstallationOperator(principal, {
+        multiTenant,
+        installationOperatorIds,
+      });
+      const canReadQuotas = await checkPdp(auth, PERMISSIONS.QUOTAS_READ);
+      const canReadSettings = await checkPdp(auth, PERMISSIONS.PLATFORM_SETTINGS_READ);
+      if (!canSeeInst && !canReadQuotas && !canReadSettings) {
+        await auditDenied(auth, 'quota.pricing.read', 'permission_denied', {
+          permission: PERMISSIONS.QUOTAS_READ,
+        });
+        return sendForbidden(reply, PERMISSIONS.QUOTAS_READ);
+      }
+      if (!pricingCatalog) {
+        return reply.code(503).send({
+          ok: false,
+          error: createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+            message: 'Pricing catalog storage unavailable.',
+          }),
+        });
+      }
+      const list = await pricingCatalog.listEntries();
+      const detectedUnpriced = await pricingCatalog.listUnpricedObservations(auth.namespaceId);
+      const canWritePricing = await canActorWritePricing(request);
+      reply.header('ETag', `"pricing-${list.catalogRevision}"`);
+      return reply.send({
+        ok: true,
+        data: {
+          ...list,
+          canWritePricing,
+          detectedUnpriced: detectedUnpriced.map((o) => ({
+            observationId: o.observationId,
+            resource: o.resource,
+            providerKey: o.providerKey,
+            model: o.model,
+            outcome: o.outcome,
+            count: o.count,
+            firstSeenAtMs: o.firstSeenAtMs,
+            lastSeenAtMs: o.lastSeenAtMs,
+          })),
+        },
+      });
+    },
+  );
+
+  app.get(
+    '/api/v1/quotas/pricing/effective',
+    { config: { authScope: 'self', ux: 'raw' } },
+    async (request, reply) => {
+      const auth = request.authContext;
+      if (!auth) {
+        return sendAuthError(reply, 401);
+      }
+      if (!pricingCatalog) {
+        return reply.code(503).send({
+          ok: false,
+          error: createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+            message: 'Pricing catalog storage unavailable.',
+          }),
+        });
+      }
+      const query = (request.query ?? {}) as {
+        resource?: PricingResource;
+        provider?: string;
+        model?: string;
+      };
+      if (query.resource && query.model) {
+        if (query.resource !== 'llm' && query.resource !== 'embeddings') {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+              details: { field: 'resource', value: String(query.resource), reason: 'Expected llm or embeddings.' },
+            }),
+          });
+        }
+        const explained = await pricingCatalog.explain({
+          resource: query.resource,
+          providerKey: query.provider,
+          model: query.model,
+        });
+        return reply.send({ ok: true, data: explained });
+      }
+      const list = await pricingCatalog.listEntries();
+      return reply.send({
+        ok: true,
+        data: {
+          catalogRevision: list.catalogRevision,
+          builtinCatalogVersion: list.builtinCatalogVersion,
+          entries: list.entries.map((e) => ({
+            resource: e.resource,
+            providerKey: e.providerKey,
+            modelPattern: e.modelPattern,
+            isPattern: e.isPattern,
+            source: e.source,
+            isFree: e.isFree,
+            ratesPer1MUsd: e.ratesPer1MUsd,
+            sampleCostUsd: e.sampleCostUsd,
+          })),
+        },
+      });
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/quotas/pricing/preview',
+    { config: { authScope: 'organization', ux: 'raw' } },
+    async (request, reply) => {
+      if (!(await requirePricingWrite(request, reply, 'quota.pricing.preview'))) {
+        return;
+      }
+      if (!pricingCatalog) {
+        return reply.code(503).send({
+          ok: false,
+          error: createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+            message: 'Pricing catalog storage unavailable.',
+          }),
+        });
+      }
+      try {
+        const body = (request.body ?? {}) as Record<string, unknown>;
+        if (
+          body.operation !== undefined &&
+          body.operation !== 'upsert' &&
+          body.operation !== 'delete' &&
+          body.operation !== 'reset_all'
+        ) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+              details: { field: 'operation', value: String(body.operation), reason: 'Expected upsert, delete, or reset_all.' },
+            }),
+          });
+        }
+        if (body.resource !== undefined && body.resource !== 'llm' && body.resource !== 'embeddings') {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+              details: { field: 'resource', value: String(body.resource), reason: 'Expected llm or embeddings.' },
+            }),
+          });
+        }
+        for (const field of ['providerKey', 'model', 'pattern'] as const) {
+          if (body[field] !== undefined && typeof body[field] !== 'string') {
+            return reply.code(400).send({
+              ok: false,
+              error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+                details: { field, value: String(body[field]), reason: 'Expected a string.' },
+              }),
+            });
+          }
+        }
+        if (body.isFree !== undefined && typeof body.isFree !== 'boolean') {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+              details: { field: 'isFree', value: String(body.isFree), reason: 'Expected a boolean.' },
+            }),
+          });
+        }
+        if (
+          body.mode !== undefined &&
+          body.mode !== 'remove_override' &&
+          body.mode !== 'restore_builtin'
+        ) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+              details: { field: 'mode', value: String(body.mode), reason: 'Expected remove_override or restore_builtin.' },
+            }),
+          });
+        }
+        if (
+          body.ratesPer1MUsd !== undefined &&
+          (body.ratesPer1MUsd === null || typeof body.ratesPer1MUsd !== 'object' || Array.isArray(body.ratesPer1MUsd))
+        ) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+              details: { field: 'ratesPer1MUsd', value: String(body.ratesPer1MUsd), reason: 'Expected an object.' },
+            }),
+          });
+        }
+        const preview = await pricingCatalog.previewImpact({
+          operation: (body.operation as 'upsert' | 'delete' | 'reset_all' | undefined) ?? 'upsert',
+          resource: body.resource as PricingResource | undefined,
+          providerKey: body.providerKey as string | undefined,
+          model: body.model as string | undefined,
+          pattern: body.pattern as string | undefined,
+          isFree: body.isFree as boolean | undefined,
+          ratesPer1MUsd: body.ratesPer1MUsd as SerializedPricingRatesPer1MUsd | undefined,
+          mode: body.mode as DeletePricingMode | undefined,
+        });
+        return reply.send({ ok: true, data: preview });
+      } catch (err) {
+        return sendPricingError(reply, err);
+      }
+    },
+  );
+
+  app.put(
+    '/api/v1/admin/quotas/pricing',
+    { config: { authScope: 'organization', ux: 'raw' } },
+    async (request, reply) => {
+      if (!(await requirePricingWrite(request, reply, 'quota.pricing.updated'))) {
+        return;
+      }
+      const auth = request.authContext!;
+      if (!pricingCatalog) {
+        return reply.code(503).send({
+          ok: false,
+          error: createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+            message: 'Pricing catalog storage unavailable.',
+          }),
+        });
+      }
+      try {
+        const body = (request.body ?? {}) as Record<string, unknown>;
+        if (body.resource !== 'llm' && body.resource !== 'embeddings') {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+              details: { field: 'resource', value: String(body.resource ?? ''), reason: 'Expected llm or embeddings.' },
+            }),
+          });
+        }
+        for (const field of ['providerKey', 'model', 'pattern', 'note', 'expectedRevision'] as const) {
+          if (body[field] !== undefined && typeof body[field] !== 'string') {
+            return reply.code(400).send({
+              ok: false,
+              error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+                details: { field, value: String(body[field]), reason: 'Expected a string.' },
+              }),
+            });
+          }
+        }
+        if (body.isFree !== undefined && typeof body.isFree !== 'boolean') {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+              details: { field: 'isFree', value: String(body.isFree), reason: 'Expected a boolean.' },
+            }),
+          });
+        }
+        if (
+          body.ratesPer1MUsd !== undefined &&
+          (body.ratesPer1MUsd === null || typeof body.ratesPer1MUsd !== 'object' || Array.isArray(body.ratesPer1MUsd))
+        ) {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+              details: { field: 'ratesPer1MUsd', value: String(body.ratesPer1MUsd), reason: 'Expected an object.' },
+            }),
+          });
+        }
+        const saved = await pricingCatalog.upsertRule({
+          resource: body.resource,
+          providerKey: body.providerKey as string | undefined,
+          model: body.model as string | undefined,
+          pattern: body.pattern as string | undefined,
+          isFree: body.isFree as boolean | undefined,
+          ratesPer1MUsd: body.ratesPer1MUsd as SerializedPricingRatesPer1MUsd | undefined,
+          note: body.note as string | undefined,
+          expectedRevision: parseIfMatchRevision(request, body.expectedRevision as string | undefined),
+          actorId: auth.userId,
+        });
+        await recordPricingAudit(auth, 'quota.pricing.updated', {
+          catalogRevision: saved.catalogRevision,
+          resource: saved.rule.resource,
+          providerKey: saved.rule.providerKey,
+          modelPattern: saved.rule.modelPattern,
+          before: saved.before
+            ? { isFree: saved.before.isFree, ratesPer1MUsd: saved.before.ratesPer1MUsd }
+            : null,
+          after: { isFree: saved.rule.isFree, ratesPer1MUsd: saved.rule.ratesPer1MUsd },
+        });
+        reply.header('ETag', `"pricing-${saved.catalogRevision}"`);
+        return reply.send({ ok: true, data: saved });
+      } catch (err) {
+        return sendPricingError(reply, err);
+      }
+    },
+  );
+
+  app.delete(
+    '/api/v1/admin/quotas/pricing',
+    { config: { authScope: 'organization', ux: 'raw' } },
+    async (request, reply) => {
+      if (!(await requirePricingWrite(request, reply, 'quota.pricing.deleted'))) {
+        return;
+      }
+      const auth = request.authContext!;
+      if (!pricingCatalog) {
+        return reply.code(503).send({
+          ok: false,
+          error: createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+            message: 'Pricing catalog storage unavailable.',
+          }),
+        });
+      }
+      try {
+        const body = (request.body ?? {}) as Record<string, unknown>;
+        const query = (request.query ?? {}) as Record<string, unknown>;
+        const resource = body.resource ?? query.resource;
+        if (resource !== 'llm' && resource !== 'embeddings') {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+              details: { field: 'resource', value: String(resource ?? ''), reason: 'Expected llm or embeddings.' },
+            }),
+          });
+        }
+        const rawMode = body.mode ?? query.mode;
+        if (rawMode !== undefined && rawMode !== 'remove_override' && rawMode !== 'restore_builtin') {
+          return reply.code(400).send({
+            ok: false,
+            error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+              details: { field: 'mode', value: String(rawMode), reason: 'Expected remove_override or restore_builtin.' },
+            }),
+          });
+        }
+        const mode: DeletePricingMode = (rawMode as DeletePricingMode | undefined) ?? 'remove_override';
+        for (const field of ['providerKey', 'model', 'pattern', 'expectedRevision'] as const) {
+          const val = body[field] ?? query[field];
+          if (val !== undefined && typeof val !== 'string') {
+            return reply.code(400).send({
+              ok: false,
+              error: createErrorEnvelope('KB_QUOTA_INVALID_PRICING_RATE', {
+                details: { field, value: String(val), reason: 'Expected a string.' },
+              }),
+            });
+          }
+        }
+        const res = await pricingCatalog.deleteOrResetRule({
+          resource,
+          providerKey: (body.providerKey ?? query.providerKey) as string | undefined,
+          model: (body.model ?? query.model) as string | undefined,
+          pattern: (body.pattern ?? query.pattern) as string | undefined,
+          mode,
+          expectedRevision: parseIfMatchRevision(
+            request,
+            (body.expectedRevision ?? query.expectedRevision) as string | undefined,
+          ),
+          actorId: auth.userId,
+        });
+        await recordPricingAudit(auth, 'quota.pricing.deleted', {
+          catalogRevision: res.catalogRevision,
+          mode,
+          resource,
+          removed: res.removed
+            ? {
+                providerKey: res.removed.providerKey,
+                modelPattern: res.removed.modelPattern,
+                isFree: res.removed.isFree,
+                ratesPer1MUsd: res.removed.ratesPer1MUsd,
+              }
+            : null,
+          effectiveAfter: {
+            source: res.effectiveAfter.source,
+            isFree: res.effectiveAfter.isFree,
+            ratesPer1MUsd: res.effectiveAfter.ratesPer1MUsd,
+          },
+        });
+        reply.header('ETag', `"pricing-${res.catalogRevision}"`);
+        return reply.send({ ok: true, data: res });
+      } catch (err) {
+        return sendPricingError(reply, err);
+      }
+    },
+  );
+
+  app.post(
+    '/api/v1/admin/quotas/pricing/reset-all',
+    { config: { authScope: 'organization', ux: 'raw' } },
+    async (request, reply) => {
+      if (!(await requirePricingWrite(request, reply, 'quota.pricing.reset_all'))) {
+        return;
+      }
+      const auth = request.authContext!;
+      if (!pricingCatalog) {
+        return reply.code(503).send({
+          ok: false,
+          error: createErrorEnvelope('KB_SERVICE_UNAVAILABLE', {
+            message: 'Pricing catalog storage unavailable.',
+          }),
+        });
+      }
+      try {
+        const body = (request.body ?? {}) as { expectedRevision?: string };
+        const res = await pricingCatalog.resetAllOverrides({
+          expectedRevision: parseIfMatchRevision(request, body.expectedRevision),
+          actorId: auth.userId,
+        });
+        await recordPricingAudit(auth, 'quota.pricing.reset_all', {
+          catalogRevision: res.catalogRevision,
+          removedCount: res.removedCount,
+        });
+        reply.header('ETag', `"pricing-${res.catalogRevision}"`);
+        return reply.send({ ok: true, data: res });
+      } catch (err) {
+        return sendPricingError(reply, err);
       }
     },
   );

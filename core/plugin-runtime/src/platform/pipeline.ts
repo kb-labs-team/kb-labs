@@ -292,6 +292,12 @@ export function assemblePlatform(
       ...(rawKv ? { kv: rawKv } : {}),
       ...(raw.logger ? { logger: raw.logger } : {}),
     });
+    if (usagePricing) {
+      void engine
+        .getPricingCatalog(installationId || process.env.KB_INSTALLATION_ID?.trim() || 'default')
+        .seedFromConfig(usagePricing)
+        .catch(() => {});
+    }
     setPlatformQuotaEngine(result, engine, rawDocs);
 
     const wireBytesFreedHook = (target: object | undefined): void => {

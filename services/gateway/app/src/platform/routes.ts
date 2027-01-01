@@ -16,7 +16,11 @@ import {
   getCatalogEntry,
   isErrorCode,
   isQuotaExceededError,
+  normalizeDisjointLlmUsage,
+  totalTokensFromDisjoint,
   type ILogger,
+  type PricingCatalogService,
+  type PricingDecision,
   type QuotaGovernanceEngine,
   type QuotaMetric,
   type QuotaResource,
@@ -41,13 +45,14 @@ import {
   admitAndDispatchGatewayReservations,
   authorizeRetryForReservations,
   buildGatewayBillingContext,
-  computeGatewaySettledCostFemto,
+  computeGatewaySettledCostDetails,
   createGatewayQuotaEngine,
   estimateGatewayCostHold,
   estimateTextTokens,
   evaluatePlatformAppLlmModelGrant,
   finalizeFailedQuotaReservations,
   isPlatformAppRecordActive,
+  markPendingReconciliationForReservations,
   resolveHeaderScopedAuthContext,
   settleAllActiveQuotaReservations,
   type ActiveQuotaReservation,
@@ -193,9 +198,11 @@ export interface PlatformRouteOptions {
   platformApps?: PlatformAppsStore;
   authEnabled?: boolean;
   quotaEngine?: QuotaGovernanceEngine;
+  pricingCatalog?: PricingCatalogService;
   pdp?: IPolicyDecisionPoint | UnifiedPolicyDecisionPoint;
   installationId?: string;
   pricingConfig?: UsagePricingConfig;
+  configuredAdapters?: { llm?: string; embeddings?: string };
   now?: () => number;
 }
 
@@ -786,6 +793,8 @@ export function registerPlatformRoutes(
       // Authoritative quota reservation (tx1 -> tx_dispatch) strictly before adapter I/O / SSE headers
       let activeReservations: ActiveQuotaReservation[] = [];
       let costEstimate: GatewayCostEstimate | undefined;
+      let resolvedModelForSettlement: string | undefined;
+      let pricingProviderKeyForSettlement: string | undefined;
       let estimatedInputTokens = 0;
       let streamedBytes = 0;
       const admission = inferQuotaAdmission(adapterName, methodName, args);
@@ -811,6 +820,7 @@ export function registerPlatformRoutes(
           admission.resource === 'embeddings'
             ? adapterConfiguredModel
             : (admission.model ?? adapterConfiguredModel);
+        resolvedModelForSettlement = resolvedModel;
         const billing = buildGatewayBillingContext(effectiveAuth, {
           installationId: options?.installationId,
           mode: securedMode ? 'secured' : 'local',
@@ -896,52 +906,135 @@ export function registerPlatformRoutes(
             },
           ];
 
-          if (admission.resource === 'llm' || admission.resource === 'embeddings') {
-            costEstimate = estimateGatewayCostHold({
-              resource: admission.resource,
+          let pricingProviderKey: string | undefined;
+          let pricingDecisionRef: PricingDecision | undefined;
+          const buildCostEstimateAndSpec = (decision: PricingDecision | undefined, pKey: string) => {
+            const est = estimateGatewayCostHold({
+              resource: admission.resource as 'llm' | 'embeddings',
               model: resolvedModel,
               serializedRequest: admission.serializedRequest,
               messageCount: admission.messageCount,
               toolCount: admission.toolCount,
               maxOutputTokens: admission.maxOutputTokens,
+              pricingDecision: decision,
               pricingConfig: options?.pricingConfig,
             });
-            specs.push({
+            const costSpec: AdmitGatewayReservationSpec = {
               resource: admission.resource,
               metric: 'ai.cost_nano_usd',
-              requestedHoldFemto: costEstimate.holdFemto,
-              pricingRevision: 'gateway-v1',
+              requestedHoldFemto: est.holdFemto,
+              pricingRevision: decision?.catalogRevision ?? 'gateway-v1',
+              ...(decision ? { pricingDecision: decision } : {}),
               model: resolvedModel,
-              isPriced: costEstimate.isPriced,
-              ...(costEstimate.fallbackHoldTokens !== undefined
-                ? { fallbackHoldTokens: costEstimate.fallbackHoldTokens }
+              provider: pKey,
+              isPriced: est.isPriced,
+              ...(est.fallbackHoldTokens !== undefined
+                ? { fallbackHoldTokens: est.fallbackHoldTokens }
                 : {}),
               actorScopeType: isPlatformApp ? 'app' : undefined,
-            });
+            };
+            return { est, costSpec };
+          };
+          if (admission.resource === 'llm' || admission.resource === 'embeddings') {
+            const rawAdapterObj = resolveAdapter(adapterName) as {
+              provider?: unknown;
+              adapterId?: unknown;
+              constructor?: { name?: string };
+            } | undefined;
+            const rawProviderCandidate =
+              typeof rawAdapterObj?.provider === 'string' && rawAdapterObj.provider.trim()
+                ? rawAdapterObj.provider
+                : typeof rawAdapterObj?.adapterId === 'string' && rawAdapterObj.adapterId.trim()
+                  ? rawAdapterObj.adapterId
+                  : options?.configuredAdapters?.[admission.resource];
+            const normalizeProviderKey = (raw: string | undefined): string => {
+              if (!raw || !raw.trim()) {
+                const ctorName = rawAdapterObj?.constructor?.name?.toLowerCase() ?? '';
+                if (ctorName.includes('vibeproxy')) { return 'vibeproxy'; }
+                if (ctorName.includes('openai')) { return 'openai'; }
+                if (ctorName.includes('ollama')) { return 'ollama'; }
+                if (ctorName.includes('anthropic')) { return 'anthropic'; }
+                if (ctorName.includes('gemini')) { return 'gemini'; }
+                return '*';
+              }
+              const cleaned = raw
+                .trim()
+                .toLowerCase()
+                .replace(/^@[^/]+\/adapters-/, '')
+                .replace(/^adapters-/, '');
+              return cleaned && cleaned !== 'default' && cleaned !== 'unknown' ? cleaned : '*';
+            };
+            pricingProviderKey = normalizeProviderKey(rawProviderCandidate);
+            pricingProviderKeyForSettlement = pricingProviderKey;
+            if (options?.pricingCatalog && resolvedModel) {
+              pricingDecisionRef = await options.pricingCatalog.resolve({
+                resource: admission.resource,
+                providerKey: pricingProviderKey,
+                model: resolvedModel,
+              });
+            }
+            const built = buildCostEstimateAndSpec(pricingDecisionRef, pricingProviderKey);
+            costEstimate = built.est;
+            specs.push(built.costSpec);
           }
 
-          activeReservations = await admitAndDispatchGatewayReservations({
-            engine: quotaEngine,
-            billing,
-            specs,
-            now,
-            verifyActiveCredential: isPlatformApp
-              ? async () => {
-                  const live = await options?.platformApps?.findActiveById(
-                    appId,
-                    auth.namespaceId,
-                  );
-                  if (!isPlatformAppRecordActive(live, now())) {
-                    return {
-                      ok: false,
-                      status: 401,
-                      reason: 'platform_app_revoked_or_expired',
-                    };
-                  }
-                  return { ok: true };
+          const verifyCred = isPlatformApp
+            ? async () => {
+                const live = await options?.platformApps?.findActiveById(
+                  appId,
+                  auth.namespaceId,
+                );
+                if (!isPlatformAppRecordActive(live, now())) {
+                  return {
+                    ok: false as const,
+                    status: 401 as const,
+                    reason: 'platform_app_revoked_or_expired',
+                  };
                 }
-              : undefined,
-          });
+                return { ok: true as const };
+              }
+            : undefined;
+          let admitAttempts = 0;
+          while (true) {
+            try {
+              activeReservations = await admitAndDispatchGatewayReservations({
+                engine: quotaEngine,
+                billing,
+                specs,
+                now,
+                verifyActiveCredential: verifyCred,
+              });
+              break;
+            } catch (admitErr) {
+              const isRevConflict =
+                admitErr instanceof ErrorEnvelopeError &&
+                admitErr.envelope.code === 'KB_QUOTA_PRICING_REVISION_CONFLICT';
+              if (
+                isRevConflict &&
+                options?.pricingCatalog &&
+                resolvedModel &&
+                pricingProviderKey &&
+                (admission.resource === 'llm' || admission.resource === 'embeddings') &&
+                admitAttempts < 2
+              ) {
+                admitAttempts++;
+                pricingDecisionRef = await options.pricingCatalog.resolve({
+                  resource: admission.resource,
+                  providerKey: pricingProviderKey,
+                  model: resolvedModel,
+                  forceRefresh: true,
+                });
+                const rebuilt = buildCostEstimateAndSpec(pricingDecisionRef, pricingProviderKey);
+                costEstimate = rebuilt.est;
+                const costIdx = specs.findIndex((s) => s.metric === 'ai.cost_nano_usd');
+                if (costIdx >= 0) {
+                  specs[costIdx] = rebuilt.costSpec;
+                }
+                continue;
+              }
+              throw admitErr;
+            }
+          }
           if (costEstimate) {
             const costFallback = activeReservations.find(
               (r) => r.metric === 'ai.cost_nano_usd' && r.fallbackFemtoPerToken !== undefined,
@@ -976,6 +1069,23 @@ export function registerPlatformRoutes(
 
       // 6. Execute
       const startTime = Date.now();
+      let capturedStreamUsage:
+        | {
+            promptTokens?: number;
+            completionTokens?: number;
+            billablePromptTokens?: number;
+            cacheReadTokens?: number;
+            cacheWriteTokens?: number;
+            cacheWrite5mTokens?: number;
+            cacheWrite1hTokens?: number;
+            reasoningTokens?: number;
+            promptIncludesCacheRead?: boolean;
+            completionIncludesReasoning?: boolean;
+            providerUsage?: Record<string, unknown>;
+            costUsd?: number | string;
+            model?: string;
+          }
+        | undefined;
       const invokeArgs =
         adapterName === 'llm' && admission
           ? (() => {
@@ -984,10 +1094,32 @@ export function registerPlatformRoutes(
                 nextArgs[1] && typeof nextArgs[1] === 'object' && !Array.isArray(nextArgs[1])
                   ? (nextArgs[1] as Record<string, unknown>)
                   : {};
+              const existingMeta =
+                existingOpts.metadata && typeof existingOpts.metadata === 'object' && !Array.isArray(existingOpts.metadata)
+                  ? (existingOpts.metadata as Record<string, unknown>)
+                  : {};
+              const prevOnUsage =
+                typeof existingOpts.onUsage === 'function'
+                  ? (existingOpts.onUsage as (u: unknown) => void)
+                  : typeof existingMeta.onUsage === 'function'
+                    ? (existingMeta.onUsage as (u: unknown) => void)
+                    : undefined;
+              const onUsage = (u: unknown) => {
+                if (u && typeof u === 'object') {
+                  capturedStreamUsage = u as typeof capturedStreamUsage;
+                }
+                prevOnUsage?.(u);
+              };
               // Always pin maxTokens to the same ceiling used to compute the cost hold (P1-C).
               nextArgs[1] = {
                 ...existingOpts,
                 maxTokens: admission.maxOutputTokens,
+                ...(methodName === 'stream'
+                  ? {
+                      onUsage,
+                      metadata: { ...existingMeta, onUsage },
+                    }
+                  : {}),
                 ...(methodName !== 'stream' && activeReservations.length > 0
                   ? {
                       requireZeroLiabilityForRetry: true,
@@ -1091,22 +1223,84 @@ export function registerPlatformRoutes(
             reply.raw.end();
           }
 
-          const streamTokens = BigInt(estimatedInputTokens + streamedBytes);
-          const streamCostFemto =
-            costEstimate && (admission?.resource === 'llm' || admission?.resource === 'embeddings')
-              ? computeGatewaySettledCostFemto({
-                  resource: admission.resource,
-                  response: undefined,
-                  estimate: costEstimate,
-                  fallbackInputTokens: estimatedInputTokens,
-                  fallbackOutputTokens: streamedBytes,
+          // ADR-0075 Rev 11 (P0.6): NEVER settle UTF-8 byte counts as verified output tokens.
+          const hasTerminalCompletionCount =
+            capturedStreamUsage !== undefined &&
+            typeof capturedStreamUsage.completionTokens === 'number' &&
+            Number.isFinite(capturedStreamUsage.completionTokens) &&
+            capturedStreamUsage.completionTokens >= 0 &&
+            (streamedBytes === 0 || capturedStreamUsage.completionTokens > 0);
+          if (capturedStreamUsage && hasTerminalCompletionCount && admission?.resource === 'llm') {
+            const disjoint = normalizeDisjointLlmUsage({
+              promptTokens: capturedStreamUsage.promptTokens,
+              completionTokens: capturedStreamUsage.completionTokens,
+              billablePromptTokens: capturedStreamUsage.billablePromptTokens,
+              cacheReadTokens: capturedStreamUsage.cacheReadTokens,
+              cacheWriteTokens: capturedStreamUsage.cacheWriteTokens,
+              cacheWrite5mTokens: capturedStreamUsage.cacheWrite5mTokens,
+              cacheWrite1hTokens: capturedStreamUsage.cacheWrite1hTokens,
+              reasoningTokens: capturedStreamUsage.reasoningTokens,
+              promptIncludesCacheRead: capturedStreamUsage.promptIncludesCacheRead,
+              completionIncludesReasoning: capturedStreamUsage.completionIncludesReasoning,
+              providerUsage: capturedStreamUsage.providerUsage,
+            });
+            const streamTokens = totalTokensFromDisjoint(disjoint);
+            let streamEstimate = costEstimate;
+            if (
+              streamEstimate &&
+              options?.pricingCatalog &&
+              typeof capturedStreamUsage.model === 'string' &&
+              capturedStreamUsage.model.trim()
+            ) {
+              const execDecision = await options.pricingCatalog.resolve({
+                resource: 'llm',
+                providerKey: pricingProviderKeyForSettlement ?? '*',
+                model: capturedStreamUsage.model.trim(),
+              });
+              if (execDecision.isPriced) {
+                streamEstimate = { ...streamEstimate, pricingDecision: execDecision };
+              }
+            }
+            const streamCostDetails = streamEstimate
+              ? computeGatewaySettledCostDetails({
+                  resource: 'llm',
+                  response: {
+                    model: capturedStreamUsage.model,
+                    costUsd: capturedStreamUsage.costUsd,
+                    usage: capturedStreamUsage,
+                  },
+                  estimate: streamEstimate,
+                  fallbackInputTokens: disjoint.uncachedInputTokens,
+                  fallbackOutputTokens: disjoint.visibleOutputTokens,
                 })
-              : 0n;
-          await settleAllActiveQuotaReservations(
-            activeReservations,
-            (entry) => (entry.metric === 'ai.cost_nano_usd' ? streamCostFemto : streamTokens),
-            now(),
-          );
+              : { settledFemto: 0n };
+            await settleAllActiveQuotaReservations(
+              activeReservations,
+              (entry) => (entry.metric === 'ai.cost_nano_usd' ? streamCostDetails.settledFemto : streamTokens),
+              now(),
+              logger,
+              (entry) => {
+                if (entry.metric !== 'ai.cost_nano_usd') {
+                  return { usageStatus: 'verified' as const };
+                }
+                return {
+                  usageStatus:
+                    streamCostDetails.effectiveSource === 'fallback_max'
+                      ? ('finalized_conservative_ceiling' as const)
+                      : ('verified' as const),
+                  ...(streamCostDetails.reportedProviderCostFemto !== undefined
+                    ? { reportedProviderCostFemto: streamCostDetails.reportedProviderCostFemto }
+                    : {}),
+                };
+              },
+            );
+          } else if (activeReservations.length > 0) {
+            await markPendingReconciliationForReservations(
+              activeReservations,
+              'stream_completed_without_terminal_usage',
+              now(),
+            );
+          }
           return reply;
         }
 
@@ -1129,19 +1323,55 @@ export function registerPlatformRoutes(
                   ? admission.estimatedUnits
                   : BigInt(estimatedInputTokens))
               : BigInt(estimatedInputTokens));
-          const settledCostFemto =
-            costEstimate && (admission?.resource === 'llm' || admission?.resource === 'embeddings')
-              ? computeGatewaySettledCostFemto({
+          let execCostEstimate = costEstimate;
+          if (
+            execCostEstimate &&
+            admission?.resource === 'llm' &&
+            options?.pricingCatalog &&
+            resolved &&
+            typeof resolved === 'object' &&
+            typeof (resolved as { model?: unknown }).model === 'string' &&
+            (resolved as { model: string }).model.trim()
+          ) {
+            const actualModel = (resolved as { model: string }).model.trim();
+            if (actualModel !== resolvedModelForSettlement) {
+              const execDecision = await options.pricingCatalog.resolve({
+                resource: 'llm',
+                providerKey: pricingProviderKeyForSettlement ?? '*',
+                model: actualModel,
+              });
+              if (execDecision.isPriced) {
+                execCostEstimate = { ...execCostEstimate, pricingDecision: execDecision };
+              }
+            }
+          }
+          const settledCostDetails =
+            execCostEstimate && (admission?.resource === 'llm' || admission?.resource === 'embeddings')
+              ? computeGatewaySettledCostDetails({
                   resource: admission.resource,
                   response: resolved,
-                  estimate: costEstimate,
+                  estimate: execCostEstimate,
                   fallbackInputTokens: estimatedInputTokens,
                 })
-              : 0n;
+              : { settledFemto: 0n };
           await settleAllActiveQuotaReservations(
             activeReservations,
-            (entry) => (entry.metric === 'ai.cost_nano_usd' ? settledCostFemto : actualUnits),
+            (entry) => (entry.metric === 'ai.cost_nano_usd' ? settledCostDetails.settledFemto : actualUnits),
             now(),
+            undefined,
+            (entry) => {
+              if (entry.metric !== 'ai.cost_nano_usd') {
+                return undefined;
+              }
+              return {
+                ...(settledCostDetails.effectiveSource === 'fallback_max'
+                  ? { usageStatus: 'finalized_conservative_ceiling' as const }
+                  : {}),
+                ...(settledCostDetails.reportedProviderCostFemto !== undefined
+                  ? { reportedProviderCostFemto: settledCostDetails.reportedProviderCostFemto }
+                  : {}),
+              };
+            },
           );
         }
         const durationMs = Date.now() - startTime;

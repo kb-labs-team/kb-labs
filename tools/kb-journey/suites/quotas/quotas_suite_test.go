@@ -43,8 +43,8 @@ func TestQuotasSuitesMetadataAndCounts(t *testing.T) {
 		}
 	}
 
-	if finClaims != 21 {
-		t.Fatalf("financial suite claim count = %d, want 21", finClaims)
+	if finClaims != 25 {
+		t.Fatalf("financial suite claim count = %d, want 25", finClaims)
 	}
 	if secClaims != 27 {
 		t.Fatalf("secured suite claim count = %d, want 27", secClaims)

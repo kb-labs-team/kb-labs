@@ -41,6 +41,10 @@ import { useAuth } from '@/auth/auth-provider';
 import { getStudioAccess } from '@/auth/studio-access';
 import { DataSourcesContext } from '@/providers/data-sources-provider';
 import {
+  ModelPricingPanel,
+  type PricingDeepLinkTarget,
+} from '@/modules/admin/model-pricing-panel';
+import {
   applyQuotaPreset,
   boostAdminQuotaPolicy,
   bytesToEditable,
@@ -68,6 +72,7 @@ import {
   undoQuotaPolicyRevision,
   updateAdminQuotaPolicy,
   type AdminQuotasResponseDto,
+  type PricingResourceDto,
   type QuotaBacktestResponseDto,
   type QuotaBalanceViewDto,
   type QuotaCategoryKey,
@@ -234,6 +239,17 @@ export function AdminQuotasPage() {
   const [scopeFilter, setScopeFilter] = React.useState<ScopeFilter>(
     access.isLocalOperator ? 'installation' : 'tenant',
   );
+  const [pricingTabActive, setPricingTabActive] = React.useState<boolean>(
+    () => searchParams.get('tab') === 'pricing',
+  );
+  const [pricingDeepLink, setPricingDeepLink] = React.useState<PricingDeepLinkTarget | null>(null);
+  const [pricingCreateSignal, setPricingCreateSignal] = React.useState(0);
+  const [pricingResetAllSignal, setPricingResetAllSignal] = React.useState(0);
+  const [pricingMeta, setPricingMeta] = React.useState<{
+    catalogRevision: string;
+    canWritePricing: boolean;
+    hasOverrides: boolean;
+  }>({ catalogRevision: '1', canWritePricing: false, hasOverrides: false });
   const [hasUndoTarget, setHasUndoTarget] = React.useState(false);
 
   // Preset preview / apply state
@@ -476,11 +492,32 @@ export function AdminQuotasPage() {
     });
   }, []);
 
-  // Auto-open Hub deep-links from Spokes (?scope=app|user|automation|project&scopeId=... or ?resource=...)
+  // Auto-open Hub deep-links from Spokes:
+  // - Pricing tab: ?tab=pricing&pricingResource=llm|embeddings&pricingModel=<id>&pricingProvider=<key>
+  // - Policy overrides: ?scope=app|user|automation|project&scopeId=... or ?resource=...
   React.useEffect(() => {
     const queryKey = searchParams.toString();
     if (!queryKey) {
       handledDeepLinkRef.current = '';
+      return;
+    }
+    const tabParam = searchParams.get('tab');
+    if (tabParam === 'pricing') {
+      if (handledDeepLinkRef.current === queryKey) {
+        return;
+      }
+      handledDeepLinkRef.current = queryKey;
+      setPricingTabActive(true);
+      const pResource = searchParams.get('pricingResource');
+      const pModel = searchParams.get('pricingModel')?.trim();
+      const pProvider = searchParams.get('pricingProvider')?.trim();
+      if ((pResource === 'llm' || pResource === 'embeddings') && pModel) {
+        setPricingDeepLink({
+          resource: pResource as PricingResourceDto,
+          model: pModel,
+          ...(pProvider ? { provider: pProvider } : {}),
+        });
+      }
       return;
     }
     if (loading || loadError || !data) {
@@ -972,23 +1009,88 @@ export function AdminQuotasPage() {
           'Guardrails for AI spend, storage capacity, and rate limits across your installation.',
         )}
         tabs={
-          isPopulated ? (
+          isPopulated || pricingTabActive ? (
             <UITabs
-              activeKey={scopeFilter}
+              activeKey={pricingTabActive ? 'pricing' : scopeFilter}
               onChange={(key) => {
                 setActionError(null);
-                setScopeFilter(key as ScopeFilter);
+                if (key === 'pricing') {
+                  setPricingTabActive(true);
+                  const next = new URLSearchParams(searchParams);
+                  next.set('tab', 'pricing');
+                  setSearchParams(next, { replace: true });
+                } else {
+                  setPricingTabActive(false);
+                  setScopeFilter(key as ScopeFilter);
+                  if (searchParams.get('tab') === 'pricing') {
+                    const next = new URLSearchParams(searchParams);
+                    next.delete('tab');
+                    next.delete('pricingResource');
+                    next.delete('pricingModel');
+                    next.delete('pricingProvider');
+                    setSearchParams(next, { replace: true });
+                  }
+                }
               }}
-              items={scopeOptions.map((opt) => ({
-                key: opt.value,
-                label: opt.label,
-                children: null,
-              }))}
+              items={[
+                ...scopeOptions.map((opt) => ({
+                  key: opt.value,
+                  label: opt.label,
+                  children: null,
+                })),
+                {
+                  key: 'pricing',
+                  label: t('admin.quotas.pricing.tabLabel', undefined, 'Model pricing'),
+                  children: null,
+                },
+              ]}
             />
           ) : undefined
         }
         actions={
-          isPopulated && data ? (
+          pricingTabActive ? (
+            <div className={styles.headerActions}>
+              <span className={styles.revisionText} data-testid="pricing-catalog-revision">
+                {t('admin.quotas.revisionLabel', { revision: pricingMeta.catalogRevision }, 'Revision {revision}')}
+              </span>
+              {pricingMeta.canWritePricing && (
+                <>
+                  {pricingMeta.hasOverrides && (
+                    <UIDropdown
+                      open={moreMenuOpen}
+                      onOpenChange={setMoreMenuOpen}
+                      trigger={['click']}
+                      placement="bottomRight"
+                      menu={{
+                        items: [
+                          {
+                            key: 'reset-pricing-overrides',
+                            danger: true,
+                            label: t('admin.quotas.pricing.resetAllTitle', undefined, 'Reset tariff overrides'),
+                            onClick: () => setPricingResetAllSignal((n) => n + 1),
+                          },
+                        ],
+                      }}
+                    >
+                      <UIButton
+                        data-testid="pricing-more-actions"
+                        aria-label={t('admin.quotas.moreActionsAria', undefined, 'More quota actions')}
+                        icon={<UIIcon name="more-horizontal" size="sm" />}
+                      />
+                    </UIDropdown>
+                  )}
+                  <UIButton
+                    variant="primary"
+                    icon={<UIIcon name="plus" size="sm" />}
+                    data-testid="pricing-add-tariff"
+                    onClick={() => setPricingCreateSignal((n) => n + 1)}
+                  >
+                    {t('admin.quotas.pricing.addTariff', undefined, 'Add tariff')}
+                  </UIButton>
+                </>
+              )}
+            </div>
+          ) : isPopulated && data ? (
             <div className={styles.headerActions}>
               <span className={styles.revisionText} data-testid="quota-policy-revision">
                 {t('admin.quotas.revisionLabel', { revision: data.policyRevision }, 'Revision {revision}')}
@@ -1023,7 +1125,17 @@ export function AdminQuotasPage() {
         }
       />
 
-      <div className={`${styles.root} ${isPopulated ? styles.rootWithTabs : ''}`}>
+      <div className={`${styles.root} ${isPopulated || pricingTabActive ? styles.rootWithTabs : ''}`}>
+        {pricingTabActive ? (
+          <ModelPricingPanel
+            deepLinkTarget={pricingDeepLink}
+            onDeepLinkHandled={() => setPricingDeepLink(null)}
+            createSignal={pricingCreateSignal}
+            resetAllSignal={pricingResetAllSignal}
+            onCatalogMetaChange={setPricingMeta}
+          />
+        ) : (
+        <>
         {/* Degraded state: volatile KV warning */}
         {data?.volatileKvWarning && (
           <UIAlert
@@ -1403,6 +1515,8 @@ export function AdminQuotasPage() {
               ))
             )}
           </>
+        )}
+        </>
         )}
       </div>
 

@@ -13,6 +13,17 @@
 
 See [ADR-0075](../adr/0075-hierarchical-adapter-quotas-budgets-and-metering.md). Cases: S-482, S-483, S-484, S-485, S-486, S-487.
 
+### Configurable model and embedding pricing catalog (`ADR-0075` Rev 11, `S-488`)
+
+- **One authoritative pricing decision across all execution planes:** Precedence is strictly `override > config > trusted provider costUsd > builtin > fallback_max > unknown`. Admin overrides (paid or explicit free) supersede provider-reported `costUsd`; original provider observations remain preserved as `reportedProviderCostFemto`.
+- **Provider-aware identity and revision-validated admission:** Tariff keys are `(installationId, resource, providerKey, modelPattern)` with `'*'` global fallback. `tx1` verifies `pricingDecision.catalogRevision` against `pricing:${installationId}` in `quota_policy_revisions` (retrying on `409 KB_QUOTA_PRICING_REVISION_CONFLICT`) and pins an immutable `PricingDecision` onto `QuotaReservationRecord` and `QuotaUsageReceiptRecord`.
+- **Explicit free vs exhausted monetary budget:** Explicitly free models (`isFree: true`, `0n` hold) pass exhausted `ai.cost_nano_usd` ceilings while `llm.tokens`, `llm.rpm`, and `per_call` limits continue to enforce independently.
+- **Disjoint 6-bucket accounting and truthful SSE streaming:** One shared normalizer handles `input`, `cachedInput`, `cacheWrite5m`, `cacheWrite1h`, `output`, and `reasoningOutput` across Gateway, REST, Plugin Runtime, and Host IPC. Gateway SSE streaming consumes terminal `onUsage` tokens for `verified` settlement (and emits OpenAI `usage` chunks when requested) and marks streams lacking terminal usage `pending_reconciliation` instead of charging UTF-8 byte counts as tokens.
+- **Dedicated installation authority and scoped observations:** Pricing mutations require `requireInstallationOperator` on multi-tenant hosts and human `platform-settings:write` + CSRF on single-tenant hosts (`project-admin`, `developer`, `viewer`, `kbl_pat_*`, and `kbl_app_*` denied `403` + audited). Effective read access (`GET /api/v1/quotas/pricing/effective`) stays open to authenticated users, while `quota_unpriced_observations` remains strictly `tenantId`-scoped.
+- **Distinct reset semantics over `platform.core.pricing`:** Config seeds import from `platform.core.pricing` (legacy fallback `platform.pricing`) without overwriting overrides or `restore_builtin_tombstone` records; mutations use `If-Match` / `expectedRevision` CAS (`412`) and never reprice historical receipts (fenced receipt corrections preserve original `pricingDecision`).
+
+Cases: S-488 (reconciles S-483.2).
+
 ## 2026-12-31
 
 ### Wave 2 EventBus coalescing, workflow artifact storage, and `doc_logs` index hygiene (`S-481`)

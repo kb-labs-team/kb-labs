@@ -3,6 +3,7 @@ import { quotasStatus } from './status.js';
 import { quotasList } from './list.js';
 import { quotasSet } from './set.js';
 import { quotasPresetApply, quotasPresetGroup } from './preset.js';
+import { quotasPricingGroup } from './pricing.js';
 import { quotasBoost } from './boost.js';
 import { quotasUnset } from './unset.js';
 import { quotasResetWindow } from './reset-window.js';
@@ -14,6 +15,7 @@ export {
   quotasSet,
   quotasPresetApply,
   quotasPresetGroup,
+  quotasPricingGroup,
   quotasBoost,
   quotasUnset,
   quotasResetWindow,
@@ -30,5 +32,5 @@ export const quotasGroup: CommandGroup = {
     quotasResetWindow,
     quotasReconcile,
   ]),
-  subgroups: [quotasPresetGroup],
+  subgroups: [quotasPresetGroup, quotasPricingGroup],
 };

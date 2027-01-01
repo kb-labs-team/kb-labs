@@ -10,15 +10,21 @@
 
 import {
   QuotaGovernanceEngine,
+  calculateExactPricingChargeFemto,
   computeHardInputCeilingFemto,
-  parseExactDecimalToFemtoUsd,
+  normalizeDisjointLlmUsage,
+  parseProviderCostUsdToFemto,
   resolveEmbeddingFemtoRate,
   resolveLlmFemtoRates,
   type BillingContext,
+  type CanonicalUsageRecord,
   type ILogger,
+  type PricingDecision,
+  type PricingSource,
   type QuotaMetric,
   type QuotaReservationRecord,
   type QuotaResource,
+  type QuotaUsageStatus,
   type UsagePricingConfig,
 } from '@kb-labs/core-platform';
 import type { IDocumentDatabase, IKVStore } from '@kb-labs/core-platform/adapters';
@@ -256,42 +262,25 @@ export interface GatewayCostEstimate {
   fallbackHoldTokens?: number;
   fallbackFemtoPerToken?: bigint;
   inputTokenBound: number;
+  pricingDecision?: PricingDecision;
   llmRates?: Extract<ReturnType<typeof resolveLlmFemtoRates>, { isPriced: true }>;
   embeddingRateFemto?: bigint;
 }
 
 /**
  * Parse a provider-reported `costUsd` value (decimal string or finite number)
- * into exact `bigint` `femto_usd`.
+ * into exact `bigint` `femto_usd`. Preserves up to 15 fractional digits.
  */
 export function parseProviderCostFemtoUsd(rawCost: unknown): bigint | undefined {
-  if (typeof rawCost === 'string') {
-    const trimmed = rawCost.trim();
-    if (!trimmed) {
-      return undefined;
-    }
-    try {
-      return parseExactDecimalToFemtoUsd(trimmed, { maxFractionalDigits: 15, allowZero: true });
-    } catch {
-      return undefined;
-    }
-  }
-  if (typeof rawCost === 'number' && Number.isFinite(rawCost) && rawCost >= 0) {
-    try {
-      return parseExactDecimalToFemtoUsd(rawCost.toFixed(15), {
-        maxFractionalDigits: 15,
-        allowZero: true,
-      });
-    } catch {
-      return undefined;
-    }
+  if (typeof rawCost === 'string' || typeof rawCost === 'number') {
+    return parseProviderCostUsdToFemto(rawCost)?.costFemto;
   }
   return undefined;
 }
 
 /**
  * Compute conservative UTF-8 byte-based `ai.cost_nano_usd` hold in `femto_usd`
- * using authoritative model pricing (`resolveLlmFemtoRates` / `resolveEmbeddingFemtoRate`).
+ * using authoritative `PricingDecision` (when supplied) or legacy fallback.
  */
 export function estimateGatewayCostHold(params: {
   resource: 'llm' | 'embeddings';
@@ -302,11 +291,81 @@ export function estimateGatewayCostHold(params: {
   maxOutputTokens?: number;
   hasMultimodalOrBinary?: boolean;
   pricingConfig?: UsagePricingConfig;
+  pricingDecision?: PricingDecision;
   mode?: 'hard' | 'warn';
 }): GatewayCostEstimate {
   const maxOutputTokens = Math.max(0, Math.ceil(params.maxOutputTokens ?? 0));
   const toolCount = Math.max(0, params.toolCount ?? 0);
   const messageCount = Math.max(0, params.messageCount);
+
+  if (params.pricingDecision) {
+    const decision = params.pricingDecision;
+    if (params.resource === 'embeddings') {
+      const inputTokenBound = Math.max(1, Buffer.byteLength(params.serializedRequest, 'utf8'));
+      if (!decision.isPriced) {
+        return {
+          isPriced: false,
+          holdFemto: 0n,
+          fallbackHoldTokens: inputTokenBound,
+          inputTokenBound,
+          pricingDecision: decision,
+        };
+      }
+      const embRate = decision.isFree ? 0n : BigInt(decision.ratesFemto.uncachedInputFemtoPerToken);
+      return {
+        isPriced: true,
+        holdFemto: BigInt(inputTokenBound) * embRate,
+        inputTokenBound,
+        pricingDecision: decision,
+        embeddingRateFemto: embRate,
+      };
+    }
+
+    if (!decision.isPriced) {
+      const inputTokenBound =
+        Buffer.byteLength(params.serializedRequest, 'utf8') +
+        64 * (messageCount + toolCount + 1);
+      return {
+        isPriced: false,
+        holdFemto: 0n,
+        fallbackHoldTokens: inputTokenBound + maxOutputTokens,
+        inputTokenBound,
+        pricingDecision: decision,
+      };
+    }
+
+    const rates = {
+      uncachedInputFemtoPerToken: decision.isFree ? 0n : BigInt(decision.ratesFemto.uncachedInputFemtoPerToken),
+      visibleOutputFemtoPerToken: decision.isFree ? 0n : BigInt(decision.ratesFemto.visibleOutputFemtoPerToken),
+      cacheReadFemtoPerToken: decision.isFree ? 0n : BigInt(decision.ratesFemto.cacheReadFemtoPerToken),
+      cacheWrite5mFemtoPerToken: decision.isFree ? 0n : BigInt(decision.ratesFemto.cacheWrite5mFemtoPerToken),
+      cacheWrite1hFemtoPerToken: decision.isFree ? 0n : BigInt(decision.ratesFemto.cacheWrite1hFemtoPerToken),
+      reasoningOutputFemtoPerToken: decision.isFree ? 0n : BigInt(decision.ratesFemto.reasoningOutputFemtoPerToken),
+    };
+    const ceiling = computeHardInputCeilingFemto({
+      model: params.model ?? decision.resolvedModel ?? 'unknown',
+      rates,
+      canonicalSerializedRequest: params.serializedRequest,
+      messageCount,
+      toolCount,
+      pinnedMaxTokens: maxOutputTokens,
+      hasMultimodalOrBinary: params.hasMultimodalOrBinary,
+      mode: params.mode ?? 'hard',
+    });
+    return {
+      isPriced: true,
+      holdFemto: decision.isFree ? 0n : ceiling.totalCeilingFemto,
+      inputTokenBound: ceiling.inputTokenBound,
+      pricingDecision: decision,
+      llmRates: {
+        isPriced: true,
+        pricingSource: decision.source === 'builtin' ? 'builtin' : 'config',
+        uncachedInputFemtoPerToken: rates.uncachedInputFemtoPerToken,
+        visibleOutputFemtoPerToken: rates.visibleOutputFemtoPerToken,
+        cacheReadFemtoPerToken: rates.cacheReadFemtoPerToken,
+      },
+    };
+  }
 
   if (params.resource === 'embeddings') {
     const inputTokenBound = Math.max(1, Buffer.byteLength(params.serializedRequest, 'utf8'));
@@ -365,17 +424,23 @@ export function estimateGatewayCostHold(params: {
   };
 }
 
+export interface GatewaySettledCostDetails {
+  settledFemto: bigint;
+  effectiveSource?: PricingSource;
+  reportedProviderCostFemto?: string;
+}
+
 /**
- * Compute settled `ai.cost_nano_usd` amount in `femto_usd` from an upstream
- * response, preferring provider-reported `costUsd` (string or number).
+ * Compute settled `ai.cost_nano_usd` amount in `femto_usd` plus pricing source
+ * and verbatim provider-reported cost evidence from an upstream response.
  */
-export function computeGatewaySettledCostFemto(params: {
+export function computeGatewaySettledCostDetails(params: {
   resource: 'llm' | 'embeddings';
   response: unknown;
   estimate: GatewayCostEstimate;
   fallbackInputTokens: number;
   fallbackOutputTokens?: number;
-}): bigint {
+}): GatewaySettledCostDetails {
   const respObj =
     params.response && typeof params.response === 'object'
       ? (params.response as Record<string, unknown>)
@@ -393,12 +458,123 @@ export function computeGatewaySettledCostFemto(params: {
       ? (providerUsage.canonicalUsage as Record<string, unknown>)
       : undefined;
 
+  const rawProviderCost =
+    (respObj?.costUsd as string | number | undefined) ??
+    (canonicalUsage?.providerCostUsd as string | number | undefined) ??
+    (providerUsage?.costUsd as string | number | undefined);
+
+  if (params.estimate.pricingDecision) {
+    if (params.resource === 'embeddings') {
+      const rawTotal =
+        typeof respObj?.totalTokens === 'number' && Number.isFinite(respObj.totalTokens)
+          ? Math.max(0, Math.ceil(respObj.totalTokens))
+          : typeof usageObj?.totalTokens === 'number' && Number.isFinite(usageObj.totalTokens)
+            ? Math.max(0, Math.ceil(usageObj.totalTokens))
+            : Math.max(0, Math.ceil(params.fallbackInputTokens));
+      const calculated = calculateExactPricingChargeFemto({
+        decision: params.estimate.pricingDecision,
+        embeddingTokens: rawTotal,
+        providerCostUsd: rawProviderCost,
+      });
+      if (
+        !params.estimate.pricingDecision.isPriced &&
+        calculated.effectiveSource !== 'provider' &&
+        params.estimate.fallbackFemtoPerToken !== undefined &&
+        params.estimate.fallbackFemtoPerToken > 0n
+      ) {
+        return {
+          settledFemto:
+            rawTotal > 0
+              ? BigInt(rawTotal) * params.estimate.fallbackFemtoPerToken
+              : params.estimate.holdFemto,
+          effectiveSource: 'fallback_max',
+          ...(calculated.reportedProviderCostFemto !== undefined
+            ? { reportedProviderCostFemto: calculated.reportedProviderCostFemto }
+            : {}),
+        };
+      }
+      return calculated;
+    }
+
+    const disjoint = normalizeDisjointLlmUsage({
+      promptTokens:
+        typeof usageObj?.promptTokens === 'number'
+          ? usageObj.promptTokens
+          : params.fallbackInputTokens,
+      completionTokens:
+        typeof usageObj?.completionTokens === 'number'
+          ? usageObj.completionTokens
+          : (params.fallbackOutputTokens ?? 0),
+      billablePromptTokens:
+        typeof usageObj?.billablePromptTokens === 'number'
+          ? usageObj.billablePromptTokens
+          : undefined,
+      cacheReadTokens:
+        typeof usageObj?.cacheReadTokens === 'number' ? usageObj.cacheReadTokens : undefined,
+      cacheWriteTokens:
+        typeof usageObj?.cacheWriteTokens === 'number' ? usageObj.cacheWriteTokens : undefined,
+      cacheWrite5mTokens:
+        typeof usageObj?.cacheWrite5mTokens === 'number' ? usageObj.cacheWrite5mTokens : undefined,
+      cacheWrite1hTokens:
+        typeof usageObj?.cacheWrite1hTokens === 'number' ? usageObj.cacheWrite1hTokens : undefined,
+      reasoningTokens:
+        typeof usageObj?.reasoningTokens === 'number'
+          ? usageObj.reasoningTokens
+          : typeof usageObj?.reasoningOutputTokens === 'number'
+            ? usageObj.reasoningOutputTokens
+            : undefined,
+      promptIncludesCacheRead:
+        typeof usageObj?.promptIncludesCacheRead === 'boolean'
+          ? usageObj.promptIncludesCacheRead
+          : undefined,
+      completionIncludesReasoning:
+        typeof usageObj?.completionIncludesReasoning === 'boolean'
+          ? usageObj.completionIncludesReasoning
+          : undefined,
+      providerUsage,
+    });
+    const calculated = calculateExactPricingChargeFemto({
+      decision: params.estimate.pricingDecision,
+      llmUsage: disjoint,
+      providerCostUsd: rawProviderCost,
+    });
+    if (
+      !params.estimate.pricingDecision.isPriced &&
+      calculated.effectiveSource !== 'provider' &&
+      params.estimate.fallbackFemtoPerToken !== undefined &&
+      params.estimate.fallbackFemtoPerToken > 0n
+    ) {
+      const total =
+        disjoint.uncachedInputTokens +
+        disjoint.cachedReadTokens +
+        disjoint.cacheWrite5mTokens +
+        disjoint.cacheWrite1hTokens +
+        disjoint.visibleOutputTokens +
+        disjoint.reasoningOutputTokens;
+      return {
+        settledFemto:
+          total > 0
+            ? BigInt(total) * params.estimate.fallbackFemtoPerToken
+            : params.estimate.holdFemto,
+        effectiveSource: 'fallback_max',
+        ...(calculated.reportedProviderCostFemto !== undefined
+          ? { reportedProviderCostFemto: calculated.reportedProviderCostFemto }
+          : {}),
+      };
+    }
+    return calculated;
+  }
+
   const explicitCost =
     parseProviderCostFemtoUsd(respObj?.costUsd) ??
     parseProviderCostFemtoUsd(canonicalUsage?.providerCostUsd) ??
     parseProviderCostFemtoUsd(providerUsage?.costUsd);
   if (explicitCost !== undefined) {
-    return explicitCost;
+    return {
+      settledFemto: explicitCost,
+      effectiveSource: 'provider',
+      reportedProviderCostFemto: explicitCost.toString(),
+    };
   }
 
   if (params.resource === 'embeddings') {
@@ -409,7 +585,7 @@ export function computeGatewaySettledCostFemto(params: {
           : typeof usageObj?.totalTokens === 'number' && Number.isFinite(usageObj.totalTokens)
             ? Math.max(0, Math.ceil(usageObj.totalTokens))
             : Math.max(0, Math.ceil(params.fallbackInputTokens));
-      return BigInt(rawTotal) * params.estimate.embeddingRateFemto;
+      return { settledFemto: BigInt(rawTotal) * params.estimate.embeddingRateFemto };
     }
     if (params.estimate.fallbackFemtoPerToken !== undefined && params.estimate.fallbackFemtoPerToken > 0n) {
       const rawTotal =
@@ -418,9 +594,12 @@ export function computeGatewaySettledCostFemto(params: {
           : typeof usageObj?.totalTokens === 'number' && Number.isFinite(usageObj.totalTokens)
             ? Math.max(0, Math.ceil(usageObj.totalTokens))
             : Math.max(0, Math.ceil(params.fallbackInputTokens));
-      return BigInt(rawTotal) * params.estimate.fallbackFemtoPerToken;
+      return {
+        settledFemto: BigInt(rawTotal) * params.estimate.fallbackFemtoPerToken,
+        effectiveSource: 'fallback_max',
+      };
     }
-    return 0n;
+    return { settledFemto: 0n };
   }
 
   const rates = params.estimate.llmRates;
@@ -435,11 +614,15 @@ export function computeGatewaySettledCostFemto(params: {
           ? Math.max(0, Math.ceil(usageObj.completionTokens))
           : Math.max(0, Math.ceil(params.fallbackOutputTokens ?? 0));
       const totalTokens = promptTokens + completionTokens;
-      return totalTokens > 0
-        ? BigInt(totalTokens) * params.estimate.fallbackFemtoPerToken
-        : params.estimate.holdFemto;
+      return {
+        settledFemto:
+          totalTokens > 0
+            ? BigInt(totalTokens) * params.estimate.fallbackFemtoPerToken
+            : params.estimate.holdFemto,
+        effectiveSource: 'fallback_max',
+      };
     }
-    return 0n;
+    return { settledFemto: 0n };
   }
   const promptTokens =
     typeof usageObj?.promptTokens === 'number' && Number.isFinite(usageObj.promptTokens)
@@ -456,11 +639,26 @@ export function computeGatewaySettledCostFemto(params: {
   const uncachedInputTokens = promptTokens - cachedReadTokens;
   const cacheRate = rates.cacheReadFemtoPerToken ?? rates.uncachedInputFemtoPerToken;
 
-  return (
-    BigInt(uncachedInputTokens) * rates.uncachedInputFemtoPerToken +
-    BigInt(cachedReadTokens) * cacheRate +
-    BigInt(completionTokens) * rates.visibleOutputFemtoPerToken
-  );
+  return {
+    settledFemto:
+      BigInt(uncachedInputTokens) * rates.uncachedInputFemtoPerToken +
+      BigInt(cachedReadTokens) * cacheRate +
+      BigInt(completionTokens) * rates.visibleOutputFemtoPerToken,
+  };
+}
+
+/**
+ * Compute settled `ai.cost_nano_usd` amount in `femto_usd` from an upstream
+ * response, preferring provider-reported `costUsd` (string or number).
+ */
+export function computeGatewaySettledCostFemto(params: {
+  resource: 'llm' | 'embeddings';
+  response: unknown;
+  estimate: GatewayCostEstimate;
+  fallbackInputTokens: number;
+  fallbackOutputTokens?: number;
+}): bigint {
+  return computeGatewaySettledCostDetails(params).settledFemto;
 }
 
 export interface ActiveQuotaReservation {
@@ -476,7 +674,9 @@ export interface AdmitGatewayReservationSpec {
   metric: QuotaMetric;
   requestedHoldFemto: bigint;
   pricingRevision: string;
+  pricingDecision?: PricingDecision;
   model?: string;
+  provider?: string;
   isPriced?: boolean;
   fallbackHoldTokens?: number | bigint;
   actorScopeType?: 'user' | 'automation' | 'app';
@@ -498,8 +698,10 @@ export async function admitAndDispatchGatewayReservations(input: {
         resource: spec.resource,
         metric: spec.metric,
         requestedHoldFemto: spec.requestedHoldFemto,
-        pricingRevision: spec.pricingRevision,
+        pricingRevision: spec.pricingDecision?.catalogRevision ?? spec.pricingRevision,
+        ...(spec.pricingDecision ? { pricingDecision: spec.pricingDecision } : {}),
         model: spec.model,
+        ...(spec.provider ? { provider: spec.provider } : {}),
         ...(spec.isPriced !== undefined ? { isPriced: spec.isPriced } : {}),
         ...(spec.fallbackHoldTokens !== undefined
           ? { fallbackHoldTokens: spec.fallbackHoldTokens }
@@ -560,6 +762,11 @@ export async function settleActiveQuotaReservation(
   active: ActiveQuotaReservation | undefined,
   settledUnits: bigint,
   nowMs?: number,
+  extra?: {
+    usageStatus?: QuotaUsageStatus;
+    reportedProviderCostFemto?: string;
+    usage?: Partial<CanonicalUsageRecord>;
+  },
 ): Promise<void> {
   if (!active) {
     return;
@@ -570,8 +777,30 @@ export async function settleActiveQuotaReservation(
     expectedOwnerEpoch: active.reservation.ownerEpoch,
     expectedAttemptEpoch: active.reservation.activeAttemptEpoch,
     settledFemto: settledUnits >= 0n ? settledUnits : 0n,
+    ...(extra?.usageStatus ? { usageStatus: extra.usageStatus } : {}),
+    ...(extra?.reportedProviderCostFemto !== undefined
+      ? { reportedProviderCostFemto: extra.reportedProviderCostFemto }
+      : {}),
+    ...(extra?.usage ? { usage: extra.usage } : {}),
     nowMs,
   });
+}
+
+export async function markPendingReconciliationForReservations(
+  reservations: readonly ActiveQuotaReservation[],
+  reason: string,
+  nowMs?: number,
+): Promise<void> {
+  for (const entry of reservations) {
+    await entry.engine
+      .markPendingReconciliation(
+        entry.reservation.reservationId,
+        entry.reservation.activeAttemptEpoch,
+        reason,
+        nowMs,
+      )
+      .catch(() => {});
+  }
 }
 
 export async function settleAllActiveQuotaReservations(
@@ -579,10 +808,19 @@ export async function settleAllActiveQuotaReservations(
   computeUnits: (entry: ActiveQuotaReservation) => bigint,
   nowMs?: number,
   logger?: ILogger,
+  extraForEntry?: (
+    entry: ActiveQuotaReservation,
+  ) =>
+    | {
+        usageStatus?: QuotaUsageStatus;
+        reportedProviderCostFemto?: string;
+        usage?: Partial<CanonicalUsageRecord>;
+      }
+    | undefined,
 ): Promise<void> {
   for (const entry of reservations) {
     try {
-      await settleActiveQuotaReservation(entry, computeUnits(entry), nowMs);
+      await settleActiveQuotaReservation(entry, computeUnits(entry), nowMs, extraForEntry?.(entry));
     } catch (err) {
       const reason = err instanceof Error ? err.message : 'post_call_settlement_failed';
       logger?.warn('Quota settlement failed after upstream success; returning response to avoid double-billing', {

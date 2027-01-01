@@ -11,6 +11,17 @@ cases:
   - S-486.9
   - S-486.12
   - S-486.14
+  - S-488.1
+  - S-488.2
+  - S-488.3
+  - S-488.4
+  - S-488.5
+  - S-488.10
+  - S-488.11
+  - S-488.12
+  - S-488.13
+  - S-488.14
+  - S-488.15
 vars:
   playwrightBin: playwright
   studioE2ECwd: e2e/studio
@@ -29,6 +40,17 @@ scenarios:
       - S-486.9
       - S-486.12
       - S-486.14
+      - S-488.1
+      - S-488.2
+      - S-488.3
+      - S-488.4
+      - S-488.5
+      - S-488.10
+      - S-488.11
+      - S-488.12
+      - S-488.13
+      - S-488.14
+      - S-488.15
     auth:
       role: admin
       mode: secured
@@ -59,3 +81,26 @@ scenarios:
             - scenarios/default/cases/quotas-hub-and-spokes-secured.spec.ts
             - --grep
             - '@S-486\.(3|4|5|6|7|8|9|12|14)\b'
+      - id: quotas-model-pricing-secured-spec
+        name: Run live Playwright S-488 Model Pricing Catalog secured specs
+        cases:
+          - S-488.1
+          - S-488.2
+          - S-488.3
+          - S-488.4
+          - S-488.5
+          - S-488.10
+          - S-488.11
+          - S-488.12
+          - S-488.13
+          - S-488.14
+          - S-488.15
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: secured
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/quotas-model-pricing-secured.spec.ts
+            - --grep
+            - '@S-488\.'

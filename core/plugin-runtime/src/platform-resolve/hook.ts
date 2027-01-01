@@ -141,14 +141,24 @@ export function installPlatformResolveHook(options: PlatformResolveHookOptions):
     return installed;
   }
 
-  const anchorUrls = [join(platformRoot, 'package.json'), ...(options.anchors ?? [])].map(toFileUrl);
+  const kbRuntimeDir = join(platformRoot, '.kb');
+  const workspaceSdkPkg = join(platformRoot, 'sdk', 'sdk', 'package.json');
+  const anchorUrls = [
+    join(platformRoot, 'package.json'),
+    ...(existsSync(workspaceSdkPkg) ? [workspaceSdkPkg] : []),
+    ...(options.anchors ?? []),
+  ].map(toFileUrl);
   const reported = new Set<string>();
 
   const handle = nodeModule.registerHooks({
     resolve(specifier, context, nextResolve) {
       const pkg = platformPackageOf(specifier);
       const requesterPath = context.parentURL === undefined ? undefined : urlToPath(context.parentURL);
-      if (pkg === undefined || requesterPath === undefined || isInside(platformRoot, requesterPath)) {
+      const isPlatformSource =
+        requesterPath !== undefined &&
+        isInside(platformRoot, requesterPath) &&
+        !isInside(kbRuntimeDir, requesterPath);
+      if (pkg === undefined || requesterPath === undefined || isPlatformSource) {
         try {
           return nextResolve(specifier, context);
         } catch (error) {

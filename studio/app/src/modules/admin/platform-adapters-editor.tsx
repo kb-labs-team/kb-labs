@@ -49,6 +49,11 @@ import {
   isPlainObject,
   smartNumberStep,
 } from './humanize-config';
+import {
+  fetchEffectivePricing,
+  formatTariffRateUsd,
+  type EffectivePricingExplainResponseDto,
+} from './quotas-api';
 import { PLATFORM_ADMIN_PATHS } from './platform-paths';
 import styles from './platform-adapters-editor.module.css';
 
@@ -164,8 +169,47 @@ export function PlatformAdaptersEditor() {
     phase: 'waiting-boot' | 'verifying';
   } | null>(null);
   const [latestRestartOp, setLatestRestartOp] = React.useState<PlatformRestartOperation | null>(null);
+  const [effectiveTariff, setEffectiveTariff] = React.useState<EffectivePricingExplainResponseDto | null>(null);
 
   const snapshot = query.data;
+  const activeSlotEntry =
+    selectedSlotId && snapshot ? snapshot.slots.find((s) => s.slot === selectedSlotId) ?? null : null;
+  const activePricingResource =
+    activeSlotEntry?.slot === 'llm' || activeSlotEntry?.slot === 'embeddings' ? activeSlotEntry.slot : null;
+  const activePricingModel =
+    draft && typeof draft.options?.model === 'string' && draft.options.model.trim()
+      ? draft.options.model.trim()
+      : '';
+  const activePricingProvider =
+    draft?.binding && draft.binding !== DISABLED_BINDING
+      ? draft.binding.toLowerCase().replace(/^@[^/]+\/adapters-/, '').replace(/^adapters-/, '')
+      : '*';
+
+  React.useEffect(() => {
+    if (!activePricingResource || !activePricingModel) {
+      setEffectiveTariff(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchEffectivePricing({
+      resource: activePricingResource,
+      provider: activePricingProvider,
+      model: activePricingModel,
+    })
+      .then((res) => {
+        if (!cancelled) {
+          setEffectiveTariff(res);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setEffectiveTariff(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePricingModel, activePricingProvider, activePricingResource]);
 
   const slotTitle = (slotId: string): string =>
     t(`admin.platform.slots.${slotId}.title`, undefined, SLOT_FALLBACKS[slotId]?.title ?? humanizeFieldKey(slotId, locale));
@@ -482,6 +526,11 @@ export function PlatformAdaptersEditor() {
   );
   const isDirty = selectedSlot ? draftIsDirty(selectedSlot, draft ?? undefined) : false;
 
+  const pricingSpokeHref =
+    activePricingResource && activePricingModel
+      ? `${PLATFORM_ADMIN_PATHS.QUOTAS}?tab=pricing&pricingResource=${encodeURIComponent(activePricingResource)}&pricingModel=${encodeURIComponent(activePricingModel)}&pricingProvider=${encodeURIComponent(activePricingProvider)}`
+      : `${PLATFORM_ADMIN_PATHS.QUOTAS}?tab=pricing`;
+
   return (
     <div className={styles.root}>
       {!writable && (
@@ -716,6 +765,38 @@ export function PlatformAdaptersEditor() {
           <div className={styles.drawerBody}>
             {slotDescription(selectedSlot.slot) && (
               <p className={styles.drawerDesc}>{slotDescription(selectedSlot.slot)}</p>
+            )}
+
+            {activePricingResource && activePricingModel && (
+              <div className={styles.drawerDesc} data-testid="adapter-pricing-spoke">
+                <span>
+                  {t('admin.platform.pricingSpoke.label', undefined, 'Tariff')}{' · '}
+                  {effectiveTariff?.decision.isFree
+                    ? t('admin.quotas.pricing.freeBadge', undefined, 'Free')
+                    : effectiveTariff?.decision.isPriced && effectiveTariff.decision.ratesPer1MUsd
+                      ? activePricingResource === 'embeddings'
+                        ? t(
+                            'admin.platform.pricingSpoke.embRate',
+                            { input: formatTariffRateUsd(effectiveTariff.decision.ratesPer1MUsd.input) },
+                            '{input} / 1M',
+                          )
+                        : t(
+                            'admin.platform.pricingSpoke.llmRate',
+                            {
+                              input: formatTariffRateUsd(effectiveTariff.decision.ratesPer1MUsd.input),
+                              output: formatTariffRateUsd(effectiveTariff.decision.ratesPer1MUsd.output),
+                            },
+                            '{input} in / {output} out per 1M',
+                          )
+                      : t('admin.quotas.pricing.unpricedBadge', undefined, 'Unpriced')}
+                  {' · '}
+                </span>
+                <Link to={pricingSpokeHref}>
+                  {effectiveTariff?.decision.isPriced
+                    ? t('admin.platform.pricingSpoke.editLink', undefined, 'Edit tariff ↗')
+                    : t('admin.platform.pricingSpoke.setLink', undefined, 'Set tariff ↗')}
+                </Link>
+              </div>
             )}
 
             {drawerError && (

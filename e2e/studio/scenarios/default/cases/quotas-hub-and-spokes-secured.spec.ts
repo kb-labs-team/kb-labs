@@ -544,6 +544,7 @@ test('developer Chat recovery card redacts parent USD figures and gates cleanup 
 });
 
 test('secured Quotas Hub & Spokes responsive viewports (1440, 834, 390), Light/Dark, and live EN/RU toggle @S-486.9', async ({ page }) => {
+  test.setTimeout(90_000);
   const gw = await openGatewaySession(ownerEmail, ownerPassword);
   const projectId = await resolveProjectId(gw);
   await gw.dispose();

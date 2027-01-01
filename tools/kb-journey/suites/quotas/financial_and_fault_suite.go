@@ -13,7 +13,8 @@ import (
 )
 
 // NewFinancialAndFaultSuite returns the Go Journey suite claiming S-482.1,
-// S-482.3, S-482.4, S-482.5, S-482.6, S-482.8, and S-483.1..S-483.15 (21 steps).
+// S-482.3, S-482.4, S-482.5, S-482.6, S-482.8, S-483.1..S-483.15, and
+// S-488.6..S-488.9 (25 steps).
 func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 	resolved := normalizeConfig(cfg)
 	suite := cases.NewSuite("quotas-financial-and-fault")
@@ -922,6 +923,217 @@ func NewFinancialAndFaultSuite(cfg Config) *cases.Suite {
 		}
 		if _, ok := findArrayPath(adminData, "balances"); !ok {
 			return fmt.Errorf("S-483.15: GET /api/v1/admin/quotas missing balances array")
+		}
+		return nil
+	})
+
+	suite.Step("paid and free overrides supersede provider costUsd while preserving reportedProviderCostFemto", []string{"S-488.6"}, func(ctx *cases.Context) error {
+		base, err := requireBaseURL(resolved)
+		if err != nil {
+			return err
+		}
+		model := "journey-s488-override-" + randomHex(4)
+		setPaid, err := runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "set", "--resource", "llm", "--provider", "vibeproxy", "--model", model, "--input", "4.00", "--output", "16.00", "--json")
+		if err != nil {
+			return err
+		}
+		if _, err := requireJSONStatus(ctx, resolved, setPaid, 0, "S-488.6"); err != nil {
+			return err
+		}
+		defer func() {
+			_, _ = runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "reset", "--resource", "llm", "--provider", "vibeproxy", "--model", model, "--mode", "delete", "--json")
+		}()
+
+		resp, err := runQuotaHTTP(ctx, resolved, http.MethodGet, base+"/api/v1/quotas/pricing/effective?resource=llm&provider=vibeproxy&model="+model, resolved.AdminToken, nil, nil)
+		if err != nil {
+			return err
+		}
+		if resp.status != http.StatusOK {
+			return fmt.Errorf("S-488.6: expected 200 from pricing effective, got %d (%s)", resp.status, truncateSnippet(string(resp.body), 200))
+		}
+		doc, err := decodeJSONObject(resp.body)
+		if err != nil {
+			return fmt.Errorf("S-488.6: %w", err)
+		}
+		data := unwrapDataObject(doc)
+		if got := lookupStringPath(data, "decision", "source"); got != "override" {
+			return fmt.Errorf("S-488.6: expected source=override, got %q", got)
+		}
+		if got := lookupStringPath(data, "decision", "providerCostPolicy"); got != "ignore" {
+			return fmt.Errorf("S-488.6: expected providerCostPolicy=ignore on override, got %q", got)
+		}
+
+		setFree, err := runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "set", "--resource", "llm", "--provider", "vibeproxy", "--model", model, "--free", "--json")
+		if err != nil {
+			return err
+		}
+		if _, err := requireJSONStatus(ctx, resolved, setFree, 0, "S-488.6"); err != nil {
+			return err
+		}
+		freeResp, err := runQuotaHTTP(ctx, resolved, http.MethodGet, base+"/api/v1/quotas/pricing/effective?resource=llm&provider=vibeproxy&model="+model, resolved.AdminToken, nil, nil)
+		if err != nil {
+			return err
+		}
+		freeDoc, err := decodeJSONObject(freeResp.body)
+		if err != nil {
+			return fmt.Errorf("S-488.6: %w", err)
+		}
+		freeData := unwrapDataObject(freeDoc)
+		if decision, ok := freeData["decision"].(map[string]any); !ok || decision["isFree"] != true || decision["providerCostPolicy"] != "ignore" {
+			return fmt.Errorf("S-488.6: expected free override with providerCostPolicy=ignore, got %v", freeData["decision"])
+		}
+		return nil
+	})
+
+	suite.Step("provider-aware pricing keys isolate identical model IDs across providers", []string{"S-488.7"}, func(ctx *cases.Context) error {
+		base, err := requireBaseURL(resolved)
+		if err != nil {
+			return err
+		}
+		model := "journey-s488-multi-" + randomHex(4)
+		resA, err := runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "set", "--resource", "llm", "--provider", "openai", "--model", model, "--input", "2.00", "--output", "8.00", "--json")
+		if err != nil {
+			return err
+		}
+		if _, err := requireJSONStatus(ctx, resolved, resA, 0, "S-488.7"); err != nil {
+			return err
+		}
+		resB, err := runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "set", "--resource", "llm", "--provider", "local", "--model", model, "--free", "--json")
+		if err != nil {
+			return err
+		}
+		if _, err := requireJSONStatus(ctx, resolved, resB, 0, "S-488.7"); err != nil {
+			return err
+		}
+		defer func() {
+			_, _ = runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "reset", "--resource", "llm", "--provider", "openai", "--model", model, "--mode", "delete", "--json")
+			_, _ = runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "reset", "--resource", "llm", "--provider", "local", "--model", model, "--mode", "delete", "--json")
+		}()
+
+		respA, err := runQuotaHTTP(ctx, resolved, http.MethodGet, base+"/api/v1/quotas/pricing/effective?resource=llm&provider=openai&model="+model, resolved.AdminToken, nil, nil)
+		if err != nil {
+			return err
+		}
+		docA, err := decodeJSONObject(respA.body)
+		if err != nil {
+			return fmt.Errorf("S-488.7: %w", err)
+		}
+		respB, err := runQuotaHTTP(ctx, resolved, http.MethodGet, base+"/api/v1/quotas/pricing/effective?resource=llm&provider=local&model="+model, resolved.AdminToken, nil, nil)
+		if err != nil {
+			return err
+		}
+		docB, err := decodeJSONObject(respB.body)
+		if err != nil {
+			return fmt.Errorf("S-488.7: %w", err)
+		}
+		if got := lookupStringPath(unwrapDataObject(docA), "decision", "ratesPer1MUsd", "input"); got != "2.00" {
+			return fmt.Errorf("S-488.7: expected openai input=2.00, got %q", got)
+		}
+		if decB, ok := unwrapDataObject(docB)["decision"].(map[string]any); !ok || decB["isFree"] != true {
+			return fmt.Errorf("S-488.7: expected local model free, got %v", unwrapDataObject(docB)["decision"])
+		}
+		return nil
+	})
+
+	suite.Step("monotonic catalog revision advances cleanly without repricing historical receipts", []string{"S-488.8"}, func(ctx *cases.Context) error {
+		before, err := runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "list", "--json")
+		if err != nil {
+			return err
+		}
+		beforeDoc, err := requireJSONStatus(ctx, resolved, before, 0, "S-488.8")
+		if err != nil {
+			return err
+		}
+		revBefore, err := lookupBigIntString(lookupStringPath(beforeDoc, "catalogRevision"))
+		if err != nil {
+			return fmt.Errorf("S-488.8: invalid catalogRevision before: %w", err)
+		}
+		model := "journey-s488-rev-" + randomHex(4)
+		setRes, err := runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "set", "--resource", "llm", "--provider", "openai", "--model", model, "--input", "1.00", "--output", "2.00", "--json")
+		if err != nil {
+			return err
+		}
+		setDoc, err := requireJSONStatus(ctx, resolved, setRes, 0, "S-488.8")
+		if err != nil {
+			return err
+		}
+		revAfter, err := lookupBigIntString(lookupStringPath(setDoc, "catalogRevision"))
+		if err != nil {
+			return fmt.Errorf("S-488.8: invalid catalogRevision after: %w", err)
+		}
+		if revAfter.Cmp(revBefore) <= 0 {
+			return fmt.Errorf("S-488.8: expected catalogRevision to advance (%s -> %s)", revBefore.String(), revAfter.String())
+		}
+		defer func() {
+			_, _ = runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "reset", "--resource", "llm", "--provider", "openai", "--model", model, "--mode", "delete", "--json")
+		}()
+		recRes, err := runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "reconcile", "--json")
+		if err != nil {
+			return err
+		}
+		recDoc, err := requireJSONStatus(ctx, resolved, recRes, 0, "S-488.8")
+		if err != nil {
+			return err
+		}
+		if !hasSweepArrays(recDoc) {
+			return fmt.Errorf("S-488.8: reconcile missing sweep arrays")
+		}
+		return nil
+	})
+
+	suite.Step("disjoint 6-bucket LLM tariff rates persist and explain identically in femto_usd", []string{"S-488.9"}, func(ctx *cases.Context) error {
+		base, err := requireBaseURL(resolved)
+		if err != nil {
+			return err
+		}
+		model := "journey-s488-buckets-" + randomHex(4)
+		setRes, err := runQuotaCLI(
+			ctx,
+			resolved,
+			resolved.ProjectDir,
+			"quotas", "pricing", "set",
+			"--resource", "llm",
+			"--provider", "anthropic",
+			"--model", model,
+			"--input", "10",
+			"--cached-input", "1",
+			"--cache-write-5m", "12.5",
+			"--cache-write-1h", "20",
+			"--output", "30",
+			"--reasoning-output", "40",
+			"--json",
+		)
+		if err != nil {
+			return err
+		}
+		if _, err := requireJSONStatus(ctx, resolved, setRes, 0, "S-488.9"); err != nil {
+			return err
+		}
+		defer func() {
+			_, _ = runQuotaCLI(ctx, resolved, resolved.ProjectDir, "quotas", "pricing", "reset", "--resource", "llm", "--provider", "anthropic", "--model", model, "--mode", "delete", "--json")
+		}()
+
+		resp, err := runQuotaHTTP(ctx, resolved, http.MethodGet, base+"/api/v1/quotas/pricing/effective?resource=llm&provider=anthropic&model="+model, resolved.AdminToken, nil, nil)
+		if err != nil {
+			return err
+		}
+		doc, err := decodeJSONObject(resp.body)
+		if err != nil {
+			return fmt.Errorf("S-488.9: %w", err)
+		}
+		data := unwrapDataObject(doc)
+		wantFemto := map[string]string{
+			"uncachedInputFemtoPerToken":   "10000000000",
+			"cacheReadFemtoPerToken":       "1000000000",
+			"cacheWrite5mFemtoPerToken":    "12500000000",
+			"cacheWrite1hFemtoPerToken":    "20000000000",
+			"visibleOutputFemtoPerToken":   "30000000000",
+			"reasoningOutputFemtoPerToken": "40000000000",
+		}
+		for field, want := range wantFemto {
+			if got := lookupStringPath(data, "decision", "ratesFemto", field); got != want {
+				return fmt.Errorf("S-488.9: ratesFemto.%s = %q, want %q", field, got, want)
+			}
 		}
 		return nil
 	})

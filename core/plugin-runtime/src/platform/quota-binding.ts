@@ -36,6 +36,7 @@ import type {
   LLMToolCallResponse,
   ParentQuotaHealth,
   PIIRedactionConfig,
+  PricingDecision,
   QuotaGovernanceEngine,
   QuotaMetric,
   QuotaResource,
@@ -54,7 +55,10 @@ import {
   createErrorEnvelope,
   createPIIRedactionLLM,
   createQuotaExceededEnvelope,
+  calculateExactPricingChargeFemto,
+  normalizeDisjointLlmUsage,
   parseExactDecimalToFemtoUsd,
+  parseProviderCostUsdToFemto,
   resolveLlmFemtoRates,
 } from '@kb-labs/core-platform';
 import type { BeforeUpstreamAttempt } from '@kb-labs/core-resource-broker';
@@ -929,6 +933,32 @@ function isRouterLike(adapter: ILLM): adapter is ILLM & RouterLike {
   );
 }
 
+export function inferAdapterProviderKey(adapter: unknown): string | undefined {
+  if (!adapter || typeof adapter !== 'object') {
+    return undefined;
+  }
+  const obj = adapter as { provider?: unknown; adapterId?: unknown; constructor?: { name?: string } };
+  for (const candidate of [obj.provider, obj.adapterId]) {
+    if (typeof candidate === 'string') {
+      const cleaned = candidate
+        .trim()
+        .toLowerCase()
+        .replace(/^@[^/]+\/adapters-/, '')
+        .replace(/^adapters-/, '');
+      if (cleaned && cleaned !== 'default' && cleaned !== 'unknown' && cleaned !== '*') {
+        return cleaned;
+      }
+    }
+  }
+  const ctorName = obj.constructor?.name?.toLowerCase() ?? '';
+  if (ctorName.includes('vibeproxy')) { return 'vibeproxy'; }
+  if (ctorName.includes('openai')) { return 'openai'; }
+  if (ctorName.includes('ollama')) { return 'ollama'; }
+  if (ctorName.includes('anthropic')) { return 'anthropic'; }
+  if (ctorName.includes('gemini')) { return 'gemini'; }
+  return undefined;
+}
+
 function buildCanonicalUsageFromResponse(
   response: LLMResponse,
   fallbackProvider: string,
@@ -941,22 +971,31 @@ function buildCanonicalUsageFromResponse(
     return existing;
   }
   const usage = response.usage ?? { promptTokens: 0, completionTokens: 0 };
-  const rawCost = response.costUsd;
-  const providerCostUsd =
-    typeof rawCost === 'number' && Number.isFinite(rawCost) && rawCost >= 0
-      ? rawCost.toFixed(9).replace(/\.?0+$/, '') || '0'
-      : undefined;
+  const parsedCost = parseProviderCostUsdToFemto(response.costUsd as string | number | undefined);
+  const disjoint = normalizeDisjointLlmUsage({
+    promptTokens: usage.promptTokens,
+    completionTokens: usage.completionTokens,
+    billablePromptTokens: usage.billablePromptTokens,
+    cacheReadTokens: usage.cacheReadTokens,
+    cacheWriteTokens: usage.cacheWriteTokens,
+    cacheWrite5mTokens: (usage as { cacheWrite5mTokens?: number }).cacheWrite5mTokens,
+    cacheWrite1hTokens: (usage as { cacheWrite1hTokens?: number }).cacheWrite1hTokens,
+    reasoningTokens:
+      (usage as { reasoningTokens?: number; reasoningOutputTokens?: number }).reasoningTokens ??
+      (usage as { reasoningOutputTokens?: number }).reasoningOutputTokens,
+    providerUsage: usage.providerUsage as Record<string, unknown> | undefined,
+  });
   return {
     provider: fallbackProvider,
     model: response.model || fallbackModel,
-    inputTokens: usage.promptTokens ?? 0,
-    cachedReadTokens: usage.cacheReadTokens ?? 0,
-    cacheWrite5mTokens: usage.cacheWriteTokens ?? 0,
-    cacheWrite1hTokens: 0,
-    outputTokens: usage.completionTokens ?? 0,
-    reasoningOutputTokens: 0,
-    ...(providerCostUsd !== undefined ? { providerCostUsd } : {}),
-    pricingSource: providerCostUsd !== undefined ? 'provider' : 'config',
+    inputTokens: disjoint.uncachedInputTokens,
+    cachedReadTokens: disjoint.cachedReadTokens,
+    cacheWrite5mTokens: disjoint.cacheWrite5mTokens,
+    cacheWrite1hTokens: disjoint.cacheWrite1hTokens,
+    outputTokens: disjoint.visibleOutputTokens,
+    reasoningOutputTokens: disjoint.reasoningOutputTokens,
+    ...(parsedCost !== undefined ? { providerCostUsd: parsedCost.costUsdString } : {}),
+    pricingSource: parsedCost !== undefined ? 'provider' : 'config',
     pricingRevision,
     usageStatus: 'verified',
   };
@@ -1062,6 +1101,74 @@ function resolveEffectiveLlmPricing(params: {
   };
 }
 
+async function resolveEffectiveLlmPricingWithCatalog(params: {
+  engine: QuotaGovernanceEngine;
+  billing: BillingContext;
+  provider: string;
+  rawAdapter: ILLM;
+  requestedModel?: string;
+  pinnedModel?: string;
+  explicitRates?: HardInputCeilingParams['rates'];
+  analyticsPricing?: UsagePricingConfig;
+  explicitIsPriced?: boolean;
+  explicitPricingRevision?: string;
+  forceRefresh?: boolean;
+}): Promise<{
+  model: string;
+  rates: HardInputCeilingParams['rates'] | undefined;
+  isPriced: boolean;
+  pricingRevision: string;
+  pricingDecision?: PricingDecision;
+}> {
+  const base = resolveEffectiveLlmPricing(params);
+  if (params.explicitRates !== undefined || params.billing.fundingClass === 'platform_system') {
+    return base;
+  }
+  const catalog = params.engine.getPricingCatalog(params.billing.installationId);
+  const decision = await catalog.resolve({
+    resource: 'llm',
+    providerKey: params.provider,
+    model: base.model === 'unknown' ? '' : base.model,
+    ...(params.forceRefresh ? { forceRefresh: true } : {}),
+  });
+  if (!decision.isPriced) {
+    return {
+      model: base.model,
+      rates: undefined,
+      isPriced: params.explicitIsPriced ?? false,
+      pricingRevision: decision.catalogRevision,
+      pricingDecision: decision,
+    };
+  }
+  const rates: HardInputCeilingParams['rates'] = {
+    uncachedInputFemtoPerToken: decision.isFree
+      ? 0n
+      : BigInt(decision.ratesFemto.uncachedInputFemtoPerToken),
+    visibleOutputFemtoPerToken: decision.isFree
+      ? 0n
+      : BigInt(decision.ratesFemto.visibleOutputFemtoPerToken),
+    cacheReadFemtoPerToken: decision.isFree
+      ? 0n
+      : BigInt(decision.ratesFemto.cacheReadFemtoPerToken),
+    cacheWrite5mFemtoPerToken: decision.isFree
+      ? 0n
+      : BigInt(decision.ratesFemto.cacheWrite5mFemtoPerToken),
+    cacheWrite1hFemtoPerToken: decision.isFree
+      ? 0n
+      : BigInt(decision.ratesFemto.cacheWrite1hFemtoPerToken),
+    reasoningOutputFemtoPerToken: decision.isFree
+      ? 0n
+      : BigInt(decision.ratesFemto.reasoningOutputFemtoPerToken),
+  };
+  return {
+    model: base.model,
+    rates,
+    isPriced: params.explicitIsPriced ?? true,
+    pricingRevision: decision.catalogRevision,
+    pricingDecision: decision,
+  };
+}
+
 interface StreamUsagePayload {
   promptTokens?: number;
   completionTokens?: number;
@@ -1069,8 +1176,13 @@ interface StreamUsagePayload {
   outputTokens?: number;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  cacheWrite5mTokens?: number;
+  cacheWrite1hTokens?: number;
+  reasoningTokens?: number;
   cachedReadTokens?: number;
-  costUsd?: number;
+  promptIncludesCacheRead?: boolean;
+  completionIncludesReasoning?: boolean;
+  costUsd?: number | string;
   providerUsage?: Record<string, unknown>;
 }
 
@@ -1085,22 +1197,30 @@ function buildCanonicalUsageFromStreamUsage(
   if (existing && typeof existing === 'object' && typeof existing.usageStatus === 'string') {
     return existing;
   }
-  const rawCost = captured.costUsd;
-  const providerCostUsd =
-    typeof rawCost === 'number' && Number.isFinite(rawCost) && rawCost >= 0
-      ? rawCost.toFixed(9).replace(/\.?0+$/, '') || '0'
-      : undefined;
+  const parsedCost = parseProviderCostUsdToFemto(captured.costUsd);
+  const disjoint = normalizeDisjointLlmUsage({
+    promptTokens: captured.promptTokens ?? captured.inputTokens,
+    completionTokens: captured.completionTokens ?? captured.outputTokens,
+    cacheReadTokens: captured.cacheReadTokens ?? captured.cachedReadTokens,
+    cacheWriteTokens: captured.cacheWriteTokens,
+    cacheWrite5mTokens: captured.cacheWrite5mTokens,
+    cacheWrite1hTokens: captured.cacheWrite1hTokens,
+    reasoningTokens: captured.reasoningTokens,
+    promptIncludesCacheRead: captured.promptIncludesCacheRead,
+    completionIncludesReasoning: captured.completionIncludesReasoning,
+    providerUsage: captured.providerUsage,
+  });
   return {
     provider: fallbackProvider,
     model: fallbackModel,
-    inputTokens: captured.promptTokens ?? captured.inputTokens ?? 0,
-    cachedReadTokens: captured.cacheReadTokens ?? captured.cachedReadTokens ?? 0,
-    cacheWrite5mTokens: captured.cacheWriteTokens ?? 0,
-    cacheWrite1hTokens: 0,
-    outputTokens: captured.completionTokens ?? captured.outputTokens ?? 0,
-    reasoningOutputTokens: 0,
-    ...(providerCostUsd !== undefined ? { providerCostUsd } : {}),
-    pricingSource: providerCostUsd !== undefined ? 'provider' : (isPriced ? 'config' : 'unknown'),
+    inputTokens: disjoint.uncachedInputTokens,
+    cachedReadTokens: disjoint.cachedReadTokens,
+    cacheWrite5mTokens: disjoint.cacheWrite5mTokens,
+    cacheWrite1hTokens: disjoint.cacheWrite1hTokens,
+    outputTokens: disjoint.visibleOutputTokens,
+    reasoningOutputTokens: disjoint.reasoningOutputTokens,
+    ...(parsedCost !== undefined ? { providerCostUsd: parsedCost.costUsdString } : {}),
+    pricingSource: parsedCost !== undefined ? 'provider' : (isPriced ? 'config' : 'unknown'),
     pricingRevision,
     usageStatus: 'verified',
   };
@@ -1111,24 +1231,63 @@ function computeSettledFemtoAmount(params: {
   canonicalUsage: Partial<CanonicalUsageRecord>;
   ceilingFemto: bigint;
   rates: HardInputCeilingParams['rates'] | undefined;
+  pricingDecision?: PricingDecision;
   fallbackFemtoPerToken?: bigint;
   computeSettledFemto?: QuotaLLMOptions['computeSettledFemto'];
-}): bigint {
+}): { settledFemto: bigint; effectiveSource?: CanonicalUsageRecord['pricingSource']; reportedProviderCostFemto?: string } {
   if (params.computeSettledFemto) {
-    return params.computeSettledFemto(params.response, params.canonicalUsage, params.ceilingFemto);
+    return {
+      settledFemto: params.computeSettledFemto(params.response, params.canonicalUsage, params.ceilingFemto),
+    };
+  }
+  if (params.pricingDecision) {
+    const disjoint = normalizeDisjointLlmUsage({
+      promptTokens: params.canonicalUsage.inputTokens,
+      cacheReadTokens: params.canonicalUsage.cachedReadTokens,
+      cacheWrite5mTokens: params.canonicalUsage.cacheWrite5mTokens,
+      cacheWrite1hTokens: params.canonicalUsage.cacheWrite1hTokens,
+      completionTokens: params.canonicalUsage.outputTokens,
+      reasoningOutputTokens: params.canonicalUsage.reasoningOutputTokens,
+      promptIncludesCacheRead: false,
+      completionIncludesReasoning: false,
+    });
+    const calculated = calculateExactPricingChargeFemto({
+      decision: params.pricingDecision,
+      llmUsage: disjoint,
+      providerCostUsd: params.canonicalUsage.providerCostUsd ?? (params.response?.costUsd as string | number | undefined),
+    });
+    if (
+      !params.pricingDecision.isPriced &&
+      calculated.effectiveSource !== 'provider' &&
+      params.fallbackFemtoPerToken !== undefined &&
+      params.fallbackFemtoPerToken > 0n
+    ) {
+      const total = computeTotalUsageTokens(params.canonicalUsage, 0n);
+      return {
+        settledFemto: total > 0n ? total * params.fallbackFemtoPerToken : params.ceilingFemto,
+        effectiveSource: 'fallback_max',
+        ...(calculated.reportedProviderCostFemto !== undefined
+          ? { reportedProviderCostFemto: calculated.reportedProviderCostFemto }
+          : {}),
+      };
+    }
+    return calculated;
   }
   if (params.canonicalUsage.providerCostUsd !== undefined) {
     try {
-      return parseExactDecimalToFemtoUsd(params.canonicalUsage.providerCostUsd, {
-        maxFractionalDigits: 15,
-        allowZero: true,
-      });
+      return {
+        settledFemto: parseExactDecimalToFemtoUsd(params.canonicalUsage.providerCostUsd, {
+          maxFractionalDigits: 15,
+          allowZero: true,
+        }),
+        effectiveSource: 'provider',
+      };
     } catch {
       // Fall back to rate calculation if providerCostUsd cannot be parsed.
     }
   }
   if (params.rates) {
-    return computeUsageFemto(params.canonicalUsage, params.rates);
+    return { settledFemto: computeUsageFemto(params.canonicalUsage, params.rates) };
   }
   if (params.fallbackFemtoPerToken !== undefined && params.fallbackFemtoPerToken > 0n) {
     const u = params.canonicalUsage;
@@ -1140,11 +1299,11 @@ function computeSettledFemtoAmount(params: {
       Math.max(0, u.outputTokens ?? 0) +
       Math.max(0, u.reasoningOutputTokens ?? 0);
     if (totalTokens > 0) {
-      return BigInt(totalTokens) * params.fallbackFemtoPerToken;
+      return { settledFemto: BigInt(totalTokens) * params.fallbackFemtoPerToken };
     }
-    return params.ceilingFemto;
+    return { settledFemto: params.ceilingFemto };
   }
-  return 0n;
+  return { settledFemto: 0n };
 }
 
 function computeTotalUsageTokens(
@@ -1177,6 +1336,7 @@ async function admitLlmDualReservations(params: {
   tokenCeiling: bigint;
   costHoldFemto: bigint;
   pricingRevision: string;
+  pricingDecision?: PricingDecision;
   model: string;
   provider: string;
   isPriced: boolean;
@@ -1189,7 +1349,7 @@ async function admitLlmDualReservations(params: {
     resource: 'llm',
     metric: 'llm.tokens',
     requestedHoldFemto: params.tokenCeiling,
-    pricingRevision: params.pricingRevision,
+    pricingRevision: params.pricingDecision?.catalogRevision ?? params.pricingRevision,
     model: params.model,
     provider: params.provider,
     nowMs: params.nowMs,
@@ -1212,7 +1372,8 @@ async function admitLlmDualReservations(params: {
       resource: 'llm',
       metric: 'ai.cost_nano_usd',
       requestedHoldFemto: params.costHoldFemto,
-      pricingRevision: params.pricingRevision,
+      pricingRevision: params.pricingDecision?.catalogRevision ?? params.pricingRevision,
+      ...(params.pricingDecision ? { pricingDecision: params.pricingDecision } : {}),
       model: params.model,
       provider: params.provider,
       isPriced: params.isPriced,
@@ -1299,6 +1460,7 @@ async function safeSettleReservation(params: {
   ownerEpoch: number;
   settledFemto: bigint;
   usageStatus: 'verified' | 'finalized_conservative_ceiling' | 'zero_liability' | 'estimated_warn';
+  reportedProviderCostFemto?: string;
   usage: Partial<CanonicalUsageRecord>;
   model: string;
   nowMs: number;
@@ -1311,6 +1473,9 @@ async function safeSettleReservation(params: {
       expectedAttemptEpoch: params.attemptEpoch,
       settledFemto: params.settledFemto < 0n ? 0n : params.settledFemto,
       usageStatus: params.usageStatus,
+      ...(params.reportedProviderCostFemto !== undefined
+        ? { reportedProviderCostFemto: params.reportedProviderCostFemto }
+        : {}),
       usage: params.usage,
       nowMs: params.nowMs,
     });
@@ -1344,7 +1509,7 @@ export function wrapLlmWithQuota(
     permissions,
     pluginId,
     pricingRevision,
-    provider = 'unknown',
+    provider: rawProviderOption,
     pinnedModel,
     isPriced,
     mode = 'hard',
@@ -1361,6 +1526,10 @@ export function wrapLlmWithQuota(
     logger,
     now = () => Date.now(),
   } = options;
+  const provider =
+    rawProviderOption && rawProviderOption !== 'unknown'
+      ? rawProviderOption
+      : (inferAdapterProviderKey(rawAdapter) ?? '*');
   const delegatesBeforeUpstreamAttempt =
     (rawAdapter as { hasQueuedBroker?: boolean }).hasQueuedBroker === true;
 
@@ -1414,7 +1583,10 @@ export function wrapLlmWithQuota(
   // post-redaction request payload!
   const quotaInnerLlm: ILLM = {
     async complete(prompt: string, opts?: LLMOptions): Promise<LLMResponse> {
-      const resolvedPricing = resolveEffectiveLlmPricing({
+      let resolvedPricing = await resolveEffectiveLlmPricingWithCatalog({
+        engine,
+        billing,
+        provider,
         rawAdapter,
         requestedModel: opts?.model,
         pinnedModel,
@@ -1423,13 +1595,13 @@ export function wrapLlmWithQuota(
         explicitIsPriced: isPriced,
         explicitPricingRevision: pricingRevision,
       });
-      const { model, rates: effectiveRates } = resolvedPricing;
+      let { model, rates: effectiveRates } = resolvedPricing;
       const pinnedMaxTokens = opts?.maxTokens ?? defaultMaxTokens;
       const payload = {
         prompt,
         ...(opts?.systemPrompt ? { systemPrompt: opts.systemPrompt } : {}),
       };
-      const ceiling = computeHardInputCeilingFemto({
+      let ceiling = computeHardInputCeilingFemto({
         model,
         provider,
         canonicalSerializedRequest: payload,
@@ -1438,7 +1610,7 @@ export function wrapLlmWithQuota(
         rates: effectiveRates ?? ZERO_RATES,
         mode,
       });
-      const tokenCeiling = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
+      let tokenCeiling = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
 
       if (billing.fundingClass === 'platform_system') {
         return analyticsWrapped.complete(prompt, opts);
@@ -1459,18 +1631,61 @@ export function wrapLlmWithQuota(
         nowMs: now(),
       });
 
-      const activeReservations = await admitLlmDualReservations({
-        engine,
-        billing,
-        tokenCeiling,
-        costHoldFemto: effectiveRates ? ceiling.totalCeilingFemto : 0n,
-        pricingRevision: resolvedPricing.pricingRevision,
-        model,
-        provider,
-        isPriced: resolvedPricing.isPriced,
-        fallbackHoldTokens: tokenCeiling,
-        nowMs: now(),
-      });
+      let activeReservations: LlmActiveReservation[];
+      let admitAttempts = 0;
+      while (true) {
+        try {
+          activeReservations = await admitLlmDualReservations({
+            engine,
+            billing,
+            tokenCeiling,
+            costHoldFemto: effectiveRates ? ceiling.totalCeilingFemto : 0n,
+            pricingRevision: resolvedPricing.pricingRevision,
+            ...(resolvedPricing.pricingDecision ? { pricingDecision: resolvedPricing.pricingDecision } : {}),
+            model,
+            provider,
+            isPriced: resolvedPricing.isPriced,
+            fallbackHoldTokens: tokenCeiling,
+            nowMs: now(),
+          });
+          break;
+        } catch (admitErr) {
+          const isRevConflict =
+            admitErr instanceof Error &&
+            'envelope' in admitErr &&
+            (admitErr as { envelope?: { code?: string } }).envelope?.code ===
+              'KB_QUOTA_PRICING_REVISION_CONFLICT';
+          if (isRevConflict && admitAttempts < 2) {
+            admitAttempts++;
+            resolvedPricing = await resolveEffectiveLlmPricingWithCatalog({
+              engine,
+              billing,
+              provider,
+              rawAdapter,
+              requestedModel: opts?.model,
+              pinnedModel,
+              explicitRates,
+              analyticsPricing,
+              explicitIsPriced: isPriced,
+              explicitPricingRevision: pricingRevision,
+              forceRefresh: true,
+            });
+            ({ model, rates: effectiveRates } = resolvedPricing);
+            ceiling = computeHardInputCeilingFemto({
+              model,
+              provider,
+              canonicalSerializedRequest: payload,
+              messageCount: opts?.systemPrompt ? 2 : 1,
+              pinnedMaxTokens,
+              rates: effectiveRates ?? ZERO_RATES,
+              mode,
+            });
+            tokenCeiling = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
+            continue;
+          }
+          throw admitErr;
+        }
+      }
       if (activeReservations.length === 0) {
         return analyticsWrapped.complete(prompt, opts);
       }
@@ -1527,17 +1742,40 @@ export function wrapLlmWithQuota(
         model,
         resolvedPricing.pricingRevision,
       );
-      const settledFemto = computeSettledFemtoAmount({
+      let executedPricingDecision = resolvedPricing.pricingDecision;
+      if (
+        executedPricingDecision &&
+        typeof response.model === 'string' &&
+        response.model.trim() &&
+        response.model.trim() !== model
+      ) {
+        const lookedUp = await engine.getPricingCatalog(billing.installationId).resolve({
+          resource: 'llm',
+          providerKey: provider,
+          model: response.model.trim(),
+        });
+        if (lookedUp.isPriced) {
+          executedPricingDecision = lookedUp;
+        }
+      }
+      const settledCostResult = computeSettledFemtoAmount({
         response,
         canonicalUsage,
         ceilingFemto: holdFemto > 0n ? holdFemto : ceiling.totalCeilingFemto,
         rates: effectiveRates,
+        pricingDecision: executedPricingDecision,
         fallbackFemtoPerToken,
         computeSettledFemto,
       });
+      const settledFemto = settledCostResult.settledFemto;
+      const settledUsage = settledCostResult.effectiveSource
+        ? { ...canonicalUsage, pricingSource: settledCostResult.effectiveSource }
+        : canonicalUsage;
       const settledTokens = computeTotalUsageTokens(canonicalUsage, tokenCeiling);
       const usageStatus =
-        !effectiveRates && fallbackFemtoPerToken !== undefined
+        !effectiveRates &&
+        settledCostResult.effectiveSource !== 'provider' &&
+        fallbackFemtoPerToken !== undefined
           ? 'finalized_conservative_ceiling'
           : canonicalUsage.usageStatus;
 
@@ -1550,7 +1788,10 @@ export function wrapLlmWithQuota(
           attemptEpoch: r.attemptEpoch,
           settledFemto: r.metric === 'ai.cost_nano_usd' ? settledFemto : settledTokens,
           usageStatus: r.metric === 'ai.cost_nano_usd' ? usageStatus : canonicalUsage.usageStatus,
-          usage: canonicalUsage,
+          ...(r.metric === 'ai.cost_nano_usd' && settledCostResult.reportedProviderCostFemto !== undefined
+            ? { reportedProviderCostFemto: settledCostResult.reportedProviderCostFemto }
+            : {}),
+          usage: settledUsage,
           model,
           nowMs: now(),
         });
@@ -1569,7 +1810,10 @@ export function wrapLlmWithQuota(
     },
 
     async *stream(prompt: string, opts?: LLMOptions): AsyncIterable<string> {
-      const resolvedPricing = resolveEffectiveLlmPricing({
+      let resolvedPricing = await resolveEffectiveLlmPricingWithCatalog({
+        engine,
+        billing,
+        provider,
         rawAdapter,
         requestedModel: opts?.model,
         pinnedModel,
@@ -1578,13 +1822,13 @@ export function wrapLlmWithQuota(
         explicitIsPriced: isPriced,
         explicitPricingRevision: pricingRevision,
       });
-      const { model, rates: effectiveRates } = resolvedPricing;
+      let { model, rates: effectiveRates } = resolvedPricing;
       const pinnedMaxTokens = opts?.maxTokens ?? defaultMaxTokens;
       const payload = {
         prompt,
         ...(opts?.systemPrompt ? { systemPrompt: opts.systemPrompt } : {}),
       };
-      const ceiling = computeHardInputCeilingFemto({
+      let ceiling = computeHardInputCeilingFemto({
         model,
         provider,
         canonicalSerializedRequest: payload,
@@ -1593,7 +1837,7 @@ export function wrapLlmWithQuota(
         rates: effectiveRates ?? ZERO_RATES,
         mode,
       });
-      const tokenCeiling = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
+      let tokenCeiling = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
 
       if (billing.fundingClass === 'platform_system') {
         yield* analyticsWrapped.stream(prompt, opts);
@@ -1615,18 +1859,61 @@ export function wrapLlmWithQuota(
         nowMs: now(),
       });
 
-      const activeReservations = await admitLlmDualReservations({
-        engine,
-        billing,
-        tokenCeiling,
-        costHoldFemto: effectiveRates ? ceiling.totalCeilingFemto : 0n,
-        pricingRevision: resolvedPricing.pricingRevision,
-        model,
-        provider,
-        isPriced: resolvedPricing.isPriced,
-        fallbackHoldTokens: tokenCeiling,
-        nowMs: now(),
-      });
+      let activeReservations: LlmActiveReservation[];
+      let admitAttempts = 0;
+      while (true) {
+        try {
+          activeReservations = await admitLlmDualReservations({
+            engine,
+            billing,
+            tokenCeiling,
+            costHoldFemto: effectiveRates ? ceiling.totalCeilingFemto : 0n,
+            pricingRevision: resolvedPricing.pricingRevision,
+            ...(resolvedPricing.pricingDecision ? { pricingDecision: resolvedPricing.pricingDecision } : {}),
+            model,
+            provider,
+            isPriced: resolvedPricing.isPriced,
+            fallbackHoldTokens: tokenCeiling,
+            nowMs: now(),
+          });
+          break;
+        } catch (admitErr) {
+          const isRevConflict =
+            admitErr instanceof Error &&
+            'envelope' in admitErr &&
+            (admitErr as { envelope?: { code?: string } }).envelope?.code ===
+              'KB_QUOTA_PRICING_REVISION_CONFLICT';
+          if (isRevConflict && admitAttempts < 2) {
+            admitAttempts++;
+            resolvedPricing = await resolveEffectiveLlmPricingWithCatalog({
+              engine,
+              billing,
+              provider,
+              rawAdapter,
+              requestedModel: opts?.model,
+              pinnedModel,
+              explicitRates,
+              analyticsPricing,
+              explicitIsPriced: isPriced,
+              explicitPricingRevision: pricingRevision,
+              forceRefresh: true,
+            });
+            ({ model, rates: effectiveRates } = resolvedPricing);
+            ceiling = computeHardInputCeilingFemto({
+              model,
+              provider,
+              canonicalSerializedRequest: payload,
+              messageCount: opts?.systemPrompt ? 2 : 1,
+              pinnedMaxTokens,
+              rates: effectiveRates ?? ZERO_RATES,
+              mode,
+            });
+            tokenCeiling = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
+            continue;
+          }
+          throw admitErr;
+        }
+      }
       if (activeReservations.length === 0) {
         yield* analyticsWrapped.stream(prompt, opts);
         return;
@@ -1790,17 +2077,24 @@ export function wrapLlmWithQuota(
               resolvedPricing.pricingRevision,
               resolvedPricing.isPriced,
             );
-            const settledFemto = computeSettledFemtoAmount({
+            const settledCostResult = computeSettledFemtoAmount({
               response: undefined,
               canonicalUsage,
               ceilingFemto: holdFemto > 0n ? holdFemto : ceiling.totalCeilingFemto,
               rates: effectiveRates,
+              pricingDecision: resolvedPricing.pricingDecision,
               fallbackFemtoPerToken,
               computeSettledFemto,
             });
+            const settledFemto = settledCostResult.settledFemto;
+            const settledUsage = settledCostResult.effectiveSource
+              ? { ...canonicalUsage, pricingSource: settledCostResult.effectiveSource }
+              : canonicalUsage;
             const settledTokens = computeTotalUsageTokens(canonicalUsage, tokenCeiling);
             const usageStatus =
-              !effectiveRates && fallbackFemtoPerToken !== undefined
+              !effectiveRates &&
+              settledCostResult.effectiveSource !== 'provider' &&
+              fallbackFemtoPerToken !== undefined
                 ? 'finalized_conservative_ceiling'
                 : canonicalUsage.usageStatus;
             for (const r of activeReservations) {
@@ -1812,7 +2106,10 @@ export function wrapLlmWithQuota(
                 attemptEpoch: r.attemptEpoch,
                 settledFemto: r.metric === 'ai.cost_nano_usd' ? settledFemto : settledTokens,
                 usageStatus: r.metric === 'ai.cost_nano_usd' ? usageStatus : canonicalUsage.usageStatus,
-                usage: canonicalUsage,
+                ...(r.metric === 'ai.cost_nano_usd' && settledCostResult.reportedProviderCostFemto !== undefined
+                  ? { reportedProviderCostFemto: settledCostResult.reportedProviderCostFemto }
+                  : {}),
+                usage: settledUsage,
                 model,
                 nowMs: now(),
               });
@@ -1859,7 +2156,10 @@ export function wrapLlmWithQuota(
             messages: LLMMessage[],
             opts: LLMToolCallOptions,
           ): Promise<LLMToolCallResponse> {
-            const resolvedPricing = resolveEffectiveLlmPricing({
+            let resolvedPricing = await resolveEffectiveLlmPricingWithCatalog({
+              engine,
+              billing,
+              provider,
               rawAdapter,
               requestedModel: opts.model,
               pinnedModel,
@@ -1868,14 +2168,14 @@ export function wrapLlmWithQuota(
               explicitIsPriced: isPriced,
               explicitPricingRevision: pricingRevision,
             });
-            const { model, rates: effectiveRates } = resolvedPricing;
+            let { model, rates: effectiveRates } = resolvedPricing;
             const pinnedMaxTokens = opts.maxTokens ?? defaultMaxTokens;
             const payload = {
               messages,
               tools: opts.tools,
               ...(opts.systemPrompt ? { systemPrompt: opts.systemPrompt } : {}),
             };
-            const ceiling = computeHardInputCeilingFemto({
+            let ceiling = computeHardInputCeilingFemto({
               model,
               provider,
               canonicalSerializedRequest: payload,
@@ -1885,7 +2185,7 @@ export function wrapLlmWithQuota(
               rates: effectiveRates ?? ZERO_RATES,
               mode,
             });
-            const tokenCeiling = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
+            let tokenCeiling = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
 
             if (billing.fundingClass === 'platform_system') {
               return analyticsWrapped.chatWithTools!(messages, opts);
@@ -1906,18 +2206,62 @@ export function wrapLlmWithQuota(
               nowMs: now(),
             });
 
-            const activeReservations = await admitLlmDualReservations({
-              engine,
-              billing,
-              tokenCeiling,
-              costHoldFemto: effectiveRates ? ceiling.totalCeilingFemto : 0n,
-              pricingRevision: resolvedPricing.pricingRevision,
-              model,
-              provider,
-              isPriced: resolvedPricing.isPriced,
-              fallbackHoldTokens: tokenCeiling,
-              nowMs: now(),
-            });
+            let activeReservations: LlmActiveReservation[];
+            let admitAttempts = 0;
+            while (true) {
+              try {
+                activeReservations = await admitLlmDualReservations({
+                  engine,
+                  billing,
+                  tokenCeiling,
+                  costHoldFemto: effectiveRates ? ceiling.totalCeilingFemto : 0n,
+                  pricingRevision: resolvedPricing.pricingRevision,
+                  ...(resolvedPricing.pricingDecision ? { pricingDecision: resolvedPricing.pricingDecision } : {}),
+                  model,
+                  provider,
+                  isPriced: resolvedPricing.isPriced,
+                  fallbackHoldTokens: tokenCeiling,
+                  nowMs: now(),
+                });
+                break;
+              } catch (admitErr) {
+                const isRevConflict =
+                  admitErr instanceof Error &&
+                  'envelope' in admitErr &&
+                  (admitErr as { envelope?: { code?: string } }).envelope?.code ===
+                    'KB_QUOTA_PRICING_REVISION_CONFLICT';
+                if (isRevConflict && admitAttempts < 2) {
+                  admitAttempts++;
+                  resolvedPricing = await resolveEffectiveLlmPricingWithCatalog({
+                    engine,
+                    billing,
+                    provider,
+                    rawAdapter,
+                    requestedModel: opts.model,
+                    pinnedModel,
+                    explicitRates,
+                    analyticsPricing,
+                    explicitIsPriced: isPriced,
+                    explicitPricingRevision: pricingRevision,
+                    forceRefresh: true,
+                  });
+                  ({ model, rates: effectiveRates } = resolvedPricing);
+                  ceiling = computeHardInputCeilingFemto({
+                    model,
+                    provider,
+                    canonicalSerializedRequest: payload,
+                    messageCount: messages.length + (opts.systemPrompt ? 1 : 0),
+                    toolCount: opts.tools.length,
+                    pinnedMaxTokens,
+                    rates: effectiveRates ?? ZERO_RATES,
+                    mode,
+                  });
+                  tokenCeiling = BigInt(ceiling.inputTokenBound) + BigInt(pinnedMaxTokens);
+                  continue;
+                }
+                throw admitErr;
+              }
+            }
             if (activeReservations.length === 0) {
               return analyticsWrapped.chatWithTools!(messages, opts);
             }
@@ -1974,17 +2318,40 @@ export function wrapLlmWithQuota(
               model,
               resolvedPricing.pricingRevision,
             );
-            const settledFemto = computeSettledFemtoAmount({
+            let executedPricingDecision = resolvedPricing.pricingDecision;
+            if (
+              executedPricingDecision &&
+              typeof response.model === 'string' &&
+              response.model.trim() &&
+              response.model.trim() !== model
+            ) {
+              const lookedUp = await engine.getPricingCatalog(billing.installationId).resolve({
+                resource: 'llm',
+                providerKey: provider,
+                model: response.model.trim(),
+              });
+              if (lookedUp.isPriced) {
+                executedPricingDecision = lookedUp;
+              }
+            }
+            const settledCostResult = computeSettledFemtoAmount({
               response,
               canonicalUsage,
               ceilingFemto: holdFemto > 0n ? holdFemto : ceiling.totalCeilingFemto,
               rates: effectiveRates,
+              pricingDecision: executedPricingDecision,
               fallbackFemtoPerToken,
               computeSettledFemto,
             });
+            const settledFemto = settledCostResult.settledFemto;
+            const settledUsage = settledCostResult.effectiveSource
+              ? { ...canonicalUsage, pricingSource: settledCostResult.effectiveSource }
+              : canonicalUsage;
             const settledTokens = computeTotalUsageTokens(canonicalUsage, tokenCeiling);
             const usageStatus =
-              !effectiveRates && fallbackFemtoPerToken !== undefined
+              !effectiveRates &&
+              settledCostResult.effectiveSource !== 'provider' &&
+              fallbackFemtoPerToken !== undefined
                 ? 'finalized_conservative_ceiling'
                 : canonicalUsage.usageStatus;
 
@@ -1997,7 +2364,10 @@ export function wrapLlmWithQuota(
                 attemptEpoch: r.attemptEpoch,
                 settledFemto: r.metric === 'ai.cost_nano_usd' ? settledFemto : settledTokens,
                 usageStatus: r.metric === 'ai.cost_nano_usd' ? usageStatus : canonicalUsage.usageStatus,
-                usage: canonicalUsage,
+                ...(r.metric === 'ai.cost_nano_usd' && settledCostResult.reportedProviderCostFemto !== undefined
+                  ? { reportedProviderCostFemto: settledCostResult.reportedProviderCostFemto }
+                  : {}),
+                usage: settledUsage,
                 model,
                 nowMs: now(),
               });
@@ -2073,6 +2443,7 @@ export function wrapLlmWithQuota(
         assertAllowedModel(allowlist, resolved.model, pluginId);
         const wrappedBindingAdapter = wrapLlmWithQuota(resolved.adapter, {
           ...options,
+          provider: inferAdapterProviderKey(resolved.adapter) ?? provider,
           pinnedModel: resolved.model,
         });
         return {

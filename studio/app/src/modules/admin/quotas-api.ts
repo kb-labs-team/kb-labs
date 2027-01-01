@@ -829,3 +829,277 @@ export function fetchAccountQuotas(projectId?: string): Promise<AccountQuotasRes
   const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
   return authClient.fetch<AccountQuotasResponseDto>(`/v1/account/quotas${qs}`);
 }
+
+// ── Model & Embedding Pricing Catalog (ADR-0075 Rev 11, S-488) ───────────────
+
+export type PricingResourceDto = 'llm' | 'embeddings';
+export type PricingSourceDto =
+  | 'override'
+  | 'config'
+  | 'provider'
+  | 'builtin'
+  | 'fallback_max'
+  | 'unknown';
+export type PricingDeleteModeDto = 'remove_override' | 'restore_builtin' | 'delete';
+
+export interface PricingRatesPer1MUsdDto {
+  input: string;
+  output?: string;
+  cachedInput?: string;
+  cacheWrite5m?: string;
+  cacheWrite1h?: string;
+  reasoningOutput?: string;
+}
+
+export interface PricingCatalogEntryDto {
+  resource: PricingResourceDto;
+  providerKey: string;
+  modelPattern: string;
+  isPattern: boolean;
+  source: PricingSourceDto;
+  ruleId?: string;
+  isFree: boolean;
+  hasOverride: boolean;
+  hasConfigSeed: boolean;
+  hasBuiltin: boolean;
+  hasTombstone: boolean;
+  ratesPer1MUsd?: PricingRatesPer1MUsdDto;
+  sampleCostUsd: string;
+  note?: string;
+  updatedBy?: string;
+  updatedAtMs?: number;
+}
+
+export interface UnpricedObservationDto {
+  observationId: string;
+  resource: PricingResourceDto;
+  providerKey: string;
+  model: string;
+  outcome: 'denied_unpriced' | 'allowed_unpriced' | 'fallback_used';
+  count: number;
+  firstSeenAtMs: number;
+  lastSeenAtMs: number;
+}
+
+export interface AdminPricingCatalogResponseDto {
+  catalogRevision: string;
+  builtinCatalogVersion: string;
+  canWritePricing: boolean;
+  entries: PricingCatalogEntryDto[];
+  detectedUnpriced: UnpricedObservationDto[];
+}
+
+export interface EffectivePricingExplainResponseDto {
+  decision: {
+    catalogRevision: string;
+    builtinCatalogVersion: string;
+    providerKey: string;
+    resolvedModel: string;
+    resource: PricingResourceDto;
+    matchedRuleId?: string;
+    matchedPattern?: string;
+    source: PricingSourceDto;
+    isPriced: boolean;
+    isFree: boolean;
+    ratesPer1MUsd?: PricingRatesPer1MUsdDto;
+  };
+  matchKind?: 'exact' | 'dated_snapshot' | 'prefix';
+}
+
+export interface PricingImpactPreviewResponseDto {
+  catalogRevision: string;
+  affectedModels: Array<{
+    resource: PricingResourceDto;
+    providerKey: string;
+    model: string;
+    beforeSource: PricingSourceDto;
+    beforeIsFree: boolean;
+    beforeInput?: string;
+    beforeOutput?: string;
+    afterSource: PricingSourceDto;
+    afterIsFree: boolean;
+    afterInput?: string;
+    afterOutput?: string;
+  }>;
+  affectedCount: number;
+  becomesUnpricedCount: number;
+  becomesFreeCount: number;
+  becomesPaidCount: number;
+}
+
+export interface UpsertPricingRulePayload {
+  resource: PricingResourceDto;
+  providerKey?: string;
+  model?: string;
+  pattern?: string;
+  isFree?: boolean;
+  ratesPer1MUsd?: PricingRatesPer1MUsdDto;
+  note?: string;
+  expectedRevision?: string;
+}
+
+export interface DeletePricingRulePayload {
+  resource: PricingResourceDto;
+  providerKey?: string;
+  model?: string;
+  pattern?: string;
+  mode: PricingDeleteModeDto;
+  expectedRevision?: string;
+}
+
+const STRICT_RATE_RE = /^(?:0|[1-9]\d{0,4})(?:\.\d{1,9})?$/;
+
+/**
+ * Exact BigInt USD-per-1M preview helper for `10,000 in + 2,000 out` (LLM) or
+ * `10,000 in` (embeddings). Never collapses a tiny positive cost to `$0.00`.
+ */
+export function computeSamplePreviewUsd(
+  resource: PricingResourceDto,
+  inputRateStr: string,
+  outputRateStr?: string,
+): string | null {
+  const toFemtoPer1M = (raw: string): bigint | null => {
+    const trimmed = raw.trim();
+    if (!STRICT_RATE_RE.test(trimmed)) {
+      return null;
+    }
+    const [whole = '0', frac = ''] = trimmed.split('.');
+    const val = BigInt(whole + frac.padEnd(15, '0'));
+    if (val > 10_000n * 1_000_000_000_000_000n) {
+      return null;
+    }
+    return val;
+  };
+  const inPer1M = toFemtoPer1M(inputRateStr);
+  if (inPer1M === null) {
+    return null;
+  }
+  let totalFemto = (inPer1M / 1_000_000n) * 10_000n;
+  if (resource === 'llm') {
+    const outPer1M = toFemtoPer1M(outputRateStr ?? '');
+    if (outPer1M === null) {
+      return null;
+    }
+    totalFemto += (outPer1M / 1_000_000n) * 2_000n;
+  }
+  if (totalFemto === 0n) {
+    return '$0';
+  }
+  const whole = totalFemto / 1_000_000_000_000_000n;
+  const frac = (totalFemto % 1_000_000_000_000_000n)
+    .toString()
+    .padStart(15, '0')
+    .replace(/0+$/, '');
+  return frac.length > 0 ? `$${whole.toString()}.${frac}` : `$${whole.toString()}`;
+}
+
+export function formatTariffRateUsd(rate: string | undefined): string {
+  if (!rate) {
+    return '—';
+  }
+  const trimmed = rate.trim();
+  if (!trimmed || !/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    return `$${trimmed}`;
+  }
+  const [whole = '0', frac = ''] = trimmed.split('.');
+  const stripped = frac.replace(/0+$/, '');
+  if (stripped.length === 0) {
+    return `$${whole}.00`;
+  }
+  if (stripped.length === 1) {
+    return `$${whole}.${stripped}0`;
+  }
+  return `$${whole}.${stripped}`;
+}
+
+function unwrapData<T>(res: unknown): T {
+  if (res && typeof res === 'object' && 'data' in res && (res as { data?: unknown }).data !== undefined) {
+    return (res as { data: T }).data;
+  }
+  return res as T;
+}
+
+export async function fetchAdminPricingCatalog(): Promise<AdminPricingCatalogResponseDto> {
+  const res = await authClient.fetch<AdminPricingCatalogResponseDto | { data: AdminPricingCatalogResponseDto }>(
+    '/v1/admin/quotas/pricing',
+  );
+  return unwrapData<AdminPricingCatalogResponseDto>(res);
+}
+
+export async function fetchEffectivePricing(params: {
+  resource: PricingResourceDto;
+  provider?: string;
+  model: string;
+}): Promise<EffectivePricingExplainResponseDto> {
+  const qs = new URLSearchParams({
+    resource: params.resource,
+    model: params.model,
+    ...(params.provider && params.provider !== '*' ? { provider: params.provider } : {}),
+  });
+  const res = await authClient.fetch<EffectivePricingExplainResponseDto | { data: EffectivePricingExplainResponseDto }>(
+    `/v1/quotas/pricing/effective?${qs.toString()}`,
+  );
+  return unwrapData<EffectivePricingExplainResponseDto>(res);
+}
+
+export async function previewPricingMutation(payload: {
+  operation: 'upsert' | 'delete' | 'reset_all';
+  resource?: PricingResourceDto;
+  providerKey?: string;
+  model?: string;
+  pattern?: string;
+  isFree?: boolean;
+  ratesPer1MUsd?: PricingRatesPer1MUsdDto;
+  mode?: PricingDeleteModeDto;
+}): Promise<PricingImpactPreviewResponseDto> {
+  const res = await authClient.fetch<PricingImpactPreviewResponseDto | { data: PricingImpactPreviewResponseDto }>(
+    '/v1/admin/quotas/pricing/preview',
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+  return unwrapData<PricingImpactPreviewResponseDto>(res);
+}
+
+export async function upsertPricingRule(
+  payload: UpsertPricingRulePayload,
+): Promise<{ catalogRevision: string }> {
+  const res = await authClient.fetch<{ catalogRevision: string } | { data: { catalogRevision: string } }>(
+    '/v1/admin/quotas/pricing',
+    {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+      headers: payload.expectedRevision
+        ? { 'If-Match': `"pricing-${payload.expectedRevision}"` }
+        : undefined,
+    },
+  );
+  return unwrapData<{ catalogRevision: string }>(res);
+}
+
+export async function deletePricingRule(
+  payload: DeletePricingRulePayload,
+): Promise<{ catalogRevision: string }> {
+  const res = await authClient.fetch<{ catalogRevision: string } | { data: { catalogRevision: string } }>(
+    '/v1/admin/quotas/pricing',
+    {
+      method: 'DELETE',
+      body: JSON.stringify(payload),
+      headers: payload.expectedRevision
+        ? { 'If-Match': `"pricing-${payload.expectedRevision}"` }
+        : undefined,
+    },
+  );
+  return unwrapData<{ catalogRevision: string }>(res);
+}
+
+export async function resetAllPricingOverrides(
+  expectedRevision?: string,
+): Promise<{ catalogRevision: string; removedCount: number }> {
+  const res = await authClient.fetch<
+    { catalogRevision: string; removedCount: number } | { data: { catalogRevision: string; removedCount: number } }
+  >('/v1/admin/quotas/pricing/reset-all', {
+    method: 'POST',
+    body: JSON.stringify(expectedRevision ? { expectedRevision } : {}),
+    headers: expectedRevision ? { 'If-Match': `"pricing-${expectedRevision}"` } : undefined,
+  });
+  return unwrapData<{ catalogRevision: string; removedCount: number }>(res);
+}

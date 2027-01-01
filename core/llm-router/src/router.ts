@@ -437,10 +437,20 @@ export class LLMRouter implements ILLM, ILLMRouter {
     }
 
     const entry = this.getEntryForTier(actualTier, options?.capabilities);
-    const model = entry?.model ?? this.currentModel ?? 'default';
     const adapterPackage = entry?.adapter;
 
     const adapter = await this.getAdapter(adapterPackage);
+    const adapterObj = adapter as { model?: unknown; getModel?: () => unknown };
+    const adapterModel =
+      typeof adapterObj.model === 'string' && adapterObj.model.trim()
+        ? adapterObj.model.trim()
+        : typeof adapterObj.getModel === 'function'
+          ? (() => {
+              const value = adapterObj.getModel();
+              return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+            })()
+          : undefined;
+    const model = entry?.model ?? this.currentModel ?? adapterModel ?? 'default';
 
     this.logger?.debug(`resolveAdapter: tier=${actualTier}, model=${model}`);
 

@@ -124,6 +124,28 @@ describe('AdminAuditPage (/admin/audit)', () => {
     expect(mockGetAdminLogRelated).toHaveBeenCalledWith('ev-1');
   });
 
+  it('renders long unspaced JSON correlated technical logs inside the wrapping container', async () => {
+    const longJson =
+      '{"origin":"platform","event":"plugin.rest.invoked","outcome":"failure","actorId":"113c7535-4908-459c-86ef-4492849cedae","actorType":"user","executorType":"plugin","executorId":"@kb-labs/agents","tenantId":"acme","projectId":"prj_55cdc6cdb078135b","pluginId":"@kb-labs/agents","targetType":"plugin-route","targetId":"POST /run","requestId":"exec_32728_1798817073923_0bd427a8","traceId":"exec_32728_1798817073923_0bd427a8_extra_unspaced_segment"}';
+
+    mockQueryAdminLogs.mockResolvedValue({
+      logs: [SAMPLE_LOG],
+      hasMore: false,
+      mode: 'secured',
+      degraded: false,
+    });
+    mockGetAdminLogRelated.mockResolvedValue({
+      logs: [{ id: 'tech-long', time: '2026-12-30T10:00:00.200Z', level: 'warn', msg: longJson }],
+      total: 1,
+    });
+
+    renderPage(SECURED_AUDIT_AND_LOGS_AUTH, '/admin/audit?eventId=ev-1');
+
+    const msgEl = await screen.findByTestId('audit-related-log-message');
+    expect(msgEl.textContent).toBe(longJson);
+    expect(msgEl.className).toMatch(/relatedMessage/);
+  });
+
   it('does not fetch correlated technical logs when caller lacks logs:read', async () => {
     mockQueryAdminLogs.mockResolvedValue({
       logs: [SAMPLE_LOG],

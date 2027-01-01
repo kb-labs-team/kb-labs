@@ -14,8 +14,10 @@ import {
   registerOpenAPI,
 } from "@kb-labs/shared-http";
 import {
+  PricingCatalogService,
   createErrorEnvelope,
   logDiagnosticEvent,
+  type LegacyPricingConfigInput,
   type PlatformAuditStore,
   type ICache,
   type ILogger,
@@ -2970,16 +2972,62 @@ export async function createServer(
       );
     }
 
+    // Shared installation-scoped PricingCatalogService (ADR-0075 Rev 11, S-488)
+    // Reuse sharedQuotaEngine's catalog cache instance whenever available so PUT/DELETE stay coherent.
+    const quotaDocs = userAuth?.docs ?? asyncDocs;
+    const effectivePricingInstallationId =
+      authoritativeInstallationId?.trim() || process.env.KB_INSTALLATION_ID?.trim() || 'default';
+    const sharedPricingCatalog = sharedQuotaEngine
+      ? sharedQuotaEngine.getPricingCatalog(effectivePricingInstallationId)
+      : quotaDocs
+        ? new PricingCatalogService({
+            docs: quotaDocs,
+            installationId: effectivePricingInstallationId,
+          })
+        : undefined;
+    if (sharedPricingCatalog) {
+      const platformCoreConfig = (
+        platformConfig as {
+          core?: { pricing?: LegacyPricingConfigInput };
+          pricing?: LegacyPricingConfigInput;
+        } | undefined
+      );
+      const seedPricing = platformCoreConfig?.core?.pricing ?? platformCoreConfig?.pricing;
+      if (seedPricing) {
+        void sharedPricingCatalog.seedFromConfig(seedPricing).catch((err) => {
+          gatewayLogger.warn('Initial pricing config seed failed', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+      }
+    }
+
     // AI Gateway — OpenAI-compatible LLM endpoint (auth required)
+    const llmPlatformCfg = platformConfig as
+      | {
+          platform?: {
+            adapters?: { llm?: string };
+            adapterOptions?: { llm?: { model?: string } };
+          };
+          adapters?: { llm?: string };
+          adapterOptions?: { llm?: { model?: string } };
+        }
+      | undefined;
     registerLLMGatewayRoutes(
       scope as unknown as Parameters<typeof registerLLMGatewayRoutes>[0],
       logger,
       {
         authEnabled: access.authEnabled,
         quotaEngine: sharedQuotaEngine,
+        pricingCatalog: sharedPricingCatalog,
         platformApps: userAuth?.platformApps,
         pdp: userAuth?.pdp,
         installationId: authoritativeInstallationId,
+        configuredAdapterPackage:
+          llmPlatformCfg?.platform?.adapters?.llm ?? llmPlatformCfg?.adapters?.llm,
+        configuredModel:
+          llmPlatformCfg?.platform?.adapterOptions?.llm?.model ??
+          llmPlatformCfg?.adapterOptions?.llm?.model,
       },
     );
 
@@ -3001,13 +3049,19 @@ export async function createServer(
         platformApps: userAuth?.platformApps,
         authEnabled: access.authEnabled,
         quotaEngine: sharedQuotaEngine,
+        pricingCatalog: sharedPricingCatalog,
         pdp: userAuth?.pdp,
         installationId: authoritativeInstallationId,
+        configuredAdapters: {
+          llm: llmPlatformCfg?.platform?.adapters?.llm ?? llmPlatformCfg?.adapters?.llm,
+          embeddings:
+            (llmPlatformCfg?.platform?.adapters as { embeddings?: string } | undefined)?.embeddings ??
+            (llmPlatformCfg?.adapters as { embeddings?: string } | undefined)?.embeddings,
+        },
       },
     );
 
     // Hierarchical Quota Governance API (ADR-0075 Rev 10)
-    const quotaDocs = userAuth?.docs ?? asyncDocs;
     const multiTenantHost =
       process.env.KB_MULTI_TENANT === 'true' ||
       (platformConfig?.gateway &&
@@ -3037,6 +3091,7 @@ export async function createServer(
         docs: quotaDocs,
         kv: userAuth?.kv,
         quotaEngine: sharedQuotaEngine,
+        pricingCatalog: sharedPricingCatalog,
         pdp: userAuth?.pdp,
         authAudit: userAuth?.authAudit,
         platformApps: userAuth?.platformApps,

@@ -36,6 +36,11 @@ import {
 } from './femto-math.js';
 import { getQuotaPreset, type QuotaPresetId } from './presets.js';
 import {
+  PricingCatalogService,
+  pricingRevisionKey,
+  throwPricingRevisionConflict,
+} from './pricing-catalog.js';
+import {
   buildHierarchyChain,
   buildScopeKey,
   buildUtcWindowBucketKey,
@@ -49,6 +54,7 @@ import {
   type CallerQuotaStatusItem,
   type CanonicalUsageRecord,
   type ParentQuotaHealth,
+  type PricingDecision,
   type QuotaAlertChannelDelivery,
   type QuotaAlertOutboxRecord,
   type QuotaBalanceRecord,
@@ -100,6 +106,8 @@ export interface QuotaGovernanceEngineOptions {
   localPolicyCacheTtlMs?: number;
   /** True when KV is absent or known volatile (adds `volatileKvWarning: true`). */
   volatileKv?: boolean;
+  /** Optional shared installation-scoped pricing catalog instance. */
+  pricingCatalog?: PricingCatalogService;
 }
 
 export interface UpsertPolicyInput {
@@ -127,6 +135,8 @@ export interface AdmitAndReserveInput {
   metric: QuotaMetric;
   requestedHoldFemto: bigint;
   pricingRevision: string;
+  /** Optional immutable pricing decision pinned at admission (`tx1`) and verified against `pricing:${installationId}`. */
+  pricingDecision?: PricingDecision;
   model?: string;
   provider?: string;
   isPriced?: boolean;
@@ -176,6 +186,8 @@ export interface SettleReservationInput {
   expectedAttemptEpoch: number;
   settledFemto: bigint;
   usageStatus?: QuotaUsageStatus;
+  /** Optional verbatim provider cost in femto_usd (string integer) retained for operational review. */
+  reportedProviderCostFemto?: string;
   usage?: Partial<CanonicalUsageRecord>;
   nowMs?: number;
 }
@@ -503,6 +515,8 @@ export class QuotaGovernanceEngine {
 
   private initialized: Promise<void> | null = null;
   private policyCache: PolicyCacheEntry | null = null;
+  private readonly injectedPricingCatalog?: PricingCatalogService;
+  private readonly pricingCatalogs = new Map<string, PricingCatalogService>();
 
   constructor(options: QuotaGovernanceEngineOptions) {
     this.docs = options.docs;
@@ -517,6 +531,27 @@ export class QuotaGovernanceEngine {
       DEFAULT_LOCAL_POLICY_CACHE_TTL_MS,
     );
     this.volatileKv = options.volatileKv ?? !options.kv;
+    this.injectedPricingCatalog = options.pricingCatalog;
+  }
+
+  /** Return the shared or lazily cached `PricingCatalogService` for `installationId`. */
+  getPricingCatalog(installationId: string): PricingCatalogService {
+    if (
+      this.injectedPricingCatalog &&
+      this.injectedPricingCatalog.getInstallationId() === installationId
+    ) {
+      return this.injectedPricingCatalog;
+    }
+    let catalog = this.pricingCatalogs.get(installationId);
+    if (!catalog) {
+      catalog = new PricingCatalogService({
+        docs: this.docs,
+        installationId,
+        now: this.now,
+      });
+      this.pricingCatalogs.set(installationId, catalog);
+    }
+    return catalog;
   }
 
   /** Ensure all ADR-0075 collections and unique indexes exist. */
@@ -603,6 +638,18 @@ export class QuotaGovernanceEngine {
           indexes: [
             { path: 'gaugeObjectId', unique: true },
             { path: ['installationId', 'tenantId', 'projectId', 'resource', 'metric'] },
+          ],
+        });
+        await this.docs.ensureCollection(QUOTA_COLLECTIONS.pricingCatalog, {
+          indexes: [
+            { path: ['installationId', 'canonicalKey', 'kind'], unique: true },
+            { path: ['installationId', 'resource'] },
+          ],
+        });
+        await this.docs.ensureCollection(QUOTA_COLLECTIONS.unpricedObservations, {
+          indexes: [
+            { path: ['installationId', 'tenantId', 'canonicalKey'], unique: true },
+            { path: ['installationId', 'tenantId', 'lastSeenAtMs'] },
           ],
         });
         await this.docs.ensureCollection(PLATFORM_AUDIT_COLLECTION);
@@ -1075,10 +1122,53 @@ export class QuotaGovernanceEngine {
       };
     }
 
-    const txResult = await this.docs.transaction(async (tx) => {
+    const recordUnpricedIfApplicable = async (
+      outcome: 'denied_unpriced' | 'allowed_unpriced' | 'fallback_used',
+    ): Promise<void> => {
+      if (
+        input.isPriced !== false ||
+        input.metric !== 'ai.cost_nano_usd' ||
+        (input.resource !== 'llm' && input.resource !== 'embeddings') ||
+        !input.model?.trim()
+      ) {
+        return;
+      }
+      await this.getPricingCatalog(input.billing.installationId)
+        .recordUnpricedObservation({
+          tenantId: input.billing.tenantId,
+          resource: input.resource,
+          providerKey: input.provider,
+          model: input.model,
+          outcome,
+        })
+        .catch(() => {});
+    };
+
+    let txResult;
+    try {
+      txResult = await this.docs.transaction(async (tx) => {
       const instRev = await this.getRevision(tx, `inst:${input.billing.installationId}`);
       const tenRev = await this.getRevision(tx, `ten:${input.billing.tenantId}`);
       const effectivePolicyRevision = `${instRev}:${tenRev}`;
+
+      // Revision-validated pricing admission (ADR-0075 Rev 11, P0.3):
+      // Verify the supplied snapshot revision inside tx1 so a stale `$0` free
+      // snapshot can never admit after an operator commits a paid tariff.
+      if (input.pricingDecision) {
+        const currentPricingRev = await this.getRevision(
+          tx,
+          pricingRevisionKey(input.billing.installationId),
+        );
+        if (
+          currentPricingRev > 0 &&
+          String(currentPricingRev) !== input.pricingDecision.catalogRevision
+        ) {
+          throwPricingRevisionConflict(
+            input.pricingDecision.catalogRevision,
+            String(currentPricingRev),
+          );
+        }
+      }
 
       const matchedPolicies = await this.resolveMatchingPolicies(
         tx,
@@ -1353,8 +1443,9 @@ export class QuotaGovernanceEngine {
           ownerEpoch: 0,
           activeAttemptEpoch: 0,
           leaseExpiresAtMs: nowMs + (input.leaseMs ?? DEFAULT_RESERVATION_LEASE_MS),
-          pricingRevision: input.pricingRevision,
+          pricingRevision: input.pricingDecision?.catalogRevision ?? input.pricingRevision,
           effectivePolicyRevision,
+          ...(input.pricingDecision ? { pricingDecision: input.pricingDecision } : {}),
           requestedHoldFemto: effectiveHoldFemto.toString(),
           ...(strictestFallbackRateFemtoPerToken !== undefined
             ? { fallbackFemtoPerToken: strictestFallbackRateFemtoPerToken.toString() }
@@ -1401,7 +1492,13 @@ export class QuotaGovernanceEngine {
           : {}),
         warnings,
       };
-    });
+      });
+    } catch (err) {
+      if (err instanceof ErrorEnvelopeError && err.envelope.code === 'KB_QUOTA_UNPRICED_MODEL') {
+        await recordUnpricedIfApplicable('denied_unpriced');
+      }
+      throw err;
+    }
 
     if (txResult.kind === 'no_policies') {
       if (input.billing.mode === 'local') {
@@ -1414,6 +1511,12 @@ export class QuotaGovernanceEngine {
         effectivePolicyRevision: txResult.effectivePolicyRevision,
         warnings: [],
       };
+    }
+
+    if (input.isPriced === false && input.metric === 'ai.cost_nano_usd') {
+      await recordUnpricedIfApplicable(
+        txResult.fallbackFemtoPerToken !== undefined ? 'fallback_used' : 'allowed_unpriced',
+      );
     }
 
     return {
@@ -2009,8 +2112,18 @@ export class QuotaGovernanceEngine {
           ...(input.usage?.providerCostUsd !== undefined
             ? { providerCostUsd: input.usage.providerCostUsd }
             : {}),
-          pricingSource: input.usage?.pricingSource ?? 'builtin',
-          pricingRevision: input.usage?.pricingRevision ?? res.pricingRevision,
+          ...(input.reportedProviderCostFemto !== undefined
+            ? { reportedProviderCostFemto: input.reportedProviderCostFemto }
+            : {}),
+          pricingSource:
+            input.usage?.pricingSource ??
+            res.pricingDecision?.source ??
+            'builtin',
+          pricingRevision:
+            res.pricingDecision?.catalogRevision ??
+            input.usage?.pricingRevision ??
+            res.pricingRevision,
+          ...(res.pricingDecision ? { pricingDecision: res.pricingDecision } : {}),
           usageStatus: input.usageStatus ?? input.usage?.usageStatus ?? 'verified',
           pricingMismatch,
           heldFemto: heldFemto.toString(),

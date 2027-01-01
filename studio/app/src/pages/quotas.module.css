@@ -637,3 +637,179 @@
     white-space: normal;
   }
 }
+
+/* ── Model & Embedding Pricing Catalog (S-488) ──────────────────────────── */
+
+.pricingFilterBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pricingSearch {
+  flex: 1 1 220px;
+  min-width: 180px;
+  max-width: 340px;
+}
+
+.pricingFilterSelect {
+  flex: 0 0 auto;
+  min-width: 156px;
+}
+
+.pricingUnpricedCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+}
+
+.pricingUnpricedRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-primary);
+}
+
+.pricingUnpricedRow:first-of-type {
+  border-top: none;
+  padding-top: 4px;
+}
+
+.pricingTableRowLlm {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) minmax(100px, 1fr) minmax(96px, 0.85fr) minmax(96px, 0.85fr) minmax(120px, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--border-primary);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
+  min-width: 0;
+}
+
+.pricingTableRowEmb {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) minmax(100px, 1fr) minmax(120px, 1fr) minmax(120px, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--border-primary);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-out);
+  min-width: 0;
+}
+
+.pricingTableHeader {
+  cursor: default;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+  background: var(--bg-tertiary);
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.pricingTableRowLlm:last-child,
+.pricingTableRowEmb:last-child {
+  border-bottom: none;
+}
+
+.pricingTableRowLlm:not(.pricingTableHeader):hover,
+.pricingTableRowEmb:not(.pricingTableHeader):hover {
+  background: var(--bg-hover);
+}
+
+.pricingTableRowQuiet {
+  color: var(--text-secondary);
+}
+
+.pricingModelCell {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.pricingProviderCell {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pricingRateCell {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.pricingSourceCell {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.pricingTwoColGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pricingSubgridField {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pricingPreviewBox {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-tertiary);
+}
+
+.pricingPreviewAmount {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .pricingTableRowLlm,
+  .pricingTableRowEmb {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+  }
+
+  .pricingTableHeader {
+    display: none;
+  }
+
+  .pricingTwoColGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -48,6 +48,11 @@ export const ChatCompletionRequestSchema = z.object({
   max_tokens: z.number().int().positive().optional(),
   stop: z.union([z.string(), z.array(z.string())]).optional(),
   stream: z.boolean().optional().default(false),
+  stream_options: z
+    .object({
+      include_usage: z.boolean().optional(),
+    })
+    .optional(),
   tools: z.array(ChatToolSchema).optional(),
   tool_choice: z
     .union([

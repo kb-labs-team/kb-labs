@@ -423,6 +423,7 @@ function PlatformAppsContent() {
       {canWrite ? (
         <UIModal
           open={registerOpen}
+          width={560}
           title={t('admin.apps.createButton', undefined, 'Register app')}
           onCancel={() => { setRegisterOpen(false); setError(null); setModalError(null); }}
           footer={[
@@ -460,41 +461,43 @@ function PlatformAppsContent() {
               </UIField>
             </div>
 
-            <UIField label={t('admin.apps.projectLabel', undefined, 'Project scope')} htmlFor="platform-app-project">
-              <UISelect
-                id="platform-app-project"
-                style={{ width: '100%' }}
-                value={projectId}
-                onChange={(value) => setProjectId(String(value ?? ''))}
-                options={[
-                  { value: '', label: t('admin.apps.platformScopeTag', undefined, 'Platform-wide') },
-                  ...(projects ?? []).map((proj) => ({ value: proj.id, label: proj.name ?? proj.id })),
-                ]}
-              />
-            </UIField>
+            <div className={styles.tokenFormRow}>
+              <UIField label={t('admin.apps.projectLabel', undefined, 'Project scope')} htmlFor="platform-app-project">
+                <UISelect
+                  id="platform-app-project"
+                  style={{ width: '100%' }}
+                  value={projectId}
+                  onChange={(value) => setProjectId(String(value ?? ''))}
+                  options={[
+                    { value: '', label: t('admin.apps.platformScopeTag', undefined, 'Platform-wide') },
+                    ...(projects ?? []).map((proj) => ({ value: proj.id, label: proj.name ?? proj.id })),
+                  ]}
+                />
+              </UIField>
 
-            <UIField label={t('admin.apps.ttlLabel', undefined, 'Token lifetime')} htmlFor="platform-app-ttl">
-              <UISelect
-                id="platform-app-ttl"
-                style={{ width: '100%' }}
-                value={ttlDays}
-                onChange={(value) => setTtlDays(String(value ?? ''))}
-                options={[
-                  { value: '', label: t('admin.apps.ttlNever', undefined, 'No expiry') },
-                  { value: '7', label: t('admin.apps.ttl7', undefined, '7 days') },
-                  { value: '30', label: t('admin.apps.ttl30', undefined, '30 days') },
-                  { value: '90', label: t('admin.apps.ttl90', undefined, '90 days') },
-                  { value: '365', label: t('admin.apps.ttl365', undefined, '365 days') },
-                ]}
-              />
-            </UIField>
+              <UIField label={t('admin.apps.ttlLabel', undefined, 'Token lifetime')} htmlFor="platform-app-ttl">
+                <UISelect
+                  id="platform-app-ttl"
+                  style={{ width: '100%' }}
+                  value={ttlDays}
+                  onChange={(value) => setTtlDays(String(value ?? ''))}
+                  options={[
+                    { value: '', label: t('admin.apps.ttlNever', undefined, 'No expiry') },
+                    { value: '7', label: t('admin.apps.ttl7', undefined, '7 days') },
+                    { value: '30', label: t('admin.apps.ttl30', undefined, '30 days') },
+                    { value: '90', label: t('admin.apps.ttl90', undefined, '90 days') },
+                    { value: '365', label: t('admin.apps.ttl365', undefined, '365 days') },
+                  ]}
+                />
+              </UIField>
+            </div>
 
             <div className={styles.tokenFormSpanFull}>
               <UIField
                 label={t('admin.apps.capabilitiesLabel', undefined, 'Platform capabilities')}
                 required
               >
-                <div className={styles.tokenFormGrid}>
+                <div className={styles.tokenCapGrid}>
                   {CAPABILITY_KEYS.map((cap) => {
                     const meta = capabilityMeta[cap];
                     return (
@@ -513,7 +516,7 @@ function PlatformAppsContent() {
             </div>
 
             {canWriteQuotas && (
-              <>
+              <div className={styles.tokenFormRow}>
                 <UIField
                   label={t('admin.apps.monthlyCapUsdLabel', undefined, 'Monthly spend cap (USD, optional)')}
                   htmlFor="platform-app-monthly-cap"
@@ -538,7 +541,7 @@ function PlatformAppsContent() {
                     placeholder="60"
                   />
                 </UIField>
-              </>
+              </div>
             )}
           </div>
         </UIModal>
