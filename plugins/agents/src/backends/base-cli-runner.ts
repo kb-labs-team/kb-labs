@@ -17,7 +17,7 @@ import { constants as fsConstants, accessSync, realpathSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import { PluginError } from '@kb-labs/sdk';
 import type { IAgentRunner } from '../sdk/index.js';
-import type { TaskResult } from '../contracts/index.js';
+import type { TaskResult, ToolEventMetadata } from '../contracts/index.js';
 import { buildCliAllowedEnv } from './env-allowlist.js';
 import { StreamingSecretRedactor, redactSecrets } from './redactor.js';
 import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
@@ -120,13 +120,139 @@ export function assertCliBackendPermitted(
 export interface ParsedVendorEvent {
   readonly ignore?: boolean;
   readonly vendorSessionId?: string;
+  readonly thinkingDelta?: string;
   readonly textDelta?: string;
-  readonly toolStart?: { name: string; input: Record<string, unknown> };
-  readonly toolEnd?: { name: string; output: string; success: boolean };
+  readonly toolStart?: {
+    id?: string;
+    name: string;
+    input: Record<string, unknown>;
+    metadata?: ToolEventMetadata;
+  };
+  readonly toolEnd?: {
+    id?: string;
+    name: string;
+    output: string;
+    success: boolean;
+    durationMs?: number;
+    metadata?: ToolEventMetadata;
+  };
+  readonly subtaskStart?: {
+    id: string;
+    agentName?: string;
+    agentType?: string;
+    turnId?: string;
+    description: string;
+    external?: boolean;
+  };
+  readonly subtaskEnd?: {
+    id: string;
+    success: boolean;
+    summary?: string;
+  };
   readonly summary?: string;
   readonly turn?: 'started' | 'completed';
   readonly error?: string;
   readonly cumulativeUsage?: VendorUsage;
+}
+
+const MAX_TOOL_INPUT_DEPTH = 3;
+const MAX_TOOL_INPUT_KEYS = 20;
+const MAX_TOOL_INPUT_KEY_LEN = 128;
+const MAX_TOOL_INPUT_STR = 1_000;
+const MAX_TOOL_INPUT_TOTAL_CHARS = 8_000;
+const MAX_TOOL_OUTPUT_STR = 24_000;
+const MAX_SUBTASK_TEXT_STR = 1_000;
+const MAX_SAFE_ID_LEN = 128;
+
+export function sanitizeSafeIdentifier(raw: string | undefined, maxLen = MAX_SAFE_ID_LEN): string | undefined {
+  if (typeof raw !== 'string') { return undefined; }
+  const cleaned = redactSecrets(raw).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, maxLen);
+  return cleaned || undefined;
+}
+
+function sanitizeToolValue(value: unknown, depth: number, budget: { remaining: number }): unknown {
+  if (budget.remaining <= 0) { return undefined; }
+  if (typeof value === 'string') {
+    const cap = Math.min(MAX_TOOL_INPUT_STR, budget.remaining);
+    const cleaned = redactSecrets(value).slice(0, cap);
+    budget.remaining -= cleaned.length;
+    return cleaned;
+  }
+  if (value === null || typeof value === 'number' || typeof value === 'boolean') {
+    budget.remaining -= 8;
+    return value;
+  }
+  if (depth >= MAX_TOOL_INPUT_DEPTH) {
+    return undefined;
+  }
+  if (Array.isArray(value)) {
+    const arr: unknown[] = [];
+    for (const item of value.slice(0, MAX_TOOL_INPUT_KEYS)) {
+      if (budget.remaining <= 0) { break; }
+      const sanitized = sanitizeToolValue(item, depth + 1, budget);
+      if (sanitized !== undefined) { arr.push(sanitized); }
+    }
+    return arr;
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    let count = 0;
+    for (const [rawKey, v] of Object.entries(value as Record<string, unknown>)) {
+      if (count >= MAX_TOOL_INPUT_KEYS || budget.remaining <= 0) { break; }
+      const safeKey = redactSecrets(rawKey).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, MAX_TOOL_INPUT_KEY_LEN);
+      if (!safeKey || safeKey === '__proto__' || safeKey === 'constructor' || safeKey === 'prototype') { continue; }
+      budget.remaining -= safeKey.length;
+      const sanitized = sanitizeToolValue(v, depth + 1, budget);
+      if (sanitized !== undefined) {
+        out[safeKey] = sanitized;
+        count++;
+      }
+    }
+    return out;
+  }
+  return undefined;
+}
+
+export function sanitizeToolInput(input: Record<string, unknown>): Record<string, unknown> {
+  const result = sanitizeToolValue(input, 0, { remaining: MAX_TOOL_INPUT_TOTAL_CHARS });
+  return result && typeof result === 'object' && !Array.isArray(result) ? result as Record<string, unknown> : {};
+}
+
+export function sanitizeToolMetadata(metadata?: ToolEventMetadata): ToolEventMetadata | undefined {
+  if (!metadata || typeof metadata !== 'object') { return undefined; }
+  const out: ToolEventMetadata = {};
+  const mcpServerId = sanitizeSafeIdentifier(metadata.mcpServerId, 128);
+  if (mcpServerId) { out.mcpServerId = mcpServerId; }
+  if (metadata.mcpOperation === 'search' || metadata.mcpOperation === 'call' || metadata.mcpOperation === 'direct') {
+    out.mcpOperation = metadata.mcpOperation;
+  }
+  if (typeof metadata.filePath === 'string') { out.filePath = redactSecrets(metadata.filePath).slice(0, MAX_TOOL_INPUT_STR); }
+  if (typeof metadata.fileContent === 'string') { out.fileContent = redactSecrets(metadata.fileContent).slice(0, MAX_TOOL_OUTPUT_STR); }
+  if (typeof metadata.diff === 'string') { out.diff = redactSecrets(metadata.diff).slice(0, MAX_TOOL_OUTPUT_STR); }
+  if (typeof metadata.oldContent === 'string') { out.oldContent = redactSecrets(metadata.oldContent).slice(0, MAX_TOOL_OUTPUT_STR); }
+  if (typeof metadata.newContent === 'string') { out.newContent = redactSecrets(metadata.newContent).slice(0, MAX_TOOL_OUTPUT_STR); }
+  if (typeof metadata.linesChanged === 'number' && Number.isFinite(metadata.linesChanged)) { out.linesChanged = metadata.linesChanged; }
+  if (typeof metadata.linesAdded === 'number' && Number.isFinite(metadata.linesAdded)) { out.linesAdded = metadata.linesAdded; }
+  if (typeof metadata.linesRemoved === 'number' && Number.isFinite(metadata.linesRemoved)) { out.linesRemoved = metadata.linesRemoved; }
+  if (typeof metadata.query === 'string') { out.query = redactSecrets(metadata.query).slice(0, MAX_TOOL_INPUT_STR); }
+  if (typeof metadata.resultCount === 'number' && Number.isFinite(metadata.resultCount)) { out.resultCount = metadata.resultCount; }
+  if (Array.isArray(metadata.results)) {
+    const safeResults = sanitizeToolValue(metadata.results, 1, { remaining: MAX_TOOL_INPUT_TOTAL_CHARS });
+    if (Array.isArray(safeResults)) { out.results = safeResults as ToolEventMetadata['results']; }
+  }
+  if (typeof metadata.confidence === 'number' && Number.isFinite(metadata.confidence)) { out.confidence = metadata.confidence; }
+  if (typeof metadata.command === 'string') { out.command = redactSecrets(metadata.command).slice(0, MAX_TOOL_INPUT_STR); }
+  if (typeof metadata.exitCode === 'number' && Number.isFinite(metadata.exitCode)) { out.exitCode = metadata.exitCode; }
+  if (typeof metadata.stdout === 'string') { out.stdout = redactSecrets(metadata.stdout).slice(0, MAX_TOOL_OUTPUT_STR); }
+  if (typeof metadata.stderr === 'string') { out.stderr = redactSecrets(metadata.stderr).slice(0, MAX_TOOL_OUTPUT_STR); }
+  if (typeof metadata.summary === 'string') { out.summary = redactSecrets(metadata.summary).slice(0, MAX_TOOL_INPUT_STR); }
+  if (metadata.uiHint === 'code' || metadata.uiHint === 'diff' || metadata.uiHint === 'table' || metadata.uiHint === 'json' || metadata.uiHint === 'markdown' || metadata.uiHint === 'plain') {
+    out.uiHint = metadata.uiHint;
+  }
+  if (metadata.structured && typeof metadata.structured === 'object' && !Array.isArray(metadata.structured)) {
+    out.structured = sanitizeToolInput(metadata.structured);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export abstract class BaseCliAgentRunner implements IAgentRunner {
@@ -144,7 +270,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
     resumeVendorSessionId?: string;
   }): string[];
 
-  protected abstract parseJsonLine(line: string): ParsedVendorEvent | null;
+  protected abstract parseJsonLine(line: string): ParsedVendorEvent | ParsedVendorEvent[] | null;
 
   /** Override when a vendor expects structured stdin (e.g. NDJSON). */
   protected formatStdinPrompt(prompt: string): string {
@@ -218,15 +344,20 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
       ? `${this.config.systemInstructions}\n\n---\n\n${task}`
       : task;
 
-    const emit = (type: string, data: Record<string, unknown>, usage?: VendorUsage) => {
+    const emit = (
+      type: string,
+      data: Record<string, unknown>,
+      options?: { usage?: VendorUsage; toolCallId?: string },
+    ) => {
       this.config.onEvent?.({
         type: type as never,
         timestamp: new Date().toISOString(),
         agentId: this.agentId,
         sessionId: this.config.sessionId,
         runId: this.config.runId,
+        ...(options?.toolCallId ? { toolCallId: options.toolCallId } : {}),
         data,
-        metadata: { backendId: this.capabilities.id, ...(usage ? { usage } : {}) },
+        metadata: { backendId: this.capabilities.id, ...(options?.usage ? { usage: options.usage } : {}) },
       });
     };
 
@@ -235,6 +366,8 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
     const stdoutRedactor = new StreamingSecretRedactor();
     const stderrRedactor = new StreamingSecretRedactor();
     const textDeltaRedactor = new StreamingSecretRedactor();
+    const thinkingRedactor = new StreamingSecretRedactor();
+    let lastStreamKind: 'text' | 'thinking' | null = null;
     let lineRemainder = '';
     let completed = false;
     let finalSummary = '';
@@ -243,6 +376,27 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
     let capturedVendorSessionId = validBinding?.vendorSessionId;
     let initialVendorSessionId: string | undefined;
     let cumulativeUsage: VendorUsage | undefined;
+
+    const flushThinkingBuffer = (force = false) => {
+      const safeThinking = force ? thinkingRedactor.flush() : thinkingRedactor.flushIfSafe();
+      if (safeThinking) { emit('thinking:chunk', { content: safeThinking }); }
+    };
+    const flushTextBuffer = (force = false) => {
+      const safeDelta = force ? textDeltaRedactor.flush() : textDeltaRedactor.flushIfSafe();
+      if (safeDelta) { emit('llm:stream', { chunk: safeDelta }); }
+    };
+    const flushStreamBuffers = (force = false) => {
+      if (lastStreamKind === 'thinking') {
+        flushThinkingBuffer(force);
+        flushTextBuffer(force);
+      } else {
+        flushTextBuffer(force);
+        flushThinkingBuffer(force);
+      }
+      if (force) {
+        lastStreamKind = null;
+      }
+    };
 
     const handleRedactedStdout = (chunk: string) => {
       lineRemainder += chunk;
@@ -253,45 +407,101 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         idx = lineRemainder.indexOf('\n');
         const trimmed = rawLine.trim();
         if (!trimmed) { continue; }
-        const parsed = this.parseJsonLine(trimmed);
-        if (!parsed || parsed.ignore) { continue; }
-        if (parsed.turn === 'started') {
-          completed = false;
-          cumulativeUsage = undefined;
-          finalSummary = '';
-        }
-        if (parsed.vendorSessionId) {
-          if (!initialVendorSessionId) {
-            initialVendorSessionId = parsed.vendorSessionId;
+        const parsedLine = this.parseJsonLine(trimmed);
+        if (!parsedLine) { continue; }
+        const events = Array.isArray(parsedLine) ? parsedLine : [parsedLine];
+        for (const parsed of events) {
+          if (!parsed || parsed.ignore) { continue; }
+          if (parsed.turn === 'started') {
+            completed = false;
+            cumulativeUsage = undefined;
+            finalSummary = '';
           }
-          capturedVendorSessionId = parsed.vendorSessionId;
-        }
-        if (parsed.textDelta) {
-          const safeDelta = textDeltaRedactor.push(parsed.textDelta);
-          if (safeDelta) {
-            emit('llm:stream', { chunk: safeDelta });
+          if (parsed.vendorSessionId) {
+            if (!initialVendorSessionId) {
+              initialVendorSessionId = parsed.vendorSessionId;
+            }
+            capturedVendorSessionId = parsed.vendorSessionId;
           }
-        }
-        if (parsed.toolStart) {
-          emit('tool:start', { toolName: parsed.toolStart.name, input: parsed.toolStart.input });
-        }
-        if (parsed.toolEnd) {
-          emit('tool:end', {
-            toolName: parsed.toolEnd.name,
-            output: parsed.toolEnd.output,
-            success: parsed.toolEnd.success,
-          });
-        }
-        if (parsed.summary !== undefined) {
-          completed = false;
-          finalSummary = parsed.summary;
-        }
-        if (parsed.error !== undefined) {
-          vendorError = parsed.error.trim() || 'CLI backend reported an error.';
-        }
-        if (parsed.turn === 'completed') {
-          completed = true;
-          cumulativeUsage = parsed.cumulativeUsage;
+          if (parsed.thinkingDelta) {
+            if (lastStreamKind === 'text') { flushTextBuffer(); }
+            lastStreamKind = 'thinking';
+            const safeThinking = thinkingRedactor.push(parsed.thinkingDelta);
+            if (safeThinking) {
+              emit('thinking:chunk', { content: safeThinking });
+            }
+          }
+          if (parsed.textDelta) {
+            if (lastStreamKind === 'thinking') { flushThinkingBuffer(); }
+            lastStreamKind = 'text';
+            const safeDelta = textDeltaRedactor.push(parsed.textDelta);
+            if (safeDelta) {
+              emit('llm:stream', { chunk: safeDelta });
+            }
+          }
+          if (parsed.toolStart) {
+            flushStreamBuffers();
+            const metadata = sanitizeToolMetadata(parsed.toolStart.metadata);
+            const toolName = sanitizeSafeIdentifier(parsed.toolStart.name, 160) ?? 'tool';
+            const toolCallId = sanitizeSafeIdentifier(parsed.toolStart.id);
+            emit('tool:start', {
+              toolName,
+              input: sanitizeToolInput(parsed.toolStart.input),
+              ...(metadata ? { metadata } : {}),
+            }, { toolCallId });
+          }
+          if (parsed.toolEnd) {
+            flushStreamBuffers();
+            const metadata = sanitizeToolMetadata(parsed.toolEnd.metadata);
+            const toolName = sanitizeSafeIdentifier(parsed.toolEnd.name, 160) ?? 'tool';
+            const toolCallId = sanitizeSafeIdentifier(parsed.toolEnd.id);
+            emit('tool:end', {
+              toolName,
+              output: redactSecrets(parsed.toolEnd.output).slice(0, MAX_TOOL_OUTPUT_STR),
+              success: parsed.toolEnd.success,
+              durationMs: parsed.toolEnd.durationMs ?? 0,
+              ...(metadata ? { metadata } : {}),
+            }, { toolCallId });
+          }
+          if (parsed.subtaskStart) {
+            flushStreamBuffers();
+            const subtaskId = sanitizeSafeIdentifier(parsed.subtaskStart.id) ?? 'subagent';
+            const agentName = sanitizeSafeIdentifier(parsed.subtaskStart.agentName, 120);
+            const agentType = sanitizeSafeIdentifier(parsed.subtaskStart.agentType, 80);
+            const turnId = sanitizeSafeIdentifier(parsed.subtaskStart.turnId);
+            emit('subtask:start', {
+              subtaskId,
+              description: redactSecrets(parsed.subtaskStart.description).slice(0, MAX_SUBTASK_TEXT_STR),
+              index: 0,
+              total: 1,
+              ...(agentName ? { agentName } : {}),
+              ...(agentType ? { agentType } : {}),
+              ...(turnId ? { turnId } : {}),
+              external: parsed.subtaskStart.external ?? true,
+            });
+          }
+          if (parsed.subtaskEnd) {
+            flushStreamBuffers();
+            const subtaskId = sanitizeSafeIdentifier(parsed.subtaskEnd.id) ?? 'subagent';
+            emit('subtask:end', {
+              subtaskId,
+              success: parsed.subtaskEnd.success,
+              ...(parsed.subtaskEnd.summary ? { summary: redactSecrets(parsed.subtaskEnd.summary).slice(0, MAX_SUBTASK_TEXT_STR) } : {}),
+            });
+          }
+          if (parsed.summary !== undefined) {
+            completed = false;
+            finalSummary = parsed.summary;
+          }
+          if (parsed.error !== undefined) {
+            flushStreamBuffers(true);
+            vendorError = parsed.error.trim() || 'CLI backend reported an error.';
+          }
+          if (parsed.turn === 'completed') {
+            flushStreamBuffers(true);
+            completed = true;
+            cumulativeUsage = parsed.cumulativeUsage;
+          }
         }
       }
       if (lineRemainder.length > MAX_LINE_BYTES) {
@@ -343,6 +553,8 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
         else if (lineRemainder.trim()) { handleRedactedStdout('\n'); }
         const tailDelta = textDeltaRedactor.flush();
         if (tailDelta) { emit('llm:stream', { chunk: tailDelta }); }
+        const tailThinking = thinkingRedactor.flush();
+        if (tailThinking) { emit('thinking:chunk', { content: tailThinking }); }
         const tailErr = stderrRedactor.flush();
         if (tailErr && lastError.length < MAX_STDERR_BYTES) {
           lastError += tailErr.slice(0, MAX_STDERR_BYTES - lastError.length);
@@ -400,7 +612,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
           });
         }
         const summary = failure || finalSummary;
-        emit('agent:end', { success, summary, tokensUsed: totalTokens }, usage);
+        emit('agent:end', { success, summary, tokensUsed: totalTokens }, { usage });
         resolve({
           success,
           summary,

@@ -2,6 +2,13 @@
 
 ## 2027-01-01
 
+### Unified external runner event normalization and honest subagent cards (`S-413.7`)
+
+- **Normalize thinking, tools, MCP calls, and subagents across all local CLI runners:** `BaseCliAgentRunner` supports multi-event NDJSON lines, top-level `toolCallId` correlation, cross-chunk secret redaction across thinking/tool/subagent payloads, and bounded payload sizes. `agy`, `codex` (both headless `exec --json` and interactive App Server), and `claude` map their native thinking, tool, file-change, web, plan, MCP, and subagent lifecycle events into the single `AgentEvent` contract consumed by `TurnAssembler` (`subtask:start`/`subtask:end` → `SubAgentStep`, with streamed text slots closed cleanly before interleaved tools/subagents).
+- **Uniform Tool UI/UX and zero dead inspector links for external subagents:** Studio normalizes vendor tool families (`read_file`/`Read`, `write_file`/`Write`, `edit_file`/`Edit`/`file_change`, `list_dir`/`LS`, `find_by_name`/`Glob`, `search_web`/`web_search`/`WebSearch`, `read_url_content`/`WebFetch`, `browser_*`, and `mcp.<server>.<tool>`) onto the same icons, EN/RU labels, exploration clustering, and active `ThinkingRow` verbs as Native. External CLI subagents set `SubAgentStep.external: true` so `SwarmCard` hides the dead native `Inspect run →` action while still surfacing live status in `SwarmCard` and `ComposerDock`.
+
+Cases: S-413.7. See [ADR-0075](../adr/0075-agent-ecosystem-surfaces-and-harness-onboarding.md).
+
 ### Agents real Auto mode, session-scoped approvals, direct-argv safety, and user-scoped grants (`S-369`, `S-413`)
 
 - **Real Auto mode without silent mutable-code execution on unsandboxed hosts:** In `Auto`, reads, ordinary non-sensitive workspace writes, and direct-argv (`shell: false`) bounded read-only shell commands proceed deterministically with zero LLM call. Bounded local dev/test/build commands require an explicit one-click session trust decision (`approve_session_dev_commands`) on first use in a chat (honestly stating that repository code runs without network isolation); once granted, subsequent bounded dev commands execute via direct argv when `assess_tool_risk` returns `low` (or without calling a Native LLM on `Codex Auto` when unconfigured), and invalidate immediately if the agent modifies a build/test manifest. High risk always overrides session trust. Uncertain/invalid/unavailable risk assessments escalate to explicit confirmation in interactive chats and fail closed in headless mode.
