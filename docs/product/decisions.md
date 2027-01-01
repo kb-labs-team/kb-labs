@@ -2,6 +2,14 @@
 
 ## 2027-01-01
 
+### Host-owned 1-click external CLI MCP connect and shared/isolated token scopes (`S-413.2`, `S-413.8`)
+
+- **Host-owned local CLI MCP connect (no plugin shell exec):** Studio's shared `ExternalMcpConnectPanel` (`/account/connections?tab=connect` and `/admin/platform/mcp?tab=connect`) exposes 1-click connect/update/disconnect for detected local CLI clients (`claude`, `codex`, `gemini`, `agy`) backed strictly by Host routes `/api/v1/platform/mcp/clients`, `/clients/install`, and `/clients/remove`. Passive `GET` inspection spawns zero subprocesses; mutations require explicit Studio confirmation previewing the exact CLI command, config path, and env-var-only guarantee, then execute exact vendor `argv` with `shell: false`, minimal clean env (no `KB_*`/secrets), and server-computed URL/slot/env-var. Secured mode, forwarding headers, non-loopback hosts, cross-origin writes, and delegated/machine principals fail closed with `403 KB_AUTH_FORBIDDEN`. Cursor remains snippet-only.
+- **Deterministic multi-project slots & honest statuses:** Each project maps to a deterministic slot `kb-labs-<slug>-<hash8>` (≤ 48 chars) so connecting Project B never clobbers Project A, and disconnecting only removes the slot belonging to the requested project. Statuses stay honest (`not_installed`, `not_configured`, `configured_drift`, `configured_needs_token`, `configured`) without claiming a live handshake. AGY's `configPathHint` aligns to `~/.gemini/config/mcp_config.json`.
+- **Shared default vs optional isolated token env var:** `ExternalMcpConnectPanel` defaults to shared `KB_MCP_TOKEN` (`allowedProjectIds: null`, reloading `/auth/token-profiles` without `projectId`) and supports an optional project-isolated mode emitting `KB_MCP_TOKEN_<SLUG>_<HASH8>` (`allowedProjectIds: [projectId]`, reloading `/auth/token-profiles?projectId=<id>`). Secrets are revealed once and never written to CLI configs or browser storage.
+
+Cases: S-413.1, S-413.2, S-413.8. See [ADR-0067](../adr/0067-platform-owned-mcp-registry-and-proposals.md).
+
 ### Unified external runner event normalization and honest subagent cards (`S-413.7`)
 
 - **Normalize thinking, tools, MCP calls, and subagents across all local CLI runners:** `BaseCliAgentRunner` supports multi-event NDJSON lines, top-level `toolCallId` correlation, cross-chunk secret redaction across thinking/tool/subagent payloads, and bounded payload sizes. `agy`, `codex` (both headless `exec --json` and interactive App Server), and `claude` map their native thinking, tool, file-change, web, plan, MCP, and subagent lifecycle events into the single `AgentEvent` contract consumed by `TurnAssembler` (`subtask:start`/`subtask:end` → `SubAgentStep`, with streamed text slots closed cleanly before interleaved tools/subagents).

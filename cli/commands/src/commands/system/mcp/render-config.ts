@@ -131,7 +131,7 @@ export function renderExternalMcpSetup(
       return {
         client,
         label: 'Antigravity (AGY)',
-        configPathHint: 'mcp_config.json',
+        configPathHint: '~/.gemini/config/mcp_config.json',
         config,
         command: secured
           ? `agy mcp add --type http --header ${quotedAuthHeader} kb-labs ${quotedUrl}`

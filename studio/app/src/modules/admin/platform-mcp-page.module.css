@@ -500,6 +500,68 @@
   gap: 6px;
 }
 
+.tokenModeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.tokenModeLabel {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.cliStatusCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-primary);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+
+.cliStatusMain {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cliStatusMeta {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.cliStatusActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.confirmModalBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.confirmModalHint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
 
 @media (max-width: 720px) {
   .row {
@@ -509,6 +571,19 @@
 
   .rowActions {
     width: 100%;
+  }
+
+  .cliStatusCard {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .cliStatusActions {
+    width: 100%;
+  }
+
+  .cliStatusActions :global(.ant-btn) {
+    min-height: 40px;
   }
 
   .formGrid,

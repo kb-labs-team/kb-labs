@@ -73,6 +73,30 @@ describe('HttpPlatformSource MCP methods', () => {
     expect(qk.platform.mcpServers('platform')).toEqual(['platform', 'mcp-servers', 'platform', '', '']);
     expect(qk.platform.mcpServers('project', 'proj-1')).toEqual(['platform', 'mcp-servers', 'project', 'proj-1', '']);
     expect(qk.platform.mcpServers('user', 'proj-1', 't1:u1')).toEqual(['platform', 'mcp-servers', 'user', 'proj-1', 't1:u1']);
+    expect(qk.platform.mcpClients('proj-1', 'isolated')).toEqual(['platform', 'mcp-clients', 'proj-1', 'isolated']);
+  });
+
+  // case: S-413.8
+  it('calls host-owned external MCP client inspect, install, and remove routes', async () => {
+    const client = new HttpClient('/api/v1');
+    const fetchSpy = vi.spyOn(client, 'fetch').mockResolvedValue({});
+    const source = new HttpPlatformSource(client);
+
+    await source.getExternalMcpClients('proj-1', 'isolated');
+    await source.installExternalMcpClient({ projectId: 'proj-1', client: 'agy', tokenMode: 'shared' });
+    await source.removeExternalMcpClient({ projectId: 'proj-1', client: 'codex', tokenMode: 'isolated' });
+
+    expect(fetchSpy).toHaveBeenNthCalledWith(1, '/platform/mcp/clients', {
+      params: { projectId: 'proj-1', tokenMode: 'isolated' },
+    });
+    expect(fetchSpy).toHaveBeenNthCalledWith(2, '/platform/mcp/clients/install', {
+      method: 'POST',
+      data: { projectId: 'proj-1', client: 'agy', tokenMode: 'shared' },
+    });
+    expect(fetchSpy).toHaveBeenNthCalledWith(3, '/platform/mcp/clients/remove', {
+      method: 'POST',
+      data: { projectId: 'proj-1', client: 'codex', tokenMode: 'isolated' },
+    });
   });
 });
 

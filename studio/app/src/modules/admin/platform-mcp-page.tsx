@@ -1507,6 +1507,7 @@ export function PlatformMcpPage() {
           builtinError={projectBuiltinQuery.error instanceof Error ? projectBuiltinQuery.error.message : null}
           mcpAuthRequired={mcpAuthRequired}
           canMintTokens={canMintTokens}
+          securedMode={securedMode}
           initialClient={initialClient}
           onFallbackCopy={setFallbackCopy}
         />

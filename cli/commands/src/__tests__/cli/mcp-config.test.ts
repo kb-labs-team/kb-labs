@@ -53,7 +53,7 @@ describe('S-413.1 external MCP client renderer', () => {
       headers: { Authorization: 'Bearer ${KB_MCP_TOKEN}' },
     });
     expect(agy.command).toContain("'Authorization: Bearer ${KB_MCP_TOKEN}'");
-    expect(agy.configPathHint).toBe('mcp_config.json');
+    expect(agy.configPathHint).toBe('~/.gemini/config/mcp_config.json');
 
     const codex = renderExternalMcpSetup('codex', url, true);
     expect(codex.config).toContain('[mcp_servers.kb-labs]');

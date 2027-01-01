@@ -486,4 +486,65 @@ export interface PlatformDataSource {
     serverId: string;
     grantKind?: 'per-user' | 'service-account';
   }): Promise<{ serverId: string; grantKind: 'per-user' | 'service-account'; scope: PlatformMcpScope; removed: boolean }>;
+  getExternalMcpClients?(projectId: string, tokenMode?: ExternalMcpTokenMode): Promise<ExternalMcpClientsSnapshot>;
+  installExternalMcpClient?(input: {
+    projectId: string;
+    client: ManagedExternalMcpClient;
+    tokenMode?: ExternalMcpTokenMode;
+  }): Promise<ExternalMcpClientInstallResult>;
+  removeExternalMcpClient?(input: {
+    projectId: string;
+    client: ManagedExternalMcpClient;
+    tokenMode?: ExternalMcpTokenMode;
+  }): Promise<ExternalMcpClientRemoveResult>;
+}
+
+export type ManagedExternalMcpClient = 'claude' | 'codex' | 'gemini' | 'agy';
+
+export type ExternalMcpTokenMode = 'shared' | 'isolated';
+
+export type ExternalMcpClientConnectionStatus =
+  | 'not_installed'
+  | 'not_configured'
+  | 'configured_drift'
+  | 'configured_needs_token'
+  | 'configured';
+
+export interface ExternalMcpClientStatusItem {
+  client: ManagedExternalMcpClient;
+  label: string;
+  installed: boolean;
+  status: ExternalMcpClientConnectionStatus;
+  slotName: string;
+  matchedSlot: string | null;
+  envVarName: string;
+  configuredEnvVar: string | null;
+  tokenEnvPresent: boolean;
+  configPathHint: string;
+  configuredUrl: string | null;
+  installCommandPreview: string;
+  removeCommandPreview: string;
+  configWarning?: string;
+}
+
+export interface ExternalMcpClientsSnapshot {
+  projectId: string;
+  projectName: string;
+  builtinUrl: string;
+  tokenMode: ExternalMcpTokenMode;
+  authRequired: boolean;
+  clients: ExternalMcpClientStatusItem[];
+}
+
+export interface ExternalMcpClientInstallResult {
+  projectId: string;
+  tokenMode: ExternalMcpTokenMode;
+  client: ExternalMcpClientStatusItem;
+}
+
+export interface ExternalMcpClientRemoveResult {
+  projectId: string;
+  tokenMode: ExternalMcpTokenMode;
+  removed: boolean;
+  client: ExternalMcpClientStatusItem;
 }
