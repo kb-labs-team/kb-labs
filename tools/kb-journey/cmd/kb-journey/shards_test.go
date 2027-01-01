@@ -180,8 +180,14 @@ func TestCLIShardsCommands(t *testing.T) {
 			Count int    `json:"count"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &valShardEnv); err != nil || !valShardEnv.Ok || valShardEnv.Data.Shard != "platform" || valShardEnv.Data.Count != 6 {
-		t.Fatalf("unexpected validate --shard platform payload: %s (err=%v)", stdout.String(), err)
+	expectedPlatformSpecs := 0
+	for _, s := range manifest.Shards {
+		if s.Name == "platform" {
+			expectedPlatformSpecs = len(s.Specs)
+		}
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &valShardEnv); err != nil || !valShardEnv.Ok || valShardEnv.Data.Shard != "platform" || valShardEnv.Data.Count != expectedPlatformSpecs {
+		t.Fatalf("unexpected validate --shard platform payload: %s (expected=%d err=%v)", stdout.String(), expectedPlatformSpecs, err)
 	}
 
 	// 4. Unknown shard fails loudly for both validate and run

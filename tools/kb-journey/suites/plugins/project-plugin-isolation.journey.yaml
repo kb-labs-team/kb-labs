@@ -151,6 +151,8 @@ scenarios:
           - S-197.1
         cli:
           command: "${{ vars.kbBin }}"
+          env:
+            OPENAI_API_KEY: "kb-journey-local-fixture-key"
           args:
             - commit
             - commit
@@ -456,6 +458,8 @@ scenarios:
           - S-350.4
         cli:
           command: "${{ vars.kbBin }}"
+          env:
+            OPENAI_API_KEY: "kb-journey-local-fixture-key"
           args:
             - commit
             - commit
@@ -580,6 +584,8 @@ scenarios:
           - S-350.6
         cli:
           command: "${{ vars.kbBin }}"
+          env:
+            OPENAI_API_KEY: "kb-journey-local-fixture-key"
           args:
             - commit
             - commit

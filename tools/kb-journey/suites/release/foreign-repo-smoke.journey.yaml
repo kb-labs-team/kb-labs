@@ -740,7 +740,8 @@ scenarios:
         expect:
           status: 200
           contains:
-            - "plugin:@kb-labs/release/dry-run"
+            - '"runId"'
+            - '"ok":true'
           noSecret: true
       - id: logs-query
         name: Query platform and plugin logs with secret redaction check

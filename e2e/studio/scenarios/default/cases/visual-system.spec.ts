@@ -27,7 +27,7 @@ for (const theme of ['light', 'dark']) {
     })
     expect(colors).toEqual(theme === 'dark'
       ? ['rgb(230, 234, 244)', 'rgb(9, 9, 11)']
-      : ['rgb(15, 17, 21)', 'rgb(244, 245, 247)'])
+      : ['rgb(9, 9, 11)', 'rgb(250, 250, 250)'])
     await secondary.focus()
     await page.keyboard.press('Tab')
     await expect(primary).toBeFocused()

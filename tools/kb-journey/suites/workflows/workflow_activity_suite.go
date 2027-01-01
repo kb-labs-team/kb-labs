@@ -44,7 +44,11 @@ func NewWorkflowActivitySuite(cfg Config) *cases.Suite {
 		if strings.TrimSpace(rootID) == "" {
 			return fmt.Errorf("workflow run %q missing activityId", runID)
 		}
-		pauseReceipt, err := sendActivityControl(ctx, resolved, rootID, "pause", 1)
+		pauseVer, err := readActivityVersion(ctx, resolved, rootID)
+		if err != nil {
+			return err
+		}
+		pauseReceipt, err := sendActivityControl(ctx, resolved, rootID, "pause", pauseVer)
 		if err != nil {
 			return err
 		}
@@ -62,7 +66,11 @@ func NewWorkflowActivitySuite(cfg Config) *cases.Suite {
 		if !fileExists(first) || fileExists(finish) {
 			return fmt.Errorf("pause did not stop at the step boundary (first=%v, finish=%v)", fileExists(first), fileExists(finish))
 		}
-		resumeReceipt, err := sendActivityControl(ctx, resolved, rootID, "resume", 1)
+		resumeVer, err := readActivityVersion(ctx, resolved, rootID)
+		if err != nil {
+			return err
+		}
+		resumeReceipt, err := sendActivityControl(ctx, resolved, rootID, "resume", resumeVer)
 		if err != nil {
 			return err
 		}
@@ -106,7 +114,12 @@ func NewWorkflowActivitySuite(cfg Config) *cases.Suite {
 		if err != nil {
 			return err
 		}
-		cancelReceipt, err := sendActivityControl(ctx, resolved, stringField(running, "activityId"), "cancel", 1)
+		cancelID := stringField(running, "activityId")
+		cancelVer, err := readActivityVersion(ctx, resolved, cancelID)
+		if err != nil {
+			return err
+		}
+		cancelReceipt, err := sendActivityControl(ctx, resolved, cancelID, "cancel", cancelVer)
 		if err != nil {
 			return err
 		}
@@ -139,7 +152,12 @@ func NewWorkflowActivitySuite(cfg Config) *cases.Suite {
 		if interactionID == "" {
 			return fmt.Errorf("approval-waiting run %q missing approvalInteractionId", approvalRunID)
 		}
-		cancelReceipt2, err := sendActivityControl(ctx, resolved, stringField(waiting, "activityId"), "cancel", 1)
+		cancelID2 := stringField(waiting, "activityId")
+		cancelVer2, err := readActivityVersion(ctx, resolved, cancelID2)
+		if err != nil {
+			return err
+		}
+		cancelReceipt2, err := sendActivityControl(ctx, resolved, cancelID2, "cancel", cancelVer2)
 		if err != nil {
 			return err
 		}
@@ -282,6 +300,19 @@ func callActivityCLI(ctx *cases.Context, cfg Config, subcommand string, input ma
 		return nil, fmt.Errorf("kb activity %s returned non-object data", subcommand)
 	}
 	return m, nil
+}
+
+func readActivityVersion(ctx *cases.Context, cfg Config, activityID string) (int, error) {
+	readData, err := callActivityCLI(ctx, cfg, "read", map[string]any{"id": activityID})
+	if err != nil {
+		return 0, err
+	}
+	if rec, ok := readData["record"].(map[string]any); ok {
+		if v, ok := rec["version"].(float64); ok && v > 0 {
+			return int(v), nil
+		}
+	}
+	return 1, nil
 }
 
 func sendActivityControl(ctx *cases.Context, cfg Config, activityID, action string, expectedVersion int) (map[string]any, error) {

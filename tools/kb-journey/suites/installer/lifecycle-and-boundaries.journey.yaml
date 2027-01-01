@@ -137,7 +137,28 @@ scenarios:
         expect:
           noSecret: true
       - id: wizard-answer-scenario
-        name: Accept default explore scenario to generate install plan
+        name: Accept default explore scenario to advance to channel prompt
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: send-line
+          text: ""
+        expect:
+          noSecret: true
+      - id: wizard-expect-channel
+        name: Confirm interactive install prompts for platform channel selection
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: expect
+          pattern: "Platform channel"
+          timeoutMs: 10000
+        expect:
+          noSecret: true
+      - id: wizard-answer-channel
+        name: Accept default platform channel to generate install plan
         cases:
           - S-040.2
         pty:
