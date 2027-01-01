@@ -52,6 +52,4 @@ func TestRealAuthCLISSOAndProxySuite(t *testing.T) {
 	if !res.Passed {
 		t.Fatalf("auth-cli-sso-and-proxy suite had failing step(s)")
 	}
-	// Real execution marker for guard_test.go
-	_ = exec.CommandContext
 }
