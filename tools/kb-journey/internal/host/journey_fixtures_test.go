@@ -199,7 +199,7 @@ func TestSeedSecuredAuthFixturesParsesActivationURLAndFetchesMe(t *testing.T) {
 	if res.VasyaPATToken != "pat-vasya-123" || patOwner != "vasya@kb-labs.local" {
 		t.Fatalf("PAT = %q owned by %q", res.VasyaPATToken, patOwner)
 	}
-	if res.InviteID == "" || res.InviteToken != "tok/invite+invited-user@kb-labs.local" {
+	if res.InviteID == "" || res.InviteToken != "tok/invite+seeded-pending-invite@kb-labs.local" {
 		t.Fatalf("unexpected pending invite: id=%q tok=%q", res.InviteID, res.InviteToken)
 	}
 	if res.RevokedInviteToken != "tok/invite+revoked-user@kb-labs.local" {

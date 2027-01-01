@@ -1410,6 +1410,66 @@ func TestManagedHostRebindsClonedWorkspaceOverrides(t *testing.T) {
 	if err := rebindClonedWorkspaceOverrides(missingDir, missingDir); err == nil {
 		t.Fatal("expected error when sealed override archive is missing from cloned cache")
 	}
+
+	// Relative .kb/v2/cache and external state/cache paths must also rebind cleanly.
+	relRoot := t.TempDir()
+	relActive := filepath.Join(relRoot, "versions", "2.122.0")
+	relCoreCache := filepath.Join(relActive, ".kb", "v2", "cache", "packages")
+	extStateCache := filepath.Join(relRoot, "state", "cache", "marketplace", "packages")
+	if err := os.MkdirAll(relCoreCache, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(extStateCache, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	shaRel := strings.Repeat("d", 64)
+	shaExt := strings.Repeat("e", 64)
+	if err := os.WriteFile(filepath.Join(relCoreCache, shaRel+".tgz"), []byte("rel"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extStateCache, shaExt+".tgz"), []byte("ext"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	relWS := strings.Join([]string{
+		"overrides:",
+		"  '@kb-labs/rel-core': file:.kb/v2/cache/packages/" + shaRel + ".tgz",
+		"  '@kb-labs/ext-mkt': file:../../state/cache/marketplace/packages/" + shaExt + ".tgz",
+		"  '@kb-labs/local': file:../local/pkg.tgz",
+		"",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(relActive, "pnpm-workspace.yaml"), []byte(relWS), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebindClonedWorkspaceOverrides(relRoot, relActive); err != nil {
+		t.Fatalf("rebindClonedWorkspaceOverrides relative/state: %v", err)
+	}
+	realRelCore, _ := filepath.EvalSymlinks(filepath.Join(relActive, ".kb", "v2", "cache"))
+	realExtState, _ := filepath.EvalSymlinks(filepath.Join(relRoot, "state", "cache"))
+	gotRelRaw, err := os.ReadFile(filepath.Join(relActive, "pnpm-workspace.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotRel := string(gotRelRaw)
+	wantRel := "file:" + filepath.ToSlash(filepath.Join(realRelCore, "packages", shaRel+".tgz"))
+	wantExt := "file:" + filepath.ToSlash(filepath.Join(realExtState, "marketplace", "packages", shaExt+".tgz"))
+	if !strings.Contains(gotRel, wantRel) {
+		t.Fatalf("expected rebound relative override %q in:\n%s", wantRel, gotRel)
+	}
+	if !strings.Contains(gotRel, wantExt) {
+		t.Fatalf("expected rebound external state override %q in:\n%s", wantExt, gotRel)
+	}
+	if !strings.Contains(gotRel, "file:../local/pkg.tgz") {
+		t.Fatalf("non-sealed relative override should remain untouched:\n%s", gotRel)
+	}
+
+	// Missing external state/cache archive must fail closed.
+	missingStateWS := "overrides:\n  '@kb-labs/missing-state': file:/old/state/cache/packages/" + strings.Repeat("f", 64) + ".tgz\n"
+	if err := os.WriteFile(filepath.Join(relActive, "pnpm-workspace.yaml"), []byte(missingStateWS), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebindClonedWorkspaceOverrides(relRoot, relActive); err == nil {
+		t.Fatal("expected error when external state/cache override archive is missing")
+	}
 }
 
 func TestManagedHostRebindsClonedInstallLayout(t *testing.T) {
