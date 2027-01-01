@@ -1,4 +1,5 @@
 import { access, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -16,10 +17,18 @@ if (!platformRoot || !projectRoot || !projectId || !workflowProxyUrl || !publicG
 
 const runtimeEntry = await installedProjectRuntimeEntry(platformRoot)
 const runtimeDir = dirname(dirname(await realpath(runtimeEntry)))
+const req = createRequire(runtimeEntry)
+const extraRoots = []
+try {
+  const mcpAppPkg = req.resolve('@kb-labs/mcp-app/package.json')
+  const mcpAppDir = dirname(await realpath(mcpAppPkg))
+  extraRoots.push(join(mcpAppDir, 'node_modules'), dirname(dirname(mcpAppDir)))
+} catch {}
 const dependency = async (name, entry = 'index.js') => {
   const roots = [
     join(runtimeDir, 'node_modules'),
     dirname(dirname(runtimeDir)),
+    ...extraRoots,
     join(platformRoot, 'node_modules'),
   ]
   for (const root of roots) {

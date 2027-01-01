@@ -556,7 +556,7 @@ jobs:
       - name: Install e2e/studio dependencies (studio-live and auth-secured live mode only)
         if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: |
-          pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+          pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio... --filter @kb-labs/marketplace-registry...
           pnpm --filter @kb-labs/plugin-contracts... build
 
       - name: Resolve Playwright version for browser cache key (studio-live and auth-secured live mode only)
@@ -807,7 +807,7 @@ jobs:
       - name: Install e2e/studio dependencies (studio-live and auth-secured live mode only)
         if: (matrix.shard == 'studio-live' || matrix.shard == 'auth-secured' || matrix.shard == 'marketplace') && needs.prepare.outputs.mode == 'live'
         run: |
-          pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio...
+          pnpm install --frozen-lockfile --filter @kb-labs/e2e-studio... --filter @kb-labs/marketplace-registry...
           pnpm --filter @kb-labs/plugin-contracts... build
 
       - name: Resolve Playwright version for browser cache key (studio-live and auth-secured live mode only)

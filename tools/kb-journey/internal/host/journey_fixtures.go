@@ -402,6 +402,78 @@ func SeedSecuredAuthFixtures(
 	return out, nil
 }
 
+// GrantProjectRole grants an explicit built-in or custom project role to userID
+// on projectID using an authenticated admin cookie+CSRF session.
+func GrantProjectRole(ctx context.Context, baseURL, adminEmail, adminPass, projectID, userID, roleID string) error {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" || adminEmail == "" || adminPass == "" || projectID == "" || userID == "" || roleID == "" {
+		return fmt.Errorf("baseURL, admin credentials, projectID, userID, and roleID are required")
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	parsedBase, err := url.Parse(baseURL)
+	if err != nil {
+		return err
+	}
+	csrfToken := func() string {
+		for _, c := range jar.Cookies(parsedBase) {
+			if strings.Contains(strings.ToLower(c.Name), "csrf") {
+				return c.Value
+			}
+		}
+		return ""
+	}
+	doJSON := func(method, path string, body any) (int, map[string]any, error) {
+		var rdr io.Reader
+		if body != nil {
+			b, mErr := json.Marshal(body)
+			if mErr != nil {
+				return 0, nil, mErr
+			}
+			rdr = bytes.NewReader(b)
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, method, baseURL+path, rdr)
+		if reqErr != nil {
+			return 0, nil, reqErr
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Origin", baseURL)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if tok := csrfToken(); tok != "" {
+			req.Header.Set("X-CSRF-Token", tok)
+		}
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			return 0, nil, doErr
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		var doc map[string]any
+		_ = json.Unmarshal(raw, &doc)
+		return resp.StatusCode, doc, nil
+	}
+	if st, _, lErr := doJSON(http.MethodPost, "/auth/login", map[string]any{
+		"email":    adminEmail,
+		"password": adminPass,
+	}); lErr != nil || st >= 400 {
+		return fmt.Errorf("admin login for GrantProjectRole failed (status=%d err=%v)", st, lErr)
+	}
+	st, doc, pErr := doJSON(http.MethodPut, "/api/v1/projects/"+url.PathEscape(projectID)+"/access", map[string]any{
+		"userId":  userID,
+		"mode":    "explicit",
+		"roleIds": []string{roleID},
+	})
+	if pErr != nil || st >= 400 {
+		return fmt.Errorf("PUT /api/v1/projects/%s/access failed (status=%d code=%s err=%v)", projectID, st, extractNestedString(doc, "error.code", "error"), pErr)
+	}
+	return nil
+}
+
 // AuthenticateCLISession signs in via POST /auth/login/cli and writes the
 // resulting session record to <kbHome>/session.json so subsequent `kb` CLI
 // commands (such as `kb project add` and `kb marketplace install`) run
@@ -621,7 +693,13 @@ export default manifest;
     };
     process.stdout.write('partial workflow report\n');
     process.stderr.write('workflow failure details\n');
-    throw err;
+    return {
+      ok: false,
+      error: envelope,
+      stdout: 'partial workflow report',
+      stderr: 'workflow failure details',
+      exitCode: 23,
+    };
   }
 };
 `

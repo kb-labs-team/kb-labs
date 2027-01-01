@@ -91,17 +91,16 @@ case "$*" in
   *"update --plan"*)
     echo '{"ok":true,"data":{"actions":["update-core"]}}'
     ;;
-  *"--platform-root "*"plan"*|*"plan --platform-root "*)
+  *"plan"*"--json"*)
     root=""
     prev=""
     for arg in "$@"; do
       if [ "$prev" = "--platform-root" ]; then root="$arg"; fi
       prev="$arg"
     done
-    printf '{"ok":true,"data":{"platformRoot":"%s"}}\n' "$root"
-    ;;
-  *"plan --json"*)
-    if [ -n "${KB_PLATFORM_ROOT:-}" ]; then
+    if [ -n "$root" ]; then
+      printf '{"ok":true,"data":{"platformRoot":"%s"}}\n' "$root"
+    elif [ -n "${KB_PLATFORM_ROOT:-}" ]; then
       printf '{"ok":true,"data":{"platformRoot":"%s"}}\n' "$KB_PLATFORM_ROOT"
     else
       echo '{"ok":true,"data":{"platformRoot":"/default/kb-labs"}}'

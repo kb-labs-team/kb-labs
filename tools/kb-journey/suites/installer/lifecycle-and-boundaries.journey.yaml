@@ -1,6 +1,6 @@
 schema: kb.journey-spec/v1
 name: installer-lifecycle-and-boundaries
-description: Linear installer, marketplace uninstall, platform uninstall, local component selection, diagnostics, platform/marketplace release boundaries, and isolated RC promotion journeys covering S-040.1..4, S-047.1..3, S-050.1..8, S-348.1/4/6/7/8, S-349.1..3, S-375.1..10, and S-377.1..11.
+description: Linear installer, marketplace uninstall, platform uninstall, local component selection, diagnostics, and platform/marketplace release boundaries covering S-040.1..4, S-047.1..3, S-050.1..8, S-348.1/4/6/7/8, S-349.1..3, and S-375.1..4/6/7 (S-375.5/8/9/10 and S-377.1..11 run in the release-boundaries Go suite).
 cases:
   - S-040.1
   - S-040.2
@@ -29,23 +29,8 @@ cases:
   - S-375.2
   - S-375.3
   - S-375.4
-  - S-375.5
   - S-375.6
   - S-375.7
-  - S-375.8
-  - S-375.9
-  - S-375.10
-  - S-377.1
-  - S-377.2
-  - S-377.3
-  - S-377.4
-  - S-377.5
-  - S-377.6
-  - S-377.7
-  - S-377.8
-  - S-377.9
-  - S-377.10
-  - S-377.11
 vars:
   kbBin: kb
   kbCreateBin: kb-create
@@ -76,7 +61,7 @@ vars:
   installRequestJson: install-request.json
   receiptPath: "${{ env.KB_PLATFORM_ROOT }}/.kb/v2/receipt.json"
   receiptBackupPath: "${{ env.KB_PLATFORM_ROOT }}/receipt.json.bak"
-  keepFilePath: "${{ env.KB_PLATFORM_ROOT }}/keep.txt"
+  keepFilePath: "${{ env.KB_PLATFORM_ROOT }}/../keep.txt"
   siblingDirPath: "${{ env.KB_SIBLING_DIR }}"
 scenarios:
   - id: human-interactive-install-wizard
@@ -219,6 +204,27 @@ scenarios:
           action: expect
           pattern: "Plan:"
           timeoutMs: 30000
+        expect:
+          noSecret: true
+      - id: wizard-expect-proceed
+        name: Wait for installation confirmation prompt in interactive PTY session
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: expect
+          pattern: "Proceed with installation?"
+          timeoutMs: 15000
+        expect:
+          noSecret: true
+      - id: wizard-confirm-proceed
+        name: Confirm interactive install plan
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: send-line
+          text: "Y"
         expect:
           noSecret: true
       - id: wizard-close
@@ -425,8 +431,11 @@ scenarios:
           action: write
           path: "${{ vars.installConfigYaml }}"
           content: |
-            platformRoot: "${{ vars.secondaryPlatformRoot }}"
+            platformRoot: "${{ vars.secondaryPlatformRoot }}-config"
             projectRoot: "${{ vars.projectRoot }}"
+            platform:
+              channel: canary
+            gatewayUrl: "${{ vars.secondaryBaseUrl }}"
             components: []
             access:
               mode: local
@@ -441,6 +450,8 @@ scenarios:
             - install
             - --config
             - "${{ vars.installConfigYaml }}"
+            - --index
+            - "${{ vars.releaseIndexPath }}"
             - --json
         expect:
           exitCode: 0
@@ -457,6 +468,8 @@ scenarios:
             - install
             - --input
             - "${{ vars.installRequestJson }}"
+            - --index
+            - "${{ vars.releaseIndexPath }}"
             - --json
         expect:
           exitCode: 0
@@ -638,18 +651,14 @@ scenarios:
           noSecret: true
 
   - id: platform-marketplace-release-boundaries
-    name: S-375 Platform and Marketplace candidate separation, default provisioning, integrity failures, rollback, and egress boundaries
+    name: S-375 Platform and Marketplace candidate separation, default provisioning, and integrity failures
     cases:
       - S-375.1
       - S-375.2
       - S-375.3
       - S-375.4
-      - S-375.5
       - S-375.6
       - S-375.7
-      - S-375.8
-      - S-375.9
-      - S-375.10
     steps:
       - id: seed-release-platform-flow
         name: Configure minimal release.flows.platform section at platform scope
@@ -745,6 +754,12 @@ scenarios:
             - install
             - --platform-root
             - "${{ vars.secondaryPlatformRoot }}"
+            - --index
+            - "${{ vars.releaseIndexPath }}"
+            - --platform-channel
+            - canary
+            - --gateway-url
+            - "${{ vars.secondaryBaseUrl }}"
             - --registry
             - "${{ vars.missingDefaultRegistry }}"
             - --json
@@ -764,6 +779,12 @@ scenarios:
             - update
             - --platform-root
             - "${{ vars.platformRoot }}"
+            - --index
+            - "${{ vars.releaseIndexPath }}"
+            - --platform-channel
+            - canary
+            - --gateway-url
+            - "${{ vars.secondaryBaseUrl }}"
             - --registry
             - "${{ vars.tamperedDefaultRegistry }}"
             - --yes
@@ -771,25 +792,6 @@ scenarios:
         expect:
           jsonPath:
             ok: false
-          noSecret: true
-      - id: rollback-restores-defaults
-        name: Roll back to recorded snapshot ID and verify platform and Marketplace lock restoration
-        cases:
-          - S-375.5
-        cli:
-          command: "${{ vars.kbCreateBin }}"
-          args:
-            - rollback
-            - --platform-root
-            - "${{ vars.platformRoot }}"
-            - --snapshot
-            - "${{ vars.snapshotId }}"
-            - --yes
-            - --json
-        expect:
-          exitCode: 0
-          jsonPath:
-            ok: true
           noSecret: true
       - id: verify-stable-promotion-tags
         name: Verify promoted Marketplace candidate publishes exact roots under isolated test registry
@@ -816,243 +818,10 @@ scenarios:
           - S-375.7
         fs:
           action: exists
-          path: "${{ vars.projectRoot }}/.kb/marketplace.lock"
+          path: "${{ vars.platformRoot }}/.kb/marketplace.lock"
         expect:
           equals:
             exists: true
-      - id: verify-proxy-egress-log
-        name: Confirm proxy-mediated outbound log records no OpenAI egress during clean install
-        cases:
-          - S-375.8
-        logs:
-          action: assert-absent
-          path: proxy-egress.log
-          text: api.openai.com
-      - id: verify-sandbox-egress-log
-        name: Confirm OS network-isolation egress log records no direct OpenAI requests
-        cases:
-          - S-375.9
-        logs:
-          action: assert-absent
-          path: sandbox-egress.log
-          text: api.openai.com
-      - id: verify-canary-pointer-ordering
-        name: Confirm canary channel metadata only advances after platform and Marketplace registry delivery
-        cases:
-          - S-375.10
-        http:
-          method: GET
-          url: "${{ vars.registryUrl }}/binaries-canary/channel.json"
-        expect:
-          status: 200
-          contains:
-            - canary
-          noSecret: true
-
-  - id: isolated-rc-promotion
-    name: S-377 Prepare, verify, reject mismatches, promote exact RC artifacts, deploy stage, and recover interrupted RC download
-    cases:
-      - S-377.1
-      - S-377.2
-      - S-377.3
-      - S-377.4
-      - S-377.5
-      - S-377.6
-      - S-377.7
-      - S-377.8
-      - S-377.9
-      - S-377.10
-      - S-377.11
-    steps:
-      - id: seed-rc-release-platform-flow
-        name: Configure minimal release.flows.platform section for isolated RC promotion
-        cli:
-          command: "${{ vars.kbBin }}"
-          args:
-            - config
-            - set
-            - --scope
-            - platform
-            - plugins.release.flows.platform
-            - '{}'
-            - --json
-        expect:
-          exitCode: 0
-          noSecret: true
-      - id: rc-plan
-        name: Inspect release plan identity and isolated candidate outputs for final platform version
-        cases:
-          - S-377.1
-        cli:
-          command: "${{ vars.kbBin }}"
-          args:
-            - release
-            - plan
-            - --flow
-            - platform
-            - --json
-        expect:
-          exitCode: 0
-          jsonPath:
-            ok: true
-          noSecret: true
-      - id: rc-status-cli
-        name: Inspect kb release status for candidate identity and pending stable decision
-        cases:
-          - S-377.2
-        cli:
-          command: "${{ vars.kbBin }}"
-          args:
-            - release
-            - status
-            - --flow
-            - platform
-            - --json
-        expect:
-          exitCode: 0
-          contains:
-            - "${{ vars.candidateId }}"
-          noSecret: true
-      - id: rc-status-studio-api
-        name: Confirm Studio Release Overview API reports matching candidate identity
-        cases:
-          - S-377.2
-        http:
-          method: GET
-          url: "${{ vars.baseUrl }}/api/v1/release/status?flow=platform"
-        expect:
-          status: 200
-          contains:
-            - "${{ vars.candidateId }}"
-          noSecret: true
-      - id: rc-reject-mismatched-promotion
-        name: Confirm promotion refuses mismatched trusted candidate identity without changing stable
-        cases:
-          - S-377.3
-        cli:
-          allowNonZero: true
-          command: "${{ vars.kbBin }}"
-          args:
-            - release
-            - promote
-            - --flow
-            - platform
-            - --candidate-id
-            - mismatched-candidate-id
-            - --json
-        expect:
-          jsonPath:
-            ok: false
-          noSecret: true
-      - id: rc-promote-exact-bytes
-        name: Verify approved RC promotion advances stable pointers with exact tested digests
-        cases:
-          - S-377.4
-          - S-377.5
-        cli:
-          command: "${{ vars.kbBin }}"
-          args:
-            - release
-            - promote
-            - --flow
-            - platform
-            - --candidate-id
-            - "${{ vars.candidateId }}"
-            - --json
-        expect:
-          exitCode: 0
-          jsonPath:
-            ok: true
-          noSecret: true
-      - id: rc-prepare-replacement-check
-        name: Record distinct identity check when preparing a replacement RC after rejection
-        cases:
-          - S-377.6
-        cli:
-          command: "${{ vars.kbBin }}"
-          args:
-            - release
-            - status
-            - --flow
-            - platform
-            - --json
-        expect:
-          exitCode: 0
-          jsonPath:
-            ok: true
-          contains:
-            - platform
-          noSecret: true
-      - id: infra-stable-promotion-state
-        name: Verify isolated production-like release status reports promoted candidate identity
-        cases:
-          - S-377.7
-        http:
-          method: GET
-          url: "${{ vars.baseUrl }}/api/v1/release/status?flow=platform"
-        expect:
-          status: 200
-          jsonPath:
-            ok: true
-          contains:
-            - "${{ vars.candidateId }}"
-          noSecret: true
-      - id: rc-oci-sidecar-receipt
-        name: Verify OCI sidecar receipt exists with matching candidate and source commit
-        cases:
-          - S-377.8
-        fs:
-          action: assert-contains
-          path: rc-oci-receipt.json
-          content: "${{ vars.candidateId }}"
-      - id: stage-manifest-identity
-        name: Inspect isolated stage manifest endpoint reporting deployed candidate, commit, and digests
-        cases:
-          - S-377.9
-        http:
-          method: GET
-          url: "${{ vars.stageUrl }}/stage/manifest"
-        expect:
-          status: 200
-          jsonPath:
-            ok: true
-            environment: stage
-            candidateId: "${{ vars.candidateId }}"
-            commit: "${{ vars.sourceCommit }}"
-          contains:
-            - "sha256:stage-"
-          noSecret: true
-      - id: rc-resume-from-source-run
-        name: Resume interrupted local RC download pinned to original sourceRun ID
-        cases:
-          - S-377.10
-        cli:
-          command: "${{ vars.kbBin }}"
-          args:
-            - release
-            - prepare-rc
-            - --version
-            - "${{ vars.rcVersion }}"
-            - --number
-            - "${{ vars.rcNumber }}"
-            - --commit
-            - "${{ vars.sourceCommit }}"
-            - --source-run
-            - "${{ vars.sourceRunId }}"
-            - --json
-        expect:
-          exitCode: 0
-          jsonPath:
-            ok: true
-          noSecret: true
-      - id: stage-oci-promotion-receipt
-        name: Verify stage OCI promotion receipt matches authenticated candidate identity
-        cases:
-          - S-377.11
-        fs:
-          action: assert-contains
-          path: stage-oci-promotion-receipt.json
-          content: "${{ vars.candidateId }}"
 
   - id: platform-uninstall-safety
     name: S-050 Safe V2 platform uninstall confirmation, agent refusal, foreign-entry and project preservation

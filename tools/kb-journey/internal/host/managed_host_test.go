@@ -1765,3 +1765,74 @@ func TestManagedHostRebindsAllWorkspaceFilesAndNpmrc(t *testing.T) {
 		t.Fatalf("source snapshot .npmrc was mutated")
 	}
 }
+
+func TestManagedHostRebindsClonedNodeModulesYAML(t *testing.T) {
+	snap := t.TempDir()
+	active := filepath.Join(snap, "versions", "2.130.0")
+	storeDir := filepath.Join(snap, "state", "package-manager", "pnpm-store")
+	coreCache := filepath.Join(active, ".kb", "v2", "cache", "packages")
+	nmDir := filepath.Join(active, "node_modules")
+	for _, dir := range []string{storeDir, coreCache, nmDir} {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shaCore := strings.Repeat("c", 64)
+	if err := os.WriteFile(filepath.Join(coreCache, shaCore+".tgz"), []byte("core"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	modulesOrig := strings.Join([]string{
+		"storeDir: /old/runner/platform/state/package-manager/pnpm-store/v10",
+		"included:",
+		"  dependencies: true",
+		"virtualStoreDir: .pnpm",
+		"overrides:",
+		"  '@kb-labs/core': file:/old/runner/.kb/v2/cache/packages/" + shaCore + ".tgz",
+		"",
+	}, "\n")
+	modulesPath := filepath.Join(nmDir, ".modules.yaml")
+	if err := os.WriteFile(modulesPath, []byte(modulesOrig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := rebindClonedWorkspaceOverrides(snap, active); err != nil {
+		t.Fatalf("rebindClonedWorkspaceOverrides: %v", err)
+	}
+	got, err := os.ReadFile(modulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realStore, err := filepath.EvalSymlinks(storeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realCache, err := filepath.EvalSymlinks(coreCache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStoreLine := "storeDir: " + filepath.ToSlash(realStore) + "/v10"
+	if !strings.Contains(string(got), wantStoreLine) {
+		t.Fatalf("expected %q in .modules.yaml, got:\n%s", wantStoreLine, string(got))
+	}
+	wantCache := "file:" + filepath.ToSlash(filepath.Join(realCache, shaCore+".tgz"))
+	if !strings.Contains(string(got), wantCache) {
+		t.Fatalf("expected %q in .modules.yaml, got:\n%s", wantCache, string(got))
+	}
+}
+
+func TestBuildManagedEnvMapPrefersInstallBinBeforeCurrentBin(t *testing.T) {
+	installRoot := t.TempDir()
+	binDir := filepath.Join(installRoot, "bin")
+	if err := os.MkdirAll(binDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "kb-create"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := buildManagedEnvMap(installRoot, installRoot, filepath.Join(installRoot, "kb-home"), filepath.Join(installRoot, "xdg"), []int{4301, 4302}, "http://127.0.0.1:4301", "http://127.0.0.1:4302", nil, nil)
+	parts := strings.Split(env["PATH"], string(os.PathListSeparator))
+	wantFirst := filepath.Join(installRoot, "bin")
+	wantSecond := filepath.Join(installRoot, "current", ".kb", "v2", "bin")
+	if len(parts) < 2 || parts[0] != wantFirst || parts[1] != wantSecond {
+		t.Fatalf("PATH order = %v, want [%q, %q, ...]", parts, wantFirst, wantSecond)
+	}
+}

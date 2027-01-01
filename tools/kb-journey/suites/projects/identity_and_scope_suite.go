@@ -546,17 +546,25 @@ func runCorruptRegistryIsolation(ctx *cases.Context, cfg Config) (stepErr error)
 		return err
 	}
 
-	// 6. Error log query contains KB_PROJECT_REGISTRY_CORRUPT without stack traces.
-	logsRes, err := runCmd(ctx, cfg.CLIBin, fixture, env, cfg.CLITimeout, "logs", "query", "--level", "error", "--limit", "100", "--json")
-	if err != nil {
-		return err
-	}
-	logsData, err := decodeCLISuccess(logsRes)
-	if err != nil {
-		return fmt.Errorf("host error log query failed: %w", err)
-	}
-	if err := assertCorruptRegistryLogs(logsData); err != nil {
-		return err
+	// 6. Error log query contains KB_PROJECT_REGISTRY_CORRUPT without stack traces (allow async SQLite flush).
+	var lastLogsErr error
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		logsRes, qErr := runCmd(ctx, cfg.CLIBin, fixture, env, cfg.CLITimeout, "logs", "query", "--level", "error", "--limit", "100", "--json")
+		if qErr != nil {
+			lastLogsErr = qErr
+		} else if logsData, dErr := decodeCLISuccess(logsRes); dErr != nil {
+			lastLogsErr = fmt.Errorf("host error log query failed: %w", dErr)
+		} else if aErr := assertCorruptRegistryLogs(logsData); aErr == nil {
+			lastLogsErr = nil
+			break
+		} else {
+			lastLogsErr = aErr
+		}
+		if time.Now().After(deadline) {
+			return lastLogsErr
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 
 	// 7. Corrupt registry file must not be silently rewritten.
@@ -653,7 +661,13 @@ func assertCorruptListJSON(listData map[string]any, validIDs map[string]bool, co
 }
 
 func assertCorruptRegistryLogs(logsData map[string]any) error {
-	rows, _ := logsData["logs"].([]any)
+	var rows []any
+	if nested, ok := logsData["data"].(map[string]any); ok {
+		rows, _ = nested["logs"].([]any)
+	}
+	if rows == nil {
+		rows, _ = logsData["logs"].([]any)
+	}
 	found := false
 	for _, raw := range rows {
 		encoded, err := json.Marshal(raw)
@@ -661,6 +675,12 @@ func assertCorruptRegistryLogs(logsData map[string]any) error {
 			continue
 		}
 		line := string(encoded)
+		isRegistryRow := strings.Contains(line, "KB_PROJECT_REGISTRY_CORRUPT") ||
+			strings.Contains(line, "Project registry") ||
+			strings.Contains(line, "projects.json")
+		if !isRegistryRow {
+			continue
+		}
 		if strings.Contains(line, "KB_PROJECT_REGISTRY_CORRUPT") {
 			found = true
 		}

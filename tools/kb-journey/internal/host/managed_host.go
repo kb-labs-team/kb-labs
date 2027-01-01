@@ -1266,7 +1266,75 @@ func rebindClonedWorkspaceOverrides(platformRoot, activePlatformRoot string) err
 	if err := rebindClonedPackageJSON(activePlatformRoot, resolveRealCacheRoot); err != nil {
 		return err
 	}
-	return rebindClonedPnpmLock(activePlatformRoot, resolveRealCacheRoot)
+	if err := rebindClonedPnpmLock(activePlatformRoot, resolveRealCacheRoot); err != nil {
+		return err
+	}
+	return rebindClonedNodeModulesYAML(platformRoot, activePlatformRoot, resolveRealCacheRoot)
+}
+
+var pnpmModulesStoreDirRe = regexp.MustCompile(`(?m)^([ \t]*storeDir:[ \t]*)(['"]?)([^'"\r\n]*?state/package-manager/pnpm-store)(/[^'"\r\n]*)?(['"]?[ \t]*)$`)
+
+func rebindClonedNodeModulesYAML(platformRoot, activePlatformRoot string, resolveRealCacheRoot func(string) (string, bool, error)) error {
+	modulesPath := filepath.Join(activePlatformRoot, "node_modules", ".modules.yaml")
+	raw, err := os.ReadFile(modulesPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read %s: %w", modulesPath, err)
+	}
+	content := string(raw)
+	changed := false
+
+	storeCandidate := filepath.Join(platformRoot, "state", "package-manager", "pnpm-store")
+	if realStore, evalErr := filepath.EvalSymlinks(storeCandidate); evalErr == nil {
+		slashed := filepath.ToSlash(realStore)
+		updated := pnpmModulesStoreDirRe.ReplaceAllStringFunc(content, func(line string) string {
+			m := pnpmModulesStoreDirRe.FindStringSubmatch(line)
+			if m == nil {
+				return line
+			}
+			replacement := m[1] + m[2] + slashed + m[4] + m[5]
+			if replacement != line {
+				changed = true
+			}
+			return replacement
+		})
+		content = updated
+	} else if !os.IsNotExist(evalErr) {
+		return fmt.Errorf("resolve cloned pnpm store %s: %w", storeCandidate, evalErr)
+	}
+
+	matches := sealedCacheSpecInlineRe.FindAllStringSubmatchIndex(content, -1)
+	if len(matches) > 0 {
+		var out strings.Builder
+		out.Grow(len(content))
+		cursor := 0
+		for _, idx := range matches {
+			start, end := idx[0], idx[1]
+			cacheKind := content[idx[2]:idx[3]]
+			scope := content[idx[4]:idx[5]]
+			filename := content[idx[6]:idx[7]]
+			rawSpec := content[start:end]
+			rebound, updated, resolveErr := resolveSealedCacheMatch(cacheKind, scope, filename, rawSpec, ".modules.yaml:"+filename, resolveRealCacheRoot)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			out.WriteString(content[cursor:start])
+			out.WriteString(rebound)
+			cursor = end
+			if updated {
+				changed = true
+			}
+		}
+		out.WriteString(content[cursor:])
+		content = out.String()
+	}
+
+	if !changed {
+		return nil
+	}
+	return writeHostFileAtomic(modulesPath, []byte(content), 0o644)
 }
 
 func rebindClonedPnpmWorkspaceYAML(activePlatformRoot string, resolveRealCacheRoot func(string) (string, bool, error)) error {
@@ -1829,10 +1897,10 @@ func buildManagedEnvMap(
 			pathParts = append(pathParts, p)
 		}
 	}
-	pathParts = append(pathParts, filepath.Join(installRoot, "current", ".kb", "v2", "bin"))
 	if _, statErr := os.Stat(filepath.Join(installRoot, "bin", "kb-create")); statErr == nil {
 		pathParts = append(pathParts, filepath.Join(installRoot, "bin"))
 	}
+	pathParts = append(pathParts, filepath.Join(installRoot, "current", ".kb", "v2", "bin"))
 	if sysPath := os.Getenv("PATH"); sysPath != "" {
 		pathParts = append(pathParts, sysPath)
 	}
