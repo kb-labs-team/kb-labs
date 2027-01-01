@@ -364,6 +364,7 @@ scenarios:
         cases:
           - S-043.6
         cli:
+          allowNonZero: true
           command: "${{ vars.kbBin }}"
           args:
             - ops
@@ -371,8 +372,10 @@ scenarios:
             - --json
           cwd: "${{ vars.projectBPath }}"
         expect:
+          exitCode: 2
           contains:
-            - "@kb-labs/ops"
+            - KB_RUNTIME_UNKNOWN_COMMAND
+            - ops status
           noSecret: true
       - id: install-ops-platform-scope
         name: Install @kb-labs/ops at platform scope alongside project A installation

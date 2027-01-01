@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -176,6 +177,7 @@ func runUnregisteredProjectErrors(ctx *cases.Context, cfg Config) error {
 	defer cancel()
 	cmd := exec.CommandContext(cliCtx, cfg.CLIBin, "project", "show", "--json")
 	cmd.Dir = unregDir
+	cmd.Env = mergeEnv(os.Environ(), cfg.Env)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -219,6 +221,8 @@ func runProjectWebSocketAuthGate(ctx *cases.Context, cfg Config) error {
 	}
 	req1.Header.Set("Connection", "Upgrade")
 	req1.Header.Set("Upgrade", "websocket")
+	req1.Header.Set("Sec-WebSocket-Version", "13")
+	req1.Header.Set("Sec-WebSocket-Key", randomWebSocketKey())
 	resp1, err := client.Do(req1)
 	if err != nil {
 		return err
@@ -233,6 +237,8 @@ func runProjectWebSocketAuthGate(ctx *cases.Context, cfg Config) error {
 	}
 	req2.Header.Set("Connection", "Upgrade")
 	req2.Header.Set("Upgrade", "websocket")
+	req2.Header.Set("Sec-WebSocket-Version", "13")
+	req2.Header.Set("Sec-WebSocket-Key", randomWebSocketKey())
 	req2.Header.Set("Authorization", "Bearer unauthorized-readonly-token")
 	resp2, err := client.Do(req2)
 	if err != nil {
@@ -1219,6 +1225,12 @@ func truncateOutput(s string) string {
 		return trimmed[len(trimmed)-500:]
 	}
 	return trimmed
+}
+
+func randomWebSocketKey() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return base64.StdEncoding.EncodeToString(b[:])
 }
 
 func baseContext(ctx context.Context) context.Context {

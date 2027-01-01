@@ -109,9 +109,9 @@ scenarios:
         expect:
           status: 200
           contains:
-            - "${{ vars.markerA }}"
+            - "${{ vars.runAId }}"
           notContains:
-            - "${{ vars.markerB }}"
+            - "${{ vars.runBId }}"
           noSecret: true
       - id: workflow-run-a
         name: Inspect Project A workflow run history via project-scoped endpoint
@@ -145,9 +145,9 @@ scenarios:
         expect:
           status: 200
           contains:
-            - "${{ vars.markerB }}"
+            - "${{ vars.runBId }}"
           notContains:
-            - "${{ vars.markerA }}"
+            - "${{ vars.runAId }}"
           noSecret: true
       - id: workflow-run-b
         name: Inspect Project B workflow run history and confirm A run ID is absent
@@ -180,9 +180,9 @@ scenarios:
         expect:
           status: 200
           contains:
-            - "${{ vars.markerA }}"
+            - "${{ vars.runAId }}"
           notContains:
-            - "${{ vars.markerB }}"
+            - "${{ vars.runBId }}"
           noSecret: true
 
   - id: project-plugin-settings-precedence

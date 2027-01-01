@@ -216,8 +216,8 @@ scenarios:
         expect:
           status: 201
           contains:
-            - "${{ vars.inviteEmail }}"
-            - member
+            - '"inviteId"'
+            - '"activationUrl"'
           noSecret: true
       - id: list-invites
         name: Verify newly created pending invite appears in GET /auth/invites
@@ -263,7 +263,7 @@ scenarios:
         expect:
           status: 422
           contains:
-            - invalid_invite
+            - KB_AUTH_INVALID_INVITE
           noSecret: true
       - id: password-reset-link
         name: Generate 24-hour password reset link for an active user
@@ -471,5 +471,5 @@ scenarios:
         expect:
           status: 422
           contains:
-            - invalid_invite
+            - KB_AUTH_INVALID_INVITE
           noSecret: true

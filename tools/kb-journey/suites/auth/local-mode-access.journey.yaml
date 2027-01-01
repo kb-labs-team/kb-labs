@@ -55,7 +55,7 @@ scenarios:
         expect:
           exitCode: 0
           jsonPath:
-            "data.sessions[0].authenticated": false
+            "data.sessions.0.authenticated": false
           noSecret: true
       - id: allowlist-login-help
         name: Confirm kb auth login --help succeeds with empty HOME and no session
@@ -89,7 +89,7 @@ scenarios:
         expect:
           exitCode: 0
           jsonPath:
-            "data.sessions[0].authenticated": false
+            "data.sessions.0.authenticated": false
           noSecret: true
       - id: allowlist-version
         name: Confirm kb version succeeds without a session
