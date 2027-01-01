@@ -61,20 +61,6 @@ func TestLLMFixtureToolCallsAndFollowUp(t *testing.T) {
 }
 
 func TestLoopbackReleaseAndWebhookFixtures(t *testing.T) {
-	stage, err := StartStageFixture("cand-123", "abc123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = stage.Close() }()
-	sr, err := http.Get(stage.URL + "/health")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sr.Body.Close()
-	if sr.StatusCode != http.StatusOK {
-		t.Fatalf("stage /health = %d", sr.StatusCode)
-	}
-
 	missing, err := StartMissingRegistryFixture()
 	if err != nil {
 		t.Fatal(err)

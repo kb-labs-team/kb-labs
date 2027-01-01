@@ -14,19 +14,19 @@ import (
 var healthEndpointPathRE = regexp.MustCompile(`/(health|healthz|ready|readyz|live|livez|ping|metrics)$`)
 
 var trivialContainsTokens = map[string]bool{
-	"error":  true,
-	"ok":     true,
-	"status": true,
+	"data":     true,
+	"error":    true,
+	"grants":   true,
+	"ok":       true,
+	"packages": true,
+	"slots":    true,
+	"status":   true,
 }
 
-// Temporary narrow exemptions for files owned by concurrent PR W or endpoints
-// whose documented 200 contract is literally {"ok":true} with Set-Cookie headers.
-// Remove each entry as soon as the owning step/contract carries richer payload data.
+// Narrow exemption for endpoints whose documented 200 contract is literally
+// {"ok":true} with Set-Cookie headers.
 var bareEnvelopePendingAllowlist = map[string]string{
-	"auth/access-and-invites.journey.yaml::invite-activation-flow::activate-with-valid-password":                                    "POST /auth/activate returns {\"ok\":true} with session Set-Cookie headers",
-	"installer/lifecycle-and-boundaries.journey.yaml::local-component-selection-and-sqlite-probe::install-from-config":                "owned by concurrent PR W (do not edit in PR X)",
-	"installer/lifecycle-and-boundaries.journey.yaml::platform-marketplace-release-boundaries::release-plan-platform":                 "owned by concurrent PR W (do not edit in PR X)",
-	"installer/lifecycle-and-boundaries.journey.yaml::platform-marketplace-release-boundaries::update-tampered-default-preserves-active": "owned by concurrent PR W (do not edit in PR X)",
+	"auth/access-and-invites.journey.yaml::invite-activation-flow::activate-with-valid-password": "POST /auth/activate returns {\"ok\":true} with session Set-Cookie headers",
 }
 
 func isTrivialContainsToken(raw string) bool {
@@ -205,8 +205,27 @@ func TestJourneySpecsHaveStrongClaimedAssertions(t *testing.T) {
 				if st.Playwright != nil || st.PTY != nil || st.FS != nil || st.Logs != nil || st.Git != nil {
 					continue
 				}
-				// Negative exit-code / non-2xx checks (e.g. 401/403/404/409) are intentional assertions.
+				// Non-HEAD HTTP 4xx/5xx and CLI allowNonZero steps must assert concrete
+				// behavioral/error-code signals instead of only status/exitCode.
+				// HTTP 3xx redirects remain exempt until expect.headers is supported.
+				allowNonZero, _ := st.CLI["allowNonZero"].(bool)
 				if isNegativeExpectation(st.Expect) {
+					httpStatus, _ := st.Expect["status"].(int)
+					httpMethod, _ := st.HTTP["method"].(string)
+					isHead := strings.EqualFold(strings.TrimSpace(httpMethod), "HEAD")
+					isHTTP4xx5xx := st.HTTP != nil && httpStatus >= 400 && !isHead
+					if !isHTTP4xx5xx && !allowNonZero {
+						continue
+					}
+					if !hasBehavioralAssertion(st.Expect) {
+						violations = append(violations, relPath+"::"+sc.ID+"::"+st.ID+": claimed negative step lacks behavioral/error-code assertion (cases="+strings.Join(st.Cases, ",")+")")
+					}
+					continue
+				}
+				if allowNonZero {
+					if !hasBehavioralAssertion(st.Expect) {
+						violations = append(violations, relPath+"::"+sc.ID+"::"+st.ID+": claimed CLI allowNonZero step lacks behavioral/error-code assertion (cases="+strings.Join(st.Cases, ",")+")")
+					}
 					continue
 				}
 				// Fail if a claimed HTTP step targets a bare health/ready/live/ping/metrics endpoint.

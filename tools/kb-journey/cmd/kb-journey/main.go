@@ -1180,21 +1180,21 @@ func newRunCommand() *cobra.Command {
 							return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to seed legacy-queued-run for workflows-resilience (S-198.20).", diag.WithCause(err.Error()))
 						}
 						if _, err := runManagedCLI(cmd.Context(), managed, hostEnv, pDir, "workflow", "run", "--workflow-id=journey-hello", "--json"); err != nil {
-							writeJourneyWarn(cmd.ErrOrStderr(), "seed workflow run for workflows-resilience failed: %v", err)
+							return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to seed workflow run for workflows-resilience.", diag.WithCause(err.Error()))
 						}
 					}
 				}
 				if suiteName == "activity" {
 					if pDir := lookupSuiteEnv(hostEnv, "KB_JOURNEY_PROJECT_DIR"); pDir != "" {
 						if err := buildAndLinkActivityFixture(cmd.Context(), managed, hostEnv, workspaceRoot, pDir); err != nil {
-							writeJourneyWarn(cmd.ErrOrStderr(), "link activity-publisher fixture failed: %v", err)
+							return diag.Wrap(err, "KB_RUNTIME_UNEXPECTED", "Failed to link activity-publisher fixture.", diag.WithCause(err.Error()))
 						}
 					}
 				}
 				if suiteName == "installer-p0-core" && workspaceRoot != "" {
 					cleanups, seedErr := seedInstallerFixtureFiles(workspaceRoot, managed.WorkDir, hostEnv)
 					if seedErr != nil {
-						writeJourneyWarn(cmd.ErrOrStderr(), "seed installer fixture files for %s failed: %v", suiteName, seedErr)
+						return diag.Wrap(seedErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to seed installer fixture files for %s.", suiteName), diag.WithCause(seedErr.Error()))
 					}
 					for _, fn := range cleanups {
 						defer fn()
@@ -1211,14 +1211,13 @@ func newRunCommand() *cobra.Command {
 					if lookupSuiteEnv(hostEnv, mcpTokenKey) == "" || lookupSuiteEnv(hostEnv, "KB_JOURNEY_ADMIN_TOKEN") == "" {
 						tok, tErr := mintLocalMCPToken(cmd.Context(), effectiveBaseURL, "journey-go-suite-"+suiteName)
 						if tErr != nil {
-							writeJourneyWarn(cmd.ErrOrStderr(), "mint local MCP token for %s failed: %v", suiteName, tErr)
-						} else {
-							if lookupSuiteEnv(hostEnv, mcpTokenKey) == "" {
-								hostEnv[mcpTokenKey] = tok
-							}
-							if lookupSuiteEnv(hostEnv, "KB_JOURNEY_ADMIN_TOKEN") == "" {
-								hostEnv["KB_JOURNEY_ADMIN_TOKEN"] = tok
-							}
+							return diag.Wrap(tErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to mint local MCP token for %s.", suiteName), diag.WithCause(tErr.Error()))
+						}
+						if lookupSuiteEnv(hostEnv, mcpTokenKey) == "" {
+							hostEnv[mcpTokenKey] = tok
+						}
+						if lookupSuiteEnv(hostEnv, "KB_JOURNEY_ADMIN_TOKEN") == "" {
+							hostEnv["KB_JOURNEY_ADMIN_TOKEN"] = tok
 						}
 					}
 				}
@@ -1640,10 +1639,6 @@ func runShardSpecIsolated(
 		extraFixtureEnv["KB_RC_VERSION"] = rcVersion
 		extraFixtureEnv["KB_SOURCE_COMMIT"] = srcCommit
 		extraFixtureEnv["KB_ROLLBACK_SNAPSHOT_ID"] = rollbackSnapID
-		if stageFx, err := host.StartStageFixture(candID, srcCommit); err == nil {
-			defer func() { _ = stageFx.Close() }()
-			extraFixtureEnv["KB_STAGE_URL"] = stageFx.URL
-		}
 		upstreamReg := lookupSuiteEnv(provisionEnv, "KB_TEST_REGISTRY_URL")
 		if upstreamReg == "" {
 			upstreamReg = strings.TrimSpace(os.Getenv("KB_TEST_REGISTRY_URL"))
@@ -1726,7 +1721,7 @@ func runShardSpecIsolated(
 				defer func() { _ = binFx.Close() }()
 				extraFixtureEnv["KB_CREATE_DOWNLOAD_BASE_URL"] = binFx.URL
 			} else {
-				writeJourneyWarn(opts.ErrOut, "start staged binary fixture for %s failed: %v", loadedSpec.Name, bErr)
+				return nil, diag.Wrap(bErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to start staged binary fixture for spec %q.", loadedSpec.Name), diag.WithCause(bErr.Error()))
 			}
 		}
 	}
@@ -1816,12 +1811,12 @@ func runShardSpecIsolated(
 	if needsSecured && specBaseURL != "" {
 		if kbHome := lookupSuiteEnv(specEnv, "KB_HOME"); kbHome != "" {
 			if authErr := host.AuthenticateCLISession(ctx, specBaseURL, kbHome, "admin@kb-labs.local", ownerPass); authErr != nil {
-				writeJourneyWarn(opts.ErrOut, "AuthenticateCLISession for %s: %v", loadedSpec.Name, authErr)
+				return nil, diag.Wrap(authErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to authenticate admin CLI session for spec %q.", loadedSpec.Name), diag.WithCause(authErr.Error()))
 			}
 		}
 		seedRes, seedErr := host.SeedSecuredAuthFixtures(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, memberPass, activatePass)
 		if seedErr != nil {
-			writeJourneyWarn(opts.ErrOut, "SeedSecuredAuthFixtures for %s: %v", loadedSpec.Name, seedErr)
+			return nil, diag.Wrap(seedErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to seed secured auth fixtures for spec %q.", loadedSpec.Name), diag.WithCause(seedErr.Error()))
 		}
 		if seedRes.MemberUserID != "" {
 			specEnv["KB_JOURNEY_MEMBER_USER_ID"] = seedRes.MemberUserID
@@ -1848,10 +1843,9 @@ func runShardSpecIsolated(
 			memberKBHome := filepath.Join(specManaged.WorkDir, "member-kb-home")
 			if mkErr := os.MkdirAll(memberKBHome, 0o750); mkErr == nil {
 				if authErr := host.AuthenticateCLISession(ctx, specBaseURL, memberKBHome, "member@kb-labs.local", memberPass); authErr != nil {
-					writeJourneyWarn(opts.ErrOut, "AuthenticateCLISession(member) for %s: %v", loadedSpec.Name, authErr)
-				} else {
-					specEnv["KB_JOURNEY_MEMBER_KB_HOME"] = memberKBHome
+					return nil, diag.Wrap(authErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to authenticate member CLI session for spec %q.", loadedSpec.Name), diag.WithCause(authErr.Error()))
 				}
+				specEnv["KB_JOURNEY_MEMBER_KB_HOME"] = memberKBHome
 			}
 		}
 	}
@@ -1953,7 +1947,7 @@ func runShardSpecIsolated(
 							specEnv["KB_JOURNEY_RUN_A_ID"] = rid
 						}
 					} else {
-						writeJourneyWarn(opts.ErrOut, "seed workflow run A for %s failed: %v", loadedSpec.Name, rErr)
+						return nil, diag.Wrap(rErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to seed workflow run A for spec %q.", loadedSpec.Name), diag.WithCause(rErr.Error()))
 					}
 				}
 			}
@@ -1966,7 +1960,7 @@ func runShardSpecIsolated(
 					if _, iErr := runManagedCLI(ctx, specManaged, specEnv, projADir, "marketplace", "install", "@kb-labs/commit", "--scope", "project", "--json"); iErr == nil {
 						specEnv["KB_JOURNEY_SECOND_PLUGIN_ID"] = "@kb-labs/commit"
 					} else {
-						writeJourneyWarn(opts.ErrOut, "seed second plugin for %s failed: %v", loadedSpec.Name, iErr)
+						return nil, diag.Wrap(iErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to seed second plugin for spec %q.", loadedSpec.Name), diag.WithCause(iErr.Error()))
 					}
 				}
 			}
@@ -2043,11 +2037,11 @@ func runShardSpecIsolated(
 				if failDir, failID, fErr := host.CreateLocalFailingPlugin(specManaged.WorkDir); fErr == nil {
 					if _, lErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "install", failDir, "--scope", "platform", "--json"); lErr == nil {
 						if _, tErr := runManagedCLI(ctx, specManaged, specEnv, specManaged.PlatformRoot, "marketplace", "trust", "grant", failID, "--scope", "platform", "--json"); tErr != nil {
-							writeJourneyWarn(opts.ErrOut, "trust grant %s for %s failed: %v", failID, loadedSpec.Name, tErr)
+							return nil, diag.Wrap(tErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to trust grant failing plugin %s for spec %q.", failID, loadedSpec.Name), diag.WithCause(tErr.Error()))
 						}
 						specEnv["KB_JOURNEY_FAILING_PLUGIN_ID"] = failID
 					} else {
-						writeJourneyWarn(opts.ErrOut, "install failing plugin %s for %s failed: %v", failID, loadedSpec.Name, lErr)
+						return nil, diag.Wrap(lErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to install failing plugin %s for spec %q.", failID, loadedSpec.Name), diag.WithCause(lErr.Error()))
 					}
 				}
 			}
@@ -2112,7 +2106,7 @@ func runShardSpecIsolated(
 	if loadedSpec.Name == "installer-lifecycle-and-boundaries" && opts.WorkspaceRoot != "" {
 		cleanups, seedErr := seedInstallerFixtureFiles(opts.WorkspaceRoot, specManaged.WorkDir, specEnv)
 		if seedErr != nil {
-			writeJourneyWarn(opts.ErrOut, "seed installer fixture files failed: %v", seedErr)
+			return nil, diag.Wrap(seedErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to seed installer fixture files for spec %q.", loadedSpec.Name), diag.WithCause(seedErr.Error()))
 		}
 		for _, fn := range cleanups {
 			defer fn()
@@ -2733,17 +2727,6 @@ func builtinSuiteAllowsCandidateNpmOnly(name string) bool {
 	default:
 		return false
 	}
-}
-
-// specRequiresTrustedRegistry reports whether a Journey spec explicitly
-// exercises Marketplace Registry install or catalog endpoints and therefore
-// must retain its configured Registry source even when provisioned from a
-// candidate npm-fixture snapshot.
-func writeJourneyWarn(w io.Writer, format string, args ...any) {
-	if w == nil {
-		return
-	}
-	_, _ = fmt.Fprintf(w, "[kb-journey] warn: "+format+"\n", args...)
 }
 
 func installJourneyWorkflowCommandFixture(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string, projectDir string) error {

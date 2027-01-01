@@ -180,7 +180,7 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - '"data"'
+            - '"data":['
           notContains:
             - KB_AUTH_REQUIRED
           jsonPath:
@@ -200,7 +200,7 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - '"packages"'
+            - '"packages":['
           notContains:
             - KB_AUTH_REQUIRED
           jsonPath:

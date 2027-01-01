@@ -313,6 +313,9 @@ scenarios:
             Authorization: "Bearer ${{ steps.vasya-login.out.token }}"
         expect:
           status: 403
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_FORBIDDEN
           noSecret: true
       - id: plugin-execute-terminal
         name: Invoke plugin via POST /api/v1/execute on project-alpha
@@ -579,6 +582,9 @@ scenarios:
           useAuth: false
         expect:
           status: 401
+          jsonPath:
+            ok: false
+            error.code: KB_AUTH_REQUIRED
           noSecret: true
       - id: users-read-only-login
         name: Authenticate user holding users:read only without audit:read or logs:read

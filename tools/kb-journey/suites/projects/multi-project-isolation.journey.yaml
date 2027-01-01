@@ -660,8 +660,13 @@ scenarios:
           cwd: "${{ vars.outsideDir }}"
         expect:
           exitCode: 0
+          contains:
+            - '"project"'
+            - '"id"'
+            - project-c
           jsonPath:
             ok: true
+            "data.project.name": project-c
           noSecret: true
       - id: assert-project-c-data-preserved
         name: Verify project C folder and .kb sentinel file remain after removal
@@ -717,8 +722,13 @@ scenarios:
           cwd: "${{ vars.outsideDir }}"
         expect:
           exitCode: 0
+          contains:
+            - '"project"'
+            - '"id"'
+            - health-project
           jsonPath:
             ok: true
+            "data.project.name": health-project
           noSecret: true
       - id: lookup-host-project
         name: Verify Host registry endpoint returns registered project identity and path
