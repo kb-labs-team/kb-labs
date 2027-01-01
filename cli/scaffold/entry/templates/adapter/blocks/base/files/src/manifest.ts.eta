@@ -1,4 +1,4 @@
-import { defineAdapterManifest } from '@kb-labs/sdk/adapters';
+import type { AdapterManifest } from '@kb-labs/sdk/adapters';
 
 /**
  * AdapterManifest for <%= it.name %>.
@@ -12,7 +12,7 @@ import { defineAdapterManifest } from '@kb-labs/sdk/adapters';
  *  - "extension" — third-party or in-project, opt-in via config
  *  - "proxy"     — forwards calls to a remote runtime
  */
-export const manifest = defineAdapterManifest({
+export const manifest: AdapterManifest = {
   schema: 'kb.adapter/1',
   manifestVersion: '1.0.0',
   id: '<%= it.pluginId %>',
@@ -21,4 +21,4 @@ export const manifest = defineAdapterManifest({
   type: 'extension',
   implements: 'ILLM',
   networkRequired: true,
-});
+};

@@ -1,4 +1,4 @@
-import { defineCommand, handleError, useLoader, type CLIInput, type PluginCommandContextV3 } from '@kb-labs/sdk';
+import { defineCommand, handleError, useLoader, useLogger, type CLIInput, type PluginCommandContextV3 } from '@kb-labs/sdk';
 import type { CommandResult } from '@kb-labs/sdk';
 import { type IndexFlags, type IndexResponse } from '../../contracts/index.js';
 import { type IngestProgress } from '../../core/index.js';
@@ -58,6 +58,12 @@ export default defineCommand<unknown, CLIInput<IndexFlags>, IndexResponse>({
         }
         return res;
       } catch (err) {
+        const error = err instanceof Error ? err : new Error(String(err));
+        useLogger()?.error('mind index update failed', error, {
+          error: error.message,
+          ...(err !== null && typeof err === 'object' && 'code' in err ? { code: String((err as { code?: unknown }).code) } : {}),
+          indexId: flags.index ?? 'default',
+        });
         return handleError(err);
       }
     },

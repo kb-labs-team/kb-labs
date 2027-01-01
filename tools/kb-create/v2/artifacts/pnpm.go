@@ -986,16 +986,17 @@ func (p Pnpm) run(command string, specs ...string) error {
 	if p.config.PackageManagerRoot != "" {
 		args = append(args, "--store-dir="+contracts.PackageManagerPnpmStoreDirectory(p.config.PackageManagerRoot))
 	}
-	if p.config.Offline {
+	if p.config.Offline && command != "remove" {
 		args = append(args, "--offline")
 	}
-	// remove works exclusively on the already-installed lockfile. Rechecking
-	// minimum release age here rejects freshly published canary entries even
-	// though no package is being fetched, which prevents an otherwise safe
-	// uninstall. Keep the policy intact for install/restore; bypass it only
-	// for this local cleanup operation.
+	// remove works exclusively on the already-installed lockfile. pnpm remove
+	// does not accept the bare --offline flag, so pass --config.offline=true to
+	// keep uninstall offline instead of hitting an unreachable registry.
+	// Rechecking minimum release age here also rejects freshly published canary
+	// entries even though no package is being fetched; bypass it only for this
+	// local cleanup operation.
 	if command == "remove" {
-		args = append(args, "--config.minimumReleaseAge=0")
+		args = append(args, "--config.offline=true", "--config.minimumReleaseAge=0")
 	}
 	args = append(args, specs...)
 	runner := p.config.Runner
@@ -1023,16 +1024,21 @@ func (p Pnpm) run(command string, specs ...string) error {
 		var commandFailure *externalCommandFailure
 		if errors.As(err, &commandFailure) {
 			cause := fmt.Errorf("pnpm %s exact artifacts: %w", command, err)
-			if stderrTail := strings.TrimSpace(commandFailure.stderrTail); stderrTail != "" {
-				cause = fmt.Errorf("%w; pnpm stderr tail: %s", cause, stderrTail)
+			if rawStderrTail := strings.TrimSpace(commandFailure.stderrTail); rawStderrTail != "" {
+				cause = fmt.Errorf("%w; pnpm stderr tail: %s", cause, rawStderrTail)
+			}
+			stderrTail := packageManagerStderrTail(commandFailure.stderrTail, commandFailure.stdoutOmitted, commandFailure.stderrOmitted)
+			humanMessage := "The package manager could not apply the exact artifacts."
+			if command == "remove" && strings.TrimSpace(stderrTail) != "" {
+				humanMessage = fmt.Sprintf("The package manager could not remove the exact artifacts: %s", stderrTail)
 			}
 			failure := contracts.NewDiag(contracts.CodeApplyFailed,
-				"The package manager could not apply the exact artifacts.",
+				humanMessage,
 				"Read the installer log and fix the reported pnpm failure, then rerun `kb-create install`.",
 				cause)
 			failure.Meta = map[string]any{
 				"packageManagerExitCode":   fmt.Sprint(commandFailure.exitCode),
-				"packageManagerStderrTail": packageManagerStderrTail(commandFailure.stderrTail, commandFailure.stdoutOmitted, commandFailure.stderrOmitted),
+				"packageManagerStderrTail": stderrTail,
 			}
 			return failure
 		}

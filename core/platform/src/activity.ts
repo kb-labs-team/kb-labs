@@ -414,14 +414,7 @@ export class ActivityService {
           if (TERMINAL.has(status) && !record.endedAt) { record.endedAt = timestamp; }
         }
         if (!TERMINAL.has(previous) && TERMINAL.has(record.status)) {
-          const requests = await tx.find<Row>(COLLECTION, { scope, category: 'record', recordType: 'interaction' });
-          for (const row of requests) {
-            const request = row.value as ActivityInteraction;
-            if (request.activityId !== record.id || request.status !== 'open') { continue; }
-            request.status = 'expired';
-            request.version++;
-            await this.saveRecord(tx, scope, meta, request, 'interaction.expired');
-          }
+          await this.expireOpenInteractionsForTree(tx, scope, meta, record.id);
         }
         if (patch.title !== undefined) { record.title = text(patch.title, 'title'); }
         if (patch.summary !== undefined) { record.summary = text(patch.summary, 'summary'); }
@@ -490,6 +483,9 @@ export class ActivityService {
         }
         if (request.status !== 'open') { return fail('CONFLICT', 'Request has already been resolved.', 'Read its current state.'); }
         checkVersion(request.version);
+        if (await this.hasTerminalAncestor(tx, scope, request.activityId)) {
+          return fail('CONFLICT', 'Activity is already terminal.', 'Read its current state.');
+        }
         if (request.expiresAt && Date.parse(request.expiresAt) <= this.now()) {
           request.status = 'expired'; request.version++;
           await this.saveRecord(tx, scope, meta, request, 'interaction.expired');
@@ -573,6 +569,43 @@ export class ActivityService {
     validate(request.inputSchema, answer, 'answer');
   }
 
+  private async hasTerminalAncestor(tx: IDocumentTransaction, scope: string, activityId: string): Promise<boolean> {
+    const visited = new Set<string>();
+    let currentId: string | undefined = activityId;
+    while (currentId && !visited.has(currentId)) {
+      visited.add(currentId);
+      const row = await this.find(tx, scope, 'record:' + currentId);
+      if (!row) { return false; }
+      const record = row.value as ActivityVisibleRecord;
+      if (record.recordType !== 'activity') { return false; }
+      if (TERMINAL.has(record.status)) { return true; }
+      currentId = record.parentId;
+    }
+    return false;
+  }
+  private async expireOpenInteractionsForTree(tx: IDocumentTransaction, scope: string, meta: Meta, rootActivityId: string): Promise<void> {
+    const affectedIds = new Set<string>([rootActivityId]);
+    const activities = await tx.find<Row>(COLLECTION, { scope, category: 'record', recordType: 'activity' });
+    let added = true;
+    while (added) {
+      added = false;
+      for (const row of activities) {
+        const record = row.value as ActivityRecord;
+        if (record.parentId && affectedIds.has(record.parentId) && !affectedIds.has(record.id)) {
+          affectedIds.add(record.id);
+          added = true;
+        }
+      }
+    }
+    const requests = await tx.find<Row>(COLLECTION, { scope, category: 'record', recordType: 'interaction' });
+    for (const row of requests) {
+      const request = row.value as ActivityInteraction;
+      if (!affectedIds.has(request.activityId) || request.status !== 'open') { continue; }
+      request.status = 'expired';
+      request.version++;
+      await this.saveRecord(tx, scope, meta, request, 'interaction.expired');
+    }
+  }
   private async audit(tx: IDocumentTransaction, scope: string, ctx: ActivityContext, id: string, action: string, outcome: string): Promise<void> {
     await this.insert(tx, scope, 'audit:' + randomUUID(), 'audit', { actorId: ctx.actorId, recordId: id, action, outcome, timestamp: iso(this.now()) });
   }
@@ -858,6 +891,9 @@ export class ActivityService {
               record.updatedAt = timestamp;
               if (TERMINAL.has(record.status)) { record.endedAt = timestamp; }
               await this.saveRecord(tx, scope, meta, record, 'activity.' + record.status);
+              if (TERMINAL.has(record.status)) {
+                await this.expireOpenInteractionsForTree(tx, scope, meta, record.id);
+              }
               await this.notify(tx, scope, record, 'activity.' + record.status);
             }
           }
