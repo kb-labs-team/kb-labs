@@ -151,8 +151,6 @@ scenarios:
           noSecret: true
       - id: uninstall-commit
         name: Uninstall @kb-labs/commit from the project
-        cases:
-          - S-192.4
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -197,4 +195,7 @@ scenarios:
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/commit/status"
         expect:
           status: 200
+          contains:
+            - hasPlan
+            - planStatus
           noSecret: true

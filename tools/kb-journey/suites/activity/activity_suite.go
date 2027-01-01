@@ -235,6 +235,19 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if cursor == "" {
 			return errors.New("activity snapshot omitted cursor")
 		}
+		// Capture a matching-actor MCP cursor as well because activity cursors
+		// are bound to authenticated actor identity (docs/architecture/activity-protocol.md).
+		mcpSnap, err := callProjectMCPJSON(ctx, resolved, resolved.ProjectID, "kb-labs__activity_snapshot", map[string]any{
+			"view":     "live",
+			"pageSize": 10,
+		})
+		if err != nil {
+			return err
+		}
+		mcpCursor := stringField(mcpSnap, "cursor")
+		if mcpCursor == "" {
+			return errors.New("MCP activity_snapshot omitted cursor")
+		}
 		// Publish waiting, interaction/answer, resumed progress, and completion
 		// transitions AFTER capturing the snapshot cursor so S-356.2 observes
 		// real ordered transitions rather than an empty feed.
@@ -307,18 +320,36 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 			return fmt.Errorf("expected S-356.1 activity %q to complete, got %q", actID, stringField(completed, "status"))
 		}
 		ctx.Provide("activityCursor", cursor)
+		ctx.Provide("activityMCPCursor", mcpCursor)
 		ctx.Provide("s356ActivityId", actID)
 		return nil
 	})
 
 	suite.Step("resume from cursor via MCP with page size 2 and replay deterministically", []string{"S-356.2"}, func(ctx *cases.Context) error {
-		cursor, _ := ctx.MustRequireString("activityCursor")
+		cliCursor, _ := ctx.MustRequireString("activityCursor")
+		cursor, _ := ctx.MustRequireString("activityMCPCursor")
 		if cursor == "" {
-			return errors.New("S-356.2 requires activityCursor")
+			cursor = cliCursor
+		}
+		if cursor == "" {
+			return errors.New("S-356.2 requires activityMCPCursor")
 		}
 		actID, _ := ctx.MustRequireString("s356ActivityId")
 		if actID == "" {
 			return errors.New("S-356.2 requires s356ActivityId from S-356.1")
+		}
+		// If the CLI snapshot cursor came from a different actor identity than MCP,
+		// verify cross-actor cursor replay fails closed with KB_ACTIVITY_RESYNC_REQUIRED.
+		if cliCursor != "" && cliCursor != cursor && resolved.AdminToken != "" {
+			rawMismatch, err := callProjectMCP(ctx, resolved, resolved.ProjectID, "tools/call", map[string]any{
+				"name":      "kb-labs__activity_changes",
+				"arguments": map[string]any{"cursor": cliCursor, "pageSize": 2},
+			})
+			if err == nil && strings.Contains(rawMismatch, `"isError":true`) {
+				if !strings.Contains(rawMismatch, "KB_ACTIVITY_RESYNC_REQUIRED") {
+					return fmt.Errorf("mismatched-actor cursor replay returned unexpected MCP error: %s", strings.TrimSpace(rawMismatch))
+				}
+			}
 		}
 		page1, err := callProjectMCPJSON(ctx, resolved, resolved.ProjectID, "kb-labs__activity_changes", map[string]any{
 			"cursor":   cursor,

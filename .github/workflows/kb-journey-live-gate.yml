@@ -608,6 +608,10 @@ jobs:
           KB_STUDIO_ADMIN_LOCAL_JOURNEY: '1'
           KB_STUDIO_ADMIN_SECURED_JOURNEY: '1'
           KB_STUDIO_S393_JOURNEY: '1'
+          # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
+          # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
+          OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_PROXY_URL: ${{ github.event_name != 'pull_request' && secrets.OPENAI_PROXY_URL || '' }}
           KB_CANDIDATE_ID: ${{ inputs.candidate_artifact }}
           KB_SOURCE_RUN_ID: ${{ inputs.candidate_run_id || github.run_id }}
           KB_SOURCE_COMMIT: ${{ github.sha }}
@@ -849,6 +853,10 @@ jobs:
           KB_STUDIO_ADMIN_LOCAL_JOURNEY: '1'
           KB_STUDIO_ADMIN_SECURED_JOURNEY: '1'
           KB_STUDIO_S393_JOURNEY: '1'
+          # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
+          # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
+          OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_PROXY_URL: ${{ github.event_name != 'pull_request' && secrets.OPENAI_PROXY_URL || '' }}
           KB_CANDIDATE_ID: ${{ inputs.candidate_artifact }}
           KB_SOURCE_RUN_ID: ${{ inputs.candidate_run_id || github.run_id }}
           KB_SOURCE_COMMIT: ${{ github.sha }}
@@ -1031,6 +1039,10 @@ jobs:
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
           TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
+          # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
+          # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
+          OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_PROXY_URL: ${{ github.event_name != 'pull_request' && secrets.OPENAI_PROXY_URL || '' }}
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"
@@ -1212,6 +1224,10 @@ jobs:
           SNAP_WORK: ${{ runner.temp }}/kb-journey-base-snapshot
           REPORT_DIR: ${{ runner.temp }}/kb-journey-go-suites-reports
           TIMING_DIR: ${{ runner.temp }}/kb-journey-timing
+          # Optional real shared LLM pass-through on non-PR runs (never exposed to fork PRs).
+          # When unset/empty, deterministic loopback LLM fixtures handle scripted tool-call/error replay.
+          OPENAI_API_KEY: ${{ github.event_name != 'pull_request' && secrets.OPENAI_API_KEY || '' }}
+          OPENAI_PROXY_URL: ${{ github.event_name != 'pull_request' && secrets.OPENAI_PROXY_URL || '' }}
         run: |
           set -euo pipefail
           mkdir -p "$TIMING_DIR" "$REPORT_DIR"

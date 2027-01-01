@@ -327,6 +327,8 @@ scenarios:
           cwd: "${{ vars.projectAPath }}"
         expect:
           exitCode: 0
+          contains:
+            - ops
           noSecret: true
       - id: reject-commit-in-a
         name: Verify project B's Commit command does not resolve in project A
@@ -358,6 +360,8 @@ scenarios:
           cwd: "${{ vars.projectBPath }}"
         expect:
           exitCode: 0
+          contains:
+            - commit
           noSecret: true
       - id: reject-ops-in-b
         name: Verify project A's Ops command does not resolve in project B
@@ -427,6 +431,8 @@ scenarios:
           cwd: "${{ vars.projectAPath }}"
         expect:
           exitCode: 0
+          contains:
+            - ops
           noSecret: true
 
   - id: project-registry-cli-lifecycle
@@ -722,31 +728,36 @@ scenarios:
           jsonPath:
             ok: true
           noSecret: true
-      - id: project-rest-health
-        name: Verify project-scoped REST health route returns HTTP 200 ok envelope
+      - id: project-rest-isolation
+        name: Verify project-scoped REST workflow route isolates the registered project and returns ok envelope
         cases:
           - S-124.11
           - S-124.13
         http:
           method: GET
-          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-health-project.out.projectId }}/rest/health"
+          url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register-health-project.out.projectId }}/workflow/workflows"
         expect:
           status: 200
           jsonPath:
             ok: true
+          notContains:
+            - project-a
+            - project-b
           noSecret: true
-      - id: host-health-ready
-        name: Verify Host health reports the registered project runtime as ready
+      - id: host-project-isolation-list
+        name: Verify Host project registry lists registered health project with ready identity distinct from sibling projects
         cases:
           - S-124.13
         http:
           method: GET
-          url: "${{ vars.baseUrl }}/health"
+          url: "${{ vars.baseUrl }}/api/v1/projects"
         expect:
           status: 200
+          jsonPath:
+            ok: true
           contains:
             - "${{ steps.register-health-project.out.projectId }}"
-            - ready
+            - health-project
           noSecret: true
 
   - id: current-project-config-and-mcp-context
@@ -758,8 +769,6 @@ scenarios:
     steps:
       - id: install-commit-in-a
         name: Install @kb-labs/commit in project A for config provenance check
-        cases:
-          - S-196.3
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -775,8 +784,6 @@ scenarios:
           noSecret: true
       - id: set-commit-scopes-a
         name: Set project-scoped Commit scopes in project A
-        cases:
-          - S-196.3
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -791,8 +798,6 @@ scenarios:
           noSecret: true
       - id: set-commit-scopes-b
         name: Set distinct project-scoped Commit scopes in project B
-        cases:
-          - S-196.3
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -883,6 +888,8 @@ scenarios:
           cwd: "${{ vars.outsideDir }}"
         expect:
           exitCode: 0
+          contains:
+            - "."
           noSecret: true
       - id: lookup-a-id
         name: Read registered project A ID for MCP endpoint verification
@@ -910,8 +917,6 @@ scenarios:
           noSecret: true
       - id: add-worktree-a
         name: Create detached Git worktree owned by project A
-        cases:
-          - S-196.7
         cli:
           command: "${{ vars.gitBin }}"
           args:

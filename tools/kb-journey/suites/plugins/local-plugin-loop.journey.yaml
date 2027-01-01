@@ -48,8 +48,6 @@ scenarios:
           projectDir: "${{ vars.repoPath }}"
       - id: scaffold-demo
         name: Scaffold standalone demo plugin
-        cases:
-          - S-003.1
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -74,8 +72,6 @@ scenarios:
           content: "${{ vars.scaffoldPluginId }}"
       - id: install-demo-deps
         name: Install dependencies for scaffolded demo plugin
-        cases:
-          - S-003.2
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
@@ -86,8 +82,6 @@ scenarios:
           noSecret: true
       - id: build-demo
         name: Build scaffolded demo plugin
-        cases:
-          - S-003.2
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
@@ -123,8 +117,6 @@ scenarios:
           noSecret: true
       - id: link-demo
         name: Link built demo plugin into project scope
-        cases:
-          - S-003.3
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -202,8 +194,6 @@ scenarios:
           content: "export function formatGreeting(): string { return 'Hello, Updated demo loop!'; }\n"
       - id: rebuild-demo
         name: Rebuild edited demo plugin
-        cases:
-          - S-003.5
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
@@ -229,8 +219,6 @@ scenarios:
           noSecret: true
       - id: remove-demo
         name: Remove linked demo plugin from project scope
-        cases:
-          - S-003.6
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -333,8 +321,6 @@ scenarios:
           content: '{"schema":"kb.plugin/3","id":"@acme/my-local-plugin","version":"0.1.0","permissions":{},"cli":{"commands":[{"path":"my-local hello","describe":"Initial local command","handler":"./hello.js"}]}}'
       - id: link-local-plugin
         name: Link user-created local plugin through CLI without manually editing marketplace.lock
-        cases:
-          - S-003.10
         cli:
           command: "${{ vars.kbBin }}"
           args:

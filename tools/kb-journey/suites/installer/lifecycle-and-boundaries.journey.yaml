@@ -321,6 +321,8 @@ scenarios:
           cwd: "${{ vars.projectRoot }}"
         expect:
           exitCode: 0
+          contains:
+            - "${{ vars.targetPluginPkg }}"
           noSecret: true
       - id: list-remaining-plugins
         name: Verify target plugin is absent while unrelated plugin stays installed and enabled
@@ -539,8 +541,6 @@ scenarios:
           noSecret: true
       - id: move-receipt-aside
         name: Temporarily move active receipt.json aside to simulate broken install metadata
-        cases:
-          - S-349.2
         cli:
           command: mv
           args:
@@ -590,8 +590,6 @@ scenarios:
           noSecret: true
       - id: restore-receipt
         name: Restore active receipt.json after diagnostics check
-        cases:
-          - S-349.3
         cli:
           command: mv
           args:
@@ -634,8 +632,6 @@ scenarios:
     steps:
       - id: seed-release-platform-flow
         name: Configure minimal release.flows.platform section at platform scope
-        cases:
-          - S-375.1
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -789,6 +785,10 @@ scenarios:
             - --json
         expect:
           exitCode: 0
+          jsonPath:
+            ok: true
+          contains:
+            - platform
           noSecret: true
       - id: verify-exact-pin-lock
         name: Verify installed Marketplace lock records exact sealed adapter versions and digests
@@ -825,6 +825,8 @@ scenarios:
           url: "${{ vars.registryUrl }}/binaries-canary/channel.json"
         expect:
           status: 200
+          contains:
+            - canary
           noSecret: true
 
   - id: isolated-rc-promotion
@@ -844,8 +846,6 @@ scenarios:
     steps:
       - id: seed-rc-release-platform-flow
         name: Configure minimal release.flows.platform section for isolated RC promotion
-        cases:
-          - S-377.1
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -958,16 +958,24 @@ scenarios:
             - --json
         expect:
           exitCode: 0
+          jsonPath:
+            ok: true
+          contains:
+            - platform
           noSecret: true
-      - id: infra-stable-health-check
-        name: Verify isolated production-like host readiness and recovery metadata
+      - id: infra-stable-promotion-state
+        name: Verify isolated production-like release status reports promoted candidate identity
         cases:
           - S-377.7
         http:
           method: GET
-          url: "${{ vars.baseUrl }}/health"
+          url: "${{ vars.baseUrl }}/api/v1/release/status?flow=platform"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+          contains:
+            - "${{ vars.candidateId }}"
           noSecret: true
       - id: rc-oci-sidecar-receipt
         name: Verify OCI sidecar receipt exists with matching candidate and source commit
@@ -977,15 +985,22 @@ scenarios:
           action: assert-contains
           path: rc-oci-receipt.json
           content: "${{ vars.candidateId }}"
-      - id: stage-https-readiness
-        name: Inspect isolated stage readiness endpoint reporting deployed commit and digests
+      - id: stage-manifest-identity
+        name: Inspect isolated stage manifest endpoint reporting deployed candidate, commit, and digests
         cases:
           - S-377.9
         http:
           method: GET
-          url: "${{ vars.stageUrl }}/health"
+          url: "${{ vars.stageUrl }}/stage/manifest"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+            environment: stage
+            candidateId: "${{ vars.candidateId }}"
+            commit: "${{ vars.sourceCommit }}"
+          contains:
+            - "sha256:stage-"
           noSecret: true
       - id: rc-resume-from-source-run
         name: Resume interrupted local RC download pinned to original sourceRun ID
@@ -1007,6 +1022,8 @@ scenarios:
             - --json
         expect:
           exitCode: 0
+          jsonPath:
+            ok: true
           noSecret: true
       - id: stage-oci-promotion-receipt
         name: Verify stage OCI promotion receipt matches authenticated candidate identity

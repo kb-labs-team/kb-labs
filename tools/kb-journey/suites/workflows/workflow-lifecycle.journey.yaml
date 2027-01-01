@@ -232,8 +232,6 @@ scenarios:
           noSecret: true
       - id: lint-input-workflow
         name: Lint journey-hello workflow fixture
-        cases:
-          - S-351.1
         cli:
           command: "${{ vars.kbBin }}"
           args:
