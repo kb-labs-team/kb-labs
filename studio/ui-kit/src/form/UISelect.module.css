@@ -2,6 +2,10 @@
   max-width: 100%;
 }
 
+.select:global(.ant-select-single:not(.ant-select-customize-input)) :global(.ant-select-selection-item) {
+  pointer-events: none;
+}
+
 .defaultMinWidth {
   min-width: 120px;
 }

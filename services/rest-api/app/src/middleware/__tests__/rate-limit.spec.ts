@@ -8,7 +8,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyRequest } from 'fastify';
 
-import { extractTenantId, createRateLimitMiddleware } from '../tenant-rate-limit';
+import { InMemoryCache } from '@kb-labs/core-platform/inmemory';
+import { NoOpLogger } from '@kb-labs/core-platform/noop';
+import {
+  extractTenantId,
+  createRateLimitMiddleware,
+  registerTenantRateLimitMiddleware,
+} from '../tenant-rate-limit';
 
 interface TenantRateLimiter {
   checkLimit(tenantId: string, resource: string): Promise<RateLimitResult>;
@@ -278,6 +284,43 @@ describe('createRateLimitMiddleware', () => {
       });
 
       expect(mockRateLimiter.checkLimit).toHaveBeenCalledWith('default', 'requests');
+    });
+  });
+
+  describe('fail-open on cache/broker errors', () => {
+    it('logs a warning and fails open instead of returning 500 when cache throws', async () => {
+      const cache = new InMemoryCache();
+      vi.spyOn(cache, 'get').mockRejectedValue(new Error('broker socket closed'));
+      const logger = new NoOpLogger();
+      const warnSpy = vi.spyOn(logger, 'warn');
+
+      registerTenantRateLimitMiddleware(app, cache, logger);
+      app.get('/api/v1/logs/stream', async () => ({ ok: true, stream: true }));
+      app.get('/api/v1/activity/list', async () => ({ ok: true, items: [] }));
+      await app.ready();
+
+      const logsRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/logs/stream',
+        headers: { 'x-tenant-id': 'tenant-degraded' },
+      });
+      const activityRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/activity/list',
+        headers: { 'x-tenant-id': 'tenant-degraded' },
+      });
+
+      expect(logsRes.statusCode).toBe(200);
+      expect(logsRes.json()).toEqual({ ok: true, stream: true });
+      expect(activityRes.statusCode).toBe(200);
+      expect(activityRes.json()).toEqual({ ok: true, items: [] });
+      expect(warnSpy).toHaveBeenCalledWith(
+        'Tenant rate limit check failed; failing open',
+        expect.objectContaining({
+          tenantId: 'tenant-degraded',
+          error: 'broker socket closed',
+        }),
+      );
     });
   });
 });

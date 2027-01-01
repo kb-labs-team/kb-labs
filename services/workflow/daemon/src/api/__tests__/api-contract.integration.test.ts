@@ -366,6 +366,33 @@ describe('Workflow API Contract Integration', () => {
       });
     });
 
+    it('GET /api/v1/runs/:runId, /logs, and /events — 400 on invalid runId templates', async () => {
+      for (const invalidId of [':runId', '%3ArunId']) {
+        const runRes = await app.inject({ method: 'GET', url: `/api/v1/runs/${invalidId}` });
+        expect(runRes.statusCode).toBe(400);
+        expect(runRes.json()).toMatchObject({
+          ok: false,
+          error: { code: 'KB_RUNTIME_WORKFLOW_INPUT_INVALID' },
+        });
+
+        const logsRes = await app.inject({ method: 'GET', url: `/api/v1/runs/${invalidId}/logs` });
+        expect(logsRes.statusCode).toBe(400);
+        expect(logsRes.json()).toMatchObject({
+          ok: false,
+          error: { code: 'KB_RUNTIME_WORKFLOW_INPUT_INVALID' },
+        });
+
+        const eventsRes = await app.inject({ method: 'GET', url: `/api/v1/runs/${invalidId}/events` });
+        expect(eventsRes.statusCode).toBe(400);
+        expect(eventsRes.json()).toMatchObject({
+          ok: false,
+          error: { code: 'KB_RUNTIME_WORKFLOW_INPUT_INVALID' },
+        });
+      }
+      expect(hostService.getRun).not.toHaveBeenCalled();
+      expect(hostService.getRunLogs).not.toHaveBeenCalled();
+    });
+
     it('POST /api/v1/runs/:runId/cancel — cancels run', async () => {
       const res = await app.inject({ method: 'POST', url: '/api/v1/runs/r1/cancel' });
       expect(res.statusCode).toBe(200);

@@ -93,7 +93,7 @@ function extractPluginRoutes(plugins: StudioRegistryPlugin[]): string[] {
   for (const plugin of plugins) {
     for (const entry of plugin.pages ?? []) {
       const candidate = entry.path ?? entry.route
-      if (candidate && candidate.startsWith('/')) {
+      if (candidate && candidate.startsWith('/') && !/\/:[^/]+/.test(candidate)) {
         routes.add(candidate)
       }
     }

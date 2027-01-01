@@ -4,7 +4,7 @@
  */
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import type { ICache } from '@kb-labs/core-platform';
+import type { ICache, ILogger } from '@kb-labs/core-platform';
 import { TenantRateLimiter, getDefaultTenantTier } from '@kb-labs/core-tenant';
 
 interface TenantRateLimiterLike {
@@ -24,13 +24,29 @@ export function extractTenantId(request: FastifyRequest): string {
   );
 }
 
-export function createRateLimitMiddleware(rateLimiter: TenantRateLimiterLike) {
+export function createRateLimitMiddleware(
+  rateLimiter: TenantRateLimiterLike,
+  logger?: Pick<ILogger, 'warn'>,
+) {
   return async function rateLimitMiddleware(
     request: FastifyRequest,
     reply: FastifyReply,
   ) {
     const tenantId = extractTenantId(request);
-    const result = await rateLimiter.checkLimit(tenantId, 'requests');
+    request.tenantId = tenantId;
+
+    let result: Awaited<ReturnType<TenantRateLimiterLike['checkLimit']>>;
+    try {
+      result = await rateLimiter.checkLimit(tenantId, 'requests');
+    } catch (error) {
+      logger?.warn('Tenant rate limit check failed; failing open', {
+        tenantId,
+        method: request.method,
+        url: request.url,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
 
     reply.header('X-RateLimit-Limit', result.limit);
     reply.header('X-RateLimit-Remaining', result.remaining);
@@ -47,8 +63,6 @@ export function createRateLimitMiddleware(rateLimiter: TenantRateLimiterLike) {
         resetAt: new Date(result.resetAt).toISOString(),
       });
     }
-
-    request.tenantId = tenantId;
   };
 }
 
@@ -65,13 +79,14 @@ export function createRateLimitMiddleware(rateLimiter: TenantRateLimiterLike) {
  */
 export function registerTenantRateLimitMiddleware(
   server: FastifyInstance,
-  cache: ICache
+  cache: ICache,
+  logger?: Pick<ILogger, 'warn'>,
 ): void {
   const limiter = new TenantRateLimiter(cache);
   // Apply the environment-configured tier to the 'default' tenant so that
   // unauthenticated / single-tenant deployments respect KB_TENANT_DEFAULT_TIER.
   limiter.setTier('default', getDefaultTenantTier());
-  const handler = createRateLimitMiddleware(limiter);
+  const handler = createRateLimitMiddleware(limiter, logger);
   server.addHook('preHandler', handler);
 }
 

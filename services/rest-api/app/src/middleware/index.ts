@@ -41,7 +41,7 @@ export function registerMiddleware(
   registerStartupThrottle(server, config);
   registerSecurityHeadersMiddleware(server);
   registerRequestIdMiddleware(server);
-  registerTenantRateLimitMiddleware(server, platform.cache);
+  registerTenantRateLimitMiddleware(server, platform.cache, platform.logger);
   registerMockModeMiddleware(server, config);
   registerRequestTimeoutGuard(server, config);
   registerMetricsMiddleware(server);
