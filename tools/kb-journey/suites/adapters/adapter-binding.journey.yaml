@@ -202,8 +202,6 @@ scenarios:
           noSecret: true
       - id: restart-for-openai
         name: Restart platform host to activate platform OpenAI adapter settings
-        cases:
-          - S-017.5
         cli:
           command: "${{ vars.kbCreateBin }}"
           args:
@@ -401,8 +399,6 @@ scenarios:
               - esbuild
       - id: install-adapter-deps
         name: Install dependencies for scaffolded adapter
-        cases:
-          - S-346.2
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
@@ -414,8 +410,6 @@ scenarios:
           noSecret: true
       - id: build-adapter-initial
         name: Build scaffolded adapter before modifying src/llm.ts
-        cases:
-          - S-346.2
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
@@ -499,8 +493,6 @@ scenarios:
             }
       - id: rebuild-adapter
         name: Rebuild adapter after implementing deterministic ILLM response
-        cases:
-          - S-346.4
         cli:
           command: "${{ vars.pnpmBin }}"
           args:
@@ -544,8 +536,6 @@ scenarios:
           cwd: "${{ vars.platformRoot }}"
       - id: restart-platform-for-adapter
         name: Restart platform host to resolve linked local llm adapter
-        cases:
-          - S-346.4
         cli:
           command: "${{ vars.kbCreateBin }}"
           args:

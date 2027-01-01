@@ -138,6 +138,8 @@ scenarios:
             - --json
         expect:
           exitCode: 0
+          jsonPath:
+            "data.sessions.0.authenticated": false
           noSecret: true
       - id: local-identity
         name: Verify loopback /auth/me returns local-admin without Authorization
@@ -325,6 +327,8 @@ scenarios:
             purpose: "mcp"
         expect:
           status: 201
+          contains:
+            - journey-foreign-smoke-mcp
           noSecret: true
       - id: mint-project-b-only-token
         name: Mint local MCP token restricted strictly to project B
@@ -341,6 +345,8 @@ scenarios:
             purpose: "mcp"
         expect:
           status: 201
+          contains:
+            - journey-proj-b-only
           noSecret: true
       - id: mcp-cross-project-pat-denied
         name: Deny project-B-scoped PAT on project A MCP endpoint
@@ -524,6 +530,10 @@ scenarios:
           cwd: "${{ vars.repoAPath }}"
         expect:
           exitCode: 0
+          contains:
+            - "Indexed "
+            - "file(s)"
+            - "chunk(s)"
           noSecret: true
       - id: mind-status-a
         name: Check Mind status in repository A
@@ -537,6 +547,10 @@ scenarios:
           cwd: "${{ vars.repoAPath }}"
         expect:
           exitCode: 0
+          contains:
+            - "doc(s)"
+            - "chunk(s)"
+            - "updated "
           noSecret: true
       - id: mind-search-a
         name: Search repository A for alpha marker in JSON mode
@@ -757,4 +771,8 @@ scenarios:
           cwd: "${{ vars.repoAPath }}"
         expect:
           exitCode: 0
+          jsonPath:
+            ok: true
+          contains:
+            - '"logs"'
           noSecret: true

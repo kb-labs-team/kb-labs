@@ -87,8 +87,6 @@ scenarios:
           noSecret: true
       - id: get-session-turns
         name: Fetch created Agents session turns collection
-        cases:
-          - S-141.3
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/sessions/${{ steps.create-session.out.json.data.session.id }}/turns"
@@ -97,8 +95,6 @@ scenarios:
           noSecret: true
       - id: get-session-plan
         name: Fetch created Agents session plan
-        cases:
-          - S-141.3
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/plugins/agents/sessions/${{ steps.create-session.out.json.data.session.id }}/plan"

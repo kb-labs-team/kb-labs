@@ -107,6 +107,8 @@ scenarios:
             GATEWAY_PORT: "${{ vars.gatewayPort }}"
         expect:
           exitCode: 0
+          jsonPath:
+            ok: true
           noSecret: true
       - id: cli-deny-beta
         name: Confirm kb demo-plain hello fails with KB_AUTH_FORBIDDEN on project-beta
@@ -300,6 +302,8 @@ scenarios:
             GATEWAY_PORT: "${{ vars.gatewayPort }}"
         expect:
           exitCode: 0
+          jsonPath:
+            ok: true
           noSecret: true
       - id: alice-approve-denied
         name: Deny dev-alice running kb release-pro approve --json lacking approve-prod
@@ -551,8 +555,6 @@ scenarios:
           noSecret: true
       - id: revoke-approve-prod-from-tech-lead
         name: Revoke approve-prod capability from tech-lead before plugin upgrade
-        cases:
-          - S-403.8
         http:
           method: PUT
           url: "${{ vars.baseUrl }}/auth/roles/tech-lead"
@@ -571,8 +573,6 @@ scenarios:
           noSecret: true
       - id: upgrade-release-pro
         name: Upgrade @acme/release-pro to version declaring rollback-prod capability
-        cases:
-          - S-403.8
         http:
           method: POST
           url: "${{ vars.baseUrl }}/api/v1/plugins/install"

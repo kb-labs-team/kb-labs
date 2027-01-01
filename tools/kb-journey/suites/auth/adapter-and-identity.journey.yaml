@@ -99,6 +99,9 @@ scenarios:
             password: "${{ vars.ownerPassword }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+            data.assurance: owner-reauthenticated
           noSecret: true
       - id: configure-providers-as-owner
         name: Apply external auth provider configuration as reauthenticated Owner
@@ -402,6 +405,9 @@ scenarios:
             password: "${{ vars.ownerPassword }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
+            data.assurance: owner-reauthenticated
           noSecret: true
       - id: start-uninvited-sso-login
         name: Start OAuth transaction for uninvited SSO login under invite-only mode

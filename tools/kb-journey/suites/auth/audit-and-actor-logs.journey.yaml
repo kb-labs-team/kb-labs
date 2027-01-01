@@ -131,8 +131,6 @@ scenarios:
             - "projects:read"
       - id: update-custom-role
         name: Edit custom role permissions to verify compact added/removed diff
-        cases:
-          - S-479.2
         http:
           method: PUT
           url: "${{ vars.baseUrl }}/auth/roles/${{ vars.customRoleSlug }}"
@@ -153,8 +151,6 @@ scenarios:
           noSecret: true
       - id: assign-role-to-vasya
         name: Assign custom org role binding to vasya
-        cases:
-          - S-479.2
         http:
           method: PUT
           url: "${{ vars.baseUrl }}/auth/users/${{ vars.vasyaUserId }}/roles"
@@ -187,8 +183,6 @@ scenarios:
           password: "${{ vars.smokeReaderPassword }}"
       - id: delete-custom-role
         name: Delete custom role and preserve targetLabel snapshot in audit trail
-        cases:
-          - S-479.2
         http:
           method: DELETE
           url: "${{ vars.baseUrl }}/auth/roles/${{ vars.customRoleSlug }}"
@@ -286,8 +280,6 @@ scenarios:
           mode: secured
       - id: plugin-get-allowed-alpha
         name: Call read-only plugin GET route on project-alpha (operational log only, no audit flood)
-        cases:
-          - S-479.4
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/rest/plugins/${{ vars.auditPluginId }}/status"
@@ -299,8 +291,6 @@ scenarios:
           noSecret: true
       - id: plugin-post-mutating-alpha
         name: Call mutating plugin POST route on project-alpha
-        cases:
-          - S-479.4
         http:
           method: POST
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/rest/plugins/${{ vars.auditPluginId }}/action"
@@ -328,8 +318,6 @@ scenarios:
           noSecret: true
       - id: plugin-execute-terminal
         name: Invoke plugin via POST /api/v1/execute on project-alpha
-        cases:
-          - S-479.4
         http:
           method: POST
           url: "${{ vars.baseUrl }}/api/v1/execute"
@@ -417,8 +405,6 @@ scenarios:
           noSecret: true
       - id: trigger-manual-workflow
         name: Trigger workflow manually as vasya on project-alpha
-        cases:
-          - S-479.6
         http:
           method: POST
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ vars.projectAlphaId }}/rest/workflows/${{ vars.workflowId }}/run"
@@ -433,8 +419,6 @@ scenarios:
           noSecret: true
       - id: trigger-automation-workflow
         name: Trigger workflow via AutomationGrant webhook on project-alpha
-        cases:
-          - S-479.6
         http:
           method: POST
           url: "${{ vars.automationWebhookUrl }}"

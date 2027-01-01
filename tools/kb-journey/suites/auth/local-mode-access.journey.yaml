@@ -103,6 +103,8 @@ scenarios:
             HOME: "${{ vars.emptyHomeDir }}"
         expect:
           exitCode: 0
+          contains:
+            - "."
           noSecret: true
       - id: allowlist-health
         name: Confirm kb health succeeds without a session
@@ -116,6 +118,8 @@ scenarios:
             HOME: "${{ vars.emptyHomeDir }}"
         expect:
           exitCode: 0
+          contains:
+            - healthy
           noSecret: true
       - id: local-project-list
         name: List registered projects in local mode without a session
@@ -162,6 +166,8 @@ scenarios:
           cwd: "${{ vars.registeredProjectDir }}"
         expect:
           exitCode: 0
+          jsonPath:
+            ok: true
           noSecret: true
       - id: local-marketplace-list
         name: List marketplace plugins in local mode without a session
@@ -176,6 +182,8 @@ scenarios:
           cwd: "${{ vars.registeredProjectDir }}"
         expect:
           exitCode: 0
+          jsonPath:
+            ok: true
           noSecret: true
 
   - id: local-rbac-and-scoped-pats

@@ -442,6 +442,8 @@ scenarios:
           url: "${{ vars.baseUrl }}/activate/${{ vars.inviteToken }}"
         expect:
           status: 200
+          contains:
+            - "text/html"
           noSecret: true
       - id: reject-weak-password
         name: Reject password violating server password policy without consuming invite
@@ -472,6 +474,8 @@ scenarios:
             password: "${{ vars.strongPassword }}"
         expect:
           status: 200
+          jsonPath:
+            ok: true
           noSecret: true
       - id: reject-consumed-invite
         name: Reject already-consumed activation URL without establishing a session

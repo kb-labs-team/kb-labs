@@ -40,8 +40,6 @@ scenarios:
           projectDir: "${{ vars.repoPath }}"
       - id: set-platform-base-model
         name: Seed base platform LLM model value so local config overrides it
-        cases:
-          - S-404.1
         cli:
           command: "${{ vars.kbBin }}"
           args:
@@ -58,8 +56,6 @@ scenarios:
           noSecret: true
       - id: set-platform-base-api-key
         name: Seed platform base LLM apiKey so local override is reported by --overrides-only
-        cases:
-          - S-404.2
         cli:
           command: "${{ vars.kbBin }}"
           args:

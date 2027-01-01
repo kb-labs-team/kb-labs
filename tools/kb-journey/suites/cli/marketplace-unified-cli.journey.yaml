@@ -139,8 +139,6 @@ scenarios:
           noSecret: true
       - id: verify-kb-scaffold-intact
         name: Confirm kb scaffold run plugin remains available
-        cases:
-          - S-435.5
         cli:
           command: "${{ vars.kbBin }}"
           args:

@@ -185,8 +185,6 @@ scenarios:
             - "chore: init project A"
       - id: commit-apply-a
         name: Apply Commit plan in Project A
-        cases:
-          - S-197.2
         cli:
           command: "${{ vars.kbBin }}"
           env:
@@ -444,8 +442,6 @@ scenarios:
           content: "export const firstUse = true;\n"
       - id: stage-fixture
         name: Stage fixture file in Git index
-        cases:
-          - S-350.4
         cli:
           command: "${{ vars.gitBin }}"
           args:
@@ -494,8 +490,6 @@ scenarios:
             - "chore: initialize S-350 fixture"
       - id: uninstall-commit
         name: Uninstall @kb-labs/commit from project scope
-        cases:
-          - S-350.5
         cli:
           command: "${{ vars.kbBin }}"
           args:

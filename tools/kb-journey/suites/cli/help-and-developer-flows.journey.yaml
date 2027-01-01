@@ -140,8 +140,6 @@ scenarios:
           path: "${{ vars.repoPath }}/docs"
       - id: generate-cli-ref-in-project
         name: Generate CLI reference inside registered project workspace
-        cases:
-          - S-003.7
         cli:
           command: "${{ vars.kbBin }}"
           args:

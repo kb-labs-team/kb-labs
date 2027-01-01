@@ -53,8 +53,6 @@ scenarios:
           noSecret: true
       - id: query-events-rest
         name: Query project analytics events over REST API with filters
-        cases:
-          - S-191.2
         http:
           method: GET
           url: "${{ vars.baseUrl }}/api/v1/projects/${{ steps.register.out.projectId }}/rest/analytics/events?type=case.analytics.persist&source=case-fixture"
