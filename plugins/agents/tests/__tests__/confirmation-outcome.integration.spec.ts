@@ -66,7 +66,12 @@ it.each(['text', 'report', 'complete', 'discovery', 'unrelated', 'unrelated-comp
     const assembler = new TurnAssembler();
     const turns = events.map(event => assembler.processEvent(event));
     expect(turns.at(-1)).toMatchObject({
-      status: recovered ? 'completed' : 'failed', steps: [expect.objectContaining({ type: 'text', content: visible })],
+      status: recovered ? 'completed' : 'failed',
+      steps: [
+        expect.objectContaining(
+          recovered ? { type: 'text', content: visible } : { type: 'error', message: visible },
+        ),
+      ],
     });
   });
 

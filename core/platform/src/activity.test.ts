@@ -338,12 +338,12 @@ it('validates ActivityInteraction.surface strictly before hashing and redacts it
   const inbox = await service.execute(humanReader, 'activity.snapshot', { view: 'inbox' });
   const listed = inbox.records.find(r => r.id === request.id);
   expect(listed).toBeDefined();
-  expect('surface' in (listed as Record<string, unknown>)).toBe(false);
+  expect(Object.hasOwn(listed!, 'surface')).toBe(false);
 
   const changes = await service.execute(humanReader, 'activity.changes', { cursor: initialSnap.cursor });
   const opened = changes.transitions.find(t => t.recordId === request.id);
   expect(opened).toBeDefined();
-  expect('surface' in (opened!.data as Record<string, unknown>)).toBe(false);
+  expect(Object.hasOwn(opened!.data, 'surface')).toBe(false);
 
   // Authorized open read returns `surface`
   const authRead = await service.execute(humanReader, 'activity.read', { id: request.id });
@@ -353,13 +353,13 @@ it('validates ActivityInteraction.surface strictly before hashing and redacts it
   // Unauthorized read strips `surface`
   const unauthRead = await service.execute(readOnly, 'activity.read', { id: request.id });
   expect(unauthRead.interactionAction?.enabled).toBe(false);
-  expect('surface' in (unauthRead.record as Record<string, unknown>)).toBe(false);
+  expect(Object.hasOwn(unauthRead.record, 'surface')).toBe(false);
 
   // Expired read strips `surface`
   now += 120_000;
   const expiredRead = await service.execute(humanReader, 'activity.read', { id: request.id });
   expect(expiredRead.record).toMatchObject({ status: 'expired' });
-  expect('surface' in (expiredRead.record as Record<string, unknown>)).toBe(false);
+  expect(Object.hasOwn(expiredRead.record, 'surface')).toBe(false);
 
   // Accepted interaction also strips `surface`
   const request2 = await service.execute(publisher, 'activity.interaction.open', {
@@ -369,5 +369,5 @@ it('validates ActivityInteraction.surface strictly before hashing and redacts it
   await service.execute(humanReader, 'activity.interaction.answer', { id: request2.id, expectedVersion: 1, answer: true, requestKey: 'ans-2' });
   const acceptedRead = await service.execute(humanReader, 'activity.read', { id: request2.id });
   expect(acceptedRead.record).toMatchObject({ status: 'accepted' });
-  expect('surface' in (acceptedRead.record as Record<string, unknown>)).toBe(false);
+  expect(Object.hasOwn(acceptedRead.record, 'surface')).toBe(false);
 });
