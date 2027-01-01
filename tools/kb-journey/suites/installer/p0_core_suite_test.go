@@ -167,3 +167,29 @@ printf '%s|%s|%s' "${KB_GATEWAY_URL:-}" "${KB_HOME:-}" "${KB_EXTRA:-}"
 		t.Fatalf("runP0CLIWithEnv stdout = %q, want cfg.Env + extraEnv forwarded", resExtra.stdout)
 	}
 }
+
+func TestExtractPlatformRoot(t *testing.T) {
+	nested := map[string]any{
+		"ok": true,
+		"data": map[string]any{
+			"plan": map[string]any{
+				"request": map[string]any{
+					"platformRoot": " /srv/kb-nested ",
+				},
+			},
+			"platformRoot": "/srv/kb-legacy",
+		},
+	}
+	if got := extractPlatformRoot(nested); got != "/srv/kb-nested" {
+		t.Fatalf("extractPlatformRoot(nested) = %q, want /srv/kb-nested", got)
+	}
+	legacy := map[string]any{
+		"ok": true,
+		"data": map[string]any{
+			"platformRoot": " /srv/kb-legacy ",
+		},
+	}
+	if got := extractPlatformRoot(legacy); got != "/srv/kb-legacy" {
+		t.Fatalf("extractPlatformRoot(legacy) = %q, want /srv/kb-legacy", got)
+	}
+}
