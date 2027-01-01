@@ -143,7 +143,7 @@ describe('ExternalMcpConnectPanel', () => {
     // Switch to isolated project mode: must reload /auth/token-profiles?projectId=prj_1 and emit immutable project env var.
     fireEvent.click(screen.getByText('This project'));
     await waitFor(() => expect(mockAuthFetch).toHaveBeenCalledWith('/auth/token-profiles?projectId=prj_1'));
-    const isoEnv = buildExternalMcpEnvVarName('prj_1', 'Demo Project', 'isolated');
+    const isoEnv = buildExternalMcpEnvVarName('prj_1', 'isolated');
     expect(screen.queryByText(/export KB_MCP_TOKEN=test-token-value/)).toBeNull();
 
     // Wait for reloaded profiles to settle and re-select permission before minting.

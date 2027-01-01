@@ -240,8 +240,8 @@ export function ExternalMcpConnectPanel({
     if (activeClientStatus?.envVarName) {
       return activeClientStatus.envVarName;
     }
-    return buildExternalMcpEnvVarName(projectId, connectProject?.name, tokenMode);
-  }, [activeClientStatus, projectId, connectProject?.name, tokenMode]);
+    return buildExternalMcpEnvVarName(projectId, tokenMode);
+  }, [activeClientStatus, projectId, tokenMode]);
 
   const catalogPermissions: NormalizedPermissionOption[] = React.useMemo(() => {
     if (!rawCatalog) {

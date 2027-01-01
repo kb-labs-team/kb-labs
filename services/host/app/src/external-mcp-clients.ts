@@ -182,7 +182,6 @@ export function buildExternalMcpSlotName(projectId: string, projectName?: string
  */
 export function buildExternalMcpEnvVarName(
   projectId: string,
-  _projectName?: string,
   tokenMode: ExternalMcpTokenMode = "shared",
 ): string {
   if (tokenMode === "shared") {
@@ -686,7 +685,7 @@ export async function inspectSingleExternalMcpClient(input: {
   const homeDir = input.options?.homeDir ?? os.homedir();
   const descriptor = CLIENT_DESCRIPTORS[input.client];
   const slotName = buildExternalMcpSlotName(input.projectId, input.projectName);
-  const envVarName = buildExternalMcpEnvVarName(input.projectId, input.projectName, input.tokenMode);
+  const envVarName = buildExternalMcpEnvVarName(input.projectId, input.tokenMode);
   const binaryPath = detectCliBinary(input.client, env, homeDir, input.options?.binaryOverrides);
   const installed = binaryPath !== null;
   const { entries, warning } = await readClientConfigEntries(input.client, homeDir);
@@ -801,7 +800,7 @@ export async function installExternalMcpClient(input: {
       );
     }
     const slotName = buildExternalMcpSlotName(input.projectId, input.projectName);
-    const envVarName = buildExternalMcpEnvVarName(input.projectId, input.projectName, input.tokenMode);
+    const envVarName = buildExternalMcpEnvVarName(input.projectId, input.tokenMode);
     const { entries } = await readClientConfigEntries(input.client, homeDir);
 
     // Snapshot existing registration so reconfigure can fail cleanly on remove or roll back if add fails.

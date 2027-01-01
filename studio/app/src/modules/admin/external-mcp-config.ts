@@ -119,7 +119,6 @@ export function buildExternalMcpSlotName(projectId: string, projectName?: string
 /** Deterministic immutable token env var name matching Host (`KB_MCP_TOKEN` or `KB_MCP_TOKEN_<HASH8>`). */
 export function buildExternalMcpEnvVarName(
   projectId: string,
-  _projectName?: string,
   tokenMode: ExternalMcpTokenMode = 'shared',
 ): string {
   if (tokenMode === 'shared') {

@@ -206,9 +206,9 @@ describe("external MCP CLI clients (S-413.8)", () => {
     expect(slotA.length).toBeLessThanOrEqual(48);
     expect(slotA).not.toBe(slotB);
 
-    expect(buildExternalMcpEnvVarName(PROJ_ALPHA, "Alpha Service", "shared")).toBe("KB_MCP_TOKEN");
-    const iso = buildExternalMcpEnvVarName(PROJ_ALPHA, "Very Long Project Name That Exceeds Twenty Four Chars", "isolated");
-    const isoRenamed = buildExternalMcpEnvVarName(PROJ_ALPHA, "Completely Different Name", "isolated");
+    expect(buildExternalMcpEnvVarName(PROJ_ALPHA, "shared")).toBe("KB_MCP_TOKEN");
+    const iso = buildExternalMcpEnvVarName(PROJ_ALPHA, "isolated");
+    const isoRenamed = buildExternalMcpEnvVarName(PROJ_ALPHA, "isolated");
     expect(iso).toMatch(/^KB_MCP_TOKEN_[0-9A-F]{8}$/);
     expect(iso).toBe(isoRenamed);
     expect(iso.length).toBeLessThanOrEqual(48);
@@ -337,7 +337,7 @@ url = "should-be-ignored"
       });
       expect(installB.statusCode).toBe(200);
       const slotB = buildExternalMcpSlotName(PROJ_BETA, "Beta Web App");
-      const envVarB = buildExternalMcpEnvVarName(PROJ_BETA, "Beta Web App", "isolated");
+      const envVarB = buildExternalMcpEnvVarName(PROJ_BETA, "isolated");
       expect(installB.json().data.client.slotName).toBe(slotB);
       expect(installB.json().data.client.configuredEnvVar).toBe(envVarB);
 
@@ -611,7 +611,7 @@ if (args[0] === 'mcp' && args[1] === 'add') {
     });
     expect(isoInspect.status).toBe("configured_drift");
     expect(isoInspect.configuredEnvVar).toBe("KB_MCP_TOKEN");
-    expect(isoInspect.envVarName).toBe(buildExternalMcpEnvVarName(PROJ_ALPHA, undefined, "isolated"));
+    expect(isoInspect.envVarName).toBe(buildExternalMcpEnvVarName(PROJ_ALPHA, "isolated"));
 
     // 3. Failed reconfigure MUST restore the previous registration!
     writeFileSync(failOnceMarker, "1", "utf8");
