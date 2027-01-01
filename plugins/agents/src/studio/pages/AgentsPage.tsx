@@ -36,7 +36,7 @@ import { OnboardingCard } from '../components/OnboardingCard';
 import { RightInspector } from '../components/RightInspector';
 import { isSafeStudioRelativePath } from '../../mcp/client/surface-guard.js';
 import type { SessionNetDiffResponse } from '../../rest/handlers/session-net-diff-handler.js';
-import type { AgentSessionInfo, SessionRunsResponse, Turn, AgentResponseMode, ServerMessage, CorrectionResponse, QueueMutationResult } from '../../contracts/index.js';
+import type { AgentSessionInfo, SessionRunsResponse, SessionToolApprovalsResponse, Turn, AgentResponseMode, ServerMessage, CorrectionResponse, QueueMutationResult } from '../../contracts/index.js';
 import styles from './AgentsPage.module.css';
 
 
@@ -490,6 +490,32 @@ function AgentsPage() {
   }, [projectId, backendId]);
   const [accessProfile, setAccessProfile] = useState<ThreadAccessProfileOption>('all');
   const [lockedReadOnlySessionId, setLockedReadOnlySessionId] = useState<string | null>(null);
+  const sessionApprovalsEndpoint = currentSessionId
+    ? `/v1/plugins/agents/sessions/${encodeURIComponent(currentSessionId)}/approvals`
+    : null;
+  const sessionApprovalsQuery = useData<SessionToolApprovalsResponse>(
+    sessionApprovalsEndpoint ?? '',
+    { enabled: Boolean(sessionApprovalsEndpoint), retry: false, staleTime: 0 },
+  );
+  const { refetch: refetchSessionApprovals } = sessionApprovalsQuery;
+  const resetSessionApprovalsMutation = useMutateData<void>(
+    () => sessionApprovalsEndpoint ?? '/v1/plugins/agents/sessions/_/approvals',
+    { method: 'DELETE', mapBody: () => undefined },
+  );
+  const handleResetSessionApprovals = useCallback(async () => {
+    if (!sessionApprovalsEndpoint) { return; }
+    try {
+      await resetSessionApprovalsMutation.mutateAsync(undefined);
+      await refetchSessionApprovals();
+    } catch {
+      void messageApi.error(t('approvals.resetError', undefined, 'Could not reset chat permissions. Try again.'));
+    }
+  }, [sessionApprovalsEndpoint, resetSessionApprovalsMutation, refetchSessionApprovals, messageApi, t]);
+  useEffect(() => {
+    if (accessOpen && sessionApprovalsEndpoint) {
+      void refetchSessionApprovals();
+    }
+  }, [accessOpen, sessionApprovalsEndpoint, refetchSessionApprovals]);
   const harness = useAgentHarness(projectId);
   const backendsQuery = harness.backendsQuery;
   const availableRunners = harness.availableRunners;
@@ -1064,6 +1090,21 @@ function AgentsPage() {
     return [...baseById.values(), ...pending].sort(compareTurns);
   }, [isSwitchingSession, hasSnapshot, sessionTurnsData, reducerState.turnsById, optimisticTurns]);
 
+  const pendingConfirmationsCount = turns.reduce((total, turn) => (
+    turn.status === 'streaming' && turn.metadata.runId === currentRunId
+      ? total + (turn.metadata.toolConfirmations?.length ?? 0)
+      : total
+  ), 0);
+  const prevPendingConfirmationsRef = useRef(0);
+  useEffect(() => {
+    const prev = prevPendingConfirmationsRef.current;
+    prevPendingConfirmationsRef.current = pendingConfirmationsCount;
+    // Refetch AFTER the runner finishes persisting the grant and clears tool:confirmation (pending: false).
+    if (sessionApprovalsEndpoint && pendingConfirmationsCount < prev) {
+      void refetchSessionApprovals();
+    }
+  }, [pendingConfirmationsCount, sessionApprovalsEndpoint, refetchSessionApprovals]);
+
   const turnsWithThinkingLoader = useMemo<Turn[]>(() => {
     if (!isRunning) { return turns; }
 
@@ -1535,8 +1576,11 @@ function AgentsPage() {
               }}
             >
             {runStatus === 'running' && currentRunId && (
-              <ToolApprovals key={currentRunId} requests={turns.flatMap(turn =>
-                turn.status === 'streaming' && turn.metadata.runId === currentRunId ? turn.metadata.toolConfirmations ?? [] : [])} />
+              <ToolApprovals
+                key={currentRunId}
+                requests={turns.flatMap(turn =>
+                  turn.status === 'streaming' && turn.metadata.runId === currentRunId ? turn.metadata.toolConfirmations ?? [] : [])}
+              />
             )}
             {attachments.length > 0 && (
               <div aria-label={t('page.draftAttachmentsAria', undefined, 'Draft attachments')} className={styles.attachmentsRow}>
@@ -1653,6 +1697,9 @@ function AgentsPage() {
                   readOnly={effectiveReadOnly}
                   readOnlyLocked={sessionReadOnlyLocked}
                   supportsReadOnly={activeRunnerCaps?.controlledReadOnly !== false}
+                  sessionApprovals={currentSessionId ? sessionApprovalsQuery.data : undefined}
+                  onResetSessionApprovals={currentSessionId ? () => void handleResetSessionApprovals() : undefined}
+                  resettingSessionApprovals={resetSessionApprovalsMutation.isLoading}
                   onReadOnlyChange={(ro) => {
                     if (sessionReadOnlyLocked) { return; }
                     setAccessProfile(ro ? 'read-only' : 'all');

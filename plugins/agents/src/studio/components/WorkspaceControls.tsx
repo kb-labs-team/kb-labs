@@ -1,5 +1,6 @@
 import React, { forwardRef, type ReactNode } from 'react';
-import { UIButton, UIIcon, UIInput, UIPopover, UISegmented, UITooltip, UITypographyText, usePluginI18n } from '@kb-labs/sdk/studio';
+import { UIButton, UIIcon, UIInput, UIPopover, UISegmented, UITag, UITooltip, UITypographyText, usePluginI18n } from '@kb-labs/sdk/studio';
+import type { SessionToolApprovalsResponse } from '../../contracts/index.js';
 import styles from './WorkspaceControls.module.css';
 
 export interface WorkspaceOptions {
@@ -89,6 +90,9 @@ export function WorkspaceControls({
   onReadOnlyChange,
   supportsReadOnly = true,
   readOnlyLocked = false,
+  sessionApprovals,
+  onResetSessionApprovals,
+  resettingSessionApprovals = false,
 }: {
   access: ToolAccess; onAccess: (value: ToolAccess) => void; disabled: boolean; onPermissions: () => void;
   accessOpen?: boolean; onAccessOpenChange?: (open: boolean) => void;
@@ -97,6 +101,9 @@ export function WorkspaceControls({
   onReadOnlyChange?: (readOnly: boolean) => void;
   supportsReadOnly?: boolean;
   readOnlyLocked?: boolean;
+  sessionApprovals?: SessionToolApprovalsResponse;
+  onResetSessionApprovals?: () => void;
+  resettingSessionApprovals?: boolean;
 }) {
   const { t } = usePluginI18n('@kb-labs/agents');
   const readOnlyLabel = t('workspace.accessReadOnly', undefined, 'Read-only');
@@ -121,10 +128,17 @@ export function WorkspaceControls({
         ...executeOptions,
       ];
   const activeValue = effectiveReadOnly ? 'read-only' : access;
+  const hasSessionGrants = Boolean(
+    sessionApprovals
+    && (sessionApprovals.acceptEdits || sessionApprovals.allowDevCommands || sessionApprovals.commands.length > 0),
+  );
+  const editsSuffix = !effectiveReadOnly && access === 'ask' && sessionApprovals?.acceptEdits
+    ? ` · ${t('workspace.editsBadge', undefined, 'Edits')}`
+    : '';
   const triggerText = effectiveReadOnly
     ? readOnlyLabel
-    : access === 'ask' ? askLabel : access === 'auto' ? autoLabel : fullLabel;
-  return <UIPopover trigger="click" placement="topLeft" open={accessOpen} onOpenChange={onAccessOpenChange} content={
+    : (access === 'ask' ? askLabel : access === 'auto' ? autoLabel : fullLabel) + editsSuffix;
+  return <UIPopover trigger="click" placement="top" open={accessOpen} onOpenChange={onAccessOpenChange} content={
       <ControlMenu>
         {readOnlyLocked ? (
           <div className={styles.choices}>
@@ -167,6 +181,38 @@ export function WorkspaceControls({
                   ? t('workspace.accessAutoHint', undefined, 'Rules allow routine work. A model checks shell commands and other uncertain operations. Risky actions need approval.')
                   : t('workspace.accessFullHint', undefined, 'Hard restrictions still apply.')}
         </UITypographyText>
+        {!effectiveReadOnly && hasSessionGrants && sessionApprovals && (
+          <div className={styles.sessionGrants}>
+            <div className={styles.sessionGrantsHeader}>
+              <UITypographyText type="secondary" className={styles.choicesLabel}>
+                {t('approvals.activeInChat', undefined, 'Active in this chat')}
+              </UITypographyText>
+              {onResetSessionApprovals && (
+                <UIButton
+                  size="small"
+                  variant="text"
+                  loading={resettingSessionApprovals}
+                  onClick={onResetSessionApprovals}
+                >
+                  {t('approvals.resetChat', undefined, 'Reset for this chat')}
+                </UIButton>
+              )}
+            </div>
+            <div className={styles.sessionGrantTags}>
+              {sessionApprovals.acceptEdits && (
+                <UITag>{t('approvals.tagEdits', undefined, 'File edits')}</UITag>
+              )}
+              {sessionApprovals.allowDevCommands && (
+                <UITag>{t('approvals.tagDevCommands', undefined, 'Tests & builds')}</UITag>
+              )}
+              {sessionApprovals.commands.map(item => (
+                <UITag key={item.id}>
+                  {item.cwd && item.cwd !== '.' ? `${item.command} (${item.cwd})` : item.command}
+                </UITag>
+              ))}
+            </div>
+          </div>
+        )}
         {!effectiveReadOnly && (
           <UIButton size="small" block onClick={onPermissions}>{t('workspace.managePermissions', undefined, 'Manage command permissions')}</UIButton>
         )}

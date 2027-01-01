@@ -7,6 +7,7 @@
  */
 
 import type { ToolDefinition, ToolResult } from './types.js';
+import type { DirectCommandSegment } from '../core/tools/safe-commands.js';
 
 /** Provenance supplied by the registered MCP pack, never by tool input or output. */
 export interface McpToolIdentity {
@@ -23,6 +24,7 @@ export interface McpTarget {
 export interface ToolRunScope {
   readonly task: string;
   readonly writeRevisions: Map<string, string>;
+  readonly directExec?: readonly DirectCommandSegment[];
 }
 
 export type ToolVerificationResult = Pick<ToolResult, 'success' | 'output' | 'metadata'>;

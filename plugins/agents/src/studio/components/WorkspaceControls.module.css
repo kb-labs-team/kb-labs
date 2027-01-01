@@ -16,11 +16,13 @@
 }
 
 .menu {
-  width: min(332px, calc(100vw - 48px));
+  width: min(332px, calc(100vw - 64px));
+  max-width: calc(100vw - 48px);
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding: 2px;
+  box-sizing: border-box;
 }
 
 .choices {
@@ -57,4 +59,25 @@
 
 .lockedText {
   font-size: 12px;
+}
+
+.sessionGrants {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-primary);
+}
+
+.sessionGrantsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sessionGrantTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }

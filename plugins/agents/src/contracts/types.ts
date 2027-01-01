@@ -342,7 +342,12 @@ export interface AgentConfig {
   toolPolicy?: {
     mode: import('../core/tools/tool-authority.js').ToolPolicyMode;
     accessProfile?: import('../core/tools/access-profile.js').ThreadAccessProfileId;
+    nonHumanPrincipal?: boolean;
     isApproved?: import('../core/tools/tool-authority.js').ToolAuthorityServices['isApproved'];
+    isSessionCommandApproved?: import('../core/tools/tool-authority.js').ToolAuthorityServices['isSessionCommandApproved'];
+    isDevCommandApproved?: import('../core/tools/tool-authority.js').ToolAuthorityServices['isDevCommandApproved'];
+    isEditApproved?: import('../core/tools/tool-authority.js').ToolAuthorityServices['isEditApproved'];
+    onManifestTouched?: () => Promise<void> | void;
     /** Advisory availability at request construction. Never authorizes a call. */
     canConfirm?: () => Promise<boolean>;
     confirm?: import('../core/tools/tool-authority.js').ToolAuthorityServices['confirm'];

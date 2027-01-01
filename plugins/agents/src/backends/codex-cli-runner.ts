@@ -32,7 +32,8 @@ export const CODEX_BACKEND_CAPABILITIES: AgentBackendCapabilities = Object.freez
   supportsCompaction: false,
   supportsModelSelection: true,
   supportsEffortSelection: true,
-  supportsExecuteWithPolicy: Object.freeze(['ask', 'full'] as const),
+  usageSemantics: undefined,
+  supportsExecuteWithPolicy: Object.freeze(['ask', 'auto', 'full'] as const),
 });
 
 export class CodexCliRunner extends BaseCliAgentRunner {
@@ -49,10 +50,10 @@ export class CodexCliRunner extends BaseCliAgentRunner {
 
   override async execute(task: string) {
     const { interactive, mode, toolPolicyMode, accessProfileId } = this.config;
-    if (mode === 'execute' && accessProfileId !== 'read-only' && toolPolicyMode === 'ask') {
+    if (mode === 'execute' && accessProfileId !== 'read-only' && (toolPolicyMode === 'ask' || toolPolicyMode === 'auto')) {
       assertCliBackendPermitted(this.capabilities, this.config);
       if (!interactive) {
-        throw new PluginError('Codex Ask requires Studio confirmations.', 'KB_AUTH_FORBIDDEN',
+        throw new PluginError(`Codex ${toolPolicyMode === 'auto' ? 'Auto' : 'Ask'} requires Studio confirmations.`, 'KB_AUTH_FORBIDDEN',
           { permission: 'backend:codex:execute' }, 'Connect the Studio operator approval service or use read-only mode.');
       }
       return runIsolatedTurn(this.resolveExecutable(), this.config, interactive, task, this.cancellation.signal,

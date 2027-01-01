@@ -61,6 +61,7 @@ import { runPlanTool } from '../tools/run-plan.js';
 import type { VerificationProfile } from '../tools/verification-profile.js';
 import { createCoreToolPack } from '../tools/core-tool-pack.js';
 import { authorizeTool, hasGrantedToolScope, mayRunWithoutConfirmation, type ToolAuthorityRequest } from '../tools/tool-authority.js';
+import { isBuildManifestPath } from '../tools/safe-commands.js';
 import { assessToolRisk } from '../tools/tool-policy-runtime.js';
 import { collectProjectInstructions, listProjectSkills } from '../prompt/project-instructions.js';
 import { SUB_AGENT_PRESETS } from '../../tools/config.js';
@@ -356,6 +357,16 @@ export class SDKAgentRunner implements IAgentRunner {
     // ── 2. ToolManager ───────────────────────────────────────────────────────
     const toolManager = new ToolManager({
       ...(this.config.rbac ? { rbac: this.config.rbac } : {}),
+      onToolExecuted: async (tool, input, result) => {
+        if (!result.success || tool.source === 'mcp') { return; }
+        if (!['fs_write', 'fs_patch', 'fs_replace', 'mass_replace'].includes(tool.shortName)) { return; }
+        const rawPath = typeof input.path === 'string' ? input.path : (typeof input.scope === 'string' ? input.scope : '');
+        const filesPattern = typeof input.files === 'string' ? input.files : '';
+        if (isBuildManifestPath(rawPath) || isBuildManifestPath(filesPattern)
+          || (tool.shortName === 'fs_write' && Array.isArray(input.files) && input.files.some(f => f && typeof f === 'object' && typeof (f as { path?: unknown }).path === 'string' && isBuildManifestPath((f as { path: string }).path)))) {
+          await this.config.toolPolicy?.onManifestTouched?.();
+        }
+      },
       authorize: async (tool, input, mcpTarget) => {
         if (tool.shortName === 'report') { await runtimeEngine?.waitForEvidence(); }
         return this.authorizeToolCall({
@@ -1052,6 +1063,7 @@ export class SDKAgentRunner implements IAgentRunner {
       ...request, workingDir: this.config.workingDir,
       withinGrantedScope: hasGrantedToolScope(name, capability),
       accessProfile: this.config.toolPolicy?.accessProfile,
+      nonHumanPrincipal: this.config.toolPolicy?.nonHumanPrincipal,
       signal: this.abortController.signal,
     }, this.config.toolPolicy?.mode ?? 'auto', {
       classify: async request => {
@@ -1068,6 +1080,9 @@ export class SDKAgentRunner implements IAgentRunner {
         return assessment;
       },
       isApproved: this.config.toolPolicy?.isApproved,
+      isSessionCommandApproved: this.config.toolPolicy?.isSessionCommandApproved,
+      isDevCommandApproved: this.config.toolPolicy?.isDevCommandApproved,
+      isEditApproved: this.config.toolPolicy?.isEditApproved,
       confirm: this.config.toolPolicy?.confirm,
     });
     try {

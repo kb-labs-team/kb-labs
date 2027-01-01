@@ -9,6 +9,7 @@ interface AgentGateCardProps {
   expiresAt?: string;
   children?: React.ReactNode;
   footerLeft?: React.ReactNode;
+  secondaryActions?: React.ReactNode;
   declineLabel?: string;
   approveLabel?: string;
   busy?: boolean;
@@ -31,6 +32,7 @@ export function AgentGateCard({
   expiresAt,
   children,
   footerLeft,
+  secondaryActions,
   declineLabel,
   approveLabel,
   busy = false,
@@ -108,6 +110,7 @@ export function AgentGateCard({
             <UIButton size="small" disabled={busy} onClick={onDecline}>
               {declineLabel ?? t('gate.decline', undefined, 'Decline')}
             </UIButton>
+            {secondaryActions}
             <UIButton
               size="small"
               variant="primary"

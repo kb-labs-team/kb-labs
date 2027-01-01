@@ -131,6 +131,8 @@ export interface CliRunnerConfig {
     packs: readonly ToolPack[];
     confirm: NonNullable<ToolAuthorityServices['confirm']>;
     history?: string;
+    nonHumanPrincipal?: boolean;
+    onManifestTouched?: () => Promise<void> | void;
   };
   readonly systemInstructions?: string;
   readonly model?: string;

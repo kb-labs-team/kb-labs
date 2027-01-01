@@ -5,9 +5,12 @@ import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { useLLM, type LLMTool, type PluginContextV3 } from '@kb-labs/sdk';
+import type { ToolConfirmation, ToolConfirmationDecision } from '../../contracts/events.js';
 import type { Approval, projectToolApprovals } from './project-tool-approvals.js';
+import type { sessionToolApprovals } from './session-tool-approvals.js';
+import { parseSafeDevCommand, parseSafeReadOnlyCommand } from './safe-commands.js';
 import { ConfirmationError } from './tool-authority.js';
-import type { RiskAssessment, ToolAuthorityRequest, ToolAuthorityServices } from './tool-authority.js';
+import type { RiskAssessment, ToolAuthorityConfirmOptions, ToolAuthorityRequest, ToolAuthorityServices } from './tool-authority.js';
 
 function isProjectRootDirectory(cwd: string, projectRoot?: string): boolean {
   if (!projectRoot || !isAbsolute(cwd)) { return false; }
@@ -81,21 +84,64 @@ export async function assessToolRisk(
 }
 
 type Activity = NonNullable<PluginContextV3['platform']['activity']>;
+
+export interface ToolConfirmationScope {
+  projectId: string;
+  runId: string;
+  projectRoot?: string;
+  securedMode?: boolean;
+  expectedActorId?: string;
+  approvals?: ReturnType<typeof projectToolApprovals>;
+  sessionApprovals?: ReturnType<typeof sessionToolApprovals>;
+}
+
 export function createToolConfirmation(
   activity: Activity | undefined,
   getActivityId: () => Promise<string | undefined>,
-  scope: { projectId: string; runId: string; projectRoot?: string; approvals?: ReturnType<typeof projectToolApprovals> },
-  onChange?: (interaction: import('../../contracts/events.js').ToolConfirmation, pending: boolean) => void,
+  scope: ToolConfirmationScope,
+  onChange?: (interaction: ToolConfirmation, pending: boolean) => void,
 ): ToolAuthorityServices['confirm'] {
-  return async (request, assessment) => {
-    let operation: Approval | undefined;
-    // Only Ask reaches confirmation without a classifier decision. A saved
-    // grant must never override an explicit high or uncertain risk assessment.
-    if (!assessment && scope.approvals && request.capability === 'shell') {
-      try {
-        operation = scope.approvals.candidate(request);
-      } catch { /* Unsupported commands and unavailable storage still need a one-time decision. */ }
+  return async (request, assessment, confirmOptions?: ToolAuthorityConfirmOptions) => {
+    let projectOperation: Approval | undefined;
+    let sessionOperation: { command: string; cwd: string; tier: 'read_only' | 'dev_script' } | undefined;
+
+    const requestedDecisions = new Set<ToolConfirmationDecision>(
+      confirmOptions?.allowedDecisions ?? ['approve', 'decline'],
+    );
+    const isRisky = assessment?.risk === 'high' || assessment?.risk === 'uncertain' || assessment?.risk === 'invalid';
+
+    if (request.capability === 'shell' && !isRisky) {
+      if (requestedDecisions.has('approve_project') && scope.approvals) {
+        try { projectOperation = scope.approvals.candidate(request); } catch { /* Not project-rememberable. */ }
+      }
+      if (requestedDecisions.has('approve_session') && scope.sessionApprovals) {
+        const ro = parseSafeReadOnlyCommand({ command: request.input.command, cwd: request.input.cwd, workingDir: request.workingDir }, { allowEcho: false });
+        const dev = ro ? null : parseSafeDevCommand({ command: request.input.command, cwd: request.input.cwd, workingDir: request.workingDir });
+        const parsed = ro ?? dev;
+        if (parsed) {
+          sessionOperation = { command: parsed.normalizedCommand, cwd: parsed.canonicalCwd, tier: parsed.tier };
+        }
+      }
     }
+
+    const canApproveProject = Boolean(projectOperation && scope.approvals);
+    const canApproveSession = Boolean(sessionOperation && scope.sessionApprovals);
+    const canApproveEdits = Boolean(!isRisky && requestedDecisions.has('approve_session_edits') && scope.sessionApprovals);
+    const canApproveDevCommands = Boolean(
+      assessment?.risk !== 'high'
+      && assessment?.risk !== 'uncertain'
+      && assessment?.risk !== 'invalid'
+      && requestedDecisions.has('approve_session_dev_commands')
+      && scope.sessionApprovals,
+    );
+
+    const allowedDecisions: ToolConfirmationDecision[] = ['approve'];
+    if (canApproveSession) { allowedDecisions.push('approve_session'); }
+    if (canApproveProject) { allowedDecisions.push('approve_project'); }
+    if (canApproveEdits) { allowedDecisions.push('approve_session_edits'); }
+    if (canApproveDevCommands) { allowedDecisions.push('approve_session_dev_commands'); }
+    allowedDecisions.push('decline');
+
     const activityId = await getActivityId();
     if (!activity || !activityId || request.signal?.aborted) { throw new ConfirmationError('unavailable for this run'); }
     const fingerprint = () => createHash('sha256').update(JSON.stringify([
@@ -111,12 +157,11 @@ export function createToolConfirmation(
     const details = request.isMcp ? '' : describeOperation(request);
     const expires = Date.now() + 60_000;
     const risk = assessment ? `Risk: ${assessment.risk}.` : '';
-    const choices = operation ? ['approve', 'approve_project', 'decline'] : ['approve', 'decline'];
     let interaction: Awaited<ReturnType<Activity['openInteraction']>>;
     try {
       interaction = await activity.openInteraction({
-        activityId, kind: 'choice', operatorOnly: true, choices,
-        inputSchema: { type: 'string', enum: [...choices] },
+        activityId, kind: 'choice', operatorOnly: true, choices: [...allowedDecisions],
+        inputSchema: { type: 'string', enum: [...allowedDecisions] },
         prompt: [
           request.capability === 'shell'
             ? 'Allow a shell command? Review the command in the agent chat.'
@@ -130,7 +175,7 @@ export function createToolConfirmation(
     }
     // A host predating operator-only requests must never authorize execution.
     if (!interaction.operatorOnly) { throw new ConfirmationError('requires an updated Activity host'); }
-    const view = {
+    const view: ToolConfirmation = {
       id: interaction.id, version: interaction.version, expiresAt: interaction.expiresAt,
       toolName: sanitizeOperationValue(request.name),
       ...(request.capability === 'shell' && typeof request.input.command === 'string'
@@ -139,9 +184,9 @@ export function createToolConfirmation(
         !isProjectRootDirectory(request.input.cwd, scope.projectRoot)
         ? { cwd: sanitizeOperationValue(request.input.cwd) } : {}),
       ...(assessment ? { risk: assessment.risk } : {}),
-      ...(operation ? { rememberable: true } : {}),
-      prompt: [question, details, risk]
-        .filter(Boolean).join(' '),
+      allowedDecisions,
+      ...(confirmOptions?.devTrustNote && (canApproveDevCommands || sessionOperation?.tier === 'dev_script') ? { devTrustNote: true } : {}),
+      prompt: [question, details, risk].filter(Boolean).join(' '),
     };
     try {
       onChange?.(view, true);
@@ -162,14 +207,32 @@ export function createToolConfirmation(
         }
         const receipt = answers.records[0];
         if (receipt) {
-          const remember = receipt.answer === 'approve_project' && operation !== undefined && scope.approvals !== undefined;
-          const approved = receipt.interactionId === interaction.id && (receipt.answer === 'approve' || Boolean(remember)) &&
-            fingerprint() === digest && Date.now() < expires && !request.signal?.aborted;
+          const answer = receipt.answer as ToolConfirmationDecision;
+          const actorMismatch = Boolean(
+            scope.securedMode
+            && (!scope.expectedActorId || receipt.actorId !== scope.expectedActorId),
+          );
+          const isValidDecision = allowedDecisions.includes(answer) && answer !== 'decline';
+          const approved = receipt.interactionId === interaction.id
+            && !actorMismatch
+            && isValidDecision
+            && fingerprint() === digest
+            && Date.now() < expires
+            && !request.signal?.aborted;
           await activity.acknowledgeInteraction(interaction.id, approved ? 'acknowledged' : 'rejected', randomUUID());
           if (Date.now() >= expires) { throw new ConfirmationError('expired'); }
-          if (receipt.interactionId === interaction.id && receipt.answer === 'decline') { return false; }
+          if (receipt.interactionId === interaction.id && answer === 'decline') { return false; }
+          if (actorMismatch) { return false; }
           if (!approved || request.signal?.aborted || fingerprint() !== digest) { throw new ConfirmationError('no longer valid'); }
-          if (remember && operation && scope.approvals) { await scope.approvals.add(operation); }
+          if (answer === 'approve_project' && projectOperation && scope.approvals) {
+            await scope.approvals.add(projectOperation);
+          } else if (answer === 'approve_session' && sessionOperation && scope.sessionApprovals) {
+            await scope.sessionApprovals.grantCommand(sessionOperation);
+          } else if (answer === 'approve_session_edits' && scope.sessionApprovals) {
+            await scope.sessionApprovals.grantWorkspaceEdits();
+          } else if (answer === 'approve_session_dev_commands' && scope.sessionApprovals) {
+            await scope.sessionApprovals.grantDevCommands();
+          }
           if (Date.now() >= expires) { throw new ConfirmationError('expired'); }
           if (fingerprint() !== digest) { throw new ConfirmationError('no longer valid'); }
           return true;

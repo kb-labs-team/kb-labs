@@ -6,16 +6,16 @@
 
 import { getAgentWorkspace, materializeAgentWorkspace, rememberAgentWorkspace } from '../../workspace/agent-workspace.js';
 import { DEFAULT_RUN_SETTINGS, openRunTools, type RunTools } from '../../run-tools.js';
-import { PluginError, defineHandler, rethrowForRest, useActivity, useAnalytics, useConfig, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
+import { PluginError, defineHandler, rethrowForRest, useActivity, useAnalytics, useConfig, useLLM, type RestInput, type PluginContextV3 } from '@kb-labs/sdk';
 import { bootstrapAgentSDK, createProjectSessionManager } from '../../core/index.js';
-import { projectToolApprovals } from '../../core/tools/project-tool-approvals.js';
-import { createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
+import { assessToolRisk, createToolConfirmation } from '../../core/tools/tool-policy-runtime.js';
+import { ContextHistory } from '../../core/planning/context-history.js';
 import { skillPromptSections } from '../../core/prompt/skill-prompt.js';
 import { effectiveInstructions } from '../../workspace/project-settings.js';
 import { ThreadAccessProfileStore, intersectAccessProfiles, isThreadAccessProfileId, resolveEffectiveThreadProfile, wouldWidenAccessProfile, type ThreadAccessProfileId } from '../../core/tools/access-profile.js';
 import { createCliBackendRunner, assertCliBackendPermitted, getBackendCapabilities, getCliBackendEntry, isAgentBackendId, resolveRunnerAccess, type AgentBackendId, type VendorSessionBinding } from '../../backends/index.js';
 import { resolveBackendModelContextWindow } from '../../backends/registry.js';
-import { assertAgentCapability, isSecuredMode, resolveCallerUserId } from './operator-gate.js';
+import { assertAgentCapability, isDelegatedPrincipal, isSecuredMode, resolveCallerUserId } from './operator-gate.js';
 import { IncrementalTraceWriter, resolveTraceDir } from '../../tracing/index.js';
 
 // Register SDKAgentRunner as the RunnerFactory (idempotent — runs once per process)
@@ -383,9 +383,18 @@ const runHandler = defineHandler({
       });
     };
 
-    const approvals = projectToolApprovals(ctx);
+    const nonHumanPrincipal = isDelegatedPrincipal(ctx);
+    const expectedActorId = resolveCallerUserId(ctx);
+    const approvals = runTools.approvals;
+    const sessionApprovals = runTools.sessionApprovals;
     const confirm = createToolConfirmation(activity, () => activityPublisher.getRootId(), {
-      projectId: ctx.projectId ?? ctx.cwd, runId, approvals, projectRoot,
+      projectId: ctx.projectId ?? ctx.cwd,
+      runId,
+      securedMode,
+      expectedActorId,
+      approvals,
+      sessionApprovals,
+      projectRoot,
     }, (interaction, pending) => eventPublisher.publish({
       type: 'tool:confirmation', runId, sessionId: finalSessionId,
       timestamp: new Date().toISOString(), data: { interaction, pending },
@@ -404,7 +413,12 @@ const runHandler = defineHandler({
       } catch {
         // Missing or unreadable instructions must not block execution.
       }
-      const interactive = policyMode === 'ask' && effectiveAccessProfile !== 'read-only' && body.mode !== 'plan' && confirm;
+      const interactive = (policyMode === 'ask' || policyMode === 'auto')
+        && effectiveAccessProfile !== 'read-only'
+        && body.mode !== 'plan'
+        && confirm;
+      let hasNativeSmallClassifier = false;
+      try { hasNativeSmallClassifier = Boolean(useLLM({ tier: 'small' })?.chatWithTools); } catch { /* Unconfigured Native LLM. */ }
       const skills = skillPromptSections(workingDir, body.task, projectRoot, Boolean(interactive));
       systemInstructions = [systemInstructions, ...skills.map(section => section.text)].filter(Boolean).join('\n\n') || undefined;
       agent = createCliBackendRunner(effectiveBackendId, {
@@ -424,7 +438,30 @@ const runHandler = defineHandler({
         ...(interactive ? {
           interactive: {
             packs: runTools.toolPacks(),
+            nonHumanPrincipal,
             isApproved: approvals.allows,
+            isSessionCommandApproved: sessionApprovals.allowsCommand,
+            isDevCommandApproved: sessionApprovals.allowsDevCommands,
+            isEditApproved: sessionApprovals.allowsWorkspaceEdits,
+            onManifestTouched: () => sessionApprovals.markManifestTouched(),
+            ...(hasNativeSmallClassifier ? {
+              classify: async req => {
+                const assessment = await assessToolRisk(req, { runId, sessionId: finalSessionId });
+                if (assessment) {
+                  try {
+                    await ContextHistory.recordUsage(sessionStorageDir ?? workingDir, finalSessionId, {
+                      category: 'safety',
+                      runId,
+                      inputTokens: assessment.inputTokens ?? null,
+                      outputTokens: assessment.outputTokens ?? null,
+                      cachedTokens: assessment.cachedTokens ?? null,
+                      costUsd: assessment.costUsd ?? null,
+                    });
+                  } catch { /* Usage recording cannot grant authority. */ }
+                }
+                return assessment;
+              },
+            } : {}),
             confirm,
             history: isNewSession ? undefined : (await sessionManager.getProjection(finalSessionId)).turns
               .filter(turn => turn.id !== userTurn.id && turn.status === 'completed')

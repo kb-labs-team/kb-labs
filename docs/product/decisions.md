@@ -1,5 +1,16 @@
 # Product decisions log
 
+## 2027-01-01
+
+### Agents real Auto mode, session-scoped approvals, direct-argv safety, and user-scoped grants (`S-369`, `S-413`)
+
+- **Real Auto mode without silent mutable-code execution on unsandboxed hosts:** In `Auto`, reads, ordinary non-sensitive workspace writes, and direct-argv (`shell: false`) bounded read-only shell commands proceed deterministically with zero LLM call. Bounded local dev/test/build commands require an explicit one-click session trust decision (`approve_session_dev_commands`) on first use in a chat (honestly stating that repository code runs without network isolation); once granted, subsequent bounded dev commands execute via direct argv when `assess_tool_risk` returns `low` (or without calling a Native LLM on `Codex Auto` when unconfigured), and invalidate immediately if the agent modifies a build/test manifest. High risk always overrides session trust. Uncertain/invalid/unavailable risk assessments escalate to explicit confirmation in interactive chats and fail closed in headless mode.
+- **Session-scoped approvals in Ask (`agent_session_approvals`):** Exact bounded read-only commands offer `Allow once`, `This chat`, and `This project`; exact bounded dev/test commands offer `Allow once` and `This chat` (never `This project`); ordinary non-sensitive workspace writes offer `Allow once` and `Accept edits in chat` (`approve_session_edits`), preserving fresh confirmation for sensitive paths (`.git/**`, `.kb/**`, `.github/workflows/**`, `.env*` excluding `.env.example`/`.env.sample`), plugin source batches (`S-369.17`), shell commands, and MCP calls. Keyboard shortcut `Y` remains strictly one-shot; `Escape` never rejects.
+- **Strict direct-argv execution and multi-user isolation:** Auto-cleared and saved commands bypass `shell: true` via explicit `{ executable, args }` segments, disable `git` external helpers (`--no-pager`, `core.fsmonitor=false`, `core.hooksPath=/dev/null`, `diff.external=`, `--no-ext-diff`, `--no-textconv`), and canonicalize every path operand with `realpathSync` (catching symlinked ancestor dirs). Project grants (`tool_approvals` v2) and session grants (`agent_session_approvals`) bind to trusted `userId` (legacy ownerless records ignored fail-closed), verify `receipt.actorId === expectedActorId` in secured mode before persisting any grant, enforce explicit RBAC in `manifest.ts`, never copy on `branch`, and never apply to delegated/automation principals.
+- **Codex Auto parity in Studio, headless preserved:** Studio interactive Codex supports both `ask` and `auto` via `codex-interactive.ts` (preserving `S-369.3` usage accounting when Native small tier is configured); headless `kb agent run --backend=codex --tool-policy=auto` continues to fail closed with `KB_AUTH_FORBIDDEN`.
+
+Cases: S-369, S-413. See [ADR-0058](../adr/0058-agent-execution-policy.md).
+
 ## 2026-12-31
 
 ### Wave 2 EventBus coalescing, workflow artifact storage, and `doc_logs` index hygiene (`S-481`)

@@ -257,10 +257,34 @@ export interface LLMEndEvent extends AgentEventBase {
  * - output: result string (for tool:end)
  * - metadata: optional extra data for UI (diff, fileContent, etc.)
  */
+export type ToolConfirmationDecision =
+  | 'approve'
+  | 'approve_session'
+  | 'approve_project'
+  | 'approve_session_edits'
+  | 'approve_session_dev_commands'
+  | 'decline';
+
 export interface ProjectToolApproval {
   id: string;
   command: string;
   cwd: string;
+  grantedAt?: string;
+}
+
+export interface SessionToolApproval {
+  id: string;
+  kind: 'command' | 'workspace_edits' | 'dev_commands';
+  command?: string;
+  cwd?: string;
+  tier?: 'read_only' | 'dev_script';
+  grantedAt: string;
+}
+
+export interface SessionToolApprovalsResponse {
+  acceptEdits: boolean;
+  allowDevCommands: boolean;
+  commands: SessionToolApproval[];
 }
 
 export interface ToolConfirmation {
@@ -268,7 +292,8 @@ export interface ToolConfirmation {
   command?: string;
   cwd?: string;
   risk?: string;
-  rememberable?: boolean;
+  allowedDecisions?: ToolConfirmationDecision[];
+  devTrustNote?: boolean;
   id: string;
   version: number;
   prompt: string;

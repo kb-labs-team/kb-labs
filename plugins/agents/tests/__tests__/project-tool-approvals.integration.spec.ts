@@ -86,12 +86,12 @@ describe('project tool approvals', () => {
         projectId: 'project', runId: 'first', approvals: projectToolApprovals(ctx),
       }, update),
     });
-    expect(update).toHaveBeenCalledWith(expect.objectContaining({ rememberable: true }), true);
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ allowedDecisions: ['approve', 'approve_project', 'decline'] }), true);
     expect(result.allowed).toBe(answer !== 'decline');
     expect((await check(request)).allowed).toBe(answer === 'approve_project');
     const { approvals } = await list();
     if (answer !== 'approve_project') { expect(approvals).toEqual([]); return; }
-    expect(approvals).toEqual([{ command: 'git status --short', cwd: '.', id: expect.any(String) }]);
+    expect(approvals).toEqual([{ command: 'git status --short', cwd: '.', id: expect.any(String), grantedAt: expect.any(String) }]);
     expect((await check(shell('git status'))).allowed).toBe(false);
     expect((await check(shell('git status --short', 'src'))).allowed).toBe(false);
     expect((await check(request, { ...ctx, projectId: 'other' })).allowed).toBe(false);
@@ -113,8 +113,8 @@ describe('project tool approvals', () => {
     for (const cwd of ['..', '/tmp', 'outside', 'missing']) { await expect(add('pwd', cwd)).rejects.toThrow(); }
     expect(await list()).toEqual({ approvals: [] });
     const { approval } = await add('pwd', 'src');
-    expect(approval).toEqual({ command: 'pwd', cwd: 'src', id: expect.any(String) });
-    expect(await add('pwd', 'src')).toEqual({ approval });
+    expect(approval).toMatchObject({ command: 'pwd', cwd: 'src', id: expect.any(String), grantedAt: expect.any(String) });
+    expect(await add('pwd', 'src')).toMatchObject({ approval: { command: 'pwd', cwd: 'src', id: approval.id } });
     expect((await check(shell('pwd', 'src'))).allowed).toBe(true);
     expect((await check(shell('pwd'))).allowed).toBe(false);
     expect((await check(shell('pwd', join(dir, 'src')))).allowed).toBe(true);

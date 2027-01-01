@@ -1,0 +1,144 @@
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { InMemoryDocumentDatabase } from '@kb-labs/sdk/testing';
+import type { PluginContextV3 } from '@kb-labs/sdk';
+import { afterEach, describe, expect, it } from 'vitest';
+import { sessionToolApprovals } from '../session-tool-approvals.js';
+import { createShellExecTool } from '../../../tools/tools/execution/shell.js';
+import type { ToolContext } from '../../../tools/types.js';
+
+const temps: string[] = [];
+function makeRepo(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'session-approvals-'));
+  temps.push(dir);
+  writeFileSync(join(dir, 'package.json'), '{"name":"demo"}');
+  return realpathSync(dir);
+}
+
+function makeCtx(
+  cwd: string,
+  db: InMemoryDocumentDatabase,
+  options: {
+    userId?: string;
+    tenantId?: string;
+    projectId?: string;
+    authSource?: string;
+  } = {},
+): PluginContextV3 {
+  return {
+    cwd,
+    tenantId: options.tenantId ?? 'tenant-a',
+    projectId: options.projectId ?? 'proj-1',
+    platform: { documentDatabase: db },
+    caller: { authenticated: true, userId: options.userId ?? 'user-alice' },
+    hostContext: {
+      host: 'rest',
+      tenantId: options.tenantId ?? 'tenant-a',
+      securedMode: true,
+      canApprove: true,
+      authContext: { source: options.authSource ?? 'browser-session' },
+      headers: {
+        'x-kb-auth-source': options.authSource ?? 'browser-session',
+        'x-kb-auth-type': options.authSource === 'platform-app' ? 'machine' : 'user',
+      },
+    },
+  } as unknown as PluginContextV3;
+}
+
+afterEach(() => {
+  while (temps.length) {
+    rmSync(temps.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('sessionToolApprovals isolation and invalidation', () => {
+  // case: S-369.21, S-369.22
+  it('invalidates dev_commands and dev_script exact grants on manifest touch while preserving read_only and workspace_edits', async () => {
+    const cwd = makeRepo();
+    const db = new InMemoryDocumentDatabase();
+    const ctx = makeCtx(cwd, db);
+    const store = sessionToolApprovals(ctx, { sessionId: 'sess-1', workingDir: cwd, accessProfile: 'all' });
+
+    await store.grantWorkspaceEdits();
+    await store.grantDevCommands();
+    await store.grantCommand({ command: 'git status --short', cwd: '.', tier: 'read_only' });
+    await store.grantCommand({ command: 'pnpm test', cwd: '.', tier: 'dev_script' });
+
+    const devReq = { name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: cwd, input: { command: 'pnpm test' } };
+    const roReq = { name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: cwd, input: { command: 'git status --short' } };
+
+    expect(await store.allowsDevCommands(devReq)).toBe(true);
+    expect(await store.allowsCommand(devReq)).toBe(true);
+    expect(await store.allowsCommand(roReq)).toBe(true);
+    expect(await store.allowsWorkspaceEdits()).toBe(true);
+
+    // Agent modifies package.json (manifest touch)
+    await store.markManifestTouched();
+
+    expect(await store.allowsDevCommands(devReq)).toBe(false);
+    expect(await store.allowsCommand(devReq)).toBe(false);
+    // Read-only and ordinary workspace edits remain active
+    expect(await store.allowsCommand(roReq)).toBe(true);
+    expect(await store.allowsWorkspaceEdits()).toBe(true);
+
+    const listed = await store.list();
+    expect(listed.allowDevCommands).toBe(false);
+    expect(listed.acceptEdits).toBe(true);
+    expect(listed.commands.map(c => c.command)).toEqual(['git status --short']);
+  });
+
+  // case: S-369.21, S-369.23
+  it('never transfers grants across sessionId (branch), workingDir, accessProfile, userId, or delegated principals', async () => {
+    const cwd = makeRepo();
+    const otherDir = makeRepo();
+    const db = new InMemoryDocumentDatabase();
+    const aliceCtx = makeCtx(cwd, db, { userId: 'user-alice' });
+
+    const original = sessionToolApprovals(aliceCtx, { sessionId: 'sess-orig', workingDir: cwd, accessProfile: 'all' });
+    await original.grantWorkspaceEdits();
+    await original.grantDevCommands();
+    await original.grantCommand({ command: 'git diff --stat', cwd: '.', tier: 'read_only' });
+
+    const branched = sessionToolApprovals(aliceCtx, { sessionId: 'sess-branch', workingDir: cwd, accessProfile: 'all' });
+    const diffDir = sessionToolApprovals(aliceCtx, { sessionId: 'sess-orig', workingDir: otherDir, accessProfile: 'all' });
+    const diffProfile = sessionToolApprovals(aliceCtx, { sessionId: 'sess-orig', workingDir: cwd, accessProfile: 'dev' });
+    const bob = sessionToolApprovals(makeCtx(cwd, db, { userId: 'user-bob' }), { sessionId: 'sess-orig', workingDir: cwd, accessProfile: 'all' });
+    const pat = sessionToolApprovals(makeCtx(cwd, db, { userId: 'user-alice', authSource: 'api-token' }), { sessionId: 'sess-orig', workingDir: cwd, accessProfile: 'all' });
+
+    for (const candidate of [branched, diffDir, diffProfile, bob, pat]) {
+      expect(await candidate.allowsWorkspaceEdits()).toBe(false);
+      expect(await candidate.allowsDevCommands({ name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: cwd, input: { command: 'pnpm test' } })).toBe(false);
+      expect(await candidate.allowsCommand({ name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: cwd, input: { command: 'git diff --stat' } })).toBe(false);
+    }
+  });
+});
+
+describe('shell_exec directExec (shell: false)', () => {
+  // case: S-369.6
+  it('executes directExec segments without a shell so metacharacters remain literal arguments', async () => {
+    const cwd = makeRepo();
+    const tool = createShellExecTool({ workingDir: cwd } as unknown as ToolContext);
+
+    const pwdResult = await tool.executor(
+      { command: 'pwd' },
+      { task: 't', writeRevisions: new Map(), directExec: [{ executable: 'pwd', args: [] }] },
+    );
+    expect(pwdResult.success).toBe(true);
+    expect(pwdResult.metadata?.directExec).toBe(true);
+    expect(pwdResult.output).toContain(cwd);
+
+    // If shell: true were used, `; echo INJECTED` would execute `echo INJECTED` separately
+    const echoResult = await tool.executor(
+      { command: 'echo harmless' },
+      {
+        task: 't',
+        writeRevisions: new Map(),
+        directExec: [{ executable: 'echo', args: ['literal; echo $(id)'] }],
+      },
+    );
+    expect(echoResult.success).toBe(true);
+    expect(echoResult.metadata?.directExec).toBe(true);
+    expect(echoResult.output).toContain('literal; echo $(id)');
+  });
+});
