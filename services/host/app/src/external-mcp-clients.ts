@@ -809,6 +809,12 @@ export async function installExternalMcpClient(input: {
     const previous = matchedSlot && entry?.url
       ? { slot: matchedSlot, url: entry.url, envVar: entry.envVar }
       : null;
+    if (matchedSlot && !previous) {
+      throw new ExternalMcpClientError(
+        "KB_RUNTIME_EXECUTION_FAILED",
+        `Existing KB Labs MCP slot "${matchedSlot}" in ${CLIENT_DESCRIPTORS[input.client].label} has no parseable URL and cannot be safely rolled back. Disconnect it explicitly before reconnecting.`,
+      );
+    }
     if (matchedSlot) {
       const removeResult = await runVendorCli(binaryPath, buildRemoveArgs(input.client, matchedSlot), env, homeDir, timeoutMs);
       if (!removeResult.ok) {

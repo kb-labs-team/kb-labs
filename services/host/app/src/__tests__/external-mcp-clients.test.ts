@@ -699,5 +699,24 @@ if (args[0] === 'mcp' && args[1] === 'add') {
       options,
     });
     expect(oversized.configWarning).toMatch(/exceeds 1024 KB/i);
+
+    // 6. Unparseable existing slot (missing URL) refuses to remove before reconfigure so rollback is never skipped.
+    const unparseableSlot = buildExternalMcpSlotName(PROJ_ALPHA, "Alpha Original");
+    writeFileSync(cfgPath, `[mcp_servers.${unparseableSlot}]\ncommand = "custom-stdio"\n`, "utf8");
+    const callsBefore = readFileSync(logFile, "utf8").trim().split("\n").length;
+    await expect(
+      installExternalMcpClient({
+        client: "codex",
+        projectId: PROJ_ALPHA,
+        projectName: "Alpha Original",
+        builtinUrl,
+        authRequired: true,
+        tokenMode: "shared",
+        options,
+      }),
+    ).rejects.toThrow(/cannot be safely rolled back/i);
+    const callsAfter = readFileSync(logFile, "utf8").trim().split("\n").length;
+    expect(callsAfter).toBe(callsBefore);
+    expect(readFileSync(cfgPath, "utf8")).toContain('command = "custom-stdio"');
   });
 });

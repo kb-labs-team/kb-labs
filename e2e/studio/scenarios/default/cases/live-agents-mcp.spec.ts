@@ -14,7 +14,10 @@ function mcpServersUrl(projectId: string): string {
 
 const enabled = process.env.KB_LIVE_AGENTS_MCP_JOURNEY === '1';
 
-test.beforeEach(async ({ request }) => {
+test.beforeEach(async ({ request }, testInfo) => {
+  if (testInfo.title.includes('@S-413.2')) {
+    return;
+  }
   test.skip(!enabled, 'Enabled by KB_LIVE_AGENTS_MCP_JOURNEY=1 when @kb-labs/agents is installed');
   const plugins = await readStudioRegistry(request);
   const hasAgents = plugins.some(p => p.pluginId === '@kb-labs/agents' || p.pluginId === 'agents');
@@ -413,76 +416,112 @@ test('scaffold preview explains invalid generator arguments and accepts valid la
   });
 });
 
-test('external agent connect tab switches clients, enforces shared/isolated token mint without persistence, and guards local CLI routes @S-413.2', async ({ page, request }) => {
-  const projectId = requireActiveProjectId();
-  await connectToInstalledStudio(request);
-  const gatewayBase = GATEWAY.replace(/\/+$/, '');
-  const uniqueTokenName = `e2e-mcp-connect-${Date.now()}`;
-
-  // Probe host-owned local CLI clients route directly when in local mode.
-  if (process.env.KB_ACCESS_MODE !== 'secured') {
-    const okRes = await request.get(`${gatewayBase}/api/v1/platform/mcp/clients?projectId=${encodeURIComponent(projectId)}&tokenMode=shared`);
-    expect(okRes.status()).toBe(200);
-    const fwdRes = await request.get(`${gatewayBase}/api/v1/platform/mcp/clients?projectId=${encodeURIComponent(projectId)}&tokenMode=shared`, {
-      headers: { 'x-forwarded-for': '10.0.0.1' },
-    });
-    expect(fwdRes.status()).toBe(403);
-  }
-
-  let mintedTokenId: string | undefined;
-  try {
-    await openInstalledStudio(page, '/account/connections?tab=connect');
-    await expect(page.getByText('External coding agent setup')).toBeVisible();
-
-    await page.getByText('AGY', { exact: true }).click();
-    await expect(page.getByText('~/.gemini/config/mcp_config.json').first()).toBeVisible();
-
-    await page.getByText('Codex CLI', { exact: true }).click();
-    await expect(page.getByText('~/.codex/config.toml').first()).toBeVisible();
-
-    await page.getByText('Cursor', { exact: true }).click();
-    await expect(page.getByText('.cursor/mcp.json').first()).toBeVisible();
-
-    await page.getByText('This project', { exact: true }).click();
-    await expect(page.getByText(/Project-isolated MCP token/i)).toBeVisible();
-    await page.getByText('Shared', { exact: true }).click();
-    await expect(page.getByText(/Shared MCP token/i)).toBeVisible();
-
-    await page.getByLabel('Token name').fill(uniqueTokenName);
-    await page.getByText('Full access', { exact: true }).click();
-    await page.getByRole('button', { name: 'Create MCP token' }).click();
-    await expect(page.getByText(/export KB_MCP_TOKEN=/)).toBeVisible();
-
-    // Locate minted token ID for clean revocation (handles both direct Gateway `/auth/tokens` and dev proxy `/api/auth/tokens`).
-    let authTokensBase = `${gatewayBase}/auth/tokens`;
-    let listRes = await request.get(authTokensBase);
-    if (!(listRes.headers()['content-type'] ?? '').includes('application/json')) {
-      authTokensBase = `${gatewayBase}/api/auth/tokens`;
-      listRes = await request.get(authTokensBase);
+test.describe('Studio Shell External MCP Connect', () => {
+  test('external agent connect tab switches clients, enforces shared/isolated token mint without persistence, and guards local CLI routes @S-413.2', async ({ page, request }) => {
+    await connectToInstalledStudio(request);
+    const gatewayBase = GATEWAY.replace(/\/+$/, '');
+    let projectId = process.env.KB_STUDIO_PROJECT_ID ?? process.env.KB_PROJECT_ID;
+    if (!projectId) {
+      const projRes = await request.get(`${gatewayBase}/api/v1/projects`);
+      expect(projRes.ok(), 'Listing projects must succeed when KB_STUDIO_PROJECT_ID is unset').toBe(true);
+      const projBody = await projRes.json() as {
+        data?: { projects?: Array<{ id: string }> };
+        projects?: Array<{ id: string }>;
+      };
+      const list = projBody.data?.projects ?? projBody.projects ?? [];
+      expect(list.length, 'Expected at least one registered project').toBeGreaterThan(0);
+      projectId = list[0]!.id;
     }
-    expect(listRes.ok(), 'Listing /auth/tokens must succeed to confirm minted token persistence').toBe(true);
-    const listBody = await listRes.json() as {
-      data?: { tokens?: Array<{ tokenId: string; name: string; allowedProjectIds: string[] | null; purpose?: string }> };
-      tokens?: Array<{ tokenId: string; name: string; allowedProjectIds: string[] | null; purpose?: string }>;
-    };
-    const tokens = listBody.data?.tokens ?? listBody.tokens ?? [];
-    const minted = tokens.find(t => t.name === uniqueTokenName);
-    expect(minted, 'Minted shared MCP token must persist on backend').toBeTruthy();
-    expect(minted!.allowedProjectIds).toBeNull();
-    expect(minted!.purpose).toBe('mcp');
-    mintedTokenId = minted!.tokenId;
+    const uniqueTokenName = `e2e-mcp-connect-${Date.now()}`;
 
-    // Reloading must NOT persist the revealed secret in browser storage or DOM.
-    await page.reload();
-    await expect(page.getByText('External coding agent setup')).toBeVisible();
-    await expect(page.getByText(/export KB_MCP_TOKEN=/)).toHaveCount(0);
-  } finally {
-    if (mintedTokenId) {
-      let revokeRes = await request.post(`${gatewayBase}/auth/tokens/${encodeURIComponent(mintedTokenId)}/revoke`);
-      if (!(revokeRes.headers()['content-type'] ?? '').includes('application/json')) {
-        revokeRes = await request.post(`${gatewayBase}/api/auth/tokens/${encodeURIComponent(mintedTokenId)}/revoke`);
+    // Probe host-owned local CLI clients route directly when in local mode.
+    if (process.env.KB_ACCESS_MODE !== 'secured') {
+      const okRes = await request.get(`${gatewayBase}/api/v1/platform/mcp/clients?projectId=${encodeURIComponent(projectId)}&tokenMode=shared`);
+      expect(okRes.status()).toBe(200);
+      const fwdRes = await request.get(`${gatewayBase}/api/v1/platform/mcp/clients?projectId=${encodeURIComponent(projectId)}&tokenMode=shared`, {
+        headers: { 'x-forwarded-for': '10.0.0.1' },
+      });
+      expect(fwdRes.status()).toBe(403);
+    }
+
+    let mintedTokenId: string | undefined;
+    let mintedTokenValue: string | undefined;
+    try {
+      await openInstalledStudio(page, '/account/connections?tab=connect');
+      await expect(page.getByText('External coding agent setup')).toBeVisible();
+
+      await page.getByText('AGY', { exact: true }).click();
+      await expect(page.getByText('~/.gemini/config/mcp_config.json').first()).toBeVisible();
+
+      await page.getByText('Codex CLI', { exact: true }).click();
+      await expect(page.getByText('~/.codex/config.toml').first()).toBeVisible();
+
+      await page.getByText('Cursor', { exact: true }).click();
+      await expect(page.getByText('.cursor/mcp.json').first()).toBeVisible();
+
+      await page.getByText('This project', { exact: true }).click();
+      await expect(page.getByText(/Project-isolated MCP token/i)).toBeVisible();
+      await page.getByText('Shared', { exact: true }).click();
+      await expect(page.getByText(/Shared MCP token/i)).toBeVisible();
+
+      await page.getByLabel('Token name').fill(uniqueTokenName);
+      await page.getByText('Full access', { exact: true }).click();
+
+      // Capture tokenId immediately from the creation response so `finally` always revokes it.
+      const tokenRespPromise = page.waitForResponse(
+        r => /\/auth\/tokens$/.test(new URL(r.url()).pathname) && r.request().method() === 'POST',
+      );
+      await page.getByRole('button', { name: 'Create MCP token' }).click();
+      const tokenResp = await tokenRespPromise;
+      expect(tokenResp.ok(), 'POST /auth/tokens must succeed').toBe(true);
+      const tokenPayload = await tokenResp.json() as {
+        token?: string;
+        tokenRecord?: { tokenId?: string };
+        data?: { token?: string; tokenRecord?: { tokenId?: string } };
+      };
+      mintedTokenId = tokenPayload.data?.tokenRecord?.tokenId ?? tokenPayload.tokenRecord?.tokenId;
+      mintedTokenValue = tokenPayload.data?.token ?? tokenPayload.token;
+      expect(mintedTokenId, 'Creation response must include tokenRecord.tokenId for cleanup').toBeTruthy();
+      expect(mintedTokenValue, 'Creation response must reveal token once').toBeTruthy();
+
+      await expect(page.getByText(/export KB_MCP_TOKEN=/)).toBeVisible();
+
+      // Verify backend persistence on /auth/tokens.
+      let listRes = await request.get(`${gatewayBase}/auth/tokens`);
+      if (!(listRes.headers()['content-type'] ?? '').includes('application/json')) {
+        listRes = await request.get(`${gatewayBase}/api/auth/tokens`);
       }
-      expect(revokeRes.ok()).toBe(true);
+      expect(listRes.ok(), 'Listing /auth/tokens must succeed to confirm minted token persistence').toBe(true);
+      const listBody = await listRes.json() as {
+        data?: { tokens?: Array<{ tokenId: string; name: string; allowedProjectIds: string[] | null; purpose?: string }> };
+        tokens?: Array<{ tokenId: string; name: string; allowedProjectIds: string[] | null; purpose?: string }>;
+      };
+      const tokens = listBody.data?.tokens ?? listBody.tokens ?? [];
+      const minted = tokens.find(t => t.tokenId === mintedTokenId);
+      expect(minted, 'Minted shared MCP token must persist on backend').toBeTruthy();
+      expect(minted!.allowedProjectIds).toBeNull();
+      expect(minted!.purpose).toBe('mcp');
+
+      // Reloading must NOT persist the revealed secret in DOM, localStorage, or sessionStorage.
+      await page.reload();
+      await expect(page.getByText('External coding agent setup')).toBeVisible();
+      await expect(page.getByText(/export KB_MCP_TOKEN=/)).toHaveCount(0);
+      const storageLeak = await page.evaluate((secret) => ({
+        inLocal: Object.entries(localStorage).some(([k, v]) => k.includes(secret) || v.includes(secret)),
+        inSession: Object.entries(sessionStorage).some(([k, v]) => k.includes(secret) || v.includes(secret)),
+      }), mintedTokenValue!);
+      expect(storageLeak, 'Minted secret must never be persisted in browser storage').toEqual({
+        inLocal: false,
+        inSession: false,
+      });
+    } finally {
+      if (mintedTokenId) {
+        let revokeRes = await request.post(`${gatewayBase}/auth/tokens/${encodeURIComponent(mintedTokenId)}/revoke`);
+        if (!(revokeRes.headers()['content-type'] ?? '').includes('application/json')) {
+          revokeRes = await request.post(`${gatewayBase}/api/auth/tokens/${encodeURIComponent(mintedTokenId)}/revoke`);
+        }
+        expect(revokeRes.ok()).toBe(true);
+      }
     }
-  }
+  });
 });

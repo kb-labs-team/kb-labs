@@ -5,6 +5,7 @@ cases:
   - S-183.6
   - S-362.14
   - S-397.14
+  - S-413.2
 vars:
   playwrightBin: playwright
   studioE2ECwd: e2e/studio
@@ -17,6 +18,7 @@ scenarios:
       - S-183.6
       - S-362.14
       - S-397.14
+      - S-413.2
     auth:
       role: local-admin
       mode: local
@@ -41,3 +43,16 @@ scenarios:
             - scenarios/default/cases/admin-and-settings-local.spec.ts
             - --grep
             - '@S-(183\.6|362\.14|397\.14)\b'
+      - id: external-mcp-connect-local-spec
+        name: Run live Playwright Studio external MCP connect & token minting spec
+        cases:
+          - S-413.2
+        playwright:
+          command: "${{ vars.playwrightBin }}"
+          cwd: "${{ vars.studioE2ECwd }}"
+          mode: local
+          reportDir: "${{ vars.reportDir }}"
+          args:
+            - scenarios/default/cases/live-agents-mcp.spec.ts
+            - --grep
+            - '@S-413\.2\b'
