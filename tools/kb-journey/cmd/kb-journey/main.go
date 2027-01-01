@@ -1901,8 +1901,11 @@ func runShardSpecIsolated(
 			specEnv["KB_SIBLING_DIR"] = siblingDir
 		}
 		specEnv["KB_SECONDARY_PLATFORM_ROOT"] = filepath.Join(specManaged.WorkDir, "secondary-platform")
-		if secPorts, pErr := host.AllocatePorts(1); pErr == nil && len(secPorts) == 1 {
+		if secPorts, pErr := host.AllocatePorts(4); pErr == nil && len(secPorts) == 4 {
 			specEnv["KB_SECONDARY_GATEWAY_URL"] = fmt.Sprintf("http://127.0.0.1:%d", secPorts[0])
+			specEnv["KB_SECONDARY_CONFIG_GATEWAY_URL"] = fmt.Sprintf("http://127.0.0.1:%d", secPorts[1])
+			specEnv["KB_SECONDARY_TAMPERED_GATEWAY_URL"] = fmt.Sprintf("http://127.0.0.1:%d", secPorts[2])
+			specEnv["KB_SECONDARY_MISSING_DEFAULT_GATEWAY_URL"] = fmt.Sprintf("http://127.0.0.1:%d", secPorts[3])
 		}
 		activeVersionRoot := specManaged.PlatformRoot
 		if cur, evalErr := filepath.EvalSymlinks(filepath.Join(specManaged.PlatformRoot, "current")); evalErr == nil {
@@ -2015,6 +2018,17 @@ func runShardSpecIsolated(
 					if gErr := host.GrantProjectPluginAccessRole(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, projAID, vasyaUID, "audit-demo-access", "@acme/audit-demo"); gErr != nil {
 						return nil, diag.Wrap(gErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to grant vasya @acme/audit-demo access role on %s: %v", projAID, gErr), diag.WithCause(gErr.Error()))
 					}
+				}
+				if specBaseURL != "" {
+					activeVersionRoot := specManaged.PlatformRoot
+					if cur, evalErr := filepath.EvalSymlinks(filepath.Join(specManaged.PlatformRoot, "current")); evalErr == nil {
+						activeVersionRoot = cur
+					}
+					stopAgent, agentErr := host.StartProjectHostAgent(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, specManaged.PlatformRoot, activeVersionRoot, specManaged.WorkDir, projAID, projADir)
+					if agentErr != nil {
+						return nil, diag.Wrap(agentErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to start kb-host-agent for spec %q (S-479.4): %v", loadedSpec.Name, agentErr), diag.WithCause(agentErr.Error()))
+					}
+					defer stopAgent()
 				}
 			}
 		}
@@ -2746,8 +2760,12 @@ func installJourneyWorkflowCommandFixture(ctx context.Context, managed *host.Man
 	return nil
 }
 
-func installAuditDemoFixture(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string, _ string) error {
-	pluginDir, pluginID, err := host.CreateAuditDemoPlugin(managed.WorkDir)
+func installAuditDemoFixture(ctx context.Context, managed *host.ManagedHost, hostEnv map[string]string, projectDir string) error {
+	baseDir := projectDir
+	if strings.TrimSpace(baseDir) == "" {
+		baseDir = managed.WorkDir
+	}
+	pluginDir, pluginID, err := host.CreateAuditDemoPlugin(baseDir)
 	if err != nil {
 		return err
 	}

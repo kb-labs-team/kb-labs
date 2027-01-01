@@ -470,6 +470,102 @@ func TestSetProjectVisibilitySendsPrivateAccessUpdate(t *testing.T) {
 	}
 }
 
+func TestCreateAuditDemoPluginUsesDistCommandsRunHandler(t *testing.T) {
+	pluginDir, pluginID, err := CreateAuditDemoPlugin(t.TempDir())
+	if err != nil {
+		t.Fatalf("CreateAuditDemoPlugin: %v", err)
+	}
+	if pluginID != "@acme/audit-demo" {
+		t.Fatalf("pluginID = %q, want @acme/audit-demo", pluginID)
+	}
+	for _, rel := range []string{"dist/manifest.js", "dist/manifest.json"} {
+		raw, rErr := os.ReadFile(filepath.Join(pluginDir, rel))
+		if rErr != nil {
+			t.Fatalf("read %s: %v", rel, rErr)
+		}
+		if !strings.Contains(string(raw), "dist/commands/run.js") {
+			t.Errorf("%s missing dist/commands/run.js handler; got:\n%s", rel, string(raw))
+		}
+	}
+}
+
+func TestStartProjectHostAgentRegistersWritesConfigAndWaitsConnected(t *testing.T) {
+	var gotReg map[string]any
+	fx, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/login":
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/register":
+			_ = json.NewDecoder(r.Body).Decode(&gotReg)
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok": true,
+				"data": map[string]any{
+					"clientId":     "cid-test",
+					"clientSecret": "csec-test",
+					"hostId":       "host-test",
+					"namespaceId":  "ns-test",
+				},
+			})
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	tmp := t.TempDir()
+	activeRoot := filepath.Join(tmp, "active")
+	binDir := filepath.Join(activeRoot, "node_modules", "@kb-labs", "host-agent-app", "dist")
+	if err := os.MkdirAll(binDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	fakeBin := `const fs = require('node:fs');
+const path = require('node:path');
+const cfgPath = path.join(process.env.KB_HOME, 'agent.json');
+const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+if (!cfg.clientId || !cfg.clientSecret || !cfg.hostId || cfg.execution !== undefined) {
+  console.error('bad agent.json', cfg);
+  process.exit(2);
+}
+console.log(JSON.stringify({ level: 'info', msg: 'Connected to Gateway', hostId: cfg.hostId }));
+setInterval(() => {}, 10000);
+`
+	if err := os.WriteFile(filepath.Join(binDir, "bin.js"), []byte(fakeBin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workDir := filepath.Join(tmp, "work")
+	projectDir := filepath.Join(tmp, "proj-a")
+	if err := os.MkdirAll(projectDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	stop, err := StartProjectHostAgent(context.Background(), fx.URL, "admin@kb-labs.local", "Owner!1", tmp, activeRoot, workDir, "proj-a", projectDir)
+	if err != nil {
+		t.Fatalf("StartProjectHostAgent: %v", err)
+	}
+	defer stop()
+
+	if gotReg["name"] != "journey-audit-exec-host" || gotReg["projectId"] != "proj-a" {
+		t.Fatalf("unexpected /auth/register body: %+v", gotReg)
+	}
+	cfgBytes, err := os.ReadFile(filepath.Join(workDir, "host-agent-home", ".kb", "agent.json"))
+	if err != nil {
+		t.Fatalf("read agent.json: %v", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
+		t.Fatalf("decode agent.json: %v", err)
+	}
+	if cfg["clientId"] != "cid-test" || cfg["hostId"] != "host-test" || cfg["namespaceId"] != "ns-test" || cfg["gatewayUrl"] != fx.URL {
+		t.Fatalf("unexpected agent.json: %+v", cfg)
+	}
+	if _, hasExec := cfg["execution"]; hasExec {
+		t.Fatalf("expected execution field omitted, got: %+v", cfg["execution"])
+	}
+}
+
 func TestGrantProjectPluginAccessRoleReportsPluginIDsWhenMissing(t *testing.T) {
 	fx, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

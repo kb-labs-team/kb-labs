@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -13,9 +14,11 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -1197,7 +1200,7 @@ func CreateAuditDemoPlugin(baseDir string) (pluginDir, pluginID string, err erro
       {
         path: 'audit-demo run',
         describe: 'Run audit demo command with redacted secret flag',
-        handler: './commands/run.js',
+        handler: 'dist/commands/run.js',
         operationType: 'write',
         flags: [
           {
@@ -1224,7 +1227,7 @@ func CreateAuditDemoPlugin(baseDir string) (pluginDir, pluginID string, err erro
 };
 export default manifest;
 `
-	manifestJSON := `{"schema":"kb.plugin/3","id":"@acme/audit-demo","version":"1.0.0","permissions":{},"cli":{"commands":[{"path":"audit-demo run","describe":"Run audit demo command with redacted secret flag","handler":"./commands/run.js","operationType":"write","flags":[{"name":"api-secret","type":"string","description":"Secret flag sentinel for redaction verification"},{"name":"secretArg","type":"string","description":"Secret MCP arg sentinel for redaction verification"}]}]},"rest":{"routes":[{"method":"GET","path":"/status","handler":"./routes/status.js"},{"method":"POST","path":"/action","handler":"./routes/action.js"},{"method":"POST","path":"/spoof","handler":"./routes/spoof.js"}]}}`
+	manifestJSON := `{"schema":"kb.plugin/3","id":"@acme/audit-demo","version":"1.0.0","permissions":{},"cli":{"commands":[{"path":"audit-demo run","describe":"Run audit demo command with redacted secret flag","handler":"dist/commands/run.js","operationType":"write","flags":[{"name":"api-secret","type":"string","description":"Secret flag sentinel for redaction verification"},{"name":"secretArg","type":"string","description":"Secret MCP arg sentinel for redaction verification"}]}]},"rest":{"routes":[{"method":"GET","path":"/status","handler":"./routes/status.js"},{"method":"POST","path":"/action","handler":"./routes/action.js"},{"method":"POST","path":"/spoof","handler":"./routes/spoof.js"}]}}`
 	runJS := `export default {
   async execute(ctx) {
     ctx?.platform?.logger?.info?.('audit-demo executed');
@@ -1266,4 +1269,248 @@ export default manifest;
 		}
 	}
 	return pluginDir, pluginID, nil
+}
+
+func resolveHostAgentBin(roots ...string) (string, error) {
+	var checked []string
+	for _, root := range roots {
+		root = strings.TrimSpace(root)
+		if root == "" {
+			continue
+		}
+		direct := filepath.Join(root, "node_modules", "@kb-labs", "host-agent-app", "dist", "bin.js")
+		checked = append(checked, direct)
+		if info, err := os.Stat(direct); err == nil && !info.IsDir() {
+			return direct, nil
+		}
+		pnpmDir := filepath.Join(root, "node_modules", ".pnpm")
+		if entries, err := os.ReadDir(pnpmDir); err == nil {
+			for _, ent := range entries {
+				if !strings.HasPrefix(ent.Name(), "@kb-labs+host-agent-app@") {
+					continue
+				}
+				candidate := filepath.Join(pnpmDir, ent.Name(), "node_modules", "@kb-labs", "host-agent-app", "dist", "bin.js")
+				checked = append(checked, candidate)
+				if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+					return candidate, nil
+				}
+			}
+		}
+	}
+	return "", fmt.Errorf("kb-host-agent bin.js not found; checked: %s", strings.Join(checked, ", "))
+}
+
+func registerAndWriteHostAgentConfig(ctx context.Context, baseURL, adminEmail, adminPass, workDir, projectID, projectDir string) (agentConfigPath string, kbHome string, err error) {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" || adminEmail == "" || adminPass == "" || workDir == "" || projectID == "" || projectDir == "" {
+		return "", "", fmt.Errorf("baseURL, admin credentials, workDir, projectID, and projectDir are required")
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return "", "", err
+	}
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	parsedBase, err := url.Parse(baseURL)
+	if err != nil {
+		return "", "", err
+	}
+	csrfToken := func() string {
+		for _, c := range jar.Cookies(parsedBase) {
+			if strings.Contains(strings.ToLower(c.Name), "csrf") {
+				return c.Value
+			}
+		}
+		return ""
+	}
+	doJSON := func(method, path string, body any) (int, map[string]any, error) {
+		var rdr io.Reader
+		if body != nil {
+			b, mErr := json.Marshal(body)
+			if mErr != nil {
+				return 0, nil, mErr
+			}
+			rdr = bytes.NewReader(b)
+		}
+		req, reqErr := http.NewRequestWithContext(ctx, method, baseURL+path, rdr)
+		if reqErr != nil {
+			return 0, nil, reqErr
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Origin", baseURL)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if tok := csrfToken(); tok != "" {
+			req.Header.Set("X-CSRF-Token", tok)
+		}
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			return 0, nil, doErr
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		var doc map[string]any
+		_ = json.Unmarshal(raw, &doc)
+		return resp.StatusCode, doc, nil
+	}
+	if st, _, lErr := doJSON(http.MethodPost, "/auth/login", map[string]any{
+		"email":    adminEmail,
+		"password": adminPass,
+	}); lErr != nil || st >= 400 {
+		return "", "", fmt.Errorf("admin login for StartProjectHostAgent failed (status=%d err=%v)", st, lErr)
+	}
+	st, doc, rErr := doJSON(http.MethodPost, "/auth/register", map[string]any{
+		"name":         "journey-audit-exec-host",
+		"capabilities": []string{"filesystem", "git", "execution"},
+		"projectId":    projectID,
+		"projectIds":   []string{projectID},
+	})
+	if rErr != nil || st >= 400 {
+		return "", "", fmt.Errorf("POST /auth/register failed (status=%d code=%s err=%v)", st, extractNestedString(doc, "error.code", "error"), rErr)
+	}
+	clientID := extractNestedString(doc, "clientId", "data.clientId")
+	clientSecret := extractNestedString(doc, "clientSecret", "data.clientSecret")
+	hostID := extractNestedString(doc, "hostId", "data.hostId")
+	namespaceID := extractNestedString(doc, "namespaceId", "data.namespaceId")
+	if clientID == "" || clientSecret == "" || hostID == "" || namespaceID == "" {
+		return "", "", fmt.Errorf("POST /auth/register returned incomplete credentials (clientId=%t clientSecret=%t hostId=%t namespaceId=%t)",
+			clientID != "", clientSecret != "", hostID != "", namespaceID != "")
+	}
+	agentHome := filepath.Join(workDir, "host-agent-home")
+	kbHome = filepath.Join(agentHome, ".kb")
+	if mkErr := os.MkdirAll(kbHome, 0o700); mkErr != nil {
+		return "", "", fmt.Errorf("mkdir host-agent kb home: %w", mkErr)
+	}
+	agentConfigPath = filepath.Join(kbHome, "agent.json")
+	cfgDoc := map[string]any{
+		"clientId":       clientID,
+		"clientSecret":   clientSecret,
+		"hostId":         hostID,
+		"gatewayUrl":     baseURL,
+		"namespaceId":    namespaceID,
+		"hostType":       "local",
+		"projectId":      projectID,
+		"projectIds":     []string{projectID},
+		"workspacePaths": []string{projectDir},
+	}
+	raw, err := json.MarshalIndent(cfgDoc, "", "  ")
+	if err != nil {
+		return "", "", err
+	}
+	raw = append(raw, '\n')
+	if err := os.WriteFile(agentConfigPath, raw, 0o600); err != nil {
+		return "", "", fmt.Errorf("write %s: %w", agentConfigPath, err)
+	}
+	return agentConfigPath, kbHome, nil
+}
+
+// StartProjectHostAgent registers a local execution host via POST /auth/register,
+// writes `<workDir>/host-agent-home/.kb/agent.json`, spawns the installed
+// `@kb-labs/host-agent-app/dist/bin.js` process via proc/child, and waits up to
+// 15 seconds for it to log connection readiness.
+func StartProjectHostAgent(ctx context.Context, baseURL, adminEmail, adminPass, platformRoot, activeVersionRoot, workDir, projectID, projectDir string) (cleanup func(), err error) {
+	binPath, err := resolveHostAgentBin(activeVersionRoot, platformRoot)
+	if err != nil {
+		return nil, err
+	}
+	agentCfgPath, kbHome, err := registerAndWriteHostAgentConfig(ctx, baseURL, adminEmail, adminPass, workDir, projectID, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	agentHome := filepath.Dir(kbHome)
+	cmd := exec.Command("node", binPath, "--config", agentCfgPath)
+	cmd.Dir = projectDir
+	env := make([]string, 0, len(os.Environ())+4)
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "HOME=") || strings.HasPrefix(entry, "KB_HOME=") || strings.HasPrefix(entry, "KB_PLATFORM_ROOT=") || strings.HasPrefix(entry, "KB_PROJECT_ROOT=") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	env = append(env,
+		"HOME="+agentHome,
+		"KB_HOME="+kbHome,
+		"KB_PLATFORM_ROOT="+platformRoot,
+		"KB_PROJECT_ROOT="+projectDir,
+	)
+	cmd.Env = env
+	if err := setProcessGroup(cmd); err != nil {
+		return nil, fmt.Errorf("configure host-agent process group: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("host-agent stdout pipe: %w", err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, fmt.Errorf("host-agent stderr pipe: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start host-agent (%s): %w", binPath, err)
+	}
+	pgid := getProcessGroupID(cmd.Process.Pid)
+
+	stopOnce := sync.Once{}
+	doneCh := make(chan error, 1)
+	go func() {
+		doneCh <- cmd.Wait()
+	}()
+	stop := func() {
+		stopOnce.Do(func() {
+			_ = terminateProcessGroup(cmd, pgid)
+			select {
+			case <-doneCh:
+			case <-time.After(3 * time.Second):
+				_ = killProcessGroup(cmd, pgid)
+				select {
+				case <-doneCh:
+				case <-time.After(2 * time.Second):
+				}
+			}
+		})
+	}
+
+	var mu sync.Mutex
+	var logLines []string
+	readyCh := make(chan struct{})
+	var readyOnce sync.Once
+	scanPipe := func(r io.Reader) {
+		scanner := bufio.NewScanner(r)
+		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		for scanner.Scan() {
+			line := scanner.Text()
+			mu.Lock()
+			if len(logLines) >= 60 {
+				logLines = logLines[1:]
+			}
+			logLines = append(logLines, line)
+			mu.Unlock()
+			if strings.Contains(line, "[workspace-agent] Connected:") || strings.Contains(line, "Connected to Gateway") {
+				readyOnce.Do(func() { close(readyCh) })
+			}
+		}
+	}
+	go scanPipe(stdout)
+	go scanPipe(stderr)
+
+	logTail := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(logLines, "\n")
+	}
+
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-readyCh:
+		return stop, nil
+	case waitErr := <-doneCh:
+		return nil, fmt.Errorf("kb-host-agent exited before connecting (err=%v):\n%s", waitErr, logTail())
+	case <-ctx.Done():
+		stop()
+		return nil, fmt.Errorf("context cancelled waiting for kb-host-agent: %w\n%s", ctx.Err(), logTail())
+	case <-timer.C:
+		stop()
+		return nil, fmt.Errorf("timed out after 15s waiting for kb-host-agent to connect:\n%s", logTail())
+	}
 }

@@ -42,6 +42,9 @@ vars:
   projectId: "${{ env.KB_PROJECT_ID }}"
   baseUrl: "http://127.0.0.1:4700"
   secondaryBaseUrl: "${{ env.KB_SECONDARY_GATEWAY_URL }}"
+  secondaryConfigBaseUrl: "${{ env.KB_SECONDARY_CONFIG_GATEWAY_URL }}"
+  secondaryTamperedBaseUrl: "${{ env.KB_SECONDARY_TAMPERED_GATEWAY_URL }}"
+  secondaryMissingDefaultBaseUrl: "${{ env.KB_SECONDARY_MISSING_DEFAULT_GATEWAY_URL }}"
   registryUrl: "${{ env.KB_TEST_REGISTRY_URL }}"
   binarySourceUrl: "${{ env.KB_CREATE_DOWNLOAD_BASE_URL }}"
   releaseIndexPath: release-index.json
@@ -456,7 +459,7 @@ scenarios:
             projectRoot: "${{ vars.projectRoot }}"
             platform:
               channel: canary
-            gatewayUrl: "${{ vars.secondaryBaseUrl }}"
+            gatewayUrl: "${{ vars.secondaryConfigBaseUrl }}"
             components: []
             access:
               mode: local
@@ -605,7 +608,7 @@ scenarios:
             - --platform-channel
             - canary
             - --gateway-url
-            - "${{ vars.secondaryBaseUrl }}"
+            - "${{ vars.secondaryTamperedBaseUrl }}"
             - --binary-source
             - "${{ vars.binarySourceUrl }}"
             - --registry
@@ -829,7 +832,7 @@ scenarios:
             - --platform-channel
             - canary
             - --gateway-url
-            - "${{ vars.secondaryBaseUrl }}"
+            - "${{ vars.secondaryMissingDefaultBaseUrl }}"
             - --binary-source
             - "${{ vars.binarySourceUrl }}"
             - --registry
