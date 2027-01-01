@@ -31,7 +31,7 @@ export const addToolApproval = defineHandler({
     requireWriteOperator(ctx);
     const { command, cwd = '.' } = (input.body ?? {}) as Record<string, unknown>;
     if (ctx.host !== 'rest' || typeof command !== 'string' || typeof cwd !== 'string') {
-      throw new Error('Enter an exact command and a project-relative directory in Agent settings.');
+      throw new PluginError('Enter an exact command and a project-relative directory in Agent settings.', 'KB_RUNTIME_INPUT_INVALID', { reason: 'missing_command_input' });
     }
     return { approval: await projectToolApprovals(ctx).add({ command, cwd }) };
   },
@@ -41,7 +41,9 @@ export const removeToolApproval = defineHandler({
   async execute(ctx: PluginContextV3, input: RestInput) {
     requireWriteOperator(ctx);
     const id = (input.params as Record<string, unknown> | undefined)?.id;
-    if (typeof id !== 'string' || !id) { throw new Error('Select a saved project command to remove.'); }
+    if (typeof id !== 'string' || !id) {
+      throw new PluginError('Select a saved project command to remove.', 'KB_RUNTIME_INPUT_INVALID', { reason: 'missing_command_input' });
+    }
     return { removed: await projectToolApprovals(ctx).remove(id) };
   },
 });

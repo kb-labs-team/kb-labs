@@ -32,7 +32,8 @@ export const listSessionApprovalsHandler = defineHandler({
       throw new PluginError('Human operator authentication is required.', 'KB_AUTH_FORBIDDEN', { permission: 'human user session' });
     }
     const scope = await resolveSessionScope(ctx, sessionId);
-    return sessionToolApprovals(ctx, { sessionId, ...scope }).list();
+    const grants = await sessionToolApprovals(ctx, { sessionId, ...scope }).list();
+    return { ...grants, accessProfile: scope.accessProfile };
   },
 });
 

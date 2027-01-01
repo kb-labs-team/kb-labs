@@ -88,6 +88,8 @@ export function WorkspaceControls({
   allowedPolicies,
   readOnlyLocked = false,
   sessionApprovals,
+  sessionApprovalsError = false,
+  onRetrySessionApprovals,
   onResetSessionApprovals,
   resettingSessionApprovals = false,
 }: {
@@ -96,6 +98,8 @@ export function WorkspaceControls({
   allowedPolicies?: readonly ToolAccess[];
   readOnlyLocked?: boolean;
   sessionApprovals?: SessionToolApprovalsResponse;
+  sessionApprovalsError?: boolean;
+  onRetrySessionApprovals?: () => void;
   onResetSessionApprovals?: () => void;
   resettingSessionApprovals?: boolean;
 }) {
@@ -161,6 +165,20 @@ export function WorkspaceControls({
                 ? t('workspace.accessAutoHint', undefined, 'Rules allow routine work. A model checks shell commands and other uncertain operations. Risky actions need approval.')
                 : t('workspace.accessFullHint', undefined, 'Hard restrictions still apply.')}
         </UITypographyText>
+        {!readOnlyLocked && sessionApprovalsError && (
+          <div className={styles.sessionGrants}>
+            <div className={styles.sessionGrantsHeader}>
+              <UITypographyText type="secondary" className={styles.choicesLabel}>
+                {t('approvals.loadError', undefined, 'Could not refresh chat permissions.')}
+              </UITypographyText>
+              {onRetrySessionApprovals && (
+                <UIButton size="small" variant="text" onClick={onRetrySessionApprovals}>
+                  {t('common.retry', undefined, 'Retry')}
+                </UIButton>
+              )}
+            </div>
+          </div>
+        )}
         {!readOnlyLocked && hasSessionGrants && sessionApprovals && (
           <div className={styles.sessionGrants}>
             <div className={styles.sessionGrantsHeader}>

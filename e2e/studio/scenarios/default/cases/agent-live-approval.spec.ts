@@ -7,14 +7,17 @@ for (const runner of ['native', 'codex']) {
     test.setTimeout(180_000);
     await openInstalledStudio(page, '/p/agent');
     await page.getByText('New chat', { exact: true }).first().click();
-    await page.getByRole('button', { name: 'Access profile' }).click();
-    await page.getByText('Dev', { exact: true }).last().click();
-    await page.getByRole('button', { name: 'Access profile' }).click();
+    await page.getByRole('button', { name: 'Tool access' }).click();
+    await expect(page.getByRole('radio', { name: 'Read-only' })).toHaveCount(0);
+    await expect(page.getByRole('radio', { name: 'Ask' })).toBeVisible();
+    await expect(page.getByRole('radio', { name: 'Auto' })).toBeVisible();
+    await expect(page.getByRole('radio', { name: 'Full access' })).toBeVisible();
+    await page.getByRole('button', { name: 'Tool access' }).click();
     await expect(page.getByRole('button', { name: 'Tool access' })).toContainText('Ask');
     if (runner === 'codex') {
       test.skip(process.env.KB_TEST_CODEX_ASK !== '1', 'Requires local Codex App Server');
       await page.getByRole('button', { name: 'Model settings' }).click();
-      await page.getByText('Codex CLI', { exact: true }).last().click();
+      await page.getByText('Codex', { exact: true }).last().click();
       await page.getByRole('button', { name: 'Model settings' }).click();
     }
     const composer = page.getByPlaceholder('Message the agent...').first();
@@ -73,11 +76,6 @@ test('nested script failures keep the actual shell diagnostic @S-364.40', async 
   test.setTimeout(100_000);
   await openInstalledStudio(page, '/p/agent');
   await page.getByRole('button', { name: 'New chat' }).click();
-  const profile = page.getByRole('button', { name: 'Access profile' });
-  if (!(await profile.innerText()).includes('Dev')) {
-    await profile.click();
-    await page.getByText('Dev', { exact: true }).last().click();
-  }
   await expect(page.getByRole('button', { name: 'Tool access' })).toContainText('Ask');
   const composer = page.getByPlaceholder('Message the agent...').first();
   const cwd = '.kb/plugins/build-check';
@@ -106,4 +104,22 @@ test('nested script failures keep the actual shell diagnostic @S-364.40', async 
   expect(diagnostics[0]).toContain('exit 127');
   expect(diagnostics[0]).toMatch(/tsc: (command )?not found/);
   expect(diagnostics[0]).not.toContain('Command not found: npm run verify');
+});
+
+test('Ask session edits grant updates composer badge and resets cleanly @S-369.21 @S-369.22 @S-413.5', async ({ page }) => {
+  test.skip(process.env.KB_TEST_LIVE_AGENT !== '1', 'Requires a configured tool-calling provider and a disposable chat');
+  test.setTimeout(120_000);
+  await openInstalledStudio(page, '/p/agent');
+  await page.getByRole('button', { name: 'New chat' }).click();
+  const composer = page.getByPlaceholder('Message the agent...').first();
+  await composer.fill('Create a file .session-grant-check.txt containing ok using fs_write.');
+  await composer.press('Enter');
+  const panel = page.getByRole('region', { name: 'Tool approval' });
+  await expect(panel).toBeVisible({ timeout: 30000 });
+  await panel.getByRole('button', { name: 'Accept edits in chat', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Tool access' })).toContainText('Ask · Edits', { timeout: 20000 });
+  await page.getByRole('button', { name: 'Tool access' }).click();
+  await expect(page.getByText('Active in this chat')).toBeVisible();
+  await page.getByRole('button', { name: 'Reset for this chat', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Tool access' })).not.toContainText('Edits', { timeout: 10000 });
 });

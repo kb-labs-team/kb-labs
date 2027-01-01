@@ -28,6 +28,7 @@ const assistant = {
 type Input = { id: string; text: string };
 const data = new Map<string, unknown>();
 const queries = new Set<string>();
+const failingUrls = new Set<string>();
 const refetchBackends = vi.fn();
 let backendFailed = false;
 const mutate = vi.fn<(method: string, url: string, input: Input) => Promise<unknown>>();
@@ -41,8 +42,10 @@ vi.mock('@kb-labs/sdk/studio', async importOriginal => ({
   useData: (url: string, options?: { enabled?: boolean }) => {
     if (options?.enabled !== false) queries.add(url);
     return { data: data.get(url),
-      isError: url === '/v1/plugins/agents/backends' && backendFailed,
-      refetch: url === '/v1/plugins/agents/backends' ? refetchBackends : async () => ({ data: data.get(url) }) };
+      isError: (url === '/v1/plugins/agents/backends' && backendFailed) || failingUrls.has(url),
+      refetch: url === '/v1/plugins/agents/backends'
+        ? refetchBackends
+        : async () => ({ data: data.get(url), isError: failingUrls.has(url) }) };
   },
   useMutateData: (path: string | ((input: Input) => string), options: string | { method: string }) => ({
     mutateAsync: (input: Input) => mutate(typeof options === 'string' ? options : options.method,
@@ -69,6 +72,7 @@ beforeEach(() => {
   writeDraft(draftKey('project-a', sessionId), { text: '', attachments: [] });
   data.clear();
   queries.clear();
+  failingUrls.clear();
   backendFailed = false;
   refetchBackends.mockReset();
   mutate.mockReset().mockRejectedValue(new Error('Unexpected mutation'));
@@ -670,7 +674,7 @@ it('renders UISelect model picker with context windows for Codex CLI and updates
       {
         id: 'codex', label: 'Codex CLI', kind: 'cli', implemented: true, available: true, enabled: true,
         supportsTierRouting: false, supportsAutoEscalation: false, supportsResponseMode: false, supportsCompaction: false,
-        supportsModelSelection: true, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'full'],
+        supportsModelSelection: true, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
         defaultModel: 'gpt-6.3-astra', defaultEffort: 'medium',
         models: [
           { id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', defaultEffort: 'low', supportedEfforts: ['low', 'medium', 'high', 'persistent'], contextWindow: 272000 },
@@ -709,7 +713,7 @@ it('renders UISelect instead of UISegmented when an external model exposes more 
       {
         id: 'codex', label: 'Codex CLI', kind: 'cli', implemented: true, available: true, enabled: true,
         supportsTierRouting: false, supportsAutoEscalation: false, supportsResponseMode: false, supportsCompaction: false,
-        supportsModelSelection: true, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'full'],
+        supportsModelSelection: true, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
         defaultModel: 'gpt-6.3-astra', defaultEffort: 'medium',
         models: [
           {
@@ -761,7 +765,7 @@ it('never leaks an in-flight AGY limits refresh into Codex when switching runner
       {
         id: 'codex', label: 'Codex CLI', kind: 'cli', implemented: true, available: true, enabled: true,
         supportsTierRouting: false, supportsAutoEscalation: false, supportsResponseMode: false, supportsCompaction: false,
-        supportsModelSelection: true, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'full'],
+        supportsModelSelection: true, supportsEffortSelection: true, supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
         defaultModel: 'gpt-6.3-astra', defaultEffort: 'medium',
         models: [
           { id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', defaultEffort: 'medium', supportedEfforts: ['low', 'medium', 'high'], contextWindow: 272000 },
@@ -1106,4 +1110,85 @@ it('remembers explicit Full access choice for AGY across remounts without escala
   // Switching back to Native resets safely to Ask instead of leaking AGY's Full access.
   await user.click(screen.getByText('Native'));
   expect(button('Tool access')).toHaveTextContent('Ask');
+});
+
+// case: S-413.3
+it('locks Tool access to Read-only from authoritative /approvals when session is absent from the capped list', async () => {
+  data.set('/v1/plugins/agents/sessions?limit=1000', { sessions: [] });
+  data.set(`/v1/plugins/agents/sessions/${sessionId}/approvals`, {
+    acceptEdits: false,
+    allowDevCommands: false,
+    commands: [],
+    accessProfile: 'read-only',
+  });
+  openChat();
+  snapshot({ activeRunId: null, activeTurns: [], runStatus: 'idle' });
+  await waitFor(() => expect(button('Tool access')).toHaveTextContent('Read-only'));
+});
+
+// case: S-369.21, S-369.22
+it('clears Ask · Edits immediately on reset even if the follow-up GET fails', async () => {
+  data.set('/v1/plugins/agents/sessions?limit=1000', {
+    sessions: [{ id: sessionId, name: 'Edits chat', accessProfileId: 'all' }],
+  });
+  const approvalsUrl = `/v1/plugins/agents/sessions/${sessionId}/approvals`;
+  data.set(approvalsUrl, {
+    acceptEdits: true,
+    allowDevCommands: false,
+    commands: [],
+    accessProfile: 'all',
+  });
+  mutate.mockImplementation((method, url) => {
+    if (method === 'DELETE' && url.includes('/approvals')) {
+      failingUrls.add(approvalsUrl);
+      return Promise.resolve({ removed: 1 });
+    }
+    return Promise.resolve({});
+  });
+  const { user } = openChat();
+  snapshot({ activeRunId: null, activeTurns: [], runStatus: 'idle' });
+  await waitFor(() => expect(button('Tool access')).toHaveTextContent('Ask · Edits'));
+  await user.click(button('Tool access'));
+  await user.click(await screen.findByRole('button', { name: 'Reset for this chat' }));
+  await waitFor(() => expect(button('Tool access')).toHaveTextContent('Ask'));
+  expect(button('Tool access')).not.toHaveTextContent('Edits');
+  expect(await screen.findByText('Could not refresh chat permissions.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+});
+
+// case: S-413.4, S-413.5
+it('allows selecting Codex Auto and submits toolPolicy mode auto', async () => {
+  data.set('/v1/plugins/agents/backends', {
+    securedMode: false,
+    backends: [
+      {
+        id: 'native', label: 'Native', kind: 'native', implemented: true, available: true, enabled: true,
+        supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+      },
+      {
+        id: 'codex', label: 'Codex CLI', kind: 'cli', implemented: true, available: true, enabled: true,
+        supportsModelSelection: true, supportsEffortSelection: true,
+        supportsExecuteWithPolicy: ['ask', 'auto', 'full'],
+        defaultModel: 'gpt-6.3-astra', defaultEffort: 'medium',
+        models: [
+          { id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', defaultEffort: 'medium', supportedEfforts: ['low', 'medium', 'high'], contextWindow: 272000 },
+        ],
+      },
+    ],
+  });
+  render(<MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>);
+  const user = userEvent.setup({ delay: null });
+  await user.click(button('Model settings'));
+  await user.click(screen.getByText('Codex'));
+  await user.click(button('Tool access'));
+  const autoRadio = await screen.findByRole('radio', { name: 'Auto' });
+  await user.click(autoRadio.closest('label') ?? autoRadio);
+  expect(button('Tool access')).toHaveTextContent('Auto');
+  mutate.mockResolvedValueOnce({ sessionId, runId, userTurn });
+  enter('Run checks in Codex Auto');
+  await waitFor(() => expect(mutate).toHaveBeenCalled());
+  expect(mutate.mock.calls.at(-1)?.[2]).toMatchObject({
+    backendId: 'codex',
+    toolPolicy: { mode: 'auto' },
+  });
 });

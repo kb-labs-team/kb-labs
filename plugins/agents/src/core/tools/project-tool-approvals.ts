@@ -40,7 +40,13 @@ export function projectToolApprovals(
 
   async function database() {
     const docs = ctx.platform.documentDatabase;
-    if (!docs) { throw new Error('Project command permissions are unavailable. Configure a document database.'); }
+    if (!docs) {
+      throw new PluginError(
+        'Project command permissions are unavailable. Configure a document database.',
+        'KB_RUNTIME_INPUT_INVALID',
+        { reason: 'database_unavailable' },
+      );
+    }
     await docs.ensureCollection(collection, { indexes: [{ path: 'scope' }] });
     return docs;
   }
@@ -48,7 +54,7 @@ export function projectToolApprovals(
   function candidate(request: ToolAuthorityRequest): Approval {
     const { command, cwd = '.' } = request.input;
     const invalidDirectory = () => new PluginError('Choose an existing directory inside the project.',
-      'KB_RUNTIME_INPUT_INVALID', undefined, 'Enter a project-relative path, or use . for the project root.');
+      'KB_RUNTIME_INPUT_INVALID', { reason: 'invalid_working_directory' }, 'Enter a project-relative path, or use . for the project root.');
     if (!request.workingDir || typeof cwd !== 'string' || cwd.split(sep).includes('..')) { throw invalidDirectory(); }
     let dir: string;
     try {
@@ -62,7 +68,7 @@ export function projectToolApprovals(
     );
     if (!parsed) {
       throw new PluginError('Only exact bounded read-only commands such as git status or git diff --stat can be saved for a project.',
-        'KB_RUNTIME_INPUT_INVALID', undefined, 'Remove wildcards, script invocations, and arbitrary arguments.');
+        'KB_RUNTIME_INPUT_INVALID', { reason: 'invalid_read_only_command' }, 'Remove wildcards, script invocations, and arbitrary arguments.');
     }
     return { command: parsed.normalizedCommand, cwd: parsed.canonicalCwd };
   }
@@ -111,7 +117,7 @@ export function projectToolApprovals(
         );
       }
       if (isAbsolute(operation.cwd.trim())) {
-        throw new PluginError('The directory must be relative to the project root.', 'KB_RUNTIME_INPUT_INVALID');
+        throw new PluginError('The directory must be relative to the project root.', 'KB_RUNTIME_INPUT_INVALID', { reason: 'invalid_working_directory' });
       }
       const verified = candidate({
         name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: ctx.cwd, input: { ...operation },
@@ -124,7 +130,9 @@ export function projectToolApprovals(
         { $set: { ...filter, grantedAt: new Date().toISOString() } },
         { upsert: true },
       );
-      if (!result) { throw new Error('Could not save this project command. Try again.'); }
+      if (!result) {
+        throw new PluginError('Could not save this project command. Try again.', 'KB_RUNTIME_EXECUTION_FAILED', { reason: 'save_failed' });
+      }
       return publicApproval(result);
     },
   };

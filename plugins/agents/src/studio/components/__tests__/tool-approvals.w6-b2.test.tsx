@@ -52,9 +52,11 @@ vi.mock('@kb-labs/sdk/studio', async (importOriginal) => {
         approvalsFixture.mutations.push({ input, endpoint: path });
         if (path === '/v1/plugins/agents/settings/tool-approvals') {
           const item = input as Pick<ProjectToolApproval, 'command' | 'cwd'>;
-          if (item.command.includes('*')) throw new Error('Wildcards are not allowed.');
+          if (item.command.includes('*')) {
+            throw Object.assign(new Error('Wildcards are not allowed.'), { details: { reason: 'invalid_read_only_command' } });
+          }
           if (item.cwd.startsWith('/') || item.cwd === '..' || item.cwd.startsWith('../')) {
-            throw new Error('Working directory must stay inside the project.');
+            throw Object.assign(new Error('Working directory must stay inside the project.'), { details: { reason: 'invalid_working_directory' } });
           }
           if (item.command !== 'git status --short' || item.cwd !== 'tools') {
             throw new Error('Unsupported or risky command.');
@@ -228,13 +230,13 @@ describe('tool approvals and project command permissions', () => {
     const directory = screen.getByRole('textbox', { name: 'Working directory' });
     fireEvent.change(command, { target: { value: 'git *' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add permission' }));
-    expect(await screen.findByText('Wildcards are not allowed.')).toBeTruthy();
+    expect(await screen.findByText(/Only exact read-only commands/i)).toBeTruthy();
     expect(approvalsFixture.saved).toHaveLength(0);
 
     fireEvent.change(command, { target: { value: 'git status --short' } });
     fireEvent.change(directory, { target: { value: '../outside' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add permission' }));
-    expect(await screen.findByText('Working directory must stay inside the project.')).toBeTruthy();
+    expect(await screen.findByText(/Choose an existing directory relative to the project root/i)).toBeTruthy();
     expect(approvalsFixture.saved).toHaveLength(0);
 
     fireEvent.change(directory, { target: { value: 'tools' } });

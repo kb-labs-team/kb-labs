@@ -6,6 +6,7 @@ import {
   isBuildManifestPath,
   parseSafeDevCommand,
   parseSafeReadOnlyCommand,
+  toolCallTouchesBuildManifest,
 } from '../safe-commands.js';
 
 const temps: string[] = [];
@@ -172,9 +173,6 @@ describe('safe-commands', () => {
     expect(parseSafeDevCommand({ command: 'kb-devkit check --fast', workingDir: repo })?.segments).toEqual([
       { executable: 'kb-devkit', args: ['check', '--fast'] },
     ]);
-    expect(parseSafeDevCommand({ command: 'git add src/index.ts', workingDir: repo })?.segments).toEqual([
-      { executable: 'git', args: ['add', '--', 'src/index.ts'] },
-    ]);
 
     const rejected = [
       'pnpm test && rm -rf .',
@@ -184,6 +182,8 @@ describe('safe-commands', () => {
       'go build -o /tmp/bin .',
       'pytest -o filterwarnings=error',
       'pytest --basetemp=/tmp/out',
+      'git add src/index.ts',
+      'mkdir -p dist',
       'git add .env',
       'git add .git/config',
       'git add -A',
@@ -214,5 +214,17 @@ describe('safe-commands', () => {
     expect(isBuildManifestPath('src/index.ts')).toBe(false);
     expect(isBuildManifestPath('README.md')).toBe(false);
     expect(isBuildManifestPath('plugins/agents/src/studio/components/ToolApprovals.tsx')).toBe(false);
+  });
+
+  // case: S-369.6, S-369.21
+  it('detects build manifest mutations across all mutating tool input shapes', () => {
+    expect(toolCallTouchesBuildManifest('fs_write', { path: 'package.json' })).toBe(true);
+    expect(toolCallTouchesBuildManifest('fs_patch', { filePath: 'plugins/agents/package.json' })).toBe(true);
+    expect(toolCallTouchesBuildManifest('fs_delete', { targetPath: 'vitest.config.ts' })).toBe(true);
+    expect(toolCallTouchesBuildManifest('fs_multi_edit', { edits: [{ path: 'src/a.ts' }, { path: 'go.mod' }] })).toBe(true);
+    expect(toolCallTouchesBuildManifest('fs_write', { files: [{ path: 'Cargo.toml' }] })).toBe(true);
+    expect(toolCallTouchesBuildManifest('fs_write', { path: 'src/a.ts', additionalFiles: [{ path: '.npmrc' }] })).toBe(true);
+    expect(toolCallTouchesBuildManifest('fs_write', { path: 'src/index.ts' })).toBe(false);
+    expect(toolCallTouchesBuildManifest('fs_read', { path: 'package.json' })).toBe(false);
   });
 });

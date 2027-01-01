@@ -7,7 +7,7 @@ import type { TaskResult } from '../contracts/index.js';
 import { ChangeTrackingMiddleware } from '../core/middleware/builtin/change-tracking-middleware.js';
 import { PendingOperations } from '../core/tools/pending-operations.js';
 import { isToolPermittedByAccessProfile } from '../core/tools/access-profile.js';
-import { isBuildManifestPath } from '../core/tools/safe-commands.js';
+import { toolCallTouchesBuildManifest } from '../core/tools/safe-commands.js';
 import { authorizeTool } from '../core/tools/tool-authority.js';
 import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
 import { buildCliAllowedEnv } from './env-allowlist.js';
@@ -41,11 +41,7 @@ export async function runIsolatedTurn(
   const manager = new ToolManager({
     onToolExecuted: async (tool, input, result) => {
       if (!result.success || tool.source === 'mcp') { return; }
-      if (!['fs_write', 'fs_patch', 'fs_replace', 'mass_replace'].includes(tool.shortName)) { return; }
-      const rawPath = typeof input.path === 'string' ? input.path : (typeof input.scope === 'string' ? input.scope : '');
-      const filesPattern = typeof input.files === 'string' ? input.files : '';
-      if (isBuildManifestPath(rawPath) || isBuildManifestPath(filesPattern)
-        || (tool.shortName === 'fs_write' && Array.isArray(input.files) && input.files.some(f => f && typeof f === 'object' && typeof (f as { path?: unknown }).path === 'string' && isBuildManifestPath((f as { path: string }).path)))) {
+      if (toolCallTouchesBuildManifest(tool.shortName, input)) {
         await interactive.onManifestTouched?.();
       }
     },

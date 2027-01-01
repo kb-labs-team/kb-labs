@@ -21,7 +21,28 @@ export function CommandPermissions() {
   const [error, setError] = useState('');
   const busy = add.isLoading || revoke.isLoading;
 
+  function extractReason(cause: unknown): string | undefined {
+    if (!cause || typeof cause !== 'object') { return undefined; }
+    const direct = (cause as { details?: { reason?: unknown } }).details?.reason;
+    if (typeof direct === 'string') { return direct; }
+    const nested = (cause as { error?: { details?: { reason?: unknown } } }).error?.details?.reason;
+    return typeof nested === 'string' ? nested : undefined;
+  }
+
   function formatCommandError(cause: unknown): string {
+    const reason = extractReason(cause);
+    if (reason === 'invalid_read_only_command') {
+      return t('commands.invalidReadOnlyError', undefined, 'Only exact read-only commands such as git status or git diff --stat can be saved. Remove wildcards and arbitrary arguments.');
+    }
+    if (reason === 'invalid_working_directory') {
+      return t('commands.invalidCwdError', undefined, 'Choose an existing directory relative to the project root, or use . for the root.');
+    }
+    if (reason === 'missing_command_input') {
+      return t('commands.emptyInputError', undefined, 'Enter an exact command and a project-relative directory.');
+    }
+    if (reason === 'database_unavailable') {
+      return t('commands.dbUnavailableError', undefined, 'Project command permissions are unavailable. Configure a document database.');
+    }
     const raw = cause instanceof Error ? cause.message : '';
     if (/only exact bounded read-only commands/i.test(raw)) {
       return t('commands.invalidReadOnlyError', undefined, 'Only exact read-only commands such as git status or git diff --stat can be saved. Remove wildcards and arbitrary arguments.');
@@ -32,7 +53,7 @@ export function CommandPermissions() {
     if (/enter an exact command and a project-relative directory/i.test(raw)) {
       return t('commands.emptyInputError', undefined, 'Enter an exact command and a project-relative directory.');
     }
-    return raw || t('commands.updateError', undefined, 'Could not update command permissions.');
+    return t('commands.updateError', undefined, 'Could not update command permissions.');
   }
 
   async function update(id?: string) {
@@ -95,7 +116,7 @@ export function CommandPermissions() {
         <UIStack spacing={3}>
           <h2 style={settingsPanelTitleStyle}>{t('commands.savedTitle', undefined, 'Your saved permissions')}</h2>
           {list.isLoading ? <UISkeletonList rows={3} trailing="badge" compact /> : list.isError ? <UIAlert variant="error" showIcon
-            message={list.error?.message ?? t('commands.loadError', undefined, 'Could not load permissions')}
+            message={t('commands.loadError', undefined, 'Could not load permissions')}
             action={<UIButton onClick={() => void list.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} />
             : !list.data?.approvals?.length ? (
               <UIEmptyState

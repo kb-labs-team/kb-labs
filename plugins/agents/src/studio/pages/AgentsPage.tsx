@@ -489,7 +489,7 @@ function AgentsPage() {
     persistToolAccess(projectId, backendId, next);
   }, [projectId, backendId]);
   const [accessProfile, setAccessProfile] = useState<ThreadAccessProfileOption>('all');
-  const [lockedReadOnlySessionId, setLockedReadOnlySessionId] = useState<string | null>(null);
+  const [clearedApprovalsSessionId, setClearedApprovalsSessionId] = useState<string | null>(null);
   const sessionApprovalsEndpoint = currentSessionId
     ? `/v1/plugins/agents/sessions/${encodeURIComponent(currentSessionId)}/approvals`
     : null;
@@ -498,24 +498,44 @@ function AgentsPage() {
     { enabled: Boolean(sessionApprovalsEndpoint), retry: false, staleTime: 0 },
   );
   const { refetch: refetchSessionApprovals } = sessionApprovalsQuery;
+  const effectiveSessionApprovals = currentSessionId
+    ? (clearedApprovalsSessionId === currentSessionId
+      ? {
+        acceptEdits: false,
+        allowDevCommands: false,
+        commands: [],
+        accessProfile: sessionApprovalsQuery.data?.accessProfile,
+      }
+      : sessionApprovalsQuery.data)
+    : undefined;
   const resetSessionApprovalsMutation = useMutateData<void>(
     () => sessionApprovalsEndpoint ?? '/v1/plugins/agents/sessions/_/approvals',
     { method: 'DELETE', mapBody: () => undefined },
   );
   const handleResetSessionApprovals = useCallback(async () => {
-    if (!sessionApprovalsEndpoint) { return; }
+    if (!sessionApprovalsEndpoint || !currentSessionId) { return; }
     try {
       await resetSessionApprovalsMutation.mutateAsync(undefined);
-      await refetchSessionApprovals();
+      setClearedApprovalsSessionId(currentSessionId);
+      const refreshed = await refetchSessionApprovals();
+      if (refreshed?.isError) {
+        void messageApi.error(t('approvals.syncError', undefined, 'Permissions were reset, but refreshing status failed.'));
+      } else {
+        setClearedApprovalsSessionId((prev) => (prev === currentSessionId ? null : prev));
+      }
     } catch {
       void messageApi.error(t('approvals.resetError', undefined, 'Could not reset chat permissions. Try again.'));
     }
-  }, [sessionApprovalsEndpoint, resetSessionApprovalsMutation, refetchSessionApprovals, messageApi, t]);
+  }, [sessionApprovalsEndpoint, currentSessionId, resetSessionApprovalsMutation, refetchSessionApprovals, messageApi, t]);
   useEffect(() => {
     if (accessOpen && sessionApprovalsEndpoint) {
-      void refetchSessionApprovals();
+      void refetchSessionApprovals().then((res) => {
+        if (!res?.isError && currentSessionId) {
+          setClearedApprovalsSessionId((prev) => (prev === currentSessionId ? null : prev));
+        }
+      });
     }
-  }, [accessOpen, sessionApprovalsEndpoint, refetchSessionApprovals]);
+  }, [accessOpen, sessionApprovalsEndpoint, currentSessionId, refetchSessionApprovals]);
   const harness = useAgentHarness(projectId);
   const backendsQuery = harness.backendsQuery;
   const availableRunners = harness.availableRunners;
@@ -572,9 +592,9 @@ function AgentsPage() {
   const selectedChat = chatList?.sessions.find(chat => chat.id === currentSessionId);
   const sessionReadOnlyLocked = Boolean(
     currentSessionId
-    && (selectedChat?.accessProfileId === 'read-only' || lockedReadOnlySessionId === currentSessionId),
+    && (sessionApprovalsQuery.data?.accessProfile === 'read-only' || selectedChat?.accessProfileId === 'read-only'),
   );
-  const effectiveReadOnly = accessProfile === 'read-only' || sessionReadOnlyLocked;
+  const effectiveReadOnly = sessionReadOnlyLocked;
   // P0 security invariant (S-492.4): NEVER silently escalate toolAccess when switching runners.
   const runnerPolicyIncompatible = Boolean(
     backendId !== 'native'
@@ -610,14 +630,15 @@ function AgentsPage() {
     (input) => `/v1/plugins/agents/sessions/${currentSessionId}/queue/${input.id}`, 'DELETE');
 
   useEffect(() => {
-    if (!currentSessionId || !selectedChat) { return; }
-    if (selectedChat.backendId) {
+    if (!currentSessionId) { return; }
+    if (selectedChat?.backendId) {
       setBackendId(selectedChat.backendId);
       setExternalModel(selectedChat.backendModel);
       setExternalEffort(selectedChat.backendEffort);
     }
-    if (selectedChat.accessProfileId) {
-      setAccessProfile(selectedChat.accessProfileId);
+    const authoritativeProfile = sessionApprovalsQuery.data?.accessProfile ?? selectedChat?.accessProfileId;
+    if (authoritativeProfile) {
+      setAccessProfile(authoritativeProfile);
     }
   }, [
     currentSessionId,
@@ -625,6 +646,7 @@ function AgentsPage() {
     selectedChat?.backendModel,
     selectedChat?.backendEffort,
     selectedChat?.accessProfileId,
+    sessionApprovalsQuery.data?.accessProfile,
   ]);
   const chatTitle = selectedChat?.name || selectedChat?.task || t('page.defaultChatTitle', undefined, 'Conversation');
   const startWith = (prompt: string) => {
@@ -773,7 +795,7 @@ function AgentsPage() {
     setModelSettings({ tier: 'auto', effort: 'default' });
     setWorkspace({ mode: 'local' });
     setAccessProfile('all');
-    setLockedReadOnlySessionId(null);
+    setClearedApprovalsSessionId(null);
     setToolAccess(readSavedToolAccess(projectId, harness.effectiveDefaultBackend) ?? 'ask');
     setBackendId(harness.effectiveDefaultBackend);
     setQueue(initialQueue(sessionId));
@@ -904,9 +926,6 @@ function AgentsPage() {
       });
 
       if (version !== selectionVersion.current) { return; }
-      if (!currentSessionId && effectiveReadOnly) {
-        setLockedReadOnlySessionId(response.sessionId);
-      }
       if (!currentSessionId) {
         dispatchRun({ type: 'select', sessionId: response.sessionId });
         setQueue(initialQueue(response.sessionId));
@@ -1090,20 +1109,31 @@ function AgentsPage() {
     return [...baseById.values(), ...pending].sort(compareTurns);
   }, [isSwitchingSession, hasSnapshot, sessionTurnsData, reducerState.turnsById, optimisticTurns]);
 
-  const pendingConfirmationsCount = turns.reduce((total, turn) => (
-    turn.status === 'streaming' && turn.metadata.runId === currentRunId
-      ? total + (turn.metadata.toolConfirmations?.length ?? 0)
-      : total
-  ), 0);
-  const prevPendingConfirmationsRef = useRef(0);
+  const activeConfirmationIdsKey = turns
+    .flatMap((turn) => (
+      turn.status === 'streaming' && turn.metadata.runId === currentRunId
+        ? (turn.metadata.toolConfirmations ?? []).map((item) => item.id)
+        : []
+    ))
+    .sort()
+    .join('\n');
+  const prevConfirmationsRef = useRef<{ sessionId: string | null; ids: Set<string> }>({
+    sessionId: null,
+    ids: new Set(),
+  });
   useEffect(() => {
-    const prev = prevPendingConfirmationsRef.current;
-    prevPendingConfirmationsRef.current = pendingConfirmationsCount;
-    // Refetch AFTER the runner finishes persisting the grant and clears tool:confirmation (pending: false).
-    if (sessionApprovalsEndpoint && pendingConfirmationsCount < prev) {
+    const currentIds = new Set(activeConfirmationIdsKey ? activeConfirmationIdsKey.split('\n') : []);
+    const prev = prevConfirmationsRef.current;
+    prevConfirmationsRef.current = { sessionId: currentSessionId, ids: currentIds };
+    if (!currentSessionId || prev.sessionId !== currentSessionId || !sessionApprovalsEndpoint) {
+      return;
+    }
+    const resolvedAny = [...prev.ids].some((id) => !currentIds.has(id));
+    if (resolvedAny) {
+      setClearedApprovalsSessionId((cur) => (cur === currentSessionId ? null : cur));
       void refetchSessionApprovals();
     }
-  }, [pendingConfirmationsCount, sessionApprovalsEndpoint, refetchSessionApprovals]);
+  }, [activeConfirmationIdsKey, currentSessionId, sessionApprovalsEndpoint, refetchSessionApprovals]);
 
   const turnsWithThinkingLoader = useMemo<Turn[]>(() => {
     if (!isRunning) { return turns; }
@@ -1695,7 +1725,15 @@ function AgentsPage() {
                   accessOpen={accessOpen} onAccessOpenChange={setAccessOpen}
                   allowedPolicies={allowedToolPolicies}
                   readOnlyLocked={sessionReadOnlyLocked}
-                  sessionApprovals={currentSessionId ? sessionApprovalsQuery.data : undefined}
+                  sessionApprovals={effectiveSessionApprovals}
+                  sessionApprovalsError={Boolean(currentSessionId && sessionApprovalsQuery.isError)}
+                  onRetrySessionApprovals={currentSessionId ? () => {
+                    void refetchSessionApprovals().then((res) => {
+                      if (!res?.isError) {
+                        setClearedApprovalsSessionId((prev) => (prev === currentSessionId ? null : prev));
+                      }
+                    });
+                  } : undefined}
                   onResetSessionApprovals={currentSessionId ? () => void handleResetSessionApprovals() : undefined}
                   resettingSessionApprovals={resetSessionApprovalsMutation.isLoading}
                   onPermissions={() => openSettings('commands')} />

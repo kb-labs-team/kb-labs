@@ -285,6 +285,8 @@ export interface SessionToolApprovalsResponse {
   acceptEdits: boolean;
   allowDevCommands: boolean;
   commands: SessionToolApproval[];
+  /** Authoritative thread access profile resolved server-side from ThreadAccessProfileStore. */
+  accessProfile?: 'all' | 'dev' | 'read-only';
 }
 
 export interface ToolConfirmation {

@@ -58,6 +58,40 @@ export function isBuildManifestPath(relativePath: string): boolean {
   return false;
 }
 
+const MANIFEST_MUTATING_TOOLS = new Set([
+  'fs_write',
+  'fs_patch',
+  'fs_replace',
+  'fs_multi_edit',
+  'fs_delete',
+  'mass_replace',
+]);
+
+/**
+ * Shared manifest-touch detection used by both Native and Codex interactive runners
+ * to invalidate session dev/test command trust when build/test manifests change.
+ */
+export function toolCallTouchesBuildManifest(
+  toolName: string,
+  input: Record<string, unknown> | undefined,
+): boolean {
+  if (!input || !MANIFEST_MUTATING_TOOLS.has(toolName)) { return false; }
+  for (const key of ['path', 'filePath', 'targetPath', 'scope', 'files'] as const) {
+    const val = input[key];
+    if (typeof val === 'string' && isBuildManifestPath(val)) { return true; }
+  }
+  for (const key of ['edits', 'files', 'additionalFiles'] as const) {
+    const list = input[key];
+    if (!Array.isArray(list)) { continue; }
+    for (const entry of list) {
+      if (entry && typeof entry === 'object' && typeof (entry as { path?: unknown }).path === 'string') {
+        if (isBuildManifestPath((entry as { path: string }).path)) { return true; }
+      }
+    }
+  }
+  return false;
+}
+
 function hasForbiddenShellSyntax(raw: string): boolean {
   if (raw.length === 0 || raw.length > MAX_COMMAND_LENGTH) { return true; }
   if (/[^ -~]/.test(raw)) { return true; } // rejects newlines, tabs, control/non-ASCII chars
@@ -544,29 +578,6 @@ export function parseSafeDevCommand(input: SafeCommandInput): ParsedSafeCommand 
       }
       if (ok) { segment = { executable: 'kb-devkit', args }; }
     }
-  } else if (cmd === 'git' && args[0] === 'add' && args.length >= 2) {
-    const paths = args.slice(1).filter(a => a !== '--');
-    const safePaths: string[] = [];
-    let ok = paths.length > 0;
-    for (const p of paths) {
-      if (p.startsWith('-')) { ok = false; break; }
-      const safe = resolveSafeWorkspacePath(resolved.root, resolved.cwd, p, { allowDot: false });
-      if (!safe) { ok = false; break; }
-      safePaths.push(safe);
-    }
-    if (ok) { segment = { executable: 'git', args: ['add', '--', ...safePaths] }; }
-  } else if (cmd === 'mkdir' && args[0] === '-p' && args.length >= 2) {
-    const paths = args.slice(1);
-    const safePaths: string[] = [];
-    let ok = paths.length > 0;
-    for (const p of paths) {
-      if (p.startsWith('-') || isAbsolute(p) || p.split('/').includes('..') || isSensitiveWritePath(p)) {
-        ok = false;
-        break;
-      }
-      safePaths.push(p);
-    }
-    if (ok) { segment = { executable: 'mkdir', args: ['-p', ...safePaths] }; }
   }
 
   if (!segment) { return null; }
