@@ -127,7 +127,7 @@ describe('ops.diagnose CLI', () => {
 
   // audit: ops-diagnose-unknown-host
   it('returns OPS_HOST_NOT_FOUND for unknown --host', async () => {
-    const { ctx } = makeCtx(makeRemoteJson('healthy'));
+    const { ctx, track } = makeCtx(makeRemoteJson('healthy'));
     const res = (await diagnoseCmd.execute(ctx, { flags: { host: 'nope', json: true } })) as {
       exitCode: number;
       result: { error: { code: string } };
@@ -135,5 +135,8 @@ describe('ops.diagnose CLI', () => {
 
     expect(res.exitCode).toBe(1);
     expect(res.result.error.code).toBe('OPS_HOST_NOT_FOUND');
+    expect(track).toHaveBeenCalledWith('ops.diagnose.failed', {
+      errorCode: 'OPS_HOST_NOT_FOUND',
+    });
   });
 });

@@ -301,6 +301,14 @@ describe('wrapVectorStore', () => {
     const results = await wrapped.search([0.1], 10);
     expect(results).toHaveLength(2);
   });
+
+  it('supports trailing-colon prefix matching for collection allowlists', async () => {
+    const adapter = { ...base, count: vi.fn(async () => 3) };
+    const wrapped = wrapVectorStore(adapter, makeCtx({ vectorStore: { collections: ['mind:'] } }));
+    await expect(wrapped.count('mind:code')).resolves.toBe(3);
+    expect(() => wrapped.count('other:code')).toThrow(PermissionError);
+    expect(() => wrapped.count('code')).toThrow(PermissionError);
+  });
 });
 
 // ─── wrapEmbeddings ───────────────────────────────────────────────────────────

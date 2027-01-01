@@ -1203,6 +1203,8 @@ export class WorkflowEngine {
         if (receiptId) { draft.activityControlReceiptId = receiptId }
         draft.finishedAt = new Date().toISOString()
         for (const job of draft.jobs) {
+          // Clear any pending durable retry intent even if the job is already in failed state.
+          job.retryIntent = undefined
           // Keep the run, jobs, and steps terminal in the same durable write.
           if (!isTerminal(job.status, 'job')) {
             assertTransition('job', job.status, 'cancelled')
@@ -3677,7 +3679,7 @@ export class WorkflowEngine {
       if (until <= now) { this.deferredRetrySelections.delete(id) }
     }
     const runs = await this.stateStore.getDueRetryRuns(admission?.registrationId, now)
-    const entries = runs.filter((run) => this.ownsRun(run)).flatMap((run) => run.jobs.flatMap((job) => {
+    const entries = runs.filter((run) => !isTerminal(run.status, 'run') && this.ownsRun(run)).flatMap((run) => run.jobs.flatMap((job) => {
       if (!hasPendingWorkflowRetry(job) || job.retryIntent.dueAt > now) { return [] }
       return [{
         id: `${job.id}:retry:${job.retryIntent.attempt}`, runId: run.id, jobId: job.id,
