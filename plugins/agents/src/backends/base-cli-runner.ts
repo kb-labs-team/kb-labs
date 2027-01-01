@@ -377,23 +377,25 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
     let initialVendorSessionId: string | undefined;
     let cumulativeUsage: VendorUsage | undefined;
 
-    const flushThinkingBuffer = () => {
-      const safeThinking = thinkingRedactor.flush();
+    const flushThinkingBuffer = (force = false) => {
+      const safeThinking = force ? thinkingRedactor.flush() : thinkingRedactor.flushIfSafe();
       if (safeThinking) { emit('thinking:chunk', { content: safeThinking }); }
     };
-    const flushTextBuffer = () => {
-      const safeDelta = textDeltaRedactor.flush();
+    const flushTextBuffer = (force = false) => {
+      const safeDelta = force ? textDeltaRedactor.flush() : textDeltaRedactor.flushIfSafe();
       if (safeDelta) { emit('llm:stream', { chunk: safeDelta }); }
     };
-    const flushStreamBuffers = () => {
+    const flushStreamBuffers = (force = false) => {
       if (lastStreamKind === 'thinking') {
-        flushThinkingBuffer();
-        flushTextBuffer();
+        flushThinkingBuffer(force);
+        flushTextBuffer(force);
       } else {
-        flushTextBuffer();
-        flushThinkingBuffer();
+        flushTextBuffer(force);
+        flushThinkingBuffer(force);
       }
-      lastStreamKind = null;
+      if (force) {
+        lastStreamKind = null;
+      }
     };
 
     const handleRedactedStdout = (chunk: string) => {
@@ -492,11 +494,11 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
             finalSummary = parsed.summary;
           }
           if (parsed.error !== undefined) {
-            flushStreamBuffers();
+            flushStreamBuffers(true);
             vendorError = parsed.error.trim() || 'CLI backend reported an error.';
           }
           if (parsed.turn === 'completed') {
-            flushStreamBuffers();
+            flushStreamBuffers(true);
             completed = true;
             cumulativeUsage = parsed.cumulativeUsage;
           }

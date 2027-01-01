@@ -418,4 +418,38 @@ rl.on('close', () => {
           : `tool:${(e.data as { toolName: string }).toolName}`);
     expect(trace).toEqual(['text:text A', 'think:thinking B', 'text:text C', 'tool:read_file']);
   });
+
+  // case: S-413.7
+  it('redacts secrets split across interleaved text -> thinking -> text mode switches', async () => {
+    const dir = makeTempDir();
+    const mockBin = writeExecutable(dir, 'mock-agy-split-mode', `#!/usr/bin/env node
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', () => {});
+rl.on('close', () => {
+  console.log(JSON.stringify({ event: 'init', conversation_id: 'split-mode-1' }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'kbl_pat_' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'ACTIVE', step_type: 'thinking', thinking_delta: 'checking token' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 3, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'abcdefgh12345678 done' } }));
+  console.log(JSON.stringify({ event: 'result', result: { conversation_id: 'split-mode-1', status: 'SUCCESS', response: 'done' } }));
+});
+`);
+
+    const events: AgentEvent[] = [];
+    const runner = new AgyCliRunner({
+      sessionId: 's-split-m', runId: 'r-split-m', tenantId: 't1', projectId: 'p1', userId: 'u1',
+      workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
+      toolPolicyMode: 'full', accessProfileId: 'all', policyRevision: 1, binaryPath: mockBin,
+      onEvent: (ev) => events.push(ev),
+    });
+    const res = await runner.execute('Split secret across mode switch');
+    expect(res.success).toBe(true);
+    const streamed = events
+      .filter((e) => e.type === 'llm:stream')
+      .map((e) => String((e.data as { chunk: string }).chunk))
+      .join('');
+    expect(streamed).not.toContain('kbl_pat_');
+    expect(streamed).not.toContain('abcdefgh12345678');
+    expect(streamed).toContain('[REDACTED]');
+  });
 });

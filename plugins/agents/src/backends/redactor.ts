@@ -29,6 +29,21 @@ export function redactSecrets(input: string): string {
   return output;
 }
 
+const PARTIAL_SECRET_TAIL_RE = /(?:kbl_(?:pat|app|host|enroll)_|kbrt_|sk-|gh[pousr]_|AKIA|eyJ)[A-Za-z0-9._~+/=-]*$/i;
+const BEARER_TAIL_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]*$/i;
+const SHORT_SECRET_PREFIXES = ['kbl', 'kbrt', 'kbr', 'sk', 'ghp', 'gho', 'ghu', 'ghs', 'ghr', 'gh', 'aki', 'ak', 'eyj', 'ey', 'bearer', 'beare', 'bear', 'bea', 'be'];
+
+function hasPotentialSecretTail(text: string): boolean {
+  if (PARTIAL_SECRET_TAIL_RE.test(text) || BEARER_TAIL_RE.test(text)) {
+    return true;
+  }
+  const tailMatch = /([A-Za-z0-9._~+/=-]+)$/.exec(text);
+  if (!tailMatch) { return false; }
+  const tail = tailMatch[1]!.toLowerCase();
+  if (tail.length < 2) { return false; }
+  return SHORT_SECRET_PREFIXES.some((prefix) => tail === prefix || tail.endsWith(prefix));
+}
+
 export class StreamingSecretRedactor {
   private pending = '';
   private readonly overlapChars: number;
@@ -56,6 +71,23 @@ export class StreamingSecretRedactor {
     const safePrefix = redacted.slice(0, emitLength);
     this.pending = redacted.slice(emitLength);
     return safePrefix;
+  }
+
+  /**
+   * Flush buffered text on an interleaved mode/tool boundary when the tail
+   * cannot be the prefix of a split secret. Preserves cross-chunk secret
+   * redaction across `text -> thinking -> text` switches while keeping normal
+   * prose strictly chronological.
+   */
+  flushIfSafe(): string {
+    if (!this.pending) { return ''; }
+    const redacted = redactSecrets(this.pending);
+    if (hasPotentialSecretTail(redacted)) {
+      this.pending = redacted;
+      return '';
+    }
+    this.pending = '';
+    return redacted;
   }
 
   /** Flush any remaining buffered text on stream close. */

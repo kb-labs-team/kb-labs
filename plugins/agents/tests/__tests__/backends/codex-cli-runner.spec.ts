@@ -762,8 +762,10 @@ it('deduplicates Codex spawn_agent when receiver_thread_ids arrives on item.comp
       send({ type: 'thread.started', thread_id: 'thr-alias' });
       send({ type: 'turn.started' });
       send({ type: 'item.started', item: { id: 'spawn-item-1', type: 'collab_tool_call', tool: 'spawn_agent', role: 'Auditor', prompt: 'Check types' } });
-      send({ type: 'item.updated', item: { id: 'rs-dup', type: 'reasoning', delta: 'Streamed once' } });
+      send({ type: 'item.updated', item: { id: 'rs-dup', type: 'reasoning', delta: 'Streamed' } });
       send({ type: 'item.completed', item: { id: 'rs-dup', type: 'reasoning', text: 'Streamed once' } });
+      send({ type: 'item.updated', item: { id: 'rs-exact', type: 'reasoning', delta: ' Exact' } });
+      send({ type: 'item.completed', item: { id: 'rs-exact', type: 'reasoning', text: ' Exact' } });
       send({ type: 'item.completed', item: { id: 'spawn-item-1', type: 'collab_tool_call', tool: 'spawn_agent', role: 'Auditor', prompt: 'Check types', receiver_thread_ids: ['sub-thr-42'] } });
       send({ type: 'item.completed', item: { id: 'wait-1', type: 'collab_tool_call', tool: 'wait', agents_states: { 'sub-thr-42': { status: 'completed' } } } });
       send({ type: 'item.completed', item: { id: 'msg-1', type: 'agent_message', phase: 'final_answer', text: 'Done.' } });
@@ -785,7 +787,7 @@ it('deduplicates Codex spawn_agent when receiver_thread_ids arrives on item.comp
   expect(subs).toHaveLength(1);
   expect(subs[0]).toMatchObject({ id: 'spawn-item-1', turnId: 'sub-thr-42', status: 'completed', external: true });
   const thinking = finalTurn!.steps.filter((s) => s.type === 'thinking').map((s) => s.content).join('');
-  expect(thinking).toBe('Streamed once');
+  expect(thinking).toBe('Streamed once Exact');
 
   // TurnAssembler: explicit unmatched runId must return null (never bleed into another active turn)
   const isolated = new TurnAssembler();

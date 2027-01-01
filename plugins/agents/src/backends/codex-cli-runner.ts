@@ -43,7 +43,7 @@ export class CodexCliRunner extends BaseCliAgentRunner {
 
   private readonly cancellation = new AbortController();
   private collabAgents = new Map<string, string>();
-  private streamedReasoningItems = new Set<string>();
+  private streamedReasoningItems = new Map<string, string>();
 
   override requestStop(): void {
     this.cancellation.abort();
@@ -200,7 +200,9 @@ export class CodexCliRunner extends BaseCliAgentRunner {
             ? item.text
             : '';
         if (delta) {
-          if (typeof item.id === 'string' && item.id) { this.streamedReasoningItems.add(item.id); }
+          if (typeof item.id === 'string' && item.id) {
+            this.streamedReasoningItems.set(item.id, (this.streamedReasoningItems.get(item.id) ?? '') + delta);
+          }
           return { thinkingDelta: delta };
         }
       }
@@ -215,15 +217,23 @@ export class CodexCliRunner extends BaseCliAgentRunner {
         return isCommentary ? { textDelta } : { textDelta, summary: item.text };
       }
       if (item.type === 'reasoning') {
-        if (id && this.streamedReasoningItems.has(id)) {
-          return { ignore: true };
-        }
         const text = typeof item.text === 'string' && item.text.trim()
           ? item.text
           : Array.isArray(item.summary)
             ? item.summary.filter((s): s is string => typeof s === 'string').join('\n')
             : '';
-        return text ? { thinkingDelta: text } : { ignore: true };
+        if (!text) { return { ignore: true }; }
+        if (id && this.streamedReasoningItems.has(id)) {
+          const streamed = this.streamedReasoningItems.get(id)!;
+          this.streamedReasoningItems.delete(id);
+          if (text === streamed || streamed.includes(text)) {
+            return { ignore: true };
+          }
+          if (text.startsWith(streamed)) {
+            return { thinkingDelta: text.slice(streamed.length) };
+          }
+        }
+        return { thinkingDelta: text };
       }
       if (item.type === 'command_execution') {
         const exitCode = typeof item.exit_code === 'number' && Number.isFinite(item.exit_code)
