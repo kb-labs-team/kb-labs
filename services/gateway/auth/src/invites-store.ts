@@ -381,8 +381,13 @@ export class InvitesStore {
         { limit: 1 },
       );
       if (existingActive) {
-        throw new Error(
+        throw new GatewayAuthError(
+          'KB_UPDATE_CONFLICT',
           `invites-store: an active invite already exists for email=${email} tenantId=${input.tenantId}; revoke it before issuing a new one`,
+          {
+            details: { field: 'email', tenantId: input.tenantId },
+            hint: 'Revoke the existing active invite before issuing a new one.',
+          },
         );
       }
     }
@@ -401,8 +406,13 @@ export class InvitesStore {
         { limit: 1 },
       );
       if (existingUsernameInvite) {
-        throw new Error(
+        throw new GatewayAuthError(
+          'KB_UPDATE_CONFLICT',
           `invites-store: an active invite already exists for username=${username} tenantId=${input.tenantId}; revoke it before issuing a new one`,
+          {
+            details: { field: 'username', tenantId: input.tenantId },
+            hint: 'Revoke the existing active invite before issuing a new one.',
+          },
         );
       }
     }
