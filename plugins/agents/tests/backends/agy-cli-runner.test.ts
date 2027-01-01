@@ -382,4 +382,40 @@ rl.on('close', () => {
     expect(sanitizeSafeIdentifier('id\nwith\u0000ctrl sk-1234567890abcdef')).not.toContain('\n');
     expect(sanitizeSafeIdentifier('id\nwith\u0000ctrl sk-1234567890abcdef')).not.toContain('sk-1234567890abcdef');
   });
+
+  // case: S-413.7
+  it('preserves strict chronological order for short interleaved text A -> thinking B -> text C -> tool in BaseCliAgentRunner', async () => {
+    const dir = makeTempDir();
+    const mockBin = writeExecutable(dir, 'mock-agy-order', `#!/usr/bin/env node
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', () => {});
+rl.on('close', () => {
+  console.log(JSON.stringify({ event: 'init', conversation_id: 'ord-1' }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'text A' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'ACTIVE', step_type: 'thinking', thinking_delta: 'thinking B' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 3, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'text C' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 4, state: 'DONE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: 'a.ts' }, output: 'ok' } } }));
+  console.log(JSON.stringify({ event: 'result', result: { conversation_id: 'ord-1', status: 'SUCCESS', response: 'text C' } }));
+});
+`);
+
+    const events: AgentEvent[] = [];
+    const runner = new AgyCliRunner({
+      sessionId: 's-ord2', runId: 'r-ord2', tenantId: 't1', projectId: 'p1', userId: 'u1',
+      workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
+      toolPolicyMode: 'full', accessProfileId: 'all', policyRevision: 1, binaryPath: mockBin,
+      onEvent: (ev) => events.push(ev),
+    });
+    const res = await runner.execute('Order');
+    expect(res.success).toBe(true);
+    const trace = events
+      .filter((e) => e.type === 'llm:stream' || e.type === 'thinking:chunk' || e.type === 'tool:start')
+      .map((e) => e.type === 'llm:stream'
+        ? `text:${(e.data as { chunk: string }).chunk}`
+        : e.type === 'thinking:chunk'
+          ? `think:${(e.data as { content: string }).content}`
+          : `tool:${(e.data as { toolName: string }).toolName}`);
+    expect(trace).toEqual(['text:text A', 'think:thinking B', 'text:text C', 'tool:read_file']);
+  });
 });

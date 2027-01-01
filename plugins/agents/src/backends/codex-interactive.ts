@@ -11,7 +11,7 @@ import { toolCallTouchesBuildManifest } from '../core/tools/safe-commands.js';
 import { authorizeTool } from '../core/tools/tool-authority.js';
 import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
 import { buildCliAllowedEnv } from './env-allowlist.js';
-import { sanitizeToolMetadata } from './base-cli-runner.js';
+import { sanitizeSafeIdentifier, sanitizeToolMetadata } from './base-cli-runner.js';
 import { StreamingSecretRedactor, redactSecrets } from './redactor.js';
 import type { CliRunnerConfig } from './types.js';
 
@@ -171,7 +171,8 @@ export async function runIsolatedTurn(
         const visible = Object.fromEntries(['command','path','cwd','directory'].flatMap(key =>
           typeof args[key] === 'string' ? [[key, redactSecrets(args[key]).slice(0, 1000)]] : []));
         flushAllBuffers();
-        emit?.({ ...event(), toolCallId: input.callId, type: 'tool:start', data: { toolName, input: visible } });
+        const safeCallId = sanitizeSafeIdentifier(input.callId);
+        emit?.({ ...event(), ...(safeCallId ? { toolCallId: safeCallId } : {}), type: 'tool:start', data: { toolName, input: visible } });
         const result = await manager.execute(toolName, args);
         if (signal.aborted || child.exitCode !== null || child.signalCode !== null) break;
         if (result.metadata?.policyDenied) { failure = result.error ?? 'Tool access denied'; }
@@ -187,7 +188,7 @@ export async function runIsolatedTurn(
           if (!tool.readOnly) { pending.record(tool.shortName, args, result.success, output, result.metadata); }
         }
         const safeMetadata = sanitizeToolMetadata(result.metadata);
-        emit?.({ ...event(), toolCallId: input.callId, type: 'tool:end', data: { toolName, durationMs: Date.now() - startedTool, success: result.success, output, ...(safeMetadata ? { metadata: safeMetadata } : {}) } });
+        emit?.({ ...event(), ...(safeCallId ? { toolCallId: safeCallId } : {}), type: 'tool:end', data: { toolName, durationMs: Date.now() - startedTool, success: result.success, output, ...(safeMetadata ? { metadata: safeMetadata } : {}) } });
         send({ id: msg.id, result: { success: result.success, contentItems: [{ type: 'inputText', text: output }] } });
         if (failure) break;
       } else if (msg.method && msg.id !== undefined) {
@@ -195,12 +196,12 @@ export async function runIsolatedTurn(
       } else if (thread && params.threadId === thread) {
         if (msg.method === 'thread/tokenUsage/updated') {
           counts = usage.safeParse(params.tokenUsage).data?.total ?? counts;
-        } else if (msg.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
+        } else if (msg.method === 'item/agentMessage/delta' && turn && params.turnId === turn && typeof params.delta === 'string') {
           if (lastStreamKind === 'thinking') { flushThinking(); }
           lastStreamKind = 'text';
           const safeChunk = streamRedactor.push(params.delta);
           if (safeChunk) { emit?.({ ...event(), type: 'llm:stream', data: { chunk: safeChunk } }); }
-        } else if ((msg.method === 'item/reasoning/summaryTextDelta' || msg.method === 'item/reasoning/textDelta') && typeof params.delta === 'string') {
+        } else if ((msg.method === 'item/reasoning/summaryTextDelta' || msg.method === 'item/reasoning/textDelta') && turn && params.turnId === turn && typeof params.delta === 'string') {
           if (lastStreamKind === 'text') { flushStream(); }
           lastStreamKind = 'thinking';
           if (typeof params.itemId === 'string' && params.itemId) { streamedReasoningItems.add(params.itemId); }

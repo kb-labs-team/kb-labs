@@ -242,5 +242,20 @@ describe('ClaudeCodeCliRunner', () => {
       message: { content: [{ type: 'tool_result', tool_use_id: 'tu-keep', content: 'ok' }] },
     }));
     expect(end).toMatchObject({ toolEnd: { id: 'tu-keep', name: 'Read', output: 'ok', success: true } });
+
+    // Agent tool_use + task_started/task_notification carrying tool_use_id must alias to one canonical subagent ID
+    const agentStart = runner.exposeParseJsonLine(JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', id: 'agent-tu-9', name: 'Agent', input: { description: 'Audit' } }] },
+    }));
+    expect(agentStart).toMatchObject({ subtaskStart: { id: 'agent-tu-9', external: true } });
+    const aliasedStart = runner.exposeParseJsonLine(JSON.stringify({
+      type: 'system', subtype: 'task_started', session_id: 'cs-init', task_id: 'tk-alias-9', tool_use_id: 'agent-tu-9', description: 'Audit',
+    }));
+    expect(aliasedStart).toMatchObject({ subtaskStart: { id: 'agent-tu-9', external: true } });
+    const aliasedEnd = runner.exposeParseJsonLine(JSON.stringify({
+      type: 'system', subtype: 'task_notification', session_id: 'cs-init', task_id: 'tk-alias-9', status: 'completed', summary: 'All set',
+    }));
+    expect(aliasedEnd).toMatchObject({ subtaskEnd: { id: 'agent-tu-9', success: true, summary: 'All set' } });
   });
 });

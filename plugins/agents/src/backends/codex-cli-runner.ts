@@ -43,6 +43,7 @@ export class CodexCliRunner extends BaseCliAgentRunner {
 
   private readonly cancellation = new AbortController();
   private collabAgents = new Map<string, string>();
+  private streamedReasoningItems = new Set<string>();
 
   override requestStop(): void {
     this.cancellation.abort();
@@ -51,6 +52,7 @@ export class CodexCliRunner extends BaseCliAgentRunner {
 
   override async execute(task: string) {
     this.collabAgents.clear();
+    this.streamedReasoningItems.clear();
     const { interactive, mode, toolPolicyMode, accessProfileId } = this.config;
     if (mode === 'execute' && accessProfileId !== 'read-only' && (toolPolicyMode === 'ask' || toolPolicyMode === 'auto')) {
       assertCliBackendPermitted(this.capabilities, this.config);
@@ -105,10 +107,12 @@ export class CodexCliRunner extends BaseCliAgentRunner {
     const type = parsed.type;
     if (type === 'thread.started' && typeof parsed.thread_id === 'string') {
       this.collabAgents.clear();
+      this.streamedReasoningItems.clear();
       return { vendorSessionId: parsed.thread_id };
     }
     if (type === 'turn.started') {
       this.collabAgents.clear();
+      this.streamedReasoningItems.clear();
       return { turn: 'started' };
     }
     if (type === 'item.started' && parsed.item && typeof parsed.item === 'object') {
@@ -195,7 +199,10 @@ export class CodexCliRunner extends BaseCliAgentRunner {
           : typeof item.text === 'string'
             ? item.text
             : '';
-        if (delta) { return { thinkingDelta: delta }; }
+        if (delta) {
+          if (typeof item.id === 'string' && item.id) { this.streamedReasoningItems.add(item.id); }
+          return { thinkingDelta: delta };
+        }
       }
       return { ignore: true };
     }
@@ -208,6 +215,9 @@ export class CodexCliRunner extends BaseCliAgentRunner {
         return isCommentary ? { textDelta } : { textDelta, summary: item.text };
       }
       if (item.type === 'reasoning') {
+        if (id && this.streamedReasoningItems.has(id)) {
+          return { ignore: true };
+        }
         const text = typeof item.text === 'string' && item.text.trim()
           ? item.text
           : Array.isArray(item.summary)

@@ -65,9 +65,11 @@ export class ClaudeCodeCliRunner extends BaseCliAgentRunner {
   protected readonly defaultBinaryName = 'claude';
 
   private activeTools = new Map<string, { name: string; isSubagent: boolean; metadata?: ToolEventMetadata; startedAt: number }>();
+  private subagentAliases = new Map<string, string>();
 
   override async execute(task: string) {
     this.activeTools.clear();
+    this.subagentAliases.clear();
     return super.execute(task);
   }
 
@@ -97,12 +99,19 @@ export class ClaudeCodeCliRunner extends BaseCliAgentRunner {
 
     if (parsed.type === 'system') {
       if (parsed.subtype === 'task_started' && typeof parsed.task_id === 'string') {
+        const toolUseId = typeof parsed.tool_use_id === 'string' && parsed.tool_use_id ? parsed.tool_use_id : undefined;
+        const canonicalId = (toolUseId && this.subagentAliases.get(toolUseId))
+          ?? this.subagentAliases.get(parsed.task_id)
+          ?? toolUseId
+          ?? parsed.task_id;
+        this.subagentAliases.set(parsed.task_id, canonicalId);
+        if (toolUseId) { this.subagentAliases.set(toolUseId, canonicalId); }
         const desc = typeof parsed.description === 'string' && parsed.description.trim()
           ? parsed.description.trim()
           : 'Subagent task';
         return {
           subtaskStart: {
-            id: parsed.task_id,
+            id: canonicalId,
             agentName: desc.slice(0, 60),
             description: desc,
             external: true,
@@ -110,9 +119,14 @@ export class ClaudeCodeCliRunner extends BaseCliAgentRunner {
         };
       }
       if (parsed.subtype === 'task_notification' && typeof parsed.task_id === 'string') {
+        const toolUseId = typeof parsed.tool_use_id === 'string' && parsed.tool_use_id ? parsed.tool_use_id : undefined;
+        const canonicalId = this.subagentAliases.get(parsed.task_id)
+          ?? (toolUseId ? this.subagentAliases.get(toolUseId) : undefined)
+          ?? toolUseId
+          ?? parsed.task_id;
         return {
           subtaskEnd: {
-            id: parsed.task_id,
+            id: canonicalId,
             success: parsed.status !== 'failed' && parsed.status !== 'error',
             ...(typeof parsed.summary === 'string' && parsed.summary.trim() ? { summary: parsed.summary.trim() } : {}),
           },
@@ -120,6 +134,7 @@ export class ClaudeCodeCliRunner extends BaseCliAgentRunner {
       }
       if ((!parsed.subtype || parsed.subtype === 'init') && typeof parsed.session_id === 'string') {
         this.activeTools.clear();
+        this.subagentAliases.clear();
         return { vendorSessionId: parsed.session_id };
       }
       return { ignore: true };
@@ -152,6 +167,7 @@ export class ClaudeCodeCliRunner extends BaseCliAgentRunner {
           const input = isRecord(block.input) ? block.input : {};
           if (block.name === 'Agent' || block.name === 'Task') {
             this.activeTools.set(id, { name: block.name, isSubagent: true, startedAt: Date.now() });
+            this.subagentAliases.set(id, id);
             const agentType = typeof input.subagent_type === 'string' && input.subagent_type ? input.subagent_type : undefined;
             const agentName = agentType ?? (typeof input.description === 'string' && input.description.trim() ? input.description.trim() : 'Agent');
             const description = typeof input.description === 'string' && input.description.trim()
@@ -197,7 +213,8 @@ export class ClaudeCodeCliRunner extends BaseCliAgentRunner {
         const output = extractClaudeToolResultText(block.content);
         const success = block.is_error !== true;
         if (tracked?.isSubagent && id) {
-          events.push({ subtaskEnd: { id, success, ...(output ? { summary: output } : {}) } });
+          const canonicalId = this.subagentAliases.get(id) ?? id;
+          events.push({ subtaskEnd: { id: canonicalId, success, ...(output ? { summary: output } : {}) } });
         } else {
           events.push({
             toolEnd: {

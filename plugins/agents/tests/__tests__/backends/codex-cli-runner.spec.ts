@@ -689,11 +689,12 @@ it('emits streaming message deltas, reasoning deltas, and top-level toolCallId i
       if (method === 'thread/start') send({ id, result: { thread: { id: 't' }, isolatedDynamicTools: true } });
       if (method === 'turn/start') {
         send({ id, result: { turn: { id: 'a' } } });
-        send({ method: 'item/reasoning/summaryTextDelta', params: { threadId: 't', itemId: 'r1', delta: 'Thinking deeply' } });
+        send({ method: 'item/reasoning/summaryTextDelta', params: { threadId: 't', turnId: 'a', itemId: 'r1', delta: 'Thinking deeply' } });
+        send({ method: 'item/agentMessage/delta', params: { threadId: 't', turnId: 'wrong-turn', delta: 'STRAY_TURN_LEAK' } });
         send({ id: 201, method: 'item/tool/call', params: { threadId: 't', turnId: 'a', callId: 'call-xyz', tool: 'fs_read', arguments: { path: 'a.ts' } } });
       }
       if (id === 201 && result) {
-        send({ method: 'item/agentMessage/delta', params: { threadId: 't', delta: 'Streamed reply' } });
+        send({ method: 'item/agentMessage/delta', params: { threadId: 't', turnId: 'a', delta: 'Streamed reply' } });
         send({ method: 'item/completed', params: { threadId: 't', turnId: 'a', item: { type: 'agentMessage', text: 'Streamed reply', phase: 'final_answer' } } });
         send({ method: 'turn/completed', params: { threadId: 't', turn: { status: 'completed', id: 'a' } } });
       }
@@ -743,7 +744,8 @@ it('emits streaming message deltas, reasoning deltas, and top-level toolCallId i
   const toolEnd = events[toolEndIdx];
   expect(JSON.stringify(toolEnd?.data)).not.toContain('sk-1234567890abcdef');
 
-  // Assembled steps must keep exact chronological order: thinking -> tool_use -> text
+  // Assembled steps must keep exact chronological order: thinking -> tool_use -> text, with zero stray-turn leaks
+  expect(JSON.stringify(events)).not.toContain('STRAY_TURN_LEAK');
   expect(finalTurn?.steps.map((s) => s.type)).toEqual(['thinking', 'tool_use', 'text']);
 });
 
@@ -760,6 +762,8 @@ it('deduplicates Codex spawn_agent when receiver_thread_ids arrives on item.comp
       send({ type: 'thread.started', thread_id: 'thr-alias' });
       send({ type: 'turn.started' });
       send({ type: 'item.started', item: { id: 'spawn-item-1', type: 'collab_tool_call', tool: 'spawn_agent', role: 'Auditor', prompt: 'Check types' } });
+      send({ type: 'item.updated', item: { id: 'rs-dup', type: 'reasoning', delta: 'Streamed once' } });
+      send({ type: 'item.completed', item: { id: 'rs-dup', type: 'reasoning', text: 'Streamed once' } });
       send({ type: 'item.completed', item: { id: 'spawn-item-1', type: 'collab_tool_call', tool: 'spawn_agent', role: 'Auditor', prompt: 'Check types', receiver_thread_ids: ['sub-thr-42'] } });
       send({ type: 'item.completed', item: { id: 'wait-1', type: 'collab_tool_call', tool: 'wait', agents_states: { 'sub-thr-42': { status: 'completed' } } } });
       send({ type: 'item.completed', item: { id: 'msg-1', type: 'agent_message', phase: 'final_answer', text: 'Done.' } });
@@ -780,6 +784,8 @@ it('deduplicates Codex spawn_agent when receiver_thread_ids arrives on item.comp
   const subs = finalTurn!.steps.filter((s) => s.type === 'subagent');
   expect(subs).toHaveLength(1);
   expect(subs[0]).toMatchObject({ id: 'spawn-item-1', turnId: 'sub-thr-42', status: 'completed', external: true });
+  const thinking = finalTurn!.steps.filter((s) => s.type === 'thinking').map((s) => s.content).join('');
+  expect(thinking).toBe('Streamed once');
 
   // TurnAssembler: explicit unmatched runId must return null (never bleed into another active turn)
   const isolated = new TurnAssembler();

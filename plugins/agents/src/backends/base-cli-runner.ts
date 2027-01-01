@@ -367,6 +367,7 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
     const stderrRedactor = new StreamingSecretRedactor();
     const textDeltaRedactor = new StreamingSecretRedactor();
     const thinkingRedactor = new StreamingSecretRedactor();
+    let lastStreamKind: 'text' | 'thinking' | null = null;
     let lineRemainder = '';
     let completed = false;
     let finalSummary = '';
@@ -376,11 +377,23 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
     let initialVendorSessionId: string | undefined;
     let cumulativeUsage: VendorUsage | undefined;
 
-    const flushStreamBuffers = () => {
+    const flushThinkingBuffer = () => {
       const safeThinking = thinkingRedactor.flush();
       if (safeThinking) { emit('thinking:chunk', { content: safeThinking }); }
+    };
+    const flushTextBuffer = () => {
       const safeDelta = textDeltaRedactor.flush();
       if (safeDelta) { emit('llm:stream', { chunk: safeDelta }); }
+    };
+    const flushStreamBuffers = () => {
+      if (lastStreamKind === 'thinking') {
+        flushThinkingBuffer();
+        flushTextBuffer();
+      } else {
+        flushTextBuffer();
+        flushThinkingBuffer();
+      }
+      lastStreamKind = null;
     };
 
     const handleRedactedStdout = (chunk: string) => {
@@ -409,12 +422,16 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
             capturedVendorSessionId = parsed.vendorSessionId;
           }
           if (parsed.thinkingDelta) {
+            if (lastStreamKind === 'text') { flushTextBuffer(); }
+            lastStreamKind = 'thinking';
             const safeThinking = thinkingRedactor.push(parsed.thinkingDelta);
             if (safeThinking) {
               emit('thinking:chunk', { content: safeThinking });
             }
           }
           if (parsed.textDelta) {
+            if (lastStreamKind === 'thinking') { flushThinkingBuffer(); }
+            lastStreamKind = 'text';
             const safeDelta = textDeltaRedactor.push(parsed.textDelta);
             if (safeDelta) {
               emit('llm:stream', { chunk: safeDelta });
