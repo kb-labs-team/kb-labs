@@ -57,7 +57,6 @@ vars:
   rcVersion: "${{ env.KB_RC_VERSION }}"
   rcNumber: "1"
   sourceCommit: "${{ env.KB_SOURCE_COMMIT }}"
-  stageUrl: "${{ env.KB_STAGE_URL }}"
   missingDefaultRegistry: "${{ env.KB_MISSING_DEFAULT_REGISTRY }}"
   tamperedDefaultRegistry: "${{ env.KB_TAMPERED_DEFAULT_REGISTRY }}"
   unavailableVersion: "99.0.0-unavailable"
@@ -434,6 +433,9 @@ scenarios:
           cwd: "${{ vars.projectRoot }}"
         expect:
           exitCode: 0
+          contains:
+            - '"hasPlan"'
+            - '"stale"'
           jsonPath:
             ok: true
           noSecret: true
@@ -487,6 +489,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
+            data.operation: apply
+            data.receipt.schema: kb.create.receipt/v3
           noSecret: true
       - id: stop-secondary-after-config
         name: Stop secondary config platform host before input parity install
@@ -525,6 +529,8 @@ scenarios:
           exitCode: 0
           jsonPath:
             ok: true
+            data.operation: apply
+            data.receipt.schema: kb.create.receipt/v3
           noSecret: true
       - id: stop-secondary-after-input
         name: Stop secondary platform host after input parity install
@@ -762,6 +768,12 @@ scenarios:
           cwd: "${{ vars.projectRoot }}"
         expect:
           exitCode: 0
+          contains:
+            - '"packages"'
+            - '"strategy"'
+            - '"semver"'
+            - '"flow"'
+            - platform
           jsonPath:
             ok: true
           noSecret: true
@@ -813,6 +825,9 @@ scenarios:
           cwd: "${{ vars.projectRoot }}"
         expect:
           exitCode: 0
+          contains:
+            - '"runId"'
+            - '"status"'
           jsonPath:
             ok: true
           noSecret: true
@@ -867,6 +882,7 @@ scenarios:
         expect:
           jsonPath:
             ok: false
+            error.code: KB_MARKETPLACE_INSTALL_FAILED
           noSecret: true
       - id: verify-stable-promotion-tags
         name: Verify promoted Marketplace candidate publishes exact roots under isolated test registry

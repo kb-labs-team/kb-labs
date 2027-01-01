@@ -62,32 +62,6 @@ func startLoopbackHTTP(handler http.Handler) (*LoopbackFixture, error) {
 	return fx, nil
 }
 
-// StartStageFixture starts a loopback stage readiness HTTP server for S-377.9.
-func StartStageFixture(candidateID, sourceCommit string) (*LoopbackFixture, error) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/stage/manifest", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":          true,
-			"status":      "ready",
-			"environment": "stage",
-			"candidateId": candidateID,
-			"commit":      sourceCommit,
-			"digests": map[string]string{
-				"platform": "sha256:stage-" + candidateID,
-			},
-		})
-	})
-	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":          true,
-			"status":      "ready",
-			"candidateId": candidateID,
-			"commit":      sourceCommit,
-		})
-	})
-	return startLoopbackHTTP(mux)
-}
-
 // defaultTamperedMarketplaceAdapter is a Marketplace-only default package from
 // tools/kb-create/config/platform-release.jsonc (not a platform core adapter),
 // so platform download succeeds while Marketplace install/integrity fails closed.
