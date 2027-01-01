@@ -43,7 +43,7 @@ describe('mind index delete — missing index guard', () => {
     const mind = createMind(services, resolveMindConfig(undefined));
     const res = await mind.drop({ indexId: 'code' });
     expect(res).toEqual({ indexId: 'code', droppedChunks: 2, droppedFiles: 1 });
-    expect(vectorStore.delete).toHaveBeenCalledWith(['a', 'b'], 'code');
+    expect(vectorStore.delete).toHaveBeenCalledWith(['a', 'b'], 'mind:code');
     expect(storage.delete).toHaveBeenCalledWith('mind/code/manifest.json');
   });
 });

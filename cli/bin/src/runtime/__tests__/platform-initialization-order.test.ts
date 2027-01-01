@@ -545,7 +545,7 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
   });
 
   // case: S-198.7
-  it("returns KB_PROJECT_UNKNOWN for an unresolved plugin command inside an unregistered or bare git repository", async () => {
+  it("returns KB_PROJECT_UNKNOWN for a registered plugin command inside an unregistered or bare git repository", async () => {
     const { execFile } = await import("node:child_process");
     const { promisify } = await import("node:util");
     const run = promisify(execFile);
@@ -565,13 +565,30 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
     mocks.loadPlatformConfiguration.mockResolvedValue(isolatedPlatformConfig);
     mockInitialization();
 
+    const registerCommitCommand = () => {
+      registry.registerManifest({
+        manifest: {
+          manifestVersion: "1.0",
+          segments: ["commit", "commit"],
+          id: "commit",
+          group: "commit",
+          describe: "Generate and apply a commit",
+          loader: async () => ({ run: async () => 0 }),
+        },
+        packageName: "@kb-labs/commit",
+        available: true,
+        source: "workspace",
+        shadowed: false,
+      });
+    };
+
     for (const repoDir of [bareRepo, plainRepo]) {
       const output: unknown[] = [];
       const exitCode = await executeCli(["commit", "commit", "--dry-run", "--json"], {
         cwd: repoDir,
         createJsonPresenter: () => createJsonPresenter((value) => output.push(value)),
         resultWriter: (value) => { output.push(value); },
-        registerBuiltinCommands: () => {},
+        registerBuiltinCommands: registerCommitCommand,
       });
       expect(exitCode, repoDir).toBe(1);
       const text = JSON.stringify(output);
@@ -579,26 +596,43 @@ describe("CLI platform configuration, auth, and adapter ordering", () => {
       expect(text, repoDir).toContain("kb project add");
     }
 
-    // Neutral non-git directory keeps KB_RUNTIME_UNKNOWN_COMMAND (exit 2).
+    // Neutral non-git directory also requires a registered project for a registered plugin command.
     const neutralOutput: unknown[] = [];
     const neutralExit = await executeCli(["commit", "commit", "--dry-run", "--json"], {
       cwd: neutralDir,
       createJsonPresenter: () => createJsonPresenter((value) => neutralOutput.push(value)),
       resultWriter: (value) => { neutralOutput.push(value); },
-      registerBuiltinCommands: () => {},
+      registerBuiltinCommands: registerCommitCommand,
     });
-    expect(neutralExit).toBe(2);
-    expect(JSON.stringify(neutralOutput)).toContain("KB_RUNTIME_UNKNOWN_COMMAND");
+    expect(neutralExit).toBe(1);
+    expect(JSON.stringify(neutralOutput)).toContain("KB_PROJECT_UNKNOWN");
+  });
 
-    // Explicit --scope platform inside an unregistered repo keeps KB_RUNTIME_UNKNOWN_COMMAND.
-    const platformScopeOutput: unknown[] = [];
-    const platformScopeExit = await executeCli(["commit", "commit", "--scope", "platform", "--json"], {
+  // case: S-258.1
+  it("returns KB_RUNTIME_UNKNOWN_COMMAND for an unknown command even inside an unregistered git repository", async () => {
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const run = promisify(execFile);
+    const home = await isolateEnvironment();
+    const platformRoot = path.join(home, "platform");
+    const plainRepo = path.join(home, "unregistered-repo");
+    await mkdir(platformRoot, { recursive: true });
+    await mkdir(plainRepo, { recursive: true });
+    await run("git", ["init", plainRepo]);
+
+    const platformConfig = await mockConfig(plainRepo, 'platform', undefined, false);
+    const isolatedPlatformConfig = { ...platformConfig, platformRoot };
+    mocks.loadPlatformConfiguration.mockResolvedValue(isolatedPlatformConfig);
+    mockInitialization();
+
+    const output: unknown[] = [];
+    const exitCode = await executeCli(["__kb_journey_unknown_command__", "--json"], {
       cwd: plainRepo,
-      createJsonPresenter: () => createJsonPresenter((value) => platformScopeOutput.push(value)),
-      resultWriter: (value) => { platformScopeOutput.push(value); },
+      createJsonPresenter: () => createJsonPresenter((value) => output.push(value)),
+      resultWriter: (value) => { output.push(value); },
       registerBuiltinCommands: () => {},
     });
-    expect(platformScopeExit).toBe(2);
-    expect(JSON.stringify(platformScopeOutput)).toContain("KB_RUNTIME_UNKNOWN_COMMAND");
+    expect(exitCode).toBe(2);
+    expect(JSON.stringify(output)).toContain("KB_RUNTIME_UNKNOWN_COMMAND");
   });
 });

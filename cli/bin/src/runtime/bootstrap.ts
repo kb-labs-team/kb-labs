@@ -1,8 +1,6 @@
 import { cliBinaryName } from './cli-binary.js';
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { promisify } from "node:util";
 import {
   createJsonPresenter,
   createTextPresenter,
@@ -561,25 +559,6 @@ async function executeCliInContext(
 
   switch (routeResult.type) {
     case "not-found": {
-      if (
-        projectScope === 'platform'
-        && !registeredProjectId
-        && !loadedConfigBeforeGates?.sources.roots.project
-        && !global.help
-        && !global.version
-        && flagsObj.scope !== 'platform'
-        && routeResult.input.length > 0
-        && !isPathWithin(cwd, platformRoot)
-        && await isGitRepository(cwd)
-      ) {
-        return reportInitializationError(
-          new ErrorEnvelopeError(createErrorEnvelope('KB_PROJECT_UNKNOWN', { details: { path: cwd } })),
-          global,
-          jsonPresenterFactory,
-          textPresenterFactory,
-          correlationId,
-        );
-      }
       const input = routeResult.input.join(" ") || "(none)";
       const diagCmd = `kb diag --command "${input}"`;
       const unknownCommand = createUnknownCommandError(input, routeResult.suggestions);
@@ -762,6 +741,23 @@ async function executeCliInContext(
         return 0;
       }
 
+      if (
+        resolveProjectScope(
+          routeResult,
+          global,
+          cmdPath,
+          flagsObj,
+          Boolean(loadedConfigBeforeGates?.sources.roots.project),
+        ) === 'required'
+        && !registeredProjectId
+      ) {
+        try {
+          await resolveCliProjectOwner(cwd, env);
+        } catch (error) {
+          return reportInitializationError(error, global, jsonPresenterFactory, textPresenterFactory, correlationId);
+        }
+      }
+
       try {
         return await dispatchPlugin({
           manifestCmd,
@@ -919,25 +915,6 @@ function reportGateResult<T>(
     return 1;
   }
   return gated.value;
-}
-
-const execFileAsync = promisify(execFile);
-
-function isPathWithin(target: string, parent: string | undefined): boolean {
-  if (!parent) {
-    return false;
-  }
-  const relative = path.relative(path.resolve(parent), path.resolve(target));
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-}
-
-async function isGitRepository(cwd: string): Promise<boolean> {
-  try {
-    await execFileAsync('git', ['rev-parse', '--git-dir'], { cwd, timeout: 2_000 });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function reportInitializationError(

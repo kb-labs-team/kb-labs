@@ -125,10 +125,35 @@ describe('shared HTTP failure boundary', () => {
     [403, 'KB_AUTH_FORBIDDEN'],
     [400, 'KB_RUNTIME_INPUT_INVALID'],
     [413, 'KB_RUNTIME_PAYLOAD_TOO_LARGE'],
+    [429, 'KB_RUNTIME_RATE_LIMITED'],
     [404, 'KB_RUNTIME_UNEXPECTED'],
     [502, 'KB_RUNTIME_UNEXPECTED'],
   ])('derives a catalog fallback code for an uncatalogued HTTP %i failure', (statusCode, code) => {
     expect(codeForHttpFailure(new Error('upstream'), statusCode)).toBe(code);
+  });
+
+  it('preserves HTTP 429 and populates retryAfter for uncatalogued rate-limit payloads', () => {
+    const withSeconds = normalizeHttpFailure({ retryAfter: 17 }, {
+      correlationId: 'rl-1',
+      statusCode: 429,
+    });
+    expect(withSeconds.error).toMatchObject({
+      code: 'KB_RUNTIME_RATE_LIMITED',
+      correlationId: 'rl-1',
+      details: { retryAfter: '17s' },
+    });
+    expect(statusForHttpFailure({ retryAfter: 17 }, 429)).toBe(429);
+
+    const withoutRetryAfter = normalizeHttpFailure(new Error('rate limited'), {
+      correlationId: 'rl-2',
+      statusCode: 429,
+    });
+    expect(withoutRetryAfter.error).toMatchObject({
+      code: 'KB_RUNTIME_RATE_LIMITED',
+      correlationId: 'rl-2',
+      details: { retryAfter: '60s' },
+    });
+    expect(statusForHttpFailure(withSeconds, 429)).toBe(429);
   });
 
   it('renders a known boundary limit and a size-free hint when the limit is unknown', () => {
