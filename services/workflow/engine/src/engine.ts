@@ -400,6 +400,7 @@ export class WorkflowEngine {
     // Track workflow run creation
     this.analytics?.track('workflow.run.created', {
       runId: run.id,
+      ...(this.options.projectId ? { projectId: this.options.projectId } : {}),
       name: run.name,
       version: run.version,
       jobCount: run.jobs.length,
@@ -484,6 +485,7 @@ export class WorkflowEngine {
     if (result.status === 'admitted') {
       this.analytics?.track('workflow.run.created', {
         runId: run.id,
+        ...(this.options.projectId ? { projectId: this.options.projectId } : {}),
         name: run.name,
         version: run.version,
         jobCount: run.jobs.length,

@@ -140,6 +140,8 @@ describe('resolveProjectRoot', () => {
     calls.length = 0
     expect(await findRegisteredProjectRoot(outside, { KB_HOME: home }, injectedExec)).toBeUndefined()
     expect(calls).toHaveLength(1)
+    await expect(resolveProjectRoot({ startDir: worktree, env: { KB_HOME: home } }))
+      .rejects.toMatchObject({ envelope: { code: 'KB_PROJECT_UNKNOWN' } })
   })
 
   // case: S-198.7

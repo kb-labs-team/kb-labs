@@ -6,6 +6,7 @@ import {
   ReleaseSettingsResponseSchema,
   ReleaseSettingsSchema,
 } from '../../src/contracts/schema/settings.schema.js';
+import { manifest } from '../../src/manifest.js';
 
 describe('settings.schema contracts (S-466.1)', () => {
   // case: S-466.1
@@ -85,5 +86,27 @@ describe('settings.schema contracts (S-466.1)', () => {
       ],
     });
     expect(discoverRes.workflows).toHaveLength(1);
+  });
+
+  // case: S-375.1, S-377.1
+  it('declares an ADR-0052 settings JSON Schema on manifest for configSection release', () => {
+    expect(manifest.configSection).toBe('release');
+    expect(manifest.settings?.schema).toMatchObject({
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        flows: {
+          type: 'object',
+          additionalProperties: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              platformRequires: { type: 'array' },
+              platformMembers: { type: 'array' },
+            },
+          },
+        },
+      },
+    });
   });
 });

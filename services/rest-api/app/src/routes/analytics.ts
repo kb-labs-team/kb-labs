@@ -4,20 +4,95 @@ import { withUxErrorResponses } from './route-schema.js';
  * Analytics endpoints for querying events, stats, and monitoring
  */
 
-import type { FastifyInstance } from 'fastify';
+import path from 'node:path';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { RestApiConfig } from '@kb-labs/rest-api-core';
 import { createErrorEnvelope, getCatalogEntry } from '@kb-labs/core-platform';
+import { readForwardedIdentity } from '@kb-labs/gateway-contracts';
 import { normalizeBasePath, resolvePaths } from './path-helpers';
 import { platform } from '@kb-labs/core-runtime';
 import { restDomainOperationMetrics } from '../middleware/metrics.js';
 import { requireRestOperatorWhenSecured } from './operator-authorization.js';
 import type {
+  AnalyticsEvent,
   EventsQuery,
   EventsResponse,
   EventsStats,
   BufferStatus,
   DlqStatus,
 } from '@kb-labs/core-platform/adapters';
+
+export interface AnalyticsProjectScope {
+  readonly projectId?: string;
+  readonly projectRoot?: string;
+}
+
+const ANALYTICS_FILTER_FETCH_LIMIT = 10_000;
+
+function resolveAnalyticsProjectScope(
+  request: FastifyRequest,
+  projectExecution?: AnalyticsProjectScope,
+): AnalyticsProjectScope {
+  const staticProjectId = projectExecution?.projectId?.trim() || process.env.KB_PROJECT_ID?.trim() || undefined;
+  const projectRoot = projectExecution?.projectRoot?.trim() || undefined;
+  if (staticProjectId || projectRoot) {
+    return {
+      ...(staticProjectId ? { projectId: staticProjectId } : {}),
+      ...(projectRoot ? { projectRoot } : {}),
+    };
+  }
+  const secret = process.env.GATEWAY_INTERNAL_SECRET;
+  if (secret) {
+    const identity = readForwardedIdentity(request.headers, secret);
+    if (identity.kind === 'identity' && identity.auth.projectId) {
+      return { projectId: identity.auth.projectId };
+    }
+  }
+  return {};
+}
+
+function getStringField(record: unknown, key: string): string | undefined {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    return undefined;
+  }
+  const value = (record as Record<string, unknown>)[key];
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function isSameOrChildPath(candidate: string, root: string): boolean {
+  const normalizedRoot = path.resolve(root);
+  const normalizedCandidate = path.resolve(candidate);
+  const rel = path.relative(normalizedRoot, normalizedCandidate);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+function eventBelongsToProject(event: AnalyticsEvent, scope: AnalyticsProjectScope): boolean {
+  if (!scope.projectId && !scope.projectRoot) {
+    return true;
+  }
+
+  const eventProjectId =
+    getStringField(event.ctx, 'projectId') ?? getStringField(event.payload, 'projectId');
+  if (eventProjectId && scope.projectId) {
+    return eventProjectId === scope.projectId;
+  }
+
+  const eventWorkspace = getStringField(event.ctx, 'workspace');
+  if (eventWorkspace && scope.projectRoot) {
+    return isSameOrChildPath(eventWorkspace, scope.projectRoot);
+  }
+
+  // If the event carries an explicit projectId but we only know projectRoot,
+  // or vice versa, do not leak ambiguous cross-project records.
+  if (eventProjectId && !scope.projectId) {
+    return false;
+  }
+  if (eventWorkspace && !scope.projectRoot) {
+    return false;
+  }
+
+  return true;
+}
 
 const analyticsQuerySchema = {
   type: 'object', properties: {
@@ -53,7 +128,8 @@ const uxSuccess = (data: object) => ({ type: 'object', properties: { ok: { const
  */
 export async function registerAnalyticsRoutes(
   fastify: FastifyInstance,
-  config: RestApiConfig
+  config: RestApiConfig,
+  projectExecution?: AnalyticsProjectScope,
 ): Promise<void> {
   const basePath = normalizeBasePath(config.basePath);
 
@@ -88,6 +164,11 @@ export async function registerAnalyticsRoutes(
           });
         }
 
+        const scope = resolveAnalyticsProjectScope(request, projectExecution);
+        const isScoped = Boolean(scope.projectId || scope.projectRoot);
+        const requestedLimit = request.query.limit ? Number.parseInt(request.query.limit, 10) : undefined;
+        const requestedOffset = request.query.offset ? Number.parseInt(request.query.offset, 10) : 0;
+
         // Build query from request params
         const query: EventsQuery = {};
 
@@ -106,19 +187,39 @@ export async function registerAnalyticsRoutes(
         if (request.query.to) {
           query.to = request.query.to;
         }
-        if (request.query.limit) {
-          query.limit = Number.parseInt(request.query.limit, 10);
-        }
-        if (request.query.offset) {
-          query.offset = Number.parseInt(request.query.offset, 10);
+        if (isScoped) {
+          query.limit = ANALYTICS_FILTER_FETCH_LIMIT;
+          query.offset = 0;
+        } else {
+          if (requestedLimit !== undefined) {
+            query.limit = requestedLimit;
+          }
+          if (request.query.offset) {
+            query.offset = requestedOffset;
+          }
         }
 
-        fastify.log.debug({ query }, 'Fetching analytics events');
+        fastify.log.debug({ query, scope }, 'Fetching analytics events');
 
-        const response: EventsResponse = await restDomainOperationMetrics.observeOperation(
+        const rawResponse: EventsResponse = await restDomainOperationMetrics.observeOperation(
           'analytics.events.query',
           () => getEvents.call(analytics, query),
         );
+
+        let response: EventsResponse;
+        if (isScoped) {
+          const scopedEvents = rawResponse.events.filter((event) => eventBelongsToProject(event, scope));
+          const total = scopedEvents.length;
+          const end = requestedLimit !== undefined ? requestedOffset + requestedLimit : total;
+          const events = scopedEvents.slice(requestedOffset, end);
+          response = {
+            events,
+            total,
+            hasMore: requestedOffset + events.length < total,
+          };
+        } else {
+          response = rawResponse;
+        }
 
         fastify.log.debug(
           {
@@ -154,7 +255,7 @@ export async function registerAnalyticsRoutes(
   // Get aggregated statistics
   const statsPaths = resolvePaths(basePath, '/analytics/stats');
   for (const path of statsPaths) {
-    fastify.get(path, { preHandler: requireRestOperatorWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: uxSuccess({ type: 'object', properties: { totalEvents: { type: 'integer' }, byType: { type: 'object', additionalProperties: { type: 'integer' } }, bySource: { type: 'object', additionalProperties: { type: 'integer' } }, byActor: { type: 'object', additionalProperties: { type: 'integer' } }, timeRange: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'], additionalProperties: false }, persistence: { oneOf: [{ type: 'object', properties: { kind: { const: 'durable' } }, required: ['kind'], additionalProperties: false }, { type: 'object', properties: { kind: { const: 'ephemeral' }, notice: { type: 'object', properties: { message: { type: 'string' }, hint: { type: 'string' } }, required: ['message', 'hint'], additionalProperties: false } }, required: ['kind', 'notice'], additionalProperties: false }] } }, required: ['totalEvents', 'byType', 'bySource', 'byActor', 'timeRange', 'persistence'], additionalProperties: false }) }) } }, async (_request, reply) => {
+    fastify.get(path, { preHandler: requireRestOperatorWhenSecured, config: { uxFixture: { validResult: 'error-envelope' } }, schema: { querystring: { type: 'object', additionalProperties: false }, response: withUxErrorResponses({ 200: uxSuccess({ type: 'object', properties: { totalEvents: { type: 'integer' }, byType: { type: 'object', additionalProperties: { type: 'integer' } }, bySource: { type: 'object', additionalProperties: { type: 'integer' } }, byActor: { type: 'object', additionalProperties: { type: 'integer' } }, timeRange: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'], additionalProperties: false }, persistence: { oneOf: [{ type: 'object', properties: { kind: { const: 'durable' } }, required: ['kind'], additionalProperties: false }, { type: 'object', properties: { kind: { const: 'ephemeral' }, notice: { type: 'object', properties: { message: { type: 'string' }, hint: { type: 'string' } }, required: ['message', 'hint'], additionalProperties: false } }, required: ['kind', 'notice'], additionalProperties: false }] } }, required: ['totalEvents', 'byType', 'bySource', 'byActor', 'timeRange', 'persistence'], additionalProperties: false }) }) } }, async (request, reply) => {
       try {
         const analytics = platform.analytics;
 
@@ -169,8 +270,10 @@ export async function registerAnalyticsRoutes(
 
         fastify.log.debug('Fetching analytics stats');
 
+        const scope = resolveAnalyticsProjectScope(request, projectExecution);
+        const scopeKey = scope.projectId ?? scope.projectRoot;
         // Cache stats for 60 seconds to avoid reprocessing 50k+ events on every request
-        const cacheKey = 'analytics:stats';
+        const cacheKey = scopeKey ? `analytics:stats:${scopeKey}` : 'analytics:stats';
         let stats = await platform.cache.get<EventsStats>(cacheKey);
 
         if (!stats) {
