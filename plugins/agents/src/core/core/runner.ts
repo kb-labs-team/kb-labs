@@ -358,8 +358,8 @@ export class SDKAgentRunner implements IAgentRunner {
     const toolManager = new ToolManager({
       ...(this.config.rbac ? { rbac: this.config.rbac } : {}),
       onToolExecuted: async (tool, input, result) => {
-        if (!result.success || tool.source === 'mcp') { return; }
-        if (toolCallTouchesBuildManifest(tool.shortName, input)) {
+        if (tool.source === 'mcp') { return; }
+        if (toolCallTouchesBuildManifest(tool.shortName, input, result)) {
           await this.config.toolPolicy?.onManifestTouched?.();
         }
       },

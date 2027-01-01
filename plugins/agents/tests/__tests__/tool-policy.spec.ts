@@ -153,6 +153,20 @@ describe('tool authority', () => {
         name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: dir, input: { command: 'pnpm test' },
       }, 'auto', { confirm, isDevCommandApproved: async () => true })).allowed).toBe(true);
 
+      // Initial confirmed bounded commands MUST also execute via directExec (shell: false)
+      const approveOnce = vi.fn(async () => true);
+      const initialAskRo = await authorizeTool({
+        name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: dir, input: { command: 'git diff --stat' },
+      }, 'ask', { confirm: approveOnce });
+      expect(initialAskRo.allowed).toBe(true);
+      expect(initialAskRo.directExec?.[0]?.executable).toBe('git');
+
+      const initialAutoDev = await authorizeTool({
+        name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: dir, input: { command: 'pnpm test' },
+      }, 'auto', { confirm: approveOnce });
+      expect(initialAutoDev.allowed).toBe(true);
+      expect(initialAutoDev.directExec?.[0]?.executable).toBe('pnpm');
+
       // Accept edits in chat (Ask mode) permits ordinary edits but ALWAYS asks for sensitive paths
       const ordinaryWrite = { name: 'fs_write', capability: 'filesystem', readOnly: false, workingDir: dir, input: { path: 'src/app.ts' } };
       const sensitiveWrite = { name: 'fs_write', capability: 'filesystem', readOnly: false, workingDir: dir, input: { path: '.env' } };

@@ -9,6 +9,20 @@ import type { ToolAuthorityRequest } from './tool-authority.js';
 
 export const SESSION_APPROVALS_COLLECTION = 'agent_session_approvals';
 
+const MAX_PROCESS_TOUCH_ENTRIES = 500;
+const processManifestTouchedByScope = new Map<string, number>();
+
+function recordProcessManifestTouched(scope: string, timestampMs: number): number {
+  const prev = processManifestTouchedByScope.get(scope) ?? 0;
+  const next = Math.max(timestampMs, prev + 1);
+  if (processManifestTouchedByScope.size >= MAX_PROCESS_TOUCH_ENTRIES && !processManifestTouchedByScope.has(scope)) {
+    const oldestKey = processManifestTouchedByScope.keys().next().value;
+    if (oldestKey !== undefined) { processManifestTouchedByScope.delete(oldestKey); }
+  }
+  processManifestTouchedByScope.set(scope, next);
+  return next;
+}
+
 type SessionRecordKind = 'command' | 'workspace_edits' | 'dev_commands' | 'manifest_touched';
 
 interface SessionApprovalRecord extends BaseDocument {
@@ -97,7 +111,7 @@ export function sessionToolApprovals(
       }
       const docs = await database();
       const records = await docs.find<SessionApprovalRecord>(SESSION_APPROVALS_COLLECTION, { scope: activeScope });
-      const manifestTouchedMs = latestTimestamp(records, 'manifest_touched');
+      const manifestTouchedMs = Math.max(latestTimestamp(records, 'manifest_touched'), processManifestTouchedByScope.get(activeScope) ?? 0);
       const acceptEdits = records.some(r => r.kind === 'workspace_edits');
       const allowDevCommands = records.some(r => r.kind === 'dev_commands' && Date.parse(r.grantedAt) > manifestTouchedMs);
       const commands = records
@@ -118,7 +132,7 @@ export function sessionToolApprovals(
 
       const docs = await database();
       const records = await docs.find<SessionApprovalRecord>(SESSION_APPROVALS_COLLECTION, { scope: activeScope });
-      const manifestTouchedMs = latestTimestamp(records, 'manifest_touched');
+      const manifestTouchedMs = Math.max(latestTimestamp(records, 'manifest_touched'), processManifestTouchedByScope.get(activeScope) ?? 0);
       return records.some(r =>
         r.kind === 'command'
         && r.command === parsed.normalizedCommand
@@ -136,7 +150,7 @@ export function sessionToolApprovals(
 
       const docs = await database();
       const records = await docs.find<SessionApprovalRecord>(SESSION_APPROVALS_COLLECTION, { scope: activeScope });
-      const manifestTouchedMs = latestTimestamp(records, 'manifest_touched');
+      const manifestTouchedMs = Math.max(latestTimestamp(records, 'manifest_touched'), processManifestTouchedByScope.get(activeScope) ?? 0);
       return records.some(r =>
         (r.kind === 'dev_commands' || (r.kind === 'command' && r.command === parsed.normalizedCommand && r.cwd === parsed.canonicalCwd))
         && Date.parse(r.grantedAt) > manifestTouchedMs,
@@ -162,7 +176,8 @@ export function sessionToolApprovals(
         throw new PluginError('Human operator authentication is required to save session permissions.', 'KB_AUTH_FORBIDDEN', { permission: 'human user session' });
       }
       const docs = await database();
-      const now = new Date().toISOString();
+      const grantedMs = Math.max(Date.now(), (processManifestTouchedByScope.get(activeScope) ?? 0) + 1);
+      const now = new Date(grantedMs).toISOString();
       const filter = { scope: activeScope, kind: 'command' as const, command: operation.command, cwd: operation.cwd };
       const saved = await docs.updateOne<SessionApprovalRecord>(
         SESSION_APPROVALS_COLLECTION,
@@ -197,11 +212,12 @@ export function sessionToolApprovals(
         throw new PluginError('Human operator authentication is required to trust session test/build commands.', 'KB_AUTH_FORBIDDEN', { permission: 'human user session' });
       }
       const docs = await database();
+      const grantedMs = Math.max(Date.now(), (processManifestTouchedByScope.get(activeScope) ?? 0) + 1);
       const filter = { scope: activeScope, kind: 'dev_commands' as const };
       await docs.updateOne<SessionApprovalRecord>(
         SESSION_APPROVALS_COLLECTION,
         filter,
-        { $set: { ...filter, sessionId: sessionScope.sessionId, userId, grantedAt: new Date().toISOString() } },
+        { $set: { ...filter, sessionId: sessionScope.sessionId, userId, grantedAt: new Date(grantedMs).toISOString() } },
         { upsert: true },
       );
     },
@@ -209,23 +225,38 @@ export function sessionToolApprovals(
     async markManifestTouched(at = new Date()): Promise<void> {
       const activeScope = resolveScope();
       const userId = resolveCallerUserId(ctx);
-      if (!activeScope || !userId || !ctx.platform.documentDatabase) { return; }
-      const docs = await database();
-      // Bump timestamp strictly forward even if two ops happen in the same millisecond
-      const existing = await docs.find<SessionApprovalRecord>(SESSION_APPROVALS_COLLECTION, { scope: activeScope });
-      const prevMax = Math.max(
-        latestTimestamp(existing, 'manifest_touched'),
-        latestTimestamp(existing, 'dev_commands'),
-        latestTimestamp(existing, 'command'),
-      );
-      const touchedMs = Math.max(at.getTime(), prevMax + 1);
-      const filter = { scope: activeScope, kind: 'manifest_touched' as const };
-      await docs.updateOne<SessionApprovalRecord>(
-        SESSION_APPROVALS_COLLECTION,
-        filter,
-        { $set: { ...filter, sessionId: sessionScope.sessionId, userId, grantedAt: new Date(touchedMs).toISOString() } },
-        { upsert: true },
-      );
+      if (!activeScope || !userId) { return; }
+      // Synchronously invalidate in memory BEFORE any DB await so a persistence
+      // failure can never allow stale dev/test command trust to survive.
+      const memTouched = recordProcessManifestTouched(activeScope, at.getTime());
+      if (!ctx.platform.documentDatabase) { return; }
+      let docs;
+      try {
+        docs = await database();
+        // Bump timestamp strictly forward even if two ops happen in the same millisecond
+        const existing = await docs.find<SessionApprovalRecord>(SESSION_APPROVALS_COLLECTION, { scope: activeScope });
+        const prevMax = Math.max(
+          latestTimestamp(existing, 'manifest_touched'),
+          latestTimestamp(existing, 'dev_commands'),
+          latestTimestamp(existing, 'command'),
+        );
+        const touchedMs = Math.max(memTouched, prevMax + 1);
+        recordProcessManifestTouched(activeScope, touchedMs);
+        const filter = { scope: activeScope, kind: 'manifest_touched' as const };
+        await docs.updateOne<SessionApprovalRecord>(
+          SESSION_APPROVALS_COLLECTION,
+          filter,
+          { $set: { ...filter, sessionId: sessionScope.sessionId, userId, grantedAt: new Date(touchedMs).toISOString() } },
+          { upsert: true },
+        );
+      } catch (err) {
+        if (docs) {
+          try {
+            await docs.deleteMany<SessionApprovalRecord>(SESSION_APPROVALS_COLLECTION, { scope: activeScope, kind: 'dev_commands' });
+          } catch { /* In-memory invalidation already blocks reuse in this process. */ }
+        }
+        throw err;
+      }
     },
 
     async revoke(options?: { id?: string; kind?: 'edits' | 'dev_commands' }): Promise<number> {

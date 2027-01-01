@@ -140,6 +140,7 @@ async function requireApproval(
   services: ToolAuthorityServices,
   assessment?: RiskAssessment,
   options?: ToolAuthorityConfirmOptions,
+  directExec?: DirectCommandSegment[],
 ): Promise<ToolAuthorityResult> {
   const details = assessment ? { assessment } : {};
   if (request.signal?.aborted) { return { allowed: false, reason: 'Execution stopped', ...details }; }
@@ -159,7 +160,12 @@ async function requireApproval(
     }
   }
   if (request.signal?.aborted) { return { allowed: false, reason: 'Execution stopped', ...details }; }
-  return { allowed: approved, reason: approved ? 'Confirmed' : reason, ...details };
+  return {
+    allowed: approved,
+    reason: approved ? 'Confirmed' : reason,
+    ...details,
+    ...(approved && directExec ? { directExec } : {}),
+  };
 }
 
 /** Shared static decision for discovery and dispatch. A grant still needs the actual arguments. */
@@ -231,7 +237,7 @@ export async function authorizeTool(
       } catch { /* Unavailable store never grants permission. */ }
       return requireApproval(request, services, undefined, {
         allowedDecisions: ['approve', 'approve_session', 'approve_project', 'decline'],
-      });
+      }, readOnlyShell.segments);
     }
 
     const devShell = eligibleForAutoDevShell(request);
@@ -247,7 +253,7 @@ export async function authorizeTool(
       return requireApproval(request, services, undefined, {
         allowedDecisions: ['approve', 'approve_session', 'decline'],
         devTrustNote: true,
-      });
+      }, devShell.segments);
     }
 
     if (
@@ -322,19 +328,19 @@ export async function authorizeTool(
         if (services.confirm) {
           return requireApproval(request, services, { risk: 'uncertain', tokens: null }, {
             allowedDecisions: ['approve', 'decline'],
-          });
+          }, devAuto.segments);
         }
         return { allowed: false, reason: 'Risk assessment unavailable or invalid', ...(assessment ? { assessment } : {}) };
       }
       if (assessment.risk === 'high') {
         return requireApproval(request, services, assessment, {
           allowedDecisions: ['approve', 'decline'],
-        });
+        }, devAuto.segments);
       }
       if (assessment.risk === 'uncertain') {
         return requireApproval(request, services, assessment, {
           allowedDecisions: ['approve', 'decline'],
-        });
+        }, devAuto.segments);
       }
       // risk === 'low'
       if (!request.signal?.aborted && hasDevTrust) {
@@ -344,7 +350,7 @@ export async function authorizeTool(
         return requireApproval(request, services, assessment, {
           allowedDecisions: isHuman ? ['approve', 'approve_session_dev_commands', 'decline'] : ['approve', 'decline'],
           devTrustNote: isHuman,
-        });
+        }, devAuto.segments);
       }
       return { allowed: false, reason: 'Session trust required for test/build commands', assessment };
     }
@@ -357,7 +363,7 @@ export async function authorizeTool(
       return requireApproval(request, services, undefined, {
         allowedDecisions: isHuman ? ['approve', 'approve_session_dev_commands', 'decline'] : ['approve', 'decline'],
         devTrustNote: isHuman,
-      });
+      }, devAuto.segments);
     }
     return { allowed: false, reason: 'Session trust required for test/build commands' };
   }

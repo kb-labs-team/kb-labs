@@ -40,8 +40,8 @@ export async function runIsolatedTurn(
   const started = Date.now();
   const manager = new ToolManager({
     onToolExecuted: async (tool, input, result) => {
-      if (!result.success || tool.source === 'mcp') { return; }
-      if (toolCallTouchesBuildManifest(tool.shortName, input)) {
+      if (tool.source === 'mcp') { return; }
+      if (toolCallTouchesBuildManifest(tool.shortName, input, result)) {
         await interactive.onManifestTouched?.();
       }
     },

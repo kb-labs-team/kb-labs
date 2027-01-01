@@ -367,17 +367,23 @@ export class ToolManager {
     const result = effectiveScope && tool.packId === 'core' && tool.source !== 'mcp'
       ? await tool.execute(input, effectiveScope)
       : await tool.execute(input);
+    let postHookFailed = false;
     if (this.options.onToolExecuted) {
       try {
         await this.options.onToolExecuted(tool, input, result);
-      } catch { /* Post-execution hooks cannot alter tool outcome. */ }
+      } catch {
+        postHookFailed = true;
+      }
     }
-    if (!result.success && tool.source === 'mcp' && tool.mcpOperation !== 'search') {
-      return { ...result, metadata: { ...result.metadata, mcpFailed: true } };
+    const finalResult = postHookFailed
+      ? { ...result, metadata: { ...result.metadata, postHookFailed: true } }
+      : result;
+    if (!finalResult.success && tool.source === 'mcp' && tool.mcpOperation !== 'search') {
+      return { ...finalResult, metadata: { ...finalResult.metadata, mcpFailed: true } };
     }
     return tool.mcpOperation === 'search'
-      ? { ...result, metadata: { ...result.metadata, discoveryOnly: true } }
-      : result;
+      ? { ...finalResult, metadata: { ...finalResult.metadata, discoveryOnly: true } }
+      : finalResult;
   }
 
   /** Use the same caller policy before advertising a schema and at dispatch. */

@@ -112,6 +112,30 @@ describe('sessionToolApprovals isolation and invalidation', () => {
       expect(await candidate.allowsCommand({ name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: cwd, input: { command: 'git diff --stat' } })).toBe(false);
     }
   });
+
+  // case: S-369.6, S-369.21
+  it('fails closed on manifest invalidation even when persisting the marker throws, until freshly re-granted', async () => {
+    const cwd = makeRepo();
+    const db = new InMemoryDocumentDatabase();
+    const ctx = makeCtx(cwd, db, { userId: 'user-inval' });
+    const store = sessionToolApprovals(ctx, { sessionId: 'sess-inval-db', workingDir: cwd, accessProfile: 'all' });
+    const req = { name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: cwd, input: { command: 'pnpm test' } };
+
+    await store.grantDevCommands();
+    expect(await store.allowsDevCommands(req)).toBe(true);
+
+    const origUpdate = db.updateOne.bind(db);
+    db.updateOne = async () => { throw new Error('DB outage during manifest invalidation'); };
+    await expect(store.markManifestTouched()).rejects.toThrow(/DB outage/);
+
+    // Restore DB — stale grant must remain blocked in-memory AND after recovery
+    db.updateOne = origUpdate;
+    expect(await store.allowsDevCommands(req)).toBe(false);
+
+    // Explicit fresh re-grant after manifest touch works cleanly
+    await store.grantDevCommands();
+    expect(await store.allowsDevCommands(req)).toBe(true);
+  });
 });
 
 describe('shell_exec directExec (shell: false)', () => {

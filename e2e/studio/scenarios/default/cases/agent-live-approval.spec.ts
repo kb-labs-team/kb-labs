@@ -106,9 +106,9 @@ test('nested script failures keep the actual shell diagnostic @S-364.40', async 
   expect(diagnostics[0]).not.toContain('Command not found: npm run verify');
 });
 
-test('Ask session edits grant updates composer badge and resets cleanly @S-369.21 @S-369.22 @S-413.5', async ({ page }) => {
+test('Ask session edits grant reuses across writes and resets cleanly @S-369.22', async ({ page }) => {
   test.skip(process.env.KB_TEST_LIVE_AGENT !== '1', 'Requires a configured tool-calling provider and a disposable chat');
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   await openInstalledStudio(page, '/p/agent');
   await page.getByRole('button', { name: 'New chat' }).click();
   const composer = page.getByPlaceholder('Message the agent...').first();
@@ -117,9 +117,26 @@ test('Ask session edits grant updates composer badge and resets cleanly @S-369.2
   const panel = page.getByRole('region', { name: 'Tool approval' });
   await expect(panel).toBeVisible({ timeout: 30000 });
   await panel.getByRole('button', { name: 'Accept edits in chat', exact: true }).click();
+  await expect(panel).toBeHidden({ timeout: 10000 });
   await expect(page.getByRole('button', { name: 'Tool access' })).toContainText('Ask · Edits', { timeout: 20000 });
+  await expect(page.getByRole('button', { name: 'Tool access' })).toBeEnabled({ timeout: 30000 });
+
+  // Second ordinary write must proceed without prompting while session grant is active.
+  await composer.fill('Create a file .session-grant-check-2.txt containing ok2 using fs_write.');
+  await composer.press('Enter');
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Tool access' })).toBeEnabled({ timeout: 30000 });
+
+  // Resetting for this chat must clear the badge and restore prompting on the next write.
   await page.getByRole('button', { name: 'Tool access' }).click();
   await expect(page.getByText('Active in this chat')).toBeVisible();
   await page.getByRole('button', { name: 'Reset for this chat', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Tool access' })).not.toContainText('Edits', { timeout: 10000 });
+  await page.getByRole('button', { name: 'Tool access' }).click();
+
+  await composer.fill('Create a file .session-grant-check-3.txt containing ok3 using fs_write.');
+  await composer.press('Enter');
+  await expect(panel).toBeVisible({ timeout: 30000 });
+  await panel.getByRole('button', { name: 'Deny', exact: true }).click();
+  await expect(panel).toBeHidden({ timeout: 10000 });
 });

@@ -74,8 +74,34 @@ const MANIFEST_MUTATING_TOOLS = new Set([
 export function toolCallTouchesBuildManifest(
   toolName: string,
   input: Record<string, unknown> | undefined,
+  result?: { success?: boolean; metadata?: Record<string, unknown> },
 ): boolean {
-  if (!input || !MANIFEST_MUTATING_TOOLS.has(toolName)) { return false; }
+  if (!MANIFEST_MUTATING_TOOLS.has(toolName)) { return false; }
+  if (Boolean(input?.dryRun) || Boolean(result?.metadata?.dryRun)) { return false; }
+
+  const meta = result?.metadata;
+  if (meta) {
+    if (Array.isArray(meta.writtenPaths)) {
+      for (const p of meta.writtenPaths) {
+        if (typeof p === 'string' && isBuildManifestPath(p)) { return true; }
+      }
+    }
+    if (Array.isArray(meta.changeSnapshots)) {
+      for (const entry of meta.changeSnapshots) {
+        if (entry && typeof entry === 'object' && typeof (entry as { filePath?: unknown }).filePath === 'string') {
+          if (isBuildManifestPath((entry as { filePath: string }).filePath)) { return true; }
+        }
+      }
+    }
+    const single = meta.changeSnapshot;
+    if (single && typeof single === 'object' && typeof (single as { filePath?: unknown }).filePath === 'string') {
+      if (isBuildManifestPath((single as { filePath: string }).filePath)) { return true; }
+    }
+  }
+
+  if (result?.success === false) { return false; }
+  if (!input) { return false; }
+
   for (const key of ['path', 'filePath', 'targetPath', 'scope', 'files'] as const) {
     const val = input[key];
     if (typeof val === 'string' && isBuildManifestPath(val)) { return true; }

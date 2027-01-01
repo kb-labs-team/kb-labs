@@ -226,5 +226,32 @@ describe('safe-commands', () => {
     expect(toolCallTouchesBuildManifest('fs_write', { path: 'src/a.ts', additionalFiles: [{ path: '.npmrc' }] })).toBe(true);
     expect(toolCallTouchesBuildManifest('fs_write', { path: 'src/index.ts' })).toBe(false);
     expect(toolCallTouchesBuildManifest('fs_read', { path: 'package.json' })).toBe(false);
+
+    // Actual writtenPaths from bulk edits & partial failures (including globs)
+    expect(toolCallTouchesBuildManifest(
+      'mass_replace',
+      { files: '*.json' },
+      { success: true, metadata: { writtenPaths: ['package.json'] } },
+    )).toBe(true);
+    expect(toolCallTouchesBuildManifest(
+      'mass_replace',
+      { files: '*.json' },
+      { success: false, metadata: { writtenPaths: ['plugins/agents/package.json'] } },
+    )).toBe(true);
+    expect(toolCallTouchesBuildManifest(
+      'mass_replace',
+      { dryRun: true, files: 'package.json' },
+      { success: true, metadata: { dryRun: true, writtenPaths: [] } },
+    )).toBe(false);
+    expect(toolCallTouchesBuildManifest(
+      'fs_write',
+      { path: 'package.json' },
+      { success: false, metadata: {} },
+    )).toBe(false);
+    expect(toolCallTouchesBuildManifest(
+      'fs_write',
+      { path: 'src/a.ts' },
+      { success: false, metadata: { changeSnapshots: [{ filePath: 'package.json' }] } },
+    )).toBe(true);
   });
 });
