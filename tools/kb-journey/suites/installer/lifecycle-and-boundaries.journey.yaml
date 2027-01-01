@@ -317,6 +317,20 @@ scenarios:
             data.installed: true
             data.platform.ok: true
           noSecret: true
+      - id: stop-secondary-after-wizard
+        name: Stop secondary platform host installed by interactive wizard before later scenarios
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - stop
+            - --platform-root
+            - "${{ vars.secondaryPlatformRoot }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
 
   - id: marketplace-plugin-uninstall
     name: S-047 Uninstall one marketplace plugin while preserving sibling plugin and lock integrity
@@ -767,7 +781,7 @@ scenarios:
           args:
             - install
             - --platform-root
-            - "${{ vars.secondaryPlatformRoot }}"
+            - "${{ vars.secondaryPlatformRoot }}-missing-default"
             - --index
             - "${{ vars.releaseIndexPath }}"
             - --platform-channel

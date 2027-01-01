@@ -753,21 +753,25 @@ func GrantProjectPluginAccessRole(ctx context.Context, baseURL, adminEmail, admi
 		return fmt.Errorf("GET /api/v1/admin/rbac/catalog failed (status=%d code=%s err=%v)", st, extractNestedString(doc, "error.code", "error"), catErr)
 	} else {
 		foundPerm := false
-		if pluginsRaw, ok := doc["plugins"].([]any); ok {
-			for _, item := range pluginsRaw {
-				pMap, ok := item.(map[string]any)
-				if !ok {
-					continue
-				}
-				if ap, _ := pMap["accessPermissionId"].(string); ap == perm {
+		pluginsRaw, _ := doc["plugins"].([]any)
+		if len(pluginsRaw) == 0 {
+			if dataDoc, ok := doc["data"].(map[string]any); ok {
+				pluginsRaw, _ = dataDoc["plugins"].([]any)
+			}
+		}
+		for _, item := range pluginsRaw {
+			pMap, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if ap, _ := pMap["accessPermissionId"].(string); ap == perm {
+				foundPerm = true
+				break
+			}
+			if apObj, ok := pMap["accessPermission"].(map[string]any); ok {
+				if id, _ := apObj["id"].(string); id == perm {
 					foundPerm = true
 					break
-				}
-				if apObj, ok := pMap["accessPermission"].(map[string]any); ok {
-					if id, _ := apObj["id"].(string); id == perm {
-						foundPerm = true
-						break
-					}
 				}
 			}
 		}

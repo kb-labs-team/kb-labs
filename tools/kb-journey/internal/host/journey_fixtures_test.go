@@ -389,6 +389,50 @@ func TestGrantProjectPluginAccessRoleRefreshesCatalogAndHandlesConflict(t *testi
 	}
 }
 
+func TestGrantProjectPluginAccessRoleUnwrapsDataEnvelope(t *testing.T) {
+	roleCreated := false
+	accessGranted := false
+	fx, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/login":
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/plugins/registry":
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/admin/rbac/catalog":
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok": true,
+				"data": map[string]any{
+					"plugins": []map[string]any{
+						{
+							"pluginId":           "@acme/audit-demo",
+							"accessPermissionId": "plugin:@acme/audit-demo:access",
+						},
+					},
+				},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/roles":
+			roleCreated = true
+			writeJSON(w, http.StatusCreated, map[string]any{"ok": true})
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/projects/proj-a/access":
+			accessGranted = true
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	if err := GrantProjectPluginAccessRole(context.Background(), fx.URL, "admin@kb-labs.local", "Owner!1", "proj-a", "vasya-id", "audit-demo-access", "@acme/audit-demo"); err != nil {
+		t.Fatalf("GrantProjectPluginAccessRole with data.plugins envelope: %v", err)
+	}
+	if !roleCreated || !accessGranted {
+		t.Fatalf("expected roleCreated=%v accessGranted=%v to all be true", roleCreated, accessGranted)
+	}
+}
+
 func TestGrantProjectPluginAccessRoleReportsPluginIDsWhenMissing(t *testing.T) {
 	fx, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
