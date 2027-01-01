@@ -80,21 +80,30 @@ describe('ClaudeCodeCliRunner', () => {
       message: {
         content: [
           { type: 'text', text: 'Hello ' },
-          { type: 'tool_use', name: 'ignored' },
+          { type: 'tool_use', id: 'tu-1', name: 'Read', input: { file_path: 'README.md' } },
           { type: 'text', text: 'world' },
         ],
       },
-    }))).toEqual({ textDelta: 'Hello world' });
+    }))).toEqual([
+      { textDelta: 'Hello ' },
+      { toolStart: { id: 'tu-1', name: 'Read', input: { file_path: 'README.md' } } },
+      { textDelta: 'world' },
+    ]);
 
     expect(runner.exposeParseJsonLine(JSON.stringify({
       type: 'assistant',
-      message: { content: [{ type: 'thinking', thinking: '...' }] },
-    }))).toEqual({ ignore: true });
+      message: { content: [{ type: 'thinking', thinking: 'Checking layout' }] },
+    }))).toEqual({ thinkingDelta: 'Checking layout' });
 
     expect(runner.exposeParseJsonLine(JSON.stringify({
       type: 'result',
       result: 'Finished cleanly',
-    }))).toEqual({ turn: 'completed', summary: 'Finished cleanly' });
+      usage: { input_tokens: 42, output_tokens: 18, cache_read_input_tokens: 10 },
+    }))).toEqual({
+      turn: 'completed',
+      summary: 'Finished cleanly',
+      cumulativeUsage: { inputTokens: 42, outputTokens: 18, cachedInputTokens: 10 },
+    });
 
     expect(runner.exposeParseJsonLine(JSON.stringify({ type: 'result' }))).toEqual({ turn: 'completed' });
 
@@ -110,5 +119,97 @@ describe('ClaudeCodeCliRunner', () => {
     }))).toEqual({ error: 'Claude Code CLI error' });
 
     expect(runner.exposeParseJsonLine(JSON.stringify({ type: 'rate_limit_event' }))).toEqual({ ignore: true });
+  });
+
+  // case: S-492.15
+  it('correlates multi-block tool_use, MCP calls, Agent subagents, tool_result, and task notifications into TurnAssembler', async () => {
+    const { TurnAssembler } = await import('../../src/core/planning/turn-assembler.js');
+    const runner = makeRunner();
+    const assembler = new TurnAssembler();
+    const runId = 'r-claude-1';
+    let lastTurn: ReturnType<TurnAssembler['processEvent']> = null;
+
+    const feed = (line: Record<string, unknown>) => {
+      const parsed = runner.exposeParseJsonLine(JSON.stringify(line));
+      if (!parsed) { return; }
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of list) {
+        const ts = new Date().toISOString();
+        if (item.thinkingDelta) {
+          lastTurn = assembler.processEvent({ type: 'thinking:chunk', timestamp: ts, agentId: 'claude-cli', runId, data: { content: item.thinkingDelta } }) ?? lastTurn;
+        }
+        if (item.textDelta) {
+          lastTurn = assembler.processEvent({ type: 'llm:stream', timestamp: ts, agentId: 'claude-cli', runId, data: { chunk: item.textDelta } }) ?? lastTurn;
+        }
+        if (item.toolStart) {
+          lastTurn = assembler.processEvent({
+            type: 'tool:start', timestamp: ts, agentId: 'claude-cli', runId,
+            toolCallId: item.toolStart.id,
+            data: { toolName: item.toolStart.name, input: item.toolStart.input, ...(item.toolStart.metadata ? { metadata: item.toolStart.metadata } : {}) },
+          }) ?? lastTurn;
+        }
+        if (item.toolEnd) {
+          lastTurn = assembler.processEvent({
+            type: 'tool:end', timestamp: ts, agentId: 'claude-cli', runId,
+            toolCallId: item.toolEnd.id,
+            data: { toolName: item.toolEnd.name, output: item.toolEnd.output, success: item.toolEnd.success, durationMs: item.toolEnd.durationMs ?? 0, ...(item.toolEnd.metadata ? { metadata: item.toolEnd.metadata } : {}) },
+          }) ?? lastTurn;
+        }
+        if (item.subtaskStart) {
+          lastTurn = assembler.processEvent({
+            type: 'subtask:start', timestamp: ts, agentId: 'claude-cli', runId,
+            data: { subtaskId: item.subtaskStart.id, description: item.subtaskStart.description, index: 0, total: 1, agentName: item.subtaskStart.agentName, external: item.subtaskStart.external },
+          }) ?? lastTurn;
+        }
+        if (item.subtaskEnd) {
+          lastTurn = assembler.processEvent({
+            type: 'subtask:end', timestamp: ts, agentId: 'claude-cli', runId,
+            data: { subtaskId: item.subtaskEnd.id, success: item.subtaskEnd.success, summary: item.subtaskEnd.summary },
+          }) ?? lastTurn;
+        }
+      }
+    };
+
+    lastTurn = assembler.processEvent({ type: 'agent:start', timestamp: new Date().toISOString(), agentId: 'claude-cli', runId, data: { task: 'x', tier: 'claude', maxIterations: 1, toolCount: 0 } });
+    feed({ type: 'system', session_id: 'cs-1' });
+    feed({
+      type: 'assistant',
+      message: {
+        content: [
+          { type: 'thinking', thinking: 'Exploring repo' },
+          { type: 'tool_use', id: 'mcp-1', name: 'mcp__kb_labs__workflow_list', input: { limit: 3 } },
+          { type: 'tool_use', id: 'sub-1', name: 'Agent', input: { subagent_type: 'Explore', description: 'Find entry points' } },
+        ],
+      },
+    });
+    feed({
+      type: 'user',
+      message: {
+        content: [
+          { type: 'tool_result', tool_use_id: 'mcp-1', content: [{ type: 'text', text: '["build"]' }] },
+          { type: 'tool_result', tool_use_id: 'sub-1', content: 'Found src/index.ts' },
+        ],
+      },
+    });
+    feed({ type: 'system', subtype: 'task_started', task_id: 'bg-1', description: 'Background audit' });
+    feed({ type: 'system', subtype: 'task_notification', task_id: 'bg-1', status: 'completed', summary: 'All green' });
+    lastTurn = assembler.processEvent({ type: 'agent:end', timestamp: new Date().toISOString(), agentId: 'claude-cli', runId, data: { success: true, summary: 'Done', iterations: 1, tokensUsed: 60, durationMs: 100, filesCreated: [], filesModified: [] } }) ?? lastTurn;
+
+    expect(lastTurn).toBeTruthy();
+    expect(lastTurn!.steps.filter((s) => s.type === 'thinking').map((s) => s.content)).toEqual(['Exploring repo']);
+    const tools = lastTurn!.steps.filter((s) => s.type === 'tool_use');
+    expect(tools).toHaveLength(1);
+    expect(tools[0]).toMatchObject({
+      toolCallId: 'mcp-1',
+      toolName: 'mcp.kb_labs.workflow_list',
+      status: 'done',
+      success: true,
+      output: '["build"]',
+      metadata: { mcpServerId: 'kb_labs', mcpOperation: 'direct' },
+    });
+    const subs = lastTurn!.steps.filter((s) => s.type === 'subagent');
+    expect(subs).toHaveLength(2);
+    expect(subs[0]).toMatchObject({ id: 'sub-1', agentName: 'Explore', status: 'completed', summary: 'Found src/index.ts', external: true });
+    expect(subs[1]).toMatchObject({ id: 'bg-1', status: 'completed', summary: 'All green', external: true });
   });
 });

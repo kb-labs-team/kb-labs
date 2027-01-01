@@ -80,6 +80,11 @@ export function extractSwarmDockWave(turns: Turn[], runTree?: RunTreeNode[]): Sw
   }
 
   const byId = new Map<string, SwarmDockItem>();
+  const rootTurnRunIds = new Set<string>();
+  for (const t of turns) {
+    if (t.metadata?.runId) { rootTurnRunIds.add(t.metadata.runId); }
+    if (t.metadata?.agentId) { rootTurnRunIds.add(t.metadata.agentId); }
+  }
   const isSettledLatest = latestSwarmIdx >= 0 && latestSwarmIdx === latestAssistantIdx;
 
   if (latestSwarmIdx >= 0) {
@@ -106,6 +111,37 @@ export function extractSwarmDockWave(turns: Turn[], runTree?: RunTreeNode[]): Sw
   const rootGroups: Array<{ parent: SwarmDockItem; children: SwarmDockItem[] }> = [];
   if (Array.isArray(runTree) && runTree.length > 0) {
     for (const root of runTree) {
+      // Skip the conversation's own parent run so external/nested subagents are not double-counted.
+      if (!byId.has(root.id) && rootTurnRunIds.has(root.id)) {
+        if (Array.isArray(root.children) && root.children.length > 0) {
+          for (const child of root.children) {
+            const existingChild = byId.get(child.id);
+            const childItem: SwarmDockItem = existingChild
+              ? {
+                ...existingChild,
+                status: child.status,
+                summary: child.summary ?? existingChild.summary,
+                error: child.status === 'failed' ? (child.summary ?? existingChild.error) : existingChild.error,
+                durationMs: parseDurationMs(child.startedAt, child.completedAt) ?? existingChild.durationMs,
+                depth: 0,
+              }
+              : {
+                runId: child.id,
+                title: child.task,
+                task: child.task,
+                status: child.status,
+                summary: child.summary,
+                error: child.status === 'failed' ? child.summary : undefined,
+                durationMs: parseDurationMs(child.startedAt, child.completedAt),
+                depth: 0,
+              };
+            byId.set(child.id, childItem);
+            rootGroups.push({ parent: childItem, children: [] });
+          }
+        }
+        continue;
+      }
+
       const existingRoot = byId.get(root.id);
       const rootItem: SwarmDockItem = existingRoot
         ? {

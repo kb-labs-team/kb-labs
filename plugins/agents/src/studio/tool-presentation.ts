@@ -142,6 +142,7 @@ const INTERNAL_TOOL_NAMES = new Set([
 const EXPLORATION_SEARCH_TOOLS = new Set([
   'glob search',
   'glob',
+  'find by name',
   'grep search',
   'grep',
   'search content',
@@ -150,11 +151,18 @@ const EXPLORATION_SEARCH_TOOLS = new Set([
   'code stats',
   'fs list',
   'list files',
+  'list dir',
+  'ls',
+  'web search',
+  'search web',
+  'web fetch',
+  'read url content',
 ]);
 
 const EXPLORATION_FILE_TOOLS = new Set([
   'fs read',
   'read file',
+  'read',
 ]);
 
 const EXPLORATION_SKILL_TOOLS = new Set([
@@ -162,7 +170,12 @@ const EXPLORATION_SKILL_TOOLS = new Set([
 ]);
 
 function normalizeToolName(name: string): string {
-  return name.trim().toLowerCase().replace(/[:_-]+/g, ' ').replace(/\s+/g, ' ');
+  return name
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .replace(/[:_-]+/g, ' ')
+    .replace(/\s+/g, ' ');
 }
 
 function firstString(input: Record<string, unknown>, keys: readonly string[]): string | undefined {
@@ -218,7 +231,7 @@ export function isReadExplorationTool(toolName: string): boolean {
  * Returns true when a tool modifies or creates source files.
  */
 export function isWriteLikeTool(toolName: string): boolean {
-  return /write|patch|edit|replace|batch/i.test(toolName);
+  return /write|patch|edit|replace|batch|file[_ ]change|sed[_ ]file|multi[_ ]replace/i.test(toolName);
 }
 
 /**
@@ -260,23 +273,42 @@ export function toolIconName(toolName: string): string {
   if (n.startsWith('agent desk')) {
     return 'monitor';
   }
-  if (n === 'fs read' || n === 'read file') {
+  if (n === 'fs read' || n === 'read file' || n === 'read') {
     return 'file-text';
   }
-  if (n === 'fs write' || n === 'write file' || n === 'plugin source batch') {
+  if (n === 'fs write' || n === 'write file' || n === 'write' || n === 'plugin source batch') {
     return 'file-code';
   }
-  if (n === 'fs patch' || n === 'patch file' || n === 'fs edit' || n === 'edit file' || n === 'fs replace' || n === 'mass replace') {
+  if (
+    n === 'fs patch'
+    || n === 'patch file'
+    || n === 'fs edit'
+    || n === 'edit file'
+    || n === 'edit'
+    || n === 'multi edit'
+    || n === 'multi replace file content'
+    || n === 'sed file'
+    || n === 'notebook edit'
+    || n === 'file change'
+    || n === 'fs replace'
+    || n === 'mass replace'
+  ) {
     return 'edit-3';
   }
   if (n === 'fs delete' || n === 'delete file' || n === 'remove file') {
     return 'trash';
   }
-  if (n === 'fs list' || n === 'list files') {
+  if (n === 'fs list' || n === 'list files' || n === 'list dir' || n === 'ls') {
     return 'folder-open';
   }
-  if (n === 'glob search' || n === 'grep search' || n === 'search content' || n === 'find definition') {
+  if (n === 'glob search' || n === 'glob' || n === 'find by name' || n === 'grep search' || n === 'grep' || n === 'search content' || n === 'find definition') {
     return 'search';
+  }
+  if (n === 'web search' || n === 'search web' || n === 'web fetch' || n === 'read url content') {
+    return 'globe';
+  }
+  if (n.startsWith('browser ') || n === 'open browser url' || n === 'read browser page' || n === 'capture browser screenshot' || n === 'click browser pixel' || n === 'execute browser javascript' || n === 'list browser pages') {
+    return 'monitor';
   }
   if (n === 'project structure') {
     return 'list-tree';
@@ -290,10 +322,10 @@ export function toolIconName(toolName: string): string {
   if (n === 'verify go' || n === 'verify node' || n === 'plan validate') {
     return 'shield-check';
   }
-  if (n === 'shell exec' || n === 'bash' || n === 'exec command' || n === 'run command') {
+  if (n === 'shell exec' || n === 'bash' || n === 'exec command' || n === 'run command' || n === 'command status' || n === 'send command input') {
     return 'terminal';
   }
-  if (n === 'task submit' || n === 'task status' || n === 'task collect') {
+  if (n === 'task submit' || n === 'task status' || n === 'task collect' || n === 'run workflow' || n === 'manage task' || n === 'schedule') {
     return 'timer';
   }
   if (n.includes('todo')) {
@@ -305,7 +337,7 @@ export function toolIconName(toolName: string): string {
   if (n.startsWith('memory ') || n === 'session save' || n === 'archive recall' || n === 'context retrieve') {
     return 'database';
   }
-  if (n === 'ask user' || n === 'ask parent' || n.startsWith('thread ')) {
+  if (n === 'ask user' || n === 'ask parent' || n.startsWith('thread ') || n === 'send message') {
     return 'message';
   }
   if (n === 'reflect on progress') {
@@ -329,13 +361,24 @@ export function toolIconName(toolName: string): string {
  */
 export function formatToolName(name: string, t: TranslateFn): string {
   const n = normalizeToolName(name);
-  if (n === 'fs read' || n === 'read file') {
+  if (n === 'fs read' || n === 'read file' || n === 'read') {
     return t('conversation.tool.read', undefined, 'Read');
   }
-  if (n === 'fs write' || n === 'write file') {
+  if (n === 'fs write' || n === 'write file' || n === 'write') {
     return t('conversation.tool.write', undefined, 'Write');
   }
-  if (n === 'fs patch' || n === 'patch file' || n === 'fs edit' || n === 'edit file') {
+  if (
+    n === 'fs patch'
+    || n === 'patch file'
+    || n === 'fs edit'
+    || n === 'edit file'
+    || n === 'edit'
+    || n === 'multi edit'
+    || n === 'multi replace file content'
+    || n === 'sed file'
+    || n === 'notebook edit'
+    || n === 'file change'
+  ) {
     return t('conversation.tool.edit', undefined, 'Edit');
   }
   if (n === 'fs replace') {
@@ -350,14 +393,23 @@ export function formatToolName(name: string, t: TranslateFn): string {
   if (n === 'fs delete' || n === 'delete file' || n === 'remove file') {
     return t('conversation.tool.delete', undefined, 'Delete');
   }
-  if (n === 'fs list' || n === 'list files') {
+  if (n === 'fs list' || n === 'list files' || n === 'list dir' || n === 'ls') {
     return t('conversation.tool.list', undefined, 'List files');
   }
-  if (n === 'glob search' || n === 'glob') {
+  if (n === 'glob search' || n === 'glob' || n === 'find by name') {
     return t('conversation.tool.glob', undefined, 'Glob');
   }
   if (n === 'grep search' || n === 'grep' || n === 'search content') {
     return t('conversation.tool.grep', undefined, 'Grep');
+  }
+  if (n === 'web search' || n === 'search web') {
+    return t('conversation.tool.webSearch', undefined, 'Web search');
+  }
+  if (n === 'web fetch' || n === 'read url content') {
+    return t('conversation.tool.webFetch', undefined, 'Web fetch');
+  }
+  if (n.startsWith('browser ') || n === 'open browser url' || n === 'read browser page' || n === 'capture browser screenshot' || n === 'click browser pixel' || n === 'execute browser javascript' || n === 'list browser pages') {
+    return t('conversation.tool.browser', undefined, 'Browser');
   }
   if (n === 'find definition') {
     return t('conversation.tool.findDefinition', undefined, 'Find definition');
@@ -371,8 +423,14 @@ export function formatToolName(name: string, t: TranslateFn): string {
   if (n === 'skill read') {
     return t('conversation.tool.skillRead', undefined, 'Skill');
   }
-  if (n === 'bash' || n === 'exec' || n === 'shell' || n === 'shell exec' || n === 'exec command' || n === 'run command') {
+  if (n === 'bash' || n === 'exec' || n === 'shell' || n === 'shell exec' || n === 'exec command' || n === 'run command' || n === 'command status' || n === 'send command input') {
     return t('conversation.tool.bash', undefined, 'Bash');
+  }
+  if (n === 'run workflow') {
+    return t('conversation.tool.workflow', undefined, 'Workflow');
+  }
+  if (n === 'invoke subagent' || n === 'define subagent' || n === 'manage subagents') {
+    return t('conversation.tool.subagent', undefined, 'Subagent');
   }
   if (n === 'verify go') {
     return t('conversation.tool.verifyGo', undefined, 'Go check');
@@ -440,7 +498,7 @@ export function formatToolName(name: string, t: TranslateFn): string {
   if (n === 'assess tool risk') {
     return t('conversation.tool.assessRisk', undefined, 'Risk check');
   }
-  if (n === 'thread send') {
+  if (n === 'thread send' || n === 'send message') {
     return t('conversation.tool.threadSend', undefined, 'Message agent');
   }
   if (n === 'thread read') {
@@ -486,18 +544,18 @@ export function getToolMeta(step: ToolUseStep, t: TranslateFn): ToolMeta {
   }
 
   const n = normalizeToolName(step.toolName);
-  const isRead = n === 'fs read' || n === 'read file';
+  const isRead = n === 'fs read' || n === 'read file' || n === 'read';
 
-  const filePath = firstString(input, ['path', 'filePath', 'file_path', 'file']);
+  const filePath = firstString(input, ['path', 'Path', 'filePath', 'file_path', 'file', 'TargetFile', 'DirectoryPath', 'SearchDirectory']);
   if (filePath) {
-    const fileName = filePath.split('/').pop() ?? filePath;
+    const fileName = filePath.split(/[\\/]/).pop() ?? filePath;
     let badge: string | undefined;
     if (isRead) {
-      const rawOffset = input.offset ?? input.startLine ?? input.start_line;
-      const rawLimit = input.limit ?? input.endLine ?? input.end_line;
+      const rawOffset = input.offset ?? input.startLine ?? input.start_line ?? input.StartLine;
+      const rawLimit = input.limit ?? input.endLine ?? input.end_line ?? input.EndLine;
       if (rawOffset !== undefined && rawLimit !== undefined) {
         const start = Number(rawOffset);
-        const end = input.endLine !== undefined || input.end_line !== undefined
+        const end = input.endLine !== undefined || input.end_line !== undefined || input.EndLine !== undefined
           ? Number(rawLimit)
           : start + Math.max(0, Number(rawLimit) - 1);
         if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
@@ -510,6 +568,8 @@ export function getToolMeta(step: ToolUseStep, t: TranslateFn): ToolMeta {
           '{count, plural, one {# line} other {# lines}}',
         );
       }
+    } else if (n === 'file change' && Array.isArray(input.files) && input.files.length > 1) {
+      badge = t('conversation.filesCount', { count: input.files.length }, `${input.files.length} files`);
     }
     return { summary: fileName, filePath, badge };
   }
@@ -624,12 +684,12 @@ export function getToolMeta(step: ToolUseStep, t: TranslateFn): ToolMeta {
     return url ? { summary: trimMiddleText(url, 80) } : {};
   }
 
-  const query = firstString(input, ['query', 'text', 'pattern', 'search']);
+  const query = firstString(input, ['query', 'Query', 'text', 'pattern', 'Pattern', 'search', 'url', 'Url', 'url_to_fetch']);
   if (query) {
     return { summary: trimMiddleText(query, 100) };
   }
 
-  const command = firstString(input, ['command', 'cmd']);
+  const command = firstString(input, ['command', 'CommandLine', 'cmd']);
   if (command) {
     return { summary: trimMiddleText(cleanShellText(command), 100) };
   }

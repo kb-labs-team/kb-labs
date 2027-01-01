@@ -11,7 +11,7 @@ import { toolCallTouchesBuildManifest } from '../core/tools/safe-commands.js';
 import { authorizeTool } from '../core/tools/tool-authority.js';
 import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
 import { buildCliAllowedEnv } from './env-allowlist.js';
-import { redactSecrets } from './redactor.js';
+import { StreamingSecretRedactor, redactSecrets } from './redactor.js';
 import type { CliRunnerConfig } from './types.js';
 
 // Do not expose delegation, settings, credentials or implicit vendor tools.
@@ -84,6 +84,9 @@ export async function runIsolatedTurn(
   const fileChanges: NonNullable<TaskResult['fileChanges']> = [];
   const filesRead = new Set<string>();
   const calls = new Set<string>();
+  const streamedReasoningItems = new Set<string>();
+  const streamRedactor = new StreamingSecretRedactor();
+  const thinkingRedactor = new StreamingSecretRedactor();
   const pending = new PendingOperations();
   const child = spawn(executable, ['app-server', '--listen', 'stdio://'], {
     env: buildCliAllowedEnv(process.env), cwd: config.workingDir, detached: process.platform !== 'win32',
@@ -147,7 +150,7 @@ export async function runIsolatedTurn(
         const args = input.arguments;
         const visible = Object.fromEntries(['command','path','cwd','directory'].flatMap(key =>
           typeof args[key] === 'string' ? [[key, redactSecrets(args[key]).slice(0, 1000)]] : []));
-        emit?.({ ...event(), type: 'tool:start', data: { toolName, input: visible } });
+        emit?.({ ...event(), toolCallId: input.callId, type: 'tool:start', data: { toolName, input: visible } });
         const result = await manager.execute(toolName, args);
         if (signal.aborted || child.exitCode !== null || child.signalCode !== null) break;
         if (result.metadata?.policyDenied) { failure = result.error ?? 'Tool access denied'; }
@@ -162,7 +165,7 @@ export async function runIsolatedTurn(
           fileChanges.push(...changes);
           if (!tool.readOnly) { pending.record(tool.shortName, args, result.success, output, result.metadata); }
         }
-        emit?.({ ...event(), type: 'tool:end', data: { toolName, durationMs: Date.now() - startedTool, success: result.success, output, ...(result.metadata ? { metadata: result.metadata } : {}) } });
+        emit?.({ ...event(), toolCallId: input.callId, type: 'tool:end', data: { toolName, durationMs: Date.now() - startedTool, success: result.success, output, ...(result.metadata ? { metadata: result.metadata } : {}) } });
         send({ id: msg.id, result: { success: result.success, contentItems: [{ type: 'inputText', text: output }] } });
         if (failure) break;
       } else if (msg.method && msg.id !== undefined) {
@@ -170,11 +173,31 @@ export async function runIsolatedTurn(
       } else if (thread && params.threadId === thread) {
         if (msg.method === 'thread/tokenUsage/updated') {
           counts = usage.safeParse(params.tokenUsage).data?.total ?? counts;
+        } else if (msg.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
+          const safeChunk = streamRedactor.push(params.delta);
+          if (safeChunk) { emit?.({ ...event(), type: 'llm:stream', data: { chunk: safeChunk } }); }
+        } else if ((msg.method === 'item/reasoning/summaryTextDelta' || msg.method === 'item/reasoning/textDelta') && typeof params.delta === 'string') {
+          if (typeof params.itemId === 'string' && params.itemId) { streamedReasoningItems.add(params.itemId); }
+          const safeThinking = thinkingRedactor.push(params.delta);
+          if (safeThinking) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: safeThinking } }); }
         } else if (msg.method === 'item/completed' && params.turnId === turn) {
           const item = object.parse(params.item);
           if (item.type === 'agentMessage' && typeof item.text === 'string' &&
               (item.phase == null || item.phase === 'final_answer')) {
             summary = redactSecrets(item.text);
+          } else if (item.type === 'reasoning') {
+            const itemId = typeof item.id === 'string' ? item.id : '';
+            if (!itemId || !streamedReasoningItems.has(itemId)) {
+              const summaryText = Array.isArray(item.summary)
+                ? item.summary.filter((s): s is string => typeof s === 'string').join('\n')
+                : typeof item.text === 'string'
+                  ? item.text
+                  : '';
+              if (summaryText) {
+                const safeThinking = thinkingRedactor.push(summaryText);
+                if (safeThinking) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: safeThinking } }); }
+              }
+            }
           }
         } else if (msg.method === 'turn/completed') {
           const end = object.parse(params.turn);
@@ -190,6 +213,10 @@ export async function runIsolatedTurn(
   } finally {
     clearTimeout(timer);
     lines.close();
+    const tailStream = streamRedactor.flush();
+    if (tailStream) { emit?.({ ...event(), type: 'llm:stream', data: { chunk: tailStream } }); }
+    const tailThinking = thinkingRedactor.flush();
+    if (tailThinking) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: tailThinking } }); }
     if (signal.aborted) failure ||= 'Run stopped.';
     if (child.exitCode === null && child.signalCode === null) terminate();
     await closed;

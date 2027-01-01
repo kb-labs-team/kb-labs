@@ -7,7 +7,9 @@
  *  - cross-chunk secret redaction & positive env allowlist
  */
 
+import type { ToolEventMetadata } from '../contracts/index.js';
 import { BaseCliAgentRunner, type ParsedVendorEvent } from './base-cli-runner.js';
+import { vendorUsage } from './usage.js';
 import type { AgentBackendCapabilities } from './types.js';
 
 export const CLAUDE_BACKEND_CAPABILITIES: AgentBackendCapabilities = Object.freeze({
@@ -32,10 +34,42 @@ export const CLAUDE_BACKEND_CAPABILITIES: AgentBackendCapabilities = Object.free
   supportsExecuteWithPolicy: Object.freeze(['full'] as const),
 });
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function extractClaudeToolResultText(content: unknown): string {
+  if (typeof content === 'string') { return content; }
+  if (Array.isArray(content)) {
+    return content
+      .filter((b): b is Record<string, unknown> => isRecord(b) && b.type === 'text' && typeof b.text === 'string')
+      .map((b) => String(b.text))
+      .join('\n');
+  }
+  if (content === null || content === undefined) { return ''; }
+  try { return JSON.stringify(content, null, 2); } catch { return String(content); }
+}
+
+function normalizeClaudeMcpName(rawName: string): { name: string; metadata?: ToolEventMetadata } {
+  const match = /^mcp__([a-zA-Z0-9][a-zA-Z0-9_-]*?)__([a-zA-Z0-9_]+)$/.exec(rawName);
+  if (!match) { return { name: rawName }; }
+  return {
+    name: `mcp.${match[1]}.${match[2]}`,
+    metadata: { mcpServerId: match[1]!, mcpOperation: 'direct' },
+  };
+}
+
 export class ClaudeCodeCliRunner extends BaseCliAgentRunner {
   readonly agentId = 'claude-cli';
   readonly capabilities = CLAUDE_BACKEND_CAPABILITIES;
   protected readonly defaultBinaryName = 'claude';
+
+  private activeTools = new Map<string, { name: string; isSubagent: boolean; metadata?: ToolEventMetadata; startedAt: number }>();
+
+  override async execute(task: string) {
+    this.activeTools.clear();
+    return super.execute(task);
+  }
 
   protected buildArgs(options: { readOnly: boolean; resumeVendorSessionId?: string }): string[] {
     const args = ['-p', '--output-format', 'stream-json', '--verbose'];
@@ -51,7 +85,7 @@ export class ClaudeCodeCliRunner extends BaseCliAgentRunner {
     return args;
   }
 
-  protected parseJsonLine(line: string): ParsedVendorEvent | null {
+  protected parseJsonLine(line: string): ParsedVendorEvent | ParsedVendorEvent[] | null {
     let parsed: Record<string, unknown>;
     try {
       const value = JSON.parse(line);
@@ -61,29 +95,144 @@ export class ClaudeCodeCliRunner extends BaseCliAgentRunner {
       return null;
     }
 
-    if (parsed.type === 'system' && typeof parsed.session_id === 'string') {
-      return { vendorSessionId: parsed.session_id };
-    }
-    if (parsed.type === 'assistant' && parsed.message && typeof parsed.message === 'object') {
-      const msg = parsed.message as { content?: unknown };
-      if (Array.isArray(msg.content)) {
-        let text = '';
-        for (const block of msg.content) {
-          if (block && typeof block === 'object' && (block as { type?: unknown }).type === 'text' && typeof (block as { text?: unknown }).text === 'string') {
-            text += (block as { text: string }).text;
-          }
-        }
-        if (text) { return { textDelta: text }; }
+    if (parsed.type === 'system') {
+      if (typeof parsed.session_id === 'string') {
+        this.activeTools.clear();
+        return { vendorSessionId: parsed.session_id };
+      }
+      if (parsed.subtype === 'task_started' && typeof parsed.task_id === 'string') {
+        const desc = typeof parsed.description === 'string' && parsed.description.trim()
+          ? parsed.description.trim()
+          : 'Subagent task';
+        return {
+          subtaskStart: {
+            id: parsed.task_id,
+            agentName: desc.slice(0, 60),
+            description: desc,
+            external: true,
+          },
+        };
+      }
+      if (parsed.subtype === 'task_notification' && typeof parsed.task_id === 'string') {
+        return {
+          subtaskEnd: {
+            id: parsed.task_id,
+            success: parsed.status !== 'failed' && parsed.status !== 'error',
+            ...(typeof parsed.summary === 'string' && parsed.summary.trim() ? { summary: parsed.summary.trim() } : {}),
+          },
+        };
       }
       return { ignore: true };
     }
+
+    if (parsed.type === 'assistant' && isRecord(parsed.message) && Array.isArray(parsed.message.content)) {
+      const events: ParsedVendorEvent[] = [];
+      let textBuf = '';
+      const flushText = () => {
+        if (textBuf) {
+          events.push({ textDelta: textBuf });
+          textBuf = '';
+        }
+      };
+      for (const block of parsed.message.content) {
+        if (!isRecord(block)) { continue; }
+        if (block.type === 'text' && typeof block.text === 'string') {
+          textBuf += block.text;
+          continue;
+        }
+        flushText();
+        if (block.type === 'thinking' && typeof block.thinking === 'string' && block.thinking.length > 0) {
+          events.push({ thinkingDelta: block.thinking });
+          continue;
+        }
+        if (block.type === 'tool_use' && typeof block.name === 'string' && block.name) {
+          const id = typeof block.id === 'string' && block.id
+            ? block.id
+            : `claude-tool-${this.activeTools.size + 1}`;
+          const input = isRecord(block.input) ? block.input : {};
+          if (block.name === 'Agent' || block.name === 'Task') {
+            this.activeTools.set(id, { name: block.name, isSubagent: true, startedAt: Date.now() });
+            const agentType = typeof input.subagent_type === 'string' && input.subagent_type ? input.subagent_type : undefined;
+            const agentName = agentType ?? (typeof input.description === 'string' && input.description.trim() ? input.description.trim() : 'Agent');
+            const description = typeof input.description === 'string' && input.description.trim()
+              ? input.description.trim()
+              : typeof input.prompt === 'string' && input.prompt.trim()
+                ? input.prompt.trim()
+                : 'Subagent task';
+            events.push({
+              subtaskStart: { id, agentName, agentType, description, external: true },
+            });
+          } else {
+            const normalized = normalizeClaudeMcpName(block.name);
+            this.activeTools.set(id, {
+              name: normalized.name,
+              isSubagent: false,
+              metadata: normalized.metadata,
+              startedAt: Date.now(),
+            });
+            events.push({
+              toolStart: {
+                id,
+                name: normalized.name,
+                input,
+                ...(normalized.metadata ? { metadata: normalized.metadata } : {}),
+              },
+            });
+          }
+        }
+      }
+      flushText();
+      if (events.length === 1) { return events[0]!; }
+      if (events.length > 1) { return events; }
+      return { ignore: true };
+    }
+
+    if (parsed.type === 'user' && isRecord(parsed.message) && Array.isArray(parsed.message.content)) {
+      const events: ParsedVendorEvent[] = [];
+      for (const block of parsed.message.content) {
+        if (!isRecord(block) || block.type !== 'tool_result') { continue; }
+        const id = typeof block.tool_use_id === 'string' && block.tool_use_id ? block.tool_use_id : undefined;
+        const tracked = id ? this.activeTools.get(id) : undefined;
+        if (id) { this.activeTools.delete(id); }
+        const output = extractClaudeToolResultText(block.content);
+        const success = block.is_error !== true;
+        if (tracked?.isSubagent && id) {
+          events.push({ subtaskEnd: { id, success, ...(output ? { summary: output } : {}) } });
+        } else {
+          events.push({
+            toolEnd: {
+              id,
+              name: tracked?.name ?? 'tool',
+              output,
+              success,
+              durationMs: tracked ? Math.max(0, Date.now() - tracked.startedAt) : 0,
+              ...(tracked?.metadata ? { metadata: tracked.metadata } : {}),
+            },
+          });
+        }
+      }
+      if (events.length === 1) { return events[0]!; }
+      if (events.length > 1) { return events; }
+      return { ignore: true };
+    }
+
     if (parsed.type === 'result') {
       if (parsed.is_error === true) {
         return { error: typeof parsed.result === 'string' ? parsed.result : 'Claude Code CLI error' };
       }
+      const usageObj = isRecord(parsed.usage) ? parsed.usage : undefined;
+      const usage = usageObj
+        ? vendorUsage({
+            inputTokens: usageObj.input_tokens,
+            outputTokens: usageObj.output_tokens,
+            cachedInputTokens: usageObj.cache_read_input_tokens,
+          })
+        : undefined;
+      const hasUsage = usage && (usage.inputTokens !== undefined || usage.outputTokens !== undefined);
       return {
         turn: 'completed',
         ...(typeof parsed.result === 'string' ? { summary: parsed.result } : {}),
+        ...(hasUsage ? { cumulativeUsage: usage } : {}),
       };
     }
     return typeof parsed.type === 'string' ? { ignore: true } : null;

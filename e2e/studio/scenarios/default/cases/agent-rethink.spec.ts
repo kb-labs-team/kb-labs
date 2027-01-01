@@ -28,17 +28,20 @@ test.beforeEach(async ({ request }) => {
   expect(plugins.some((p) => ['@kb-labs/agents', 'agents'].includes(p.pluginId))).toBe(true);
 });
 
-test('harness discovery, verify, workspace context, and runner honesty @S-492.1 @S-492.2 @S-492.3 @S-492.4 @S-492.5 @S-492.6 @S-492.7 @S-492.8 @S-492.9 @S-492.10 @S-492.11 @S-492.12 @S-492.13 @S-492.14', async ({ page }) => {
+test('harness discovery, verify, workspace context, and runner honesty @S-492.1 @S-492.2 @S-492.3 @S-492.4 @S-492.5 @S-492.6 @S-492.7 @S-492.8 @S-492.9 @S-492.10 @S-492.11 @S-492.12 @S-492.13 @S-492.14 @S-492.15', async ({ page }) => {
   await connectToInstalledStudio(page.request);
   const backendsRes = await page.request.get(GATEWAY + projectPath('backends'));
   expect(backendsRes.ok()).toBe(true);
-  const { securedMode, backends } = unwrapGatewaySuccess<{ securedMode: boolean; backends: Array<{ id: string; implemented: boolean; available: boolean }> }>(await backendsRes.json());
+  const { securedMode, backends } = unwrapGatewaySuccess<{ securedMode: boolean; backends: Array<{ id: string; implemented: boolean; available: boolean; streaming?: boolean }> }>(await backendsRes.json());
   expect(backends.some((b) => b.id === 'native')).toBe(true);
   expect(backends.filter((b) => b.id === 'gemini').every((b) => !b.available)).toBe(true);
   if (securedMode) {
     expect(backends.every((b) => b.id === 'native')).toBe(true);
   } else {
     expect(backends.some((b) => b.id === 'agy' && b.implemented)).toBe(true);
+    for (const id of ['codex', 'claude', 'agy']) {
+      expect(backends.some((b) => b.id === id && b.implemented && b.streaming === true)).toBe(true);
+    }
   }
 
   const limitsRes = await page.request.get(GATEWAY + projectPath('limits'));

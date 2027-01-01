@@ -615,3 +615,112 @@ it('runs Codex interactive Auto (Tier 0 auto, Tier 1 session dev trust + manifes
   ]);
   expect(manifestInvalidations).toBe(1);
 });
+
+// case: S-492.15
+it('normalizes headless Codex reasoning, MCP, file_change, web_search, todo_list, and collab subagent events into TurnAssembler', async () => {
+  const { TurnAssembler } = await import('../../../src/core/planning/turn-assembler.js');
+  const dir = makeTempDir('kb-codex-events-');
+  const binaryPath = makeMockCliScript(dir, `
+    import {createInterface} from 'node:readline';
+    const rl = createInterface({ input: process.stdin });
+    rl.on('line', () => {});
+    rl.on('close', () => {
+      const send = x => console.log(JSON.stringify(x));
+      send({ type: 'thread.started', thread_id: 'thr-ev' });
+      send({ type: 'turn.started' });
+      send({ type: 'item.completed', item: { id: 'rs-1', type: 'reasoning', summary: ['Check repo sk-1234567890abcdef'] } });
+      send({ type: 'item.started', item: { id: 'mcp-1', type: 'mcp_tool_call', server: 'kb-labs', tool: 'logs_summary', arguments: { limit: 3 } } });
+      send({ type: 'item.completed', item: { id: 'mcp-1', type: 'mcp_tool_call', server: 'kb-labs', tool: 'logs_summary', status: 'completed', result: { errors: 0 } } });
+      send({ type: 'item.started', item: { id: 'fc-1', type: 'file_change', changes: [{ path: 'src/app.ts', kind: 'update' }, { path: 'src/b.ts', kind: 'add' }] } });
+      send({ type: 'item.completed', item: { id: 'fc-1', type: 'file_change', status: 'completed', changes: [{ path: 'src/app.ts', kind: 'update' }, { path: 'src/b.ts', kind: 'add' }] } });
+      send({ type: 'item.started', item: { id: 'ws-1', type: 'web_search', query: 'kb labs docs' } });
+      send({ type: 'item.completed', item: { id: 'ws-1', type: 'web_search', query: 'kb labs docs' } });
+      send({ type: 'item.completed', item: { id: 'td-1', type: 'todo_list', items: [{ text: 'Audit events', completed: true }] } });
+      send({ type: 'item.started', item: { id: 'cb-1', type: 'collab_tool_call', tool: 'spawn_agent', role: 'Reviewer', prompt: 'Check diff', receiver_thread_ids: ['sub-thr-1'] } });
+      send({ type: 'item.completed', item: { id: 'cb-2', type: 'collab_tool_call', tool: 'wait', agents_states: { 'sub-thr-1': { status: 'completed' } } } });
+      send({ type: 'item.completed', item: { id: 'msg-1', type: 'agent_message', phase: 'final_answer', text: 'All normalized.' } });
+      send({ type: 'turn.completed', usage: { input_tokens: 10, output_tokens: 5 } });
+    });
+  `);
+
+  const assembler = new TurnAssembler();
+  const events: AgentEvent[] = [];
+  let finalTurn: ReturnType<TurnAssembler['processEvent']> = null;
+  const runner = new CodexCliRunner({
+    sessionId: 's-ev', runId: 'r-ev', tenantId: 'local', projectId: 'p1', userId: 'op',
+    workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'plan',
+    toolPolicyMode: 'ask', accessProfileId: 'read-only', policyRevision: 1, binaryPath,
+    onEvent: (ev) => {
+      events.push(ev);
+      finalTurn = assembler.processEvent(ev) ?? finalTurn;
+    },
+  });
+
+  const res = await runner.execute('inspect');
+  expect(res.success).toBe(true);
+  expect(finalTurn).toBeTruthy();
+
+  const thinking = finalTurn!.steps.filter((s) => s.type === 'thinking').map((s) => s.content).join('');
+  expect(thinking).toContain('[REDACTED]');
+  expect(thinking).not.toContain('sk-1234567890abcdef');
+
+  const toolNames = finalTurn!.steps.filter((s) => s.type === 'tool_use').map((s) => s.toolName);
+  expect(toolNames).toEqual(['mcp.kb-labs.logs_summary', 'fs_patch', 'web_search', 'update_plan']);
+  const mcpStep = finalTurn!.steps.find((s) => s.type === 'tool_use' && s.toolName === 'mcp.kb-labs.logs_summary');
+  expect(mcpStep).toMatchObject({ toolCallId: 'mcp-1', metadata: { mcpServerId: 'kb-labs', mcpOperation: 'direct' } });
+
+  const subs = finalTurn!.steps.filter((s) => s.type === 'subagent');
+  expect(subs).toHaveLength(1);
+  expect(subs[0]).toMatchObject({ id: 'sub-thr-1', turnId: 'sub-thr-1', agentName: 'Reviewer', status: 'completed', external: true });
+  expect(events.some((e) => e.type === 'tool:start' && e.toolCallId === 'fc-1')).toBe(true);
+});
+
+// case: S-492.15
+it('emits streaming message deltas, reasoning deltas, and top-level toolCallId in Codex interactive mode', async () => {
+  const dir = makeTempDir('kb-codex-int-delta-');
+  const binaryPath = makeMockCliScript(dir, `
+    import {createInterface} from 'node:readline';
+    const send = x => console.log(JSON.stringify(x));
+    if (!process.argv.includes('app-server')) process.exit(1);
+    createInterface({ input: process.stdin }).on('line', line => {
+      const { id, method, result } = JSON.parse(line);
+      if (method === 'initialize') send({ id, result: {} });
+      if (method === 'thread/start') send({ id, result: { thread: { id: 't' }, isolatedDynamicTools: true } });
+      if (method === 'turn/start') {
+        send({ id, result: { turn: { id: 'a' } } });
+        send({ method: 'item/reasoning/summaryTextDelta', params: { threadId: 't', itemId: 'r1', delta: 'Thinking deeply' } });
+        send({ id: 201, method: 'item/tool/call', params: { threadId: 't', turnId: 'a', callId: 'call-xyz', tool: 'fs_read', arguments: { path: 'a.ts' } } });
+      }
+      if (id === 201 && result) {
+        send({ method: 'item/agentMessage/delta', params: { threadId: 't', delta: 'Streamed reply' } });
+        send({ method: 'item/completed', params: { threadId: 't', turnId: 'a', item: { type: 'agentMessage', text: 'Streamed reply', phase: 'final_answer' } } });
+        send({ method: 'turn/completed', params: { threadId: 't', turn: { status: 'completed', id: 'a' } } });
+      }
+    });
+  `);
+  const events: AgentEvent[] = [];
+  const runner = new CodexCliRunner({
+    sessionId: 's-int-d', runId: 'r-int-d', tenantId: 'local', projectId: 'p1', userId: 'op',
+    workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
+    toolPolicyMode: 'auto', accessProfileId: 'all', policyRevision: 1, binaryPath, timeoutMs: 5000,
+    onEvent: (ev) => events.push(ev),
+    interactive: {
+      packs: [{
+        id: 'core', namespace: 'core', priority: 100, version: '1', conflictPolicy: 'error',
+        tools: [{
+          definition: { type: 'function', function: { name: 'fs_read', description: 'read', parameters: { type: 'object', properties: {} } } },
+          capability: 'filesystem',
+          readOnly: true,
+          execute: async () => ({ success: true, output: 'hello' }),
+        }],
+      }],
+      confirm: async () => true,
+    },
+  });
+  const res = await runner.execute('read file');
+  expect(res.success).toBe(true);
+  expect(events.some((e) => e.type === 'thinking:chunk' && String((e.data as { content?: string }).content).includes('Thinking deeply'))).toBe(true);
+  expect(events.some((e) => e.type === 'llm:stream' && String((e.data as { chunk?: string }).chunk).includes('Streamed reply'))).toBe(true);
+  expect(events.some((e) => e.type === 'tool:start' && e.toolCallId === 'call-xyz')).toBe(true);
+  expect(events.some((e) => e.type === 'tool:end' && e.toolCallId === 'call-xyz')).toBe(true);
+});

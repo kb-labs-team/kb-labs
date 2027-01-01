@@ -256,4 +256,57 @@ describe('ConversationView streamed transcript rendering', () => {
     expect(expanded.getByText('host, agents')).toBeTruthy();
     expect(expanded.getByText('warn: 2 · error: 1 · fatal: 0')).toBeTruthy();
   });
+
+  // case: S-492.15
+  it('hides Inspect run for external subagents, disables empty-output expansion, and shows write output fallback', () => {
+    const turn = assistantTurn([
+      {
+        id: 'ext-sub',
+        type: 'subagent',
+        timestamp: at,
+        turnId: 'sub-conv-1',
+        agentName: 'Repo Scanner',
+        task: 'Inspect package.json',
+        status: 'completed',
+        summary: 'Found @kb-labs/monorepo',
+        external: true,
+      },
+      {
+        id: 'empty-tool',
+        type: 'tool_use',
+        timestamp: at,
+        toolName: 'web_search',
+        input: { query: 'kb labs' },
+        status: 'done',
+        success: true,
+        output: '   ',
+      },
+      {
+        id: 'write-out',
+        type: 'tool_use',
+        timestamp: at,
+        toolName: 'file_change',
+        input: { path: 'src/app.ts' },
+        status: 'done',
+        success: true,
+        output: 'update src/app.ts',
+      },
+    ]);
+    renderConversation([turn]);
+
+    // External subagent card expands to show summary, without dead Inspect run button.
+    fireEvent.click(screen.getByRole('button', { name: /Repo Scanner/ }));
+    expect(screen.getByText('Found @kb-labs/monorepo')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Inspect run/ })).toBeNull();
+
+    // Action group has the two tool steps.
+    fireEvent.click(screen.getByRole('button', { name: /2 actions/ }));
+    const emptyBtn = screen.getByRole('button', { name: /Web search/ });
+    expect((emptyBtn as HTMLButtonElement).disabled).toBe(true);
+
+    const writeBtn = screen.getByRole('button', { name: /Edit/ });
+    expect((writeBtn as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(writeBtn);
+    expect(screen.getByText('update src/app.ts')).toBeTruthy();
+  });
 });

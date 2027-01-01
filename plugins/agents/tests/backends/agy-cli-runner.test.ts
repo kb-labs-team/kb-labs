@@ -215,4 +215,106 @@ console.log('gemini-4-neon-high  Gemini Neon (High)');
     expect(verified.status).toBe('ready');
     expect(verified.models).toEqual([{ id: 'gemini-4-neon-high', label: 'Gemini Neon (High)' }]);
   });
+
+  // case: S-492.15
+  it('streams orchestrator tools, MCP calls, thinking, subagents, and interleaved text into TurnAssembler with redaction', async () => {
+    const { TurnAssembler } = await import('../../src/core/planning/turn-assembler.js');
+    const dir = makeTempDir();
+    const mockBin = writeExecutable(dir, 'mock-agy-orch', `#!/usr/bin/env node
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', () => {});
+rl.on('close', () => {
+  console.log(JSON.stringify({ event: 'init', conversation_id: 'orch-1' }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'thinking', thinking_delta: 'Plan with sk-998877' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'DONE', step_type: 'thinking', thinking_delta: '665544332211 first' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: '/repo/package.json', StartLine: 1, EndLine: 20 } } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'read_file', duration_seconds: 0.42, tool_info: { name: 'read_file', parameters: { Path: '/repo/package.json' }, output: 'name: demo sk-11223344556677889900' } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 3, state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { ServerName: 'kb-labs', ToolName: 'logs_summary', Arguments: { limit: 5 } } } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 3, state: 'DONE', step_type: 'tool', tool_name: 'call_mcp_tool', duration_seconds: 0.15, tool_info: { name: 'call_mcp_tool', output: { ok: true } } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 4, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Delegating research.' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 5, state: 'ACTIVE', step_type: 'subagent', tool_name: 'invoke_subagent', subagent_info: { subagents: [{ type_name: 'research', role: 'Repo Scanner', initial_prompt: 'Inspect package.json' }] } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 5, state: 'DONE', step_type: 'subagent', tool_name: 'invoke_subagent', duration_seconds: 0.09, subagent_info: { subagents: [{ type_name: 'research', role: 'Repo Scanner', initial_prompt: 'Inspect package.json', conversation_id: 'sub-conv-9' }] } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 6, state: 'DONE', step_type: 'system_message' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 7, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Package name is demo.' } }));
+  console.log(JSON.stringify({ event: 'result', result: { conversation_id: 'orch-1', status: 'SUCCESS', response: 'Package name is demo.', usage: { input_tokens: 50, output_tokens: 20 } } }));
+});
+`);
+
+    const assembler = new TurnAssembler();
+    const events: AgentEvent[] = [];
+    let finalTurn: ReturnType<TurnAssembler['processEvent']> = null;
+    const runner = new AgyCliRunner({
+      sessionId: 's-orch',
+      runId: 'r-orch',
+      tenantId: 't1',
+      projectId: 'p1',
+      userId: 'u1',
+      workspaceId: 'checkout',
+      workingDir: dir,
+      securedMode: false,
+      mode: 'execute',
+      toolPolicyMode: 'full',
+      accessProfileId: 'all',
+      policyRevision: 1,
+      binaryPath: mockBin,
+      model: 'gemini-pro-orchestrator',
+      onEvent: (ev) => {
+        events.push(ev);
+        const snap = assembler.processEvent(ev);
+        if (snap) { finalTurn = snap; }
+      },
+    });
+
+    const result = await runner.execute('Inspect repo');
+    expect(result.success).toBe(true);
+    expect(finalTurn).toBeTruthy();
+
+    const thinkingSteps = finalTurn!.steps.filter((s) => s.type === 'thinking');
+    expect(thinkingSteps.length).toBeGreaterThanOrEqual(1);
+    expect(thinkingSteps.map((s) => s.content).join('')).not.toContain('sk-998877665544332211');
+    expect(thinkingSteps.map((s) => s.content).join('')).toContain('[REDACTED]');
+
+    const toolSteps = finalTurn!.steps.filter((s) => s.type === 'tool_use');
+    expect(toolSteps).toHaveLength(2);
+    expect(toolSteps[0]).toMatchObject({
+      toolCallId: 'agy-step-2',
+      toolName: 'read_file',
+      status: 'done',
+      success: true,
+      durationMs: 420,
+    });
+    expect(String(toolSteps[0]?.output)).not.toContain('sk-11223344556677889900');
+    expect(String(toolSteps[0]?.output)).toContain('[REDACTED]');
+    expect(toolSteps[1]).toMatchObject({
+      toolCallId: 'agy-step-3',
+      toolName: 'mcp.kb-labs.logs_summary',
+      status: 'done',
+      success: true,
+      durationMs: 150,
+      metadata: { mcpServerId: 'kb-labs', mcpOperation: 'direct' },
+    });
+
+    const subSteps = finalTurn!.steps.filter((s) => s.type === 'subagent');
+    expect(subSteps).toHaveLength(1);
+    expect(subSteps[0]).toMatchObject({
+      id: 'agy-sub-5-0',
+      turnId: 'sub-conv-9',
+      agentName: 'Repo Scanner',
+      task: 'Inspect package.json',
+      status: 'completed',
+      external: true,
+    });
+
+    const textSteps = finalTurn!.steps.filter((s) => s.type === 'text');
+    expect(textSteps.length).toBeGreaterThanOrEqual(2);
+    expect(textSteps[0]?.content).toBe('Delegating research.');
+    expect(textSteps[textSteps.length - 1]?.content).toBe('Package name is demo.');
+
+    // Top-level toolCallId correlation must be emitted on AgentEvent.
+    const readStart = events.find((e) => e.type === 'tool:start' && e.toolCallId === 'agy-step-2');
+    const readEnd = events.find((e) => e.type === 'tool:end' && e.toolCallId === 'agy-step-2');
+    expect(readStart).toBeTruthy();
+    expect(readEnd).toBeTruthy();
+  });
 });

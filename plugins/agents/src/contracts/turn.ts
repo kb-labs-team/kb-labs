@@ -232,6 +232,8 @@ export interface SubAgentStep {
   status: 'running' | 'completed' | 'failed';
   /** Summary of sub-agent result (once completed) */
   summary?: string;
+  /** True when spawned inside an external CLI runner without a host-inspectable run. */
+  external?: boolean;
 }
 
 /** Plain text output step */

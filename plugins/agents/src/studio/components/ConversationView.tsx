@@ -532,7 +532,7 @@ function SwarmRosterCard({
                   {step.summary && (
                     <p className={styles.swarmSummary} data-status={status}>{step.summary}</p>
                   )}
-                  {onInspectRun && step.turnId && (
+                  {onInspectRun && step.turnId && !step.external && (
                     <div className={styles.swarmRowActions}>
                       <UIButton
                         size="small"
@@ -865,7 +865,7 @@ function AskUserCard({ item, t }: { item: AskUserItem; t: TranslateFn }) {
 
 function safeFileBasename(step: ToolUseStep): string | undefined {
   const input = step.input as Record<string, unknown> | null | undefined;
-  const path = input?.path ?? input?.filePath ?? input?.file_path ?? input?.file;
+  const path = input?.path ?? input?.Path ?? input?.filePath ?? input?.file_path ?? input?.file ?? input?.TargetFile;
   const basename = typeof path === 'string' ? path.split(/[\\/]/).pop() : undefined;
   const safe = basename && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(basename)
     && !/secret|token|password|credential|private|key|env/i.test(basename);
@@ -881,7 +881,7 @@ function actionLabel(step: TurnStep, t: TranslateFn, completed = false): string 
     return completed ? label : label + '…';
   }
   const name = step.toolName.trim().toLowerCase().replace(/[: -]/g, '_');
-  if (['fs_read', 'read_file'].includes(name)) {
+  if (['fs_read', 'read_file', 'read'].includes(name)) {
     const basename = safeFileBasename(step);
     if (completed) {
       return basename
@@ -892,22 +892,37 @@ function actionLabel(step: TurnStep, t: TranslateFn, completed = false): string 
       ? t('conversation.readingFile', { name: basename }, `Reading ${basename}`)
       : t('conversation.readingFiles', undefined, 'Reading files…');
   }
-  if (['grep_search', 'glob_search', 'fs_list', 'list_files'].includes(name)) {
+  if (['grep_search', 'glob_search', 'fs_list', 'list_files', 'list_dir', 'ls', 'find_by_name', 'glob', 'grep'].includes(name)) {
     return completed
       ? t('conversation.searchedFiles', undefined, 'Searched files')
       : t('conversation.searchingFiles', undefined, 'Searching files…');
   }
-  if (['bash', 'shell', 'shell_exec', 'exec_command', 'run_command'].includes(name)) {
+  if (['web_search', 'search_web'].includes(name)) {
+    return completed
+      ? t('conversation.searchedWeb', undefined, 'Searched web')
+      : t('conversation.searchingWeb', undefined, 'Searching web…');
+  }
+  if (['web_fetch', 'read_url_content'].includes(name)) {
+    return completed
+      ? t('conversation.fetchedPage', undefined, 'Fetched page')
+      : t('conversation.fetchingPage', undefined, 'Fetching page…');
+  }
+  if (name.startsWith('browser_') || ['open_browser_url', 'read_browser_page', 'capture_browser_screenshot', 'click_browser_pixel', 'execute_browser_javascript', 'list_browser_pages'].includes(name)) {
+    return completed
+      ? t('conversation.usedBrowser', undefined, 'Used browser')
+      : t('conversation.usingBrowser', undefined, 'Using browser…');
+  }
+  if (['bash', 'shell', 'shell_exec', 'exec_command', 'run_command', 'command_status', 'send_command_input'].includes(name)) {
     return completed
       ? t('conversation.ranCommand', undefined, 'Ran command')
       : t('conversation.runningCommand', undefined, 'Running command…');
   }
-  if (['fs_write', 'fs_patch', 'fs_replace', 'edit_file', 'write_file'].includes(name)) {
+  if (['fs_write', 'fs_patch', 'fs_replace', 'edit_file', 'write_file', 'write', 'edit', 'multi_edit', 'multi_replace_file_content', 'file_change', 'sed_file', 'notebook_edit'].includes(name)) {
     return completed
       ? t('conversation.editedFiles', undefined, 'Edited files')
       : t('conversation.editingFiles', undefined, 'Editing files…');
   }
-  if (['thread_send', 'agent_wait', 'delegate'].includes(name)) {
+  if (['thread_send', 'agent_wait', 'delegate', 'send_message', 'invoke_subagent'].includes(name)) {
     return t('conversation.waitingAgent', undefined, 'Waiting for agent…');
   }
   return completed
@@ -1025,7 +1040,7 @@ function ToolRow({ step, isStreaming, token, t }: { step: ToolUseStep; isStreami
   const mcpSummary = mcp && isDone && !isFailed ? mcpInlineSummary(step, mcp) : undefined;
   const meta: ToolMeta = mcp ? (mcpSummary ? { summary: mcpSummary } : {}) : getToolMeta(step, t);
   const hasDiff = isDone && !!step.metadata?.diff;
-  const hasOutput = isDone && (step.output != null || !!failure);
+  const hasOutput = isDone && ((typeof step.output === 'string' ? step.output.trim().length > 0 : step.output != null) || !!failure);
   const input = step.input as Record<string, unknown> | null | undefined;
   const isWriteTool = isWriteLikeTool(step.toolName);
   const hasWriteInput = isWriteTool && isDone && !!(input?.content ?? input?.new_content);
@@ -1280,7 +1295,7 @@ function ToolDetails({ step, hasDiff, hasOutput, token, t }: { step: ToolUseStep
   const isWrite = isWriteLikeTool(step.toolName);
   const isRead = toolLower.includes('read');
   const isShell = toolLower.includes('bash') || toolLower.includes('exec') || toolLower.includes('shell') || toolLower.includes('run');
-  const isSearch = toolLower.includes('grep') || toolLower.includes('search') || toolLower.includes('glob') || toolLower.includes('list') || toolLower.includes('rag');
+  const isSearch = toolLower.includes('grep') || toolLower.includes('search') || toolLower.includes('glob') || toolLower.includes('list') || toolLower.includes('rag') || toolLower.includes('find') || toolLower.includes('web_fetch') || toolLower.includes('read_url') || toolLower === 'ls' || toolLower.includes('dir');
 
   const codePreStyle: React.CSSProperties = {
     borderRadius: token.borderRadius,
@@ -1294,7 +1309,7 @@ function ToolDetails({ step, hasDiff, hasOutput, token, t }: { step: ToolUseStep
     if (hasDiff) { return <DiffView diff={step.metadata!.diff!} token={token} />; }
     const content = (input?.content ?? input?.new_content ?? input?.text) as string | undefined;
     if (content) {
-      const filePath = (input?.path ?? input?.filePath ?? input?.file_path ?? input?.file) as string | undefined;
+      const filePath = (input?.path ?? input?.Path ?? input?.filePath ?? input?.file_path ?? input?.file ?? input?.TargetFile) as string | undefined;
       const ext = filePath ? filePath.split('.').pop() : undefined;
       return (
         <div>
@@ -1309,6 +1324,9 @@ function ToolDetails({ step, hasDiff, hasOutput, token, t }: { step: ToolUseStep
           >{String(content)}</pre>
         </div>
       );
+    }
+    if (hasOutput) {
+      return <TruncatedPre output={step.output} token={token} t={t} />;
     }
     return null;
   }
