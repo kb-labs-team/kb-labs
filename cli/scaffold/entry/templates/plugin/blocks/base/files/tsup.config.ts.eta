@@ -1,6 +1,13 @@
-import { createPluginConfig } from '@kb-labs/devkit/tsup/plugin';
+<% if (it.mode === 'standalone') { %>import { defineConfig } from 'tsup';
+import nodePreset from '@kb-labs/devkit/tsup/node';
+
+export default defineConfig({
+  ...nodePreset,
+  tsconfig: 'tsconfig.json',
+  entry: ['src/index.ts', 'src/manifest.ts', 'src/**/*.ts', '!src/**/*.test.ts'<%= it.blocks.includes('studio') ? ", '!src/studio/**'" : '' %>],
+  dts: { resolve: true },
+});<% } else { %>import { createPluginConfig } from '@kb-labs/devkit/tsup/plugin';
 
 export default createPluginConfig({
-  entry: ['src/index.ts', 'src/manifest.ts', 'src/**/*.ts', '!src/**/*.test.ts'<%= it.blocks.includes('studio') ? ", '!src/studio/**'" : '' %>],<% if (it.mode === 'standalone') { %>
-  dts: { resolve: true },<% } %>
-});
+  entry: ['src/index.ts', 'src/manifest.ts', 'src/**/*.ts', '!src/**/*.test.ts'<%= it.blocks.includes('studio') ? ", '!src/studio/**'" : '' %>],
+});<% } %>
