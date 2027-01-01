@@ -1694,16 +1694,10 @@ function AgentsPage() {
                 <WorkspaceControls access={toolAccess} onAccess={handleSetToolAccess} disabled={isRunning}
                   accessOpen={accessOpen} onAccessOpenChange={setAccessOpen}
                   allowedPolicies={allowedToolPolicies}
-                  readOnly={effectiveReadOnly}
                   readOnlyLocked={sessionReadOnlyLocked}
-                  supportsReadOnly={activeRunnerCaps?.controlledReadOnly !== false}
                   sessionApprovals={currentSessionId ? sessionApprovalsQuery.data : undefined}
                   onResetSessionApprovals={currentSessionId ? () => void handleResetSessionApprovals() : undefined}
                   resettingSessionApprovals={resetSessionApprovalsMutation.isLoading}
-                  onReadOnlyChange={(ro) => {
-                    if (sessionReadOnlyLocked) { return; }
-                    setAccessProfile(ro ? 'read-only' : 'all');
-                  }}
                   onPermissions={() => openSettings('commands')} />
                 <ModelControls
                   key={currentSessionId ?? 'new'}

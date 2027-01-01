@@ -603,39 +603,18 @@ it('retries the runner list after a failure and allows Codex with Ask', async ()
   expect(button('Tool access')).toHaveTextContent('Ask');
 });
 
-// case: S-413.3
-it('unifies Read-only inside Tool access, hides command permissions and Open Activity, and sends read-only profile', async () => {
+// case: S-369.5, S-413.3
+it('exposes exactly three switchable Tool access modes (Ask, Auto, Full) without Read-only or Open Activity', async () => {
   const page = () => <MemoryRouter initialEntries={['/p/agent']}><AgentsPage /></MemoryRouter>;
   render(page());
   const user = userEvent.setup({ delay: null });
   await user.click(button('Tool access'));
   expect(screen.queryByRole('link', { name: 'Open Activity' })).toBeNull();
   expect(await screen.findByRole('button', { name: 'Manage command permissions' })).toBeInTheDocument();
-  const readOnlyRadio = await screen.findByRole('radio', { name: 'Read-only' });
-  await user.click(readOnlyRadio.closest('label') ?? readOnlyRadio);
-  expect(button('Tool access')).toHaveTextContent('Read-only');
-  expect(screen.queryByRole('button', { name: 'Manage command permissions' })).toBeNull();
-  mutate.mockResolvedValueOnce({ sessionId, runId, userTurn });
-  enter('Inspect repo safely');
-  expect(await screen.findByRole('heading', { name: 'First chat' })).toBeVisible();
-  expect(mutate.mock.calls.at(-1)?.[2]).toMatchObject({ accessProfileId: 'read-only' });
-});
-
-// case: S-413.3
-it('sends accessProfileId read-only when narrowing an existing chat', async () => {
-  const { user } = openChat();
-  snapshot({ activeRunId: null, activeTurns: [], runStatus: 'idle' });
-  await user.click(button('Tool access'));
-  const readOnlyRadio = await screen.findByRole('radio', { name: 'Read-only' });
-  await user.click(readOnlyRadio.closest('label') ?? readOnlyRadio);
-  expect(button('Tool access')).toHaveTextContent('Read-only');
-  mutate.mockResolvedValueOnce({ sessionId, runId: 'run-b', userTurn });
-  enter('Inspect safely without edits');
-  await waitFor(() => expect(mutate).toHaveBeenCalled());
-  expect(mutate.mock.calls.at(-1)?.[2]).toMatchObject({
-    sessionId,
-    accessProfileId: 'read-only',
-  });
+  expect(screen.queryByRole('radio', { name: 'Read-only' })).toBeNull();
+  expect(screen.getByRole('radio', { name: 'Ask' })).toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: 'Auto' })).toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: 'Full access' })).toBeInTheDocument();
 });
 
 // case: S-413.3

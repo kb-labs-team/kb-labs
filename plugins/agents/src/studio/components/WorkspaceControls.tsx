@@ -86,9 +86,6 @@ export function WorkspaceControls({
   accessOpen,
   onAccessOpenChange,
   allowedPolicies,
-  readOnly,
-  onReadOnlyChange,
-  supportsReadOnly = true,
   readOnlyLocked = false,
   sessionApprovals,
   onResetSessionApprovals,
@@ -97,9 +94,6 @@ export function WorkspaceControls({
   access: ToolAccess; onAccess: (value: ToolAccess) => void; disabled: boolean; onPermissions: () => void;
   accessOpen?: boolean; onAccessOpenChange?: (open: boolean) => void;
   allowedPolicies?: readonly ToolAccess[];
-  readOnly?: boolean;
-  onReadOnlyChange?: (readOnly: boolean) => void;
-  supportsReadOnly?: boolean;
   readOnlyLocked?: boolean;
   sessionApprovals?: SessionToolApprovalsResponse;
   onResetSessionApprovals?: () => void;
@@ -111,7 +105,6 @@ export function WorkspaceControls({
   const autoLabel = t('workspace.accessAuto', undefined, 'Auto');
   const fullLabel = t('workspace.accessFull', undefined, 'Full access');
   const toolAccessLabel = t('workspace.toolAccess', undefined, 'Tool access');
-  const effectiveReadOnly = Boolean(readOnly || readOnlyLocked);
   const allExecuteOptions: Array<{ value: ToolAccess; label: string }> = [
     { value: 'ask', label: askLabel },
     { value: 'auto', label: autoLabel },
@@ -120,22 +113,18 @@ export function WorkspaceControls({
   const executeOptions = allowedPolicies?.length
     ? allExecuteOptions.filter((opt) => allowedPolicies.includes(opt.value))
     : allExecuteOptions;
-  const includeReadOnly = supportsReadOnly !== false || effectiveReadOnly;
   const visibleOptions: Array<{ value: string; label: string }> = readOnlyLocked
     ? [{ value: 'read-only', label: readOnlyLabel }]
-    : [
-        ...(includeReadOnly ? [{ value: 'read-only', label: readOnlyLabel }] : []),
-        ...executeOptions,
-      ];
-  const activeValue = effectiveReadOnly ? 'read-only' : access;
+    : executeOptions;
+  const activeValue = readOnlyLocked ? 'read-only' : access;
   const hasSessionGrants = Boolean(
     sessionApprovals
     && (sessionApprovals.acceptEdits || sessionApprovals.allowDevCommands || sessionApprovals.commands.length > 0),
   );
-  const editsSuffix = !effectiveReadOnly && access === 'ask' && sessionApprovals?.acceptEdits
+  const editsSuffix = !readOnlyLocked && access === 'ask' && sessionApprovals?.acceptEdits
     ? ` · ${t('workspace.editsBadge', undefined, 'Edits')}`
     : '';
-  const triggerText = effectiveReadOnly
+  const triggerText = readOnlyLocked
     ? readOnlyLabel
     : (access === 'ask' ? askLabel : access === 'auto' ? autoLabel : fullLabel) + editsSuffix;
   return <UIPopover trigger="click" placement="top" open={accessOpen} onOpenChange={onAccessOpenChange} content={
@@ -161,27 +150,18 @@ export function WorkspaceControls({
         ) : (
           <ControlChoices label={toolAccessLabel} value={activeValue}
             options={visibleOptions}
-            onChange={value => {
-              if (value === 'read-only') {
-                onReadOnlyChange?.(true);
-              } else {
-                onReadOnlyChange?.(false);
-                onAccess(value as ToolAccess);
-              }
-            }} />
+            onChange={value => onAccess(value as ToolAccess)} />
         )}
         <UITypographyText type="secondary">
           {readOnlyLocked
             ? t('workspace.accessReadOnlyLockedHint', undefined, 'This chat was started in Read-only mode. File edits and commands stay blocked; start a new chat to allow changes.')
-            : effectiveReadOnly
-              ? t('workspace.accessReadOnlyHint', undefined, 'Read, search, and analyze only. File edits and mutating commands are blocked.')
-              : access === 'ask'
-                ? t('workspace.accessAskHint', undefined, 'Ask before running shell commands or changing files. Reads and session plans can proceed.')
-                : access === 'auto'
-                  ? t('workspace.accessAutoHint', undefined, 'Rules allow routine work. A model checks shell commands and other uncertain operations. Risky actions need approval.')
-                  : t('workspace.accessFullHint', undefined, 'Hard restrictions still apply.')}
+            : access === 'ask'
+              ? t('workspace.accessAskHint', undefined, 'Ask before running shell commands or changing files. Reads and session plans can proceed.')
+              : access === 'auto'
+                ? t('workspace.accessAutoHint', undefined, 'Rules allow routine work. A model checks shell commands and other uncertain operations. Risky actions need approval.')
+                : t('workspace.accessFullHint', undefined, 'Hard restrictions still apply.')}
         </UITypographyText>
-        {!effectiveReadOnly && hasSessionGrants && sessionApprovals && (
+        {!readOnlyLocked && hasSessionGrants && sessionApprovals && (
           <div className={styles.sessionGrants}>
             <div className={styles.sessionGrantsHeader}>
               <UITypographyText type="secondary" className={styles.choicesLabel}>
@@ -213,7 +193,7 @@ export function WorkspaceControls({
             </div>
           </div>
         )}
-        {!effectiveReadOnly && (
+        {!readOnlyLocked && (
           <UIButton size="small" block onClick={onPermissions}>{t('workspace.managePermissions', undefined, 'Manage command permissions')}</UIButton>
         )}
       </ControlMenu>
