@@ -391,6 +391,98 @@ describe('Marketplace trust, sources, and PermissionDiffGate API', () => {
     }
   });
 
+  // case: S-434.1
+  it('reads .kb/generated/platform.json and shared state/kb.config.json* layers and writes API overrides to .kb/kb.config.local.json', async () => {
+    const installRoot = mkdtempSync(path.join(tmpdir(), 'kb-mkt-v2-layout-'));
+    const versionRoot = path.join(installRoot, 'versions', '2.124.0');
+    const generatedDir = path.join(versionRoot, '.kb', 'generated');
+    const sharedStateDir = path.join(installRoot, 'state');
+    mkdirSync(generatedDir, { recursive: true });
+    mkdirSync(sharedStateDir, { recursive: true });
+
+    const generatedContent = JSON.stringify({
+      marketplace: {
+        sources: [
+          { kind: 'registry', name: 'official', tier: 'official', url: 'https://official.example', signingPublicKey: 'k-official' },
+          { kind: 'npm', url: 'https://registry.npmjs.org' },
+        ],
+      },
+    });
+    const generatedPath = path.join(generatedDir, 'platform.json');
+    writeFileSync(generatedPath, generatedContent);
+
+    const baseLogger = new NoOpLogger();
+    const logger = createContextLogger(baseLogger, {
+      applicationId: 'marketplace-api-test',
+      serviceId: 'marketplace',
+      instanceId: 'test',
+      layer: 'service',
+    });
+    const service = new MarketplaceService({
+      platformRoot: versionRoot,
+      sources: [],
+      logger: baseLogger,
+      allowLocalPaths: true,
+      resolveSelectedAdapterSlot: async () => null,
+    });
+    const app = await createServer({ service, logger });
+    try {
+      const fromGenerated = await app.inject({
+        method: 'GET',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
+      });
+      expect(fromGenerated.statusCode).toBe(200);
+      expect(fromGenerated.json().data.sources.map((s: { kind: string; name: string }) => `${s.kind}:${s.name}`)).toEqual([
+        'registry:official',
+        'npm:npm',
+      ]);
+
+      const stateConfigPath = path.join(sharedStateDir, 'kb.config.jsonc');
+      const stateContent = `// shared platform state\n{\n  "marketplace": {\n    "sources": [\n      { "kind": "registry", "name": "official", "tier": "official", "url": "https://official.example", "signingPublicKey": "k-official" },\n      { "kind": "registry", "name": "shared-corp", "tier": "corporate", "url": "https://shared.example", "signingPublicKey": "k-shared" },\n      { "kind": "npm", "url": "https://registry.npmjs.org" }\n    ]\n  }\n}\n`;
+      writeFileSync(stateConfigPath, stateContent);
+
+      const fromState = await app.inject({
+        method: 'GET',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.MARKETPLACE_READ]),
+      });
+      expect(fromState.statusCode).toBe(200);
+      expect(fromState.json().data.sources.map((s: { name: string }) => s.name)).toEqual([
+        'official',
+        'shared-corp',
+        'npm',
+      ]);
+
+      const added = await app.inject({
+        method: 'POST',
+        url: '/api/v1/marketplace/sources',
+        headers: signedHeaders([PERMISSIONS.PLATFORM_SETTINGS_WRITE]),
+        payload: {
+          name: 'local-acme',
+          tier: 'corporate',
+          url: 'https://acme.example',
+          signingPublicKey: 'k-acme',
+        },
+      });
+      expect(added.statusCode).toBe(200);
+      expect(added.json().data.sources.map((s: { name: string }) => s.name)).toEqual([
+        'official',
+        'shared-corp',
+        'npm',
+        'local-acme',
+      ]);
+
+      const localPath = path.join(versionRoot, '.kb', 'kb.config.local.json');
+      expect(existsSync(localPath)).toBe(true);
+      expect(readFileSync(generatedPath, 'utf8')).toBe(generatedContent);
+      expect(readFileSync(stateConfigPath, 'utf8')).toBe(stateContent);
+    } finally {
+      await app.close();
+      rmSync(installRoot, { recursive: true, force: true });
+    }
+  });
+
   // case: S-433.6
   it('computes authoritative permission diff and fingerprint including **/* wildcards', async () => {
     const app = await buildApp(undefined, async (pid) => (pid === 'proj-a' ? root : undefined));
