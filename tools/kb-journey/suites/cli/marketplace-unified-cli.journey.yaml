@@ -59,7 +59,12 @@ scenarios:
           cwd: unregistered-marketplace-dir
         expect:
           contains:
+            - KB_RUNTIME_INPUT_INVALID
+            - not inside a registered project
             - "--scope"
+          jsonPath:
+            ok: false
+            error.code: KB_RUNTIME_INPUT_INVALID
           noSecret: true
       - id: marketplace-slots-json
         name: Verify kb marketplace slots --json reports effective bindings separately from list --kind adapter
@@ -74,7 +79,12 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - "slots"
+            - '"adapters"'
+            - '"projectRoot"'
+            - '"slot"'
+            - '"implementation"'
+          jsonPath:
+            ok: true
           noSecret: true
       - id: marketplace-trust-list
         name: Verify kb marketplace trust list --json reports trust grant state
@@ -90,7 +100,9 @@ scenarios:
         expect:
           exitCode: 0
           contains:
-            - "grants"
+            - '"grants":['
+          jsonPath:
+            ok: true
           noSecret: true
       - id: reject-legacy-marketplace-plugins-group
         name: Confirm removed kb marketplace plugins list fails cleanly as unknown command

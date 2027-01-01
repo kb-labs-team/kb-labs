@@ -57,7 +57,6 @@ test('local Admin & Settings IA, theme persistence, profile/Help menus, switcher
   // Theme persistence across reload
   try {
     await page.getByRole('radio', { name: 'Light', exact: true }).click();
-    await settle(page, 300);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     await page.reload();
     await settle(page);
@@ -284,7 +283,6 @@ test('local Russian i18n pluralization, labels, tablet, narrow header, mobile la
     await page.goto(`${gateway}/admin/roles`);
     await settle(page);
     await page.getByRole('button', { name: /Новая роль|New role/i }).click();
-    await page.waitForTimeout(300);
     await expect(page.getByLabel(/Название роли|Role title/i)).toBeVisible();
     await expectNoHorizontalOverflow(page, 'mobile /admin/roles New role form');
   } finally {
@@ -293,4 +291,35 @@ test('local Russian i18n pluralization, labels, tablet, narrow header, mobile la
     await settle(page);
     await page.getByRole('radio', { name: /Автоматически|Automatic/i }).last().click().catch(() => {});
   }
+});
+
+test('local unknown plugin route renders bounded 404 fallback with working shell navigation', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${gateway}/p/nonexistent-journey-plugin-check`);
+  await page.waitForLoadState('domcontentloaded');
+
+  const notFoundTitle = page.getByRole('heading', { level: 1, name: /Page not found|Страница не найдена/i });
+  await expect(notFoundTitle).toBeVisible();
+  await expect(page.getByText('/p/nonexistent-journey-plugin-check')).toBeVisible();
+  await expect(
+    page.getByText(/Plugin route unavailable|Маршрут плагина недоступен/i),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/This plugin page is not registered|Эта страница плагина не зарегистрирована/i),
+  ).toBeVisible();
+
+  // Studio shell remains mounted and primary recovery CTA navigates cleanly.
+  await expect(page.locator('[data-testid="studio-workspace-bar"]')).toBeVisible();
+  const recoveryCta = page.getByRole('button', {
+    name: /Install a plugin|Установить плагин|Go to Dashboard|Перейти на дашборд/i,
+  });
+  await expect(recoveryCta).toBeVisible();
+  await recoveryCta.click();
+  await expect(page).toHaveURL(/\/(marketplace)?$/);
+  await expect(page.locator('main')).toBeVisible();
+
+  expect(pageErrors, `Unexpected uncaught pageerrors on unknown plugin route: ${pageErrors.join('; ')}`).toEqual([]);
 });

@@ -113,6 +113,7 @@ scenarios:
           cwd: "${{ vars.repoPath }}"
         expect:
           contains:
+            - KB_RUNTIME_INPUT_INVALID
             - relative to the selected scope directory
           noSecret: true
       - id: link-demo
@@ -276,6 +277,10 @@ scenarios:
           cwd: "${{ vars.repoPath }}"
         expect:
           exitCode: 0
+          contains:
+            - '"project"'
+            - '"id"'
+            - plugin-author-repo
           jsonPath:
             ok: true
           noSecret: true

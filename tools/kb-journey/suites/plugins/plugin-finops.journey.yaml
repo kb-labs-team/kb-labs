@@ -181,6 +181,9 @@ scenarios:
         expect:
           contains:
             - FINOPS_ITEM_NOT_FOUND
+          jsonPath:
+            ok: false
+            error.code: FINOPS_ITEM_NOT_FOUND
           noSecret: true
       - id: finops-anomalies-json
         name: Invoke kb finops anomalies list --json and confirm structured output without leaking secrets
