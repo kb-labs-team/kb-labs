@@ -40,6 +40,12 @@ scenarios:
           branch: main
           readmeContent: "# Plugin Author Loop Repository\n"
           commitMessage: "chore: initialize plugin author fixture repo"
+      - id: register-author-repo
+        name: Register plugin author repository as a project before linking
+        uses: steps/register-project
+        with:
+          kbBin: "${{ vars.kbBin }}"
+          projectDir: "${{ vars.repoPath }}"
       - id: scaffold-demo
         name: Scaffold standalone demo plugin
         cases:

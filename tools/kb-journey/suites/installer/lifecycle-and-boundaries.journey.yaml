@@ -159,7 +159,28 @@ scenarios:
         expect:
           noSecret: true
       - id: wizard-answer-channel
-        name: Accept default platform channel to generate install plan
+        name: Accept default platform channel to advance to optional components prompt
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: send-line
+          text: ""
+        expect:
+          noSecret: true
+      - id: wizard-expect-components
+        name: Confirm interactive install prompts for optional components selection
+        cases:
+          - S-040.2
+        pty:
+          sessionId: s040-wizard
+          action: expect
+          pattern: "Optional components"
+          timeoutMs: 10000
+        expect:
+          noSecret: true
+      - id: wizard-answer-components
+        name: Accept default optional components to generate install plan
         cases:
           - S-040.2
         pty:

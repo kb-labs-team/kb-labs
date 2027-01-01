@@ -229,7 +229,7 @@ scenarios:
             - --secret
             - "${{ vars.diagnosticSecret }}"
             - --json
-          cwd: "${{ vars.platformRoot }}"
+          cwd: "${{ env.KB_JOURNEY_PROJECT_DIR }}"
         expect:
           exitCode: 1
           contains:

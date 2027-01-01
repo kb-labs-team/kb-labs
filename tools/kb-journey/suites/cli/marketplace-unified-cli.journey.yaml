@@ -123,22 +123,6 @@ scenarios:
           contains:
             - KB_RUNTIME_UNKNOWN_COMMAND
           noSecret: true
-      - id: install-marketplace-registry-for-hub
-        name: Install @kb-labs/marketplace-registry at platform scope so kb hub CLI is available
-        cases:
-          - S-435.5
-        cli:
-          command: "${{ vars.kbBin }}"
-          args:
-            - marketplace
-            - install
-            - "@kb-labs/marketplace-registry"
-            - --scope
-            - platform
-            - --json
-        expect:
-          exitCode: 0
-          noSecret: true
       - id: verify-kb-hub-intact
         name: Confirm kb hub authoring CLI remains available
         cases:

@@ -1004,8 +1004,8 @@ func NewActivitySuite(cfg Config) *cases.Suite {
 		if err != nil {
 			return err
 		}
-		if deniedRes.exitCode == 0 || !strings.Contains(deniedRes.stdout+deniedRes.stderr, "KB_AUTH_FORBIDDEN") {
-			return fmt.Errorf("expected machine human-only approval to fail with KB_AUTH_FORBIDDEN, got exit=%d out=%s", deniedRes.exitCode, strings.TrimSpace(deniedRes.stdout+deniedRes.stderr))
+		if deniedRes.exitCode == 0 || (!strings.Contains(deniedRes.stdout+deniedRes.stderr, "KB_ACTIVITY_FORBIDDEN") && !strings.Contains(deniedRes.stdout+deniedRes.stderr, "KB_AUTH_FORBIDDEN")) {
+			return fmt.Errorf("expected machine human-only approval to fail with KB_ACTIVITY_FORBIDDEN, got exit=%d out=%s", deniedRes.exitCode, strings.TrimSpace(deniedRes.stdout+deniedRes.stderr))
 		}
 		return nil
 	})

@@ -293,7 +293,7 @@ scenarios:
             Sec-Fetch-Site: same-origin
             X-CSRF-Token: "${{ steps.admin-login.out.csrfToken }}"
         expect:
-          status: 200
+          status: 201
           contains:
             - url
           noSecret: true
