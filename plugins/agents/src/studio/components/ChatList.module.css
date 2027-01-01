@@ -217,7 +217,7 @@
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--motion-fast) var(--ease-out);
   flex: 0 0 26px;
   width: 26px;
   height: 26px;
