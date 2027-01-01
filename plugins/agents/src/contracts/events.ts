@@ -445,6 +445,10 @@ export interface SubtaskStartEvent extends AgentEventBase {
     description: string;
     index: number;
     total: number;
+    agentName?: string;
+    agentType?: string;
+    turnId?: string;
+    external?: boolean;
   };
 }
 

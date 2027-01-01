@@ -215,4 +215,261 @@ console.log('gemini-4-neon-high  Gemini Neon (High)');
     expect(verified.status).toBe('ready');
     expect(verified.models).toEqual([{ id: 'gemini-4-neon-high', label: 'Gemini Neon (High)' }]);
   });
+
+  // case: S-413.7
+  it('streams orchestrator tools, MCP calls, thinking, subagents, and interleaved text into TurnAssembler with redaction', async () => {
+    const { TurnAssembler } = await import('../../src/core/planning/turn-assembler.js');
+    const dir = makeTempDir();
+    const mockBin = writeExecutable(dir, 'mock-agy-orch', `#!/usr/bin/env node
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', () => {});
+rl.on('close', () => {
+  console.log(JSON.stringify({ event: 'init', conversation_id: 'orch-1' }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'thinking', thinking_delta: 'Plan with sk-998877' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'DONE', step_type: 'thinking', thinking_delta: '665544332211 first' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: '/repo/package.json', StartLine: 1, EndLine: 20 } } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'read_file', duration_seconds: 0.42, tool_info: { name: 'read_file', parameters: { Path: '/repo/package.json' }, output: 'name: demo sk-11223344556677889900' } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 3, state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { ServerName: 'kb-labs', ToolName: 'logs_summary', Arguments: { limit: 5 } } } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 3, state: 'DONE', step_type: 'tool', tool_name: 'call_mcp_tool', duration_seconds: 0.15, tool_info: { name: 'call_mcp_tool', output: { ok: true } } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 8, state: 'ACTIVE', step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: 'false' } } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 8, state: 'ERROR', step_type: 'tool', tool_name: 'run_command', duration_seconds: 0.05, tool_info: { name: 'run_command', error: 'Boom sk-55443322110099887766' } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 4, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Delegating research.' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 5, state: 'ACTIVE', step_type: 'subagent', tool_name: 'invoke_subagent', subagent_info: { subagents: [{ type_name: 'research', role: 'Repo Scanner', initial_prompt: 'Inspect package.json' }] } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 5, state: 'DONE', step_type: 'subagent', tool_name: 'invoke_subagent', duration_seconds: 0.09, subagent_info: { subagents: [{ type_name: 'research', role: 'Repo Scanner', initial_prompt: 'Inspect package.json', conversation_id: 'sub-conv-9' }] } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 6, state: 'DONE', step_type: 'system_message' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 7, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Package name is demo.' } }));
+  console.log(JSON.stringify({ event: 'result', result: { conversation_id: 'orch-1', status: 'SUCCESS', response: 'Package name is demo.', usage: { input_tokens: 50, output_tokens: 20 } } }));
+});
+`);
+
+    const assembler = new TurnAssembler();
+    const events: AgentEvent[] = [];
+    let finalTurn: ReturnType<TurnAssembler['processEvent']> = null;
+    const runner = new AgyCliRunner({
+      sessionId: 's-orch',
+      runId: 'r-orch',
+      tenantId: 't1',
+      projectId: 'p1',
+      userId: 'u1',
+      workspaceId: 'checkout',
+      workingDir: dir,
+      securedMode: false,
+      mode: 'execute',
+      toolPolicyMode: 'full',
+      accessProfileId: 'all',
+      policyRevision: 1,
+      binaryPath: mockBin,
+      model: 'gemini-pro-orchestrator',
+      onEvent: (ev) => {
+        events.push(ev);
+        const snap = assembler.processEvent(ev);
+        if (snap) { finalTurn = snap; }
+      },
+    });
+
+    const result = await runner.execute('Inspect repo');
+    expect(result.success).toBe(true);
+    expect(finalTurn).toBeTruthy();
+
+    const thinkingSteps = finalTurn!.steps.filter((s) => s.type === 'thinking');
+    expect(thinkingSteps.length).toBeGreaterThanOrEqual(1);
+    expect(thinkingSteps.map((s) => s.content).join('')).not.toContain('sk-998877665544332211');
+    expect(thinkingSteps.map((s) => s.content).join('')).toContain('[REDACTED]');
+
+    const toolSteps = finalTurn!.steps.filter((s) => s.type === 'tool_use');
+    expect(toolSteps).toHaveLength(3);
+    expect(toolSteps[0]).toMatchObject({
+      toolCallId: 'agy-step-2',
+      toolName: 'read_file',
+      status: 'done',
+      success: true,
+      durationMs: 420,
+    });
+    expect(String(toolSteps[0]?.output)).not.toContain('sk-11223344556677889900');
+    expect(String(toolSteps[0]?.output)).toContain('[REDACTED]');
+    expect(toolSteps[1]).toMatchObject({
+      toolCallId: 'agy-step-3',
+      toolName: 'mcp.kb-labs.logs_summary',
+      status: 'done',
+      success: true,
+      durationMs: 150,
+      metadata: { mcpServerId: 'kb-labs', mcpOperation: 'direct' },
+    });
+    expect(toolSteps[2]).toMatchObject({
+      toolCallId: 'agy-step-8',
+      toolName: 'run_command',
+      status: 'done',
+      success: false,
+      durationMs: 50,
+    });
+    expect(String(toolSteps[2]?.output)).not.toContain('sk-55443322110099887766');
+    expect(String(toolSteps[2]?.output)).toContain('[REDACTED]');
+
+    const subSteps = finalTurn!.steps.filter((s) => s.type === 'subagent');
+    expect(subSteps).toHaveLength(1);
+    expect(subSteps[0]).toMatchObject({
+      id: 'agy-sub-5-0',
+      turnId: 'sub-conv-9',
+      agentName: 'Repo Scanner',
+      task: 'Inspect package.json',
+      status: 'completed',
+      external: true,
+    });
+
+    const textSteps = finalTurn!.steps.filter((s) => s.type === 'text');
+    expect(textSteps.length).toBeGreaterThanOrEqual(2);
+    expect(textSteps[0]?.content).toBe('Delegating research.');
+    expect(textSteps[textSteps.length - 1]?.content).toBe('Package name is demo.');
+
+    // Top-level toolCallId correlation must be emitted on AgentEvent.
+    const readStart = events.find((e) => e.type === 'tool:start' && e.toolCallId === 'agy-step-2');
+    const readEnd = events.find((e) => e.type === 'tool:end' && e.toolCallId === 'agy-step-2');
+    expect(readStart).toBeTruthy();
+    expect(readEnd).toBeTruthy();
+  });
+
+  // case: S-413.7
+  it('never closes an active subagent on a system_message with an unmatched explicit sender ID', async () => {
+    const dir = makeTempDir();
+    const mockBin = writeExecutable(dir, 'mock-agy-sender', `#!/usr/bin/env node
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', () => {});
+rl.on('close', () => {
+  console.log(JSON.stringify({ event: 'init', conversation_id: 'orch-2' }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'DONE', step_type: 'subagent', tool_name: 'invoke_subagent', subagent_info: { subagents: [{ type_name: 'research', role: 'Scanner', initial_prompt: 'Scan', conversation_id: 'sub-expected' }] } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'system_message', sender_conversation_id: 'unrelated-conv' } }));
+  console.log(JSON.stringify({ event: 'result', result: { conversation_id: 'orch-2', status: 'ERROR', error: 'Stopped before subagent replied' } }));
+});
+`);
+
+    const events: AgentEvent[] = [];
+    const runner = new AgyCliRunner({
+      sessionId: 's-snd', runId: 'r-snd', tenantId: 't1', projectId: 'p1', userId: 'u1',
+      workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
+      toolPolicyMode: 'full', accessProfileId: 'all', policyRevision: 1, binaryPath: mockBin,
+      onEvent: (ev) => events.push(ev),
+    });
+    const res = await runner.execute('Run');
+    expect(res.success).toBe(false);
+    // Unmatched sender must NOT emit success:true; only final ERROR result closes with success:false.
+    const ends = events.filter((e) => e.type === 'subtask:end');
+    expect(ends).toHaveLength(1);
+    expect(ends[0]?.data).toMatchObject({ subtaskId: 'agy-sub-1-0', success: false });
+  });
+
+  // case: S-413.7
+  it('sanitizes decoded secrets in object keys, metadata, and oversized payloads in BaseCliAgentRunner', async () => {
+    const { sanitizeToolInput, sanitizeToolMetadata, sanitizeSafeIdentifier } = await import('../../src/backends/base-cli-runner.js');
+    const longKey = `sk-1234567890abcdef_${'k'.repeat(200)}`;
+    const safeInput = sanitizeToolInput({ [longKey]: 'val sk-abcdef1234567890' });
+    const keys = Object.keys(safeInput);
+    expect(keys).toHaveLength(1);
+    expect(keys[0]!.length).toBeLessThanOrEqual(128);
+    expect(keys[0]).not.toContain('sk-1234567890abcdef');
+    expect(String(safeInput[keys[0]!])).not.toContain('sk-abcdef1234567890');
+
+    const safeMeta = sanitizeToolMetadata({
+      mcpServerId: 'kb-sk-1234567890abcdef',
+      mcpOperation: 'direct',
+      summary: 'token sk-998877665544332211',
+      structured: { nested: 'Bearer eyJhbGciOiJIUzI1NiJ9.secret.sig' },
+    });
+    expect(safeMeta?.mcpServerId).not.toContain('sk-1234567890abcdef');
+    expect(safeMeta?.summary).not.toContain('sk-998877665544332211');
+    expect(JSON.stringify(safeMeta?.structured)).not.toContain('eyJhbGciOiJIUzI1NiJ9');
+    expect(sanitizeSafeIdentifier('id\nwith\u0000ctrl sk-1234567890abcdef')).not.toContain('\n');
+    expect(sanitizeSafeIdentifier('id\nwith\u0000ctrl sk-1234567890abcdef')).not.toContain('sk-1234567890abcdef');
+  });
+
+  // case: S-413.7
+  it('preserves strict chronological order for short interleaved text A -> thinking B -> text C -> tool in BaseCliAgentRunner', async () => {
+    const dir = makeTempDir();
+    const mockBin = writeExecutable(dir, 'mock-agy-order', `#!/usr/bin/env node
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', () => {});
+rl.on('close', () => {
+  console.log(JSON.stringify({ event: 'init', conversation_id: 'ord-1' }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'text A' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'ACTIVE', step_type: 'thinking', thinking_delta: 'thinking B' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 3, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'text C' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 4, state: 'DONE', step_type: 'tool', tool_name: 'read_file', tool_info: { name: 'read_file', parameters: { Path: 'a.ts' }, output: 'ok' } } }));
+  console.log(JSON.stringify({ event: 'result', result: { conversation_id: 'ord-1', status: 'SUCCESS', response: 'text C' } }));
+});
+`);
+
+    const events: AgentEvent[] = [];
+    const runner = new AgyCliRunner({
+      sessionId: 's-ord2', runId: 'r-ord2', tenantId: 't1', projectId: 'p1', userId: 'u1',
+      workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
+      toolPolicyMode: 'full', accessProfileId: 'all', policyRevision: 1, binaryPath: mockBin,
+      onEvent: (ev) => events.push(ev),
+    });
+    const res = await runner.execute('Order');
+    expect(res.success).toBe(true);
+    const trace = events
+      .filter((e) => e.type === 'llm:stream' || e.type === 'thinking:chunk' || e.type === 'tool:start')
+      .map((e) => e.type === 'llm:stream'
+        ? `text:${(e.data as { chunk: string }).chunk}`
+        : e.type === 'thinking:chunk'
+          ? `think:${(e.data as { content: string }).content}`
+          : `tool:${(e.data as { toolName: string }).toolName}`);
+    expect(trace).toEqual(['text:text A', 'think:thinking B', 'text:text C', 'tool:read_file']);
+  });
+
+  // case: S-413.7
+  it('redacts secrets split across interleaved text -> thinking -> text mode switches', async () => {
+    const dir = makeTempDir();
+    const mockBin = writeExecutable(dir, 'mock-agy-split-mode', `#!/usr/bin/env node
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', () => {});
+rl.on('close', () => {
+  console.log(JSON.stringify({ event: 'init', conversation_id: 'split-mode-1' }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'kbl_pat_' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'ACTIVE', step_type: 'thinking', thinking_delta: 'checking token' } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 3, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'abcdefgh12345678 done' } }));
+  console.log(JSON.stringify({ event: 'result', result: { conversation_id: 'split-mode-1', status: 'SUCCESS', response: 'done' } }));
+});
+`);
+
+    const events: AgentEvent[] = [];
+    const runner = new AgyCliRunner({
+      sessionId: 's-split-m', runId: 'r-split-m', tenantId: 't1', projectId: 'p1', userId: 'u1',
+      workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
+      toolPolicyMode: 'full', accessProfileId: 'all', policyRevision: 1, binaryPath: mockBin,
+      onEvent: (ev) => events.push(ev),
+    });
+    const res = await runner.execute('Split secret across mode switch');
+    expect(res.success).toBe(true);
+    const streamed = events
+      .filter((e) => e.type === 'llm:stream')
+      .map((e) => String((e.data as { chunk: string }).chunk))
+      .join('');
+    expect(streamed).not.toContain('kbl_pat_');
+    expect(streamed).not.toContain('abcdefgh12345678');
+    expect(streamed).toContain('[REDACTED]');
+
+    // Verify intermediate KB Labs prefixes (`kbl_`, `kbl_pa`), delimiter-prefixed tokens, and ordinary word endings (`task`)
+    const { StreamingSecretRedactor } = await import('../../src/backends/redactor.js');
+    for (const [a, b, expected] of [
+      ['kbl_', 'pat_abcdefgh12345678 done', '[REDACTED] done'],
+      ['kbl_pa', 't_abcdefgh12345678 done', '[REDACTED] done'],
+      ['kbl_pat_', 'abcdefgh12345678 done', '[REDACTED] done'],
+      ['token=kbl', '_pat_abcdefgh12345678 done', 'token=[REDACTED] done'],
+      ['token=kbl_pa', 't_abcdefgh12345678 done', 'token=[REDACTED] done'],
+      ['url/kbr', 't_abcdefgh12345678 done', 'url/[REDACTED] done'],
+      ['auth=sk', '-1234567890abcdef done', 'auth=[REDACTED] done'],
+    ] as const) {
+      const r = new StreamingSecretRedactor();
+      const first = r.push(a) + r.flushIfSafe();
+      const second = r.push(b) + r.flush();
+      expect(first).toBe('');
+      expect(second).toBe(expected);
+    }
+    const prose = new StreamingSecretRedactor();
+    expect(prose.push('Finish task') + prose.flushIfSafe()).toBe('Finish task');
+  });
 });

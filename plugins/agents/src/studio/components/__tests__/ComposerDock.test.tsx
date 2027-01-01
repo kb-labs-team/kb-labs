@@ -159,4 +159,51 @@ describe('ComposerDock', () => {
     expect(screen.getByText('ERROR: hardcoded hex fallback')).toBeInTheDocument();
     expect(screen.queryByText('UX Auditor')).toBeNull();
   });
+
+  // case: S-413.7
+  it('excludes the parent conversation root run from swarm counts when external subagents are present', () => {
+    const turn: Turn = {
+      id: 'turn-parent',
+      type: 'assistant',
+      sequence: 2,
+      startedAt: stamp,
+      completedAt: stamp,
+      status: 'completed',
+      metadata: { agentId: 'agy-cli', runId: 'run-parent' },
+      steps: [{
+        type: 'subagent',
+        id: 'agy-sub-5-0',
+        turnId: 'sub-conv-9',
+        timestamp: stamp,
+        agentName: 'Root Package Inspector',
+        task: 'Read package.json',
+        status: 'completed',
+        external: true,
+      }],
+    };
+    const runTree: RunTreeNode[] = [
+      {
+        id: 'run-parent',
+        task: 'Parent prompt',
+        status: 'completed',
+        startedAt: stamp,
+        completedAt: stamp,
+        children: [],
+      },
+      {
+        id: 'agy-cli',
+        task: 'Parent prompt via agentId',
+        status: 'completed',
+        startedAt: stamp,
+        completedAt: stamp,
+        children: [],
+      },
+    ];
+
+    const wave = extractSwarmDockWave([turn], runTree);
+    expect(wave.total).toBe(1);
+    expect(wave.completed).toBe(1);
+    expect(wave.items.map((item) => item.runId)).toEqual(['sub-conv-9']);
+    expect(wave.items.some((item) => item.runId === 'run-parent' || item.runId === 'agy-cli')).toBe(false);
+  });
 });

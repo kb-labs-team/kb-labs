@@ -5,6 +5,7 @@
 
 import type {
   AgentEvent,
+  SubAgentStep,
   ToolEndEvent,
   Turn,
   ThinkingStep,
@@ -178,12 +179,17 @@ export class TurnAssembler {
       case 'tool:start':
       case 'tool:end':
       case 'tool:error':
+      case 'subtask:start':
+      case 'subtask:end':
       case 'status:change':
       case 'thinking:start':
       case 'thinking:chunk':
       case 'thinking:end':
-        // Associate with current turn (assume belongs to most recent active turn)
-        // In production, this should use event.metadata.turnId or similar
+        if (event.runId) {
+          const expectedTurnId = `turn-${event.runId}-assistant`;
+          return this.activeTurns.has(expectedTurnId) ? expectedTurnId : null;
+        }
+        // Fallback strictly for legacy events without an explicit runId.
         const activeTurnIds = Array.from(this.activeTurns.keys());
         return activeTurnIds[activeTurnIds.length - 1] ?? null;
 
@@ -312,6 +318,9 @@ export class TurnAssembler {
       }
       case 'thinking:start':
       case 'thinking:chunk': {
+        this.streamingSteps.delete(turnId);
+        this.streamContent.delete(turnId);
+        this.ordinaryStreams.delete(turnId);
         // Find or create thinking step
         const lastStep = turn.steps[turn.steps.length - 1];
         const content = (event.data?.content as string) ?? '';
@@ -331,6 +340,93 @@ export class TurnAssembler {
           turn.steps.push(step);
           return true;
         }
+      }
+
+      case 'thinking:end': {
+        const content = typeof event.data?.content === 'string' ? event.data.content : '';
+        if (!content) {
+          return false;
+        }
+        const lastStep = turn.steps[turn.steps.length - 1];
+        if (lastStep?.type === 'thinking' && lastStep.content === content) {
+          return false;
+        }
+        if (lastStep?.type === 'thinking') {
+          lastStep.content += content;
+        } else {
+          turn.steps.push({
+            type: 'thinking',
+            id: `step-${turn.steps.length + 1}`,
+            timestamp: event.timestamp,
+            content,
+          });
+        }
+        return true;
+      }
+
+      case 'subtask:start': {
+        this.streamingSteps.delete(turnId);
+        this.streamContent.delete(turnId);
+        this.ordinaryStreams.delete(turnId);
+        const id = event.data.subtaskId || `subagent-${turn.steps.length + 1}`;
+        const existing = turn.steps.find((s): s is SubAgentStep => s.type === 'subagent' && s.id === id);
+        if (existing) {
+          if (event.data.agentName?.trim()) {
+            existing.agentName = event.data.agentName.trim();
+          }
+          if (event.data.description) {
+            existing.task = event.data.description;
+          }
+          if (event.data.turnId) {
+            existing.turnId = event.data.turnId;
+          }
+          if (event.data.external !== undefined) {
+            existing.external = event.data.external;
+          }
+          existing.status = 'running';
+          return true;
+        }
+        const step: SubAgentStep = {
+          type: 'subagent',
+          id,
+          timestamp: event.timestamp,
+          turnId: event.data.turnId ?? id,
+          agentName: event.data.agentName?.trim() || event.data.agentType?.trim() || 'Subagent',
+          task: event.data.description,
+          status: 'running',
+          ...(event.data.external ? { external: true } : {}),
+        };
+        turn.steps.push(step);
+        return true;
+      }
+
+      case 'subtask:end': {
+        let changed = false;
+        const nextStatus: SubAgentStep['status'] = event.data.success ? 'completed' : 'failed';
+        if (event.data.subtaskId === '*') {
+          for (const step of turn.steps) {
+            if (step.type === 'subagent' && step.status === 'running') {
+              step.status = nextStatus;
+              if (event.data.summary?.trim()) {
+                step.summary = event.data.summary.trim();
+              }
+              changed = true;
+            }
+          }
+          return changed;
+        }
+        const existing = turn.steps.find(
+          (s): s is SubAgentStep =>
+            s.type === 'subagent' && (s.id === event.data.subtaskId || s.turnId === event.data.subtaskId),
+        );
+        if (!existing) {
+          return false;
+        }
+        existing.status = nextStatus;
+        if (event.data.summary?.trim()) {
+          existing.summary = event.data.summary.trim();
+        }
+        return true;
       }
 
       case 'status:change': {
@@ -360,6 +456,9 @@ export class TurnAssembler {
       }
 
       case 'tool:start': {
+        this.streamingSteps.delete(turnId);
+        this.streamContent.delete(turnId);
+        this.ordinaryStreams.delete(turnId);
         const startMeta = event.data?.metadata;
         const toolCallId = event.toolCallId;
         const toolName = event.data?.toolName ?? 'unknown';
@@ -551,21 +650,31 @@ export class TurnAssembler {
         }
         // The final answer is authoritative when streamed text
         // included intermediate commentary.
-        const summary = (event.data?.summary as string | undefined)?.trim();
-        if (event.data.success && summary) {
-          const text = [...turn.steps].reverse().find((step): step is TextStep => step.type === 'text');
-          if (text && text.purpose !== 'progress') {
-            if (text.content !== summary) {
-              text.content = summary;
+        if (event.data.success === true) {
+          let reconciled = false;
+          for (const step of turn.steps) {
+            if (step.type === 'subagent' && step.status === 'running') {
+              step.status = 'completed';
+              reconciled = true;
+            }
+          }
+          const summary = (event.data?.summary as string | undefined)?.trim();
+          if (summary) {
+            const text = [...turn.steps].reverse().find((step): step is TextStep => step.type === 'text');
+            if (text && text.purpose !== 'progress') {
+              if (text.content !== summary) {
+                text.content = summary;
+                return true;
+              }
+            } else {
+              turn.steps.push({
+                type: 'text', id: `step-${turn.steps.length + 1}`,
+                timestamp: event.timestamp, content: summary, role: 'assistant',
+              });
               return true;
             }
-          } else {
-            turn.steps.push({
-              type: 'text', id: `step-${turn.steps.length + 1}`,
-              timestamp: event.timestamp, content: summary, role: 'assistant',
-            });
-            return true;
           }
+          return changed || reconciled;
         }
         return changed;
       }

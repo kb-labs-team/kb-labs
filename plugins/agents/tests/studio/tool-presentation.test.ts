@@ -266,4 +266,68 @@ describe('tool-presentation', () => {
       { label: 'Verify screenshots', status: 'pending' },
     ]);
   });
+
+  // case: S-413.7
+  it('normalizes vendor tool families (AGY, Codex, Claude) to uniform icons, labels, clustering, and PascalCase metadata', () => {
+    const registered = loadRegisteredStudioIcons();
+    const vendorTools = [
+      'read_file', 'Read',
+      'write_file', 'Write',
+      'edit_file', 'Edit', 'multi_replace_file_content', 'file_change',
+      'list_dir', 'LS',
+      'find_by_name', 'Glob', 'Grep',
+      'search_web', 'web_search', 'WebSearch',
+      'read_url_content', 'web_fetch', 'WebFetch',
+      'browser_subagent', 'open_browser_url',
+      'run_command', 'run_workflow', 'invoke_subagent',
+    ];
+    for (const tool of vendorTools) {
+      const icon = toolIconName(tool);
+      expect(registered.has(icon), `Missing Studio icon "${icon}" for vendor tool "${tool}"`).toBe(true);
+    }
+
+    expect(formatToolName('Read', t)).toBe('Read');
+    expect(formatToolName('Write', t)).toBe('Write');
+    expect(formatToolName('file_change', t)).toBe('Edit');
+    expect(formatToolName('list_dir', t)).toBe('List files');
+    expect(formatToolName('LS', t)).toBe('List files');
+    expect(formatToolName('find_by_name', t)).toBe('Glob');
+    expect(formatToolName('search_web', t)).toBe('Web search');
+    expect(formatToolName('WebSearch', t)).toBe('Web search');
+    expect(formatToolName('read_url_content', t)).toBe('Web fetch');
+    expect(formatToolName('WebFetch', t)).toBe('Web fetch');
+    expect(formatToolName('browser_subagent', t)).toBe('Browser');
+    expect(formatToolName('run_workflow', t)).toBe('Workflow');
+    expect(formatToolName('invoke_subagent', t)).toBe('Subagent');
+
+    expect(toolIconName('search_web')).toBe('globe');
+    expect(toolIconName('WebFetch')).toBe('globe');
+    expect(toolIconName('file_change')).toBe('edit-3');
+    expect(toolIconName('list_dir')).toBe('folder-open');
+    expect(toolIconName('browser_subagent')).toBe('monitor');
+    expect(isWriteLikeTool('file_change')).toBe(true);
+    expect(isWriteLikeTool('multi_replace_file_content')).toBe(true);
+    expect(isReadExplorationTool('list_dir')).toBe(true);
+    expect(isReadExplorationTool('search_web')).toBe(true);
+    expect(isReadExplorationTool('Read')).toBe(true);
+
+    expect(getToolMeta(makeStep({
+      toolName: 'read_file',
+      input: { Path: '/repo/src/index.ts', StartLine: 5, EndLine: 25 },
+    }), t)).toEqual({
+      summary: 'index.ts',
+      filePath: '/repo/src/index.ts',
+      badge: 'L5–25',
+    });
+    expect(getToolMeta(makeStep({
+      toolName: 'run_command',
+      input: { CommandLine: 'pnpm test' },
+    }), t)).toEqual({
+      summary: 'pnpm test',
+    });
+    expect(getToolMeta(makeStep({
+      toolName: 'fs_patch',
+      input: { path: 'src/a.ts', files: ['src/a.ts', 'src/b.ts'] },
+    }), t)).toMatchObject({ summary: 'a.ts', filePath: 'src/a.ts' });
+  });
 });

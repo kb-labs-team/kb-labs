@@ -11,7 +11,8 @@ import { toolCallTouchesBuildManifest } from '../core/tools/safe-commands.js';
 import { authorizeTool } from '../core/tools/tool-authority.js';
 import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
 import { buildCliAllowedEnv } from './env-allowlist.js';
-import { redactSecrets } from './redactor.js';
+import { sanitizeSafeIdentifier, sanitizeToolMetadata } from './base-cli-runner.js';
+import { StreamingSecretRedactor, redactSecrets } from './redactor.js';
 import type { CliRunnerConfig } from './types.js';
 
 // Do not expose delegation, settings, credentials or implicit vendor tools.
@@ -84,6 +85,28 @@ export async function runIsolatedTurn(
   const fileChanges: NonNullable<TaskResult['fileChanges']> = [];
   const filesRead = new Set<string>();
   const calls = new Set<string>();
+  const streamedReasoningItems = new Set<string>();
+  const streamRedactor = new StreamingSecretRedactor();
+  const thinkingRedactor = new StreamingSecretRedactor();
+  let lastStreamKind: 'text' | 'thinking' | null = null;
+  const flushStream = () => {
+    const safe = streamRedactor.flush();
+    if (safe) { emit?.({ ...event(), type: 'llm:stream', data: { chunk: safe } }); }
+  };
+  const flushThinking = () => {
+    const safe = thinkingRedactor.flush();
+    if (safe) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: safe } }); }
+  };
+  const flushAllBuffers = () => {
+    if (lastStreamKind === 'thinking') {
+      flushThinking();
+      flushStream();
+    } else {
+      flushStream();
+      flushThinking();
+    }
+    lastStreamKind = null;
+  };
   const pending = new PendingOperations();
   const child = spawn(executable, ['app-server', '--listen', 'stdio://'], {
     env: buildCliAllowedEnv(process.env), cwd: config.workingDir, detached: process.platform !== 'win32',
@@ -147,7 +170,9 @@ export async function runIsolatedTurn(
         const args = input.arguments;
         const visible = Object.fromEntries(['command','path','cwd','directory'].flatMap(key =>
           typeof args[key] === 'string' ? [[key, redactSecrets(args[key]).slice(0, 1000)]] : []));
-        emit?.({ ...event(), type: 'tool:start', data: { toolName, input: visible } });
+        flushAllBuffers();
+        const safeCallId = sanitizeSafeIdentifier(input.callId);
+        emit?.({ ...event(), ...(safeCallId ? { toolCallId: safeCallId } : {}), type: 'tool:start', data: { toolName, input: visible } });
         const result = await manager.execute(toolName, args);
         if (signal.aborted || child.exitCode !== null || child.signalCode !== null) break;
         if (result.metadata?.policyDenied) { failure = result.error ?? 'Tool access denied'; }
@@ -162,7 +187,8 @@ export async function runIsolatedTurn(
           fileChanges.push(...changes);
           if (!tool.readOnly) { pending.record(tool.shortName, args, result.success, output, result.metadata); }
         }
-        emit?.({ ...event(), type: 'tool:end', data: { toolName, durationMs: Date.now() - startedTool, success: result.success, output, ...(result.metadata ? { metadata: result.metadata } : {}) } });
+        const safeMetadata = sanitizeToolMetadata(result.metadata);
+        emit?.({ ...event(), ...(safeCallId ? { toolCallId: safeCallId } : {}), type: 'tool:end', data: { toolName, durationMs: Date.now() - startedTool, success: result.success, output, ...(safeMetadata ? { metadata: safeMetadata } : {}) } });
         send({ id: msg.id, result: { success: result.success, contentItems: [{ type: 'inputText', text: output }] } });
         if (failure) break;
       } else if (msg.method && msg.id !== undefined) {
@@ -170,13 +196,40 @@ export async function runIsolatedTurn(
       } else if (thread && params.threadId === thread) {
         if (msg.method === 'thread/tokenUsage/updated') {
           counts = usage.safeParse(params.tokenUsage).data?.total ?? counts;
+        } else if (msg.method === 'item/agentMessage/delta' && turn && params.turnId === turn && typeof params.delta === 'string') {
+          if (lastStreamKind === 'thinking') { flushThinking(); }
+          lastStreamKind = 'text';
+          const safeChunk = streamRedactor.push(params.delta);
+          if (safeChunk) { emit?.({ ...event(), type: 'llm:stream', data: { chunk: safeChunk } }); }
+        } else if ((msg.method === 'item/reasoning/summaryTextDelta' || msg.method === 'item/reasoning/textDelta') && turn && params.turnId === turn && typeof params.delta === 'string') {
+          if (lastStreamKind === 'text') { flushStream(); }
+          lastStreamKind = 'thinking';
+          if (typeof params.itemId === 'string' && params.itemId) { streamedReasoningItems.add(params.itemId); }
+          const safeThinking = thinkingRedactor.push(params.delta);
+          if (safeThinking) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: safeThinking } }); }
         } else if (msg.method === 'item/completed' && params.turnId === turn) {
           const item = object.parse(params.item);
           if (item.type === 'agentMessage' && typeof item.text === 'string' &&
               (item.phase == null || item.phase === 'final_answer')) {
             summary = redactSecrets(item.text);
+          } else if (item.type === 'reasoning') {
+            const itemId = typeof item.id === 'string' ? item.id : '';
+            if (!itemId || !streamedReasoningItems.has(itemId)) {
+              const summaryText = Array.isArray(item.summary)
+                ? item.summary.filter((s): s is string => typeof s === 'string').join('\n')
+                : typeof item.text === 'string'
+                  ? item.text
+                  : '';
+              if (summaryText) {
+                if (lastStreamKind === 'text') { flushStream(); }
+                lastStreamKind = 'thinking';
+                const safeThinking = thinkingRedactor.push(summaryText);
+                if (safeThinking) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: safeThinking } }); }
+              }
+            }
           }
         } else if (msg.method === 'turn/completed') {
+          flushAllBuffers();
           const end = object.parse(params.turn);
           if (!turn || end.id !== turn) throw new Error('Unexpected Codex turn.');
           completed = end.status === 'completed';
@@ -190,6 +243,7 @@ export async function runIsolatedTurn(
   } finally {
     clearTimeout(timer);
     lines.close();
+    flushAllBuffers();
     if (signal.aborted) failure ||= 'Run stopped.';
     if (child.exitCode === null && child.signalCode === null) terminate();
     await closed;
