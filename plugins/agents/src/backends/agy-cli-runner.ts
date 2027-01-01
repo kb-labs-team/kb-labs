@@ -450,10 +450,10 @@ export class AgyCliRunner extends BaseCliAgentRunner {
       }
 
       if (stepType === 'system_message') {
-        const senderId = typeof update.sender_conversation_id === 'string'
-          ? update.sender_conversation_id
-          : typeof update.from_conversation_id === 'string'
-            ? update.from_conversation_id
+        const senderId = typeof update.sender_conversation_id === 'string' && update.sender_conversation_id.trim()
+          ? update.sender_conversation_id.trim()
+          : typeof update.from_conversation_id === 'string' && update.from_conversation_id.trim()
+            ? update.from_conversation_id.trim()
             : undefined;
         if (senderId) {
           for (const [subId, meta] of this.activeSubagents.entries()) {
@@ -462,12 +462,14 @@ export class AgyCliRunner extends BaseCliAgentRunner {
               return { subtaskEnd: { id: subId, success: true } };
             }
           }
+          // Explicit unmatched sender ID must never close an unrelated subagent.
+          return { ignore: true };
         }
-        if (this.activeSubagents.size === 1) {
-          const [onlyId] = this.activeSubagents.keys();
-          if (onlyId) {
-            this.activeSubagents.delete(onlyId);
-            return { subtaskEnd: { id: onlyId, success: true } };
+        if (state === 'DONE' && this.activeSubagents.size === 1) {
+          const entry = this.activeSubagents.entries().next().value;
+          if (entry && entry[1].toolName === 'invoke_subagent') {
+            this.activeSubagents.delete(entry[0]);
+            return { subtaskEnd: { id: entry[0], success: true } };
           }
         }
         return { ignore: true };

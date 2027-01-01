@@ -187,11 +187,9 @@ export class TurnAssembler {
       case 'thinking:end':
         if (event.runId) {
           const expectedTurnId = `turn-${event.runId}-assistant`;
-          if (this.activeTurns.has(expectedTurnId)) {
-            return expectedTurnId;
-          }
+          return this.activeTurns.has(expectedTurnId) ? expectedTurnId : null;
         }
-        // Associate with current turn (assume belongs to most recent active turn)
+        // Fallback strictly for legacy events without an explicit runId.
         const activeTurnIds = Array.from(this.activeTurns.keys());
         return activeTurnIds[activeTurnIds.length - 1] ?? null;
 
@@ -320,11 +318,9 @@ export class TurnAssembler {
       }
       case 'thinking:start':
       case 'thinking:chunk': {
-        if (event.type === 'thinking:start') {
-          this.streamingSteps.delete(turnId);
-          this.streamContent.delete(turnId);
-          this.ordinaryStreams.delete(turnId);
-        }
+        this.streamingSteps.delete(turnId);
+        this.streamContent.delete(turnId);
+        this.ordinaryStreams.delete(turnId);
         // Find or create thinking step
         const lastStep = turn.steps[turn.steps.length - 1];
         const content = (event.data?.content as string) ?? '';

@@ -267,7 +267,7 @@ describe('tool-presentation', () => {
     ]);
   });
 
-  // case: S-492.15
+  // case: S-413.7
   it('normalizes vendor tool families (AGY, Codex, Claude) to uniform icons, labels, clustering, and PascalCase metadata', () => {
     const registered = loadRegisteredStudioIcons();
     const vendorTools = [

@@ -616,7 +616,7 @@ it('runs Codex interactive Auto (Tier 0 auto, Tier 1 session dev trust + manifes
   expect(manifestInvalidations).toBe(1);
 });
 
-// case: S-492.15
+// case: S-413.7
 it('normalizes headless Codex reasoning, MCP, file_change, web_search, todo_list, and collab subagent events into TurnAssembler', async () => {
   const { TurnAssembler } = await import('../../../src/core/planning/turn-assembler.js');
   const dir = makeTempDir('kb-codex-events-');
@@ -671,12 +671,13 @@ it('normalizes headless Codex reasoning, MCP, file_change, web_search, todo_list
 
   const subs = finalTurn!.steps.filter((s) => s.type === 'subagent');
   expect(subs).toHaveLength(1);
-  expect(subs[0]).toMatchObject({ id: 'sub-thr-1', turnId: 'sub-thr-1', agentName: 'Reviewer', status: 'completed', external: true });
+  expect(subs[0]).toMatchObject({ id: 'cb-1', turnId: 'sub-thr-1', agentName: 'Reviewer', status: 'completed', external: true });
   expect(events.some((e) => e.type === 'tool:start' && e.toolCallId === 'fc-1')).toBe(true);
 });
 
-// case: S-492.15
-it('emits streaming message deltas, reasoning deltas, and top-level toolCallId in Codex interactive mode', async () => {
+// case: S-413.7
+it('emits streaming message deltas, reasoning deltas, and top-level toolCallId in strict chronological order in Codex interactive mode', async () => {
+  const { TurnAssembler } = await import('../../../src/core/planning/turn-assembler.js');
   const dir = makeTempDir('kb-codex-int-delta-');
   const binaryPath = makeMockCliScript(dir, `
     import {createInterface} from 'node:readline';
@@ -698,12 +699,17 @@ it('emits streaming message deltas, reasoning deltas, and top-level toolCallId i
       }
     });
   `);
+  const assembler = new TurnAssembler();
   const events: AgentEvent[] = [];
+  let finalTurn: ReturnType<TurnAssembler['processEvent']> = null;
   const runner = new CodexCliRunner({
     sessionId: 's-int-d', runId: 'r-int-d', tenantId: 'local', projectId: 'p1', userId: 'op',
     workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
     toolPolicyMode: 'auto', accessProfileId: 'all', policyRevision: 1, binaryPath, timeoutMs: 5000,
-    onEvent: (ev) => events.push(ev),
+    onEvent: (ev) => {
+      events.push(ev);
+      finalTurn = assembler.processEvent(ev) ?? finalTurn;
+    },
     interactive: {
       packs: [{
         id: 'core', namespace: 'core', priority: 100, version: '1', conflictPolicy: 'error',
@@ -711,7 +717,11 @@ it('emits streaming message deltas, reasoning deltas, and top-level toolCallId i
           definition: { type: 'function', function: { name: 'fs_read', description: 'read', parameters: { type: 'object', properties: {} } } },
           capability: 'filesystem',
           readOnly: true,
-          execute: async () => ({ success: true, output: 'hello' }),
+          execute: async () => ({
+            success: true,
+            output: 'hello',
+            metadata: { summary: 'leak sk-1234567890abcdef' },
+          }),
         }],
       }],
       confirm: async () => true,
@@ -719,8 +729,78 @@ it('emits streaming message deltas, reasoning deltas, and top-level toolCallId i
   });
   const res = await runner.execute('read file');
   expect(res.success).toBe(true);
-  expect(events.some((e) => e.type === 'thinking:chunk' && String((e.data as { content?: string }).content).includes('Thinking deeply'))).toBe(true);
-  expect(events.some((e) => e.type === 'llm:stream' && String((e.data as { chunk?: string }).chunk).includes('Streamed reply'))).toBe(true);
-  expect(events.some((e) => e.type === 'tool:start' && e.toolCallId === 'call-xyz')).toBe(true);
-  expect(events.some((e) => e.type === 'tool:end' && e.toolCallId === 'call-xyz')).toBe(true);
+
+  const thinkingIdx = events.findIndex((e) => e.type === 'thinking:chunk');
+  const toolStartIdx = events.findIndex((e) => e.type === 'tool:start' && e.toolCallId === 'call-xyz');
+  const toolEndIdx = events.findIndex((e) => e.type === 'tool:end' && e.toolCallId === 'call-xyz');
+  const streamIdx = events.findIndex((e) => e.type === 'llm:stream');
+  expect(thinkingIdx).toBeGreaterThanOrEqual(0);
+  expect(toolStartIdx).toBeGreaterThan(thinkingIdx);
+  expect(toolEndIdx).toBeGreaterThan(toolStartIdx);
+  expect(streamIdx).toBeGreaterThan(toolEndIdx);
+
+  // Interactive Codex tool:end metadata must redact decoded secrets
+  const toolEnd = events[toolEndIdx];
+  expect(JSON.stringify(toolEnd?.data)).not.toContain('sk-1234567890abcdef');
+
+  // Assembled steps must keep exact chronological order: thinking -> tool_use -> text
+  expect(finalTurn?.steps.map((s) => s.type)).toEqual(['thinking', 'tool_use', 'text']);
+});
+
+// case: S-413.7
+it('deduplicates Codex spawn_agent when receiver_thread_ids arrives on item.completed and guards TurnAssembler routing & thinking order', async () => {
+  const { TurnAssembler } = await import('../../../src/core/planning/turn-assembler.js');
+  const dir = makeTempDir('kb-codex-alias-');
+  const binaryPath = makeMockCliScript(dir, `
+    import {createInterface} from 'node:readline';
+    const rl = createInterface({ input: process.stdin });
+    rl.on('line', () => {});
+    rl.on('close', () => {
+      const send = x => console.log(JSON.stringify(x));
+      send({ type: 'thread.started', thread_id: 'thr-alias' });
+      send({ type: 'turn.started' });
+      send({ type: 'item.started', item: { id: 'spawn-item-1', type: 'collab_tool_call', tool: 'spawn_agent', role: 'Auditor', prompt: 'Check types' } });
+      send({ type: 'item.completed', item: { id: 'spawn-item-1', type: 'collab_tool_call', tool: 'spawn_agent', role: 'Auditor', prompt: 'Check types', receiver_thread_ids: ['sub-thr-42'] } });
+      send({ type: 'item.completed', item: { id: 'wait-1', type: 'collab_tool_call', tool: 'wait', agents_states: { 'sub-thr-42': { status: 'completed' } } } });
+      send({ type: 'item.completed', item: { id: 'msg-1', type: 'agent_message', phase: 'final_answer', text: 'Done.' } });
+      send({ type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 3 } });
+    });
+  `);
+
+  const assembler = new TurnAssembler();
+  let finalTurn: ReturnType<TurnAssembler['processEvent']> = null;
+  const runner = new CodexCliRunner({
+    sessionId: 's-alias', runId: 'r-alias', tenantId: 'local', projectId: 'p1', userId: 'op',
+    workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'plan',
+    toolPolicyMode: 'ask', accessProfileId: 'read-only', policyRevision: 1, binaryPath,
+    onEvent: (ev) => { finalTurn = assembler.processEvent(ev) ?? finalTurn; },
+  });
+  const res = await runner.execute('check');
+  expect(res.success).toBe(true);
+  const subs = finalTurn!.steps.filter((s) => s.type === 'subagent');
+  expect(subs).toHaveLength(1);
+  expect(subs[0]).toMatchObject({ id: 'spawn-item-1', turnId: 'sub-thr-42', status: 'completed', external: true });
+
+  // TurnAssembler: explicit unmatched runId must return null (never bleed into another active turn)
+  const isolated = new TurnAssembler();
+  isolated.processEvent({ type: 'agent:start', timestamp: '2027-01-01T00:00:00Z', agentId: 'a', runId: 'run-b', data: { task: 'b', tier: 'native', maxIterations: 1, toolCount: 0 } });
+  const stray = isolated.processEvent({
+    type: 'subtask:start', timestamp: '2027-01-01T00:00:01Z', agentId: 'a', runId: 'run-a-finished',
+    data: { subtaskId: 'stray-sub', description: 'Should be ignored', index: 0, total: 1 },
+  });
+  expect(stray).toBeNull();
+  expect(isolated.peekTurn('turn-run-b-assistant')?.steps).toHaveLength(0);
+
+  // TurnAssembler: chunk-only thinking transition must preserve preceding text step chronologically
+  const ordered = new TurnAssembler();
+  ordered.processEvent({ type: 'agent:start', timestamp: '2027-01-01T00:00:00Z', agentId: 'a', runId: 'run-ord', data: { task: 't', tier: 'native', maxIterations: 1, toolCount: 0 } });
+  ordered.processEvent({ type: 'llm:stream', timestamp: '2027-01-01T00:00:01Z', agentId: 'a', runId: 'run-ord', data: { chunk: 'before' } });
+  ordered.processEvent({ type: 'thinking:chunk', timestamp: '2027-01-01T00:00:02Z', agentId: 'a', runId: 'run-ord', data: { content: 'reason' } });
+  ordered.processEvent({ type: 'llm:stream', timestamp: '2027-01-01T00:00:03Z', agentId: 'a', runId: 'run-ord', data: { chunk: 'after' } });
+  const doneTurn = ordered.processEvent({ type: 'agent:end', timestamp: '2027-01-01T00:00:04Z', agentId: 'a', runId: 'run-ord', data: { success: true, summary: 'after', iterations: 1, tokensUsed: 1, durationMs: 1, filesCreated: [], filesModified: [] } });
+  expect(doneTurn?.steps.map((s) => s.type === 'text' ? `text:${s.content}` : `${s.type}:${'content' in s ? s.content : ''}`)).toEqual([
+    'text:before',
+    'thinking:reason',
+    'text:after',
+  ]);
 });

@@ -8,7 +8,7 @@ class TestableClaudeRunner extends ClaudeCodeCliRunner {
     return this.buildArgs(options);
   }
 
-  exposeParseJsonLine(line: string): ParsedVendorEvent | null {
+  exposeParseJsonLine(line: string): ParsedVendorEvent | ParsedVendorEvent[] | null {
     return this.parseJsonLine(line);
   }
 }
@@ -121,7 +121,7 @@ describe('ClaudeCodeCliRunner', () => {
     expect(runner.exposeParseJsonLine(JSON.stringify({ type: 'rate_limit_event' }))).toEqual({ ignore: true });
   });
 
-  // case: S-492.15
+  // case: S-413.7
   it('correlates multi-block tool_use, MCP calls, Agent subagents, tool_result, and task notifications into TurnAssembler', async () => {
     const { TurnAssembler } = await import('../../src/core/planning/turn-assembler.js');
     const runner = makeRunner();
@@ -211,5 +211,36 @@ describe('ClaudeCodeCliRunner', () => {
     expect(subs).toHaveLength(2);
     expect(subs[0]).toMatchObject({ id: 'sub-1', agentName: 'Explore', status: 'completed', summary: 'Found src/index.ts', external: true });
     expect(subs[1]).toMatchObject({ id: 'bg-1', status: 'completed', summary: 'All green', external: true });
+  });
+
+  // case: S-413.7
+  it('preserves active tool correlation and emits task_started/task_notification even when session_id is present', () => {
+    const runner = makeRunner();
+    expect(runner.exposeParseJsonLine(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'cs-init' }))).toEqual({
+      vendorSessionId: 'cs-init',
+    });
+    const start = runner.exposeParseJsonLine(JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', id: 'tu-keep', name: 'Read', input: { file_path: 'a.ts' } }] },
+    }));
+    expect(start).toMatchObject({ toolStart: { id: 'tu-keep', name: 'Read' } });
+
+    // Task lifecycle system messages carrying session_id must NOT be discarded or wipe activeTools
+    const taskStart = runner.exposeParseJsonLine(JSON.stringify({
+      type: 'system', subtype: 'task_started', session_id: 'cs-init', task_id: 'tk-1', description: 'Scan files',
+    }));
+    expect(taskStart).toMatchObject({ subtaskStart: { id: 'tk-1', external: true } });
+
+    const taskEnd = runner.exposeParseJsonLine(JSON.stringify({
+      type: 'system', subtype: 'task_notification', session_id: 'cs-init', task_id: 'tk-1', status: 'completed', summary: 'Done',
+    }));
+    expect(taskEnd).toMatchObject({ subtaskEnd: { id: 'tk-1', success: true, summary: 'Done' } });
+
+    // Preceding tool_use correlation must still resolve cleanly to Read
+    const end = runner.exposeParseJsonLine(JSON.stringify({
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'tu-keep', content: 'ok' }] },
+    }));
+    expect(end).toMatchObject({ toolEnd: { id: 'tu-keep', name: 'Read', output: 'ok', success: true } });
   });
 });

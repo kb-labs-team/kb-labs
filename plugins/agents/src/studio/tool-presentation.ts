@@ -169,7 +169,7 @@ const EXPLORATION_SKILL_TOOLS = new Set([
   'skill read',
 ]);
 
-function normalizeToolName(name: string): string {
+export function normalizeToolName(name: string): string {
   return name
     .trim()
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')

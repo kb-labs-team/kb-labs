@@ -158,7 +158,11 @@ export class CodexCliRunner extends BaseCliAgentRunner {
           const receiverId = Array.isArray(item.receiver_thread_ids) && typeof item.receiver_thread_ids[0] === 'string'
             ? item.receiver_thread_ids[0]
             : undefined;
-          const subId = receiverId ?? id ?? `codex-sub-${this.collabAgents.size + 1}`;
+          const existingAlias = (id ? this.collabAgents.get(id) : undefined)
+            ?? (receiverId ? this.collabAgents.get(receiverId) : undefined);
+          const subId = existingAlias ?? id ?? receiverId ?? `codex-sub-${this.collabAgents.size + 1}`;
+          if (id) { this.collabAgents.set(id, subId); }
+          if (receiverId) { this.collabAgents.set(receiverId, subId); }
           this.collabAgents.set(subId, subId);
           return {
             subtaskStart: {
@@ -291,9 +295,13 @@ export class CodexCliRunner extends BaseCliAgentRunner {
           const receiverId = Array.isArray(item.receiver_thread_ids) && typeof item.receiver_thread_ids[0] === 'string'
             ? item.receiver_thread_ids[0]
             : undefined;
-          const subId = receiverId ?? id ?? 'codex-sub';
+          const existingAlias = (id ? this.collabAgents.get(id) : undefined)
+            ?? (receiverId ? this.collabAgents.get(receiverId) : undefined);
+          const subId = existingAlias ?? id ?? receiverId ?? 'codex-sub';
           const events: ParsedVendorEvent[] = [];
-          if (!this.collabAgents.has(subId)) {
+          if (!existingAlias || (receiverId && !this.collabAgents.has(receiverId))) {
+            if (id) { this.collabAgents.set(id, subId); }
+            if (receiverId) { this.collabAgents.set(receiverId, subId); }
             this.collabAgents.set(subId, subId);
             events.push({
               subtaskStart: {
@@ -307,6 +315,8 @@ export class CodexCliRunner extends BaseCliAgentRunner {
           }
           if (item.status === 'failed') {
             this.collabAgents.delete(subId);
+            if (id) { this.collabAgents.delete(id); }
+            if (receiverId) { this.collabAgents.delete(receiverId); }
             events.push({ subtaskEnd: { id: subId, success: false } });
           }
           return events.length === 1 ? events[0]! : events.length > 1 ? events : { ignore: true };
@@ -320,8 +330,10 @@ export class CodexCliRunner extends BaseCliAgentRunner {
                 ? String((rawState as Record<string, unknown>).status)
                 : '';
             if (stateStr === 'completed' || stateStr === 'errored' || stateStr === 'failed') {
+              const canonicalId = this.collabAgents.get(agentId) ?? agentId;
               this.collabAgents.delete(agentId);
-              events.push({ subtaskEnd: { id: agentId, success: stateStr === 'completed' } });
+              this.collabAgents.delete(canonicalId);
+              events.push({ subtaskEnd: { id: canonicalId, success: stateStr === 'completed' } });
             }
           }
           return events.length === 1 ? events[0]! : events.length > 1 ? events : { ignore: true };

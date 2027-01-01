@@ -96,10 +96,6 @@ export class ClaudeCodeCliRunner extends BaseCliAgentRunner {
     }
 
     if (parsed.type === 'system') {
-      if (typeof parsed.session_id === 'string') {
-        this.activeTools.clear();
-        return { vendorSessionId: parsed.session_id };
-      }
       if (parsed.subtype === 'task_started' && typeof parsed.task_id === 'string') {
         const desc = typeof parsed.description === 'string' && parsed.description.trim()
           ? parsed.description.trim()
@@ -121,6 +117,10 @@ export class ClaudeCodeCliRunner extends BaseCliAgentRunner {
             ...(typeof parsed.summary === 'string' && parsed.summary.trim() ? { summary: parsed.summary.trim() } : {}),
           },
         };
+      }
+      if ((!parsed.subtype || parsed.subtype === 'init') && typeof parsed.session_id === 'string') {
+        this.activeTools.clear();
+        return { vendorSessionId: parsed.session_id };
       }
       return { ignore: true };
     }

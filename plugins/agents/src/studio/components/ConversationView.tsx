@@ -20,6 +20,7 @@ import {
   isPolicyDenial,
   isVerificationTool,
   isWriteLikeTool,
+  normalizeToolName,
   summarizeToolLabels,
   toolIconName,
   type AskUserItem,
@@ -872,7 +873,7 @@ function safeFileBasename(step: ToolUseStep): string | undefined {
   return safe ? basename : undefined;
 }
 
-function actionLabel(step: TurnStep, t: TranslateFn, completed = false): string {
+export function actionLabel(step: TurnStep, t: TranslateFn, completed = false): string {
   if (step.type === 'subagent') { return t('conversation.waitingAgent', undefined, 'Waiting for agent…'); }
   if (step.type !== 'tool_use') { return t('conversation.thinking', undefined, 'Thinking…'); }
   const mcp = mcpPresentation(step);
@@ -880,7 +881,7 @@ function actionLabel(step: TurnStep, t: TranslateFn, completed = false): string 
     const label = [localizeMcpLabel(t, mcp.action), mcp.server].filter(Boolean).join(' · ');
     return completed ? label : label + '…';
   }
-  const name = step.toolName.trim().toLowerCase().replace(/[: -]/g, '_');
+  const name = normalizeToolName(step.toolName).replace(/ /g, '_');
   if (['fs_read', 'read_file', 'read'].includes(name)) {
     const basename = safeFileBasename(step);
     if (completed) {

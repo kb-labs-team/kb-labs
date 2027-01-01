@@ -157,31 +157,54 @@ export interface ParsedVendorEvent {
 
 const MAX_TOOL_INPUT_DEPTH = 3;
 const MAX_TOOL_INPUT_KEYS = 20;
+const MAX_TOOL_INPUT_KEY_LEN = 128;
 const MAX_TOOL_INPUT_STR = 1_000;
+const MAX_TOOL_INPUT_TOTAL_CHARS = 8_000;
 const MAX_TOOL_OUTPUT_STR = 24_000;
 const MAX_SUBTASK_TEXT_STR = 1_000;
+const MAX_SAFE_ID_LEN = 128;
 
-function sanitizeToolValue(value: unknown, depth: number): unknown {
+export function sanitizeSafeIdentifier(raw: string | undefined, maxLen = MAX_SAFE_ID_LEN): string | undefined {
+  if (typeof raw !== 'string') { return undefined; }
+  const cleaned = redactSecrets(raw).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, maxLen);
+  return cleaned || undefined;
+}
+
+function sanitizeToolValue(value: unknown, depth: number, budget: { remaining: number }): unknown {
+  if (budget.remaining <= 0) { return undefined; }
   if (typeof value === 'string') {
-    return redactSecrets(value).slice(0, MAX_TOOL_INPUT_STR);
+    const cap = Math.min(MAX_TOOL_INPUT_STR, budget.remaining);
+    const cleaned = redactSecrets(value).slice(0, cap);
+    budget.remaining -= cleaned.length;
+    return cleaned;
   }
   if (value === null || typeof value === 'number' || typeof value === 'boolean') {
+    budget.remaining -= 8;
     return value;
   }
   if (depth >= MAX_TOOL_INPUT_DEPTH) {
     return undefined;
   }
   if (Array.isArray(value)) {
-    return value.slice(0, MAX_TOOL_INPUT_KEYS).map((item) => sanitizeToolValue(item, depth + 1)).filter((item) => item !== undefined);
+    const arr: unknown[] = [];
+    for (const item of value.slice(0, MAX_TOOL_INPUT_KEYS)) {
+      if (budget.remaining <= 0) { break; }
+      const sanitized = sanitizeToolValue(item, depth + 1, budget);
+      if (sanitized !== undefined) { arr.push(sanitized); }
+    }
+    return arr;
   }
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {};
     let count = 0;
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (count >= MAX_TOOL_INPUT_KEYS) { break; }
-      const sanitized = sanitizeToolValue(v, depth + 1);
+    for (const [rawKey, v] of Object.entries(value as Record<string, unknown>)) {
+      if (count >= MAX_TOOL_INPUT_KEYS || budget.remaining <= 0) { break; }
+      const safeKey = redactSecrets(rawKey).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, MAX_TOOL_INPUT_KEY_LEN);
+      if (!safeKey || safeKey === '__proto__' || safeKey === 'constructor' || safeKey === 'prototype') { continue; }
+      budget.remaining -= safeKey.length;
+      const sanitized = sanitizeToolValue(v, depth + 1, budget);
       if (sanitized !== undefined) {
-        out[k] = sanitized;
+        out[safeKey] = sanitized;
         count++;
       }
     }
@@ -191,20 +214,45 @@ function sanitizeToolValue(value: unknown, depth: number): unknown {
 }
 
 export function sanitizeToolInput(input: Record<string, unknown>): Record<string, unknown> {
-  const result = sanitizeToolValue(input, 0);
+  const result = sanitizeToolValue(input, 0, { remaining: MAX_TOOL_INPUT_TOTAL_CHARS });
   return result && typeof result === 'object' && !Array.isArray(result) ? result as Record<string, unknown> : {};
 }
 
 export function sanitizeToolMetadata(metadata?: ToolEventMetadata): ToolEventMetadata | undefined {
-  if (!metadata) { return undefined; }
-  const out: ToolEventMetadata = { ...metadata };
-  if (typeof out.summary === 'string') { out.summary = redactSecrets(out.summary).slice(0, MAX_TOOL_INPUT_STR); }
-  if (typeof out.command === 'string') { out.command = redactSecrets(out.command).slice(0, MAX_TOOL_INPUT_STR); }
-  if (typeof out.query === 'string') { out.query = redactSecrets(out.query).slice(0, MAX_TOOL_INPUT_STR); }
-  if (typeof out.stdout === 'string') { out.stdout = redactSecrets(out.stdout).slice(0, MAX_TOOL_OUTPUT_STR); }
-  if (typeof out.stderr === 'string') { out.stderr = redactSecrets(out.stderr).slice(0, MAX_TOOL_OUTPUT_STR); }
-  if (typeof out.filePath === 'string') { out.filePath = redactSecrets(out.filePath).slice(0, MAX_TOOL_INPUT_STR); }
-  return out;
+  if (!metadata || typeof metadata !== 'object') { return undefined; }
+  const out: ToolEventMetadata = {};
+  const mcpServerId = sanitizeSafeIdentifier(metadata.mcpServerId, 128);
+  if (mcpServerId) { out.mcpServerId = mcpServerId; }
+  if (metadata.mcpOperation === 'search' || metadata.mcpOperation === 'call' || metadata.mcpOperation === 'direct') {
+    out.mcpOperation = metadata.mcpOperation;
+  }
+  if (typeof metadata.filePath === 'string') { out.filePath = redactSecrets(metadata.filePath).slice(0, MAX_TOOL_INPUT_STR); }
+  if (typeof metadata.fileContent === 'string') { out.fileContent = redactSecrets(metadata.fileContent).slice(0, MAX_TOOL_OUTPUT_STR); }
+  if (typeof metadata.diff === 'string') { out.diff = redactSecrets(metadata.diff).slice(0, MAX_TOOL_OUTPUT_STR); }
+  if (typeof metadata.oldContent === 'string') { out.oldContent = redactSecrets(metadata.oldContent).slice(0, MAX_TOOL_OUTPUT_STR); }
+  if (typeof metadata.newContent === 'string') { out.newContent = redactSecrets(metadata.newContent).slice(0, MAX_TOOL_OUTPUT_STR); }
+  if (typeof metadata.linesChanged === 'number' && Number.isFinite(metadata.linesChanged)) { out.linesChanged = metadata.linesChanged; }
+  if (typeof metadata.linesAdded === 'number' && Number.isFinite(metadata.linesAdded)) { out.linesAdded = metadata.linesAdded; }
+  if (typeof metadata.linesRemoved === 'number' && Number.isFinite(metadata.linesRemoved)) { out.linesRemoved = metadata.linesRemoved; }
+  if (typeof metadata.query === 'string') { out.query = redactSecrets(metadata.query).slice(0, MAX_TOOL_INPUT_STR); }
+  if (typeof metadata.resultCount === 'number' && Number.isFinite(metadata.resultCount)) { out.resultCount = metadata.resultCount; }
+  if (Array.isArray(metadata.results)) {
+    const safeResults = sanitizeToolValue(metadata.results, 1, { remaining: MAX_TOOL_INPUT_TOTAL_CHARS });
+    if (Array.isArray(safeResults)) { out.results = safeResults as ToolEventMetadata['results']; }
+  }
+  if (typeof metadata.confidence === 'number' && Number.isFinite(metadata.confidence)) { out.confidence = metadata.confidence; }
+  if (typeof metadata.command === 'string') { out.command = redactSecrets(metadata.command).slice(0, MAX_TOOL_INPUT_STR); }
+  if (typeof metadata.exitCode === 'number' && Number.isFinite(metadata.exitCode)) { out.exitCode = metadata.exitCode; }
+  if (typeof metadata.stdout === 'string') { out.stdout = redactSecrets(metadata.stdout).slice(0, MAX_TOOL_OUTPUT_STR); }
+  if (typeof metadata.stderr === 'string') { out.stderr = redactSecrets(metadata.stderr).slice(0, MAX_TOOL_OUTPUT_STR); }
+  if (typeof metadata.summary === 'string') { out.summary = redactSecrets(metadata.summary).slice(0, MAX_TOOL_INPUT_STR); }
+  if (metadata.uiHint === 'code' || metadata.uiHint === 'diff' || metadata.uiHint === 'table' || metadata.uiHint === 'json' || metadata.uiHint === 'markdown' || metadata.uiHint === 'plain') {
+    out.uiHint = metadata.uiHint;
+  }
+  if (metadata.structured && typeof metadata.structured === 'object' && !Array.isArray(metadata.structured)) {
+    out.structured = sanitizeToolInput(metadata.structured);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export abstract class BaseCliAgentRunner implements IAgentRunner {
@@ -375,40 +423,49 @@ export abstract class BaseCliAgentRunner implements IAgentRunner {
           if (parsed.toolStart) {
             flushStreamBuffers();
             const metadata = sanitizeToolMetadata(parsed.toolStart.metadata);
+            const toolName = sanitizeSafeIdentifier(parsed.toolStart.name, 160) ?? 'tool';
+            const toolCallId = sanitizeSafeIdentifier(parsed.toolStart.id);
             emit('tool:start', {
-              toolName: parsed.toolStart.name,
+              toolName,
               input: sanitizeToolInput(parsed.toolStart.input),
               ...(metadata ? { metadata } : {}),
-            }, { toolCallId: parsed.toolStart.id });
+            }, { toolCallId });
           }
           if (parsed.toolEnd) {
             flushStreamBuffers();
             const metadata = sanitizeToolMetadata(parsed.toolEnd.metadata);
+            const toolName = sanitizeSafeIdentifier(parsed.toolEnd.name, 160) ?? 'tool';
+            const toolCallId = sanitizeSafeIdentifier(parsed.toolEnd.id);
             emit('tool:end', {
-              toolName: parsed.toolEnd.name,
+              toolName,
               output: redactSecrets(parsed.toolEnd.output).slice(0, MAX_TOOL_OUTPUT_STR),
               success: parsed.toolEnd.success,
               durationMs: parsed.toolEnd.durationMs ?? 0,
               ...(metadata ? { metadata } : {}),
-            }, { toolCallId: parsed.toolEnd.id });
+            }, { toolCallId });
           }
           if (parsed.subtaskStart) {
             flushStreamBuffers();
+            const subtaskId = sanitizeSafeIdentifier(parsed.subtaskStart.id) ?? 'subagent';
+            const agentName = sanitizeSafeIdentifier(parsed.subtaskStart.agentName, 120);
+            const agentType = sanitizeSafeIdentifier(parsed.subtaskStart.agentType, 80);
+            const turnId = sanitizeSafeIdentifier(parsed.subtaskStart.turnId);
             emit('subtask:start', {
-              subtaskId: parsed.subtaskStart.id,
+              subtaskId,
               description: redactSecrets(parsed.subtaskStart.description).slice(0, MAX_SUBTASK_TEXT_STR),
               index: 0,
               total: 1,
-              ...(parsed.subtaskStart.agentName ? { agentName: redactSecrets(parsed.subtaskStart.agentName).slice(0, 120) } : {}),
-              ...(parsed.subtaskStart.agentType ? { agentType: parsed.subtaskStart.agentType } : {}),
-              ...(parsed.subtaskStart.turnId ? { turnId: parsed.subtaskStart.turnId } : {}),
+              ...(agentName ? { agentName } : {}),
+              ...(agentType ? { agentType } : {}),
+              ...(turnId ? { turnId } : {}),
               external: parsed.subtaskStart.external ?? true,
             });
           }
           if (parsed.subtaskEnd) {
             flushStreamBuffers();
+            const subtaskId = sanitizeSafeIdentifier(parsed.subtaskEnd.id) ?? 'subagent';
             emit('subtask:end', {
-              subtaskId: parsed.subtaskEnd.id,
+              subtaskId,
               success: parsed.subtaskEnd.success,
               ...(parsed.subtaskEnd.summary ? { summary: redactSecrets(parsed.subtaskEnd.summary).slice(0, MAX_SUBTASK_TEXT_STR) } : {}),
             });

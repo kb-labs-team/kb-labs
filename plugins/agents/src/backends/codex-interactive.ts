@@ -11,6 +11,7 @@ import { toolCallTouchesBuildManifest } from '../core/tools/safe-commands.js';
 import { authorizeTool } from '../core/tools/tool-authority.js';
 import { saveContextSnapshot } from '../core/planning/context-snapshot.js';
 import { buildCliAllowedEnv } from './env-allowlist.js';
+import { sanitizeToolMetadata } from './base-cli-runner.js';
 import { StreamingSecretRedactor, redactSecrets } from './redactor.js';
 import type { CliRunnerConfig } from './types.js';
 
@@ -87,6 +88,25 @@ export async function runIsolatedTurn(
   const streamedReasoningItems = new Set<string>();
   const streamRedactor = new StreamingSecretRedactor();
   const thinkingRedactor = new StreamingSecretRedactor();
+  let lastStreamKind: 'text' | 'thinking' | null = null;
+  const flushStream = () => {
+    const safe = streamRedactor.flush();
+    if (safe) { emit?.({ ...event(), type: 'llm:stream', data: { chunk: safe } }); }
+  };
+  const flushThinking = () => {
+    const safe = thinkingRedactor.flush();
+    if (safe) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: safe } }); }
+  };
+  const flushAllBuffers = () => {
+    if (lastStreamKind === 'thinking') {
+      flushThinking();
+      flushStream();
+    } else {
+      flushStream();
+      flushThinking();
+    }
+    lastStreamKind = null;
+  };
   const pending = new PendingOperations();
   const child = spawn(executable, ['app-server', '--listen', 'stdio://'], {
     env: buildCliAllowedEnv(process.env), cwd: config.workingDir, detached: process.platform !== 'win32',
@@ -150,6 +170,7 @@ export async function runIsolatedTurn(
         const args = input.arguments;
         const visible = Object.fromEntries(['command','path','cwd','directory'].flatMap(key =>
           typeof args[key] === 'string' ? [[key, redactSecrets(args[key]).slice(0, 1000)]] : []));
+        flushAllBuffers();
         emit?.({ ...event(), toolCallId: input.callId, type: 'tool:start', data: { toolName, input: visible } });
         const result = await manager.execute(toolName, args);
         if (signal.aborted || child.exitCode !== null || child.signalCode !== null) break;
@@ -165,7 +186,8 @@ export async function runIsolatedTurn(
           fileChanges.push(...changes);
           if (!tool.readOnly) { pending.record(tool.shortName, args, result.success, output, result.metadata); }
         }
-        emit?.({ ...event(), toolCallId: input.callId, type: 'tool:end', data: { toolName, durationMs: Date.now() - startedTool, success: result.success, output, ...(result.metadata ? { metadata: result.metadata } : {}) } });
+        const safeMetadata = sanitizeToolMetadata(result.metadata);
+        emit?.({ ...event(), toolCallId: input.callId, type: 'tool:end', data: { toolName, durationMs: Date.now() - startedTool, success: result.success, output, ...(safeMetadata ? { metadata: safeMetadata } : {}) } });
         send({ id: msg.id, result: { success: result.success, contentItems: [{ type: 'inputText', text: output }] } });
         if (failure) break;
       } else if (msg.method && msg.id !== undefined) {
@@ -174,9 +196,13 @@ export async function runIsolatedTurn(
         if (msg.method === 'thread/tokenUsage/updated') {
           counts = usage.safeParse(params.tokenUsage).data?.total ?? counts;
         } else if (msg.method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
+          if (lastStreamKind === 'thinking') { flushThinking(); }
+          lastStreamKind = 'text';
           const safeChunk = streamRedactor.push(params.delta);
           if (safeChunk) { emit?.({ ...event(), type: 'llm:stream', data: { chunk: safeChunk } }); }
         } else if ((msg.method === 'item/reasoning/summaryTextDelta' || msg.method === 'item/reasoning/textDelta') && typeof params.delta === 'string') {
+          if (lastStreamKind === 'text') { flushStream(); }
+          lastStreamKind = 'thinking';
           if (typeof params.itemId === 'string' && params.itemId) { streamedReasoningItems.add(params.itemId); }
           const safeThinking = thinkingRedactor.push(params.delta);
           if (safeThinking) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: safeThinking } }); }
@@ -194,12 +220,15 @@ export async function runIsolatedTurn(
                   ? item.text
                   : '';
               if (summaryText) {
+                if (lastStreamKind === 'text') { flushStream(); }
+                lastStreamKind = 'thinking';
                 const safeThinking = thinkingRedactor.push(summaryText);
                 if (safeThinking) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: safeThinking } }); }
               }
             }
           }
         } else if (msg.method === 'turn/completed') {
+          flushAllBuffers();
           const end = object.parse(params.turn);
           if (!turn || end.id !== turn) throw new Error('Unexpected Codex turn.');
           completed = end.status === 'completed';
@@ -213,10 +242,7 @@ export async function runIsolatedTurn(
   } finally {
     clearTimeout(timer);
     lines.close();
-    const tailStream = streamRedactor.flush();
-    if (tailStream) { emit?.({ ...event(), type: 'llm:stream', data: { chunk: tailStream } }); }
-    const tailThinking = thinkingRedactor.flush();
-    if (tailThinking) { emit?.({ ...event(), type: 'thinking:chunk', data: { content: tailThinking } }); }
+    flushAllBuffers();
     if (signal.aborted) failure ||= 'Run stopped.';
     if (child.exitCode === null && child.signalCode === null) terminate();
     await closed;

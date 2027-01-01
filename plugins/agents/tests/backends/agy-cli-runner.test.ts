@@ -216,7 +216,7 @@ console.log('gemini-4-neon-high  Gemini Neon (High)');
     expect(verified.models).toEqual([{ id: 'gemini-4-neon-high', label: 'Gemini Neon (High)' }]);
   });
 
-  // case: S-492.15
+  // case: S-413.7
   it('streams orchestrator tools, MCP calls, thinking, subagents, and interleaved text into TurnAssembler with redaction', async () => {
     const { TurnAssembler } = await import('../../src/core/planning/turn-assembler.js');
     const dir = makeTempDir();
@@ -232,6 +232,8 @@ rl.on('close', () => {
   console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'tool', tool_name: 'read_file', duration_seconds: 0.42, tool_info: { name: 'read_file', parameters: { Path: '/repo/package.json' }, output: 'name: demo sk-11223344556677889900' } } }));
   console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 3, state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { ServerName: 'kb-labs', ToolName: 'logs_summary', Arguments: { limit: 5 } } } } }));
   console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 3, state: 'DONE', step_type: 'tool', tool_name: 'call_mcp_tool', duration_seconds: 0.15, tool_info: { name: 'call_mcp_tool', output: { ok: true } } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 8, state: 'ACTIVE', step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: 'false' } } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 8, state: 'ERROR', step_type: 'tool', tool_name: 'run_command', duration_seconds: 0.05, tool_info: { name: 'run_command', error: 'Boom sk-55443322110099887766' } } }));
   console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 4, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Delegating research.' } }));
   console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 5, state: 'ACTIVE', step_type: 'subagent', tool_name: 'invoke_subagent', subagent_info: { subagents: [{ type_name: 'research', role: 'Repo Scanner', initial_prompt: 'Inspect package.json' }] } } }));
   console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 5, state: 'DONE', step_type: 'subagent', tool_name: 'invoke_subagent', duration_seconds: 0.09, subagent_info: { subagents: [{ type_name: 'research', role: 'Repo Scanner', initial_prompt: 'Inspect package.json', conversation_id: 'sub-conv-9' }] } } }));
@@ -276,7 +278,7 @@ rl.on('close', () => {
     expect(thinkingSteps.map((s) => s.content).join('')).toContain('[REDACTED]');
 
     const toolSteps = finalTurn!.steps.filter((s) => s.type === 'tool_use');
-    expect(toolSteps).toHaveLength(2);
+    expect(toolSteps).toHaveLength(3);
     expect(toolSteps[0]).toMatchObject({
       toolCallId: 'agy-step-2',
       toolName: 'read_file',
@@ -294,6 +296,15 @@ rl.on('close', () => {
       durationMs: 150,
       metadata: { mcpServerId: 'kb-labs', mcpOperation: 'direct' },
     });
+    expect(toolSteps[2]).toMatchObject({
+      toolCallId: 'agy-step-8',
+      toolName: 'run_command',
+      status: 'done',
+      success: false,
+      durationMs: 50,
+    });
+    expect(String(toolSteps[2]?.output)).not.toContain('sk-55443322110099887766');
+    expect(String(toolSteps[2]?.output)).toContain('[REDACTED]');
 
     const subSteps = finalTurn!.steps.filter((s) => s.type === 'subagent');
     expect(subSteps).toHaveLength(1);
@@ -316,5 +327,59 @@ rl.on('close', () => {
     const readEnd = events.find((e) => e.type === 'tool:end' && e.toolCallId === 'agy-step-2');
     expect(readStart).toBeTruthy();
     expect(readEnd).toBeTruthy();
+  });
+
+  // case: S-413.7
+  it('never closes an active subagent on a system_message with an unmatched explicit sender ID', async () => {
+    const dir = makeTempDir();
+    const mockBin = writeExecutable(dir, 'mock-agy-sender', `#!/usr/bin/env node
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', () => {});
+rl.on('close', () => {
+  console.log(JSON.stringify({ event: 'init', conversation_id: 'orch-2' }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'DONE', step_type: 'subagent', tool_name: 'invoke_subagent', subagent_info: { subagents: [{ type_name: 'research', role: 'Scanner', initial_prompt: 'Scan', conversation_id: 'sub-expected' }] } } }));
+  console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'system_message', sender_conversation_id: 'unrelated-conv' } }));
+  console.log(JSON.stringify({ event: 'result', result: { conversation_id: 'orch-2', status: 'ERROR', error: 'Stopped before subagent replied' } }));
+});
+`);
+
+    const events: AgentEvent[] = [];
+    const runner = new AgyCliRunner({
+      sessionId: 's-snd', runId: 'r-snd', tenantId: 't1', projectId: 'p1', userId: 'u1',
+      workspaceId: 'checkout', workingDir: dir, securedMode: false, mode: 'execute',
+      toolPolicyMode: 'full', accessProfileId: 'all', policyRevision: 1, binaryPath: mockBin,
+      onEvent: (ev) => events.push(ev),
+    });
+    const res = await runner.execute('Run');
+    expect(res.success).toBe(false);
+    // Unmatched sender must NOT emit success:true; only final ERROR result closes with success:false.
+    const ends = events.filter((e) => e.type === 'subtask:end');
+    expect(ends).toHaveLength(1);
+    expect(ends[0]?.data).toMatchObject({ subtaskId: 'agy-sub-1-0', success: false });
+  });
+
+  // case: S-413.7
+  it('sanitizes decoded secrets in object keys, metadata, and oversized payloads in BaseCliAgentRunner', async () => {
+    const { sanitizeToolInput, sanitizeToolMetadata, sanitizeSafeIdentifier } = await import('../../src/backends/base-cli-runner.js');
+    const longKey = `sk-1234567890abcdef_${'k'.repeat(200)}`;
+    const safeInput = sanitizeToolInput({ [longKey]: 'val sk-abcdef1234567890' });
+    const keys = Object.keys(safeInput);
+    expect(keys).toHaveLength(1);
+    expect(keys[0]!.length).toBeLessThanOrEqual(128);
+    expect(keys[0]).not.toContain('sk-1234567890abcdef');
+    expect(String(safeInput[keys[0]!])).not.toContain('sk-abcdef1234567890');
+
+    const safeMeta = sanitizeToolMetadata({
+      mcpServerId: 'kb-sk-1234567890abcdef',
+      mcpOperation: 'direct',
+      summary: 'token sk-998877665544332211',
+      structured: { nested: 'Bearer eyJhbGciOiJIUzI1NiJ9.secret.sig' },
+    });
+    expect(safeMeta?.mcpServerId).not.toContain('sk-1234567890abcdef');
+    expect(safeMeta?.summary).not.toContain('sk-998877665544332211');
+    expect(JSON.stringify(safeMeta?.structured)).not.toContain('eyJhbGciOiJIUzI1NiJ9');
+    expect(sanitizeSafeIdentifier('id\nwith\u0000ctrl sk-1234567890abcdef')).not.toContain('\n');
+    expect(sanitizeSafeIdentifier('id\nwith\u0000ctrl sk-1234567890abcdef')).not.toContain('sk-1234567890abcdef');
   });
 });

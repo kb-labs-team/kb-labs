@@ -160,7 +160,7 @@ describe('ComposerDock', () => {
     expect(screen.queryByText('UX Auditor')).toBeNull();
   });
 
-  // case: S-492.15
+  // case: S-413.7
   it('excludes the parent conversation root run from swarm counts when external subagents are present', () => {
     const turn: Turn = {
       id: 'turn-parent',

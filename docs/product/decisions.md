@@ -2,12 +2,12 @@
 
 ## 2027-01-01
 
-### Unified external runner event normalization and honest subagent cards (`S-492.15`)
+### Unified external runner event normalization and honest subagent cards (`S-413.7`)
 
 - **Normalize thinking, tools, MCP calls, and subagents across all local CLI runners:** `BaseCliAgentRunner` supports multi-event NDJSON lines, top-level `toolCallId` correlation, cross-chunk secret redaction across thinking/tool/subagent payloads, and bounded payload sizes. `agy`, `codex` (both headless `exec --json` and interactive App Server), and `claude` map their native thinking, tool, file-change, web, plan, MCP, and subagent lifecycle events into the single `AgentEvent` contract consumed by `TurnAssembler` (`subtask:start`/`subtask:end` → `SubAgentStep`, with streamed text slots closed cleanly before interleaved tools/subagents).
 - **Uniform Tool UI/UX and zero dead inspector links for external subagents:** Studio normalizes vendor tool families (`read_file`/`Read`, `write_file`/`Write`, `edit_file`/`Edit`/`file_change`, `list_dir`/`LS`, `find_by_name`/`Glob`, `search_web`/`web_search`/`WebSearch`, `read_url_content`/`WebFetch`, `browser_*`, and `mcp.<server>.<tool>`) onto the same icons, EN/RU labels, exploration clustering, and active `ThinkingRow` verbs as Native. External CLI subagents set `SubAgentStep.external: true` so `SwarmCard` hides the dead native `Inspect run →` action while still surfacing live status in `SwarmCard` and `ComposerDock`.
 
-Cases: S-492.15. See [ADR-0075](../adr/0075-agent-ecosystem-surfaces-and-harness-onboarding.md).
+Cases: S-413.7. See [ADR-0075](../adr/0075-agent-ecosystem-surfaces-and-harness-onboarding.md).
 
 ### Agents real Auto mode, session-scoped approvals, direct-argv safety, and user-scoped grants (`S-369`, `S-413`)
 

@@ -257,7 +257,7 @@ describe('ConversationView streamed transcript rendering', () => {
     expect(expanded.getByText('warn: 2 · error: 1 · fatal: 0')).toBeTruthy();
   });
 
-  // case: S-492.15
+  // case: S-413.7
   it('hides Inspect run for external subagents, disables empty-output expansion, and shows write output fallback', () => {
     const turn = assistantTurn([
       {
@@ -308,5 +308,35 @@ describe('ConversationView streamed transcript rendering', () => {
     expect((writeBtn as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(writeBtn);
     expect(screen.getByText('update src/app.ts')).toBeTruthy();
+  });
+
+  // case: S-413.7
+  it('renders localized active and completed actionLabel verbs for camelCase vendor tools in EN and RU', async () => {
+    const { actionLabel } = await import('../ConversationView.js');
+    const enMessages = (await import('../../../../locales/en.json')).default.ui as Record<string, string>;
+    const ruMessages = (await import('../../../../locales/ru.json')).default.ui as Record<string, string>;
+    const makeT = (dict: Record<string, string>) => (key: string, _values?: Record<string, string | number>, _fallback?: string) =>
+      dict[key] ?? `__MISSING:${key}__`;
+    const tEn = makeT(enMessages);
+    const tRu = makeT(ruMessages);
+
+    const makeStep = (toolName: string) => ({
+      id: toolName, type: 'tool_use' as const, timestamp: at, toolName, input: {}, status: 'done' as const, success: true,
+    });
+
+    expect(actionLabel(makeStep('WebSearch'), tEn, false)).toBe('Searching web…');
+    expect(actionLabel(makeStep('WebSearch'), tEn, true)).toBe('Searched web');
+    expect(actionLabel(makeStep('WebSearch'), tRu, false)).toBe('Ищет в сети…');
+    expect(actionLabel(makeStep('WebSearch'), tRu, true)).toBe('Поиск в сети завершён');
+
+    expect(actionLabel(makeStep('WebFetch'), tEn, false)).toBe('Fetching page…');
+    expect(actionLabel(makeStep('WebFetch'), tEn, true)).toBe('Fetched page');
+    expect(actionLabel(makeStep('WebFetch'), tRu, false)).toBe('Открывает страницу…');
+    expect(actionLabel(makeStep('WebFetch'), tRu, true)).toBe('Страница прочитана');
+
+    expect(actionLabel(makeStep('MultiEdit'), tEn, false)).toBe('Editing files…');
+    expect(actionLabel(makeStep('MultiEdit'), tEn, true)).toBe('Edited files');
+    expect(actionLabel(makeStep('NotebookEdit'), tRu, false)).toBe('Редактирует файлы…');
+    expect(actionLabel(makeStep('NotebookEdit'), tRu, true)).toBe('Файлы изменены');
   });
 });
