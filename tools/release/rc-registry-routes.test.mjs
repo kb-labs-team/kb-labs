@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -121,6 +121,66 @@ test('KB_CANDIDATE_REGISTRY_PUBLIC_ORIGIN rewrites advertised tarball origins an
     );
     const [badCode] = await once(badOrigin, 'exit');
     assert.notEqual(badCode, 0);
+  } finally {
+    if (child) child.kill();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('candidate-package-registry emits dist-tags.canary for -canary. packages and omits it for stable-only packages', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kb-rc-dist-tags-'));
+  let child;
+  try {
+    const candidate = join(dir, 'candidate');
+    const packages = join(dir, 'packages');
+    await mkdir(candidate, { recursive: true });
+    await mkdir(packages, { recursive: true });
+    await writeFile(join(candidate, 'release-index.json'), JSON.stringify({}));
+
+    const packPkg = async (subdir, name, version, filename) => {
+      const src = join(dir, subdir, 'package');
+      await mkdir(src, { recursive: true });
+      await writeFile(join(src, 'package.json'), JSON.stringify({ name, version }));
+      execFileSync('tar', ['-czf', join(packages, filename), '-C', join(dir, subdir), 'package']);
+    };
+
+    await packPkg('canary-pkg', '@kb-labs/commit', '2.125.0-canary.abc123456', 'commit-canary.tgz');
+    await packPkg('stable-pkg', '@kb-labs/stable-only', '2.125.0', 'stable-only.tgz');
+
+    const lock = '{"lockfileVersion":"9.0","packages":{}}';
+    const manifest = '{"packages":[]}';
+    await writeFile(join(dir, 'lock'), lock);
+    await writeFile(join(dir, 'manifest'), manifest);
+
+    child = spawn(
+      process.execPath,
+      [candidateRegistryScript, packages, candidate, '0'],
+      {
+        env: {
+          ...process.env,
+          KB_CANDIDATE_OFFLINE: '1',
+          KB_OFFLINE_DIRECTORY: dir,
+          KB_OFFLINE_LOCK: join(dir, 'lock'),
+          KB_OFFLINE_LOCK_SHA256: hash(lock),
+          KB_OFFLINE_MANIFEST: join(dir, 'manifest'),
+          KB_OFFLINE_MANIFEST_SHA256: hash(manifest),
+        },
+        stdio: ['ignore', 'pipe', 'inherit'],
+      },
+    );
+    const [data] = await Promise.race([
+      once(child.stdout, 'data', { signal: AbortSignal.timeout(10000) }),
+      once(child, 'exit').then(([code, signal]) => { throw new Error('Registry exited prematurely: ' + (code ?? signal)); }),
+    ]);
+    const url = data.toString().trim();
+
+    const canaryMeta = await (await fetch(`${url}/@kb-labs%2Fcommit`)).json();
+    assert.equal(canaryMeta['dist-tags'].latest, '2.125.0-canary.abc123456');
+    assert.equal(canaryMeta['dist-tags'].canary, '2.125.0-canary.abc123456');
+
+    const stableMeta = await (await fetch(`${url}/@kb-labs%2Fstable-only`)).json();
+    assert.equal(stableMeta['dist-tags'].latest, '2.125.0');
+    assert.equal(stableMeta['dist-tags'].canary, undefined);
   } finally {
     if (child) child.kill();
     await rm(dir, { recursive: true, force: true });
