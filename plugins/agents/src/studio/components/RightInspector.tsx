@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   UIButton,
   UIDiffViewer,
   UIIcon,
   UIInput,
+  UIPopover,
   UISkeleton,
   UISkeletonDetail,
   UISurfaceSlot,
@@ -20,6 +21,14 @@ import {
   type StudioSurfaceDescriptor,
 } from '@kb-labs/sdk/studio';
 import type { InspectorTab } from '../hooks/useAgentInspector';
+import {
+  agentTabId,
+  isCoreTabId,
+  surfaceTabId,
+  type AgentTabSnapshot,
+  type CoreInspectorTabId,
+  type WorkspaceTab,
+} from '../hooks/useWorkspaceTabs';
 import type { SessionNetDiffResponse } from '../../rest/handlers/session-net-diff-handler.js';
 import type {
   ModelSettings,
@@ -31,6 +40,7 @@ import type {
 import type { ToolAccess } from './WorkspaceControls';
 import { ContextBreakdown, ContextTimeline, type ContextSnapshot, type ContextSource } from './ContextBreakdown';
 import { WorkspaceMarkdown } from './WorkspaceMarkdown';
+import { formatDockDuration } from './ComposerDock';
 import styles from './RightInspector.module.css';
 
 interface RightInspectorProps {
@@ -38,6 +48,17 @@ interface RightInspectorProps {
   activeTab: InspectorTab;
   onSelectTab: (tab: InspectorTab) => void;
   onClose: () => void;
+  // Unified browser-tab mode (optional for backwards compatibility with standalone tests)
+  tabs?: WorkspaceTab[];
+  activeTabId?: string | null;
+  onSelectTabId?: (tabId: string) => void;
+  onCloseTabId?: (tabId: string) => void;
+  onOpenCoreTab?: (tab: CoreInspectorTabId) => void;
+  onOpenAgentTab?: (agent: AgentTabSnapshot) => void;
+  onOpenSurfaceTab?: (surface: StudioSurfaceDescriptor) => void;
+  availableAgents?: AgentTabSnapshot[];
+  availableSurfaces?: StudioSurfaceDescriptor[];
+  // Domain props
   isWorktree?: boolean;
   supportsCompaction?: boolean;
   runnerLabel?: string;
@@ -105,12 +126,17 @@ function filterRunTree(nodes: RunTreeNode[] | undefined, filter: SwarmFilter): R
   });
 }
 
-function formatNodeDuration(startedAt: string, completedAt?: string): string | null {
-  if (!completedAt) { return null; }
+function parseDurationMs(startedAt: string, completedAt?: string): number | undefined {
+  if (!completedAt) { return undefined; }
   const ms = Date.parse(completedAt) - Date.parse(startedAt);
-  if (!Number.isFinite(ms) || ms < 0) { return null; }
-  if (ms >= 1000) { return `${(ms / 1000).toFixed(1)}s`; }
-  return `${Math.round(ms)}ms`;
+  return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
+}
+
+function statusIconInfo(status: AgentTabSnapshot['status']) {
+  if (status === 'failed') { return { name: 'x-circle' as const, color: 'error' as const, spin: false }; }
+  if (status === 'running') { return { name: 'loader' as const, color: 'warning' as const, spin: true }; }
+  if (status === 'interrupted') { return { name: 'alert-circle' as const, color: 'warning' as const, spin: false }; }
+  return { name: 'check-circle' as const, color: 'success' as const, spin: false };
 }
 
 function RunEvidence({ events }: { events: SessionRunDetailResponse['events'] }) {
@@ -179,8 +205,9 @@ function RunEvidence({ events }: { events: SessionRunDetailResponse['events'] })
 }
 
 /**
- * Single swarm-aware Right Inspector (`S-364.4`, `S-368.3–4`, `S-484.2`, `S-494.1–3`).
- * Replaces duplicate PlanReview, RunActivity, and ContextInspector modals.
+ * Unified browser-style tabbed Right Inspector (`S-364.4`, `S-368.3–4`, `S-484.2`, `S-494.1–3`, `S-495.2`).
+ * - Single top tab strip combining core inspector tabs, per-agent worker tabs, and plugin widget tabs.
+ * - Right utility controls: `+` open-tab menu, `↔` desktop width toggle, `×` collapse pane.
  * - `>= 1280px`: docked split pane beside transcript.
  * - `768–1279px`: opaque L3 overlay drawer.
  * - `< 768px`: bottom sheet with grab handle.
@@ -190,6 +217,15 @@ export function RightInspector({
   activeTab,
   onSelectTab,
   onClose,
+  tabs: controlledTabs,
+  activeTabId: controlledActiveTabId,
+  onSelectTabId,
+  onCloseTabId,
+  onOpenCoreTab,
+  onOpenAgentTab,
+  onOpenSurfaceTab,
+  availableAgents = [],
+  availableSurfaces = [],
   isWorktree,
   supportsCompaction = true,
   runnerLabel,
@@ -212,6 +248,11 @@ export function RightInspector({
   const { token } = useUITheme();
   const [messageApi, holder] = useUIMessage();
 
+  const browserTabMode = Array.isArray(controlledTabs);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [widthOverride, setWidthOverride] = useState<'wide' | 'compact' | null>(null);
+  const tabStripRef = useRef<HTMLDivElement>(null);
+
   const [internalRunId, setInternalRunId] = useState<string | null>(selectedRunId);
   const effectiveSelectedRunId = onSelectRunId ? selectedRunId : internalRunId;
   const setSelectedRun = (id: string | null) => {
@@ -225,37 +266,97 @@ export function RightInspector({
   const [cacheOpen, setCacheOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
 
+  const coreLabels: Record<CoreInspectorTabId, string> = {
+    changes: t('inspector.tabChanges', undefined, 'Changes'),
+    plan: t('inspector.tabPlan', undefined, 'Plan'),
+    runs: t('inspector.tabRuns', undefined, 'Runs'),
+    context: t('inspector.tabContext', undefined, 'Context'),
+  };
+
+  // Synthesize tabs in legacy standalone mode so existing tests work seamlessly.
+  const effectiveTabs: WorkspaceTab[] = useMemo(() => {
+    if (browserTabMode) { return controlledTabs!; }
+    const core: WorkspaceTab[] = [
+      { id: 'changes', kind: 'changes' },
+      { id: 'plan', kind: 'plan' },
+      { id: 'runs', kind: 'runs' },
+      { id: 'context', kind: 'context' },
+    ];
+    const surfaceTabs: WorkspaceTab[] = surfaces.map((s) => ({
+      id: surfaceTabId(s.instanceId),
+      kind: 'surface' as const,
+      instanceId: s.instanceId,
+      descriptor: s,
+    }));
+    return [...core, ...surfaceTabs];
+  }, [browserTabMode, controlledTabs, surfaces]);
+
+  const effectiveActiveTabId = useMemo(() => {
+    if (browserTabMode) {
+      return controlledActiveTabId ?? effectiveTabs[0]?.id ?? null;
+    }
+    if (activeSurfaceId) {
+      return surfaceTabId(activeSurfaceId);
+    }
+    return activeTab;
+  }, [browserTabMode, controlledActiveTabId, effectiveTabs, activeSurfaceId, activeTab]);
+
+  const activeTabObj = useMemo(
+    () => effectiveTabs.find((tab) => tab.id === effectiveActiveTabId) ?? null,
+    [effectiveTabs, effectiveActiveTabId],
+  );
+
+  const activeCoreTab: CoreInspectorTabId | null =
+    activeTabObj && isCoreTabId(activeTabObj.id) ? activeTabObj.id : null;
+  const activeAgentTab = activeTabObj?.kind === 'agent' ? activeTabObj.agent : null;
+  const activeSurface = activeTabObj?.kind === 'surface' ? activeTabObj.descriptor : null;
+  const showingSurface = activeSurface !== null;
+  const activeSurfaceKey = activeSurface?.instanceId ?? null;
+  const queriedRunId = activeAgentTab ? activeAgentTab.runId : effectiveSelectedRunId;
+
+  const isWide = widthOverride !== null ? widthOverride === 'wide' : showingSurface;
+
+  useEffect(() => {
+    const strip = tabStripRef.current;
+    if (!strip || !effectiveActiveTabId) { return; }
+    const activeEl = strip.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [effectiveActiveTabId, effectiveTabs.length]);
+
   const netDiff = useData<SessionNetDiffResponse>(
     `/v1/plugins/agents/sessions/${sessionId}/net-diff`,
-    { enabled: activeTab === 'changes', staleTime: 0 },
+    { enabled: activeCoreTab === 'changes', staleTime: 0 },
   );
   const planQuery = useData<{ plan: TaskPlan | null; revision?: string; specMarkdown?: string }>(
     `/v1/plugins/agents/sessions/${sessionId}/plan`,
-    { enabled: activeTab === 'plan', staleTime: 0 },
+    { enabled: activeCoreTab === 'plan', staleTime: 0 },
   );
   const runsQuery = useData<SessionRunsResponse>(
     `/v1/plugins/agents/sessions/${sessionId}/runs`,
-    { enabled: activeTab === 'runs', staleTime: 0 },
+    { enabled: activeCoreTab === 'runs', staleTime: 0 },
   );
   const runDetailQuery = useData<SessionRunDetailResponse>(
-    `/v1/plugins/agents/sessions/${sessionId}/runs/${effectiveSelectedRunId ?? ''}`,
-    { enabled: activeTab === 'runs' && !!effectiveSelectedRunId },
+    `/v1/plugins/agents/sessions/${sessionId}/runs/${queriedRunId ?? ''}`,
+    { enabled: (activeCoreTab === 'runs' && !!effectiveSelectedRunId) || Boolean(activeAgentTab?.runId) },
   );
+  const runDiffTargetId = runDetailQuery.data?.run.runId ?? activeAgentTab?.runId ?? '';
   const runDiffQuery = useData<{ workspaceId: string; baseCommit: string; changedFiles: string[]; diff: string }>(
-    `/v1/plugins/agents/run/${runDetailQuery.data?.run.runId ?? ''}/diff`,
-    { enabled: activeTab === 'runs' && runDiffOpen && !!runDetailQuery.data?.run.runId },
+    `/v1/plugins/agents/run/${runDiffTargetId}/diff`,
+    { enabled: (activeCoreTab === 'runs' || Boolean(activeAgentTab)) && runDiffOpen && !!runDiffTargetId },
   );
   const contextQuery = useData<ContextReportDto>(
     `/v1/plugins/agents/sessions/${sessionId}/context`,
-    { enabled: activeTab === 'context', staleTime: 0 },
+    { enabled: activeCoreTab === 'context', staleTime: 0 },
   );
   const contextSettingsQuery = useData<{ contextSettings: ContextSettingsDto }>(
     `/v1/plugins/agents/sessions/${sessionId}/context-settings`,
-    { enabled: activeTab === 'context', staleTime: 0 },
+    { enabled: activeCoreTab === 'context', staleTime: 0 },
   );
   const usageQuery = useData<{ categories: Record<'main' | 'child' | 'safety' | 'compaction', Usage>; totals: Usage }>(
     `/v1/plugins/agents/sessions/${sessionId}/usage`,
-    { enabled: activeTab === 'context' && usageOpen },
+    { enabled: activeCoreTab === 'context' && usageOpen },
   );
 
   const applyWorktree = useMutateData<void, { applied: boolean; changedFiles: string[] }>(
@@ -310,7 +411,13 @@ export function RightInspector({
     setRunDiffOpen(false);
     setCacheOpen(false);
     setUsageOpen(false);
+    setAddMenuOpen(false);
+    setWidthOverride(null);
   }, [sessionId]);
+
+  useEffect(() => {
+    setRunDiffOpen(false);
+  }, [effectiveActiveTabId]);
 
   const currentPlanRevision = planQuery.data?.revision;
   useEffect(() => {
@@ -332,16 +439,95 @@ export function RightInspector({
     }
   }, [contextQuery.data?.proposal]);
 
-  const tabs: Array<{ id: InspectorTab; label: string }> = [
-    { id: 'changes', label: t('inspector.tabChanges', undefined, 'Changes') },
-    { id: 'plan', label: t('inspector.tabPlan', undefined, 'Plan') },
-    { id: 'runs', label: t('inspector.tabRuns', undefined, 'Runs') },
-    { id: 'context', label: t('inspector.tabContext', undefined, 'Context') },
-  ];
+  useEffect(() => {
+    if (!activeSurfaceKey || !onSurfaceAttentionChange) { return; }
+    return () => {
+      onSurfaceAttentionChange(activeSurfaceKey, 'idle');
+    };
+  }, [activeSurfaceKey, onSurfaceAttentionChange]);
 
-  const allRuns = runsQuery.data?.runs ?? [];
+  const handleActiveAttentionChange = React.useCallback(
+    (state: StudioSurfaceAttention) => {
+      if (!activeSurfaceKey || !onSurfaceAttentionChange) { return; }
+      if (state !== 'idle' && state !== 'needs_input' && state !== 'needs_approval') { return; }
+      onSurfaceAttentionChange(activeSurfaceKey, state);
+    },
+    [activeSurfaceKey, onSurfaceAttentionChange],
+  );
+
+  // Merge availableAgents fallback when `/runs` returns empty so swarm turns are never shown as "No runs recorded".
+  const allRuns: RunTreeNode[] = useMemo(() => {
+    const apiRuns = runsQuery.data?.runs ?? [];
+    if (apiRuns.length > 0) { return apiRuns; }
+    if (availableAgents.length === 0) { return []; }
+    return availableAgents.map((agent) => ({
+      id: agent.runId,
+      task: agent.title,
+      status: agent.status ?? 'completed',
+      summary: agent.summary ?? agent.task,
+      startedAt: '',
+      children: [],
+    }));
+  }, [runsQuery.data?.runs, availableAgents]);
+
   const totalRunNodes = useMemo(() => countTreeNodes(allRuns), [allRuns]);
   const filteredRuns = useMemo(() => filterRunTree(allRuns, swarmFilter), [allRuns, swarmFilter]);
+
+  const openTabIds = useMemo(() => new Set(effectiveTabs.map((item) => item.id)), [effectiveTabs]);
+  const menuSurfaces = availableSurfaces.length > 0 ? availableSurfaces : surfaces;
+
+  const handleTabClick = (tab: WorkspaceTab) => {
+    if (browserTabMode) {
+      onSelectTabId?.(tab.id);
+      return;
+    }
+    if (tab.kind === 'surface') {
+      onSelectSurface?.(tab.instanceId);
+    } else if (isCoreTabId(tab.id)) {
+      onSelectTab(tab.id);
+    }
+  };
+
+  const handleTabClose = (tab: WorkspaceTab) => {
+    if (browserTabMode) {
+      onCloseTabId?.(tab.id);
+      return;
+    }
+    if (tab.kind === 'surface') {
+      onCloseSurface?.(tab.instanceId);
+    }
+  };
+
+  const canCloseTab = (tab: WorkspaceTab) => {
+    if (browserTabMode) { return Boolean(onCloseTabId); }
+    return tab.kind === 'surface' && Boolean(onCloseSurface);
+  };
+
+  const handleInspectTreeNode = (node: RunTreeNode) => {
+    if (onOpenAgentTab) {
+      const fromAvailable = availableAgents.find((a) => a.runId === node.id);
+      onOpenAgentTab(fromAvailable ?? {
+        runId: node.id,
+        title: node.task,
+        task: node.task,
+        status: node.status,
+        summary: node.summary,
+        error: node.status === 'failed' ? node.summary : undefined,
+        durationMs: parseDurationMs(node.startedAt, node.completedAt),
+      });
+      return;
+    }
+    setSelectedRun(node.id);
+  };
+
+  const handleCopyError = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      messageApi.success(t('conversation.copied', undefined, 'Copied'));
+    } catch {
+      messageApi.error(t('conversation.copyFailed', undefined, 'Could not copy'));
+    }
+  };
 
   const handleApplyWorktree = async () => {
     try {
@@ -447,28 +633,6 @@ export function RightInspector({
     }
   };
 
-  const activeSurface = activeSurfaceId
-    ? surfaces.find((s) => s.instanceId === activeSurfaceId) ?? null
-    : null;
-  const showingSurface = activeSurface !== null;
-  const activeSurfaceKey = activeSurface?.instanceId ?? null;
-
-  useEffect(() => {
-    if (!activeSurfaceKey || !onSurfaceAttentionChange) { return; }
-    return () => {
-      onSurfaceAttentionChange(activeSurfaceKey, 'idle');
-    };
-  }, [activeSurfaceKey, onSurfaceAttentionChange]);
-
-  const handleActiveAttentionChange = React.useCallback(
-    (state: StudioSurfaceAttention) => {
-      if (!activeSurfaceKey || !onSurfaceAttentionChange) { return; }
-      if (state !== 'idle' && state !== 'needs_input' && state !== 'needs_approval') { return; }
-      onSurfaceAttentionChange(activeSurfaceKey, state);
-    },
-    [activeSurfaceKey, onSurfaceAttentionChange],
-  );
-
   const formatNum = (n: number) => n.toLocaleString(locale);
   const tokenText = (count: number) => t('common.tokens', { count }, '{count, plural, one {# token} other {# tokens}}');
   const unknownText = t('common.unknown', undefined, 'Unknown');
@@ -489,31 +653,47 @@ export function RightInspector({
           ? t('conversation.subagentStatus.interrupted', undefined, 'Interrupted')
           : t('conversation.subagentStatus.failed', undefined, 'Failed');
 
+  const getTabMeta = (tab: WorkspaceTab) => {
+    switch (tab.kind) {
+      case 'changes':
+        return { title: coreLabels.changes, icon: 'BranchesOutlined' as const, color: 'secondary' as const, spin: false, attention: undefined };
+      case 'plan':
+        return { title: coreLabels.plan, icon: 'FileTextOutlined' as const, color: 'secondary' as const, spin: false, attention: undefined };
+      case 'runs':
+        return { title: coreLabels.runs, icon: 'git-fork' as const, color: 'secondary' as const, spin: false, attention: undefined };
+      case 'context':
+        return { title: coreLabels.context, icon: 'InfoCircleOutlined' as const, color: 'secondary' as const, spin: false, attention: undefined };
+      case 'agent': {
+        const info = statusIconInfo(tab.agent.status);
+        return { title: tab.agent.title, icon: info.name, color: info.color, spin: info.spin, attention: undefined };
+      }
+      case 'surface': {
+        const attention = surfaceAttention[tab.instanceId] ?? 'idle';
+        return {
+          title: tab.descriptor.fallback?.title || tab.descriptor.surfaceId,
+          icon: 'AppstoreOutlined' as const,
+          color: 'secondary' as const,
+          spin: false,
+          attention: attention === 'idle' ? undefined : attention,
+        };
+      }
+    }
+  };
+
   const renderRunNode = (node: RunTreeNode) => {
-    const iconName = node.status === 'failed'
-      ? 'x-circle'
-      : node.status === 'running'
-        ? 'loader'
-        : node.status === 'interrupted'
-          ? 'alert-circle'
-          : 'check-circle';
-    const iconColor = node.status === 'failed'
-      ? 'error'
-      : node.status === 'running' || node.status === 'interrupted'
-        ? 'warning'
-        : 'success';
-    const dur = formatNodeDuration(node.startedAt, node.completedAt);
+    const info = statusIconInfo(node.status);
+    const dur = formatDockDuration(parseDurationMs(node.startedAt, node.completedAt));
     return (
       <div key={node.id} className={styles.runTreeList}>
         <article className={styles.runNodeCard}>
           <div className={styles.runNodeHeader}>
-            <UIIcon name={iconName} size="xs" color={iconColor} spin={node.status === 'running'} />
+            <UIIcon name={info.name} size="xs" color={info.color} spin={info.spin} />
             <UIButton
               size="small"
               variant="text"
               className={styles.runNodeButton}
               aria-label={t('runActivity.inspectAria', { task: node.task }, `Inspect ${node.task}`)}
-              onClick={() => setSelectedRun(node.id)}
+              onClick={() => handleInspectTreeNode(node)}
             >
               {node.task}
             </UIButton>
@@ -534,11 +714,231 @@ export function RightInspector({
     );
   };
 
+  const renderRunDetail = (snapshot?: AgentTabSnapshot, showBackToRuns = false) => {
+    const liveRun = runDetailQuery.data?.run;
+    const displayStatus = liveRun?.status ?? snapshot?.status ?? 'completed';
+    const displayTitle = snapshot?.title ?? liveRun?.task ?? '';
+    const displayTask = snapshot?.task && snapshot.task !== displayTitle ? snapshot.task : (liveRun?.task && liveRun.task !== displayTitle ? liveRun.task : undefined);
+    const displaySummary = liveRun?.summary ?? snapshot?.summary;
+    const displayError = snapshot?.error ?? (displayStatus === 'failed' ? displaySummary : undefined);
+    const displayDuration = formatDockDuration(
+      (liveRun?.startedAt ? parseDurationMs(liveRun.startedAt, liveRun.completedAt) : undefined) ?? snapshot?.durationMs,
+    );
+    const icon = statusIconInfo(displayStatus);
+    const runIdForLinks = liveRun?.runId ?? snapshot?.runId;
+
+    return (
+      <section aria-label={t('runActivity.detailsAria', undefined, 'Run details')} className={styles.section}>
+        {showBackToRuns && (
+          <div className={styles.detailNav}>
+            <UIButton size="small" variant="text" onClick={() => setSelectedRun(null)}>
+              ← {t('runActivity.backToRuns', undefined, 'Back to runs')}
+            </UIButton>
+            <UIButton size="small" variant="text" onClick={onClose}>
+              {t('runActivity.returnToConversation', undefined, 'Return to conversation')}
+            </UIButton>
+          </div>
+        )}
+
+        {runDetailQuery.isLoading && !snapshot && <UISkeletonDetail variant="drawer" />}
+        {runDetailQuery.isError && !snapshot && (
+          <UIButton size="small" onClick={() => void runDetailQuery.refetch()}>
+            {t('runActivity.retryDetails', undefined, 'Retry run details')}
+          </UIButton>
+        )}
+
+        {(liveRun || snapshot) && (
+          <div className={styles.section}>
+            <div className={styles.summaryRow}>
+              <div className={styles.agentTitleGroup}>
+                <UIIcon name={icon.name} size="xs" color={icon.color} spin={icon.spin} />
+                <UITypographyText strong>{displayTitle}</UITypographyText>
+              </div>
+              <div className={styles.agentStatusMeta}>
+                {displayDuration && <span className={styles.statsText}>{displayDuration}</span>}
+                <span className={styles.runNodeStatus} data-status={displayStatus}>
+                  {statusText(displayStatus)}
+                </span>
+              </div>
+            </div>
+
+            {displayTask && (
+              <div className={styles.agentFieldBlock}>
+                <span className={styles.agentFieldLabel}>{t('inspector.agentTaskLabel', undefined, 'Task')}</span>
+                <UITypographyParagraph className={styles.agentFieldText}>{displayTask}</UITypographyParagraph>
+              </div>
+            )}
+
+            {displayStatus === 'failed' && displayError ? (
+              <div className={styles.agentErrorBox} role="alert">
+                <UITypographyText className={styles.agentErrorText}>{displayError}</UITypographyText>
+                <UIButton size="small" onClick={() => void handleCopyError(displayError)}>
+                  {t('conversation.copyError', undefined, 'Copy error')}
+                </UIButton>
+              </div>
+            ) : displaySummary ? (
+              <div className={styles.agentFieldBlock}>
+                <span className={styles.agentFieldLabel}>{t('inspector.agentSummaryLabel', undefined, 'Summary')}</span>
+                <UITypographyParagraph className={styles.agentFieldText}>{displaySummary}</UITypographyParagraph>
+              </div>
+            ) : null}
+
+            <div className={styles.worktreeActions}>
+              {runIdForLinks && (
+                <UIButton size="small" onClick={() => setRunDiffOpen((v) => !v)}>
+                  {t('runActivity.workspaceDiff', undefined, 'Workspace diff')}
+                </UIButton>
+              )}
+              {snapshot && onInsertDraft && (
+                <UIButton size="small" onClick={() => onInsertDraft(`@${snapshot.title} `)}>
+                  {t('inspector.mentionInChat', undefined, 'Mention in chat')}
+                </UIButton>
+              )}
+              {!showBackToRuns && browserTabMode && onOpenCoreTab && (
+                <UIButton size="small" variant="text" onClick={() => onOpenCoreTab('runs')}>
+                  {t('inspector.openSwarmTree', undefined, 'Open Swarm tree')}
+                </UIButton>
+              )}
+              {!showBackToRuns && (
+                <UIButton size="small" variant="text" onClick={onClose}>
+                  {t('runActivity.returnToConversation', undefined, 'Return to conversation')}
+                </UIButton>
+              )}
+            </div>
+
+            {runIdForLinks && liveRun?.runId && (
+              <UITypographyLink href={`/p/analytics/llm?runId=${encodeURIComponent(liveRun.runId)}`}>
+                {t('runActivity.viewSpend', undefined, 'View run spend in Analytics')}
+              </UITypographyLink>
+            )}
+
+            {runDiffOpen && runDiffQuery.isLoading && <UISkeletonDetail variant="code" />}
+            {runDiffOpen && runDiffQuery.isError && (
+              <UIButton size="small" onClick={() => void runDiffQuery.refetch()}>
+                {t('runActivity.retryDiff', undefined, 'Retry workspace diff')}
+              </UIButton>
+            )}
+            {runDiffOpen && runDiffQuery.data && (
+              <div className={styles.section}>
+                <UITypographyText type="secondary" className={styles.statsText}>
+                  {t('runActivity.diffHeader', { workspaceId: runDiffQuery.data.workspaceId, baseCommit: runDiffQuery.data.baseCommit }, `Workspace ${runDiffQuery.data.workspaceId} · Base ${runDiffQuery.data.baseCommit}`)}
+                </UITypographyText>
+                {runDiffQuery.data.changedFiles.length > 0 && (
+                  <ul className={styles.evidenceList}>
+                    {runDiffQuery.data.changedFiles.map((file) => <li key={file}><code>{file}</code></li>)}
+                  </ul>
+                )}
+                <UIDiffViewer diff={runDiffQuery.data.diff} maxHeight={280} />
+              </div>
+            )}
+
+            {runDetailQuery.data?.events && runDetailQuery.data.events.length > 0 && (
+              <RunEvidence events={runDetailQuery.data.events} />
+            )}
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  const addTabMenuContent = (
+    <div className={styles.addTabMenu} role="menu" aria-label={t('inspector.openTabAria', undefined, 'Open tab')}>
+      <div className={styles.addTabGroupLabel}>{t('inspector.addTabGroupInspector', undefined, 'Inspector')}</div>
+      {(['changes', 'plan', 'runs', 'context'] as CoreInspectorTabId[]).map((coreId) => {
+        const isOpen = openTabIds.has(coreId);
+        const iconName = coreId === 'changes'
+          ? 'BranchesOutlined'
+          : coreId === 'plan'
+            ? 'FileTextOutlined'
+            : coreId === 'runs'
+              ? 'git-fork'
+              : 'InfoCircleOutlined';
+        return (
+          <UIButton
+            key={coreId}
+            size="small"
+            variant="text"
+            role="menuitem"
+            className={styles.addTabMenuItem}
+            onClick={() => {
+              setAddMenuOpen(false);
+              onOpenCoreTab?.(coreId);
+            }}
+          >
+            <UIIcon name={iconName} size="xs" color="secondary" />
+            <span className={styles.addTabMenuLabel}>{coreLabels[coreId]}</span>
+            {isOpen && <UIIcon name="CheckOutlined" size="xs" color="tertiary" />}
+          </UIButton>
+        );
+      })}
+
+      {availableAgents.length > 0 && (
+        <>
+          <div className={styles.addTabGroupLabel}>{t('inspector.addTabGroupAgents', undefined, 'Agents')}</div>
+          {availableAgents.map((agent) => {
+            const id = agentTabId(agent.runId);
+            const isOpen = openTabIds.has(id);
+            const info = statusIconInfo(agent.status);
+            return (
+              <UIButton
+                key={id}
+                size="small"
+                variant="text"
+                role="menuitem"
+                className={styles.addTabMenuItem}
+                onClick={() => {
+                  setAddMenuOpen(false);
+                  onOpenAgentTab?.(agent);
+                }}
+              >
+                <UIIcon name={info.name} size="xs" color={info.color} spin={info.spin} />
+                <span className={styles.addTabMenuLabel}>{agent.title}</span>
+                {isOpen && <UIIcon name="CheckOutlined" size="xs" color="tertiary" />}
+              </UIButton>
+            );
+          })}
+        </>
+      )}
+
+      {menuSurfaces.length > 0 && (
+        <>
+          <div className={styles.addTabGroupLabel}>{t('inspector.addTabGroupWidgets', undefined, 'Widgets')}</div>
+          {menuSurfaces.map((surface) => {
+            const id = surfaceTabId(surface.instanceId);
+            const isOpen = openTabIds.has(id);
+            const title = surface.fallback?.title || surface.surfaceId;
+            const attention = surfaceAttention[surface.instanceId] ?? 'idle';
+            return (
+              <UIButton
+                key={id}
+                size="small"
+                variant="text"
+                role="menuitem"
+                className={styles.addTabMenuItem}
+                onClick={() => {
+                  setAddMenuOpen(false);
+                  onOpenSurfaceTab?.(surface);
+                }}
+              >
+                <UIIcon name="AppstoreOutlined" size="xs" color="secondary" />
+                <span className={styles.addTabMenuLabel}>{title}</span>
+                {attention !== 'idle' && (
+                  <span className={styles.attentionDot} data-attention={attention} aria-hidden="true" />
+                )}
+                {isOpen && <UIIcon name="CheckOutlined" size="xs" color="tertiary" />}
+              </UIButton>
+            );
+          })}
+        </>
+      )}
+    </div>
+  );
+
   return (
     <aside
       key={sessionId}
       aria-label={t('inspector.title', undefined, 'Inspector')}
-      className={`${styles.inspector} ${showingSurface ? styles.inspectorWide : ''}`}
+      className={`${styles.inspector} ${isWide ? styles.inspectorWide : ''}`}
       style={{
         background: token.colorBgElevated,
         borderColor: token.colorBorderSecondary,
@@ -547,91 +947,111 @@ export function RightInspector({
       {holder}
       <div className={styles.grabHandle} aria-hidden="true" />
       <header className={styles.header} style={{ borderBottomColor: token.colorBorderSecondary }}>
-        <div role="tablist" aria-label={t('inspector.title', undefined, 'Inspector')} className={styles.tabBar}>
-          {tabs.map((tab) => {
-            const selected = !showingSurface && activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => onSelectTab(tab.id)}
-                className={`${styles.tabButton} ${selected ? styles.tabButtonActive : ''}`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-        <UIButton
-          size="small"
-          variant="text"
-          aria-label={t('inspector.closeAria', undefined, 'Close inspector')}
-          icon={<UIIcon name="CloseOutlined" size="sm" />}
-          onClick={onClose}
-        />
-      </header>
-      {surfaces.length > 0 && (
         <div
+          ref={tabStripRef}
           role="tablist"
-          aria-label={t('inspector.widgetsAria', undefined, 'Open widgets')}
-          className={styles.widgetTabBar}
-          style={{ borderBottomColor: token.colorBorderSecondary }}
+          aria-label={browserTabMode
+            ? t('inspector.tabsAria', undefined, 'Workspace tabs')
+            : t('inspector.title', undefined, 'Inspector')}
+          className={styles.browserTabStrip}
         >
-          {surfaces.map((surface) => {
-            const selected = activeSurface?.instanceId === surface.instanceId;
-            const title = surface.fallback?.title || surface.surfaceId;
-            const attention = surfaceAttention[surface.instanceId] ?? 'idle';
-            const attentionLabel = attention === 'needs_approval'
+          {effectiveTabs.map((tab) => {
+            const selected = tab.id === effectiveActiveTabId;
+            const meta = getTabMeta(tab);
+            const closeable = canCloseTab(tab);
+            const attentionLabel = meta.attention === 'needs_approval'
               ? t('inspector.attentionApproval', undefined, 'Approval needed')
-              : attention === 'needs_input'
+              : meta.attention === 'needs_input'
                 ? t('inspector.attentionInput', undefined, 'Input needed')
                 : undefined;
             return (
               <div
-                key={surface.instanceId}
-                className={styles.widgetTabItem}
-                style={{
-                  background: selected ? 'var(--bg-secondary)' : 'transparent',
-                  borderColor: selected ? token.colorBorderSecondary : 'transparent',
-                  color: selected ? token.colorText : token.colorTextSecondary,
+                key={tab.id}
+                className={`${styles.browserTabItem} ${selected ? styles.browserTabItemActive : ''}`}
+                onAuxClick={(event) => {
+                  if (event.button === 1 && closeable) {
+                    event.preventDefault();
+                    handleTabClose(tab);
+                  }
                 }}
               >
-                <button
-                  type="button"
+                <UIButton
+                  size="small"
+                  variant="text"
                   role="tab"
                   aria-selected={selected}
-                  className={styles.widgetTabButton}
-                  title={attentionLabel ? `${title} · ${attentionLabel}` : title}
-                  onClick={() => onSelectSurface?.(surface.instanceId)}
+                  className={styles.browserTabButton}
+                  title={attentionLabel ? `${meta.title} · ${attentionLabel}` : meta.title}
+                  onClick={() => handleTabClick(tab)}
                 >
-                  <UIIcon name="AppstoreOutlined" size="xs" color={selected ? 'primary' : 'tertiary'} />
-                  <span className={styles.widgetTabLabel}>{title}</span>
-                  {attention !== 'idle' && (
+                  <UIIcon
+                    name={meta.icon}
+                    size="xs"
+                    color={selected && meta.color === 'secondary' ? 'primary' : meta.color}
+                    spin={meta.spin}
+                  />
+                  <span className={styles.browserTabLabel}>{meta.title}</span>
+                  {meta.attention && (
                     <span
                       className={styles.attentionDot}
-                      data-attention={attention}
+                      data-attention={meta.attention}
                       role="status"
                       aria-label={attentionLabel}
                     />
                   )}
-                </button>
-                {onCloseSurface && (
-                  <button
-                    type="button"
-                    className={styles.widgetTabClose}
-                    aria-label={t('inspector.closeWidgetAria', { title }, `Close ${title}`)}
-                    onClick={() => onCloseSurface(surface.instanceId)}
-                  >
-                    <UIIcon name="CloseOutlined" size="xs" color="tertiary" />
-                  </button>
+                </UIButton>
+                {closeable && (
+                  <UIButton
+                    size="small"
+                    variant="text"
+                    className={styles.browserTabClose}
+                    aria-label={t('inspector.closeWidgetAria', { title: meta.title }, `Close ${meta.title}`)}
+                    icon={<UIIcon name="CloseOutlined" size="xs" color="tertiary" />}
+                    onClick={() => handleTabClose(tab)}
+                  />
                 )}
               </div>
             );
           })}
         </div>
-      )}
+
+        <div className={styles.headerActions}>
+          {browserTabMode && (
+            <UIPopover
+              trigger="click"
+              placement="bottomRight"
+              open={addMenuOpen}
+              onOpenChange={setAddMenuOpen}
+              content={addTabMenuContent}
+            >
+              <UIButton
+                size="small"
+                variant="text"
+                aria-label={t('inspector.openTabAria', undefined, 'Open tab')}
+                aria-expanded={addMenuOpen}
+                icon={<UIIcon name="PlusOutlined" size="xs" />}
+              />
+            </UIPopover>
+          )}
+          <UIButton
+            size="small"
+            variant="text"
+            className={styles.widthToggleBtn}
+            aria-label={isWide
+              ? t('inspector.compactPanelAria', undefined, 'Compact panel')
+              : t('inspector.expandPanelAria', undefined, 'Expand panel')}
+            icon={<UIIcon name={isWide ? 'minimize-2' : 'maximize-2'} size="xs" />}
+            onClick={() => setWidthOverride(isWide ? 'compact' : 'wide')}
+          />
+          <UIButton
+            size="small"
+            variant="text"
+            aria-label={t('inspector.closeAria', undefined, 'Close inspector')}
+            icon={<UIIcon name="CloseOutlined" size="sm" />}
+            onClick={onClose}
+          />
+        </div>
+      </header>
 
       {showingSurface ? (
         <div className={styles.surfaceBody}>
@@ -642,9 +1062,13 @@ export function RightInspector({
             bridge={{ insertDraft: onInsertDraft, onAttentionChange: handleActiveAttentionChange }}
           />
         </div>
+      ) : activeAgentTab ? (
+        <div className={styles.body}>
+          {renderRunDetail(activeAgentTab, false)}
+        </div>
       ) : (
         <div className={styles.body}>
-          {activeTab === 'changes' && (
+          {activeCoreTab === 'changes' && (
             <div className={styles.section}>
               {netDiff.isLoading && <UISkeleton active lines={4} />}
               {netDiff.isError && (
@@ -718,7 +1142,7 @@ export function RightInspector({
             </div>
           )}
 
-          {activeTab === 'plan' && (
+          {activeCoreTab === 'plan' && (
             <div className={styles.section}>
               {planQuery.isLoading && <UISkeleton active lines={4} />}
               {planQuery.isError && (
@@ -801,72 +1225,14 @@ export function RightInspector({
             </div>
           )}
 
-          {activeTab === 'runs' && (
+          {activeCoreTab === 'runs' && (
             <div className={styles.section}>
               {effectiveSelectedRunId ? (
-                <section aria-label={t('runActivity.detailsAria', undefined, 'Run details')} className={styles.section}>
-                  <div className={styles.detailNav}>
-                    <UIButton size="small" variant="text" onClick={() => setSelectedRun(null)}>
-                      ← {t('runActivity.backToRuns', undefined, 'Back to runs')}
-                    </UIButton>
-                    <UIButton size="small" variant="text" onClick={onClose}>
-                      {t('runActivity.returnToConversation', undefined, 'Return to conversation')}
-                    </UIButton>
-                  </div>
-                  {runDetailQuery.isLoading && <UISkeletonDetail variant="drawer" />}
-                  {runDetailQuery.isError && (
-                    <UIButton size="small" onClick={() => void runDetailQuery.refetch()}>
-                      {t('runActivity.retryDetails', undefined, 'Retry run details')}
-                    </UIButton>
-                  )}
-                  {runDetailQuery.data && (
-                    <div className={styles.section}>
-                      <div className={styles.summaryRow}>
-                        <UITypographyText strong>{runDetailQuery.data.run.task}</UITypographyText>
-                        <span className={styles.runNodeStatus} data-status={runDetailQuery.data.run.status}>
-                          {statusText(runDetailQuery.data.run.status)}
-                        </span>
-                      </div>
-                      {runDetailQuery.data.run.summary && (
-                        <UITypographyParagraph>{runDetailQuery.data.run.summary}</UITypographyParagraph>
-                      )}
-                      {runDetailQuery.data.run.runId && (
-                        <div className={styles.worktreeActions}>
-                          <UIButton size="small" onClick={() => setRunDiffOpen((v) => !v)}>
-                            {t('runActivity.workspaceDiff', undefined, 'Workspace diff')}
-                          </UIButton>
-                          <UITypographyLink href={`/p/analytics/llm?runId=${encodeURIComponent(runDetailQuery.data.run.runId)}`}>
-                            {t('runActivity.viewSpend', undefined, 'View run spend in Analytics')}
-                          </UITypographyLink>
-                        </div>
-                      )}
-                      {runDiffOpen && runDiffQuery.isLoading && <UISkeletonDetail variant="code" />}
-                      {runDiffOpen && runDiffQuery.isError && (
-                        <UIButton size="small" onClick={() => void runDiffQuery.refetch()}>
-                          {t('runActivity.retryDiff', undefined, 'Retry workspace diff')}
-                        </UIButton>
-                      )}
-                      {runDiffOpen && runDiffQuery.data && (
-                        <div className={styles.section}>
-                          <UITypographyText type="secondary" className={styles.statsText}>
-                            {t('runActivity.diffHeader', { workspaceId: runDiffQuery.data.workspaceId, baseCommit: runDiffQuery.data.baseCommit }, `Workspace ${runDiffQuery.data.workspaceId} · Base ${runDiffQuery.data.baseCommit}`)}
-                          </UITypographyText>
-                          {runDiffQuery.data.changedFiles.length > 0 && (
-                            <ul className={styles.evidenceList}>
-                              {runDiffQuery.data.changedFiles.map((file) => <li key={file}><code>{file}</code></li>)}
-                            </ul>
-                          )}
-                          <UIDiffViewer diff={runDiffQuery.data.diff} maxHeight={280} />
-                        </div>
-                      )}
-                      <RunEvidence events={runDetailQuery.data.events} />
-                    </div>
-                  )}
-                </section>
+                renderRunDetail(availableAgents.find((a) => a.runId === effectiveSelectedRunId), true)
               ) : (
                 <>
-                  {runsQuery.isLoading && <UISkeleton active lines={4} />}
-                  {runsQuery.isError && (
+                  {runsQuery.isLoading && allRuns.length === 0 && <UISkeleton active lines={4} />}
+                  {runsQuery.isError && allRuns.length === 0 && (
                     <UIButton size="small" onClick={() => void runsQuery.refetch()}>
                       {t('common.retry', undefined, 'Retry')}
                     </UIButton>
@@ -888,16 +1254,17 @@ export function RightInspector({
                       ] as const).map((item) => {
                         const active = swarmFilter === item.id;
                         return (
-                          <button
+                          <UIButton
                             key={item.id}
-                            type="button"
+                            size="small"
+                            variant="text"
                             role="tab"
                             aria-selected={active}
                             onClick={() => setSwarmFilter(item.id)}
                             className={`${styles.filterPill} ${active ? styles.filterPillActive : ''}`}
                           >
                             {item.label}
-                          </button>
+                          </UIButton>
                         );
                       })}
                     </div>
@@ -912,7 +1279,7 @@ export function RightInspector({
             </div>
           )}
 
-          {activeTab === 'context' && (
+          {activeCoreTab === 'context' && (
             <div className={styles.section}>
               {contextQuery.isLoading && <UISkeleton active lines={4} />}
               {contextQuery.isError && (

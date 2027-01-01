@@ -1,7 +1,7 @@
 .inspector {
   display: flex;
   flex-direction: column;
-  width: clamp(360px, 32vw, 460px);
+  width: clamp(380px, 34vw, 480px);
   height: 100%;
   min-height: 0;
   flex-shrink: 0;
@@ -12,7 +12,7 @@
 }
 
 .inspectorWide {
-  width: clamp(440px, 42vw, 640px);
+  width: clamp(500px, 46vw, 720px);
 }
 
 .grabHandle {
@@ -24,91 +24,106 @@
   background: var(--border-control, var(--border-secondary));
 }
 
+/* Single unified browser-style tab strip */
 .header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border-primary);
-  flex-shrink: 0;
-}
-
-.tabBar {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: rgba(128, 128, 128, 0.12);
-  flex: 1;
-  min-width: 0;
-}
-
-.tabButton {
-  flex: 1 1 auto;
-  border: none;
-  border-radius: 6px;
-  padding: 4px 8px;
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 500;
-  text-align: center;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
-}
-
-.tabButtonActive {
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), inset 0 0 0 1px var(--border-primary);
-}
-
-.widgetTabBar {
-  display: flex;
-  align-items: center;
   gap: 4px;
-  padding: 6px 10px;
+  height: 38px;
+  padding: 0 6px 0 8px;
   border-bottom: 1px solid var(--border-primary);
-  overflow-x: auto;
-  scrollbar-width: none;
   flex-shrink: 0;
 }
 
-.widgetTabBar::-webkit-scrollbar {
+.browserTabStrip {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.browserTabStrip::-webkit-scrollbar {
   display: none;
 }
 
-.widgetTabItem {
+.browserTabItem {
   display: inline-flex;
   align-items: center;
-  border: 1px solid transparent;
-  border-radius: 7px;
   flex-shrink: 0;
-  max-width: 200px;
+  max-width: 176px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
 
-.widgetTabButton {
+.browserTabItem:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.browserTabItemActive {
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border-color: var(--border-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.browserTabButton {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  border: none;
-  background: transparent;
-  color: inherit;
-  padding: 4px 6px 4px 8px;
+  justify-content: flex-start;
+  gap: 5px;
+  height: 26px;
+  padding: 0 6px 0 8px;
   font-size: 12px;
   line-height: 16px;
   font-weight: 500;
-  cursor: pointer;
+  color: inherit;
   min-width: 0;
+  border-radius: 6px;
 }
 
-.widgetTabLabel {
+.browserTabLabel {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 148px;
+  max-width: 128px;
+}
+
+.browserTabClose {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  margin-right: 2px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.browserTabItemActive .browserTabClose,
+.browserTabItem:hover .browserTabClose,
+.browserTabItem:focus-within .browserTabClose {
+  opacity: 0.72;
+}
+
+.browserTabClose:hover {
+  opacity: 1;
+}
+
+.headerActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .attentionDot {
@@ -124,21 +139,47 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning-text) 24%, transparent);
 }
 
-.widgetTabClose {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: transparent;
-  color: inherit;
-  padding: 4px 6px 4px 2px;
-  cursor: pointer;
-  opacity: 0.7;
-  flex-shrink: 0;
+/* + Add Tab menu */
+.addTabMenu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 196px;
+  max-width: 260px;
+  max-height: min(440px, 65dvh);
+  padding-bottom: 4px;
+  overflow-y: auto;
+  background: var(--bg-elevated, var(--bg-secondary));
+  border-radius: 8px;
 }
 
-.widgetTabClose:hover {
-  opacity: 1;
+.addTabGroupLabel {
+  padding: 6px 8px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.addTabMenuItem {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  text-align: left;
+  border-radius: 6px;
+}
+
+.addTabMenuLabel {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .surfaceBody {
@@ -230,6 +271,58 @@
   background: color-mix(in srgb, var(--success-text) 12%, transparent);
 }
 
+/* Dedicated Agent tab */
+.agentTitleGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agentStatusMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.agentFieldBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.agentFieldLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.agentFieldText {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.agentErrorBox {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--error-text) 35%, var(--border-primary));
+  background: color-mix(in srgb, var(--error-text) 8%, transparent);
+}
+
+.agentErrorText {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--error-text);
+  font-family: var(--font-mono, monospace);
+  word-break: break-word;
+}
+
 /* Swarm / Orchestration tree inside Runs tab */
 .filterRow {
   display: flex;
@@ -242,15 +335,13 @@
 
 .filterPill {
   flex: 1 1 0;
-  border: none;
+  height: 24px;
   border-radius: 6px;
-  padding: 3px 6px;
+  padding: 0 6px;
   font-size: 11.5px;
   line-height: 16px;
   font-weight: 500;
   color: var(--text-secondary);
-  background: transparent;
-  cursor: pointer;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -302,9 +393,6 @@
   min-width: 0;
   flex: 1 1 0;
   text-align: left;
-}
-
-.runNodeButton > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -457,6 +545,10 @@
     height: auto;
     box-shadow: -8px 0 28px rgba(0, 0, 0, 0.24);
   }
+
+  .widthToggleBtn {
+    display: none;
+  }
 }
 
 @media (max-width: 767px) {
@@ -482,9 +574,21 @@
     display: block;
   }
 
-  .tabButton {
-    min-height: 36px;
-    padding: 6px 6px;
-    font-size: 11.5px;
+  .header {
+    height: 44px;
+  }
+
+  .browserTabItem {
+    height: 32px;
+  }
+
+  .browserTabClose {
+    opacity: 0.72;
+  }
+}
+
+@media (pointer: coarse) {
+  .browserTabClose {
+    opacity: 0.72;
   }
 }

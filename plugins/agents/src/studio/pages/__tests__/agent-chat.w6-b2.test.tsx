@@ -130,11 +130,11 @@ it('drills down from a parent run to its failed child and returns to the chat', 
   data.set(base + '/runs/child', { run: { ...child, summary: 'Type check failed' }, events: [] });
   const { user } = openChat();
   await user.click(button('Toggle inspector'));
-  await user.click(screen.getByRole('tab', { name: 'Runs' }));
   await waitFor(() => expect(screen.getByText('Parent task')).toBeVisible(), { timeout: 5000 });
   expect(screen.getByText('Review files')).toBeVisible();
   await user.click(button('Inspect Check types'));
-  expect(screen.getByText('Type check failed')).toBeVisible();
+  expect(await screen.findByText('Type check failed')).toBeVisible();
+  expect(screen.getByRole('tab', { name: 'Check types' })).toHaveAttribute('aria-selected', 'true');
   await user.click(button('Return to conversation'));
   await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull(), { timeout: 5000 });
   expect(composer()).toBeVisible();
@@ -429,7 +429,8 @@ it('invalidates approval on revision changes and executes only the approved revi
   mutate.mockResolvedValue({ runId });
   const { user } = openChat();
   await user.click(button('Toggle inspector'));
-  await user.click(screen.getByRole('tab', { name: 'Plan' }));
+  await user.click(button('Open tab'));
+  await user.click(await screen.findByRole('menuitem', { name: 'Plan' }));
   await waitFor(() => expect(screen.getByText('Change src/value.ts exactly.')).toBeVisible(), { timeout: 5000 });
   expect(screen.getByText('Review changes')).toBeVisible();
   expect(button('Execute approved plan')).toBeDisabled();
@@ -437,7 +438,6 @@ it('invalidates approval on revision changes and executes only the approved revi
   expect(mutate.mock.calls).toEqual([['POST', base + '/plan/decline', { revision: 'rev-1' }]]);
   await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull(), { timeout: 5000 });
   await user.click(button('Toggle inspector'));
-  await user.click(screen.getByRole('tab', { name: 'Plan' }));
   await waitFor(() => expect(button('Approve plan')).toBeVisible(), { timeout: 5000 });
   await user.click(button('Approve plan'));
   expect(button('Execute approved plan')).toBeEnabled();
@@ -598,7 +598,7 @@ it('retries the runner list after a failure and allows Codex with Ask', async ()
   view.rerender(page());
   expect(screen.queryByRole('button', { name: 'Retry loading runners' })).toBeNull();
   await user.click(screen.getByText('Codex CLI'));
-  expect(screen.getByText('Codex uses the selected KB Labs tool permissions.')).toBeVisible();
+  await waitFor(() => expect(screen.getByText('Codex uses the selected KB Labs tool permissions.')).toBeVisible());
   expect(button('Tool access')).toHaveTextContent('Ask');
 });
 
@@ -794,14 +794,15 @@ it('docks multiple plugin surfaces as tabs inside RightInspector and switches cl
   await user.click(screen.getByRole('button', { name: 'Dock Stand Mobile' }));
   expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_2 (inspector)');
 
-  // Both widget tabs coexist in the inspector tab strip
+  // Both widget tabs coexist in the unified browser tab strip
   const widgetTabA = screen.getByRole('tab', { name: 'Stand Desktop' });
   const widgetTabB = screen.getByRole('tab', { name: 'Stand Mobile' });
   expect(widgetTabB).toHaveAttribute('aria-selected', 'true');
   expect(widgetTabA).toHaveAttribute('aria-selected', 'false');
 
-  // Switch back to core Changes tab, then back to Stand Desktop widget tab
-  await user.click(screen.getByRole('tab', { name: 'Changes' }));
+  // Open core Changes tab via +, then switch back to Stand Desktop widget tab
+  await user.click(screen.getByRole('button', { name: 'Open tab' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Changes' }));
   expect(screen.queryByTestId('inspector-surface')).toBeNull();
   await user.click(widgetTabA);
   expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_1 (inspector)');
@@ -810,4 +811,41 @@ it('docks multiple plugin surfaces as tabs inside RightInspector and switches cl
   await user.click(screen.getByRole('button', { name: 'Close Stand Desktop' }));
   expect(await screen.findByTestId('inspector-surface')).toHaveTextContent('agent-desk:br_2 (inspector)');
   expect(screen.queryByRole('tab', { name: 'Stand Desktop' })).toBeNull();
+});
+
+// case: S-484.11, S-484.12
+it('supports Tab completion in the floating command palette and opens an agent tab from ComposerDock', async () => {
+  data.set('/v1/plugins/agents/commands', { commands: createSlashCommandRegistry() });
+  data.set(base + '/turns', {
+    turns: [{
+      id: 'assistant-swarm',
+      type: 'assistant',
+      sequence: 2,
+      startedAt: stamp,
+      completedAt: null,
+      status: 'streaming',
+      metadata: { agentId: 'orchestrator', runId },
+      steps: [
+        { type: 'subagent', id: 's1', turnId: 's1', timestamp: stamp, agentName: 'Perf Scanner', task: 'Profile renders', status: 'running' },
+        { type: 'subagent', id: 's2', turnId: 's2', timestamp: stamp, agentName: 'Bundle Verifier', task: 'Build remote', status: 'failed', summary: 'Hex fallback found' },
+      ],
+    }],
+    total: 1,
+  });
+  const { user } = openChat();
+
+  // Floating command palette: Tab selects highlighted command; Escape dismisses without clearing draft
+  await user.type(composer(), '/comp');
+  expect(screen.getByRole('listbox', { name: 'Composer suggestions' })).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('listbox', { name: 'Composer suggestions' })).toBeNull();
+  expect(composer()).toHaveValue('/comp');
+  await user.type(composer(), 'a');
+  await user.keyboard('{Tab}');
+  expect(composer()).toHaveValue('/compact ');
+
+  // ComposerDock: click priority failing worker opens dedicated browser tab
+  await user.click(screen.getByRole('button', { name: 'Bundle Verifier' }));
+  expect(await screen.findByRole('tab', { name: 'Bundle Verifier' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('alert')).toHaveTextContent('Hex fallback found');
 });

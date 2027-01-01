@@ -323,4 +323,77 @@ describe('RightInspector', () => {
     unmount();
     expect(onSurfaceAttentionChange).toHaveBeenCalledWith('inst-1', 'idle');
   });
+
+  it('supports unified browser tabs with + open menu, dedicated agent tab fallback, width toggle, and close', async () => {
+    const surface: StudioSurfaceDescriptor = {
+      schema: 'kb.studio-surface/1',
+      provider: 'plugin',
+      ownerId: '@kb-labs/agent-desk',
+      surfaceId: 'session-card',
+      instanceId: 'desk-1',
+      placement: 'both',
+      propsVersion: 1,
+      props: {},
+      fallback: { title: 'Agent Desk' },
+    };
+    const agent = {
+      runId: 'worker-42',
+      title: 'Bundle Verifier',
+      task: 'Build Rspack remote',
+      status: 'failed' as const,
+      summary: 'ERROR: missing token',
+      error: 'ERROR: missing token',
+    };
+    const onSelectTabId = vi.fn();
+    const onCloseTabId = vi.fn();
+    const onOpenCoreTab = vi.fn();
+    const onOpenAgentTab = vi.fn();
+    const onInsertDraft = vi.fn();
+
+    render(
+      <MemoryRouter>
+        <RightInspector
+          sessionId="s1"
+          activeTab="runs"
+          onSelectTab={vi.fn()}
+          onClose={vi.fn()}
+          tabs={[
+            { id: 'changes', kind: 'changes' },
+            { id: 'agent:worker-42', kind: 'agent', agent },
+            { id: 'surface:desk-1', kind: 'surface', instanceId: 'desk-1', descriptor: surface },
+          ]}
+          activeTabId="agent:worker-42"
+          onSelectTabId={onSelectTabId}
+          onCloseTabId={onCloseTabId}
+          onOpenCoreTab={onOpenCoreTab}
+          onOpenAgentTab={onOpenAgentTab}
+          onOpenSurfaceTab={vi.fn()}
+          availableAgents={[agent]}
+          availableSurfaces={[surface]}
+          onInsertDraft={onInsertDraft}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('tab', { name: 'Changes' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tab', { name: 'Bundle Verifier' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Agent Desk' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByText('Build Rspack remote')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('ERROR: missing token');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mention in chat' }));
+    expect(onInsertDraft).toHaveBeenCalledWith('@Bundle Verifier ');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close Bundle Verifier' }));
+    expect(onCloseTabId).toHaveBeenCalledWith('agent:worker-42');
+
+    const expandBtn = screen.getByRole('button', { name: 'Expand panel' });
+    fireEvent.click(expandBtn);
+    expect(screen.getByRole('button', { name: 'Compact panel' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open tab' }));
+    const planMenuItem = await screen.findByRole('menuitem', { name: 'Plan' });
+    fireEvent.click(planMenuItem);
+    expect(onOpenCoreTab).toHaveBeenCalledWith('plan');
+  });
 });

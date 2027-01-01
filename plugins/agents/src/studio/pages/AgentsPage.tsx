@@ -29,11 +29,13 @@ import { useAgentHarness } from '../hooks/useAgentHarness';
 import { useWorkspaceContext } from '../hooks/useWorkspaceContext';
 import { useAgentPopoverMutex } from '../hooks/useAgentPopoverMutex';
 import { useAgentHotkeys } from '../hooks/useAgentHotkeys';
-import { useAgentInspector } from '../hooks/useAgentInspector';
+import { useWorkspaceTabs, type AgentTabSnapshot, type CoreInspectorTabId } from '../hooks/useWorkspaceTabs';
+import { ComposerDock, extractSwarmDockWave } from '../components/ComposerDock';
 import { OnboardingCard } from '../components/OnboardingCard';
 import { RightInspector } from '../components/RightInspector';
 import { isSafeStudioRelativePath } from '../../mcp/client/surface-guard.js';
-import type { AgentSessionInfo, Turn, AgentResponseMode, ServerMessage, CorrectionResponse, QueueMutationResult } from '../../contracts/index.js';
+import type { SessionNetDiffResponse } from '../../rest/handlers/session-net-diff-handler.js';
+import type { AgentSessionInfo, SessionRunsResponse, Turn, AgentResponseMode, ServerMessage, CorrectionResponse, QueueMutationResult } from '../../contracts/index.js';
 import styles from './AgentsPage.module.css';
 
 
@@ -280,17 +282,15 @@ function AgentsPage() {
   const [contextRequest, setContextRequest] = useState<{ mode: 'context' | 'compact'; instructions?: string; id: number }>();
   const [branchOpen, setBranchOpen] = useState(false);
   const [selectedInspectorRunId, setSelectedInspectorRunId] = useState<string | null>(null);
-  const inspector = useAgentInspector();
-  const [openSurfaces, setOpenSurfaces] = useState<StudioSurfaceDescriptor[]>([]);
-  const [activeSurfaceId, setActiveSurfaceId] = useState<string | null>(null);
+  const [swarmRosterOpen, setSwarmRosterOpen] = useState(false);
+  const workspaceTabs = useWorkspaceTabs(currentSessionId);
   const [surfaceAttention, setSurfaceAttention] = useState<Record<string, StudioSurfaceAttention>>({});
   const attentionScopeKey = `${projectId ?? ''}::${currentSessionId ?? ''}`;
   const attentionScopeRef = useRef(attentionScopeKey);
   useEffect(() => {
     attentionScopeRef.current = attentionScopeKey;
-    setOpenSurfaces([]);
-    setActiveSurfaceId(null);
     setSurfaceAttention({});
+    setSwarmRosterOpen(false);
   }, [attentionScopeKey]);
   const handleSurfaceAttentionChange = useCallback((instanceId: string, state: StudioSurfaceAttention) => {
     if (attentionScopeRef.current !== attentionScopeKey) { return; }
@@ -305,53 +305,13 @@ function AgentsPage() {
       return { ...prev, [instanceId]: state };
     });
   }, [attentionScopeKey]);
-  const aggregateSurfaceAttention: StudioSurfaceAttention = useMemo(() => {
-    let best: StudioSurfaceAttention = 'idle';
-    for (const surface of openSurfaces) {
-      const state = surfaceAttention[surface.instanceId] ?? 'idle';
-      if (state === 'needs_approval') { return 'needs_approval'; }
-      if (state === 'needs_input') { best = 'needs_input'; }
-    }
-    return best;
-  }, [openSurfaces, surfaceAttention]);
   const handleInsertDraft = useCallback((text: string) => {
     setTask((prev) => (prev.trim() ? `${prev}\n${text}` : text));
     focusComposer();
   }, []);
   const handleOpenSurface = useCallback((descriptor: StudioSurfaceDescriptor) => {
-    setOpenSurfaces((prev) => {
-      const idx = prev.findIndex((item) => item.instanceId === descriptor.instanceId);
-      if (idx >= 0) {
-        const next = prev.slice();
-        next[idx] = descriptor;
-        return next;
-      }
-      return [...prev, descriptor];
-    });
-    setActiveSurfaceId(descriptor.instanceId);
-    if (!inspector.isOpen) {
-      inspector.openTab('changes');
-    }
-  }, [inspector]);
-  const handleCloseSurface = useCallback((instanceId: string) => {
-    setSurfaceAttention((prev) => {
-      if (!(instanceId in prev)) { return prev; }
-      const next = { ...prev };
-      delete next[instanceId];
-      return next;
-    });
-    setOpenSurfaces((prev) => {
-      const idx = prev.findIndex((item) => item.instanceId === instanceId);
-      if (idx < 0) { return prev; }
-      const next = prev.filter((item) => item.instanceId !== instanceId);
-      setActiveSurfaceId((current) => {
-        if (current !== instanceId) { return current; }
-        const fallback = next[Math.max(0, idx - 1)] ?? next[0] ?? null;
-        return fallback ? fallback.instanceId : null;
-      });
-      return next;
-    });
-  }, []);
+    workspaceTabs.openSurfaceTab(descriptor);
+  }, [workspaceTabs]);
   const [backendId, setBackendId] = useState<string>('native');
   const [externalModel, setExternalModel] = useState<string | undefined>(undefined);
   const [externalEffort, setExternalEffort] = useState<string | undefined>(undefined);
@@ -371,6 +331,9 @@ function AgentsPage() {
     (!slashMatch || skill.name.toLowerCase().startsWith((slashMatch[1] ?? '').toLowerCase()))) : [];
   const suggestionCount = commandChoices.length + skillChoices.length;
   const suggestionsOpen = !!(slashMatch || skillMatch) && !!suggestionCount && !suggestionsDismissed;
+  useEffect(() => {
+    if (suggestionsOpen) { setSwarmRosterOpen(false); }
+  }, [suggestionsOpen]);
   useEffect(() => {
     if (!suggestionsOpen) { return; }
     const list = document.getElementById('agent-composer-options');
@@ -711,14 +674,15 @@ function AgentsPage() {
   useAgentHotkeys({
     enabled: !settingsView,
     onNewChat: () => { setSearchParams({}); resetSession(null); focusComposer(); },
-    onToggleInspector: currentSessionId ? () => inspector.toggle('changes') : undefined,
+    onToggleInspector: currentSessionId ? () => workspaceTabs.togglePane('changes') : undefined,
     onTogglePlanMode: () => setAgentMode(prev => prev === 'plan' ? 'execute' : 'plan'),
     onEscapeLayer: () => {
       if (suggestionsOpen) { setSuggestionsDismissed(true); return true; }
+      if (swarmRosterOpen) { setSwarmRosterOpen(false); return true; }
       if (popovers.activePopover) { popovers.closeAll(); return true; }
       if (helpOpen) { setHelpOpen(false); return true; }
       if (branchOpen) { setBranchOpen(false); return true; }
-      if (inspector.isOpen) { inspector.close(); return true; }
+      if (workspaceTabs.isOpen) { workspaceTabs.collapsePane(); return true; }
       return false;
     },
   });
@@ -963,7 +927,7 @@ function AgentsPage() {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault(); setSuggestionIndex(index => (index + (e.key === 'ArrowDown' ? 1 : -1) + suggestionCount) % suggestionCount); return;
       }
-      if (e.key === 'Enter' && !e.shiftKey) {
+      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
         e.preventDefault(); selectSuggestion(suggestionIndex % suggestionCount); return;
       }
     }
@@ -1047,28 +1011,79 @@ function AgentsPage() {
     }
     return Array.from(map.values());
   }, [turns]);
-  const swarmSummary = useMemo(() => {
-    let total = 0;
-    let done = 0;
-    let running = 0;
-    let failed = 0;
+  const netDiffDockQuery = useData<SessionNetDiffResponse>(
+    currentSessionId ? `/v1/plugins/agents/sessions/${currentSessionId}/net-diff` : '',
+    { enabled: Boolean(currentSessionId), staleTime: 5000 },
+  );
+  const sessionRunsDockQuery = useData<SessionRunsResponse>(
+    currentSessionId ? `/v1/plugins/agents/sessions/${currentSessionId}/runs` : '',
+    { enabled: Boolean(currentSessionId), staleTime: 5000 },
+  );
+  const prevRunStatusRef = useRef(runStatus);
+  useEffect(() => {
+    const prev = prevRunStatusRef.current;
+    prevRunStatusRef.current = runStatus;
+    if (currentSessionId && prev === 'running' && runStatus !== 'running') {
+      void netDiffDockQuery.refetch?.();
+      void sessionRunsDockQuery.refetch?.();
+    }
+  }, [currentSessionId, runStatus, netDiffDockQuery.refetch, sessionRunsDockQuery.refetch]);
+  const swarmWave = useMemo(
+    () => extractSwarmDockWave(turns, sessionRunsDockQuery.data?.runs),
+    [turns, sessionRunsDockQuery.data?.runs],
+  );
+  const availableAgents = useMemo<AgentTabSnapshot[]>(() => {
+    const byTitle = new Map<string, AgentTabSnapshot>();
+    const put = (agent: AgentTabSnapshot) => {
+      const key = agent.title.trim().toLowerCase() || agent.runId;
+      byTitle.set(key, agent);
+    };
     for (const turn of turns) {
+      const isStreaming = turn.status === 'streaming';
       for (const step of turn.steps) {
         if (step.type === 'subagent') {
-          total++;
-          if (step.status === 'completed') { done++; }
-          else if (step.status === 'failed') { failed++; }
-          else if (step.status === 'running' && turn.status === 'streaming') { running++; }
+          const runId = step.turnId || step.id;
+          const status = step.status === 'running' && !isStreaming ? 'interrupted' : step.status;
+          put({
+            runId,
+            title: step.agentName || step.task,
+            task: step.task,
+            status,
+            summary: step.summary,
+            error: status === 'failed' ? step.summary : undefined,
+          });
         }
       }
     }
-    return { total, done, running, failed };
-  }, [turns]);
+    for (const item of swarmWave.items) {
+      put(item);
+    }
+    return Array.from(byTitle.values());
+  }, [turns, swarmWave.items]);
+  useEffect(() => {
+    workspaceTabs.syncLiveData(availableAgents, sessionSurfaces);
+  }, [availableAgents, sessionSurfaces, workspaceTabs.syncLiveData]);
+  const aggregateSurfaceAttention: StudioSurfaceAttention = useMemo(() => {
+    let best: StudioSurfaceAttention = 'idle';
+    for (const surface of sessionSurfaces) {
+      const state = surfaceAttention[surface.instanceId] ?? 'idle';
+      if (state === 'needs_approval') { return 'needs_approval'; }
+      if (state === 'needs_input') { best = 'needs_input'; }
+    }
+    return best;
+  }, [sessionSurfaces, surfaceAttention]);
   const handleInspectRun = useCallback((runId: string) => {
-    setActiveSurfaceId(null);
+    const existing = availableAgents.find((a) => a.runId === runId);
     setSelectedInspectorRunId(runId);
-    inspector.openTab('runs');
-  }, [inspector]);
+    workspaceTabs.openAgentTab(existing ?? { runId, title: runId });
+  }, [availableAgents, workspaceTabs]);
+  const defaultInspectorTab: CoreInspectorTabId =
+    (netDiffDockQuery.data?.diffStats?.files ?? 0) > 0
+      ? 'changes'
+      : swarmWave.total > 0
+        ? 'runs'
+        : 'changes';
+  const showDock = Boolean(currentSessionId && (swarmWave.visible || (netDiffDockQuery.data?.diffStats?.files ?? 0) > 0));
   const offeredPlugin = !isRunning && !isSwitchingSession && workspace.mode === 'local' && backendsQuery.data?.securedMode === false ? changedPlugin(lastTurn) : undefined;
   const isLoading = isSwitchingSession || (turnsFetching && turns.length === 0 && !!currentSessionId);
   const llmUnconfigured = Boolean(
@@ -1149,79 +1164,30 @@ function AgentsPage() {
               {t('handoff.continueInChat', undefined, 'Continue in chat')}
             </UIButton>
           )}
-          {sessionSurfaces.length > 0 && (
-            <UITooltip title={t('inspector.openWidgetsTooltip', { count: sessionSurfaces.length }, `Open widgets (${sessionSurfaces.length})`)}>
-              <UIButton
-                size="small"
-                variant="text"
-                aria-label={t('inspector.openWidgetsTooltip', { count: sessionSurfaces.length }, `Open widgets (${sessionSurfaces.length})`)}
-                icon={<UIIcon name="AppstoreOutlined" size="sm" />}
-                onClick={() => {
-                  setOpenSurfaces(sessionSurfaces);
-                  const nextId = activeSurfaceId && sessionSurfaces.some((s) => s.instanceId === activeSurfaceId)
-                    ? activeSurfaceId
-                    : sessionSurfaces[0]!.instanceId;
-                  setActiveSurfaceId(nextId);
-                  if (!inspector.isOpen) { inspector.openTab('changes'); }
-                }}
-                style={inspector.isOpen && activeSurfaceId ? { background: token.colorFillSecondary, color: token.colorText } : undefined}
-              >
-                <span className={styles.surfaceBadgeInner}>
-                  <span>{sessionSurfaces.length}</span>
-                  {aggregateSurfaceAttention !== 'idle' && (
-                    <span
-                      data-attention={aggregateSurfaceAttention}
-                      aria-label={aggregateSurfaceAttention === 'needs_approval'
-                        ? t('inspector.attentionApproval', undefined, 'Approval needed')
-                        : t('inspector.attentionInput', undefined, 'Input needed')}
-                      className={styles.surfaceAttentionDot}
-                    />
-                  )}
-                </span>
-              </UIButton>
-            </UITooltip>
-          )}
-          {swarmSummary.total > 0 && (
-            <UIButton
-              size="small"
-              variant="text"
-              className={styles.swarmHeaderButton}
-              icon={<UIIcon name="git-fork" size="sm" />}
-              onClick={() => {
-                setActiveSurfaceId(null);
-                setSelectedInspectorRunId(null);
-                inspector.openTab('runs');
-              }}
-              style={inspector.isOpen && inspector.activeTab === 'runs' && !activeSurfaceId ? { background: token.colorFillSecondary, color: token.colorText } : undefined}
-            >
-              <span className={styles.surfaceBadgeInner}>
-                <span className={styles.inspectorLabelText}>
-                  {t('page.swarmHeaderPill', { done: swarmSummary.done, total: swarmSummary.total }, `Swarm · ${swarmSummary.done}/${swarmSummary.total}`)}
-                </span>
-                {(swarmSummary.failed > 0 || swarmSummary.running > 0) && (
-                  <span
-                    className={styles.surfaceAttentionDot}
-                    data-tone={swarmSummary.failed > 0 ? 'failed' : 'running'}
-                    aria-hidden="true"
-                  />
-                )}
-              </span>
-            </UIButton>
-          )}
           <UITooltip title={t('inspector.title', undefined, 'Inspector')}>
             <UIButton
               size="small"
               variant="text"
               aria-label={t('inspector.toggleAria', undefined, 'Toggle inspector')}
-              aria-expanded={inspector.isOpen}
+              aria-expanded={workspaceTabs.isOpen}
               icon={<UIIcon name="panel-right" size="sm" />}
-              onClick={() => {
-                setActiveSurfaceId(null);
-                inspector.toggle('changes');
-              }}
-              style={inspector.isOpen && !activeSurfaceId ? { background: token.colorFillSecondary, color: token.colorText } : undefined}
+              onClick={() => workspaceTabs.togglePane(defaultInspectorTab)}
+              style={workspaceTabs.isOpen ? { background: token.colorFillSecondary, color: token.colorText } : undefined}
             >
-              <span className={styles.inspectorLabelText}>{t('inspector.title', undefined, 'Inspector')}</span>
+              <span className={styles.surfaceBadgeInner}>
+                <span className={styles.inspectorLabelText}>{t('inspector.title', undefined, 'Inspector')}</span>
+                {!workspaceTabs.isOpen && workspaceTabs.tabs.length > 0 && (
+                  <span className={styles.tabCountBadge}>{workspaceTabs.tabs.length}</span>
+                )}
+                {!workspaceTabs.isOpen && (aggregateSurfaceAttention !== 'idle' || swarmWave.failed > 0 || swarmWave.running > 0) && (
+                  <span
+                    className={styles.surfaceAttentionDot}
+                    data-tone={swarmWave.failed > 0 ? 'failed' : undefined}
+                    data-attention={aggregateSurfaceAttention !== 'idle' ? aggregateSurfaceAttention : undefined}
+                    aria-hidden="true"
+                  />
+                )}
+              </span>
             </UIButton>
           </UITooltip>
         </div>
@@ -1331,17 +1297,92 @@ function AgentsPage() {
           <UIDropzone label={t('page.dropzoneLabel', undefined, 'Drop files to attach')} disabled={runStatus === 'stopping'}
             accept="text/plain,text/markdown,image/png,image/jpeg,image/webp" multiple
             onFiles={files => void addFiles(files)}>
-          {({ openFilePicker }) => <div
-            onFocus={() => setInputFocused(true)}
-            onBlur={() => setInputFocused(false)}
-            className={styles.composerShell}
-            style={{
-              borderColor: inputFocused ? 'var(--border-control, var(--border-secondary))' : 'var(--border-hairline-strong, var(--border-primary))',
-              boxShadow: inputFocused
-                ? '0 0 0 1px var(--border-control, var(--border-secondary)), 0 6px 20px rgba(0, 0, 0, 0.14)'
-                : '0 2px 10px rgba(0, 0, 0, 0.08)',
-            }}
-          >
+          {({ openFilePicker }) => (
+          <div className={styles.composerStage}>
+            {suggestionsOpen && (
+              <div
+                className={styles.suggestionsFloat}
+                style={{ border: `1px solid ${token.colorBorderSecondary}` }}
+              >
+                <div
+                  role="listbox"
+                  id="agent-composer-options"
+                  aria-label={t('page.suggestionsAria', undefined, 'Composer suggestions')}
+                  className={styles.suggestionsList}
+                >
+                  {([
+                    {
+                      key: 'commands',
+                      label: commandsGroupLabel,
+                      items: commandChoices.map(item => ({
+                        name: '/' + item.name,
+                        hint: slashHint(item),
+                        description: slashDescription(item),
+                      })),
+                    },
+                    {
+                      key: 'skills',
+                      label: skillsGroupLabel,
+                      items: skillChoices.map(item => ({
+                        name: '$' + item.name,
+                        hint: undefined,
+                        description: item.description,
+                      })),
+                    },
+                  ]).map(group => group.items.length > 0 && <div key={group.key} role="group" aria-label={group.label}>
+                    <div className={styles.suggestionsGroupLabel} style={{ color: token.colorTextSecondary }}>{group.label}</div>
+                    {group.items.map(item => {
+                      const index = group.key === 'commands'
+                        ? commandChoices.findIndex(command => '/' + command.name === item.name)
+                        : commandChoices.length + skillChoices.findIndex(skill => '$' + skill.name === item.name);
+                      return <div key={item.name} id={'agent-suggestion-' + index} role="option"
+                        aria-selected={index === suggestionIndex % suggestionCount}
+                        onMouseDown={event => event.preventDefault()} onClick={() => selectSuggestion(index)}
+                        className={styles.suggestionItem}
+                        style={{ background: index === suggestionIndex % suggestionCount ? token.colorFillSecondary : undefined }}>
+                        <span className={styles.suggestionName}>{item.name}</span>
+                        {item.hint && <span className={styles.suggestionHint}>{item.hint}</span>}
+                        <span className={styles.suggestionDesc} style={{ color: token.colorTextSecondary }}>{item.description}</span>
+                      </div>;
+                    })}
+                  </div>)}
+                </div>
+                <div className={styles.suggestionsFooter}>
+                  {t('page.suggestionsFooterHint', undefined, '↑↓ Navigate · ↵ Select · Esc Close')}
+                </div>
+              </div>
+            )}
+            {currentSessionId && (
+              <ComposerDock
+                wave={swarmWave}
+                netDiffStats={netDiffDockQuery.data?.diffStats ?? null}
+                rosterOpen={swarmRosterOpen}
+                onRosterOpenChange={(open) => {
+                  setSwarmRosterOpen(open);
+                  if (open) { setSuggestionsDismissed(true); }
+                }}
+                onSelectAgent={(agent) => {
+                  setSelectedInspectorRunId(agent.runId);
+                  workspaceTabs.openAgentTab(agent);
+                }}
+                onOpenFullTree={() => {
+                  setSelectedInspectorRunId(null);
+                  workspaceTabs.openCoreTab('runs');
+                }}
+                onReviewChanges={() => workspaceTabs.openCoreTab('changes')}
+              />
+            )}
+            <div
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => setInputFocused(false)}
+              className={`${styles.composerShell} ${showDock ? styles.composerShellWithDock : ''}`}
+              style={{
+                borderColor: inputFocused ? 'var(--border-control, var(--border-secondary))' : 'var(--border-hairline-strong, var(--border-primary))',
+                boxShadow: inputFocused
+                  ? '0 0 0 1px var(--border-control, var(--border-secondary)), 0 6px 20px rgba(0, 0, 0, 0.14)'
+                  : '0 2px 10px rgba(0, 0, 0, 0.08)',
+              }}
+            >
             {runStatus === 'running' && currentRunId && (
               <ToolApprovals key={currentRunId} requests={turns.flatMap(turn =>
                 turn.status === 'streaming' && turn.metadata.runId === currentRunId ? turn.metadata.toolConfirmations ?? [] : [])} />
@@ -1380,29 +1421,6 @@ function AgentsPage() {
               variant="borderless"
               className={styles.composerInput}
             />
-            {suggestionsOpen && <div role="listbox" id="agent-composer-options" aria-label={t('page.suggestionsAria', undefined, 'Composer suggestions')}
-              className={styles.suggestionsBox}
-              style={{ border: `1px solid ${token.colorBorderSecondary}` }}>
-              {([
-                { key: 'commands', label: commandsGroupLabel, items: commandChoices.map(item => ({ name: '/' + item.name, description: slashDescription(item) })) },
-                { key: 'skills', label: skillsGroupLabel, items: skillChoices.map(item => ({ name: '$' + item.name, description: item.description })) },
-              ]).map(group => group.items.length > 0 && <div key={group.key} role="group" aria-label={group.label}>
-                <div className={styles.suggestionsGroupLabel} style={{ color: token.colorTextSecondary }}>{group.label}</div>
-                {group.items.map(item => {
-                  const index = group.key === 'commands'
-                    ? commandChoices.findIndex(command => '/' + command.name === item.name)
-                    : commandChoices.length + skillChoices.findIndex(skill => '$' + skill.name === item.name);
-                  return <div key={item.name} id={'agent-suggestion-' + index} role="option"
-                    aria-selected={index === suggestionIndex % suggestionCount}
-                    onMouseDown={event => event.preventDefault()} onClick={() => selectSuggestion(index)}
-                    className={styles.suggestionItem}
-                    style={{ background: index === suggestionIndex % suggestionCount ? token.colorFillSecondary : undefined }}>
-                    <span className={styles.suggestionName}>{item.name}</span>
-                    <span className={styles.suggestionDesc} style={{ color: token.colorTextSecondary }}>{item.description}</span>
-                  </div>;
-                })}
-              </div>)}
-            </div>}
             <div className={styles.composerToolbar}>
               <div className={styles.toolbarLeft}>
                 <UIPopover
@@ -1600,7 +1618,7 @@ function AgentsPage() {
                   onBranch={handleSessionChange} refreshKey={runStatus} request={contextRequest} compactionDisabled={isRunning}
                   supportsCompaction={runnerSupportsCompaction} runnerLabel={activeRunnerCaps?.label}
                   fallbackWindowTokens={fallbackWindowTokens}
-                  onInspect={() => { setActiveSurfaceId(null); inspector.openTab('context'); }} />}
+                  onInspect={() => workspaceTabs.openCoreTab('context')} />}
                 {isRunning ? (
                   <UITooltip title={t('page.stop', undefined, 'Stop')}>
                     <span>
@@ -1623,7 +1641,9 @@ function AgentsPage() {
                 </div>
               </div>
             </div>
-          </div>}
+          </div>
+          </div>
+          )}
           </UIDropzone>
           {!currentSessionId && <div className={styles.newChatFooter}>
             <div className={styles.newChatControls}>
@@ -1727,20 +1747,27 @@ function AgentsPage() {
       )}
       </>}
       </main>
-      {!settingsView && currentSessionId && inspector.activeTab && (
+      {!settingsView && currentSessionId && workspaceTabs.isOpen && (
         <RightInspector
           sessionId={currentSessionId}
-          activeTab={inspector.activeTab}
+          activeTab={workspaceTabs.activeCoreTab}
           onSelectTab={(tab) => {
-            setActiveSurfaceId(null);
             if (tab !== 'runs') { setSelectedInspectorRunId(null); }
-            inspector.openTab(tab);
+            workspaceTabs.openCoreTab(tab);
           }}
-          onClose={() => {
-            setActiveSurfaceId(null);
-            setSelectedInspectorRunId(null);
-            inspector.close();
+          onClose={() => workspaceTabs.collapsePane()}
+          tabs={workspaceTabs.tabs}
+          activeTabId={workspaceTabs.activeTabId}
+          onSelectTabId={workspaceTabs.selectTab}
+          onCloseTabId={workspaceTabs.closeTab}
+          onOpenCoreTab={workspaceTabs.openCoreTab}
+          onOpenAgentTab={(agent) => {
+            setSelectedInspectorRunId(agent.runId);
+            workspaceTabs.openAgentTab(agent);
           }}
+          onOpenSurfaceTab={workspaceTabs.openSurfaceTab}
+          availableAgents={availableAgents}
+          availableSurfaces={sessionSurfaces}
           isWorktree={selectedChat?.workspace?.mode === 'worktree' || workspace.mode === 'worktree'}
           supportsCompaction={runnerSupportsCompaction}
           runnerLabel={activeRunnerCaps?.label}
@@ -1751,11 +1778,7 @@ function AgentsPage() {
           toolAccess={toolAccess}
           modelSettings={modelSettings}
           onPlanRunStarted={(runId) => dispatchRun({ type: 'started', sessionId: currentSessionId, runId })}
-          surfaces={openSurfaces}
-          activeSurfaceId={activeSurfaceId}
           surfaceAttention={surfaceAttention}
-          onSelectSurface={(instanceId) => setActiveSurfaceId(instanceId)}
-          onCloseSurface={handleCloseSurface}
           onSurfaceAttentionChange={handleSurfaceAttentionChange}
           onInsertDraft={handleInsertDraft}
         />
