@@ -481,6 +481,20 @@ scenarios:
           jsonPath:
             ok: true
           noSecret: true
+      - id: stop-secondary-after-config
+        name: Stop secondary config platform host before input parity install
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - stop
+            - --platform-root
+            - "${{ vars.secondaryPlatformRoot }}-config"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
       - id: install-from-input-parity
         name: Confirm machine-readable --input request resolves matching local component plan
         cases:
@@ -497,6 +511,20 @@ scenarios:
             - "${{ vars.registryUrl }}"
             - --binary-source
             - "${{ vars.binarySourceUrl }}"
+            - --json
+        expect:
+          exitCode: 0
+          jsonPath:
+            ok: true
+          noSecret: true
+      - id: stop-secondary-after-input
+        name: Stop secondary platform host after input parity install
+        cli:
+          command: "${{ vars.kbCreateBin }}"
+          args:
+            - stop
+            - --platform-root
+            - "${{ vars.secondaryPlatformRoot }}"
             - --json
         expect:
           exitCode: 0
@@ -565,7 +593,15 @@ scenarios:
           args:
             - install
             - --platform-root
-            - "${{ vars.secondaryPlatformRoot }}"
+            - "${{ vars.secondaryPlatformRoot }}-tampered"
+            - --index
+            - "${{ vars.releaseIndexPath }}"
+            - --platform-channel
+            - canary
+            - --gateway-url
+            - "${{ vars.secondaryBaseUrl }}"
+            - --binary-source
+            - "${{ vars.binarySourceUrl }}"
             - --registry
             - "${{ vars.tamperedDefaultRegistry }}"
             - --json
@@ -788,6 +824,8 @@ scenarios:
             - canary
             - --gateway-url
             - "${{ vars.secondaryBaseUrl }}"
+            - --binary-source
+            - "${{ vars.binarySourceUrl }}"
             - --registry
             - "${{ vars.missingDefaultRegistry }}"
             - --json

@@ -433,6 +433,43 @@ func TestGrantProjectPluginAccessRoleUnwrapsDataEnvelope(t *testing.T) {
 	}
 }
 
+func TestSetProjectVisibilitySendsPrivateAccessUpdate(t *testing.T) {
+	var gotBody map[string]any
+	var gotCSRF, gotCookie string
+	fx, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "kb_session", Value: "sess-1", Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: "kb_csrf", Value: "csrf-xyz", Path: "/"})
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/projects/proj-beta/access":
+			gotCSRF = r.Header.Get("X-CSRF-Token")
+			gotCookie = r.Header.Get("Cookie")
+			_ = json.NewDecoder(r.Body).Decode(&gotBody)
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fx.Close() }()
+
+	if err := SetProjectVisibility(context.Background(), fx.URL, "admin@kb-labs.local", "Owner!1", "proj-beta", "private"); err != nil {
+		t.Fatalf("SetProjectVisibility: %v", err)
+	}
+	if gotBody["visibility"] != "private" || len(gotBody) != 1 {
+		t.Fatalf("unexpected PUT body: %+v", gotBody)
+	}
+	if gotCSRF != "csrf-xyz" {
+		t.Fatalf("X-CSRF-Token = %q, want csrf-xyz", gotCSRF)
+	}
+	if !strings.Contains(gotCookie, "kb_session=sess-1") {
+		t.Fatalf("Cookie header missing session cookie: %q", gotCookie)
+	}
+}
+
 func TestGrantProjectPluginAccessRoleReportsPluginIDsWhenMissing(t *testing.T) {
 	fx, err := startLoopbackHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

@@ -2056,6 +2056,11 @@ func runShardSpecIsolated(
 				specEnv["KB_JOURNEY_PROJECT_BETA_DIR"] = projBDir
 				specEnv["KB_STUDIO_PROJECT_B_ID"] = projBID
 				specEnv["KB_STUDIO_PROJECT_B_NAME"] = filepath.Base(projBDir)
+				if loadedSpec.Name == "auth-audit-and-actor-logs" && specBaseURL != "" {
+					if visErr := host.SetProjectVisibility(ctx, specBaseURL, "admin@kb-labs.local", ownerPass, projBID, "private"); visErr != nil {
+						return nil, diag.Wrap(visErr, "KB_RUNTIME_UNEXPECTED", fmt.Sprintf("Failed to mark project-beta %s private for spec %q (S-479.4): %v", projBID, loadedSpec.Name, visErr), diag.WithCause(visErr.Error()))
+					}
+				}
 
 				runBCheck := make(map[string]struct{}, 1)
 				runBCheck["KB_JOURNEY_RUN_B_ID"] = struct{}{}
