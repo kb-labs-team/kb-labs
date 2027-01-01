@@ -61,6 +61,7 @@ import { runPlanTool } from '../tools/run-plan.js';
 import type { VerificationProfile } from '../tools/verification-profile.js';
 import { createCoreToolPack } from '../tools/core-tool-pack.js';
 import { authorizeTool, hasGrantedToolScope, mayRunWithoutConfirmation, type ToolAuthorityRequest } from '../tools/tool-authority.js';
+import { toolCallTouchesBuildManifest } from '../tools/safe-commands.js';
 import { assessToolRisk } from '../tools/tool-policy-runtime.js';
 import { collectProjectInstructions, listProjectSkills } from '../prompt/project-instructions.js';
 import { SUB_AGENT_PRESETS } from '../../tools/config.js';
@@ -356,6 +357,12 @@ export class SDKAgentRunner implements IAgentRunner {
     // ── 2. ToolManager ───────────────────────────────────────────────────────
     const toolManager = new ToolManager({
       ...(this.config.rbac ? { rbac: this.config.rbac } : {}),
+      onToolExecuted: async (tool, input, result) => {
+        if (tool.source === 'mcp') { return; }
+        if (toolCallTouchesBuildManifest(tool.shortName, input, result)) {
+          await this.config.toolPolicy?.onManifestTouched?.();
+        }
+      },
       authorize: async (tool, input, mcpTarget) => {
         if (tool.shortName === 'report') { await runtimeEngine?.waitForEvidence(); }
         return this.authorizeToolCall({
@@ -1052,6 +1059,7 @@ export class SDKAgentRunner implements IAgentRunner {
       ...request, workingDir: this.config.workingDir,
       withinGrantedScope: hasGrantedToolScope(name, capability),
       accessProfile: this.config.toolPolicy?.accessProfile,
+      nonHumanPrincipal: this.config.toolPolicy?.nonHumanPrincipal,
       signal: this.abortController.signal,
     }, this.config.toolPolicy?.mode ?? 'auto', {
       classify: async request => {
@@ -1068,6 +1076,9 @@ export class SDKAgentRunner implements IAgentRunner {
         return assessment;
       },
       isApproved: this.config.toolPolicy?.isApproved,
+      isSessionCommandApproved: this.config.toolPolicy?.isSessionCommandApproved,
+      isDevCommandApproved: this.config.toolPolicy?.isDevCommandApproved,
+      isEditApproved: this.config.toolPolicy?.isEditApproved,
       confirm: this.config.toolPolicy?.confirm,
     });
     try {

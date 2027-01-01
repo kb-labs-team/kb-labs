@@ -21,6 +21,41 @@ export function CommandPermissions() {
   const [error, setError] = useState('');
   const busy = add.isLoading || revoke.isLoading;
 
+  function extractReason(cause: unknown): string | undefined {
+    if (!cause || typeof cause !== 'object') { return undefined; }
+    const direct = (cause as { details?: { reason?: unknown } }).details?.reason;
+    if (typeof direct === 'string') { return direct; }
+    const nested = (cause as { error?: { details?: { reason?: unknown } } }).error?.details?.reason;
+    return typeof nested === 'string' ? nested : undefined;
+  }
+
+  function formatCommandError(cause: unknown): string {
+    const reason = extractReason(cause);
+    if (reason === 'invalid_read_only_command') {
+      return t('commands.invalidReadOnlyError', undefined, 'Only exact read-only commands such as git status or git diff --stat can be saved. Remove wildcards and arbitrary arguments.');
+    }
+    if (reason === 'invalid_working_directory') {
+      return t('commands.invalidCwdError', undefined, 'Choose an existing directory relative to the project root, or use . for the root.');
+    }
+    if (reason === 'missing_command_input') {
+      return t('commands.emptyInputError', undefined, 'Enter an exact command and a project-relative directory.');
+    }
+    if (reason === 'database_unavailable') {
+      return t('commands.dbUnavailableError', undefined, 'Project command permissions are unavailable. Configure a document database.');
+    }
+    const raw = cause instanceof Error ? cause.message : '';
+    if (/only exact bounded read-only commands/i.test(raw)) {
+      return t('commands.invalidReadOnlyError', undefined, 'Only exact read-only commands such as git status or git diff --stat can be saved. Remove wildcards and arbitrary arguments.');
+    }
+    if (/choose an existing directory inside the project|must be relative to the project root/i.test(raw)) {
+      return t('commands.invalidCwdError', undefined, 'Choose an existing directory relative to the project root, or use . for the root.');
+    }
+    if (/enter an exact command and a project-relative directory/i.test(raw)) {
+      return t('commands.emptyInputError', undefined, 'Enter an exact command and a project-relative directory.');
+    }
+    return t('commands.updateError', undefined, 'Could not update command permissions.');
+  }
+
   async function update(id?: string) {
     setError('');
     try {
@@ -32,7 +67,7 @@ export function CommandPermissions() {
       }
       await list.refetch();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('commands.updateError', undefined, 'Could not update command permissions.'));
+      setError(formatCommandError(cause));
     }
   }
 
@@ -43,14 +78,14 @@ export function CommandPermissions() {
           <div style={settingsPanelHeaderStyle}>
             <h2 style={settingsPanelTitleStyle}>{t('commands.addTitle', undefined, 'Add command permission')}</h2>
             <UITypographyText type="secondary">
-              {t('commands.intro', undefined, 'Allow routine commands across chats in this project. Each permission matches the exact command and working directory.')}
+              {t('commands.intro', undefined, 'Your saved read-only commands across chats in this project. Each permission matches the exact command and working directory.')}
             </UITypographyText>
           </div>
           <UIForm layout="vertical">
             <div className={styles.formRow}>
               <div className={styles.commandCol}>
                 <UIFormItem label={t('commands.exactCommand', undefined, 'Exact command')} htmlFor="agent-command">
-                  <UIInput id="agent-command" value={command} onChange={setCommand} disabled={busy} placeholder="git status --short" />
+                  <UIInput id="agent-command" value={command} onChange={setCommand} disabled={busy} placeholder="git diff --stat" />
                 </UIFormItem>
               </div>
               <div className={styles.cwdCol}>
@@ -79,9 +114,9 @@ export function CommandPermissions() {
 
       <SettingsPanel>
         <UIStack spacing={3}>
-          <h2 style={settingsPanelTitleStyle}>{t('commands.savedTitle', undefined, 'Saved permissions')}</h2>
+          <h2 style={settingsPanelTitleStyle}>{t('commands.savedTitle', undefined, 'Your saved permissions')}</h2>
           {list.isLoading ? <UISkeletonList rows={3} trailing="badge" compact /> : list.isError ? <UIAlert variant="error" showIcon
-            message={list.error?.message ?? t('commands.loadError', undefined, 'Could not load permissions')}
+            message={t('commands.loadError', undefined, 'Could not load permissions')}
             action={<UIButton onClick={() => void list.refetch()}>{t('common.retry', undefined, 'Retry')}</UIButton>} />
             : !list.data?.approvals?.length ? (
               <UIEmptyState
@@ -96,7 +131,9 @@ export function CommandPermissions() {
                 <div className={styles.itemBody}>
                   <code className={styles.commandCode}>{item.command}</code>
                   <div className={styles.cwdWrap}>
-                    <UITypographyText type="secondary" className={styles.cwdText}>{item.cwd}</UITypographyText>
+                    <UITypographyText type="secondary" className={styles.cwdText}>
+                      {item.cwd === '.' ? t('commands.projectRoot', undefined, 'Project root (.)') : item.cwd}
+                    </UITypographyText>
                   </div>
                 </div>
               </UIListItem>} />}

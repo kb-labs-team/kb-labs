@@ -72,7 +72,13 @@ export interface ToolManagerOptions {
   /** Called before each tool execution when pack has auditTrail: true */
   onAudit?: (toolName: string, packId: string, input: Record<string, unknown>) => void;
   /** Enforce execution authority after pack restrictions and before the tool runs. */
-  authorize?: (tool: ResolvedTool, input: Record<string, unknown>, mcpTarget?: McpTarget) => Promise<{ allowed: boolean; reason: string }>;
+  authorize?: (tool: ResolvedTool, input: Record<string, unknown>, mcpTarget?: McpTarget) => Promise<{
+    allowed: boolean;
+    reason: string;
+    directExec?: readonly import('./safe-commands.js').DirectCommandSegment[];
+  }>;
+  /** Invoked after a successful built-in tool execution (used for manifest invalidation). */
+  onToolExecuted?: (tool: ResolvedTool, input: Record<string, unknown>, result: ToolResult) => Promise<void> | void;
   /**
    * Active caller RBAC permission context (`ManifestV3.rbac`).
    * When provided, privileged tools require the matching declared Tier-2 permission
@@ -332,6 +338,7 @@ export class ToolManager {
       return rbacError;
     }
 
+    let directExec: readonly import('./safe-commands.js').DirectCommandSegment[] | undefined;
     if (this.options.authorize) {
       const target = await tool.resolveMcpTarget?.(input);
       if (target && 'error' in target) {
@@ -341,6 +348,7 @@ export class ToolManager {
       if (!decision.allowed) {
         return { success: false, error: 'Tool policy: ' + decision.reason, metadata: { policyDenied: true } };
       }
+      directExec = decision.directExec;
       const recheck = this.checkPermissions(pack, tool, input);
       if (recheck) { return { ...recheck, metadata: { policyDenied: true } }; }
       const rbacRecheck = this.checkRbacPermissions(tool);
@@ -353,15 +361,29 @@ export class ToolManager {
     }
 
     // Delegate
-    const result = scope && tool.packId === 'core' && tool.source !== 'mcp'
-      ? await tool.execute(input, scope)
+    const effectiveScope: ToolRunScope | undefined = directExec && tool.packId === 'core' && tool.source !== 'mcp'
+      ? { task: scope?.task ?? '', writeRevisions: scope?.writeRevisions ?? new Map(), directExec }
+      : scope;
+    const result = effectiveScope && tool.packId === 'core' && tool.source !== 'mcp'
+      ? await tool.execute(input, effectiveScope)
       : await tool.execute(input);
-    if (!result.success && tool.source === 'mcp' && tool.mcpOperation !== 'search') {
-      return { ...result, metadata: { ...result.metadata, mcpFailed: true } };
+    let postHookFailed = false;
+    if (this.options.onToolExecuted) {
+      try {
+        await this.options.onToolExecuted(tool, input, result);
+      } catch {
+        postHookFailed = true;
+      }
+    }
+    const finalResult = postHookFailed
+      ? { ...result, metadata: { ...result.metadata, postHookFailed: true } }
+      : result;
+    if (!finalResult.success && tool.source === 'mcp' && tool.mcpOperation !== 'search') {
+      return { ...finalResult, metadata: { ...finalResult.metadata, mcpFailed: true } };
     }
     return tool.mcpOperation === 'search'
-      ? { ...result, metadata: { ...result.metadata, discoveryOnly: true } }
-      : result;
+      ? { ...finalResult, metadata: { ...finalResult.metadata, discoveryOnly: true } }
+      : finalResult;
   }
 
   /** Use the same caller policy before advertising a schema and at dispatch. */

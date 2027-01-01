@@ -62,25 +62,157 @@ describe('tool authority', () => {
   });
 
   // case: S-369.6
-  it('scores simple shell commands, and never silently executes destructive or compound commands', async () => {
+  it('clears bounded read-only shell without LLM calls, requires 1-click session trust for Tier 1 dev commands, and never executes destructive/compound commands', async () => {
     const classify = vi.fn(async () => ({ risk: 'low' as const, tokens: 10 }));
     const confirm = vi.fn(async () => false);
-    const shell = (command: string) => authorizeTool({
+    const shell = (command: string, services?: Parameters<typeof authorizeTool>[2]) => authorizeTool({
       name: 'shell_exec', readOnly: false, capability: 'shell', input: { command },
-    }, 'auto', { classify, confirm });
+    }, 'auto', services ?? { classify, confirm });
+
     await authorizeTool({ ...write, readOnly: true }, 'auto', { classify, confirm });
     await authorizeTool(write, 'auto', { classify, confirm });
+    // Tier 0 read-only shell runs deterministically with zero LLM call and directExec argv
+    const roRes = await shell('git status --short');
+    expect(roRes).toMatchObject({ allowed: true, reason: 'Read-only shell command' });
+    expect(roRes.directExec?.length).toBe(1);
     expect(classify).not.toHaveBeenCalled();
-    expect(await shell('git status --short')).toMatchObject({ allowed: true, assessment: { risk: 'low' } });
-    expect(classify).toHaveBeenCalledOnce();
     expect(confirm).not.toHaveBeenCalled();
+
+    // Tier 1 dev/test command asks for explicit 1-click session trust first even when classifier returns low
+    const firstDev = await shell('pnpm test');
+    expect(firstDev.allowed).toBe(false);
+    expect(classify).toHaveBeenCalledOnce();
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'shell_exec' }),
+      expect.objectContaining({ risk: 'low' }),
+      expect.objectContaining({ allowedDecisions: ['approve', 'approve_session_dev_commands', 'decline'], devTrustNote: true }),
+    );
+
+    // Once session dev trust is granted, Tier 1 low-risk runs via direct argv
+    const trustedDev = await shell('pnpm test', {
+      classify,
+      confirm,
+      isDevCommandApproved: async () => true,
+    });
+    expect(trustedDev).toMatchObject({ allowed: true, reason: 'Approved dev command in session' });
+    expect(trustedDev.directExec).toEqual([{ executable: 'pnpm', args: ['test'] }]);
+
+    // High risk ALWAYS overrides session dev trust
+    const highOverride = await shell('pnpm test', {
+      classify: async () => ({ risk: 'high' as const, tokens: 5 }),
+      confirm,
+      isDevCommandApproved: async () => true,
+    });
+    expect(highOverride.allowed).toBe(false);
+    expect(confirm).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ risk: 'high' }),
+      expect.objectContaining({ allowedDecisions: ['approve', 'decline'] }),
+    );
+
+    // Null/invalid classifier escalates interactively in chat, fails closed headless
+    const escalated = await shell('pnpm test', {
+      classify: async () => null,
+      confirm,
+      isDevCommandApproved: async () => true,
+    });
+    expect(escalated.allowed).toBe(false);
+    expect(escalated.assessment?.risk).toBe('uncertain');
+    const headlessDenied = await shell('pnpm test', {
+      classify: async () => null,
+      isDevCommandApproved: async () => true,
+    });
+    expect(headlessDenied).toMatchObject({ allowed: false, reason: 'Risk assessment unavailable or invalid' });
+
+    // Destructive/compound/network commands always ask and never auto-run
     for (const command of ['rm -rf tmp', 'git status; rm tmp', 'git reset --hard', 'node -e "process.exit()"']) {
       expect((await shell(command)).allowed).toBe(false);
     }
-    expect(confirm).toHaveBeenCalledTimes(4);
-    expect((await authorizeTool({ name: 'shell_exec', capability: 'shell', readOnly: false, input: { command: 'pwd' } },
-      'auto', { classify: async () => ({ risk: 'high', tokens: 3 }), confirm })).allowed).toBe(false);
-    expect(confirm).toHaveBeenCalledTimes(5);
+  });
+
+  // case: S-369.21, S-369.22
+  it('supports Codex Auto without Native classifier via Tier 0 + 1-click session trust, and protects sensitive writes under Accept edits in chat', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'policy-edits-'));
+    try {
+      const confirm = vi.fn(async () => false);
+      // Codex Auto (no classify provided): Tier 0 runs automatically
+      expect((await authorizeTool({
+        name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: dir, input: { command: 'git diff --stat' },
+      }, 'auto', { confirm })).allowed).toBe(true);
+      // Tier 1 asks for 1-click session trust without calling any classifier
+      expect((await authorizeTool({
+        name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: dir, input: { command: 'pnpm test' },
+      }, 'auto', { confirm })).allowed).toBe(false);
+      expect(confirm).toHaveBeenCalledWith(
+        expect.anything(),
+        undefined,
+        expect.objectContaining({ allowedDecisions: ['approve', 'approve_session_dev_commands', 'decline'], devTrustNote: true }),
+      );
+      // Once granted, Tier 1 runs without classifier
+      expect((await authorizeTool({
+        name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: dir, input: { command: 'pnpm test' },
+      }, 'auto', { confirm, isDevCommandApproved: async () => true })).allowed).toBe(true);
+
+      // Initial confirmed bounded commands MUST also execute via directExec (shell: false)
+      const approveOnce = vi.fn(async () => true);
+      const initialAskRo = await authorizeTool({
+        name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: dir, input: { command: 'git diff --stat' },
+      }, 'ask', { confirm: approveOnce });
+      expect(initialAskRo.allowed).toBe(true);
+      expect(initialAskRo.directExec?.[0]?.executable).toBe('git');
+
+      const initialAutoDev = await authorizeTool({
+        name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: dir, input: { command: 'pnpm test' },
+      }, 'auto', { confirm: approveOnce });
+      expect(initialAutoDev.allowed).toBe(true);
+      expect(initialAutoDev.directExec?.[0]?.executable).toBe('pnpm');
+
+      // Accept edits in chat (Ask mode) permits ordinary edits but ALWAYS asks for sensitive paths
+      const ordinaryWrite = { name: 'fs_write', capability: 'filesystem', readOnly: false, workingDir: dir, input: { path: 'src/app.ts' } };
+      const sensitiveWrite = { name: 'fs_write', capability: 'filesystem', readOnly: false, workingDir: dir, input: { path: '.env' } };
+      expect((await authorizeTool(ordinaryWrite, 'ask', { isEditApproved: async () => true, confirm })).allowed).toBe(true);
+      expect((await authorizeTool(sensitiveWrite, 'ask', { isEditApproved: async () => true, confirm })).allowed).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // case: S-369.23
+  it('rejects cross-user Activity approval receipts in secured mode before persisting any grant', async () => {
+    const docs = new InMemoryDocumentDatabase();
+    const host = new ActivityHost(docs);
+    const scope = issueActivityScope({
+      tenantId: 'tenant', projectId: 'project', pluginId: 'agents',
+      permissions: ['activity.read', 'activity.publish', 'activity.update'],
+    });
+    const activity = bindPluginActivity(host, scope);
+    const root = await activity.create({ title: 'Run', requestKey: 'root-actor' });
+    const service = new ActivityService(docs);
+    const bob: ActivityContext = {
+      tenantId: 'tenant', projectId: 'project', actorId: 'user-bob', actorType: 'human',
+      permissions: ['activity.read', 'activity.answer'],
+    };
+    const open = activity.openInteraction.bind(activity);
+    vi.spyOn(activity, 'openInteraction').mockImplementation(async input => {
+      const request = await open(input);
+      await service.execute(bob, 'activity.interaction.answer', {
+        id: request.id, expectedVersion: 1, answer: 'approve', requestKey: 'bob-hijack',
+      });
+      return request;
+    });
+    const result = await authorizeTool({
+      name: 'shell_exec', capability: 'shell', readOnly: false, workingDir: process.cwd(), input: { command: 'pwd' },
+    }, 'ask', {
+      confirm: createToolConfirmation(activity, async () => root.id, {
+        projectId: 'project',
+        runId: 'run-actor',
+        securedMode: true,
+        expectedActorId: 'user-alice',
+        projectRoot: process.cwd(),
+      }),
+    });
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toBe('Confirmation declined');
   });
 
   // case: S-369.6

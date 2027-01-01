@@ -1,28 +1,30 @@
 import React, { useRef, useState } from 'react';
-import { UICheckbox, useMutateData, usePluginI18n, useUITheme } from '@kb-labs/sdk/studio';
-import type { ToolConfirmation } from '../../contracts/index.js';
+import { UIButton, UITypographyText, useMutateData, usePluginI18n, useUITheme } from '@kb-labs/sdk/studio';
+import type { ToolConfirmation, ToolConfirmationDecision } from '../../contracts/index.js';
 import { AgentGateCard } from './AgentGateCard';
 import styles from './ToolApprovals.module.css';
 
 type Answer = {
   id: string;
   expectedVersion: number;
-  answer: 'approve' | 'approve_project' | 'decline';
+  answer: ToolConfirmationDecision;
   requestKey: string;
 };
 
-function ToolApproval({ request, hidden, setHidden }: {
-  request: ToolConfirmation; hidden: boolean; setHidden: (id: string, hidden: boolean) => void;
+function ToolApproval({ request, hidden, setHidden, onAnswered }: {
+  request: ToolConfirmation;
+  hidden: boolean;
+  setHidden: (id: string, hidden: boolean) => void;
+  onAnswered?: (decision: ToolConfirmationDecision) => void;
 }) {
   const { t } = usePluginI18n('@kb-labs/agents');
   const { token } = useUITheme();
   const mutation = useMutateData<Answer>('/v1/activity/activity.interaction.answer');
-  const [remember, setRemember] = useState(false);
   const submitting = useRef(false);
   const [failed, setFailed] = useState(false);
   const deadline = request.expiresAt ? Date.parse(request.expiresAt) : Infinity;
 
-  function answer(value: Answer['answer']) {
+  function answer(value: ToolConfirmationDecision) {
     if (submitting.current || Date.now() >= deadline) { return; }
     submitting.current = true;
     setFailed(false);
@@ -30,6 +32,9 @@ function ToolApproval({ request, hidden, setHidden }: {
     mutation.mutate({
       id: request.id, expectedVersion: request.version, answer: value, requestKey: crypto.randomUUID(),
     }, {
+      onSuccess: () => {
+        onAnswered?.(value);
+      },
       onError: () => {
         submitting.current = false;
         if (Date.now() < deadline) {
@@ -42,7 +47,33 @@ function ToolApproval({ request, hidden, setHidden }: {
 
   const command = request.command?.trim() ? request.command : undefined;
   const cwd = request.cwd?.trim();
+  const decisions = new Set<ToolConfirmationDecision>(request.allowedDecisions ?? ['approve', 'decline']);
   if (hidden) { return null; }
+
+  const secondaryActions = (
+    <>
+      {decisions.has('approve_project') && (
+        <UIButton size="small" disabled={mutation.isLoading} onClick={() => answer('approve_project')}>
+          {t('approvals.allowProjectShort', undefined, 'This project')}
+        </UIButton>
+      )}
+      {decisions.has('approve_session') && (
+        <UIButton size="small" disabled={mutation.isLoading} onClick={() => answer('approve_session')}>
+          {t('approvals.allowSession', undefined, 'This chat')}
+        </UIButton>
+      )}
+      {decisions.has('approve_session_edits') && (
+        <UIButton size="small" disabled={mutation.isLoading} onClick={() => answer('approve_session_edits')}>
+          {t('approvals.acceptEditsChat', undefined, 'Accept edits in chat')}
+        </UIButton>
+      )}
+      {decisions.has('approve_session_dev_commands') && (
+        <UIButton size="small" disabled={mutation.isLoading} onClick={() => answer('approve_session_dev_commands')}>
+          {t('approvals.allowDevCommandsChat', undefined, 'Allow tests & builds in chat')}
+        </UIButton>
+      )}
+    </>
+  );
 
   return (
     <AgentGateCard
@@ -53,15 +84,11 @@ function ToolApproval({ request, hidden, setHidden }: {
       busy={mutation.isLoading}
       error={failed ? t('approvals.sendError', undefined, 'Could not send the decision. Try again.') : undefined}
       declineLabel={t('approvals.deny', undefined, 'Deny')}
-      approveLabel={remember ? t('approvals.allowProject', undefined, 'Allow for project') : t('approvals.allowOnce', undefined, 'Allow once')}
-      footerLeft={request.rememberable ? (
-        <UICheckbox checked={remember} disabled={mutation.isLoading} onChange={setRemember}>
-          {t('approvals.rememberProject', undefined, 'Remember for this project')}
-        </UICheckbox>
-      ) : undefined}
+      approveLabel={t('approvals.allowOnce', undefined, 'Allow once')}
+      secondaryActions={secondaryActions}
       onDecline={() => answer('decline')}
       onApproveOnce={() => answer('approve')}
-      onApprovePrimary={() => answer(remember ? 'approve_project' : 'approve')}
+      onApprovePrimary={() => answer('approve')}
     >
       <div role="alert" className={styles.alertBody}>
         {command ? <code className={styles.commandCode} style={{ background: token.colorFillSecondary }}>{command}</code> : <div className={styles.prompt}>{request.prompt}</div>}
@@ -70,12 +97,20 @@ function ToolApproval({ request, hidden, setHidden }: {
             {t('approvals.workingDirectory', undefined, 'Working directory')} <code>{cwd}</code>
           </div>
         )}
+        {request.devTrustNote && (
+          <UITypographyText type="secondary" style={{ fontSize: 11.5 }}>
+            {t('approvals.devTrustNote', undefined, 'Test and build commands run code from this repository on this machine without network isolation.')}
+          </UITypographyText>
+        )}
       </div>
     </AgentGateCard>
   );
 }
 
-export function ToolApprovals({ requests }: { requests: ToolConfirmation[] }) {
+export function ToolApprovals({ requests, onAnswered }: {
+  requests: ToolConfirmation[];
+  onAnswered?: (decision: ToolConfirmationDecision) => void;
+}) {
   const { token } = useUITheme();
   const { t } = usePluginI18n('@kb-labs/agents');
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
@@ -96,7 +131,15 @@ export function ToolApprovals({ requests }: { requests: ToolConfirmation[] }) {
         color: token.colorText,
       }}
     >
-      {requests.map(request => <ToolApproval key={request.id} request={request} hidden={hiddenIds.has(request.id)} setHidden={setHidden} />)}
+      {requests.map(request => (
+        <ToolApproval
+          key={request.id}
+          request={request}
+          hidden={hiddenIds.has(request.id)}
+          setHidden={setHidden}
+          onAnswered={onAnswered}
+        />
+      ))}
     </section>
   );
 }
